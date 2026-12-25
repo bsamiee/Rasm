@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-nx",
     "private": true,
-    "description": "@rasm/nx suites over its executors and sync generator through Nx's own resolvers and temporary workspaces, with gh replaced",
+    "description": "@rasm/nx suites over plugin inference, executors, generators, delivery, and releases, with fake gh and nix commands",
     "type": "module",
     "devDependencies": {
         "@nx/devkit": "catalog:",
@@ -9,8 +9,10 @@
         "@rasm/nx": "workspace:*",
         "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
+        "@typescript/native": "catalog:",
         "effect": "catalog:",
         "nx": "catalog:",
+        "typescript": "catalog:",
         "vitest": "catalog:"
     }
 }

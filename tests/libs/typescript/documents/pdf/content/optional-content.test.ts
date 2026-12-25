@@ -1,107 +1,175 @@
 import { assert, describe, it } from '@effect/vitest';
-import { assertSome } from '@effect/vitest/utils';
 import { OptionalContent } from '@rasm/pdf/content/optional-content';
 import { Document } from '@rasm/pdf/document';
-import { Cause, Effect, Option } from 'effect';
+import { Annotation } from '@rasm/pdf/interactive/annotation';
+import { Box } from '@rasm/vector/primitives/box';
+import { Effect, Option, Struct } from 'effect';
+import { pageTexts } from '#/page-texts';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const visibility = (bytes: Uint8Array) =>
-    Document.open(bytes).pipe(
-        Effect.flatMap((document) => OptionalContent.groups(document)),
-        Effect.map((groups) => groups.map(({ name, visible }) => [name, visible])),
-    );
+const visibility = Effect.fnUntraced(function* (document: Document) {
+    const saved = yield* Document.open(yield* document.save());
+    const { groups } = yield* OptionalContent.read(saved);
+    return Object.fromEntries(groups.map(({ name, visible }) => [name, visible]));
+});
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const layered = Effect.gen(function* () {
-    const document = yield* Document.open(yield* samplePdf({}));
-    yield* OptionalContent.create(document, { name: 'Watermark', visible: true, intent: 'View' });
-    yield* OptionalContent.create(document, { name: 'Guides', visible: false, intent: 'Design' });
-    return document;
+    const document = yield* samplePdf({});
+    const watermark = yield* OptionalContent.create(document, { name: 'Watermark' });
+    const guides = yield* OptionalContent.create(document, { name: 'Guides', visible: false, intents: ['Design', 'View'] });
+    return { document, watermark, guides };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('optional content', () => {
     it.effect(
-        'writes new groups with their first visibility',
+        'writes new groups with their intents and first visibility',
         Effect.fnUntraced(function* () {
-            const bytes = yield* Document.save(yield* layered);
-            const read = yield* qpdf(bytes);
-            const groups = ['trailer', '/Root', '/OCProperties', '/OCGs'] as const;
+            const { document } = yield* layered;
+            const read = yield* qpdf(document);
             assert.deepStrictEqual(
-                [0, 1].map((index) => read(...groups, index)),
+                [0, 1].map((index) => read('trailer', '/Root', '/OCProperties', '/OCGs', index)),
                 [
-                    { '/Type': '/OCG', '/Name': 'u:Watermark', '/Intent': '/View' },
-                    { '/Type': '/OCG', '/Name': 'u:Guides', '/Intent': '/Design' },
+                    { '/Type': '/OCG', '/Name': 'u:Watermark', '/Intent': ['/View'] },
+                    { '/Type': '/OCG', '/Name': 'u:Guides', '/Intent': ['/Design', '/View'] },
                 ],
             );
-            assert.deepStrictEqual(yield* visibility(bytes), [
-                ['Watermark', true],
-                ['Guides', false],
-            ]);
+            assert.deepStrictEqual(yield* visibility(document), { Watermark: true, Guides: false });
         }),
     );
 
     it.effect(
         'saves the visibility set on a group',
         Effect.fnUntraced(function* () {
-            const document = yield* Document.open(yield* Document.save(yield* layered));
-            yield* OptionalContent.setVisible(document, 0, false);
-            yield* OptionalContent.setVisible(document, 1, true);
-            assert.deepStrictEqual(yield* visibility(yield* Document.save(document)), [
-                ['Watermark', false],
-                ['Guides', true],
+            const document = yield* Document.open(yield* (yield* layered).document.save());
+            const { groups } = yield* OptionalContent.read(document);
+            yield* Effect.forEach(groups, (group) => OptionalContent.show(document, group, !group.visible));
+            assert.deepStrictEqual(yield* visibility(document), { Watermark: false, Guides: true });
+        }),
+    );
+
+    it.effect(
+        'shows the groups a chosen configuration shows, the default one included',
+        Effect.fnUntraced(function* () {
+            const document = yield* samplePdf({});
+            yield* document.use('layers', (pdf) => {
+                const [draft, final] = ['Draft', 'Final'].map((name) => pdf.addObject({ Type: 'OCG', Name: pdf.newString(name) }));
+                pdf.getTrailer()
+                    .get('Root')
+                    .put('OCProperties', { OCGs: [draft, final], D: { OFF: [final] }, Configs: [{ OFF: [draft] }] });
+            });
+            const opened = yield* Document.open(yield* document.save());
+            const shown = yield* Effect.forEach([1, 0], (configuration) =>
+                OptionalContent.select(opened, configuration).pipe(
+                    Effect.andThen(OptionalContent.read(opened)),
+                    Effect.map(({ groups }) => groups.map(({ visible }) => visible)),
+                ),
+            );
+            assert.deepStrictEqual(shown, [
+                [false, true],
+                [true, false],
             ]);
         }),
     );
 
     it.effect(
-        'flattens a document into one without groups',
+        'gives a configuration the order and the radio groups of the default one unless it states its own',
         Effect.fnUntraced(function* () {
-            const document = yield* layered;
-            assert.deepStrictEqual(yield* OptionalContent.flatten(document), { groups: 2 });
-            assert.isUndefined((yield* qpdf(yield* Document.save(document)))('trailer', '/Root', '/OCProperties'));
+            const document = yield* samplePdf({});
+            yield* document.use('layers', (pdf) => {
+                const [day, night] = ['Day', 'Night'].map((name) => pdf.addObject({ Type: 'OCG', Name: pdf.newString(name) }));
+                pdf.getTrailer()
+                    .get('Root')
+                    .put('OCProperties', { OCGs: [day, night], D: { Order: [day, night], RBGroups: [[day, night]] }, Configs: [{ Name: pdf.newString('Print') }, { Order: [night, day], RBGroups: [[night]] }] });
+            });
+            const { configurations } = yield* OptionalContent.read(document);
+            assert.deepStrictEqual(
+                configurations.map(({ order }) => order.filter(OptionalContent.Entry.guards.Group).map(({ group }) => [group.name, Option.getOrNull(group.radio)])),
+                [
+                    [
+                        ['Day', 0],
+                        ['Night', 0],
+                    ],
+                    [
+                        ['Day', 0],
+                        ['Night', 0],
+                    ],
+                    [
+                        ['Night', 0],
+                        ['Day', null],
+                    ],
+                ],
+            );
         }),
     );
 
     it.effect(
-        'lists nothing and refuses every index in a document without groups',
+        'flattens a document into one without groups that shows what they hid',
         Effect.fnUntraced(function* () {
-            const document = yield* Document.open(yield* samplePdf({}));
-            assert.deepStrictEqual(yield* Effect.all([OptionalContent.groups(document), OptionalContent.configurations(document)]), [[], []]);
-            const refusals = yield* Effect.all([Effect.flip(OptionalContent.select(document, 0)), Effect.flip(OptionalContent.panel(document, 0)), Effect.flip(OptionalContent.setVisible(document, 0, false))]);
-            assert.isTrue(refusals.every(Cause.isNoSuchElementError));
+            const { document, guides } = yield* layered;
+            yield* Annotation.stamp(document, [0], { content: Annotation.Content.cases.Text.make({ text: 'Guide', font: 'Helvetica', size: 24 }), placement: Box.make({ x: 72, y: 72, width: 200, height: 60 }), group: guides.object });
+            const hidden = yield* pageTexts(document);
+            yield* OptionalContent.flatten(document);
+            assert.deepStrictEqual([hidden, yield* pageTexts(document), (yield* qpdf(document))('trailer', '/Root', '/OCProperties')], [[''], ['Guide'], undefined]);
+        }),
+    );
+
+    it.effect(
+        'finds nothing in a document without groups and refuses a group and a configuration it lacks',
+        Effect.fnUntraced(function* () {
+            const document = yield* samplePdf({});
+            const { groups, configurations } = yield* OptionalContent.read(document);
+            const refusals = yield* Effect.all([Effect.flip(OptionalContent.select(document, 1)), Effect.flip(OptionalContent.show(document, { object: 1 }, false))]);
+            assert.deepStrictEqual([groups, configurations, refusals.map(Struct.get('reason'))], [[], [], [{ _tag: 'Missing' }, { _tag: 'Missing' }]]);
         }),
     );
 
     it.effect(
         'reads labels, nested groups, locks, and radio sets from an order that holds itself',
         Effect.fnUntraced(function* () {
-            const document = yield* Document.open(yield* samplePdf({}));
-            const text = (value: string) => document.newString(value);
-            const english = document.addObject({ Type: 'OCG', Name: text('English') });
-            const french = document.addObject({ Type: 'OCG', Name: text('French') });
-            const legal = document.addObject({ Type: 'OCG', Name: text('Legal') });
-            const languages = document.addObject([text('Languages'), english, french]);
-            languages.push(languages);
-            document
-                .getTrailer()
-                .get('Root')
-                .put('OCProperties', { OCGs: [english, french, legal], D: { Name: text('Default'), Creator: text('Publisher'), Order: [text('Heading'), languages, legal], Locked: [legal], RBGroups: [[english, french]] } });
-            const reopened = yield* Document.open(yield* Document.save(document));
-            const [configuration] = yield* OptionalContent.configurations(reopened);
-            assertSome(
-                Option.flatMap(Option.fromUndefinedOr(configuration), ({ name, creator }) => Option.all([name, creator])),
-                ['Default', 'Publisher'],
+            const document = yield* samplePdf({});
+            yield* document.use('layers', (pdf) => {
+                const text = (value: string) => pdf.newString(value);
+                const [english, french, legal] = ['English', 'French', 'Legal'].map((name) => pdf.addObject({ Type: 'OCG', Name: text(name) }));
+                const languages = pdf.addObject([text('Languages'), english, french]);
+                languages.push(languages);
+                pdf.getTrailer()
+                    .get('Root')
+                    .put('OCProperties', { OCGs: [english, french, legal], D: { Name: text('Default'), Creator: text('Publisher'), Order: [text('Heading'), languages, legal], Locked: [legal], RBGroups: [[english, french]] } });
+            });
+            const { configurations, groups } = yield* Effect.flatMap(document.save(), (bytes) => Document.open(bytes)).pipe(Effect.flatMap(OptionalContent.read));
+            const [english, french, legal] = groups;
+            assert.deepStrictEqual(
+                groups.map(({ name, locked, radio }) => [name, locked, Option.getOrUndefined(radio)]),
+                [
+                    ['English', false, 0],
+                    ['French', false, 0],
+                    ['Legal', true, undefined],
+                ],
             );
-            assert.deepStrictEqual(yield* OptionalContent.panel(reopened, 0), [
-                OptionalContent.Entry.cases.Label.make({ text: 'Heading' }),
-                OptionalContent.Entry.cases.Nested.make({ label: Option.some('Languages'), entries: [OptionalContent.Entry.cases.Group.make({ index: 0, locked: false, radio: Option.some(0) }), OptionalContent.Entry.cases.Group.make({ index: 1, locked: false, radio: Option.some(0) })] }),
-                OptionalContent.Entry.cases.Group.make({ index: 2, locked: true, radio: Option.none() }),
+            assert.deepStrictEqual<unknown>(configurations, [
+                {
+                    name: Option.some('Default'),
+                    creator: Option.some('Publisher'),
+                    order: [
+                        { _tag: 'Label', text: 'Heading' },
+                        {
+                            _tag: 'Nested',
+                            label: Option.some('Languages'),
+                            entries: [
+                                { _tag: 'Group', group: english },
+                                { _tag: 'Group', group: french },
+                            ],
+                        },
+                        { _tag: 'Group', group: legal },
+                    ],
+                },
             ]);
         }),
     );

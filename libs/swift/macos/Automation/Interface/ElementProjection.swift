@@ -1,10 +1,10 @@
 internal import AppKit
-@unsafe @preconcurrency internal import ApplicationServices.HIServices
+@unsafe @preconcurrency public import ApplicationServices.HIServices
 internal import Applications
 internal import CasePathsCore
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
-public import CoreGraphics
+internal import CoreGraphics
 internal import Encoding
 internal import Foundation
 internal import Processes
@@ -16,68 +16,25 @@ public import WindowServer
 public enum InterfaceCondition: Sendable {
     case focused
     case selected(Bool)
-    case value(AttributeValue.Scalar)
-}
-
-public struct TextProjection<Value: Sendable>: Sendable {
-    let name: NSAccessibility.ParameterizedAttribute
-    let read: @Sendable (AXUIElement) -> (answer: AXError, value: Value?)
-
-    private init<Parameter: Sendable>(_ attribute: AXParameterizedAttribute<Parameter, Value>, _ parameter: Parameter) {
-        name = attribute.name
-        read = { element in element.parameterized(attribute, parameter) }
-    }
-
-    public static func line(containing index: Int) -> Self where Value == Int { Self(.lineForIndex, index) }
-
-    public static func range(ofLine line: Int) -> Self where Value == Range<Int> { Self(.rangeForLine, line) }
-
-    public static func string(in range: Range<Int>) -> Self where Value == String { Self(.stringForRange, range) }
-
-    public static func bounds(of range: Range<Int>) -> Self where Value == CGRect { Self(.boundsForRange, range) }
+    case value(AttributeScalar)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension AXParameterizedAttribute where Parameter == Int {
-    static var lineForIndex: AXParameterizedAttribute<Int, Int> { .init(.lineForIndex, encoding: Self.index, decoding: { raw in AttributeValue.decode(raw)?.index }) }
-
-    static var rangeForLine: AXParameterizedAttribute<Int, Range<Int>> {
-        .init(.rangeForLine, encoding: Self.index, decoding: { raw in AttributeValue.decode(raw)?.range.map { range in range.location..<(range.location + range.length) } })
-    }
-
-    private static func index(_ number: Int) -> CFTypeRef? { number >= 0 && number != NSNotFound ? number as NSNumber : nil }
-}
-
-extension AXParameterizedAttribute where Parameter == Range<Int> {
-    static var boundsForRange: AXParameterizedAttribute<Range<Int>, CGRect> { .init(.boundsForRange, encoding: Self.range, decoding: { raw in AttributeValue.decode(raw)?.rect }) }
-
-    static var stringForRange: AXParameterizedAttribute<Range<Int>, String> { .init(.stringForRange, encoding: Self.range, decoding: { raw in raw as? String }) }
-
-    static var attributedStringForRange: AXParameterizedAttribute<Range<Int>, NSAttributedString> {
-        .init(.attributedStringForRange, encoding: Self.range, decoding: { raw in raw as? NSAttributedString })
-    }
-
-    private static func range(_ span: Range<Int>) -> CFTypeRef? { span.lowerBound >= 0 && span.upperBound != NSNotFound ? AXValue.encode(CFRange(location: span.lowerBound, length: span.count)) : nil }
-}
 
 extension ApplicationSession {
     public func wait(for condition: InterfaceCondition, on reference: ElementReference, within deadline: Duration, clock: some Clock<Duration> = SuspendingClock()) async throws(AutomationError) {
         try requireOpen()
         let target = try element(reference)
-        let (source, notice): (AXUIElement, NSAccessibility.Notification) =
+        let (source, notices): (AXUIElement, [NSAccessibility.Notification]) =
             switch condition {
-            case .focused: (applicationElement, .focusedUIElementChanged)
-            case .selected: (applicationElement, .selectedChildrenChanged)
-            case .value: (target, .valueChanged)
+            case .focused: (applicationElement, [.focusedUIElementChanged])
+            case .selected: (applicationElement, [.selectedChildrenChanged, .selectedRowsChanged, .selectedCellsChanged, .selectedColumnsChanged])
+            case .value: (target, [.valueChanged])
             }
         let (events, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let stopped = stopping.stream()
         let process = instance.process
-        let clockStart = clock.now
-        let observing = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in
-            try AXObserverSession(pid: source.process ?? process.pid) { _, _, _ in continuation.yield() }
-        }
+        let observing = try AutomationError.catching { try AXObserverSession(pid: source.process ?? process.pid) { _, _, _ in continuation.yield() } }
         defer {
             continuation.finish()
             observing.invalidate()
@@ -90,12 +47,12 @@ extension ApplicationSession {
             case .value: .value
             }
         let read = { @Sendable [self] () async throws(AutomationError) -> Bool in
-            let observed = try await query(.init(root: .element(ref: reference), relation: .root, attributes: [attribute], limit: 1))
+            let observed = try await query(InterfaceQuery(root: .element(ref: reference), attributes: [attribute], limit: 1))
             return switch (observed.matches.first?.attributes.first?.observation, condition) {
             case (.value(let value), .focused): value.bool == true
             case (.value(let value), .selected(let selected)): value.bool == selected
             case (.value(let value), .value(let exact)): value.scalar == exact
-            case (.protected, _): throw .init(.secureField)
+            case (.protected, _): throw .secureField
             case (.refused(let raw), _):
                 switch AXError(rawValue: raw) ?? .failure {
                 case let absent where absent.isAbsent: false
@@ -104,69 +61,55 @@ extension ApplicationSession {
             case (_, _): false
             }
         }
-        let reached: Void? = try await Task.withDeadline(clockStart.advanced(by: deadline), clock: clock) { () async throws(AutomationError) in
+        let reached: Void? = try await Task.withDeadline(in: deadline, clock: clock) { () async throws(AutomationError) in
             try await Task.race { () async throws(AutomationError) in
-                let status = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
-                    try await worker.access(source) { element in observing.addNotification(notice, for: element) }
-                }
-                switch (try await read(), status) {
+                let answers = try await AutomationError.catching { try await worker.access(source) { element in notices.map { notice in observing.addNotification(notice, for: element) } } }
+                switch (try await read(), answers.first { answer in answer != .success && answer != .notificationAlreadyRegistered }) {
                 case (true, _): ()
-                case (false, .success), (false, .notificationAlreadyRegistered):
+                case (false, let refused?) where !answers.contains(where: { answer in answer == .success || answer == .notificationAlreadyRegistered }): throw .init(refused, process: process)
+                case (false, _):
                     let first = await events.compactMap { _ async -> Result<Bool, AutomationError>? in
                         switch await Result(catching: read) {
                         case .success(false): nil
                         case let outcome: outcome
                         }
                     }.first { _ in true }
-                    _ = try (first ?? .failure(.init(Task.isCancelled ? .cancelled : .system(.noSuchProcess)))).get()
-                case (false, let refused): throw .init(refused, process: process)
+                    _ = try (first ?? .failure(Task.isCancelled ? .cancelled : .system(.noSuchProcess))).get()
                 }
-            } against: { () async throws(AutomationError) in
+            } against: {
                 _ = await stopped.first { _ in true }
-                throw .init(Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+                return .failure(Task.isCancelled ? .cancelled : .system(.noSuchProcess))
             }
         }
         switch reached {
         case .some: ()
-        case nil: throw .init(.unanswered)
+        case nil: throw .unanswered
         }
     }
 
-    public func text<Value: Sendable>(_ projection: TextProjection<Value>, on reference: ElementReference) async throws(AutomationError) -> Value? {
+    public func text<Value: Sendable>(_ projection: AXUIElement.Projection<Value>, on reference: ElementReference) async throws(AutomationError) -> Value? {
         try requireOpen()
         let target = try scopedElement(reference)
-        let result = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
-            try await target.read(in: instance.process, via: axWorkers) { element -> Result<Value?, AutomationError> in
-                let role: (answer: AXError, value: AttributeValue?) = element.value(.subrole)
-                return switch (role.answer, role.value?.text) {
-                case (.success, let subrole?) where subrole == NSAccessibility.Subrole.secureTextField.rawValue: .failure(.init(.secureField))
-                case (.success, nil): .failure(.init(.absent))
-                case (let answer, _) where answer == .success || answer.isAbsent:
-                    Result { () throws(AutomationError) in
-                        let shown = projection.read(element)
-                        return try element.answered(shown.answer, shown.value)
-                    }
-                case (let refused, _): .failure(element.failure(refused))
-                }
+        let read = try await AutomationError.catching {
+            try await target.read(in: instance.process, via: accessibility) { element throws(WindowServerError) -> (secure: Bool, value: Value?) in
+                let secure = try element.attributes([.subrole, .containsProtectedContent]).isProtected()
+                return (secure, try secure ? nil : element.WindowServer::value(projection))
             }
         }
         try requireOpen()
-        return try result.get()
+        return switch read.secure {
+        case true: throw .secureField
+        case false: read.value
+        }
     }
 
     public func cell(column: Int, row: Int, in table: ElementReference) async throws(AutomationError) -> ElementReference? {
         try requireOpen()
         let target = try scopedElement(table)
-        let cell = AXParameterizedAttribute<(Int, Int), AXUIElement>(
-            .cellForColumnAndRow, encoding: { column, row in column >= 0 && row >= 0 && column != NSNotFound && row != NSNotFound ? [column as NSNumber, row as NSNumber] as CFArray : nil },
-            decoding: AXUIElement.decode)
-        let result = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
-            try await target.read(in: instance.process, via: axWorkers) { element -> Result<AXUIElement?, AutomationError> in
-                Result { () throws(AutomationError) -> AXUIElement? in try element.parameterized(cell, (column, row)) }
-            }
+        let related = try await AutomationError.catching {
+            try await target.read(in: instance.process, via: accessibility) { element throws(WindowServerError) in try element.WindowServer::value(.cell(column: column, row: row)) }
         }
         try requireOpen()
-        let related = try result.get()
         let reference = related.flatMap(bind)
         pruneHandles()
         return reference

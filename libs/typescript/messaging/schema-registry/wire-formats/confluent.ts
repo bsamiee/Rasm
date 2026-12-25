@@ -14,9 +14,9 @@ class ConfluentWireFormat extends WireFormat {
                 const headers: Record<string, unknown> = {};
                 return { payload: serializers[placement]('', SerdeType[serdeType], payload, new SchemaId(schemaType, id, guid, messageIndexes), headers), headers };
             },
-            read: (framed, { serdeType, schemaType, headers }) => {
+            read: (message, { serdeType, schemaType, headers }) => {
                 const identity = new SchemaId(schemaType);
-                return { identity, offset: DualSchemaIdDeserializer('', SerdeType[serdeType], framed, identity, headers) };
+                return { identity, offset: DualSchemaIdDeserializer('', SerdeType[serdeType], message, identity, headers) };
             },
         });
     }

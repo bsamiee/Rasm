@@ -1,6 +1,5 @@
 public import CoreGraphics
 internal import Desktop
-internal import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,15 +36,13 @@ public struct RadialMetrics: Hashable, Codable, Sendable {
         self.magnifyStepThreshold = max(0.01, finite(magnifyStepThreshold, 0.15))
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let field = { (key: CodingKeys) throws(DecodingError) -> Double? in try DecodingError.converting(at: fields.codingPath + [key]) { try fields.decodeIfPresent(Double.self, forKey: key) } }
-            return try Self(
-                outerRadius: field(.outerRadius), innerRadius: field(.innerRadius), deadzoneRadius: field(.deadzoneRadius), commitRadius: field(.commitRadius), cancelRadius: field(.cancelRadius),
-                ringStepWidth: field(.ringStepWidth), cardinalBiasDegrees: field(.cardinalBiasDegrees), antiSpinCutoffDegrees: field(.antiSpinCutoffDegrees),
-                originCrossingDegrees: field(.originCrossingDegrees), swipeStepThreshold: field(.swipeStepThreshold), magnifyStepThreshold: field(.magnifyStepThreshold))
-        }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let field = { (key: CodingKeys) throws(any Error) -> Double? in try fields.decodeIfPresent(Double.self, forKey: key) }
+        self = try Self(
+            outerRadius: field(.outerRadius), innerRadius: field(.innerRadius), deadzoneRadius: field(.deadzoneRadius), commitRadius: field(.commitRadius), cancelRadius: field(.cancelRadius),
+            ringStepWidth: field(.ringStepWidth), cardinalBiasDegrees: field(.cardinalBiasDegrees), antiSpinCutoffDegrees: field(.antiSpinCutoffDegrees),
+            originCrossingDegrees: field(.originCrossingDegrees), swipeStepThreshold: field(.swipeStepThreshold), magnifyStepThreshold: field(.magnifyStepThreshold))
     }
 
     public func origin(for cursor: CGPoint, in bounds: CGRect, fitting size: CGSize = .zero) -> CGPoint {
@@ -152,7 +149,7 @@ public struct RadialState: Hashable, Sendable {
         return next
     }
 
-    package func magnifying(to scale: Double, maxRings: Int, metrics: RadialMetrics) -> Self {
+    public func magnifying(to scale: Double, maxRings: Int, metrics: RadialMetrics) -> Self {
         let limit = Double(min(max(1, maxRings), Int.max / 4))
         let delta = min(limit, max(-limit, (scale - 1) / metrics.magnifyStepThreshold))
         let step = Int(exactly: delta.rounded(.towardZero)) ?? magnificationStep
@@ -177,6 +174,24 @@ public struct RadialState: Hashable, Sendable {
             maxVisitedRing: max(maxVisitedRing, nextRing), cancelled: false, pointer: pointer, accumulatedDelta: accumulatedDelta)
         next.magnificationStep = magnificationStep
         return next
+    }
+
+    public func stepping(toward heading: Double, hasCenter: Bool = false, eligibleSlots: [Int]? = nil, metrics: RadialMetrics = .standard) -> Self {
+        let gaps = (eligibleSlots ?? Array(0..<slotCount)).filter { (0..<slotCount).contains($0) }.map { slot in
+            (slot: slot, gap: (heading - metrics.sector(at: slot, count: slotCount).angle).remainder(dividingBy: 360))
+        }
+        let next: Int? =
+            switch gaps.first(where: { $0.slot == currentSlot })?.gap {
+            case nil: gaps.min { first, second in abs(first.gap) < abs(second.gap) }?.slot
+            case let turn? where hasCenter && abs(turn) >= metrics.originCrossingDegrees: nil
+            case let turn?: gaps.filter { abs($0.gap) + 1 < abs(turn) }.min { first, second in abs(turn - first.gap) < abs(turn - second.gap) }?.slot ?? currentSlot
+            }
+        let angle = next.map { metrics.sector(at: $0, count: slotCount).angle } ?? lastAngleDegrees
+        var state = Self(
+            origin: origin, slotCount: slotCount, lastAngleDegrees: angle, unwrappedAngleDegrees: angle ?? unwrappedAngleDegrees, currentSlot: next, ringIndex: next == nil ? 0 : ringIndex,
+            maxVisitedRing: maxVisitedRing, pointer: pointer, accumulatedDelta: accumulatedDelta)
+        state.magnificationStep = magnificationStep
+        return state
     }
 
     private static func degrees(of vector: CGVector) -> Double {

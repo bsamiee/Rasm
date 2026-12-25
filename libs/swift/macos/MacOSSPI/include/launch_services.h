@@ -17,6 +17,7 @@ enum : int32_t { ls_default_session_id = -2 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+SPI_WEAK_SYMBOL(Boolean, ls_asn_extract_high_and_low_parts, _LSASNExtractHighAndLowParts, CFTypeRef serial, uint32_t* high, uint32_t* low);
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFTypeRef _Nullable, ls_copy_meta_application_information_item, _LSCopyMetaApplicationInformationItem, int32_t session, CFStringRef key);
 
 #pragma clang assume_nonnull end

@@ -9,6 +9,7 @@ import { lower } from '#/lower';
 
 const bundleScript = Effect.fnUntraced(function* (entries: Array.NonEmptyReadonlyArray<string>, name?: string) {
     const files = Array.map(entries, normalizePath);
+    const input = `data:text/javascript,${encodeURIComponent(files.map((file) => `${name === undefined ? 'import' : 'export * from'} ${Codegen.literal(file)};`).join(''))}`;
     const built = yield* Effect.tryPromise({
         try: () =>
             build({
@@ -18,13 +19,7 @@ const bundleScript = Effect.fnUntraced(function* (entries: Array.NonEmptyReadonl
                 plugins: [checks(), workspace()],
                 build: {
                     write: false,
-                    rolldownOptions: {
-                        platform: 'neutral',
-                        input: name === undefined ? `data:text/javascript,${encodeURIComponent(files.map((file) => `import ${Codegen.literal(file)};`).join(''))}` : Array.headNonEmpty(files),
-                        preserveEntrySignatures: 'exports-only',
-                        treeshake: { moduleSideEffects: (path) => files.includes(path) || undefined },
-                        output: { format: 'iife', ...(name !== undefined && { name }), generatedCode: { symbols: false }, minify: false },
-                    },
+                    rolldownOptions: { platform: 'neutral', input, preserveEntrySignatures: 'exports-only', treeshake: { moduleSideEffects: (path) => files.includes(path) || undefined }, output: { format: 'iife', ...(name !== undefined && { name }), generatedCode: { symbols: false }, minify: false } },
                 },
             }),
         catch: (cause) => new Cause.UnknownError(cause, `bundle of ${entries.join(', ')}: build failed`),

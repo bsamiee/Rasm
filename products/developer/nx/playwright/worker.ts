@@ -9,7 +9,7 @@ import { Array, Cause, Effect, Function, Number, Option, Predicate, Record, Sche
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const REPORTS: Record.ReadonlyRecord<string, string> = { html: 'playwright-report', blob: 'blob-report', perfetto: 'test-results' };
+const REPORT_FOLDERS: Record.ReadonlyRecord<string, string> = { html: 'playwright-report', blob: 'blob-report', perfetto: 'test-results' };
 const OWN = new Set([import.meta.url, import.meta.resolve('@rasm/nx/evaluate')].map((at) => fileURLToPath(at)));
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -99,12 +99,12 @@ const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, variables }:
         ).pipe(Effect.andThen(Effect.tryPromise({ try: () => configLoader.loadConfigFromFile(entry), catch: (cause) => new Cause.UnknownError(cause, 'could not be loaded as a Playwright config') }))),
     );
     const { configDir, globalSetups, globalTeardowns, webServers, config, projects } = yield* decodeFull(full);
-    const walked = new Map<string, unknown>();
-    const found = yield* Effect.forEach(projects, (project) => Effect.tryPromise({ try: () => projectUtils.collectFilesForProject(project, walked), catch: (cause) => new Cause.UnknownError(cause, `failed to collect test files for project ${project.project.name}`) }));
+    const fsCache = new Map<string, unknown>();
+    const found = yield* Effect.forEach(projects, (project) => Effect.tryPromise({ try: () => projectUtils.collectFilesForProject(project, fsCache), catch: (cause) => new Cause.UnknownError(cause, `failed to collect test files for project ${project.project.name}`) }));
     const reports = config.reporter.map(([name, options]) => {
         const decoded = Option.getOrUndefined(decodeReporter(options));
         const outputDir = decoded?.outputDir ?? decoded?.outputFolder;
-        const preset = Record.get(REPORTS, name);
+        const preset = Record.get(REPORT_FOLDERS, name);
         const routes = !Record.isEmptyReadonlyRecord(variables) && Option.isSome(preset);
         const folder = Option.map(Option.firstSomeOf([preset, Option.fromUndefinedOr(outputDir)]), (fallback) => resolveReporterOutputPath(fallback, configDir, outputDir));
         return { name, routes, written: Option.toArray(Option.firstSomeOf([Option.map(Option.fromUndefinedOr(decoded?.outputFile), (at) => resolve(configDir, at)), routes ? Option.none() : folder])) };

@@ -1,4 +1,5 @@
 public import Darwin
+internal import Files
 public import Foundation
 public import System
 
@@ -22,14 +23,11 @@ extension SocketPeer {
     private static func option<Value: BitwiseCopyable>(_ name: Int32, of socket: FileDescriptor, as _: Value.Type = Value.self) throws(Errno) -> Value {
         try unsafe readKernel { buffer throws(Errno) in
             var size = socklen_t(buffer.count)
-            let result = unsafe getsockopt(socket.rawValue, SOL_LOCAL, name, buffer.baseAddress, &size)
-            let outcome: Result<Void, Errno> =
-                switch (result, size) {
-                case (0, socklen_t(buffer.count)): .success(())
-                case (0, _): .failure(.ioError)
-                default: .failure(Errno(rawValue: errno))
-                }
-            try outcome.get()
+            _ = try fileCall { unsafe getsockopt(socket.rawValue, SOL_LOCAL, name, buffer.baseAddress, &size) }
+            switch Int(size) {
+            case buffer.count: ()
+            default: throw .ioError
+            }
         }
     }
 }

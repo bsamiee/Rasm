@@ -1,17 +1,21 @@
 internal import AppKit
+public import CasePaths
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 public import Desktop
 internal import Encoding
 public import Foundation
+public import IdentifiedCollections
 internal import MacOSSPI
+internal import MemberwiseInit
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [WINDOWS]
 
-public struct WindowTags: OptionSet, Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct WindowTags: OptionSet, Hashable, Codable, Sendable {
     public static let document = Self(rawValue: 1 << 0)
     public static let floating = Self(rawValue: 1 << 1)
     public static let noDockBadge = Self(rawValue: 1 << 2)
@@ -26,44 +30,31 @@ public struct WindowTags: OptionSet, Hashable, Codable, Sendable {
     public static let ignoreAsFront = Self(rawValue: 1 << 21)
     public static let permittedBeforeLogin = Self(rawValue: 1 << 30)
     public static let modal = Self(rawValue: 1 << 31)
-    public static let avoidsCapture = Self(rawValue: 1 << 38)
-    public static let ignoreForExpose = Self(rawValue: 1 << 39)
-    public static let hidden = Self(rawValue: 1 << 40)
-    public static let includeInCycle = Self(rawValue: 1 << 41)
-    public static let fullscreen = Self(rawValue: 1 << 43)
-    public static let superSticky = Self(rawValue: 1 << 45)
+    public static let avoidsCapture = Self(rawValue: 1 << 37)
+    public static let ignoreForExpose = Self(rawValue: 1 << 38)
+    public static let hidden = Self(rawValue: 1 << 39)
+    public static let includeInCycle = Self(rawValue: 1 << 40)
+    public static let fullscreen = Self(rawValue: 1 << 42)
+    public static let superSticky = Self(rawValue: 1 << 44)
     public static let attachesToMenuBar = Self(rawValue: 1 << 46)
-    public static let mergesWithMenuBar = Self(rawValue: 1 << 47)
+    public static let neverSticky = Self(rawValue: 1 << 48)
     public static let desktopPicture = Self(rawValue: 1 << 49)
-    public static let neverFlattenDuringSwipes = Self(rawValue: 1 << 52)
-    public static let fullscreenCapable = Self(rawValue: 1 << 53)
-    public static let fullscreenTileCapable = Self(rawValue: 1 << 54)
+    public static let neverFlattenDuringSwipes = Self(rawValue: 1 << 55)
+    public static let fullscreenCapable = Self(rawValue: 1 << 56)
+    public static let fullscreenTileCapable = Self(rawValue: 1 << 57)
     public static let minimized = Self(rawValue: 1 << 60)
 
     public let rawValue: UInt64
-
-    public init(rawValue: UInt64) { self.rawValue = rawValue }
-
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self.init(rawValue: try DecodingError.converting(at: decoder.codingPath) { try decoder.singleValueContainer().decode(UInt64.self) })
-    }
-
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(rawValue, at: encoder.codingPath) {
-            var value = encoder.singleValueContainer()
-            try value.encode(rawValue)
-        }
-    }
 }
 
-package struct WindowHit: Hashable, Sendable {
-    package let id: CGWindowID
-    package let ownerConnection: Int32
-    package let localPoint: CGPoint
+public struct WindowHit: Hashable, Sendable {
+    public let id: CGWindowID
+    public let ownerConnection: Int32
+    public let localPoint: CGPoint
 }
 
-public struct WindowRecord: Hashable, Sendable, Identifiable {
-    public struct Fields: OptionSet, Hashable, Sendable {
+@MemberwiseInit(.public) public struct WindowRecord: Hashable, Sendable, Identifiable {
+    @MemberwiseInit(.public) public struct Fields: OptionSet, Hashable, Sendable {
         public static let spaces = Self(rawValue: 1 << 0)
         public static let title = Self(rawValue: 1 << 1)
         public static let cornerRadii = Self(rawValue: 1 << 2)
@@ -71,34 +62,21 @@ public struct WindowRecord: Hashable, Sendable, Identifiable {
         public static let all: Self = [.spaces, .title, .cornerRadii]
 
         public let rawValue: UInt8
-
-        public init(rawValue: UInt8) { self.rawValue = rawValue }
     }
 
     public let id: CGWindowID
     public let ownerPID: pid_t
     public let bounds: CGRect
-    public internal(set) var parentID: CGWindowID?
-    package internal(set) var ownerConnection: Int32 = 0
-    public internal(set) var level: Int32 = 0
-    public internal(set) var title: String?
-    public internal(set) var alpha: Float = 1
-    package internal(set) var attributes: UInt32 = 0
-    package internal(set) var tags: WindowTags = []
-    public internal(set) var cornerRadii: BezelRadii?
-    public internal(set) var spaceMembership: [UInt64]?
-    package internal(set) var hasPrivateMetadata = true
-
-    package init(
-        id: CGWindowID, ownerPID: pid_t, bounds: CGRect, parentID: CGWindowID? = nil, level: Int32 = 0, alpha: Float = 1, attributes: UInt32 = 0, tags: WindowTags = [], spaceIDs: [UInt64]? = nil
-    ) {
-        (self.id, self.ownerPID, self.bounds, self.parentID) = (id, ownerPID, bounds, parentID)
-        (self.level, self.alpha, self.attributes, self.tags, spaceMembership) = (level, alpha, attributes, tags, spaceIDs)
-    }
-
-    package var spaceIDs: [UInt64] { spaceMembership ?? [] }
-
-    public var isOrderedIn: Bool { attributes & (1 << 1) != 0 }
+    @Init(.public) public internal(set) var parentID: CGWindowID? = nil
+    @Init(.public) public internal(set) var ownerConnection: Int32 = 0
+    @Init(.public) public internal(set) var level: Int32 = 0
+    @Init(.public) public internal(set) var title: String? = nil
+    @Init(.public) public internal(set) var alpha: Float = 1
+    @Init(.public) public internal(set) var isOrderedIn: Bool = false
+    @Init(.public) public internal(set) var tags: WindowTags = []
+    @Init(.public) public internal(set) var cornerRadii: BezelRadii? = nil
+    @Init(.public) public internal(set) var spaceIDs: [SpaceRecord.ID]? = nil
+    @Init(.ignore) var hasPrivateMetadata: Bool = true
 
     public var isMinimized: Bool? { hasPrivateMetadata ? tags.contains(.minimized) : nil }
 
@@ -108,9 +86,7 @@ public struct WindowRecord: Hashable, Sendable, Identifiable {
 
     public var isSticky: Bool? { hasPrivateMetadata ? !tags.isDisjoint(with: [.sticky, .superSticky]) : nil }
 
-    package var acceptsPointerInput: Bool { isOrderedIn && alpha > 0 && tags.isDisjoint(with: [.hidden, .minimized, .ignoreEvents]) }
-
-    package var resolvedCornerRadii: BezelRadii { cornerRadii ?? .uniform(BezelRadii.standardWindowCorner) }
+    public var acceptsPointerInput: Bool { isOrderedIn && alpha > 0 && tags.isDisjoint(with: [.hidden, .minimized, .ignoreEvents]) }
 }
 
 extension WindowRecord {
@@ -126,7 +102,7 @@ extension WindowRecord {
             self.level = level
             self.alpha = alpha
             title = fields.contains(.title) ? window[kCGWindowName as String] as? String : nil
-            attributes = window[kCGWindowIsOnscreen as String] as? Bool == true ? 1 << 1 : 0
+            isOrderedIn = window[kCGWindowIsOnscreen as String] as? Bool == true
         default: return nil
         }
     }
@@ -141,36 +117,28 @@ extension WindowRecord {
         level = SLSWindowIteratorGetLevel?(window) ?? 0
         title = fields.contains(.title) ? unsafe SLSWindowIteratorCopyTitle?(window)?.takeRetainedValue() as String? : nil
         alpha = SLSWindowIteratorGetAlpha?(window) ?? 1
-        attributes = SLSWindowIteratorGetAttributes?(window) ?? 0
+        isOrderedIn = (SLSWindowIteratorGetAttributes?(window) ?? 0) & (1 << 1) != 0
         tags = WindowTags(rawValue: SLSWindowIteratorGetTags?(window) ?? 0)
         cornerRadii = radii.count == 4 ? BezelRadii(topLeading: radii[0], topTrailing: radii[1], bottomLeading: radii[3], bottomTrailing: radii[2]) : nil
-        spaceMembership = fields.contains(.spaces) ? SkyLightRegistry.spaces(unsafe SLSWindowIteratorCopySpaces?(window)?.takeRetainedValue())?.map(\.id) : nil
+        spaceIDs = fields.contains(.spaces) ? SkyLightRegistry.spaces(unsafe SLSWindowIteratorCopySpaces?(window)?.takeRetainedValue())?.map(\.id) : nil
     }
 }
 
-public struct WindowFilterPolicy: Codable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct WindowFilterPolicy: Codable, Equatable, Sendable {
     public static let standard = Self()
 
     public static let strict = Self(
         allowedLevels: CGWindowLevelForKey(.normalWindow)...CGWindowLevelForKey(.mainMenuWindow) - 1, excludedProcessNames: ["PIPAgent", "NotificationCenter", "notificationcenterui"],
         anyOfTags: [.document, .floating], excludeChildren: true)
 
-    public let minSize: CGSize
-    public let allowedLevels: ClosedRange<Int32>
-    public let excludedPIDs: Set<pid_t>
-    public let excludedProcessNames: Set<String>
-    public let excludedTags: WindowTags
-    public let anyOfTags: WindowTags
-    public let excludeChildren: Bool
-    public let minimumAlpha: Float
-
-    public init(
-        minSize: CGSize = CGSize(width: 48, height: 48), allowedLevels: ClosedRange<Int32> = 0...0, excludedPIDs: Set<pid_t> = [], excludedProcessNames: Set<String> = [],
-        excludedTags: WindowTags = [.minimized], anyOfTags: WindowTags = [], excludeChildren: Bool = false, minimumAlpha: Float = 0.01
-    ) {
-        (self.minSize, self.allowedLevels, self.excludedPIDs, self.excludedProcessNames) = (minSize, allowedLevels, excludedPIDs, excludedProcessNames)
-        (self.excludedTags, self.anyOfTags, self.excludeChildren, self.minimumAlpha) = (excludedTags, anyOfTags, excludeChildren, minimumAlpha)
-    }
+    public var minSize: CGSize = CGSize(width: 48, height: 48)
+    public var allowedLevels: ClosedRange<Int32> = 0...0
+    public var excludedPIDs: Set<pid_t> = []
+    public var excludedProcessNames: Set<String> = []
+    public var excludedTags: WindowTags = [.minimized]
+    public var anyOfTags: WindowTags = []
+    public var excludeChildren: Bool = false
+    public var minimumAlpha: Float = 0.01
 
     public func matches(_ record: WindowRecord, processName: String? = nil) -> Bool {
         allowedLevels.contains(record.level) && !excludedPIDs.contains(record.ownerPID) && processName.map(excludedProcessNames.contains) != true && record.alpha >= minimumAlpha
@@ -181,19 +149,17 @@ public struct WindowFilterPolicy: Codable, Equatable, Sendable {
 
 // --- [SPACES]
 
-package struct SpaceAttributes: OptionSet, Hashable, Sendable {
-    package static let orderedIn = Self(rawValue: 1 << 0)
+@MemberwiseInit(.public) public struct SpaceAttributes: OptionSet, Hashable, Sendable {
+    public static let orderedIn = Self(rawValue: 1 << 0)
 
-    package let rawValue: UInt64
-
-    package init(rawValue: UInt64) { self.rawValue = rawValue }
+    public let rawValue: UInt64
 }
 
 public enum NativeSpaceTarget: Hashable, Sendable {
     case space(Int)
     case previous
     case next
-    case spaceID(UInt64)
+    case spaceID(SpaceRecord.ID)
 
     package var symbolicHotKeyID: UInt32? {
         switch self {
@@ -206,52 +172,40 @@ public enum NativeSpaceTarget: Hashable, Sendable {
 }
 
 public struct SpaceRecord: Hashable, Sendable, Identifiable {
-    public let id: UInt64
+    public let id: Tagged<Space, UInt64>
     package internal(set) var rawType: UInt32 = 0
-    package internal(set) var attributes: SpaceAttributes = []
+    public internal(set) var attributes: SpaceAttributes = []
 
     public var isManaged: Bool { rawType == 0 }
     public var isFullscreen: Bool { rawType == 4 }
     public var isOrderedIn: Bool { attributes.contains(.orderedIn) }
 }
 
-public struct ManagedDisplayRecord: Hashable, Sendable {
-    public enum Activation: Hashable, Sendable {
-        case current(UInt64)
+@MemberwiseInit(.public) public struct ManagedDisplayRecord: Hashable, Sendable {
+    @CasePathable @dynamicMemberLookup public enum Activation: Hashable, Sendable {
+        case current(SpaceRecord.ID)
         case transitioning
         case unavailable
     }
 
     public let displayUUID: UUID
-    public let spaces: [SpaceRecord]
+    public let spaces: IdentifiedArrayOf<SpaceRecord>
     public let activation: Activation
 
-    init(displayUUID: UUID, spaces: [SpaceRecord], activation: Activation) {
-        self.displayUUID = displayUUID
-        self.spaces = spaces
-        self.activation = activation
+    init(displayUUID: UUID, spaces: IdentifiedArrayOf<SpaceRecord>, currentSpaceID: SpaceRecord.ID? = nil) {
+        self.init(displayUUID: displayUUID, spaces: spaces, activation: currentSpaceID.flatMap { id in spaces[id: id] }.map { space in .current(space.id) } ?? .unavailable)
     }
 
-    init(displayUUID: UUID, spaces: [SpaceRecord], currentSpaceID: UInt64? = nil) {
-        let activation = currentSpaceID.flatMap { id in spaces.contains { $0.id == id } ? Activation.current(id) : nil } ?? .unavailable
-        self.init(displayUUID: displayUUID, spaces: spaces, activation: activation)
-    }
+    public var showsFullScreenSpace: Bool { activation.current.flatMap { id in spaces[id: id] }?.isFullscreen == true }
 
-    public var currentSpaceID: UInt64? {
-        switch activation {
-        case .current(let id): id
-        case .transitioning, .unavailable: nil
-        }
-    }
+    public var managedSpaceIDs: [SpaceRecord.ID] { spaces.compactMap { space in space.isManaged && space.id != 0 ? space.id : nil } }
 
-    public var managedSpaceIDs: [UInt64] { spaces.compactMap { $0.isManaged && $0.id != 0 ? $0.id : nil } }
-
-    func spaceID(for target: NativeSpaceTarget) -> UInt64? {
+    func spaceID(for target: NativeSpaceTarget) -> SpaceRecord.ID? {
         switch target {
         case .space(let ordinal): ordinal > 0 ? managedSpaceIDs.dropFirst(ordinal - 1).first : nil
-        case .spaceID(let id): id != 0 && spaces.contains { $0.id == id } ? id : nil
+        case .spaceID(let id): id == 0 ? nil : spaces[id: id]?.id
         case .previous, .next:
-            spaces.firstIndex { $0.id == currentSpaceID }.flatMap { current in
+            activation.current.flatMap { id in spaces.index(id: id) }.flatMap { current in
                 let index = current + (target == .next ? 1 : -1)
                 return spaces.indices.contains(index) && spaces[index].id != 0 ? spaces[index].id : nil
             }
@@ -261,25 +215,34 @@ public struct ManagedDisplayRecord: Hashable, Sendable {
 
 public struct NativeSpaceSwitch: Codable, Equatable, Sendable {
     public let displayUUID: UUID
-    public let fromSpaceID: UInt64
-    public let spaceID: UInt64
+    public let fromSpaceID: SpaceRecord.ID
+    public let spaceID: SpaceRecord.ID
 
     public var changed: Bool { fromSpaceID != spaceID }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-package enum SymbolicHotKeys {
-    package static func isEnabled(_ hotKeyID: UInt32) -> Bool? { CGSIsSymbolicHotKeyEnabled?(hotKeyID) }
-
-    package static func setEnabled(_ hotKeyID: UInt32, enabled: Bool) throws(WindowServerError) { try WindowServerError.check(CGSSetSymbolicHotKeyEnabled?(hotKeyID, enabled) ?? .notImplemented) }
-}
-
 extension ServerConnection {
+
+    // --- [SYMBOLIC_HOTKEYS]
+
+    public static var symbolicHotKeys: [UInt32: (keyCode: CGKeyCode, flags: CGEventFlags)] {
+        let assigned = (0..<512 as Range<UInt32>).compactMap { id -> (UInt32, (keyCode: CGKeyCode, flags: CGEventFlags))? in
+            var (character, keyCode, modifiers): (UInt16, CGKeyCode, UInt64) = (0, .max, 0)
+            let status = unsafe CGSGetSymbolicHotKeyValue?(id, &character, &keyCode, &modifiers)
+            return status == .success && keyCode != .max ? (id, (keyCode, CGEventFlags(rawValue: modifiers))) : nil
+        }
+        return Dictionary(uniqueKeysWithValues: assigned)
+    }
+
+    public static func isSymbolicHotKeyEnabled(_ id: UInt32) -> Bool? { CGSIsSymbolicHotKeyEnabled?(id) }
+
+    public static func setSymbolicHotKey(_ id: UInt32, enabled: Bool) throws(WindowServerError) { try WindowServerError.check(CGSSetSymbolicHotKeyEnabled?(id, enabled) ?? .notImplemented) }
 
     // --- [WINDOWS]
 
-    package static var stackedWindows: [WindowRecord] { SkyLightRegistry.publicWindows([], reading: [.onscreen]) ?? [] }
+    public static var stackedWindowIDs: [CGWindowID] { SkyLightRegistry.stackedWindowIDs() }
 
     package static var statusItemHosts: [pid_t: Set<CGWindowID>] {
         let level = CGWindowLevelForKey(.mainMenuWindow)
@@ -287,31 +250,46 @@ extension ServerConnection {
         return Dictionary(grouping: bars, by: \.ownerPID).mapValues { owned in Set(owned.map(\.id)) }
     }
 
-    public func observedWindows(_ ids: [CGWindowID] = [], reading fields: WindowRecord.Fields = .all) -> [WindowRecord]? { withQueryConnection { queryID in transport.windows(queryID, ids, fields) } }
-
-    package func windows(_ ids: [CGWindowID] = [], reading fields: WindowRecord.Fields = .all) -> [WindowRecord] { observedWindows(ids, reading: fields) ?? [] }
-
-    public func window(id: CGWindowID, reading fields: WindowRecord.Fields = .all) -> WindowRecord? { id == kCGNullWindowID ? nil : windows([id], reading: fields).first { record in record.id == id } }
-
-    public func windows(matching policy: WindowFilterPolicy, on spaceID: UInt64? = nil, reading fields: WindowRecord.Fields = []) -> [WindowRecord] {
-        observedWindows(matching: policy, on: spaceID, reading: fields) ?? []
+    public func windows(
+        _ ids: [CGWindowID]? = nil, matching policy: WindowFilterPolicy? = nil, on spaceID: SpaceRecord.ID? = nil, reading fields: WindowRecord.Fields = .all
+    ) throws(WindowServerError) -> IdentifiedArrayOf<WindowRecord> {
+        let wanted = fields.union(spaceID == nil ? [] : .spaces)
+        let records: [WindowRecord]? = ids?.isEmpty == true ? [] : withQueryConnection { queryID in transport.windows(queryID, ids ?? [], wanted) }
+        let listed: IdentifiedArrayOf<WindowRecord> =
+            switch records {
+            case let records?: IdentifiedArray(records) { first, _ in first }
+            case nil: throw .unanswered
+            }
+        let present = spaceID.map { space in listed.filter { record in record.spaceIDs?.contains(space) == true } } ?? listed
+        return policy.map { policy -> IdentifiedArrayOf<WindowRecord> in
+            let owners: Set<pid_t> = policy.excludedProcessNames.isEmpty ? [] : Set(present.map(\.ownerPID))
+            let names = Dictionary(uniqueKeysWithValues: owners.compactMap { pid in processDisplayName(of: pid).map { name in (pid, name) } })
+            return present.filter { record in policy.matches(record, processName: names[record.ownerPID]) }
+        } ?? present
     }
 
-    package func observedWindows(matching policy: WindowFilterPolicy, on spaceID: UInt64? = nil, reading fields: WindowRecord.Fields = []) -> [WindowRecord]? {
-        observedWindows(reading: fields.union(spaceID == nil ? [] : .spaces)).map { observed in
-            let records = observed.filter { record in spaceID.map(record.spaceIDs.contains) ?? true }
-            let owners: Set<pid_t> = policy.excludedProcessNames.isEmpty ? [] : Set(records.map(\.ownerPID))
-            let names = Dictionary(uniqueKeysWithValues: owners.compactMap { pid in processDisplayName(of: pid).map { name in (pid, name) } })
-            return records.filter { record in policy.matches(record, processName: names[record.ownerPID]) }
+    public func window(id: CGWindowID, reading fields: WindowRecord.Fields = .all) throws(WindowServerError) -> WindowRecord? {
+        try windows(id == kCGNullWindowID ? [] : [id], reading: fields)[id: id]
+    }
+
+    public func window(at point: CGPoint) throws(WindowServerError) -> WindowRecord? {
+        let struck =
+            switch hit(at: point) {
+            case let hit?: try window(id: hit.id)
+            case nil: WindowRecord?.none
+            }
+        return switch struck {
+        case let window?: window
+        case nil: try windows(reading: [.onscreen]).first { record in record.bounds.contains(point) && record.acceptsPointerInput }
         }
     }
 
-    public func window(at point: CGPoint, excluding excludedID: CGWindowID? = nil) -> WindowRecord? {
-        let hit = hit(at: point).flatMap { hit in hit.id == excludedID ? nil : window(id: hit.id) }
-        return hit ?? windows(reading: [.onscreen]).first { record in record.id != excludedID && record.bounds.contains(point) && record.acceptsPointerInput }
+    @MainActor public func window(at point: CGPoint, below id: CGWindowID) throws(WindowServerError) -> WindowRecord? {
+        let number = NSWindow.windowNumber(at: point.applying(.quartzToAppKit), belowWindowWithWindowNumber: Int(id))
+        return try window(id: CGWindowID(exactly: number) ?? kCGNullWindowID)
     }
 
-    package func hit(at point: CGPoint) -> WindowHit? { withQueryConnection { queryID in transport.windowAt(point, queryID) } }
+    public func hit(at point: CGPoint) -> WindowHit? { withQueryConnection { queryID in transport.windowAt(point, queryID) } }
 
     // --- [SPACES]
 
@@ -319,18 +297,18 @@ extension ServerConnection {
 
     public func managedDisplays() -> [ManagedDisplayRecord] { withQueryConnection(transport.managedDisplays) }
 
-    package func currentSpacesByDisplay() -> [UUID: UInt64] {
-        Dictionary(managedDisplays().compactMap { display in display.currentSpaceID.map { spaceID in (display.displayUUID, spaceID) } }, uniquingKeysWith: { first, _ in first })
+    public func currentSpacesByDisplay() -> [UUID: SpaceRecord.ID] {
+        Dictionary(managedDisplays().compactMap { display in display.activation.current.map { spaceID in (display.displayUUID, spaceID) } }) { first, _ in first }
     }
 
-    public func spaceMembership(of windowID: CGWindowID) -> [UInt64]? { windowID == kCGNullWindowID ? nil : withQueryConnection { queryID in transport.windowSpaces(queryID, windowID, 0x7) } }
+    public func spaceMembership(of windowID: CGWindowID) -> [SpaceRecord.ID]? { windowID == kCGNullWindowID ? nil : withQueryConnection { queryID in transport.windowSpaces(queryID, windowID, 0x7) } }
 
     @discardableResult public func switchSpace(
         to target: NativeSpaceTarget, settlingWithin timeout: Duration, on displayUUID: UUID? = nil, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) -> NativeSpaceSwitch {
-        try WindowServerError.catching { try Task.checkCancellation() }
+        try WindowServerError.checkCancellation()
         let resolved = try await destination(of: target, on: displayUUID)
-        try WindowServerError.catching { try Task.checkCancellation() }
+        try WindowServerError.checkCancellation()
 
         switch resolved.spaceID {
         case resolved.fromSpaceID: return resolved
@@ -339,11 +317,11 @@ extension ServerConnection {
             let workspaceChanges = transport.spaceChanges()
             let submitted = transport.setCurrentSpace(sharedConnectionID, resolved.displayUUID, resolved.spaceID)
             try WindowServerError.check(submitted ? .success : .cannotComplete)
-            let active: @Sendable () -> UInt64? = { [self] in managedDisplays().first { display in display.displayUUID == resolved.displayUUID }?.currentSpaceID }
+            let active: @Sendable () -> SpaceRecord.ID? = { [self] in managedDisplays().first { display in display.displayUUID == resolved.displayUUID }?.activation.current }
             switch active() {
             case resolved.spaceID: return resolved
             case _ where timeout > .zero:
-                _ = await Task.withTimeout(timeout, clock: clock) {
+                _ = await Task.withDeadline(in: timeout, clock: clock) {
                     await withTaskGroup(of: Bool.self) { group in
                         group.addTask { await workspaceChanges.contains { _ in active() == resolved.spaceID } }
                         switch serverChanges {
@@ -362,10 +340,10 @@ extension ServerConnection {
                 }
             default: ()
             }
-            try WindowServerError.catching { try Task.checkCancellation() }
+            try WindowServerError.checkCancellation()
             return switch active() {
             case resolved.spaceID: resolved
-            default: throw WindowServerError(.unansweredMayHaveRun)
+            default: throw WindowServerError.unansweredMayHaveRun
             }
         }
     }
@@ -377,20 +355,20 @@ extension ServerConnection {
             switch (layout, displayUUID, target) {
             case (.shared(let primary), _, _): primary.flatMap { uuid in displays.first { display in display.displayUUID == uuid } }.map { [$0] } ?? displays
             case (.separate, let uuid?, _): displays.filter { display in display.displayUUID == uuid }
-            case (.separate, nil, .spaceID(let id)): displays.filter { display in display.spaces.contains { space in space.id == id } }
+            case (.separate, nil, .spaceID(let id)): displays.filter { display in display.spaces[id: id] != nil }
             case (.separate, nil, .space), (.separate, nil, .previous), (.separate, nil, .next): displays
             }
         let display = candidates.count == 1 ? candidates.first : nil
         return switch (display, display?.activation, display?.spaceID(for: target)) {
         case (let display?, .current(let current)?, let spaceID?): NativeSpaceSwitch(displayUUID: display.displayUUID, fromSpaceID: current, spaceID: spaceID)
-        case (_, .current?, _): throw WindowServerError(.refused)
-        case (_, .transitioning?, _): throw WindowServerError(.refused)
-        case (_, .unavailable?, _): throw WindowServerError(.unanswered)
-        case (_, nil, _): throw candidates.isEmpty ? WindowServerError(.absent) : WindowServerError(.refused)
+        case (_, .current?, _): throw WindowServerError.refused
+        case (_, .transitioning?, _): throw WindowServerError.refused
+        case (_, .unavailable?, _): throw WindowServerError.unanswered
+        case (_, nil, _): throw candidates.isEmpty ? WindowServerError.absent : WindowServerError.refused
         }
     }
 
-    package func submitSpaceVisibility(_ visible: Bool, spaceIDs: [UInt64]) throws(WindowServerError) {
+    package func submitSpaceVisibility(_ visible: Bool, spaceIDs: [SpaceRecord.ID]) throws(WindowServerError) {
         try WindowServerError.check(spaceIDs.isEmpty || transport.setSpacesVisible(sharedConnectionID, spaceIDs, visible) ? .success : .cannotComplete)
     }
 }
@@ -418,9 +396,15 @@ extension SkyLightRegistry {
         }
         return query(ids).map { primary in
             let seen = Set(primary.map(\.id))
-            let missing = ids.isEmpty ? (publicWindows([], reading: [.onscreen]) ?? []).map(\.id).filter { id in !seen.contains(id) } : []
+            let missing = ids.isEmpty ? stackedWindowIDs().filter { id in !seen.contains(id) } : []
             return missing.isEmpty ? primary : primary + (query(missing) ?? [])
         } ?? publicWindows(ids, reading: fields)
+    }
+
+    static func stackedWindowIDs() -> [CGWindowID] {
+        cg_window_list_create(CGWindowListOption.optionOnScreenOnly.rawValue, kCGNullWindowID).map { list in
+            (0..<CFArrayGetCount(list)).map { index in unsafe CGWindowID(truncatingIfNeeded: UInt(bitPattern: CFArrayGetValueAtIndex(list, index))) }
+        } ?? []
     }
 
     static func publicWindows(_ ids: [CGWindowID], reading fields: WindowRecord.Fields = []) -> [WindowRecord]? {
@@ -464,12 +448,13 @@ extension SkyLightRegistry {
                 (SLSManagedDisplayIteratorGetUUIDBytes?(display)).map { bytes in
                     let uuid = withUnsafeBytes(of: bytes) { raw in unsafe UUID(uuid: raw.loadUnaligned(as: uuid_t.self)) }
                     let identity = uuid.uuidString as CFString
-                    let rows = spaces(unsafe SLSManagedDisplayIteratorCopyManagedSpaces?(display)?.takeRetainedValue()) ?? []
+                    let rows = IdentifiedArray(spaces(unsafe SLSManagedDisplayIteratorCopyManagedSpaces?(display)?.takeRetainedValue()) ?? []) { first, _ in first }
                     let activation: ManagedDisplayRecord.Activation =
                         switch SLSManagedDisplayIsAnimating?(connectionID, identity) {
                         case .some(true): .transitioning
                         case .some(false):
-                            (SLSManagedDisplayGetCurrentSpace?(connectionID, identity)).flatMap { current in rows.contains { $0.id == current } ? .current(current) : nil } ?? .unavailable
+                            (SLSManagedDisplayGetCurrentSpace?(connectionID, identity)).map(SpaceRecord.ID.init(rawValue:)).flatMap { current in rows[id: current] }.map { space in .current(space.id) }
+                                ?? .unavailable
                         case nil: .unavailable
                         }
                     return ManagedDisplayRecord(displayUUID: uuid, spaces: rows, activation: activation)
@@ -482,7 +467,8 @@ extension SkyLightRegistry {
         (SLSSpaceIteratorAdvance == nil || SLSSpaceIteratorGetSpaceID == nil ? nil : iterator).map { spaces in
             sequence(state: spaces) { iterator in SLSSpaceIteratorAdvance?(iterator) == true ? iterator : nil }.compactMap { space in
                 (SLSSpaceIteratorGetSpaceID?(space)).flatMap { id in
-                    id == 0 ? nil : SpaceRecord(id: id, rawType: SLSSpaceIteratorGetType?(space) ?? 0, attributes: SpaceAttributes(rawValue: SLSSpaceIteratorGetAttributes?(space) ?? 0))
+                    id == 0
+                        ? nil : SpaceRecord(id: .init(rawValue: id), rawType: SLSSpaceIteratorGetType?(space) ?? 0, attributes: SpaceAttributes(rawValue: SLSSpaceIteratorGetAttributes?(space) ?? 0))
                 }
             }
         }

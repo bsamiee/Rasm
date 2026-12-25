@@ -1,6 +1,6 @@
-import { readFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { argv, stdout } from 'node:process';
+import source parser from 'sh-syntax/main.wasm';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -15,9 +15,9 @@ const hooks = registerHooks({
 const { Shell } = await import('@rasm/shell/shell');
 hooks.deregister();
 const [{ layer }, { Effect, FileSystem, Formatter }, { getProcessor }] = await Promise.all([import('@effect/platform-node/NodeServices'), import('effect'), import('sh-syntax/sync')]);
-const shell = Effect.runSync(Shell.make({ processor: getProcessor(new WebAssembly.Module(await readFile(new URL(import.meta.resolve('sh-syntax/main.wasm'))))) }).pipe(Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})), Effect.provide(layer)));
+const shell = Effect.runSync(Shell.make({ processor: getProcessor(parser) }).pipe(Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})), Effect.provide(layer)));
 const [binary = '', source = ''] = argv.slice(2);
-const dialect = await Effect.runPromise(shell.dialect({ shell: binary, environment: {}, timeout: '2 minutes' }).pipe(Effect.provide(layer)));
+const dialect = await Effect.runPromise(shell.dialect({ binary, environment: {}, timeout: '2 minutes' }).pipe(Effect.provide(layer)));
 const globals = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask', 'fetch'];
 globals.forEach((name) => {
     Reflect.deleteProperty(globalThis, name);

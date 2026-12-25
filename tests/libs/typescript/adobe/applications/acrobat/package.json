@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-acrobat",
     "private": true,
-    "description": "@rasm/acrobat suites over dialog suppression membrane rules and ES5 envelope execution",
+    "description": "Suites of @rasm/acrobat over its dialog rules, the proxies between script and Acrobat, and ES5 script runs",
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",

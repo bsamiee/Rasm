@@ -16,11 +16,13 @@ interface Drawing {
     readonly points: Array.NonEmptyReadonlyArray<Point>;
     readonly mode: SelectionType;
     readonly bounds: Bounds;
-    readonly pressured: boolean;
+    readonly simulatePressure: boolean;
+    readonly feather: number | undefined;
+    readonly antiAlias: boolean | undefined;
 }
-interface Route {
+interface DrawingMethod {
     readonly member: string;
-    readonly selects: boolean;
+    readonly takes: { readonly modifiers: boolean; readonly soft: boolean };
     readonly draw: (drawing: Drawing) => Effect.Effect<unknown, ObjectModelError>;
 }
 
@@ -31,25 +33,25 @@ class PhotoshopTool extends Data.Class<Effect.Success<typeof Photoshop.activeToo
     static readonly active = Effect.map(Photoshop.activeTool, (tool) => new PhotoshopTool(tool));
 
     options() {
-        return Effect.map(this.#held(), (held) => listOptions(held, []));
+        return Effect.map(this.#readOptions(), (held) => listOptions(held, []));
     }
     set(path: Path, value: Value) {
         const { id } = this;
-        return this.#held().pipe(
+        return this.#readOptions().pipe(
             Effect.flatMap((held) => Effect.fromResult(replaceOption(held, path, value))),
-            Effect.flatMap((replaced) => Photoshop.modal(`option ${path.join(' ')} of tool ${id}`, () => Photoshop.play([{ _obj: 'set', _target: [{ _ref: id }], to: Struct.pick(replaced, ['_obj', Array.headNonEmpty(path)]) }]))),
+            Effect.flatMap((descriptor) => Photoshop.executeAsModal(`option ${path.join(' ')} of tool ${id}`, () => Photoshop.batchPlay([{ _obj: 'set', _target: [{ _ref: id }], to: Struct.pick(descriptor, ['_obj', Array.headNonEmpty(path)]) }]))),
             Effect.asVoid,
         );
     }
-    draw({ points, modifiers = [] }: { readonly points: Array.NonEmptyReadonlyArray<Point>; readonly modifiers?: readonly ('option' | 'shift')[] | undefined }) {
+    draw({ points, modifiers = [], feather, antiAlias }: { readonly points: Array.NonEmptyReadonlyArray<Point>; readonly modifiers?: readonly ('option' | 'shift')[] | undefined; readonly feather?: number | undefined; readonly antiAlias?: boolean | undefined }) {
         const { classId, label } = this;
         return Effect.gen(function* () {
             const host = yield* Photoshop;
             const document = yield* Effect.fromOption(Option.fromNullishOr(host.app.activeDocument), ObjectModelError.unavailable('active document'));
-            const routes = routesOf(host);
-            const { member, selects, draw } = yield* Effect.fromOption(Record.get(routes, classId), SearchError.from({ _tag: 'Missing' }, 'tool Photoshop draws through a member', { query: classId, candidates: Record.keys(routes) }));
+            const methods = drawingMethods(host);
+            const { member, takes, draw } = yield* Effect.fromOption(Record.get(methods, classId), SearchError.from({ _tag: 'Missing' }, 'tool Photoshop draws through a member', { query: classId, candidates: Record.keys(methods) }));
             const { SelectionType: modes } = host.constants;
-            const pressured = new Set(Array.map(points, (point) => point[2])).size > 1;
+            const simulatePressure = new Set(Array.map(points, (point) => point[2])).size > 1;
             const mode = Match.value({ shift: modifiers.includes('shift'), option: modifiers.includes('option') }).pipe(
                 Match.when({ shift: true, option: true }, () => modes.INTERSECT),
                 Match.when({ shift: true }, () => modes.EXTEND),
@@ -58,13 +60,13 @@ class PhotoshopTool extends Data.Class<Effect.Success<typeof Photoshop.activeToo
             );
             const [[x0, y0], [x1, y1]] = [Array.headNonEmpty(points), Array.lastNonEmpty(points)];
             const bounds = yield* Effect.orDie(decodeBounds({ left: Math.min(x0, x1), top: Math.min(y0, y1), right: Math.max(x0, x1), bottom: Math.max(y0, y1) }));
-            yield* Photoshop.commit(label, draw({ document, points, mode, bounds, pressured }));
-            const approximated = { 'pressure as a taper': pressured, modifiers: !selects && modifiers.length > 0 };
-            return { member, approximated: Struct.keys(approximated).filter((lost) => approximated[lost]) };
+            yield* Photoshop.commit(label, draw({ document, points, mode, bounds, simulatePressure, feather, antiAlias }));
+            const approximated = { 'pressure as a taper': simulatePressure, modifiers: !takes.modifiers && modifiers.length > 0, 'feather of the tool': takes.soft && feather === undefined, 'smoothing of the tool': takes.soft && antiAlias === undefined };
+            return { member, approximated: Struct.keys(approximated).filter((aspect) => approximated[aspect]) };
         });
     }
 
-    #held() {
+    #readOptions() {
         const { id } = this;
         return Effect.zip(Photoshop.activeTool, Photoshop.readProperties(ToolOptions)).pipe(
             Effect.filterOrFail(
@@ -90,44 +92,47 @@ const readOption = Match.type<unknown>().pipe(
     Match.when(Schema.is(Schema.Struct({ _enum: Schema.String, _value: Schema.String })), ({ _enum, _value: value }) => ({ kind: 'choice', value, encode: (_value) => ({ _enum, _value }) })),
     Match.option,
 );
-const listOptions = (descriptor: typeof Descriptor.Type, above: readonly string[]): readonly { readonly path: Path; readonly kind: 'choice' | 'measure' | 'number' | 'text' | 'toggle'; readonly value: Value }[] =>
+const listOptions = (descriptor: typeof Descriptor.Type, parentPath: readonly string[]): readonly { readonly path: Path; readonly kind: 'choice' | 'measure' | 'number' | 'text' | 'toggle'; readonly value: Value }[] =>
     Record.toEntries(Struct.omit(descriptor, ['_obj'])).flatMap(([key, value]) => {
-        const path = Array.append(above, key);
+        const path = Array.append(parentPath, key);
         return Option.match(readOption(value), { onSome: ({ kind, value: stated }) => [{ path, kind, value: stated }], onNone: () => (isDescriptor(value) ? listOptions(value, path) : []) });
     });
-const replaceOption = (descriptor: typeof Descriptor.Type, [key, ...below]: Path, to: Value): Result.Result<typeof Descriptor.Type, SearchError | ObjectModelError> => {
+const replaceOption = (descriptor: typeof Descriptor.Type, [key, ...rest]: Path, to: Value): Result.Result<typeof Descriptor.Type, SearchError | ObjectModelError> => {
     const { _obj: owner, ...held } = descriptor;
     const value = held[key];
     const unmatched = Result.fail(SearchError.from({ _tag: 'Missing' }, `option of ${owner}`, { query: key, candidates: Record.keys(held) })());
-    return Array.match(below, {
+    return Array.match(rest, {
         onEmpty: () =>
             Record.has(held, key)
                 ? readOption(value).pipe(
-                      Option.filter((stated) => typeof stated.value === typeof to),
+                      Option.filter((option) => typeof option.value === typeof to),
                       Option.map(({ encode }) => ({ ...descriptor, [key]: encode(to) })),
                       Result.fromOption(() => ObjectModelError.invalid(`option ${key} of ${owner} holds ${Formatter.format(value)}, received ${typeof to}`)()),
                   )
                 : unmatched,
-        onNonEmpty: (deeper) => (isDescriptor(value) ? Result.map(replaceOption(value, deeper, to), (inner) => ({ ...descriptor, [key]: inner })) : unmatched),
+        onNonEmpty: (path) => (isDescriptor(value) ? Result.map(replaceOption(value, path, to), (inner) => ({ ...descriptor, [key]: inner })) : unmatched),
     });
 };
 
 // --- [STROKES]
 
 const decodeBounds = Schema.decodeUnknownEffect(Schema.declare((input: unknown): input is Bounds => Schema.is(Schema.Struct(Struct.Record(['left', 'top', 'right', 'bottom'], Schema.Finite)))(input)));
-const through = (member: string, selects: boolean, draw: (drawing: Drawing) => Promise<unknown>): Route => ({ member, selects, draw: (drawing) => Effect.tryPromise({ try: () => draw(drawing), catch: ObjectModelError.refused(member) }) });
-const selecting = (member: 'selectRectangle' | 'selectEllipse' | 'selectPolygon' | 'selectRow' | 'selectColumn', draw: (drawing: Drawing) => Promise<unknown>) => through(`Selection.${member}`, true, draw);
-const routesOf = ({ app, constants }: Pick<Photoshop['Service'], 'app' | 'constants'>): Record.ReadonlyRecord<string, Route> => {
-    const polygon = selecting('selectPolygon', ({ document, points, mode }) =>
+const drawWith = (member: string, takes: DrawingMethod['takes'], draw: (drawing: Drawing) => Promise<unknown>): DrawingMethod => ({ member, takes, draw: (drawing) => Effect.tryPromise({ try: () => draw(drawing), catch: ObjectModelError.refused(member) }) });
+const selectSoft = (member: 'selectRectangle' | 'selectEllipse' | 'selectPolygon', draw: (drawing: Drawing) => Promise<unknown>) => drawWith(`Selection.${member}`, { modifiers: true, soft: true }, draw);
+const selectLine = (member: 'selectRow' | 'selectColumn', draw: (drawing: Drawing) => Promise<unknown>) => drawWith(`Selection.${member}`, { modifiers: true, soft: false }, draw);
+const drawingMethods = ({ app, constants }: Pick<Photoshop['Service'], 'app' | 'constants'>): Record.ReadonlyRecord<string, DrawingMethod> => {
+    const polygon = selectSoft('selectPolygon', ({ document, points, mode, feather, antiAlias }) =>
         document.selection.selectPolygon(
             Array.map(points, ([x, y]) => ({ x, y })),
             mode,
+            feather,
+            antiAlias,
         ),
     );
-    const stroke = (tool: (typeof constants)['ToolType'][keyof (typeof constants)['ToolType']]): Route => ({
+    const stroke = (tool: (typeof constants)['ToolType'][keyof (typeof constants)['ToolType']]): DrawingMethod => ({
         member: `PathItem.strokePath ${tool}`,
-        selects: false,
-        draw: Effect.fnUntraced(function* ({ document, points, pressured }) {
+        takes: { modifiers: false, soft: false },
+        draw: Effect.fnUntraced(function* ({ document, points, simulatePressure }) {
             const names = new Set(Array.makeBy(document.pathItems.length, (index) => document.pathItems[index]?.name));
             const name = yield* pipe(
                 Array.makeBy(names.size + 1, (index) => `${tool} ${index}`),
@@ -136,7 +141,7 @@ const routesOf = ({ app, constants }: Pick<Photoshop['Service'], 'app' | 'consta
                 Effect.orDie,
             );
             const refused = ObjectModelError.refused(`path ${name}`);
-            const added = yield* Effect.acquireRelease(
+            const path = yield* Effect.acquireRelease(
                 Effect.try({
                     try: () => {
                         const entireSubPath = Array.map(points, ([x, y]) => Object.assign(new app.PathPointInfo(), { ...Struct.Record(['anchor', 'leftDirection', 'rightDirection'], [x, y]), kind: constants.PointKind.CORNERPOINT }));
@@ -147,17 +152,17 @@ const routesOf = ({ app, constants }: Pick<Photoshop['Service'], 'app' | 'consta
                 }),
                 (item) => Effect.orDie(Effect.tryPromise({ try: () => item.remove(), catch: refused })),
             );
-            yield* Effect.tryPromise({ try: () => added.strokePath(tool, pressured), catch: ObjectModelError.refused(`strokePath of path ${name} with ${tool}`) });
+            yield* Effect.tryPromise({ try: () => path.strokePath(tool, simulatePressure), catch: ObjectModelError.refused(`strokePath of path ${name} with ${tool}`) });
         }, Effect.scoped),
     });
     return {
-        marqueeRectTool: selecting('selectRectangle', ({ document, mode, bounds }) => document.selection.selectRectangle(bounds, mode)),
-        marqueeEllipTool: selecting('selectEllipse', ({ document, mode, bounds }) => document.selection.selectEllipse(bounds, mode)),
-        marqueeSingleRowTool: selecting('selectRow', ({ document, mode, points }) => document.selection.selectRow(Array.lastNonEmpty(points)[1], mode)),
-        marqueeSingleColumnTool: selecting('selectColumn', ({ document, mode, points }) => document.selection.selectColumn(Array.lastNonEmpty(points)[0], mode)),
+        marqueeRectTool: selectSoft('selectRectangle', ({ document, mode, bounds, feather, antiAlias }) => document.selection.selectRectangle(bounds, mode, feather, antiAlias)),
+        marqueeEllipTool: selectSoft('selectEllipse', ({ document, mode, bounds, feather, antiAlias }) => document.selection.selectEllipse(bounds, mode, feather, antiAlias)),
+        marqueeSingleRowTool: selectLine('selectRow', ({ document, mode, points }) => document.selection.selectRow(Array.lastNonEmpty(points)[1], mode)),
+        marqueeSingleColumnTool: selectLine('selectColumn', ({ document, mode, points }) => document.selection.selectColumn(Array.lastNonEmpty(points)[0], mode)),
         lassoTool: polygon,
         polySelTool: polygon,
-        moveTool: through('Layer.translate', false, ({ document, points }) => {
+        moveTool: drawWith('Layer.translate', { modifiers: false, soft: false }, ({ document, points }) => {
             const [[x0, y0], [x1, y1]] = [Array.headNonEmpty(points), Array.lastNonEmpty(points)];
             return Promise.all(document.activeLayers.map((layer) => layer.translate(x1 - x0, y1 - y0)));
         }),

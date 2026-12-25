@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { checkouts } from '@rasm/nx/checkouts';
 import { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect } from 'effect';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ const it = Workspace.it.extend('history', async ({ workspace }) => {
         fork,
         commit,
         read: (tree: string, file: string) => (existsSync(join(tree, file)) ? readFileSync(join(tree, file), 'utf-8') : undefined),
-        checked: <A>(base: string, use: (tree: string, sides: Effect.Success<ReturnType<typeof checkouts>>) => A) =>
+        checkOut: <A>(base: string, use: (tree: string, sides: Effect.Success<ReturnType<typeof checkouts>>) => A) =>
             Runtime(
                 checkouts(workspace.context(task), { base }).pipe(
                     Effect.map((sides) => use(sides.base.root, sides)),
@@ -41,14 +41,22 @@ const it = Workspace.it.extend('history', async ({ workspace }) => {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('checkouts', () => {
-    it('checks out the merge base of HEAD and the ref, its variables below the workspace pointing into it, beside the workspace as it is', async ({ workspace, history: { fork, read, checked } }) => {
-        const observed = await checked('upstream', (tree, { base, head }) => ({ sha: base.sha, inputs: [base, head].map(({ root }) => read(root, 'input.txt')), cache: base.environment['CACHE_DIR'] === join(tree, '.cache'), head }));
+    it('checks out the merge base of HEAD and the ref, its variables below the workspace pointing into it, beside the workspace as it is', async ({ workspace, history: { fork, read, checkOut } }) => {
+        const observed = await checkOut('upstream', (tree, { base, head }) => ({ sha: base.sha, inputs: [base, head].map(({ root }) => read(root, 'input.txt')), cache: base.environment['CACHE_DIR'] === join(tree, '.cache'), head }));
 
         expect(observed).toStrictEqual({ sha: fork, inputs: ['fork', 'head'], cache: true, head: { root: workspace.root, environment: {} } });
     });
 
-    it('moves the one tree of the repository between merge bases, keeping what a run built, dropping what it left untracked, and reading the root files Git ignores from the workspace', async ({ workspace, history: { commit, read, checked } }) => {
-        const first = await checked('upstream', (tree) => {
+    it('maps each path below one checkout to its place in another, those that already stand there and those of the machine as they are', ({ workspace }) => {
+        const { root } = workspace;
+        const tree = join(root, '.cache', 'merge-base');
+        vi.stubEnv('PATH', [join(root, 'node_modules', '.bin'), join(tree, 'tools'), dirname(root), `${root}-beside`].join(delimiter));
+
+        expect([tree, root].map((at) => checkouts.environmentIn({ root, tree: at })['PATH'])).toStrictEqual([[join(tree, 'node_modules', '.bin'), join(tree, 'tools'), dirname(root), `${root}-beside`].join(delimiter), undefined]);
+    });
+
+    it('moves the one tree of the repository between merge bases, keeping what a run built, dropping what it left untracked, and reading the root files Git ignores from the workspace', async ({ workspace, history: { commit, read, checkOut } }) => {
+        const first = await checkOut('upstream', (tree) => {
             writeFileSync(join(tree, 'built.txt'), 'built');
             writeFileSync(join(tree, 'stray.txt'), 'stray');
             return tree;
@@ -56,7 +64,7 @@ describe('checkouts', () => {
         workspace.write({ 'local.txt': 'local' });
         const next = commit('next');
 
-        const second = await checked('main', (tree, { base }) => ({ tree, sha: base.sha, files: ['input.txt', 'built.txt', 'stray.txt', 'local.txt'].map((file) => read(tree, file)) }));
+        const second = await checkOut('main', (tree, { base }) => ({ tree, sha: base.sha, files: ['input.txt', 'built.txt', 'stray.txt', 'local.txt'].map((file) => read(tree, file)) }));
 
         expect(second).toStrictEqual({ tree: first, sha: next, files: ['next', 'built', undefined, 'local'] });
     });
@@ -65,10 +73,10 @@ describe('checkouts', () => {
         { state: 'holds no repository', broken: (tree: string) => rmSync(join(tree, '.git')) },
         { state: 'lost files', broken: (tree: string) => rmSync(join(tree, 'input.txt')) },
         { state: 'is gone', broken: (tree: string) => renameSync(tree, `${tree}-gone`) },
-    ])('checks the merge base out again where its tree $state, leaving the edits of the workspace', async ({ broken }, { workspace, history: { read, checked } }) => {
-        broken(await checked('upstream', (tree) => tree));
+    ])('checks the merge base out again where its tree $state, leaving the edits of the workspace', async ({ broken }, { workspace, history: { read, checkOut } }) => {
+        broken(await checkOut('upstream', (tree) => tree));
         workspace.write({ 'input.txt': 'edited' });
 
-        await expect(checked('upstream', (tree) => [read(tree, 'input.txt'), read(workspace.root, 'input.txt')])).resolves.toStrictEqual(['fork', 'edited']);
+        await expect(checkOut('upstream', (tree) => [read(tree, 'input.txt'), read(workspace.root, 'input.txt')])).resolves.toStrictEqual(['fork', 'edited']);
     });
 });

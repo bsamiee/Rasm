@@ -25,8 +25,8 @@ interface Descriptor {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const folders = ({ AdditionalPluginDirectories }: Manifest) => ['Plugins', ...AdditionalPluginDirectories.map(normalizePath)];
-const loaded = ({ probe }: Descriptor) => probe?.engines ?? [];
-const releases = (loader: Descriptor) => Array.match(loaded(loader), { onEmpty: () => Option.toArray(Engine.release(loader.manifest.EngineAssociation)), onNonEmpty: Array.map(Struct.get('version')) });
+const enginesOf = ({ probe }: Descriptor) => probe?.engines ?? [];
+const releases = (loader: Descriptor) => Array.match(enginesOf(loader), { onEmpty: () => Option.toArray(Engine.release(loader.manifest.EngineAssociation)), onNonEmpty: Array.map(Struct.get('version')) });
 const unique = <A extends string>(items: readonly A[]) => Array.dedupe(items).toSorted();
 const dep = (projects: readonly Descriptor[], target: string): TargetDependencyConfig[] => {
     const names = unique(projects.map(Struct.get('name')));
@@ -130,7 +130,7 @@ const plugin = Plugin({
             environment: rows.flatMap(Struct.get('environment')),
             targets: Record.collect(Array.groupBy(rows, Struct.get('target')), (target, held): Plugin['TargetRow'] => {
                 const [{ name, tree, configuration, release, folder, inputs }] = held;
-                const digests = unique(held.flatMap(({ loader }) => loaded(loader)).map(Struct.get('digest')));
+                const digests = unique(held.flatMap(({ loader }) => enginesOf(loader)).map(Struct.get('digest')));
                 return {
                     name: target,
                     target: {
@@ -157,7 +157,7 @@ const plugin = Plugin({
             const contained = new Set(dependencies.filter(Struct.get('contained')).map(Struct.get('used')));
             const transitive = Array.intersection(plugins, graph.reach([descriptor], 'incoming', true));
             const loaders = loadersOf(descriptor);
-            const digests = unique(loaders.flatMap(loaded).map(Struct.get('digest')));
+            const digests = unique(loaders.flatMap(enginesOf).map(Struct.get('digest')));
             const engines = Array.sort(Array.dedupe([...loaders.flatMap(releases), ...Option.toArray(Engine.release(manifest.EngineVersion))]), Engine.order);
             const implicitDependencies = unique(dependencies.map(({ used }) => used.name));
             const modules = isProjectFile ? [] : manifest.Modules;
@@ -179,18 +179,18 @@ const plugin = Plugin({
             const inputs = [input(root), `^${input(root)}`, platformInput, ...unique(nested.map(posix.dirname)).map((at) => ({ input: input(at), projects: readProjectName(at) }))];
             const step = { cache: true, weight: cores, inputs: [...inputs, ...(producers.length > 0 ? [{ dependentTasksOutputFiles: '**/*' }] : [])], ...(prerequisites.length > 0 && { dependsOn: prerequisites }) };
             const editor = { descriptor: file, hosts: loaders.map(Struct.get('file')), ...(digests.length > 0 && { engineIdentity: digests.join(':') }) };
-            const compiling = { ...editor, ...(staged.length > 0 && { packages: Record.fromIterableWith(staged, ({ destination, folder }) => [destination, folder]) }) };
+            const compileOptions = { ...editor, ...(staged.length > 0 && { packages: Record.fromIterableWith(staged, ({ destination, folder }) => [destination, folder]) }) };
 
             const pluginDirs = folders(manifest);
             const located = pluginDirs.map((folder) => ({ folder, at: posix.join(root, folder) })).filter(({ at }) => NxWorkspace.isContained(at));
             const projectTargets = [
-                row('build', `Runs build of ${base} through UnrealBuildTool`, { ...step, outputs: [NxWorkspace.fileset(root, 'Binaries'), ...located.map(({ at }) => NxWorkspace.fileset(at, '**', 'Binaries'))], options: { ...compiling, arguments: ['Development'] } }),
+                row('build', `Runs build of ${base} through UnrealBuildTool`, { ...step, outputs: [NxWorkspace.fileset(root, 'Binaries'), ...located.map(({ at }) => NxWorkspace.fileset(at, '**', 'Binaries'))], options: { ...compileOptions, arguments: ['Development'] } }),
                 row('configure', `Runs configure of ${base} through UnrealBuildTool -Mode=GenerateClangDatabase`, {
                     ...step,
                     outputs: [root, ...located.filter(({ folder }) => !NxWorkspace.isContained(folder)).map(Struct.get('at'))].map((at) => NxWorkspace.fileset(at, 'compile_commands.json')),
-                    options: { ...compiling, arguments: ['DebugGame', '-Mode=GenerateClangDatabase'], databases: pluginDirs },
+                    options: { ...compileOptions, arguments: ['DebugGame', '-Mode=GenerateClangDatabase'], databases: pluginDirs },
                 }),
-                row('check', `Runs check of ${base} through UnrealBuildTool -StaticAnalyzer=Default`, { ...step, options: { ...compiling, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } }),
+                row('check', `Runs check of ${base} through UnrealBuildTool -StaticAnalyzer=Default`, { ...step, options: { ...compileOptions, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } }),
             ];
 
             const [hosts, users] = Array.partition(
@@ -200,23 +200,30 @@ const plugin = Plugin({
             const released = String.isNonEmpty(manifest.VersionName ?? '') && digests.length > 0;
             const output = outputOf(root, name);
             const packaged = posix.join(output, 'package');
-            const packaging = { ...editor, dependencies: unique(transitive.map(Struct.get('file'))) };
-            const checked = { cache: true, inputs: [...inputs, ...Record.keys(manifest.nx.packages).map((at) => ({ dependentTasksOutputFiles: posix.join('**', at, '**', '*') }))], dependsOn: [build] };
+            const packageOptions = { ...editor, dependencies: unique(transitive.map(Struct.get('file'))) };
+            const checkTarget = { cache: true, inputs: [...inputs, ...Record.keys(manifest.nx.packages).map((at) => ({ dependentTasksOutputFiles: posix.join('**', at, '**', '*') }))], dependsOn: [build] };
             const external = transitive.filter((each) => !loaders.every((loader) => containedIn(each, loader)));
             const pluginTargets = [
-                row('build', `Runs build of ${base} through AutomationTool BuildPlugin -StrictIncludes`, { ...step, outputs: [NxWorkspace.fileset(packaged)], options: { ...compiling, ...packaging, package: { folder: packaged, log: posix.join(output, 'log') } } }),
-                row('check', `Checks ${base} through ${build} and Fab store rules`, { ...checked, options: { ...packaging, builds: packaged, checkFab: true } }),
+                row('build', `Runs build of ${base} through AutomationTool BuildPlugin -StrictIncludes`, { ...step, outputs: [NxWorkspace.fileset(packaged)], options: { ...compileOptions, ...packageOptions, package: { folder: packaged, log: posix.join(output, 'log') } } }),
+                row('check', `Checks ${base} through ${build} and Fab store rules`, { ...checkTarget, options: { ...packageOptions, builds: packaged, checkFab: true } }),
                 row('test', `Runs test of ${base} through UnrealEditor-Cmd Automation RunTests`, {
                     ...step,
                     inputs: [...step.inputs, ...loaders.map((loader) => ({ input: input(loader.root), projects: loader.name }))],
                     dependsOn: [install, ...dep(external, install), ...producers],
                     outputs: [NxWorkspace.fileset(output, 'report')],
-                    options: { ...compiling, arguments: ['Development'], report: posix.join(output, 'report') },
+                    options: { ...compileOptions, arguments: ['Development'], report: posix.join(output, 'report') },
                 }),
-                row('pack', `Runs pack of ${base} through Fab store checks and per-engine zip archives`, { ...checked, outputs: [NxWorkspace.fileset(output, 'archive')], options: { ...packaging, builds: packaged, archive: posix.join(output, 'archive') } }, released),
+                row('pack', `Runs pack of ${base} through Fab store checks and per-engine zip archives`, { ...checkTarget, outputs: [NxWorkspace.fileset(output, 'archive')], options: { ...packageOptions, builds: packaged, archive: posix.join(output, 'archive') } }, released),
                 users.length === 0
                     ? { verb: 'install', target: { executor: 'nx:noop', dependsOn: dep(hosts, build), inputs: [], metadata: { description: `Builds ${unique(hosts.map(Struct.get('name'))).join(', ')}, where ${base} loads` } } }
-                    : row('install', `Installs ${base} into the Plugins folder of each enabling Unreal project`, { dependsOn: [build, ...dep(hosts, build)], inputs: [{ dependentTasksOutputFiles: '**/*' }], options: { descriptor: file, hosts: editor.hosts, users: users.map(Struct.get('file')), builds: packaged } }),
+                    : {
+                          ...row('install', `Installs ${base} into the Plugins folder of each enabling Unreal project`, {
+                              dependsOn: [build, ...dep(hosts, build)],
+                              inputs: [{ dependentTasksOutputFiles: '**/*' }],
+                              options: { descriptor: file, hosts: editor.hosts, users: users.map(Struct.get('file')), builds: packaged },
+                          }),
+                          local: true,
+                      },
             ];
             return {
                 projects: {

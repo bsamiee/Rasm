@@ -12,10 +12,14 @@ import { NxWorkspace } from '#/workspace';
 type ExecutorOptions = Schema.Decoder<object> & { readonly fields: Record.ReadonlyRecord<string, Schema.Top> };
 
 const Positive = Schema.Int.check(Schema.isGreaterThan(0));
-const Shard = Schema.Struct({ shard: Schema.TemplateLiteralParser([Positive, '/', Positive]).pipe(Schema.withDecodingDefaultKey(Effect.succeed('1/1'))) });
+const Shard = Schema.Struct({
+    shard: Schema.TemplateLiteralParser([Positive, '/', Positive])
+        .check(Schema.makeFilter(([index, , count]) => index <= count, { expected: 'a shard among those it counts' }))
+        .pipe(Schema.withDecodingDefaultKey(Effect.succeed('1/1'))),
+});
 type Launched = { readonly spawner: ChildProcessSpawner.ChildProcessSpawner['Service']; readonly seed: number | undefined; readonly channels: readonly string[] | undefined } & typeof Shard.Type;
 type TaskContext = ExecutorContext & { readonly launch?: Launched };
-type Stated = { readonly id: string; readonly name: string; readonly target: string; readonly configuration: string | undefined };
+type TaskReference = { readonly id: string; readonly name: string; readonly target: string; readonly configuration: string | undefined };
 
 const defaulted = <S extends Schema.Top>(schema: S, fallback: S['Type'] & S['Rebuild']['Encoded'], description?: string) => schema.annotate({ ...(description !== undefined && { description }), default: fallback }).pipe(Schema.withDecodingDefaultKey<S['Rebuild']>(Effect.succeed(fallback)));
 
@@ -40,7 +44,7 @@ const isBooleanAst = (ast: SchemaAST.AST): boolean =>
 const decodeOptions = <S extends ExecutorOptions>(options: S) => {
     const decode = Schema.decodeUnknownEffect(options);
     const flags = Record.fromEntries(Record.toEntries(options.fields).flatMap(([k, s]) => [k, String.kebabCase(k)].map((name) => [name, { type: isBooleanAst(SchemaAST.toEncoded(s.ast)) ? ('boolean' as const) : ('string' as const) }] as const)));
-    return Effect.fnUntraced(function* (raw: unknown, context: TaskContext, { id, name, target }: Stated) {
+    return Effect.fnUntraced(function* (raw: unknown, context: TaskContext, { id, name, target }: TaskReference) {
         const [stated, base, shard, project, spawner] = yield* Effect.all([decode(raw), decodeRun(raw), Effect.fromResult(decodeShard(raw)), Effect.fromNullishOr(context.projectGraph.nodes[name]), ChildProcessSpawner.ChildProcessSpawner]);
         const policy = Option.filter(decodePolicy(project.data.targets?.[target]?.metadata?.['launch']), () => context.launch === undefined);
         const own: ParseArgsOptionsConfig = { ...flags, shard: { type: 'string' }, ...(Option.exists(policy, ({ sampling }) => sampling !== undefined) && { seed: { type: 'string' } }) };
@@ -54,18 +58,18 @@ const decodeOptions = <S extends ExecutorOptions>(options: S) => {
     });
 };
 
-const end = ({ projectGraph }: Pick<ExecutorContext, 'projectGraph'>, graph: TaskGraph | undefined, stated: Stated, raw: unknown, isSharded: Predicate.Predicate<unknown>) => {
+const end = ({ projectGraph }: Pick<ExecutorContext, 'projectGraph'>, graph: TaskGraph | undefined, stated: TaskReference, raw: unknown, isSharded: Predicate.Predicate<unknown>) => {
     const placed = (project: string, target: string, configuration?: string) => NxWorkspace.runs(projectGraph.nodes[project]?.data.targets?.[target]?.metadata, configuration);
     const { on, systems } = placed(stated.name, stated.target, stated.configuration);
     const depended = new Set([graph?.dependencies ?? {}, graph?.continuousDependencies ?? {}].flatMap((edges) => Record.values(edges).flat().map(Struct.get('id'))));
     const requested = Array.match(Record.values(graph?.tasks ?? {}), { onEmpty: () => [{ project: stated.name, target: stated.target, configuration: stated.configuration }], onNonEmpty: (tasks) => tasks.filter(({ id }) => !depended.has(id)).map(Struct.get('target')) });
     const result: BatchExecutorTaskResult['result'] = { success: !requested.every(({ project, target, configuration }) => placed(project, target, configuration).on === 'none'), terminalOutput: `row: ${stated.id}\nruns on: ${systems.join(', ')}\n` };
-    const apart = Result.getSuccess(decodeShard(raw)).pipe(
+    const otherShardResult = Result.getSuccess(decodeShard(raw)).pipe(
         Option.map(({ shard: [index, , count] }) => ({ index, count, whole: 1 + Number(BigInt(hashArray([stated.id])) % BigInt(count)) })),
         Option.filter(({ index, whole }) => whole !== index && !isSharded(raw)),
         Option.map(({ whole, count }): typeof result => ({ success: true, terminalOutput: `row: ${stated.id}\nruns on shard: ${whole}/${count}\n` })),
     );
-    return on === 'own' ? apart : Option.some(result);
+    return on === 'own' ? otherShardResult : Option.some(result);
 };
 
 const host = (root: string, metadata: unknown) => {
@@ -93,7 +97,7 @@ const executor = Object.assign(
     ) => {
         const decode = decodeOptions(options);
         const operate = Effect.fnUntraced(body);
-        const perform = Effect.fnUntraced(function* (raw: unknown, context: TaskContext, stated: Stated) {
+        const perform = Effect.fnUntraced(function* (raw: unknown, context: TaskContext, stated: TaskReference) {
             const { configurationName, projectGraph, root } = context;
             const { target } = stated;
             const { project, launch, options: decoded } = yield* decode(raw, context, stated);
@@ -119,7 +123,10 @@ const executor = Object.assign(
                     return ((yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? []).map(Struct.get('file'));
                 }),
             );
-            yield* Pull.catchDone(operate(decoded, { ...context, project, files, sources, outputs, launch, host: host(root, project.data.targets?.[target]?.metadata), parallel: NxWorkspace.parallel() }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner)), Console.log);
+            yield* Pull.catchDone(
+                operate(decoded, { ...context, project, files, sources, outputs, launch, host: host(root, project.data.targets?.[target]?.metadata), parallel: NxWorkspace.parallel() }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner), Effect.provideService(NxWorkspace.Current, root)),
+                Console.log,
+            );
             return { success: true };
         });
         return Object.assign(
@@ -162,7 +169,7 @@ const executor = Object.assign(
                                 Array.match({
                                     onEmpty: () => Stream.empty,
                                     onNonEmpty: (tasks) => {
-                                        const results = body(tasks, { ...context, parallel: NxWorkspace.parallel() });
+                                        const results = body(tasks, { ...context, parallel: NxWorkspace.parallel() }).pipe(Stream.provideService(NxWorkspace.Current, context.root));
                                         return Predicate.isTupleOf(tasks, 1) ? Stream.provideService(results, ChildProcessSpawner.ChildProcessSpawner, tasks[0].launch.spawner) : results;
                                     },
                                 }),

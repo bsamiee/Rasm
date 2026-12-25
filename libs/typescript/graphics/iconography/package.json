@@ -1,7 +1,7 @@
 {
     "name": "@rasm/iconography",
     "version": "0.1.0",
-    "description": "SVG icon masters and optical-size families, themed and framed vector and bitmap images, ICO, ICNS, Icon Composer and icon font files, web and Chrome icon sets, and SVG symbol sprite sheets",
+    "description": "SVG icon masters and optical-size families, light and dark themes, framed vector and bitmap images, ICO, ICNS, Icon Composer and icon font files, web icon sets, and SVG symbol sprite sheets",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -20,14 +20,13 @@
         }
     },
     "exports": {
-        "./containers/icns": "./containers/icns.ts",
-        "./containers/ico": "./containers/ico.ts",
-        "./containers/icon-composer": "./containers/icon-composer.ts",
-        "./containers/icon-font": "./containers/icon-font.ts",
-        "./containers/png": "./containers/png.ts",
         "./errors": "./errors.ts",
         "./family": "./family.ts",
-        "./platforms/chrome": "./platforms/chrome.ts",
+        "./formats/icns": "./formats/icns.ts",
+        "./formats/ico": "./formats/ico.ts",
+        "./formats/icon-composer": "./formats/icon-composer.ts",
+        "./formats/icon-font": "./formats/icon-font.ts",
+        "./formats/png": "./formats/png.ts",
         "./platforms/web": "./platforms/web.ts",
         "./rendering/frame": "./rendering/frame.ts",
         "./rendering/grid": "./rendering/grid.ts",
@@ -37,7 +36,6 @@
         "./rendering/resvg.node": "./rendering/resvg.node.ts",
         "./rendering/theme": "./rendering/theme.ts",
         "./source/master": "./source/master.ts",
-        "./source/master-name": "./source/master-name.ts",
         "./sprite/sheet": "./sprite/sheet.ts",
         "./sprite/symbol": "./sprite/symbol.ts",
         "./package.json": "./package.json"
@@ -50,8 +48,6 @@
         "aria-query": "catalog:",
         "css-tree": "catalog:",
         "fast-png": "catalog:",
-        "opentype.js": "catalog:",
-        "resvg-napi": "catalog:",
         "svgo": "catalog:",
         "whatwg-mimetype": "catalog:"
     },
@@ -61,9 +57,21 @@
         "@types/node": "catalog:",
         "@types/opentype.js": "catalog:",
         "@types/whatwg-mimetype": "catalog:",
-        "effect": "catalog:"
+        "effect": "catalog:",
+        "opentype.js": "catalog:",
+        "resvg-napi": "catalog:"
     },
     "peerDependencies": {
-        "effect": "catalog:peers"
+        "effect": "catalog:peers",
+        "opentype.js": "catalog:peers",
+        "resvg-napi": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "opentype.js": {
+            "optional": true
+        },
+        "resvg-napi": {
+            "optional": true
+        }
     }
 }

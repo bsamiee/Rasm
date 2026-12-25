@@ -1,45 +1,61 @@
 import type { ChartFocusState, ChartScene } from '@tanstack/charts/types';
-import { Effect, Schema, Stream } from 'effect';
-import { Component, Mount } from 'effect/ui';
+import { Effect, Function, Number, Predicate, Queue, Schema, Stream, UndefinedOr } from 'effect';
+import { Component, Mount, UiSchema } from 'effect/ui';
 import { SceneSeries } from '#/scene/series';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Scene = Schema.declare((value): value is ChartScene => typeof value === 'object' && value !== null && 'nodes' in value);
+const Scene = Schema.declare((value): value is ChartScene => Predicate.hasProperty(value, 'nodes'));
 
-const Focus = Schema.declare((value): value is ChartFocusState => typeof value === 'object' && value !== null && 'primary' in value);
+const Focus = Schema.declare((value): value is ChartFocusState => Predicate.hasProperty(value, 'primary'));
+
+const messages = { Unavailable: {} } as const;
+
+const Message = UiSchema.TaggedEnum(messages);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Raster = Mount.make('ChartRaster', { args: { scene: Scene, focus: Schema.NullOr(Focus), emphasis: Schema.NullOr(Schema.String), dimmed: Schema.Finite } }, (node: HTMLElement, _initial, changes) =>
-    Effect.gen(function* () {
-        const { createCanvasChartRenderer } = yield* Effect.promise(() => import('@tanstack/charts/canvas'));
-        const surface = yield* Effect.acquireRelease(
-            Effect.sync(() => createCanvasChartRenderer().mount(node, () => undefined)),
-            (mounted) =>
-                Effect.sync(() => {
-                    mounted.destroy();
-                }),
-        );
-        const scenes = changes.pipe(
-            Stream.changesWith((one, other) => one.scene === other.scene && one.emphasis === other.emphasis),
-            Stream.tap(({ scene, emphasis, dimmed }) =>
-                Effect.sync(() => {
-                    surface.render({ ...scene, nodes: new SceneSeries(scene.colors).dim(scene.nodes, emphasis, dimmed) }, { ariaLabel: '', tabIndex: -1 });
-                }),
-            ),
-        );
-        yield* scenes.pipe(
-            Stream.merge(changes),
-            Stream.runForEach(({ focus }) =>
-                Effect.sync(() => {
-                    surface.paintFocus(focus);
-                }),
-            ),
-        );
-    }).pipe(Effect.scoped, Effect.as(Component.noop)),
+const SceneRaster = Object.assign(
+    Mount.make('SceneRaster', { args: { scene: Scene, focus: Schema.NullOr(Focus), emphasis: Schema.NullOr(Schema.String), dimmedOpacity: Schema.Finite } }, (node: HTMLElement, _initial, changes) =>
+        Effect.gen(function* () {
+            const { createCanvasChartRenderer } = yield* Effect.promise(() => import('@tanstack/charts/canvas'));
+            const stale = yield* Queue.sliding<void>(1);
+            const surface = yield* Effect.acquireRelease(
+                Effect.sync(() =>
+                    createCanvasChartRenderer().mount(node, () => {
+                        Queue.offerUnsafe(stale, undefined);
+                    }),
+                ),
+                (mounted) =>
+                    Effect.sync(() => {
+                        mounted.destroy();
+                    }),
+            );
+            const repaints = Stream.scan(Stream.fromQueue(stale), Function.constant(0), Number.increment);
+            yield* Stream.zipLatest(changes, repaints).pipe(
+                Stream.mapAccum(
+                    (): readonly unknown[] => [],
+                    (drawn, [{ scene, focus, emphasis, dimmedOpacity }, repaint]) => {
+                        const next = [scene, emphasis, dimmedOpacity, repaint];
+                        return [next, [{ focus, picture: next.every((part, index) => part === drawn[index]) ? undefined : { ...scene, nodes: new SceneSeries(scene.colors).dim(scene.nodes, emphasis, dimmedOpacity) } }]];
+                    },
+                ),
+                Stream.runForEach(({ focus, picture }) =>
+                    Effect.sync(() => {
+                        UndefinedOr.map(picture, (next) => surface.render(next, { ariaLabel: '', tabIndex: -1 }));
+                        surface.paintFocus(focus);
+                    }),
+                ),
+            );
+        }).pipe(
+            Effect.scoped,
+            Effect.as(Component.noop),
+            Effect.catchDefect((defect) => Effect.as(Effect.logDebug(defect), Message.Unavailable())),
+        ),
+    ),
+    { messages },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Raster };
+export { SceneRaster };

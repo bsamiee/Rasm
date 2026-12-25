@@ -16,7 +16,7 @@ Files of the Swift workspace and the change each owns:
 |  [06]   | `.config/xcode/Rasm.xcworkspace/xcshareddata/xcschemes/`  | Scheme `Rasm-Package`, build entries written by `nx sync`                   |
 |  [07]   | `.config/xcode/Rasm.xcworkspace/xcshareddata/swiftpm/`    | Workspace `Package.resolved`, a symlink to the root lock                    |
 |  [08]   | `.config/xcode/Rasm-Package.xctestplan`                   | Test options in `defaultOptions`, `testTargets` written by `nx sync`        |
-|  [09]   | `.config/xcode/app.entitlements`                          | Hardened-process entitlements every app signs with                          |
+|  [09]   | `.config/xcode/app.entitlements`                          | Hardened-process entitlements of apps without entitlements of their own     |
 |  [10]   | `.config/xcode/sparkle-info.plist`                        | `Info.plist` of Rasad and Relay                                             |
 |  [11]   | `.config/xcode/sign-server.sh`                            | Embedded server signature and its LaunchAgent plist                         |
 |  [12]   | `.config/metal.cfg`                                       | Metal compiler and analyzer flags of every MSL build                        |
@@ -27,7 +27,7 @@ Files of the Swift workspace and the change each owns:
 |  [17]   | `libs/swift/graphics/MetalShaderPlugin/`                  | Build tool plugin planning each target's `default.metallib`                 |
 |  [18]   | `libs/swift/graphics/MetalCompiler/`                      | Executable compiling the metallib and decoding `MTL_*` rows                 |
 |  [19]   | `libs/swift/system/InterfaceDigestPlugin/`                | Build tool plugin writing each linked CMake library's interface digest      |
-|  [20]   | `tests/support/swift/TestSupport/`                        | Suite fixtures, Swift Testing traits, and offscreen view rendering          |
+|  [20]   | `tests/support/swift/{Fixtures,TestSupport}/`             | Test data, and Swift Testing traits with peers, clocks and view rendering   |
 |  [21]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
 |  [22]   | `libs/swift/macos/DarwinExports/Package.swift`            | Dynamic library package with its C header module and suites                 |
 |  [23]   | `products/developer/nx/swift/`                            | `@rasm/nx-swift` plugin, executors, version actions, sync generator         |
@@ -51,7 +51,7 @@ Sources of each tool and variable:
 |  [02]   | Forge `swift` row of `swift`    | Swift toolchain bundle `TOOLCHAINS` and `EXTERNAL_TOOLCHAINS_DIR` select, host libraries patched |
 |  [03]   | Environments `base` and `swift` | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `NODE_SEA_EXECUTABLE`                           |
 |  [04]   | Environment `native-build`      | `XCODE_XCCONFIG_FILE`; Forge `cpp` row: `SDKROOT`, `Package.swift`'s `MACOSX_DEPLOYMENT_TARGET`  |
-|  [05]   | Environment `apple`             | Forge's patched `swiftlint`, `app-store-connect`, `rclone`, Sparkle tools (`generate_appcast`)   |
+|  [05]   | Environment `apple`             | Forge's patched `swiftlint` and `metal-analyzer`, `app-store-connect`, `rclone`, Sparkle tools   |
 |  [06]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer` and `swiftlint`, run with the shell environment       |
 
 On macOS the default shell includes `apple`, a shell of its own with Swift, C++ and TypeScript tools.
@@ -84,7 +84,7 @@ Root `Package.swift` declares targets as data under these constants:
 |  [10]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                |
 |  [11]   | `catalog`               | Remote dependencies with their products, grouped by capability                            |
 |  [12]   | `exported`              | `(target, suite)` rows grouped by field                                                   |
-|  [13]   | `suites(of:_:)`         | Test targets of exported modules, GPU cases in a target of their own                      |
+|  [13]   | `suites(of:at:_:)`      | Test targets of exported modules, GPU cases in a target of their own                      |
 |  [14]   | `layouts`               | C modules published as products                                                           |
 |  [15]   | `plugins`               | `MetalShaderPlugin`, depending on executable `MetalCompiler`, and `InterfaceDigestPlugin` |
 |  [16]   | `internalTargets`       | Build tools, native targets and test support without a published product                  |
@@ -95,7 +95,7 @@ Declaration rules:
 - Targets extending settings pass `swift: <settings constant> + [<setting>]`
 - Suite field `nil` declares no suite, `[]` a suite with `suiteDependencies` alone, and a list the suite's extra dependencies
 - `Suite([<dependencies>], metal: [<dependencies>])` adds a Metal suite with its own extra dependencies
-- `suites(of:_:)` derives `<Target>Tests` at its path under `tests/`, and `<Target>MetalTests` in the `Metal/` folder there, linking `Metal`
+- `suites(of:at:_:)` derives `<Target>Tests` at its path under `tests/`, or at a stated folder, and `<Target>MetalTests` in its `Metal/` folder, linking `Metal`
 - Products derive from rows: `exported` and `layouts` targets become `.library` and plugins `.plugin`
 - App library targets pass `packageAccess: false`
 - Shader targets hold a `Metal/` folder, exclude `Metal`, and take `plugins: ["MetalShaderPlugin"]`
@@ -119,7 +119,7 @@ Benchmark manifests:
 - `tests/support/swift/BenchmarkSupport` shares measurement code across benchmark packages
 - `swift-headless-benchmarks` declares one `BenchmarkPlugin` executable per `suites` key, and `swift-metal-benchmarks` declares `MetalBenchmarks`
 - Benchmark executables sit at `Benchmarks/<Suite>`
-- Benchmark manifests declare each remote package whose products a suite names (`swift-tagged`)
+- Benchmark manifests declare each remote package whose products a suite names
 - Omitted target settings inherit package defaults. Insert them into an explicit list with `.defaults`
 - Explicit target settings without `.defaults` replace inherited settings, including with an empty list
 - Benchmarks stay outside the root package, as scheme `Rasm-Package` builds every executable target of the root package
@@ -167,6 +167,8 @@ Swift and linker settings in force, each set in manifests and mirrored by its `a
 
 Groups `ExplicitSendable`, `NoUseUnstructuredThrowingTask`, and `StrictLanguageFeatures` fail in every Swift target, and `UntypedThrows` fails in every target except suites and `TestSupport`, where Swift Testing code throws untyped.
 
+Scope limits are 1,000 in library targets and 10,000 in suites and `TestSupport`, where the limit counts the code `#expect` and `#require` write around an expression. Both macros take a comparison as it is written.
+
 Targets with Swift Build resource accessors omit `-warn-soft-deprecated`, since the generated Foundation calls trigger future deprecations.
 
 Package, build, and test settings in force:
@@ -175,7 +177,7 @@ Package, build, and test settings in force:
 | :-----: | :----------------------------------------------- | :------------------------ | :------------------------------------------------------- |
 |  [01]   | `.defaultIsolation(MainActor.self)`              | `Package.swift`           | Main-actor default isolation of app library `Relay`      |
 |  [02]   | `-std=c2y`, `-Xcc -std=c2y`, `-std=c++2d`        | `Package.swift`           | C2y for C and Swift imports, C++2d for Objective-C++     |
-|  [03]   | Prerelease lower bounds, `Experimental` traits   | `Package.swift`           | Beta packages (`Sparkle`), experimental APIs             |
+|  [03]   | Trait `Experimental`                             | `Package.swift`           | OpenTelemetry conventions still in development           |
 |  [04]   | `COMPILATION_CACHE_*`, `*_PREFIX_MAPPING*`       | `xcode.xcconfig`          | One relocatable compilation cache for every checkout     |
 |  [05]   | `CLANG_DISABLE_CXX_MODULES = NO`                 | `xcode.xcconfig`          | Clang modules in Objective-C++ as in C and Objective-C   |
 |  [06]   | `ARCHS = arm64`                                  | `xcode.xcconfig`          | Apple silicon alone, where `ARCHS_STANDARD` adds Intel   |
@@ -185,8 +187,8 @@ Package, build, and test settings in force:
 |  [10]   | `ENABLE_ENHANCED_SECURITY`, `app.entitlements`   | `app.xcconfig`            | Hardened heap, read-only dyld, platform restrictions     |
 |  [11]   | `ENABLE_POINTER_AUTHENTICATION = NO`             | `app.xcconfig`            | Plain `arm64`, as arm64e stays closed to outside apps    |
 |  [12]   | `project.xcproj` in place of `project.pbxproj`   | App projects              | Project files `xcprojformatter` formats and Nx reads     |
-|  [13]   | `testInteropMode`                                | `Rasm-Package.xctestplan` | Strict Swift Testing and XCTest interoperability         |
-|  [14]   | `testTimeoutsEnabled`                            | `Rasm-Package.xctestplan` | Time limits on every test                                |
+|  [13]   | `testInteropMode`                                | Both test plans           | Strict Swift Testing and XCTest interoperability         |
+|  [14]   | `defaultTestExecutionTimeAllowance`              | Both test plans           | 60 seconds for a test, where Xcode allows 600            |
 |  [15]   | `codeCoverage` off                               | Both test plans           | Plain builds without the coverage plans turn on          |
 |  [16]   | `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION_*`     | Metal host plan           | Shader faults abort opted-in pipelines                   |
 |  [17]   | Alpha analyzer checkers, `-analyzer-werror`      | `.config/metal.cfg`       | Every MSL analyzer finding fails the check               |
@@ -200,12 +202,16 @@ Layering rules:
 - `app.xcconfig` holds `SWIFT_VERSION` and the Debug `-Onone` and `-O0` rows, as SwiftPM sets them for package targets
 - `XCODE_XCCONFIG_FILE` lays `xcode.xcconfig` over every target, package targets included, above project settings
 - `app.xcconfig` includes `xcode.xcconfig`, so apps opened outside the shell build with the same rows
-- `PRODUCT_BUNDLE_IDENTIFIER` derives from `PRODUCT_NAME` in `app.xcconfig`, so projects state no bundle id
+- `PRODUCT_BUNDLE_IDENTIFIER` derives from `PRODUCT_NAME` in `app.xcconfig`, so projects state no bundle id. Extensions take the product name `<App>.<Extension>`, giving `app.rasm.<app>.<extension>`
 
 Metal compilation:
 - `MetalShaderPlugin` declares local, generated, and directly owned native shader inputs in a build command that produces `default.metallib`
 - `MetalShaderPlugin` excludes native kernels already compiled into a Swift dependency's metallib
+- It also digests the headers of every native module the target imports, stamps the metallib with a function `layout_<digest>` and writes `shaderInterfaceDigest` into the module
+- Pass `ShaderBundle(.module, digest: shaderInterfaceDigest)` as `bundle:`. `PipelineLibrary` refuses a metallib compiled from other headers when it loads it
+- State the digest of a library loaded elsewhere in `PipelineLibrary(device:library:digest:)`, or none for one without a `layout_` function
 - SwiftPM tracks declared inputs to the whole build command. Compiler dependency files narrow recompilation within it to affected AIR objects
+- `MetalCompiler` runs one `metal` at a time, so each Metal target is one job and `xcodebuild -jobs` bounds Swift and shader compilers together
 - `MetalCompiler` applies `MTL_*` overrides after `metal.cfg`. Debug source recording reaches both AIR compilation and metallib linking
 - Exclude `Metal/` from target sources so the build command owns the shader library
 - Metal selects its language revision from the deployment target
@@ -248,6 +254,7 @@ Inference rules:
 - Hosts without Xcode infer no Apple project, as `swift package dump-package` alone names the modules an app reaches
 - `xcode-project.ts` reads project files, schemes, test plans, xcconfig layers, `SUFeedURL`, and `MARKETING_VERSION` for the plugin
 - Sync generator `package-schemes` writes scheme build entries, default plan `testTargets`, and workspace `FileRef` rows from manifests
+- Scheme entries build test support alone for testing, as a suite's dependencies bring in what it tests
 - Targets of `Rasm-Package` name that generator, so a Mac updates its files ahead of each target reading them
 - Embedding `.artifacts/vite/...` or `libDarwinExports.dylib` adds an implicit dependency on its producer
 - Producers run `build` and `codegen` before the app runs `build`, `install` or `archive`
@@ -267,7 +274,7 @@ Commands:
 - `nx build Rasm-Package` -> compiles the library and tool targets of the root package
 - `nx test Rasm-Package` -> runs the root test plan, with optional `-c asan` or `-c tsan`
 - `nx test Rasm-Package -- '-only-testing:<Target>/<Suite>/<test>()'` -> runs one test
-- `nx test-host <Target>MetalTests` -> runs GPU cases uncached through plan `Rasm-Package-Metal`
+- `nx test-host <Target>MetalTests` -> runs GPU cases uncached through plan `Rasm-Package-Metal`, ending the run after 600 seconds
 - `nx test-host DarwinExportsVisionTests` -> runs text and document recognition uncached
 - `nx check <container>` -> analyzes each scheme, then runs the `check` of each Swift module
 - `nx build <App>` / `nx archive <App>` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`
@@ -283,14 +290,25 @@ Commands:
 
 Suites, fixtures, and runs:
 - Suites use Swift Testing alone, as the plan's strict interop mode refuses XCTest
-- `TestSupport` owns temporary directories, socket directories, offscreen drawing and Metal fixtures
+- `Fixtures` holds data without `Testing` (textures, rasters, dates, seeded numbers), so a benchmark reads what its test reads
+- Resource traits (`.temporaryFolder`, `.socketFolder`, `.gpu`) give each case its own value, read as `try TemporaryFolder.current`
+- New resources conform to `CaseResource`, whose `provide` sets one up, runs the case, and cleans up
+- `TestClock` moves time for code with registered sleeps, `ImmediateClock` skips each sleep, and `HeldClock` waits for a test to answer each pause
+- `ManualExecutor` runs every job to its next suspension, which makes absence exact
+- `withService` runs a service beside a body once it states it is ready, and `LinePeer` speaks to it over a real connection
 - GPU cases go in `<Target>MetalTests`, which plan `Rasm-Package-Metal` lists and the default plan leaves out
 - Plans list whole targets
-- Use `.metal4` for a Metal 4 device and `.metal4(_:supporting:)` for additional feature requirements
+- Use `.gpu` for a Metal 4 device and `.gpu(_:isMet:)` for another requirement. Cases fail on a device without it
+- GPU cases run one at a time over all suites and processes of a Mac, and after one that ended its process the next first awaits an empty command
+- GPU cases refuse to run until `TEST_RUNNER_GPU_TESTS=1` states that nobody uses the Mac's screen, as an endless command can outlive its process
+- No case sends a GPU command that cannot end, and proofs of a limit hang the CPU
+- Cases that can hang or crash run in a child, `await #expect(processExitsWith: .success) { try await GPU.provide(.metal4) { gpu in … } }`
+- `Watchdog(limit:).run { … }` ends the process of work past its limit, as `.timeLimit` waits for blocked code and an exit test waits for its child
+- Tables of refused arguments come from the accepted range (`(0.0...1).valuesOutside`), which holds its neighbors, extremes, infinities and NaN
 - Default cases pass Rendering a `CIContext` with `.useSoftwareRenderer`, as its own contexts take the system device
-- `MetalDevice.current` gives the case its scoped device. Construct arguments and compute expected values without acquiring a device
+- `GPU.current` gives the case its device and queue. Construct arguments and compute expected values without acquiring a device
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
-- Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` through `xcodebuild` switches
+- Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` through `xcodebuild` switches, with 600 seconds for a test
 - Results go to `.artifacts/swift/<project>/results/<scheme>-<plan>[-<configuration>].xcresult`
 - Use `docs/benchmarks/swift.md` for Swift benchmarks
 
@@ -345,10 +363,19 @@ Add an app:
 7. Add a shared scheme under `<App>.xcodeproj/xcshareddata/xcschemes/` with launch and archive configurations
 8. Run `nx sync`, which adds the project to the workspace
 
+Add an app extension:
+1. Add a library target at `products/<category>/<app>/<Extension>` to `exported` with `packageAccess: false`, and exclude that folder from the app's target
+2. Hold the extension's views, providers, and the values it shares with the app in that library, and a `@main` file and `Info.plist` beside them, excluded from it
+3. Add an `app-extension` target named after the library, with `PRODUCT_NAME` set to `<App>.<Extension>`, `ENABLE_APP_SANDBOX` and `SKIP_INSTALL`
+4. Name that target in the app target's `dependencies`, and its product in a named `copy` phase at `plugins-directory`, as Xcode refuses a member of an unnamed one
+5. Share files through an app group named `$(TeamIdentifierPrefix)<bundle id>`, which needs no provisioning profile, in one entitlements file both targets sign with
+6. Set `LM_SKIP_METADATA_EXTRACTION[target=<Library>] = NO` when it holds App Intents
+
 Add a dependency:
 1. Add `(.package(url: "<url>", from: "<newest tag>"), [<products>])` to `catalog` under its field divider
 2. Name each product as a string in target dependency lists
 3. Run `nx upgrade Rasm-Package` to resolve it into `Package.resolved`
+4. Run `nx upgrade` on `DarwinExports` and both benchmark packages, as their locks hold each package a root module needs and builds refuse an old one
 
 Change a setting:
 1. Find its owner in `[04]-[SETTINGS]`, and edit that file alone
@@ -407,5 +434,6 @@ Cases that cost sessions time:
 - Soft-deprecated API -> adopt its replacement at the owning call
 - Type-check scope error -> bind the ambiguous result at a concrete type or give the closure an explicit result type
 - `project.pbxproj` written -> write `project.xcproj` and format it with `xcrun xcprojformatter`
-- `LM_SKIP_METADATA_EXTRACTION = YES` without a target override -> keep `LM_SKIP_METADATA_EXTRACTION[target=WindowControl] = NO` for App Intents
+- `LM_SKIP_METADATA_EXTRACTION = YES` without a target override -> keep `LM_SKIP_METADATA_EXTRACTION[target=<Target>] = NO` for each target with App Intents
+- `AppIntentsPackage` listing a statically linked library -> delete it, as Xcode merges the metadata of those libraries and warns of each one listed
 - Bundle id or Debug optimization set in a project -> delete the row, as `app.xcconfig` derives the id and holds Debug rows

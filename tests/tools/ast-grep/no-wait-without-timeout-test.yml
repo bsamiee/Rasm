@@ -1,0 +1,8 @@
+id: no-wait-without-timeout
+valid:
+    - 'import Testing; @Test func meets() { let arrived = DispatchSemaphore(value: 0); #expect(arrived.wait(timeout: .now() + 5) == .success) }'
+    - 'import Testing; @Test func resolves() { let deferred = Deferred<Int>(); deferred.wait() }'
+    - 'func meet() { let arrived = DispatchSemaphore(value: 0); arrived.wait() }'
+invalid:
+    - 'import Testing; @Test func meets() { let arrived = DispatchSemaphore(value: 0); arrived.wait() }'
+    - 'import Testing; @Test func meets() { let arrived = DispatchSemaphore(value: 0); #expect(arrived.wait(timeout: .distantFuture) == .success) }'

@@ -1,17 +1,19 @@
 {
     "name": "@rasm/web-media",
     "version": "0.1.0",
-    "description": "Image, video, audio, and 3D model assets for the browser: probing, renditions, placeholders, and metadata",
+    "description": "Image, video, audio, and 3D model assets for the browser: ingest, conversion, renditions, placeholders, metadata, and viewers",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "view/*.css"
+        "view/*.css",
+        "viewport/*.css"
     ],
     "type": "module",
     "sideEffects": [
         "./dist/ingest/runner.worker.js",
         "./ingest/runner.worker.ts",
-        "./view/*.css"
+        "./view/*.css",
+        "./viewport/*.css"
     ],
     "imports": {
         "#/*": "./*.ts"
@@ -19,15 +21,19 @@
     "exports": {
         "./asset": "./asset.ts",
         "./errors": "./errors.ts",
-        "./ingest/conversion": "./ingest/conversion.ts",
         "./ingest/convert-file": "./ingest/convert-file.ts",
         "./ingest/decoded-image": "./ingest/decoded-image.ts",
         "./ingest/file": "./ingest/file.ts",
         "./ingest/file-metadata": "./ingest/file-metadata.ts",
+        "./ingest/interpreter-file": "./ingest/interpreter-file.ts",
+        "./ingest/media-conversion": "./ingest/media-conversion.ts",
         "./ingest/render-model.browser": "./ingest/render-model.browser.ts",
+        "./ingest/rpcs": "./ingest/rpcs.ts",
+        "./ingest/serve": "./ingest/serve.ts",
         "./ingest/vite.node": "./ingest/vite.node.ts",
         "./ingest/wasm-encoders": "./ingest/wasm-encoders.ts",
         "./ingest/worker": "./ingest/worker.ts",
+        "./ladder": "./ladder.ts",
         "./metadata": "./metadata.ts",
         "./placeholder": "./placeholder.ts",
         "./rendition": "./rendition.ts",
@@ -36,6 +42,8 @@
         "./view/audio-player.css": "./view/audio-player.css",
         "./view/bitmap-canvas": "./view/bitmap-canvas.ts",
         "./view/bitmap-canvas.css": "./view/bitmap-canvas.css",
+        "./view/comparison": "./view/comparison.ts",
+        "./view/comparison.css": "./view/comparison.css",
         "./view/gallery": "./view/gallery.ts",
         "./view/gallery.css": "./view/gallery.css",
         "./view/lightbox": "./view/lightbox.ts",
@@ -44,13 +52,18 @@
         "./view/model-viewer.css": "./view/model-viewer.css",
         "./view/picture": "./view/picture.ts",
         "./view/picture.css": "./view/picture.css",
+        "./view/playback": "./view/playback.ts",
         "./view/video-player": "./view/video-player.ts",
         "./view/video-player.css": "./view/video-player.css",
+        "./viewport/scene-viewport": "./viewport/scene-viewport.ts",
+        "./viewport/scene-viewport.css": "./viewport/scene-viewport.css",
+        "./viewport/surface-style": "./viewport/surface-style.ts",
+        "./viewport/surface-value": "./viewport/surface-value.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
         "@rasm/errors": "workspace:*",
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rolldown/pluginutils": "catalog:",
         "thumbhash": "catalog:"
     },
@@ -61,10 +74,15 @@
         "@jsquash/avif": "catalog:",
         "@jsquash/jxl": "catalog:",
         "@jsquash/webp": "catalog:",
+        "@mediabunny/aac-encoder": "catalog:",
+        "@mediabunny/flac-encoder": "catalog:",
+        "@mediabunny/mp3-encoder": "catalog:",
+        "@rasm/web-interaction": "workspace:*",
         "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
-        "@uswriting/exiftool": "catalog:",
+        "@rasm/web-effects": "workspace:*",
+        "@types/three": "catalog:",
         "@videojs/html": "catalog:",
         "effect": "catalog:",
         "hls.js": "catalog:",
@@ -80,9 +98,14 @@
         "@jsquash/avif": "catalog:peers",
         "@jsquash/jxl": "catalog:peers",
         "@jsquash/webp": "catalog:peers",
+        "@mediabunny/aac-encoder": "catalog:peers",
+        "@mediabunny/flac-encoder": "catalog:peers",
+        "@mediabunny/mp3-encoder": "catalog:peers",
+        "@rasm/web-interaction": "workspace:^",
         "@rasm/web-motion": "workspace:^",
         "@rasm/web-ui": "workspace:^",
-        "@uswriting/exiftool": "catalog:peers",
+        "@rasm/web-effects": "workspace:^",
+        "@types/three": "catalog:peers",
         "@videojs/html": "catalog:peers",
         "effect": "catalog:peers",
         "hls.js": "catalog:peers",
@@ -110,13 +133,28 @@
         "@jsquash/webp": {
             "optional": true
         },
+        "@rasm/web-interaction": {
+            "optional": true
+        },
+        "@mediabunny/aac-encoder": {
+            "optional": true
+        },
+        "@mediabunny/flac-encoder": {
+            "optional": true
+        },
+        "@mediabunny/mp3-encoder": {
+            "optional": true
+        },
         "@rasm/web-motion": {
             "optional": true
         },
         "@rasm/web-ui": {
             "optional": true
         },
-        "@uswriting/exiftool": {
+        "@rasm/web-effects": {
+            "optional": true
+        },
+        "@types/three": {
             "optional": true
         },
         "@videojs/html": {

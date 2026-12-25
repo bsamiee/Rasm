@@ -1,167 +1,124 @@
 internal import Darwin
-internal import Encoding
 public import Foundation
+internal import MemberwiseInit
 internal import Synchronization
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public final class RotatingFile: Sendable {
-    public struct Policy: Equatable, Sendable {
-        public var size: UInt
-        public var age: Duration
-        public var backups: UInt
-
-        public init(size: UInt = 8 << 20, age: Duration = .seconds(86_400), backups: UInt = 7) {
-            self.size = size
-            self.age = age
-            self.backups = backups
-        }
+    @MemberwiseInit(.public) public struct Policy: Equatable, Sendable {
+        public var size: UInt = 8 << 20
+        public var age: Duration = .seconds(86_400)
+        public var backups: UInt = 7
+        public var refresh: Duration = .seconds(5)
     }
 
-    private enum AppendOutcome {
-        case written
-        case replaced
+    private struct Writer: ~Copyable {
+        let file: OwnedFileDescriptor
+        var size: UInt = 0
+        var born = Duration.zero
+        var checked: Duration?
     }
 
-    private enum DescriptorOrigin {
-        case opened
-        case cached
-    }
+    private static let reopenings = 8
 
     public let url: URL
     public let policy: Policy
-    private let writer = Mutex<OwnedFileDescriptor?>(nil)
+    private let writer = Mutex<Writer?>(nil)
     private let lastFailure = Mutex<FileError?>(nil)
 
-    public init(_ url: URL, policy: Policy = .init()) {
-        self.url = url
-        self.policy = policy
-    }
+    public init(_ url: URL, policy: Policy = Policy()) { (self.url, self.policy) = (url, policy) }
 
     public var urls: [URL] { stride(from: policy.backups, through: 0, by: -1).map(file) }
 
-    public var failure: FileError? { lastFailure.withLock { held in held } }
+    public var failure: FileError? { lastFailure.withLock { failure in failure } }
+
+    private func file(_ index: UInt) -> URL { index == 0 ? url : url.appendingPathExtension(String(index)) }
+
+    // --- [WRITING]
 
     public func append(_ data: Data, at now: Date = .now) throws(FileError) {
-        let expiry = Duration.seconds(now.timeIntervalSince1970) - policy.age
         do throws(FileError) {
-            let path =
-                switch FilePath(url) {
-                case let path?: path
-                case nil: throw FileError(.invalidPath(url))
-                }
-            let checkedOut = writer.withLock { held in held.take() }
-            let returned = try append(data, to: checkedOut, path: path, before: expiry).intoRaw()
-            let excess: OwnedFileDescriptor? = writer.withLock { held in
-                switch held.take() {
-                case nil:
-                    held = OwnedFileDescriptor(returned)
-                    return nil
-                case let existing?:
-                    held = consume existing
-                    return OwnedFileDescriptor(returned)
-                }
-            }
-            _ = consume excess
-            lastFailure.withLock { held in held = nil }
+            try writer.withLock { held throws(FileError) in held = try written(data, to: held.take(), at: .seconds(now.timeIntervalSince1970)) }
+            lastFailure.withLock { failure in failure = nil }
         } catch {
-            lastFailure.withLock { held in held = error }
+            lastFailure.withLock { failure in failure = error }
             throw error
         }
     }
 
-    private func append(_ data: Data, to cached: consuming OwnedFileDescriptor?, path: FilePath, before expiry: Duration) throws(FileError) -> OwnedFileDescriptor {
-        let initial: FileDescriptor? =
-            switch consume cached {
-            case let writer?: writer.intoRaw()
-            case nil: nil
+    private func written(_ data: Data, to held: consuming Writer?, at now: Duration) throws(FileError) -> Writer {
+        let count = UInt(data.count)
+        var writer = try current(held, taking: count, at: now, reopenings: Self.reopenings)
+        _ = try FileError.catching(at: url.filePath) { try writer.file.descriptor.writeAll(data) }
+        writer.size += count
+        return writer
+    }
+
+    private func current(_ held: consuming Writer?, taking count: UInt, at now: Duration, reopenings: Int) throws(FileError) -> Writer {
+        var writer =
+            switch consume held {
+            case let writer?: writer
+            case nil: try open()
             }
-        let terminal = sequence(state: initial) { [self] cached in
-            let previous = cached.take()
-            return Result { () throws(FileError) -> FileDescriptor? in
-                let origin: DescriptorOrigin = previous == nil ? .opened : .cached
-                let owner =
-                    switch previous {
-                    case let raw?: OwnedFileDescriptor(raw)
-                    case nil: try open(path)
-                    }
-                switch try append(data, through: owner.descriptor, path: path, origin: origin, before: expiry) {
-                case .written: return owner.intoRaw()
-                case .replaced:
-                    do throws(Errno) { try owner.close() } catch { throw FileError(.system(error, at: path)) }
+        let refresh = policy.backups == 0 ? .zero : policy.refresh
+        let isKnown = writer.checked.map { checked in now >= checked && now - checked < refresh } == true && !isFull(writer.size, born: writer.born, taking: count, at: now)
+        switch isKnown ? true : try refreshed(&writer, taking: count, at: now) {
+        case false where reopenings > 0: return try current(nil, taking: count, at: now, reopenings: reopenings - 1)
+        case true, false: return writer
+        }
+    }
+
+    private func refreshed(_ writer: inout Writer, taking count: UInt, at now: Duration) throws(FileError) -> Bool {
+        let (descriptor, isFresh) = (writer.file.descriptor, writer.checked == nil)
+        let known = try FileError.catching(at: url.filePath) { () -> (size: UInt, born: Duration)?? in
+            switch try descriptor.tryLock(.exclusive) {
+            case false: return .some(nil)
+            case true:
+                defer { _ = Result { () throws(Errno) in try descriptor.unlock() } }
+                let (opened, named) = (try descriptor.stat(), try url.status())
+                switch named {
+                case let named? where named.identity == opened.identity && isFull(UInt(clamping: named.size), born: Duration(named.st_birthtim), taking: count, at: now):
+                    try rotate()
                     return nil
+                case let named? where named.identity == opened.identity:
+                    try removeExpired(isFresh ? urls.dropLast() : [], at: now)
+                    return (UInt(clamping: named.size), Duration(named.st_birthtim))
+                case .some, nil: return nil
                 }
             }
-        }.first { result in
-            switch result {
-            case .success(nil): false
-            case .success(.some), .failure: true
+        }
+        switch known {
+        case (let size, let born)??: (writer.size, writer.born, writer.checked) = (size, born, now)
+        case .some(nil), nil: ()
+        }
+        return known != nil
+    }
+
+    private func open() throws(FileError) -> Writer {
+        let path = try url.localPath
+        try url.deletingLastPathComponent().createDirectory(permissions: .ownerReadWriteExecute)
+        return try FileError.catching(at: path) {
+            let file = OwnedFileDescriptor(try FileDescriptor.open(path, .writeOnly, options: [.append, .create, .closeOnExec, .nonBlocking], permissions: .ownerReadWrite))
+            switch try file.descriptor.stat().type {
+            case .regular: return Writer(file: file)
+            default: throw Errno.invalidArgument
             }
         }
-        return switch try terminal?.get() {
-        case let descriptor?: OwnedFileDescriptor(descriptor)
-        case nil: throw FileError(.system(.ioError, at: path))
-        }
     }
 
-    private func append(_ data: Data, through descriptor: FileDescriptor, path: FilePath, origin: DescriptorOrigin, before expiry: Duration) throws(FileError) -> AppendOutcome {
-        let located = FileError.system(path)
-        _ = try FileError.catching(as: located) { () throws(Errno) in try fileCall(retryingInterrupts: true) { flock(descriptor.rawValue, LOCK_EX) } }
-        return try AggregateError.withCleanup(
-            { () throws(FileError) -> AppendOutcome in
-                let (opened, current) = try FileError.catching(as: located) { () throws(Errno) in (try descriptor.stat(), try url.ifPresent { () throws(Errno) in try path.stat() }) }
-                switch current {
-                case let current? where current.inode == opened.inode && current.deviceID == opened.deviceID:
-                    let outcome: AppendOutcome = needsRotation(current, adding: data.count, before: expiry) ? .replaced : .written
-                    let aged: StrideThrough<UInt> =
-                        switch (outcome, origin) {
-                        case (.replaced, _): stride(from: policy.backups, through: 0, by: -1)
-                        case (.written, .opened): stride(from: policy.backups, through: 1, by: -1)
-                        case (.written, .cached): stride(from: 0, through: 1, by: -1)
-                        }
-                    try aged.reduce(Result<Void, FileError>.success(())) { result, index in
-                        result.flatMap { Result { () throws(FileError) in try ageBackup(index, shifting: outcome == .replaced, before: expiry) } }
-                    }.get()
-                    switch outcome {
-                    case .written: _ = try FileError.catching { try descriptor.writeAll(data) }
-                    case .replaced: ()
-                    }
-                    return outcome
-                default: return .replaced
-                }
-            }, cleanup: { () throws(FileError) in try FileError.catching(as: located) { () throws(Errno) in try descriptor.unlock() } }, combine: FileError.combined)
+    // --- [ROTATION]
+
+    private func isFull(_ size: UInt, born: Duration, taking count: UInt, at now: Duration) -> Bool { size > 0 && (size + count > policy.size || born <= now - policy.age) }
+
+    private func rotate() throws(FileError) {
+        try file(policy.backups).remove()
+        _ = try zip(urls, urls.dropFirst()).map { older, newer throws(FileError) in try FileError.ifPresent(newer) { try newer.filePath.rename(to: older.filePath) } }
     }
 
-    private func file(_ index: UInt) -> URL { index == 0 ? url : url.appendingPathExtension(String(index)) }
-
-    private func open(_ path: FilePath) throws(FileError) -> OwnedFileDescriptor {
-        let owner = try FileError.catching {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: FilePermissions.ownerReadWriteExecute.rawValue])
-            return OwnedFileDescriptor(try FileDescriptor.open(path, .writeOnly, options: [.append, .create, .closeOnExec, .nonBlocking], permissions: .ownerReadWrite))
-        }
-        return switch try FileError.catching(as: FileError.system(path), { () throws(Errno) in try owner.descriptor.stat().type }) {
-        case .regular: owner
-        default: throw FileError(.system(.invalidArgument, at: path))
-        }
-    }
-
-    private func needsRotation(_ stat: Stat, adding count: Int, before expiry: Duration) -> Bool {
-        let current = UInt(clamping: stat.size)
-        return current > 0 && (current > policy.size || UInt(count) > policy.size - current || Duration(stat.st_birthtim) <= expiry)
-    }
-
-    private func ageBackup(_ index: UInt, shifting: Bool, before expiry: Duration) throws(FileError) {
-        let target = file(index)
-        let source = target.filePath
-        try FileError.catching(as: FileError.system(source)) { () throws(Errno) in
-            switch try target.ifPresent({ () throws(Errno) in try source.stat() }) {
-            case let current? where (shifting && index == policy.backups) || Duration(current.st_mtim) <= expiry:
-                _ = try target.ifPresent { () throws(Errno) in try fileCall { unsafe source.withPlatformString { pointer in unsafe unlink(pointer) } } }
-            case .some where shifting: _ = try target.ifPresent { () throws(Errno) in try source.rename(to: file(index + 1).filePath) }
-            case .some, nil: ()
-            }
-        }
+    private func removeExpired(_ files: ArraySlice<URL>, at now: Duration) throws(FileError) {
+        let expired = try files.filter { file throws(FileError) in try file.status().map { status in Duration(status.st_mtim) <= now - policy.age } == true }
+        _ = try expired.map { file throws(FileError) in try file.remove() }
     }
 }

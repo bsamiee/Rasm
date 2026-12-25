@@ -1,12 +1,15 @@
 internal import Algorithms
+internal import CasePaths
 internal import Desktop
 internal import Foundation
+internal import MemberwiseInit
 internal import OrderedCollections
 internal import Search
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SwitcherFilter: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct SwitcherFilter: Hashable, Codable, Sendable {
     public enum Condition: String, Codable, Sendable, CaseIterable {
         case activeApp
         case activeSpace
@@ -22,17 +25,13 @@ public struct SwitcherFilter: Hashable, Codable, Sendable {
         case app
     }
 
-    public var conditions: Set<Condition>
-    public var grouping: Grouping
-    public var excludedBundleIDs: Set<String>
-    public var includeWindowlessApps: Bool
-
-    public init(conditions: Set<Condition> = [], grouping: Grouping = .window, excludedBundleIDs: Set<String> = [], includeWindowlessApps: Bool = false) {
-        (self.conditions, self.grouping, self.excludedBundleIDs, self.includeWindowlessApps) = (conditions, grouping, excludedBundleIDs, includeWindowlessApps)
-    }
+    public var conditions: Set<Condition> = []
+    public var grouping: Grouping = .window
+    public var excludedBundleIDs: Set<String> = []
+    public var includeWindowlessApps: Bool = false
 }
 
-public struct SwitcherProfile: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct SwitcherProfile: Hashable, Codable, Sendable {
     public enum Order: String, Codable, Sendable, CaseIterable {
         case recentlyUsed
         case spaceOrder
@@ -42,10 +41,8 @@ public struct SwitcherProfile: Hashable, Codable, Sendable {
 
     public var slot: Int
     public var title: String
-    public var filter: SwitcherFilter
-    public var order: Order
-
-    public init(slot: Int, title: String, filter: SwitcherFilter = SwitcherFilter(), order: Order = .recentlyUsed) { (self.slot, self.title, self.filter, self.order) = (slot, title, filter, order) }
+    public var filter: SwitcherFilter = SwitcherFilter()
+    public var order: Order = .recentlyUsed
 }
 
 struct SwitcherApplication: Equatable, Sendable {
@@ -56,7 +53,7 @@ struct SwitcherApplication: Equatable, Sendable {
     var launchDate: Date?
 }
 
-enum SwitcherCandidate: Identifiable, Equatable, Sendable {
+@CasePathable @dynamicMemberLookup enum SwitcherCandidate: Identifiable, Equatable, Sendable {
     enum ID: Hashable, Sendable {
         case window(WindowSnapshot.ID)
         case application(pid_t)
@@ -77,13 +74,6 @@ enum SwitcherCandidate: Identifiable, Equatable, Sendable {
         }
     }
 
-    var window: WindowSnapshot? {
-        switch self {
-        case .window(let window): window
-        case .application: nil
-        }
-    }
-
     var target: Target {
         switch self {
         case .window(let window): .window(window.id, pid: window.pid, creationRank: window.creationRank)
@@ -98,8 +88,11 @@ enum SwitcherCandidate: Identifiable, Equatable, Sendable {
         }
     }
 
-    var title: String { window?.title ?? "" }
-    var isMinimized: Bool { window?.isMinimized ?? false }
+    var recency: Int { self.window?.mruRank ?? .max }
+    var arrival: Int { self.window?.creationRank ?? .max }
+    var space: UInt64 { self.window?.spaceID.rawValue ?? .max }
+    var title: String { self.window?.title ?? "" }
+    var isMinimized: Bool { self.window?.isMinimized ?? false }
     var appName: String {
         switch self {
         case .window(let window): window.appName
@@ -122,18 +115,6 @@ enum SwitcherCandidate: Identifiable, Equatable, Sendable {
     }
 }
 
-enum SwitcherInteraction: Hashable, Sendable {
-    case query(String)
-    case columns(Int)
-    case profile(Int)
-    case search
-    case navigate(SwitcherNavigation)
-    case commit
-    case activate(SwitcherCandidate.Target)
-    case perform(SystemWindowCommand, on: SwitcherCandidate.Target)
-    case cancel
-}
-
 private enum GroupKey: Hashable, Sendable {
     case individual(SwitcherCandidate.Target)
     case tab(pid: pid_t, bundleID: String, id: String)
@@ -142,6 +123,11 @@ private enum GroupKey: Hashable, Sendable {
 }
 
 struct SwitcherState: Equatable, Sendable {
+    enum Desktop: Equatable, Sendable {
+        case ordinal(Int)
+        case fullscreen
+    }
+
     struct Input: Equatable, Sendable {
         enum Focus: Equatable, Sendable {
             case navigation(SwitcherHold)
@@ -155,6 +141,13 @@ struct SwitcherState: Equatable, Sendable {
             switch focus {
             case .navigation(let hold): hold
             case .search: nil
+            }
+        }
+
+        func accepts(_ origin: SwitcherEvent.Origin) -> Bool {
+            switch origin {
+            case .panel(let id): id == session
+            case .keys(let held): held == hold
             }
         }
     }
@@ -180,16 +173,17 @@ struct SwitcherState: Equatable, Sendable {
     }
 
     private(set) var input: Input
-    let displayID: DisplayFrame.ID?
+    let displayID: Display.ID?
     let profile: SwitcherProfile
     let query: String
     private let groups: [Group]
     private let matches: [SwitcherCandidate]
+    private let desktops: [Tagged<Space, UInt64>: Int]
     var columns: Int
     private(set) var selectedIndex: Int
     private var choice: Choice
 
-    init(_ profile: SwitcherProfile, query: String, input: Input, displayID: DisplayFrame.ID?, in desktop: DesktopState, previous: Self? = nil, starting direction: SwitcherNavigation? = nil) {
+    init(_ profile: SwitcherProfile, query: String, input: Input, displayID: Display.ID?, in desktop: DesktopState, previous: Self? = nil, starting direction: SwitcherNavigation? = nil) {
         let (filter, space, display) = (profile.filter, desktop.activeSpaceID, desktop.activeDisplayID)
         let focused = desktop.focusedWindowID.flatMap { id in desktop.windows[id] }
         let app = desktop.frontmostPID ?? focused?.pid
@@ -212,11 +206,11 @@ struct SwitcherState: Equatable, Sendable {
         let primary: [KeyPathComparator<SwitcherCandidate>] =
             switch profile.order {
             case .recentlyUsed: []
-            case .spaceOrder: [KeyPathComparator(\.window?.spaceID)]
+            case .spaceOrder: [KeyPathComparator(\.space)]
             case .alphabetical: [KeyPathComparator(\.appName), KeyPathComparator(\.title)]
-            case .creationOrder: [KeyPathComparator(\.window?.creationRank)]
+            case .creationOrder: [KeyPathComparator(\.arrival)]
             }
-        let ordered = admitted.sorted(using: primary + [KeyPathComparator(\.window?.mruRank), KeyPathComparator(\.window?.id), KeyPathComparator(\.bundleID), KeyPathComparator(\.pid)])
+        let ordered = admitted.sorted(using: primary + [KeyPathComparator(\.recency), KeyPathComparator(\.window?.id), KeyPathComparator(\.bundleID), KeyPathComparator(\.pid)])
         let ranked = SearchMatcher(query).ranked(ordered) { window in SearchableCandidate(title: window.title, keywords: [window.appName, window.bundleID], subtitle: window.appName) }
         let key = { (item: SwitcherCandidate) -> GroupKey in
             switch (filter.grouping, item.window?.tabGroupID) {
@@ -246,6 +240,8 @@ struct SwitcherState: Equatable, Sendable {
         self.columns = columns
         selectedIndex = initial.map { index in direction?.destination(from: index, count: groups.count, columns: columns) ?? index } ?? surviving ?? first
         choice = previous?.choice ?? .initial
+        let spaces = Dictionary(grouping: desktop.managedSurfaces, by: \.displayUUID).values.filter { spaces in spaces.count > 1 }
+        desktops = Dictionary(spaces.flatMap { spaces in spaces.enumerated().map { offset, surface in (surface.spaceID, offset + 1) } }) { first, _ in first }
     }
 
     var id: UInt64 { input.session }
@@ -263,6 +259,8 @@ struct SwitcherState: Equatable, Sendable {
         choice = .deliberate
         return self
     }
+
+    func desktop(of candidate: SwitcherCandidate) -> Desktop? { candidate.window.flatMap { window in window.isFullscreen ? .fullscreen : desktops[window.spaceID].map(Desktop.ordinal) } }
 
     func candidate(_ target: SwitcherCandidate.Target) -> SwitcherCandidate? { matches.first { candidate in candidate.target == target } }
 }

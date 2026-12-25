@@ -1,124 +1,103 @@
 internal import AppKit
 internal import CasePathsCore
+internal import Color
 internal import DeveloperToolsSupport
 internal import Foundation
 internal import IdentifiedCollections
 internal import Interface
-internal import OrderedCollections
-internal import Processes
+internal import RelayWidget
+internal import ServiceManagement
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct RelayPopoverMetrics: Equatable, Sendable {
-    static let standard = Self()
-
-    var preferredWidth: CGFloat
-
-    init(preferredWidth: CGFloat = 384) { self.preferredWidth = preferredWidth.isFinite && preferredWidth > 0 ? preferredWidth : 384 }
-}
 
 private struct AddAccountMenu: View {
     let store: AccountStore
 
     var body: some View {
-        Menu("Add Account", systemImage: "person.badge.plus") {
-            ForEach(Provider.allCases, id: \.self) { provider in
-                Button {
-                    store.addAccount(provider)
-                } label: {
-                    Label(provider.name, image: provider.symbol)
-                }
-            }
-        }.disabled(!store.canAddAccount)
+        Menu("Add Account", systemImage: "person.badge.plus") { ForEach(Provider.allCases, id: \.self) { provider in Button(provider.name, image: provider.symbol) { store.addAccount(provider) } } }
+            .disabled(!store.canAddAccount)
     }
 }
 
 struct RelayMenuItems: View {
-    let store: @MainActor () -> AccountStore?
+    let menuBar: MenuBar
 
     var body: some View {
-        switch store() {
-        case let store?:
-            AddAccountMenu(store: store)
-            Divider()
-        case nil: EmptyView()
+        AddAccountMenu(store: menuBar.store)
+        Divider()
+        Button("Check All Usage Now") { menuBar.store.checkUsage() }.keyboardShortcut("r", modifiers: .command).disabled(!menuBar.store.canCheckUsage)
+        switch menuBar.loginStatus {
+        case .requiresApproval: Button("Allow Relay to Open at Login…") { Task { await menuBar.openAtLogin(true) } }
+        default: Toggle("Open at Login", isOn: Binding(get: { menuBar.opensAtLogin }, set: { isOn in Task { await menuBar.openAtLogin(isOn) } }))
         }
         Button("Quit Relay") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q", modifiers: .command)
     }
 }
 
 private struct AccountMenuItems: View {
-    let store: AccountStore
+    let menuBar: MenuBar
     let model: AccountModel
     let remove: () -> Void
 
     var body: some View {
+        let store = menuBar.store
+        switch model.signInPresentation(at: menuBar.store.signInsCheckedAt).cause {
+        case .some: Button("Sign In") { store.signIn(model) }.disabled(!store.canSignIn(model))
+        case nil: Toggle(model.isActive ? "Active Account" : "Switch to This Account", isOn: Binding(get: { model.isActive }, set: { _ in store.activate(model) })).disabled(!store.canActivate(model))
+        }
+        Button("Check Usage Now") { store.checkUsage(model) }.disabled(!store.canCheckUsage(model))
+        Divider()
         Button("Move Up") { store.moveAccount(model, toward: .top) }.disabled(store.neighbor(of: model, toward: .top) == nil)
         Button("Move Down") { store.moveAccount(model, toward: .bottom) }.disabled(store.neighbor(of: model, toward: .bottom) == nil)
         Divider()
         Button("Remove Account", role: .destructive, action: remove).disabled(!store.canRemove(model))
         Divider()
-        RelayMenuItems(store: { store })
+        RelayMenuItems(menuBar: menuBar)
     }
 }
 
 struct MenuBarExtraContent: View {
     @Environment(\.theme) private var theme
     @Environment(\.panelAvailableSize) private var available
-    @Environment(\.relayPopoverMetrics) private var popoverMetrics
-    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
-    @AppStorage("provider") private var provider = Provider.claude
+    @Environment(\.panelPresentation) private var presentation
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 384
+    @AppStorage(MenuBar.defaultsKeys.provider) private var provider = Provider.claude
     @State private var scrollPosition = ScrollPosition(edge: .top)
 
-    let store: @MainActor () -> Result<AccountStore, ProcessError>?
-    var isPresented: @MainActor () -> Bool = { true }
-    var signInObservedAt: @MainActor () -> Date = { .now }
+    let menuBar: MenuBar
 
     var body: some View {
-        let current = store()
-        let activeStore = current?[case: \.success]
-        let limit = available.map { max(0, $0.height) }
-        let preferredWidth = popoverMetrics.preferredWidth * textScale
-        let observedAt = signInObservedAt()
-        let presented = isPresented()
+        let store = menuBar.store
         ActivityTimelineView(.everyMinute) { context in
-            let scroll = ScrollView(.vertical) {
-                accounts(current, at: context.date, signInObservedAt: observedAt).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.lg).padding(.bottom, theme.spacing.xs).frame(
-                    maxWidth: .infinity, alignment: .leading)
-            }.scrollPosition($scrollPosition).scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .all)
-
-            Group {
-                switch activeStore.map({ store in (store, store.storageState) }) {
-                case (let store, .available)?:
-                    scroll.safeAreaBar(edge: .top, spacing: 0) { ProviderTabs(provider: $provider).padding([.horizontal, .top], theme.spacing.sm) }.safeAreaBar(edge: .bottom, spacing: 0) {
-                        StatusRow(provider: provider, store: store).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.item).padding(.bottom, theme.spacing.lg)
-                    }
-                default: scroll.concentricScrollIndicators(edges: .vertical)
-                }
-            }.fittedScrollHeight(maxHeight: limit)
-        }.frame(width: min(preferredWidth, available?.width ?? preferredWidth)).contentShape(.interaction, .rect).contextMenu { RelayMenuItems(store: { activeStore }) }.onChange(of: provider) {
+            ScrollView(.vertical) {
+                accounts(at: context.date).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.lg).padding(.bottom, theme.spacing.xs).frame(maxWidth: .infinity, alignment: .leading)
+            }.scrollPosition($scrollPosition).refreshable { await store.checkUsage(of: provider) }.scrollIndicatorsFlash(trigger: presentation?.wrappedValue).scrollEdgeEffectStyle(.soft, for: .all)
+                .safeAreaBar(edge: .top, spacing: 0) { ProviderTabs(provider: $provider).padding([.horizontal, .top], theme.spacing.sm) }.safeAreaBar(edge: .bottom, spacing: 0) {
+                    StatusRow(provider: provider, store: store).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.item).padding(.bottom, theme.spacing.lg)
+                }.fittedScrollHeight(maxHeight: available.map { size in max(0, size.height) })
+        }.frame(width: min(width, available?.width ?? width)).contentShape(.interaction, .rect).contextMenu { RelayMenuItems(menuBar: menuBar) }.onChange(of: provider) {
             scrollPosition.scrollTo(edge: .top)
-        }.onChange(of: presented) { wasVisible, visible in
-            switch (wasVisible, visible) {
-            case (true, false): scrollPosition.scrollTo(edge: .top)
-            default: break
-            }
-        }
+        }.onChange(of: presentation?.wrappedValue) { scrollPosition.scrollTo(edge: .top) }.actionPresentation(.init(prominence: .subtle))
     }
 
-    private var loading: some View { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, theme.spacing.item) }
-
-    @ContentBuilder private func accounts(_ store: Result<AccountStore, ProcessError>?, at now: Date, signInObservedAt: Date) -> some View {
-        switch store {
-        case .success(let store):
-            switch store.storageState {
-            case .available: AccountCards(accounts: store.accounts.filter { $0.provider == provider }, store: store, now: now, signInObservedAt: signInObservedAt).id(provider)
-            case .loading: loading
-            case .unavailable(let error): ContentUnavailableView("Accounts Could Not Be Loaded", systemImage: "exclamationmark.triangle", description: Text(error.presentation))
+    @ContentBuilder private func accounts(at now: Date) -> some View {
+        let store = menuBar.store
+        let shown = store.accounts.filter { model in model.provider == provider }
+        switch store.phase {
+        case .unavailable(let error): ContentUnavailableView("Relay Could Not Start", systemImage: "exclamationmark.triangle", description: Text(error.presentation))
+        case .restored, .connecting, .ready, .stopping:
+            switch shown.count {
+            case 0:
+                ContentUnavailableView {
+                    Label("No \(provider.name) Accounts", image: provider.symbol)
+                } description: {
+                    Text("Add an account to switch between sign-ins and see what is left of each limit.")
+                } actions: {
+                    Button("Add Account") { store.addAccount(provider) }.disabled(!store.canAddAccount)
+                }
+            default: AccountCards(accounts: shown, menuBar: menuBar, now: now).id(provider)
             }
-        case .none: loading
-        case .failure(let error): ContentUnavailableView("Relay Could Not Start", systemImage: "exclamationmark.triangle", description: Text(error.localizedDescription))
         }
     }
 }
@@ -128,7 +107,7 @@ private struct ProviderTabs: View {
     @Binding var provider: Provider
 
     var body: some View {
-        TabRow("Providers", items: Provider.allCases.map { OptionItem(id: $0, title: "\($0.name)", icon: .resource($0.symbol)) }, selection: .single($provider)).labelStyle(.iconOnly).tabRowStyle(
+        TabRow("Providers", Provider.allCases, selection: $provider) { provider in PickerOption(provider.name, icon: .image(Image(provider.symbol))) }.labelStyle(.iconOnly).tabRowStyle(
             TabRowStyle(glyphSize: theme.spacing.lg + theme.spacing.xxs, height: theme.spacing.xxl + theme.spacing.xs))
     }
 }
@@ -140,55 +119,44 @@ private struct StatusRow: View {
     let provider: Provider
     let store: AccountStore
 
-    private var balanceTotal: String? {
-        let balances = store.accounts.filter { $0.provider == provider }.compactMap(\.usage.usage?.balance)
-        return balances.first.map { first in
-            let sum = AccountUsage.CreditBalance(remaining: balances.reduce(0) { total, item in total + item.remaining }, unit: first.unit, hourlyRate: nil, activeAssignments: nil)
-            return "\(sum.formattedRemaining(in: locale)) total"
-        }
+    private var balanceTotal: AccountUsage.CreditBalance? {
+        let balances = store.accounts.filter { model in model.provider == provider }.compactMap(\.usage?.balance)
+        return balances.isEmpty ? nil : .init(remaining: balances.reduce(0) { total, balance in total + balance.remaining })
     }
 
     var body: some View {
         HStack(spacing: theme.spacing.item) {
-            switch (store.authentication, balanceTotal) {
-            case (let pending?, _): status(of: pending)
-            case (nil, let total?): Text(total).monospacedDigit()
-            case (nil, nil): EmptyView()
+            switch store.signIn {
+            case let attempt?: status(of: attempt)
+            case nil: balanceTotal.map { total in Text("\(total.formattedRemaining(in: locale)) total").monospacedDigit() }
             }
             Spacer(minLength: 0)
-            switch store.authentication?.phase {
-            case .pending?, .cancelling?: EmptyView()
-            case .refused?, .connected?, nil:
-                Button("Add Account", systemImage: "person.badge.plus") { store.addAccount(provider) }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .rounded)).fixedSize()
-                    .disabled(!store.canAddAccount)
+            (store.signIn?.isRunning == true ? nil : provider).map { provider in
+                Button("Add Account", systemImage: "person.badge.plus") { store.addAccount(provider) }.buttonStyle(.surface).fixedSize().disabled(!store.canAddAccount)
             }
         }.font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
     }
 
-    @ContentBuilder private func status(of pending: AuthenticationPresentation) -> some View {
-        let isRunning = pending.phase.is(\.pending) || pending.phase.is(\.cancelling)
-        let help: LocalizedStringKey = isRunning ? "Cancel sign-in" : "Dismiss"
-        switch pending.phase {
+    @ContentBuilder private func status(of attempt: SignInAttempt) -> some View {
+        let description = description(of: attempt)
+        let (help, close): (LocalizedStringKey, () -> Void) = attempt.isRunning ? ("Cancel sign-in", store.cancelSignIn) : ("Dismiss", store.dismissSignIn)
+        switch attempt.phase {
         case .pending, .cancelling: ProgressView().controlSize(.small).accessibilityHidden(true)
         case .refused: Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
         case .connected: Image(systemName: "checkmark.circle").accessibilityHidden(true)
         }
-        Text(description(of: pending)).fixedSize(horizontal: false, vertical: true)
-        Button {
-            isRunning ? store.cancelAuthentication() : store.dismissAuthentication()
-        } label: {
-            Image(systemName: "xmark").accessibilityHidden(true)
-        }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .rounded)).disabled(pending.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
+        Text(description).fixedSize(horizontal: false, vertical: true).onChange(of: description, initial: true) { AccessibilityNotification.Announcement(description).post() }
+        Button(action: close) { Image(systemName: "xmark").accessibilityHidden(true) }.buttonStyle(.surface).disabled(attempt.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
     }
 
-    private func description(of pending: AuthenticationPresentation) -> String {
-        switch pending.phase {
-        case .pending: store.accounts[id: pending.id].map { model in "Sign in to \(model.account.identifyingName) in your browser" } ?? "Sign in to \(pending.provider.name) in your browser"
-        case .cancelling: "Canceling sign-in"
-        case .connected: "Connected \(store.accounts[id: pending.id]?.account.identifyingName ?? pending.provider.name)"
-        case .refused(.differentAccount(let email, .none)): "Choose \(email) when signing in"
-        case .refused(.differentAccount(let email, let actual?)): "Signed in to \(actual). Choose \(email) when signing in."
-        case .refused(.failure(let error)): error.presentation
+    private func description(of attempt: SignInAttempt) -> String {
+        let name = store.accounts[id: attempt.id]?.account.identifyingName
+        return switch (attempt.phase, name) {
+        case (.pending, _): "Sign in to \(name ?? attempt.provider.name) in your browser"
+        case (.cancelling, _): "Canceling sign-in"
+        case (.connected, _): "Connected \(name ?? attempt.provider.name)"
+        case (.refused(.signedInToOtherAccount(let actual)), let expected?): "Signed in to \(actual). Choose \(expected) when signing in."
+        case (.refused(let error), _): error.presentation
         }
     }
 }
@@ -196,43 +164,37 @@ private struct StatusRow: View {
 struct AccountCards: View {
     @Environment(\.theme) private var theme
     @Environment(OverlayController.self) private var overlays: OverlayController?
-    @State private var removalTask: Task<Void, Never>?
+    @State private var removing: (model: AccountModel, wasActive: Bool)?
 
     let accounts: IdentifiedArrayOf<AccountModel>
-    let store: AccountStore
+    let menuBar: MenuBar
     let now: Date
-    var signInObservedAt: Date?
 
     var body: some View {
-        VStack(spacing: theme.spacing.xl) {
-            ForEach(accounts) { model in AccountCard(model: model, store: store, now: now, signInObservedAt: signInObservedAt, remove: { confirmRemoval(of: model) }) }.reorderable()
-        }.reorderContainer(for: AccountModel.self, isEnabled: store.canReorderAccounts, move: store.moveAccounts).onDisappear { removalTask?.cancel() }
+        VStack(spacing: theme.spacing.xl) { ForEach(accounts) { model in AccountCard(model: model, menuBar: menuBar, now: now, remove: { removing = (model, model.isActive) }) }.reorderable() }
+            .accessibilityElement(children: .contain).reorderContainer(for: AccountModel.self, isEnabled: menuBar.store.canReorderAccounts, move: menuBar.store.moveAccounts).task(
+                id: removing?.model.id
+            ) { await confirmRemoval() }
     }
 
-    private func confirmRemoval(of model: AccountModel) {
-        let account = model.account
-        let name = account.identifyingName
-        let tool = model.provider.tool
-        let wasActive = model.isActive
-        let message: LocalizedStringResource = wasActive ? "Relay deletes the credential for \(name) and signs \(tool) out." : "Relay deletes the credential for \(name)."
-        let configuration = OverlayConfirmConfiguration("Remove Account", message: message, confirmLabel: "Remove Account", cancelLabel: "Cancel", isDestructive: true)
-        switch (removalTask, overlays) {
-        case (nil, let controller?) where store.canRemove(model):
-            removalTask = Task(name: "Confirm Account Removal") {
-                defer { removalTask = nil }
-                switch await Result(catching: { () async throws(CancellationError) in try await controller.confirm(configuration) }) {
-                case .success(true)
-                where !Task.isCancelled && store.accounts[id: model.id] === model && store.canRemove(model) && model.identity.isSameAccount(as: account.identity) && model.isActive == wasActive:
-                    store.remove(model.id)
-                default: break
-                }
+    private func confirmRemoval() async {
+        switch removing {
+        case (let model, let wasActive)?:
+            let name = model.account.identifyingName
+            let message: LocalizedStringResource = wasActive ? "Relay deletes the credential for \(name) and signs \(model.provider.tool) out." : "Relay deletes the credential for \(name)."
+            switch await overlays?.confirm("Remove Account", message: message, action: "Remove Account", role: .destructive) {
+            case true? where model.isActive == wasActive && !Task.isCancelled: menuBar.store.remove(model)
+            case true?, false?, nil: ()
             }
-        default: break
+            removing = nil
+        case nil: ()
         }
     }
 }
 
 struct AccountCard: View {
+    private static let warnings: KeyValuePairs<SolvedColorScheme.Role, Double> = [.warning: UsageLevel.warning.rawValue, .destructive: UsageLevel.critical.rawValue]
+
     @Environment(\.buttonMetrics) private var metrics
     @Environment(\.controlSize) private var controlSize
     @Environment(\.locale) private var locale
@@ -240,71 +202,72 @@ struct AccountCard: View {
     @Environment(\.timeZone) private var timeZone
 
     let model: AccountModel
-    let store: AccountStore
+    let menuBar: MenuBar
     let now: Date
-    var signInObservedAt: Date?
     let remove: () -> Void
 
     var body: some View {
         let role = MeterStyle.labelRole(for: controlSize)
-        let account = model.account
-        let plan = model.provider == .openAI ? model.identity.plan.flatMap(CodexProtocol.planLabel) : nil
-        let detail = [model.provider.name, plan].compactMap(\.self).joined(separator: readingSeparator)
-        let accountLabel = Text([account.identifyingName, model.provider.name, plan].compactMap(\.self).joined(separator: readingSeparator))
-        let signIn = model.signInPresentation(at: signInObservedAt ?? now)
-        let needsLogin = signIn.cause != nil
-        let operationStatus: Text? =
-            switch model.running?.kind {
-            case .activate: Text("Switching accounts…")
-            case .signIn: Text("Signing in…")
-            case .refresh, .remove, nil: nil
-            }
+        let signIn = model.signInPresentation(at: menuBar.store.signInsCheckedAt)
         VStack(alignment: .leading, spacing: theme.spacing.item) {
-            HStack(spacing: theme.spacing.xs) {
-                HStack(alignment: .firstTextBaseline, spacing: theme.spacing.xs) {
-                    HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
-                        Text(account.personLabel).font(theme.typography.headline).truncationMode(.middle)
-                        Text(detail).font(theme.typography.callout).foregroundStyle(theme.colors.secondary).layoutPriority(1)
-                    }.lineLimit(1).allowsTightening(true).accessibilityElement(children: .ignore).accessibilityLabel(accountLabel).accessibilityValue(
-                        operationStatus ?? Text("Active account"), isEnabled: model.isActive && !needsLogin
-                    ).accessibilityAddTraits(.isHeader).help(accountLabel)
-                    Spacer(minLength: 0)
-                    switch signIn.expiresAt {
-                    case let expiry?:
-                        let tooltip = Text("Sign-in expires \(expiry, format: .detail)")
-                        Text(expiry, format: .monthDay).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).help(tooltip).accessibilityLabel(tooltip)
-                    default: EmptyView()
-                    }
-                }
-                Menu {
-                    AccountMenuItems(store: store, model: model, remove: remove)
-                } label: {
-                    Image(systemName: "ellipsis").accessibilityHidden(true)
-                }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .rounded)).controlSize(.small).fixedSize().accessibilityLabel(
-                    Text("Actions for \(accountLabel)")
-                ).help("Account actions")
-            }
+            header(signIn)
             HStack(alignment: .firstTextMidline, spacing: theme.spacing.md) {
-                providerGlyph(for: accountLabel, needsLogin: needsLogin, operationStatus: operationStatus)
+                providerGlyph(signIn.cause)
                 VStack(alignment: .leading, spacing: theme.spacing.item) {
-                    let status = note(for: signIn.cause).map { Text($0).font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary).fixedSize(horizontal: false, vertical: true) }
-                    switch model.usage.usage {
+                    let notes = notes(for: signIn.cause)
+                    let status = (notes.isEmpty ? nil : JoinedText(notes.map { note in Text(verbatim: note) })).map { status in
+                        status.font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    switch model.usage {
                     case let usage? where !usage.windows.isEmpty:
                         gauges(usage).firstTextMidlineGuide(role: role)
                         status
-                    case let usage? where usage.balance != nil:
-                        usage.balance.map { balance in balanceRow(balance, isCurrent: model.usage.is(\.current), role: role).firstTextMidlineGuide(role: role) }
+                    case .some(let usage):
+                        usage.balance.map { balance in balanceRow(balance, role: role).firstTextMidlineGuide(role: role) }
                         status
-                    default: status?.firstTextMidlineGuide(role: role)
+                    case nil: status?.firstTextMidlineGuide(role: role)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-        }.contentShape(.interaction, .rect).contextMenu { AccountMenuItems(store: store, model: model, remove: remove) }.accessibilityElement(children: .contain)
+        }.contentShape(.interaction, .rect).contextMenu { AccountMenuItems(menuBar: menuBar, model: model, remove: remove) }.accessibilityElement(children: .contain)
     }
 
-    private func note(for signIn: SignInCause?) -> String? {
+    private var accountLabel: Text { Text([model.account.identifyingName, model.provider.name, model.account.planLabel].compactMap(\.self).joined(separator: readingSeparator)) }
+
+    private var operationStatus: Text? {
+        switch model.running?.kind {
+        case .activate: Text("Switching accounts…")
+        case .signIn: Text("Signing in…")
+        case .refresh, .remove, nil: nil
+        }
+    }
+
+    private func header(_ signIn: (cause: SignInCause?, expiresAt: Date?)) -> some View {
+        HStack(spacing: theme.spacing.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: theme.spacing.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
+                    Text(model.account.personLabel).textRole(.headline).truncationMode(.middle)
+                    Text([model.provider.name, model.account.planLabel].compactMap(\.self).joined(separator: readingSeparator)).font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
+                        .layoutPriority(1)
+                }.lineLimit(1).allowsTightening(true).accessibilityElement(children: .ignore).accessibilityLabel(accountLabel).accessibilityAddTraits(.isHeader).help(accountLabel)
+                (model.isActive ? Badge("Active", tone: .accent) : nil).fixedSize()
+                Spacer(minLength: 0)
+                signIn.expiresAt.map { expiry in
+                    let tooltip = Text("Sign-in expires \(expiry, format: .detail)")
+                    return Text(expiry, format: .monthDay).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).help(tooltip).accessibilityLabel(tooltip)
+                }
+            }
+            Menu {
+                AccountMenuItems(menuBar: menuBar, model: model, remove: remove)
+            } label: {
+                Image(systemName: "ellipsis").accessibilityHidden(true)
+            }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.surface).controlSize(.small).fixedSize().accessibilityLabel(Text("Actions for \(accountLabel)")).help("Account actions")
+        }
+    }
+
+    private func notes(for signIn: SignInCause?) -> [String] {
         let parts: [String?] =
-            switch (signIn, model.usage.usage) {
+            switch (signIn, model.usage) {
             case (.expired(let expiry), _): ["Sign-in expired \(expiry.formatted(.monthDay))"]
             case (.missing, _) where model.provider == .openAI && !model.isActive: ["Sign in here to refresh this account"]
             case (.missing, _): ["Signed out"]
@@ -312,84 +275,83 @@ struct AccountCard: View {
             case (.otherAccount, _): ["Signed in to another account"]
             case (nil, _) where model.failure?.operation == .activate: [model.failure?.cause.presentation]
             case (nil, nil): [model.running?.kind == .refresh ? "Checking usage…" : model.failure?.cause.presentation ?? "Usage unavailable"]
-            case (nil, let reading?): usageNotes(reading)
+            case (nil, let reading?): model.usageIsStale ? staleNotes(reading) : currentNotes(reading)
             }
-        let text = parts.compactMap(\.self)
-        return text.isEmpty ? nil : text.joined(separator: readingSeparator)
+        return parts.compactMap(\.self)
     }
 
-    private func usageNotes(_ reading: AccountUsage) -> [String?] {
-        let stale = model.usage.is(\.stale)
-        let reported = reading.reportedRestriction?.label
-        let prior = (stale ? reported : nil) ?? reading.retainedRestriction?.label
-        let unavailable = reading.windows.keys.allSatisfy { reading.retainedWindows.contains($0) }
-        return [
-            stale ? nil : reported, prior.map { "Last report showed \($0.lowercased())" },
-            stale ? reading.unlimitedSpend.map { "Last reported spend \($0.formattedAmount)" } : reading.unlimitedSpend?.label, reading.balance?.activityNote(in: locale),
-            unavailable && reported == nil && reading.unlimitedSpend == nil && reading.balance == nil ? "Usage unavailable" : nil, reading.retainedWindows.isEmpty ? nil : "Previous meters shown",
-            stale ? "Updated \(reading.observedAt.formatted(.relative(presentation: .named)))" : nil
+    private func currentNotes(_ reading: AccountUsage) -> [String?] {
+        let hasReading = reading.windows.contains(where: reading.isCurrent) || reading.reportedRestriction?.label != nil || reading.unlimitedSpend != nil || reading.balance != nil
+        let blocks = [reading.reportedRestriction?.label, reading.retainedRestriction?.label.map { label in "Last report showed \(label.lowercased())" }]
+        return blocks + [reading.unlimitedSpend.map { "Spent \($0.formattedAmount)" }] + activity(of: reading) + [
+            hasReading ? nil : "Usage unavailable", reading.windows.allSatisfy(reading.isCurrent) ? nil : "Previous meters shown"
         ]
     }
 
-    private func providerGlyph(for account: Text, needsLogin: Bool, operationStatus: Text?) -> some View {
+    private func staleNotes(_ reading: AccountUsage) -> [String?] {
+        let block = (reading.reportedRestriction?.label ?? reading.retainedRestriction?.label).map { label in "Last report showed \(label.lowercased())" }
+        return [block, reading.unlimitedSpend.map { "Last reported spend \($0.formattedAmount)" }] + activity(of: reading) + [
+            reading.windows.allSatisfy(reading.isCurrent) ? nil : "Previous meters shown", "Updated \(reading.observedAt.formatted(.relative(presentation: .named)))"
+        ]
+    }
+
+    private func activity(of reading: AccountUsage) -> [String?] { reading.balance?.activityNotes(in: locale) ?? [] }
+
+    private func providerGlyph(_ signIn: SignInCause?) -> some View {
+        let store = menuBar.store
         let extent = metrics.minimumDimension
         let size = max(0, extent - 2 * metrics.padding.height)
-        let mark = (needsLogin ? Image(systemName: "person.crop.circle") : Image(model.provider.symbol)).resizable().scaledToFit().accessibilityHidden(true).frame(width: size, height: size)
+        let (image, title, isEnabled, act): (Image, LocalizedStringKey, Bool, (AccountModel) -> Void) =
+            switch signIn {
+            case .some: (Image(systemName: "person.crop.circle"), "Sign in", store.canSignIn(model), store.signIn)
+            case nil: (Image(model.provider.symbol), model.isActive ? "Active account" : "Switch account", store.canActivate(model), store.activate)
+            }
+        let mark = image.resizable().scaledToFit().accessibilityHidden(true).frame(width: size, height: size)
         return ZStack {
-            switch (needsLogin, model.isActive) {
-            case (false, true): mark.foregroundStyle(theme.colors.accent).help("Active account")
-            default:
-                let title: LocalizedStringKey = needsLogin ? "Sign in" : "Switch account"
-                let enabled = needsLogin ? store.canSignIn(model) : store.canActivate(model)
-                Button {
-                    needsLogin ? store.signIn(model.id) : store.activate(model.id)
-                } label: {
-                    mark
-                }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .rounded)).pointerStyle(enabled ? .link : nil).disabled(!enabled).accessibilityLabel(
-                    Text("\(Text(title)) for \(account)")
-                ).accessibilityValue(operationStatus ?? Text(""), isEnabled: operationStatus != nil).help(Text(title))
+            switch (signIn, model.isActive) {
+            case (nil, true): mark.frame(width: extent, height: extent).surface(.accent(), in: Circle()).help(Text(title)).accessibilityElement(children: .ignore).accessibilityLabel(Text(title))
+            case (nil, false), (.some, _):
+                Button(action: { act(model) }) { mark }.buttonStyle(.surface).pointerStyle(isEnabled ? .link : nil).disabled(!isEnabled).accessibilityLabel(Text("\(Text(title)) for \(accountLabel)"))
+                    .accessibilityValue(operationStatus ?? Text(""), isEnabled: operationStatus != nil).help(Text(title))
             }
             operationStatus.map { _ in ProgressView().controlSize(.mini).allowsHitTesting(false).accessibilityHidden(true) }
         }.frame(width: extent, height: extent)
     }
 
-    private func balanceRow(_ balance: AccountUsage.CreditBalance, isCurrent: Bool, role: Typography.Role) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
-            Text(balance.label).foregroundStyle(theme.colors[isCurrent ? .primary : .secondary])
+    private func balanceRow(_ balance: AccountUsage.CreditBalance, role: Typography.Role) -> some View {
+        let (label, value): (SolvedColorScheme.Role, SolvedColorScheme.Role) = model.usageIsStale ? (.secondary, .muted) : (.primary, .secondary)
+        return HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
+            Text("Compute units").foregroundStyle(theme.colors[label])
             Spacer(minLength: 0)
-            Text(balance.formattedRemaining(in: locale)).monospacedDigit().foregroundStyle(theme.colors[isCurrent ? .secondary : .muted]).layoutPriority(1)
+            Text(balance.formattedRemaining(in: locale)).monospacedDigit().foregroundStyle(theme.colors[value]).layoutPriority(1)
         }.font(theme.typography.font(for: role)).lineLimit(1)
     }
 
     private func gauges(_ usage: AccountUsage) -> some View {
-        let isCurrent = model.usage.is(\.current)
-        return VStack(alignment: .leading, spacing: theme.spacing.item) {
-            ForEach(usage.displayedWindows(at: isCurrent ? now : usage.observedAt), id: \.kind) { window in
-                let fresh = isCurrent && !usage.retainedWindows.contains(window.kind)
-                let hasReset = fresh && window.hasReset(at: now)
-                let activeReading = fresh && !hasReset
-                let reset: Text =
-                    switch (fresh, window.resetsAt) {
-                    case (false, _): Text("Previous reading")
-                    case (true, let time?) where hasReset: Text("Reset \(time, format: .detail)")
-                    case (true, let time?): Text("Resets \(time, format: .detail)")
-                    case (true, nil): Text("No reset scheduled")
-                    }
-                Gauge(value: hasReset ? 0 : window.fraction) {
-                    Text(window.name).foregroundStyle(theme.colors[activeReading ? .primary : .secondary]).fixedSize(horizontal: false, vertical: true)
-                } currentValueLabel: {
-                    Text(window.reading(at: fresh ? now : nil, in: locale, timeZone: timeZone)).foregroundStyle(theme.colors[activeReading ? .secondary : .muted]).fixedSize(
-                        horizontal: false, vertical: true
-                    ).layoutPriority(1)
-                }.gaugeStyle(.meter(tone: activeReading ? .accent : .muted)).frame(maxWidth: .infinity, alignment: .leading).help(reset).accessibilityHint(reset)
-            }
+        VStack(alignment: .leading, spacing: theme.spacing.item) {
+            ForEach(usage.displayedWindows(at: model.usageIsStale ? usage.observedAt : now)) { window in gauge(window, isFresh: !model.usageIsStale && usage.isCurrent(window)) }
         }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func gauge(_ window: RateLimitWindow, isFresh: Bool) -> some View {
+        let (hasReset, readAt) = isFresh ? (window.hasReset(at: now), now) : (false, nil)
+        let (label, value, tone, thresholds): (SolvedColorScheme.Role, SolvedColorScheme.Role, SolvedColorScheme.Role, KeyValuePairs<SolvedColorScheme.Role, Double>) =
+            isFresh && !hasReset ? (.primary, .secondary, .accent, Self.warnings) : (.secondary, .muted, .muted, [:])
+        let reset: Text =
+            switch (isFresh, window.resetsAt) {
+            case (false, _): Text("Read \(window.observedAt, format: .relative(presentation: .named))")
+            case (true, nil): Text("No reset scheduled")
+            case (true, let time?): Text("\(Text(hasReset ? "Reset" : "Resets")) \(time, format: .detail)")
+            }
+        return Gauge(value: hasReset ? 0 : window.fraction) {
+            Text(window.name).foregroundStyle(theme.colors[label]).fixedSize(horizontal: false, vertical: true)
+        } currentValueLabel: {
+            Text(window.reading(at: readAt, in: locale, timeZone: timeZone)).foregroundStyle(theme.colors[value]).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+        }.gaugeStyle(.meter(tint: tone, thresholds: thresholds)).frame(maxWidth: .infinity, alignment: .leading).help(reset).accessibilityHint(reset)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry var relayPopoverMetrics: RelayPopoverMetrics = .standard }
 
 extension Provider {
     var symbol: ImageResource {

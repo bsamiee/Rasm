@@ -1,11 +1,9 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
 import type { Specifier } from '@rasm/object-model/specifier';
 import type { File } from 'adobe:uxp';
-import { Cause, Clock, Context, Effect, Exit, FileSystem, Layer, MutableRef, Option, Path, Random, Scheduler, Schema, type Scope, Stream, TxReentrantLock } from 'effect';
+import { Cause, Context, Effect, Exit, FileSystem, Layer, MutableRef, Option, Path, Scheduler, Schema, type Scope, Stream, TxReentrantLock } from 'effect';
 import { UxpHost } from '#/host';
 import type { UxpPeer } from '#/peer';
-
-// --- [VALUES] --------------------------------------------------------------------------
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,15 +32,13 @@ class UxpApplication extends Context.Service<
     }
 >()('@rasm/uxp/application/UxpApplication') {
     static readonly capture = Effect.fn('UxpApplication.capture')(function* <E, R>(write: (file: File) => Effect.Effect<void, E, R>) {
-        const [{ uxp }, files, name] = yield* Effect.all([UxpHost, FileSystem.FileSystem, Effect.zipWith(Clock.currentTimeMillis, Random.nextIntBetween(0, Number.MAX_SAFE_INTEGER), (now, salt) => `${now}-${salt}.png`)]);
-        const at = `plugin-temp:/${name}`;
-        const refused = ObjectModelError.refused(at);
-        const folder = yield* Effect.tryPromise({ try: () => uxp.storage.localFileSystem.getTemporaryFolder(), catch: refused });
-        const file = yield* Effect.acquireRelease(Effect.tryPromise({ try: () => folder.createFile(name, { overwrite: true }), catch: refused }), () => Effect.orDie(files.remove(at, { force: true })));
+        const [{ uxp }, files, { basename }] = yield* Effect.all([UxpHost, FileSystem.FileSystem, Path.Path]);
+        const at = yield* files.makeTempFileScoped({ suffix: '.png' });
+        const file = yield* Effect.tryPromise({ try: () => uxp.storage.localFileSystem.getTemporaryFolder().then((folder) => folder.createFile(basename(at), { overwrite: true })), catch: ObjectModelError.refused(at) });
         yield* write(file);
         const image = yield* files.readFile(at);
-        const header = new DataView(image.buffer, image.byteOffset);
-        return yield* header.byteLength >= 24 && header.getBigUint64(0) === 0x89_50_4e_47_0d_0a_1a_0an ? Effect.succeed({ image, width: header.getUint32(16), height: header.getUint32(20) }) : ObjectModelError.refused(`PNG header of ${name}`)();
+        const header = new DataView(image.buffer, image.byteOffset, image.byteLength);
+        return yield* image.byteLength >= 24 && header.getBigUint64(0) === 0x89_50_4e_47_0d_0a_1a_0an ? Effect.succeed({ image, width: header.getUint32(16), height: header.getUint32(20) }) : ObjectModelError.refused(`PNG header of ${at}`)();
     }, Effect.scoped);
 
     static readonly commit = <A, E, R>(label: string, step: (run: () => void) => void, body: Effect.Effect<A, E, R>): Effect.Effect<A, E | ObjectModelError, R> =>
@@ -77,7 +73,14 @@ class UxpApplication extends Context.Service<
             return UxpApplication.of({
                 bundle: Effect.provideContext(located, services),
                 execute: Option.map(Option.fromUndefinedOr(execute), (run) => (code, label) => Effect.provideContext(run(code, label), services)),
-                render: Option.map(Option.fromUndefinedOr(render), (write) => (target) => Effect.provideContext(UxpApplication.capture((file) => write(target, file)), services)),
+                render: Option.map(
+                    Option.fromUndefinedOr(render),
+                    (write) => (target) =>
+                        Effect.provideContext(
+                            UxpApplication.capture((file) => write(target, file)),
+                            services,
+                        ),
+                ),
                 events: Stream.provideContext(events, services),
                 exclusive: Effect.updateContext(held, (scope: Context.Context<Scope.Scope>): Context.Context<R | Scope.Scope | Platform> => Context.merge(services, scope)),
             });

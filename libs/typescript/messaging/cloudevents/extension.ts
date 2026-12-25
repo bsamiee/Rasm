@@ -16,6 +16,7 @@ class Extension<S extends Fields = Fields> extends Data.Class<{ readonly schema:
     static readonly Deprecation = new Extension({
         schema: Schema.Struct({ deprecated: CloudEvent.Boolean.check(Schema.makeFilter((deprecated) => deprecated, { expected: 'true' })), deprecationfrom: Schema.optionalKey(CloudEvent.Timestamp), deprecationsunset: Schema.optionalKey(CloudEvent.Timestamp), deprecationmigration: Schema.optionalKey(CloudEvent.Uri) }),
     });
+    static readonly Descriptor = new Extension({ schema: Schema.Struct({ describedby: CloudEvent.Uri.check(Schema.isPattern(/^https?:\/\/[^#\/?][^#]*$/iv, { expected: 'absolute HTTP(S) URI without a fragment' })) }) });
     static readonly DistributedTracing = new Extension({ schema: Schema.Struct({ traceparent: Schema.String.check(Schema.makeFilter((traceparent) => Option.isSome(HttpTraceContext.w3c(Headers.fromInput({ traceparent }))), { expected: 'W3C traceparent' })), tracestate: Schema.optionalKey(CloudEvent.String) }) });
     static readonly ExpiryTime = new Extension({ schema: Schema.Struct({ expirytime: CloudEvent.Timestamp }) });
     static readonly OpcUa = new Extension({ schema: Schema.Struct(Struct.Record(['opcuametadatamajorversion', 'opcuametadataminorversion', 'opcuastatus'], Schema.optionalKey(CloudEvent.Integer))) });
@@ -37,7 +38,7 @@ class Extension<S extends Fields = Fields> extends Data.Class<{ readonly schema:
         return (event) =>
             Schema.encodeUnknownResult(this.schema)(values).pipe(
                 Result.mapError(this.#malformed),
-                Result.flatMap((written) => event.with({ extensions: { ...Struct.omit(event.extensions, this.#names), ...written } })),
+                Result.flatMap((attributes) => event.with({ extensions: { ...Struct.omit(event.extensions, this.#names), ...attributes } })),
             );
     }
 

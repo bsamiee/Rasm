@@ -1,38 +1,13 @@
 internal import AppKit
+internal import Color
 internal import CoreGraphics
-internal import CoreText
 internal import CustomDump
 internal import Foundation
-internal import QuartzCore
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-private final class AppearanceSampleView: NSView {
-    override var isFlipped: Bool { true }
-
-    override func draw(_: NSRect) {
-        let bounds = self.bounds
-        NSColor.textColor.setFill()
-        NSBezierPath.fill(CGRect(origin: bounds.origin, size: CGSize(width: bounds.width / 2, height: bounds.height / 2)))
-    }
-}
-
-private struct AppearanceSample: View {
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let appKitScheme = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua])
-        HStack(spacing: 0) {
-            Rectangle().fill(appKitScheme == .darkAqua ? .white : .black)
-            Rectangle().fill(colorScheme == .dark ? .white : .black)
-        }
-    }
-}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -46,159 +21,113 @@ struct LayoutsAndFeedbackTests {
             Color.clear.frame(width: 120, height: 24)
         }
 
-        let host = ViewRendering().host(adaptive.frame(width: width))
+        let host = Offscreen().host(adaptive.frame(width: width))
         expectNoDifference(host.bounds.size, CGSize(width: width, height: height))
     }
 
-    @MainActor @Test func alignedColumnsShareWidthsAcrossIndependentRows() {
+    @MainActor @Test func alignedColumnsShareTheirWidthAcrossSeparateRows() {
         var starts: [CGFloat: CGFloat] = [:]
-        let grid = VStack(alignment: .leading, spacing: 6) {
+        let rows = VStack(alignment: .leading, spacing: 6) {
             ForEach([CGFloat(32), 80], id: \.self) { width in
                 HStack(spacing: 12) {
                     Color.clear.frame(width: width, height: 16).alignedColumn(0)
                     Color.clear.frame(width: 20, height: 16).onGeometryChange(for: CGFloat.self) { geometry in
-                        geometry.frame(in: .named("grid")).minX
-                    } action: { position in
-                        starts[width] = position
-                    }.alignedColumn(1, sizing: .flexible)
+                        geometry.frame(in: .named("rows")).minX
+                    } action: { start in
+                        starts[width] = start
+                    }.alignedColumn(1, width: .filling)
                 }
             }
-        }.alignedColumnGroup().coordinateSpace(.named("grid"))
+        }.alignedColumns().coordinateSpace(.named("rows"))
 
-        let host = ViewRendering().host(grid, size: CGSize(width: 320, height: 80))
+        let host = Offscreen().host(rows, size: CGSize(width: 320, height: 80))
         withExtendedLifetime(host) { expectNoDifference(starts, [32: 92, 80: 92]) }
     }
 
-    @Test func verticalTextMetricsUseTheFontCapHeightAndSnapToDisplayPixels() {
-        let font = CTFontCreateWithName("Helvetica" as CFString, 14, nil)
-        let capHeight = VerticalTextMetrics.capHeight(of: font)
-        expectNoDifference(capHeight, CTFontGetCapHeight(font))
-
-        expectNoDifference(VerticalTextMetrics.snappedToPixel(10.3, pixelLength: 0.5), 10.5)
-        expectNoDifference(VerticalTextMetrics.snappedToPixel(10.2, pixelLength: 0.5), 10.0)
-        expectNoDifference(VerticalTextMetrics.snappedToPixel(10.6, pixelLength: 1.0), 11.0)
-        expectNoDifference(VerticalTextMetrics.snappedToPixel(7.25, pixelLength: 0), 7.25)
-    }
-
-    // --- [CAPTURE]
-
-    @MainActor @Test(arguments: [ColorScheme.light, .dark]) func appKitCapturePreservesFlippedBoundsAppearanceAndTransparency(scheme: ColorScheme) throws {
-        let size = CGSize(width: 17.25, height: 11.5)
-        let host = AppearanceSampleView(frame: CGRect(x: 2, y: 5, width: 40, height: 20))
-        host.bounds = CGRect(origin: CGPoint(x: 7, y: 3), size: size)
-        host.appearance = try #require(NSAppearance(named: scheme == .dark ? .darkAqua : .aqua))
-        let child = NSView(frame: CGRect(x: host.bounds.midX, y: host.bounds.midY, width: size.width / 2, height: size.height / 2))
-        child.wantsLayer = true
-        child.layer?.backgroundColor = NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 0.5).cgColor
-        host.addSubview(child)
-
-        let previousContext = NSGraphicsContext.current
-        let image = try ViewRendering(scale: 1.5).image(of: host)
-        #expect(NSGraphicsContext.current === previousContext)
-        let raster = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        let bitmap = NSBitmapImageRep(cgImage: try #require(raster))
-        expectNoDifference(image.size, host.bounds.size)
-        expectNoDifference(bitmap.pixelsWide, 26)
-        expectNoDifference(bitmap.pixelsHigh, 18)
-
-        let textPixel = try #require(bitmap.colorAt(x: 6, y: 4)?.usingColorSpace(.sRGB))
-        let clearPixel = try #require(bitmap.colorAt(x: 6, y: 13))
-        let childPixel = try #require(bitmap.colorAt(x: 19, y: 13)?.usingColorSpace(.sRGB))
-        expectNoDifference(textPixel.alphaComponent, 1)
-        expectNoDifference(textPixel.redComponent > 0.5, scheme == .dark)
-        expectNoDifference(clearPixel.alphaComponent, 0)
-        #expect(childPixel.blueComponent > childPixel.greenComponent + childPixel.redComponent)
-        #expect(abs(childPixel.alphaComponent - 0.5) <= 1 / CGFloat(UInt8.max))
-    }
-
-    @MainActor @Test(arguments: [(CGFloat(0.5), 9, 6), (1.5, 26, 18), (3, 52, 35)], [ColorScheme.light, .dark]) func swiftUICaptureScopesAppKitAndSwiftUIAppearance(
-        resolution: (scale: CGFloat, width: Int, height: Int), scheme: ColorScheme
-    ) throws {
-        let size = CGSize(width: 17.25, height: 11.5)
-        let rendering = ViewRendering(scale: resolution.scale, colorScheme: scheme)
-        let ambient = try #require(NSAppearance(named: scheme == .dark ? .aqua : .darkAqua))
-        var capture: Result<NSImage, any Error>?
-        ambient.performAsCurrentDrawingAppearance {
-            capture = Result { try rendering.image(of: AppearanceSample(), size: size) }
-            expectNoDifference(NSAppearance.currentDrawing().name, ambient.name)
+    @MainActor @Test(arguments: [(280, 120, 160), (200, 120, 80), (150, 110, 40)] as [(CGFloat, CGFloat, CGFloat)]) func theColumnOfLeastPriorityGivesWayFirst(
+        available: CGFloat, name: CGFloat, detail: CGFloat
+    ) {
+        var shown: [Int: CGFloat] = [:]
+        let cell = { (column: Int, ideal: CGFloat) in
+            Color.clear.frame(minWidth: 0, idealWidth: ideal, maxWidth: ideal, minHeight: 10).onGeometryChange(for: CGFloat.self) { geometry in
+                geometry.size.width
+            } action: { width in
+                shown[column] = width
+            }
         }
-
-        let image = try #require(capture).get()
-        let raster = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        let bitmap = NSBitmapImageRep(cgImage: try #require(raster))
-        expectNoDifference(image.size, size)
-        expectNoDifference(bitmap.pixelsWide, resolution.width)
-        expectNoDifference(bitmap.pixelsHigh, resolution.height)
-
-        let centerY = bitmap.pixelsHigh / 2
-        let appKitPixel = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 4, y: centerY)?.usingColorSpace(.sRGB))
-        let swiftUIPixel = try #require(bitmap.colorAt(x: bitmap.pixelsWide * 3 / 4, y: centerY)?.usingColorSpace(.sRGB))
-        expectNoDifference(appKitPixel.alphaComponent, 1)
-        expectNoDifference(swiftUIPixel.alphaComponent, 1)
-        expectNoDifference(appKitPixel.redComponent > 0.5, scheme == .dark)
-        expectNoDifference(swiftUIPixel.redComponent > 0.5, scheme == .dark)
+        let row = HStack(spacing: 0) {
+            cell(0, 120).alignedColumn(0, width: .shared(priority: 1))
+            cell(1, 160).alignedColumn(1, width: .shared(minimum: 40))
+        }.alignedColumns()
+        let host = Offscreen().host(row, size: CGSize(width: available, height: 20))
+        withExtendedLifetime(host) { expectNoDifference(shown, [0: name, 1: detail]) }
     }
 
-    @MainActor @Test func swiftUICaptureKeepsTheIntrinsicPointSize() throws {
-        let size = CGSize(width: 13.25, height: 7.5)
-        let image = try ViewRendering(scale: 0.75).image(of: Color.blue.frame(width: size.width, height: size.height))
-        let representation = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        let raster = try #require(representation)
-        expectNoDifference(image.size, size)
-        expectNoDifference(raster.width, 10)
-        expectNoDifference(raster.height, 6)
+    @MainActor @Test func balancedLinesKeepTheirNumberAndTakeLessWidth() {
+        let text = Text(verbatim: "Drop a folder here to add every file inside it now").font(.system(size: 13))
+        let (wrapped, balanced) = (Offscreen().host(text.frame(width: 260)).fittingSize, Offscreen().host(text.balancedLines().fittedWidth(maxWidth: 260)).fittingSize)
+        expectNoDifference(balanced.height, wrapped.height)
+        #expect(balanced.width < 230)
     }
 
-    @MainActor @Test(arguments: [CGSize(width: 0, height: 12), CGSize(width: 1 << 32, height: 1 << 31)]) func captureRejectsUnrepresentableBounds(size: CGSize) {
-        let renderer = ViewRendering(scale: 1)
-        let bounds = CGRect(origin: .zero, size: size)
-        let error = ViewRendering.CaptureError.invalidBounds(bounds, scale: 1)
-        #expect(throws: error) { try renderer.image(of: Color.blue, size: size) }
-        #expect(throws: error) { try renderer.image(of: NSView(frame: bounds)) }
+    @Test func layersComeApartAboutTheMiddleOfTheirView() {
+        let size = CGSize(width: 100, height: 60)
+        let middle = CGPoint(x: 50, y: 30)
+        let placed = { (level: CGFloat, spread: LayerSpread) in LayerPlacement(spread: spread, level: level).effectValue(size: size) }
+        #expect(placed(1, LayerSpread()).isIdentity)
+        let (near, far) = (placed(1, LayerSpread(distance: 200)), placed(-1, LayerSpread(distance: 200)))
+        #expect([near, far].allSatisfy { placement in hypot(middle.applying(placement).x - 50, middle.applying(placement).y - 30) < 1e-9 })
+        #expect(CGPoint.zero.applying(near).x < 0)
+        #expect(CGPoint.zero.applying(far).x > 0)
+    }
+
+    @Test(arguments: [(10.3, 0.5, 10.5), (10.2, 0.5, 10), (10.6, 1, 11), (7.25, 0, 7.25)] as [(CGFloat, CGFloat, CGFloat)]) func lengthsRoundToTheNearestDevicePixel(
+        length: CGFloat, pixel: CGFloat, expected: CGFloat
+    ) { expectNoDifference(length.rounded(toPixel: pixel), expected) }
+
+    @MainActor @Test func aSymbolStandsBesideTheFirstLineOfWrappedText() {
+        var centers: [Int: CGFloat] = [:]
+        let row = { (lines: Int) in
+            HStack(alignment: .firstTextMidline, spacing: 0) {
+                Color.clear.frame(width: 4, height: 4).onGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.frame(in: .named("row")).midY
+                } action: { center in
+                    centers[lines] = center
+                }
+                Text(verbatim: Array(repeating: "Line", count: lines).joined(separator: "\n"))
+            }.coordinateSpace(.named("row"))
+        }
+        let hosts = [1, 3].map { Offscreen().host(row($0)) }
+        withExtendedLifetime(hosts) { expectNoDifference(centers[3], centers[1]) }
     }
 
     // --- [FEEDBACK]
 
-    @Test func meterReadingKeepsSegmentBoundariesAndClampsToCapacity() {
-        let under = MeterReading(values: [25, 50], capacity: 100)
-        expectNoDifference(under.total, 75)
-        #expect(!under.isOverCapacity)
-        expectNoDifference(under.fill, 0.75)
-        expectNoDifference(under.pixelBoundaries(totalPixels: 200), [50, 150])
-
-        let over = MeterReading(values: [60, 80], capacity: 100)
-        #expect(over.isOverCapacity)
-        expectNoDifference(over.fill, 1.0)
-
-        let sanitized = MeterReading(values: [.nan, -5, .infinity, 10], capacity: 0)
-        expectNoDifference(sanitized.values, [0, 0, 0, 10])
-        expectNoDifference(sanitized.fill, 0)
-        expectNoDifference(sanitized.pixelBoundaries(totalPixels: 100), [0, 0, 0, 0])
+    @Test(arguments: [(0.79, nil), (0.8, .warning), (0.97, .destructive), (-1, nil), (.nan, nil)] as [(Double, SolvedColorScheme.Role?)]) func aMeterShowsTheHighestThresholdItReached(
+        fraction: Double, role: SolvedColorScheme.Role?
+    ) {
+        let options = MeterOptions(
+            form: .track, edge: .leading, thickness: nil, tint: AnyShapeStyle(.red), insets: [], currency: .live, thresholds: [.destructive: 0.95, .warning: 0.8], labels: .stacked)
+        expectNoDifference(options.threshold(reachedBy: fraction), role)
     }
 
-    @MainActor @Test func actionProgressAndTriggersReflectChangesAndRegistrationLifetime() {
-        let progress = ActionProgress(fractionCompleted: 1.5, statusMessage: "Uploading")
-        expectNoDifference(progress.fractionCompleted, 1.0)
-        progress.update(fraction: .nan, message: nil)
-        expectNoDifference(progress.fractionCompleted, nil)
-        progress.update(fraction: -0.2, message: "Starting")
-        expectNoDifference(progress.fractionCompleted, 0.0)
-        progress.reset()
-        expectNoDifference(progress.fractionCompleted, nil)
-        expectNoDifference(progress.statusMessage, nil)
+    @Test func aFinishedMarqueeStartsAgainWhenAskedAndRestsWhenThePointerLeaves() {
+        let run = MarqueeLaps.Run(distance: 120, travelTime: .seconds(4), pause: .seconds(1), returns: false)
+        var laps = MarqueeLaps()
+        expectNoDifference(laps.current(run), run)
+        laps.finish(run)
+        laps.ask(false)
+        expectNoDifference(laps.current(run), nil)
+        laps.ask(true)
+        expectNoDifference(laps.current(run), run)
+    }
 
-        let center = ActionTriggerCenter()
-        let namespace = Namespace().wrappedValue
-        let key = ActionTriggerID("refresh", in: namespace)
-        var triggerCount = 0
-        #expect(!center.trigger(key))
-        center.register(key) {
-            triggerCount += 1
-            return true
-        }
-        #expect(center.trigger("refresh", in: namespace))
-        expectNoDifference(triggerCount, 1)
-        center.unregister(key)
-        #expect(!center.trigger(key))
+    @Test(
+        arguments: [([25, 50], 100, 0.75, [50, 150]), ([60, 80], 100, 1, [86, 200]), ([25, 50], nil, 1, [67, 200]), ([.nan, -5, .infinity, 10], 0, 0, [0, 0, 0, 0]), ([], 100, 0, [])]
+            as [([Double], Double?, Double, [CGFloat])]) func segmentsShareTheFilledPixelsOfAMeter(values: [Double], capacity: Double?, fill: Double, boundaries: [CGFloat])
+    {
+        let reading = MeterReading(values: values, capacity: capacity)
+        expectNoDifference(reading.fill, fill)
+        expectNoDifference(reading.pixelBoundaries(totalPixels: 200), boundaries)
     }
 }

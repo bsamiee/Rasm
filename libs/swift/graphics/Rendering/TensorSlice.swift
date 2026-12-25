@@ -18,7 +18,7 @@ public struct TensorSlice: Sendable {
             default:
                 switch tensor.auxiliaryPlanes.first(where: { $0.planeType == plane }) {
                 case let auxiliary?: (zip(shape, auxiliary.blockFactors.extents).map(/), auxiliary.dataType)
-                case nil: throw .init(.unmet(.parameters))
+                case nil: throw .unmet(.parameters)
                 }
             }
         let start = origin.extents
@@ -45,7 +45,7 @@ public struct TensorSlice: Sendable {
             self.extent = extent
             self.type = type
             self.count = count
-        default: throw .init(.unmet(.region))
+        default: throw .unmet(.region)
         }
     }
 }

@@ -9,28 +9,28 @@ type PageCondition = Data.TaggedEnum<Record<'Announced' | 'Attached' | 'Detached
 const PageCondition = {
     observe: (condition: PageCondition): void => {
         const { promise, resolve, reject } = Promise.withResolvers<void>();
-        const raised = () =>
+        const readAlerts = () =>
             document
                 .querySelectorAll('[role=alert], [aria-live=assertive], [role=dialog] h4')
                 .values()
                 .filter((node) => node.checkVisibility())
                 .map((node) => node.textContent.trim())
                 .filter((text) => text.length > 0);
-        const before = new Set(raised());
+        const initialAlerts = new Set(readAlerts());
         const isMet = {
             Announced: () => {
-                const showing = () =>
+                const matchingNodes = () =>
                     new Set(
                         document
                             .querySelectorAll('[role=status], [aria-live]')
                             .values()
                             .filter((node) => node.textContent.trim() === condition.value),
                     );
-                const held = { stale: showing() };
+                const known = { stale: matchingNodes() };
                 return () => {
-                    const shown = showing();
-                    held.stale = held.stale.intersection(shown);
-                    return shown.size > held.stale.size;
+                    const shown = matchingNodes();
+                    known.stale = known.stale.intersection(shown);
+                    return shown.size > known.stale.size;
                 };
             },
             Attached: () => () => document.querySelector(condition.value) !== null,
@@ -43,8 +43,8 @@ const PageCondition = {
         const check = () =>
             isMet()
                 ? resolve()
-                : raised()
-                      .filter((text) => !before.has(text))
+                : readAlerts()
+                      .filter((text) => !initialAlerts.has(text))
                       .forEach((text) => reject(new Error(text)));
         const observer = new MutationObserver(check);
         observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });

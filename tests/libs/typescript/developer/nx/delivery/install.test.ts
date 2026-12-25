@@ -4,10 +4,11 @@ import { join, sep } from 'node:path';
 import { execPath, pid } from 'node:process';
 import { install } from '@rasm/nx/delivery/install';
 import { Runtime } from '@rasm/nx/runtime';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Cause, Effect, Record } from 'effect';
-import { describe, expect } from 'vitest';
+import { Cause, Effect, Option, Record } from 'effect';
+import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -33,6 +34,14 @@ describe('install', () => {
         const failure = await run([[at('src/tool.sh'), at('dest/tool.sh')]]);
 
         expect([failure, readFileSync(at('dest/tool.sh'), 'utf-8'), statSync(at('dest/tool.sh')).mode & 0o777]).toStrictEqual([undefined, '#!/bin/sh\necho 2\n', 0o551]);
+    });
+
+    test.for(['previous', 'next', '.gitignore'])('replaces a file named %s, which its own staging folder holds too, and leaves no folder behind', async (name, { workspace, installed: { at, read, run } }) => {
+        workspace.write({ [`src/${name}`]: 'new', [`dest/${name}`]: 'old' });
+
+        const failure = await run([[at(`src/${name}`), at(`dest/${name}`)]]);
+
+        expect([failure, read('dest'), readdirSync(at('dest'))]).toStrictEqual([undefined, { [name]: 'new' }, [name]]);
     });
 
     test('opens every file of the copy to edits where its preparation asks for it, leaving the source sealed', async ({ workspace, installed: { at, run } }) => {
@@ -133,6 +142,23 @@ describe('install', () => {
         const failure = await run([[at('src/tool.txt'), at('dest/tool.txt')]]);
 
         expect([failure, new Set(readdirSync(at('dest')))]).toStrictEqual([undefined, new Set([running, foreign, retained, 'tool.txt'])]);
+    });
+
+    test('waits for installs of its own workspace alone, where one process works on two', async ({ scratch, workspace, installed: { at, read } }) => {
+        const other = scratch('other-');
+        workspace.write({ 'src/tool.txt': 'new', 'dest/tool.txt': 'old' });
+        vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', '.nx/workspace-data');
+
+        const finished = await Runtime(
+            Effect.gen(function* () {
+                yield* Runtime.hold(NxWorkspace.dataDirectory(other, 'install.lock'));
+                yield* Effect.provideService(install([[at('src/tool.txt'), at('dest/tool.txt')]]), NxWorkspace.Current, workspace.root);
+                const held = Effect.provideService(install([[at('src/tool.txt'), at('dest/other.txt')]]), NxWorkspace.Current, other);
+                return yield* Effect.timeoutOption(held, '500 millis');
+            }).pipe(Effect.scoped),
+        );
+
+        expect([Option.isNone(finished), read('dest'), existsSync(NxWorkspace.dataDirectory(workspace.root, 'install.lock'))]).toStrictEqual([true, { 'tool.txt': 'new' }, true]);
     });
 
     test('leaves one whole source installed after two installs into one destination at once', async ({ workspace, installed: { at, read, run } }) => {

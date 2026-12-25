@@ -1,6 +1,8 @@
 public import CoreGraphics
+internal import EffectsLayout
 public import Foundation
 internal import Interface
+internal import MemberwiseInit
 internal import QuartzCore
 public import SwiftUI
 
@@ -68,17 +70,53 @@ struct SurfaceEffectClock: Equatable, Sendable {
     }
 }
 
+@MemberwiseInit(.public) public struct EffectEvent: Hashable, Sendable {
+    public var origin: UnitPoint = .center
+    public var location: CGPoint = .zero
+    public var start: TimeInterval = 0
+}
+
+struct EffectPlay {
+    private static let mostEvents = 64
+
+    let origin: UnitPoint
+    let onTap: Bool
+    let limit: Int
+    let margin: CGFloat
+    let effect: ([EffectEvent]) -> EffectChain
+
+    init(origin: UnitPoint, onTap: Bool, limit: Int, margin: CGFloat, effect: @escaping ([EffectEvent]) -> EffectChain) {
+        self.origin = origin
+        self.onTap = onTap
+        self.limit = min(max(0, limit), Self.mostEvents)
+        self.margin = margin
+        self.effect = effect
+    }
+
+    var slots: Int {
+        func inline(_ events: [EffectEvent]) -> Int { effect(events).resolvedPasses(context: .idle, budget: .full).count(where: \.isInline) }
+        let resting = inline([])
+        return resting > 0 ? resting : min(inline([EffectEvent()]) * limit, Self.mostEvents)
+    }
+
+    func live(_ events: some Sequence<EffectEvent>, at time: TimeInterval, in size: CGSize) -> [EffectEvent] {
+        events.filter { event in effect([event]).animationWindows(in: size, context: .idle, budget: .full)?.contains { window in time < window.upperBound } ?? true }.suffix(limit)
+    }
+}
+
 private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     var policy = EffectPolicy()
     @Environment(\.isEnabled) private var inputEnabled
+    @Environment(\.accessibilityDimFlashingLights) private var dimsFlashes
     @Environment(\.suppressesPointerHover) private var suppressesHover
     @Environment(\.surfaceInteractionChannel) private var inheritedChannel
     @Environment(\.surfaceEffectContext) private var colors
+    @Environment(\.theme) private var theme
 
     @State private var appeared = false
     @State private var surfaceSize = CGSize.zero
-    @State private var hoverLocation: CGPoint?
-    @State private var waves: [WarpEffect.RippleWave] = []
+    @State private var held = SurfaceInteraction.idle
+    @State private var events: [EffectEvent] = []
     @State private var clock = SurfaceEffectClock()
     @State private var frameCursor = SurfaceEffectFrameCursor()
     @GestureState private var drag: SurfaceInteraction?
@@ -87,17 +125,23 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     let drivers: EffectDriver
     let isEnabled: Bool
     let trigger: Trigger
-    let ripple: (origin: UnitPoint, onTap: Bool, wave: (CGPoint, TimeInterval) -> WarpEffect.RippleWave)?
+    let play: EffectPlay?
 
     func body(content: Content) -> some View {
+        let colors = colors.withTime(colors.time, headroom: policy.headroom)
         let visible = appeared && policy.scenePhase != .background && policy.isWindowVisible
         let budget = policy.budget(isVisible: visible)
         let active = isEnabled && budget.permitsShaders
-        let motionAllowed = active && visible && policy.motion.permitsAmbientMotion && !budget.isPaused
-        let effect = ripple == nil ? self.effect : EffectChain.buildExpression(WarpEffect.ripple(waves: motionAllowed ? waves : []))
-        let rendersEffect = active && (ripple == nil || (motionAllowed && !waves.isEmpty))
+        let motionAllowed = active && visible && policy.motion.permitsMotion && !budget.isPaused
+        let live = motionAllowed ? events : []
+        let margin = CGFloat(live.count) * (play?.margin ?? 0)
+        let shifted = live.map { event in EffectEvent(origin: event.origin, location: CGPoint(x: event.location.x + margin, y: event.location.y + margin), start: event.start) }
+        let stated = play.map { play in play.effect(shifted) } ?? self.effect
+        let effect = dimsFlashes ? stated.withoutFlashes : stated
+        let rendersEffect = active && (play == nil || !live.isEmpty)
         let requested = effect.drivers(context: colors, budget: budget).union(drivers)
-        let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: surfaceSize, context: colors, budget: budget)
+        let drawnSize = CGSize(width: surfaceSize.width + 2 * margin, height: surfaceSize.height + 2 * margin)
+        let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: drawnSize, context: colors, budget: budget)
         let elapsed = clock.isRunning ? clock.time(at: CACurrentMediaTime()) : clock.frozenTime
         let clockRunning = motionAllowed && requested.contains(.clock) && (windows.map { clock.hasActiveWindow(in: $0, at: elapsed) } ?? true)
         let wakeup = motionAllowed ? windows.flatMap { clock.nextBoundary(in: $0, at: elapsed) }.flatMap(clock.timestamp(for:)) : nil
@@ -105,9 +149,16 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let admitsLocalInput = active && visible && !policy.effectiveActivity.isPaused && inputEnabled && inheritedChannel == nil
         let tracksHover = admitsLocalInput && !suppressesHover && requested.contains(.hover)
         let tracksDrag = admitsLocalInput && requested.contains(.drag)
-        let hover = (tracksHover ? hoverLocation : nil).map { SurfaceInteraction(phase: .hovered, normalizedLocation: normalized($0)) }
-        let interaction = readsPointer ? (inheritedChannel?.current ?? (tracksDrag ? drag : nil) ?? hover ?? .idle) : .idle
-        let timeline = TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !clockRunning)) { timelineContext in
+        let interaction = readsPointer ? inheritedChannel?.current ?? (tracksDrag ? drag : nil) ?? held : .idle
+        let still = colors.withTime(elapsed, interaction: interaction)
+        let resolved = effect.resolvedPasses(context: still, budget: budget)
+        let ticks = clockRunning && (drivers.contains(.clock) || effect.resolvesOverTime || resolved.contains { pass in pass.isInline && pass.isClocked })
+        let slots = max(play?.slots ?? 0, effect.resolvesOverTime ? 0 : resolved.count(where: \.isInline))
+        let follow = interaction.isActive ? theme.motion.follow : theme.motion.release
+        func surfaces(_ placement: EffectPass.Placement) -> EffectSurfaces {
+            EffectSurfaces(placement: placement, chain: effect, isEnabled: rendersEffect, context: still, clock: clock, budget: budget, isTicking: clockRunning)
+        }
+        let timeline = TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !ticks)) { timelineContext in
             let nominalInterval: TimeInterval? =
                 switch timelineContext.cadence {
                 case .live: budget.activity.frameInterval
@@ -115,48 +166,49 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
                 case .minutes: 60.0
                 @unknown default: budget.activity.frameInterval
                 }
-            let context: EffectContext =
-                switch clockRunning {
-                case true:
-                    {
-                        let sampled = frameCursor.sample(clock: clock, running: true, at: CACurrentMediaTime(), nominalInterval: nominalInterval)
-                        return colors.withTime(sampled.time, interaction: interaction, frameTiming: sampled.timing)
-                    }()
-                case false: colors.withTime(clock.frozenTime, interaction: interaction, frameTiming: nil)
-                }
-            content.modifier(EffectPassModifier(chain: effect, passes: effect.resolvedPasses(context: context, budget: budget), isEnabled: rendersEffect, context: context, clock: clock))
+            let sampled = ticks ? frameCursor.sample(clock: clock, running: true, at: CACurrentMediaTime(), nominalInterval: nominalInterval) : nil
+            content.padding(margin).motionAnimation(.custom(follow)) { view in
+                view.modifier(
+                    InlineEffects(interaction: interaction, isEnabled: rendersEffect, slots: slots) { eased in
+                        effect.resolvedPasses(context: colors.withTime(sampled?.time ?? elapsed, interaction: eased, frameTiming: sampled?.timing), budget: budget)
+                    })
+            }.padding(-margin)
         }
-        return timeline.onGeometryChange(for: CGSize.self) { proxy in
+        let measured = timeline.background { surfaces(.background) }.overlay { surfaces(.overlay).allowsHitTesting(false) }.onGeometryChange(for: CGSize.self) { proxy in
             proxy.size
         } action: { size in
             surfaceSize = size
-        }.surfaceInteractionDemand(active && readsPointer).onPointerSample(isEnabled: tracksHover) { sample in hoverLocation = sample.isInside ? sample.location : nil }.simultaneousGesture(
+        }
+        let touched = measured.surfaceInteractionDemand(active && readsPointer).onPointerSample(isEnabled: tracksHover) { sample in
+            held = sample.isInside ? SurfaceInteraction(phase: .hovered, normalizedLocation: normalized(sample.location)) : SurfaceInteraction(normalizedLocation: held.normalizedLocation)
+        }.simultaneousGesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
                 interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: normalized(value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))
             }, isEnabled: tracksDrag
-        ).simultaneousGesture(SpatialTapGesture().onEnded { event in emitRipple(at: event.location) }, isEnabled: motionAllowed && ripple?.onTap == true).onChange(of: trigger) {
-            switch (motionAllowed, ripple) {
-            case (true, let ripple?): emitRipple(at: CGPoint(x: ripple.origin.x * surfaceSize.width, y: ripple.origin.y * surfaceSize.height))
+        ).simultaneousGesture(SpatialTapGesture().onEnded { tap in start(at: tap.location) }, isEnabled: motionAllowed && play?.onTap == true)
+        return touched.onChange(of: trigger) {
+            switch (motionAllowed, play) {
+            case (true, let play?): start(at: CGPoint(x: play.origin.x * surfaceSize.width, y: play.origin.y * surfaceSize.height))
             default: ()
             }
-        }.onAppear { appeared = true }.onDisappear {
+        }.onChange(of: drag) { last, current in held = current == nil ? SurfaceInteraction(phase: held.phase, normalizedLocation: last?.normalizedLocation ?? held.normalizedLocation) : held }.onAppear
+        { appeared = true }.onDisappear {
             appeared = false
-            hoverLocation = nil
+            held = .idle
             updateClock(running: false)
-        }.onChange(of: motionAllowed, initial: true) { _, running in updateClock(running: running) }.onChange(of: clockRunning) { _, running in
+        }.onChange(of: motionAllowed, initial: true) { _, running in updateClock(running: running) }.onChange(of: ticks) { _, running in
             switch running {
             case true: ()
             case false: frameCursor.reset()
             }
-        }.onChange(of: tracksHover) { _, isTracking in hoverLocation = isTracking ? hoverLocation : nil }.task(id: wakeup) {
+        }.onChange(of: tracksHover) { _, isTracking in held = isTracking ? held : SurfaceInteraction(normalizedLocation: held.normalizedLocation) }.task(id: wakeup) {
             switch wakeup {
             case let wakeup?:
                 let delay = max(0, wakeup - CACurrentMediaTime())
                 switch await Result(catching: { try await SuspendingClock().sleep(for: .seconds(delay)) }) {
                 case .success:
                     clock.reachBoundary(wakeup)
-                    let elapsed = clock.time(at: CACurrentMediaTime())
-                    waves = waves.filter { wave in wave.lifetime?.contains(elapsed) == true }
+                    events = play?.live(events, at: clock.time(at: CACurrentMediaTime()), in: surfaceSize) ?? []
                 case .failure: ()
                 }
             case nil: ()
@@ -174,16 +226,26 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     private func updateClock(running: Bool) {
         clock.setRunning(running, at: CACurrentMediaTime())
         frameCursor.reset()
-        waves = running ? waves : []
+        events = running ? events : []
     }
 
-    private func emitRipple(at location: CGPoint) {
+    private func start(at location: CGPoint) {
         let time = clock.time(at: CACurrentMediaTime())
-        switch (clock.isRunning, ripple) {
-        case (true, let ripple?): waves = (waves + [ripple.wave(location, time)]).filter { wave in wave.lifetime?.contains(time) == true }
+        let place = normalized(location)
+        switch (clock.isRunning, play) {
+        case (true, let play?): events = play.live(events + [EffectEvent(origin: UnitPoint(x: place.x, y: place.y), location: location, start: time)], at: time, in: surfaceSize)
         default: ()
         }
     }
+}
+
+private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Sendable>: ViewModifier, Animatable {
+    var animatableData: Value
+    let drivers: EffectDriver
+    let isEnabled: Bool
+    let effect: @Sendable (Value) -> EffectChain
+
+    @MainActor func body(content: Content) -> some View { content.surfaceEffect(effect(animatableData), drivers: drivers, isEnabled: isEnabled) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -199,10 +261,11 @@ extension View {
 
     public func surfaceEffect(drivers: EffectDriver = [], isEnabled: Bool = true, @EffectChain _ effect: () -> EffectChain) -> some View {
         let chain = effect()
-        return modifier(SurfaceEffectHostModifier(effect: chain, drivers: drivers, isEnabled: isEnabled, trigger: false, ripple: nil)).environment(\.surfaceEffectColors, chain.authoredColors)
+        return modifier(SurfaceEffectHostModifier(effect: chain, drivers: drivers, isEnabled: isEnabled, trigger: false, play: nil)).environment(\.surfaceEffectColors, chain.authoredColors)
     }
 
-    public func surfaceEffectBackground<Source: View>(drivers: EffectDriver = [], isEnabled: Bool = true, @ViewBuilder source: () -> Source, @EffectChain _ effects: () -> EffectChain) -> some View {
+    public func surfaceEffectBackground<Source: View>(drivers: EffectDriver = [], isEnabled: Bool = true, @ContentBuilder source: () -> Source, @EffectChain _ effects: () -> EffectChain) -> some View
+    {
         let chain = effects()
         return background { source().surfaceEffect(chain, drivers: drivers, isEnabled: isEnabled).allowsHitTesting(false).accessibilityHidden(true) }.surfaceInteractionScope()
     }
@@ -232,10 +295,29 @@ extension View {
         }.surfaceInteractionScope()
     }
 
+    public func surfaceEffect<Value: VectorArithmetic & Sendable>(
+        animating value: Value, drivers: EffectDriver = [], isEnabled: Bool = true, @EffectChain _ effect: @escaping @Sendable (Value) -> EffectChain
+    ) -> some View { modifier(AnimatedSurfaceEffect(animatableData: value, drivers: drivers, isEnabled: isEnabled, effect: effect)) }
+
+    public func surfaceEffect(
+        trigger: some Equatable, at origin: UnitPoint = .center, onTap: Bool = false, limit: Int = 4, isEnabled: Bool = true, @EffectChain _ effect: @escaping ([EffectEvent]) -> EffectChain
+    ) -> some View { playing(EffectPlay(origin: origin, onTap: onTap, limit: limit, margin: 0, effect: effect), trigger: trigger, isEnabled: isEnabled) }
+
     public func rippleEffect(
-        trigger: some Equatable = false, at origin: UnitPoint = .center, onTap: Bool = true, isEnabled: Bool = true,
-        wave: @escaping (CGPoint, TimeInterval) -> WarpEffect.RippleWave = { point, start in WarpEffect.RippleWave(origin: point, startTime: start) }
-    ) -> some View { modifier(SurfaceEffectHostModifier(effect: EffectChain.buildBlock(), drivers: [], isEnabled: isEnabled, trigger: trigger, ripple: (origin, onTap, wave))) }
+        _ style: WarpEffect.Ripple.Style = .water, trigger: some Equatable = false, at origin: UnitPoint = .center, onTap: Bool = true, limit: Int = 8, movesOutline: Bool = true,
+        isEnabled: Bool = true
+    ) -> some View {
+        let play = EffectPlay(origin: origin, onTap: onTap, limit: min(limit, RippleRecord.maximumWaveCount), margin: movesOutline ? abs(style.amplitude) : 0) { events in
+            let waves = events.map { event in WarpEffect.Ripple.Wave(style: style, origin: event.location, startTime: event.start) }
+            return EffectChain.buildExpression(WarpEffect.Ripple(waves: waves, movesOutline: movesOutline))
+        }
+        return playing(play, trigger: trigger, isEnabled: isEnabled)
+    }
+
+    private func playing(_ play: EffectPlay, trigger: some Equatable, isEnabled: Bool) -> some View {
+        modifier(SurfaceEffectHostModifier(effect: EffectChain.buildBlock(), drivers: [], isEnabled: isEnabled, trigger: trigger, play: play)).environment(
+            \.surfaceEffectColors, play.effect([EffectEvent()]).authoredColors)
+    }
 }
 
 extension VisualEffect {

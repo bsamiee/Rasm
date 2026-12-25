@@ -15,11 +15,23 @@ const triangle = {
     accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] }],
 };
 
+const { requestAnimationFrame } = globalThis;
+
+const drawAfter = (frames: number, draw: FrameRequestCallback): number =>
+    requestAnimationFrame(
+        frames === 0
+            ? draw
+            : () => {
+                  drawAfter(frames - 1, draw);
+              },
+    );
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect(
-    'paints a glTF triangle into a transparent PNG',
-    Effect.fnUntraced(function* () {
+it.effect.each([0, 40])(
+    'paints a glTF triangle into a transparent PNG whose first frame comes %s frames late',
+    Effect.fnUntraced(function* (frames) {
+        using late = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((draw) => drawAfter(frames, draw));
         const captured = yield* renderModel(new File([yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(triangle)], 'triangle.gltf', { type: 'model/gltf+json' }), { width: 64 });
         const bitmap = yield* Effect.acquireRelease(
             Effect.promise(() => createImageBitmap(captured)),
@@ -29,6 +41,7 @@ it.effect(
         context.drawImage(bitmap, 0, 0);
         const opaque = context.getImageData(0, 0, bitmap.width, bitmap.height).data.filter((sample, index) => index % 4 === 3 && sample > 0).length / (bitmap.width * bitmap.height);
 
+        assert.isAbove(late.mock.calls.length, 0);
         assert.strictEqual(captured.type, 'image/png');
         assert.isAtMost(Math.max(bitmap.width, bitmap.height), 64);
         assert.isAbove(opaque, 0);

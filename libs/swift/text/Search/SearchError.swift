@@ -1,20 +1,11 @@
 public import CasePaths
 public import Encoding
 public import Foundation
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SearchError: CustomNSError, EncodableCause, Equatable, LocalizedError {
-    public struct Limits: Equatable, Sendable {
-        public let nearest: Int
-        public let candidates: Int
-
-        public init(nearest: Int = 8, candidates: Int = 100) {
-            self.nearest = max(0, nearest)
-            self.candidates = max(0, candidates)
-        }
-    }
-
+@MemberwiseInit(.public) public struct SearchError: CustomNSError, Equatable, LocalizedError, RepresentativeError {
     @CasePathable @TaggedEncodable(cases: .capitalized) public enum Reason: Equatable, Sendable {
         case missing
         case ambiguous
@@ -29,72 +20,61 @@ public struct SearchError: CustomNSError, EncodableCause, Equatable, LocalizedEr
         case message
     }
 
-    public let reason: Reason
     public let subject: String
-    public let query: String?
-    public let candidates: [String]
-    public let limits: Limits
-
-    public init(subject: String, reason: Reason = .missing, query: String? = nil, candidates: [String] = [], limits: Limits = Limits()) {
-        self.reason = reason
-        self.subject = subject
-        self.query = query
-        self.candidates = candidates
-        self.limits = limits
-    }
+    public var reason: Reason = .missing
+    public var query: String? = nil
+    public var candidates: [String] = []
+    public var nearestLimit = 8
+    public var candidateLimit = 100
 
     public static var errorDomain: String { "SearchError" }
 
     public var errorDescription: String? {
         let locale = Locale(identifier: "en")
-        let wanted: String? = query.flatMap { text in
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
+        let refusal = "\(reason == .missing ? "No" : "More than one") \(subject)"
+        func listed(_ names: [String], limit: Int) -> String {
+            let shown = names.prefix(max(0, limit))
+            return (shown + (names.count > shown.count ? ["\(names.count - shown.count) more"] : [])).formatted(.list(type: .and).locale(locale))
         }
-        let prefix: String =
-            switch reason {
-            case .missing: "No"
-            case .ambiguous: "Multiple"
-            }
-        let refused: String = wanted.map { text in "\(prefix) \(subject) matching \(text)" } ?? "\(prefix) \(subject)"
-        func listing(_ items: ArraySlice<String>, count: Int) -> String {
-            let more = count > items.count ? ["\(count - items.count) more"] : []
-            let shown = Array(items) + more
-            return shown.formatted(.list(type: .and).locale(locale))
-        }
-        switch (candidates.first, wanted) {
-        case (nil, _): return refused
-        case (_?, nil): return "\(refused), candidates: \(listing(candidates.prefix(limits.candidates), count: candidates.count))"
-        case (_?, let text?):
+        switch query?.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case nil, "": return candidates.isEmpty ? refusal : "\(refusal), candidates: \(listed(candidates, limit: candidateLimit))"
+        case let text?:
             let matcher = SearchMatcher(text, locale: locale)
-            let nearest = SearchMatcher.rankedEntries(candidates, limit: limits.nearest) { candidate in matcher.score(title: candidate).map { (candidate, $0) } }
-            switch (nearest.entries.first, candidates.count) {
-            case (_?, _): return "\(refused), nearest: \(listing(nearest.entries[...], count: nearest.count))"
-            case (nil, ...limits.nearest): return "\(refused), candidates: \(listing(candidates[...], count: candidates.count))"
-            case (nil, _): return "\(refused), none of \(candidates.count) candidates is near"
+            let spelled = matcher.ranked(candidates) { SearchableCandidate(title: $0) }
+            let nearest = spelled.isEmpty ? misspellings(of: text.lowercased()) : spelled
+            return switch (nearest.count, candidates.count) {
+            case (_, 0): "\(refusal) matching \(text)"
+            case (1..., _): "\(refusal) matching \(text), nearest: \(listed(nearest, limit: nearestLimit))"
+            case (_, let count) where count <= nearestLimit: "\(refusal) matching \(text), candidates: \(listed(candidates, limit: candidateLimit))"
+            case (_, let count): "\(refusal) matching \(text), none of \(count) candidates is near"
             }
         }
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) { try encode(to: encoder, message: localizedDescription) }
-
-    public func encode(to encoder: any Encoder, message: String) throws(EncodingError) {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encodeField("SearchError", forKey: .tag)
-        try fields.encodeField(reason, forKey: .reason)
-        try fields.encodeField(subject, forKey: .subject)
-        try fields.encodeField(query, forKey: .query)
-        try fields.encodeField(candidates, forKey: .candidates)
-        try fields.encodeField(message, forKey: .message)
+    private func misspellings(of text: String) -> [String] {
+        let limit = text.count / 2
+        let near = candidates.compactMap { name -> (name: String, edits: Int)? in
+            let edits = abs(name.count - text.count) > limit ? limit + 1 : text.difference(from: name.lowercased()).count
+            return edits <= limit ? (name, edits) : nil
+        }
+        return near.sorted { left, right in left.edits < right.edits }.map(\.name)
     }
 
-    public static func single<Match>(
-        _ matches: [Match], subject: String, query: String?, candidates: @autoclosure () -> [String], limits: Limits = Limits(), named: (Match) -> String
-    ) -> Result<Match, Self> {
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(Self.errorDomain, forKey: .tag)
+        try fields.encode(reason, forKey: .reason)
+        try fields.encode(subject, forKey: .subject)
+        try fields.encodeIfPresent(query, forKey: .query)
+        try fields.encode(candidates, forKey: .candidates)
+        try fields.encode(errorDescription, forKey: .message)
+    }
+
+    public static func single<Match>(_ matches: [Match], subject: String, query: String?, candidates: @autoclosure () -> [String], named: (Match) -> String) -> Result<Match, Self> {
         switch (matches.first, matches.count) {
         case (.some(let match), 1): .success(match)
-        case (.none, _): .failure(Self(subject: subject, reason: .missing, query: query, candidates: candidates(), limits: limits))
-        case (.some, _): .failure(Self(subject: subject, reason: .ambiguous, query: query, candidates: matches.map(named), limits: limits))
+        case (.none, _): .failure(Self(subject: subject, reason: .missing, query: query, candidates: candidates()))
+        case (.some, _): .failure(Self(subject: subject, reason: .ambiguous, query: query, candidates: matches.map(named)))
         }
     }
 }

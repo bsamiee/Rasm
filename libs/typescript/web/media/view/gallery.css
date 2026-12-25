@@ -1,7 +1,7 @@
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
-    [data-media-gallery] {
+    [part~='Gallery-root'] {
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-3xs);
@@ -9,14 +9,18 @@
         &::after { flex-grow: 1e9; content: ''; }
     }
 
-    [data-media-gallery-tile] {
-        flex: var(--media-ratio, 1) 1 calc(var(--media-ratio, 1) * var(--media-gallery-row, 16rem));
-        aspect-ratio: var(--media-ratio, 1);
-        contain-intrinsic-size: auto calc(var(--media-ratio, 1) * var(--media-gallery-row, 16rem)) auto var(--media-gallery-row, 16rem);
+    [part~='Gallery-tile'] {
+        position: relative;
+        flex: var(--media-aspect-ratio, 1) 1 calc(var(--media-aspect-ratio, 1) * var(--gallery-row-height, 16rem));
+        aspect-ratio: var(--media-aspect-ratio, 1);
+        contain-intrinsic-size: auto calc(var(--media-aspect-ratio, 1) * var(--gallery-row-height, 16rem)) auto var(--gallery-row-height, 16rem);
         content-visibility: auto;
         overflow: clip;
-        cursor: zoom-in;
 
         img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+
+        [part~='LoadState-failure'] { position: relative; z-index: 1; }
     }
+
+    [part~='Gallery-opener'] { --part-cursor: zoom-in; position: absolute; inset: 0; outline-offset: calc(-1 * var(--focus-ring)); }
 }

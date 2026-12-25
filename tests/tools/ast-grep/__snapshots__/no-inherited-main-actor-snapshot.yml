@@ -1,0 +1,92 @@
+id: no-inherited-main-actor
+snapshots:
+  "@MainActor final class Canvas: NSView { var count = 0 }":
+    labels:
+    - source: "@MainActor"
+      style: primary
+      start: 0
+      end: 10
+    - source: NSView
+      style: secondary
+      start: 31
+      end: 37
+    - source: "@MainActor final class Canvas: NSView { var count = 0 }"
+      style: secondary
+      start: 0
+      end: 55
+    - source: "@MainActor final"
+      style: secondary
+      start: 0
+      end: 16
+  "@MainActor final class Host<Content: View>: NSHostingView<Content> { var count = 0 }":
+    labels:
+    - source: "@MainActor"
+      style: primary
+      start: 0
+      end: 10
+    - source: NSHostingView<Content>
+      style: secondary
+      start: 44
+      end: 66
+    - source: "@MainActor final class Host<Content: View>: NSHostingView<Content> { var count = 0 }"
+      style: secondary
+      start: 0
+      end: 84
+    - source: "@MainActor final"
+      style: secondary
+      start: 0
+      end: 16
+  "@MainActor final class Push: NSButton { var count = 0 }":
+    labels:
+    - source: "@MainActor"
+      style: primary
+      start: 0
+      end: 10
+    - source: NSButton
+      style: secondary
+      start: 29
+      end: 37
+    - source: "@MainActor final class Push: NSButton { var count = 0 }"
+      style: secondary
+      start: 0
+      end: 55
+    - source: "@MainActor final"
+      style: secondary
+      start: 0
+      end: 16
+  "@MainActor struct Plain: TableStyle { var count = 0 }":
+    labels:
+    - source: "@MainActor"
+      style: primary
+      start: 0
+      end: 10
+    - source: TableStyle
+      style: secondary
+      start: 25
+      end: 35
+    - source: "@MainActor struct Plain: TableStyle { var count = 0 }"
+      style: secondary
+      start: 0
+      end: 53
+    - source: "@MainActor"
+      style: secondary
+      start: 0
+      end: 10
+  "@MainActor struct Row: View { var body: some View { Text(\"\") } }":
+    labels:
+    - source: "@MainActor"
+      style: primary
+      start: 0
+      end: 10
+    - source: View
+      style: secondary
+      start: 23
+      end: 27
+    - source: "@MainActor struct Row: View { var body: some View { Text(\"\") } }"
+      style: secondary
+      start: 0
+      end: 64
+    - source: "@MainActor"
+      style: secondary
+      start: 0
+      end: 10

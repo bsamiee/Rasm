@@ -42,13 +42,14 @@ const inset = (local: d.v2f, sides: number) => {
 
 const Lattice = Program.field({
     params: { sides: 4, dots: 0, tiles: 1, lines: 0, size: 0.6, softness: 0.02, jitter: 0, density: 1, flicker: 0, rate: 0, layers: 1, depth: 0, velocity: [0, 0], pulse: 0 },
+    moves: ['velocity', 'rate', 'pulse'],
     domain: { scale: 9 },
     draw: (p, params) => {
         'use gpu';
         let light = d.f32(0);
         let tint = d.f32(0);
         const footprint = Site.footprint(p);
-        for (let layer = 0; layer < 6; layer += 1) {
+        for (let layer = 0; layer < d.i32(params.layers); layer += 1) {
             const at = d.f32(layer);
             const spread = 1 + at * params.depth;
             const site = nearest(
@@ -69,8 +70,14 @@ const Lattice = Program.field({
             const border = inset(site.xy, params.sides);
             const dot = params.dots * (1 - std.smoothstep(params.size * 0.5 - edge, params.size * 0.5 + edge, off));
             const tile = params.tiles * std.smoothstep((1 - params.size) * 0.5 - edge, (1 - params.size) * 0.5 + edge, border);
-            const line = std.step(1e-5, params.lines) * (1 - std.smoothstep(params.lines * 0.5, params.lines * 0.5 + edge, border));
-            const share = (std.max(std.max(dot, tile), line) * level * wave * std.step(1 - params.density, chance.x) * std.step(at + 0.5, params.layers)) / std.sqrt(spread);
+            const line = std.clamp((params.lines * 0.5 - border) / edge + 0.5, 0, std.min(1, params.lines / edge));
+            const inner = std.select(0.5, 1 / Math.sqrt(12), params.sides < 4);
+            const area = std.select(std.select(1, Math.sqrt(3) / 2, params.sides > 5), Math.sqrt(3) / 4, params.sides < 4);
+            const tiled = std.saturate(1 - (1 - params.size) / (2 * inner));
+            const lined = std.saturate(1 - params.lines / (2 * inner));
+            const mean = std.max(std.max((params.dots * Math.PI * params.size * params.size) / (4 * area), params.tiles * tiled * tiled), 1 - lined * lined);
+            const crowded = std.saturate(footprint * spread);
+            const share = (std.mix(std.max(std.max(dot, tile), line), mean, crowded * crowded) * level * wave * std.step(1 - params.density, chance.x)) / std.sqrt(spread);
             tint = std.select(tint, chance.y, share > light);
             light = std.max(light, share);
         }

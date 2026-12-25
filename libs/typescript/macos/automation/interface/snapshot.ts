@@ -30,7 +30,9 @@ class InterfaceSnapshot extends Schema.Opaque<InterfaceSnapshot>()(
         layout: Schema.Record(InterfaceElement.Locator, InterfaceElement.Frame),
         values: Schema.Record(InterfaceElement.Locator, InterfaceElement.Scalar),
     }),
-) {}
+) {
+    static readonly User = Schema.Struct(Struct.Record(['username', 'fullName', 'homedir'], Schema.String));
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

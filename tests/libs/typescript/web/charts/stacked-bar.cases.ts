@@ -1,15 +1,12 @@
-import { Chart } from '@rasm/web-charts/chart';
+import { cartesian } from '@rasm/web-charts/cartesian';
+import { chart } from '@rasm/web-charts/chart';
 import { ChartTheme } from '@rasm/web-charts/theme';
 import { Pattern } from '@rasm/web-effects/pattern';
 import { barY } from '@tanstack/charts/bar';
-import { crosshair } from '@tanstack/charts/crosshair';
-import { scaleBand } from '@tanstack/charts/scales/band';
-import { scaleLinear } from '@tanstack/charts/scales/linear';
 import { scaleOrdinal } from '@tanstack/charts/scales/ordinal';
-import { defineChart } from '@tanstack/charts/scene';
 import { Array, Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
-import { examplePage } from '#/fixtures/example-page';
+import { examplePage } from '#/fixtures/example-page.browser';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,16 +20,15 @@ const rowsOf = (months: readonly string[]) => Object.values(figures).flatMap((am
 
 const sales = rowsOf(Object.keys(figures));
 
-const StackedBarChart = Chart.of({
+const StackedBarChart = chart({
     name: 'StackedBarChart',
     data: Sales,
     definition: (rows, { format, theme }) =>
-        defineChart({
-            marks: [crosshair({ x: { band: { fill: theme.grid } }, y: false }), barY(rows, { x: 'month', y: 'revenue', color: 'channel', inset: 1, radius: { end: 4 }, stroke: theme.background, strokeWidth: 2, states: [{ when: { focus: 'unmatched' }, style: { fillOpacity: 0.5 } }] })],
-            scales: { x: { scale: () => scaleBand<string>().padding(0.2) }, y: { scale: scaleLinear, nice: true, grid: true, axis: { line: false, ticks: { count: 4, format: (amount) => format.number(amount, { style: 'currency', currency: 'EUR', notation: 'compact' }) } } } },
+        cartesian([barY(rows, { x: 'month', y: 'revenue', color: 'channel', inset: 1, radius: { end: 4 }, stroke: theme.background, strokeWidth: 2, states: [{ when: { focus: 'unmatched' }, style: { fillOpacity: 0.5 } }] })], {
+            scales: { y: { axis: { ticks: { count: 4, format: (amount) => format.number(amount, { style: 'currency', currency: 'EUR', notation: 'compact' }) } } } },
             color: { scale: scaleOrdinal<string, string>().domain(['Desktop', 'Mobile', 'Partner']).range(theme.categorical) },
-            focus: 'group-x',
         }),
+    value: ({ datum: { revenue } }, { format }) => format.number(revenue, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -43,7 +39,9 @@ const StackedBarCases = Case.make(examplePage('StackedBar', Sales, StackedBarCha
     persian: { props: { data: rowsOf(['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور']), label: 'درآمد هر کانال', locale: new Intl.Locale('fa') } },
     brushed: { props: { data: sales, label: 'Revenue by channel', brush: 'x' as const } },
     shared: { props: { data: sales, label: 'Revenue', twin: true } },
+    elsewhere: { props: { data: sales, label: 'Revenue by channel', inspected: { value: 'Jul' } } },
     empty: { props: { data: [], label: 'Revenue by channel' } },
+    pending: { props: { data: [], label: 'Revenue by channel', pending: true } },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,13 +1,12 @@
+internal import MemberwiseInit
 private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 package final class CallbackRegistry<Handler: Sendable>: Sendable {
-    package final class Registration: Sendable {
-        private let registry: CallbackRegistry
-        private let token: UInt
-
-        fileprivate init(registry: CallbackRegistry, token: UInt) { (self.registry, self.token) = (registry, token) }
+    @MemberwiseInit(.fileprivate) package final class Registration: Sendable {
+        fileprivate let registry: CallbackRegistry
+        fileprivate let token: UInt
 
         deinit { cancel() }
 

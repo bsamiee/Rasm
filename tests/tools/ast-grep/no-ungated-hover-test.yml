@@ -1,0 +1,7 @@
+id: no-ungated-hover
+valid:
+    - 'Text(title).onHoverIntent { inside in isHovered = inside }'
+    - 'struct Gate: ViewModifier { func body(content: Content) -> some View { content.onContinuousHover { phase in track(phase) } } }'
+invalid:
+    - 'Text(title).onHover { inside in isHovered = inside }'
+    - 'Text(title).onContinuousHover { phase in track(phase) }'

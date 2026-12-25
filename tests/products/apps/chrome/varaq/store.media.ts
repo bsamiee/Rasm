@@ -1,4 +1,6 @@
+import { join } from 'node:path';
 import { expect, type Frame, type Page } from '@playwright/test';
+import { builtApp } from '@rasm/testing/built-app';
 import type { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 import { storeMedia } from '@rasm/testing/playwright/store-media';
 import varaq from '@rasm/varaq/package.json' with { type: 'json' };
@@ -7,6 +9,7 @@ import { Array, Effect } from 'effect';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const FONT = import.meta.resolve('@fontsource-variable/inter');
+const { root, outDir } = builtApp(import.meta.resolve('@rasm/varaq/package.json'));
 
 // --- [SITES]
 
@@ -78,7 +81,7 @@ const stage = { url: address(SITES[0]), body: markup(SITES[0]) };
 
 // --- [PANEL]
 
-const staged = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) => (page: Page, extension: ChromeExtension) =>
+const showPanel = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) => (page: Page, extension: ChromeExtension) =>
     Effect.gen(function* () {
         const context = page.context();
         const others = SITES.slice(1).toReversed();
@@ -96,7 +99,7 @@ const staged = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) => 
                     yield* Effect.promise(() =>
                         expect
                             .poll(async () => {
-                                const worker = await extension.liveWorker();
+                                const worker = await extension.startWorker();
                                 return worker.evaluate((targetUrl) => {
                                     const opened = Promise.withResolvers<IDBDatabase>();
                                     const openDb = indexedDB.open('keyval-store');
@@ -119,9 +122,9 @@ const staged = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) => 
                 }),
             { discard: true },
         );
-        const [panel] = yield* Effect.all([Effect.promise(() => page.waitForEvent('framenavigated', (frame) => frame.url().startsWith(`chrome-extension://${extension.id}/`))), Effect.promise(() => extension.command('cycle-forward', page))], { concurrency: 'unbounded' });
+        const [panel] = yield* Effect.all([Effect.promise(() => page.waitForEvent('framenavigated', (frame) => frame.url().startsWith(`chrome-extension://${extension.id}/`))), Effect.promise(() => extension.dispatchCommand('cycle-forward', page))], { concurrency: 'unbounded' });
         yield* Effect.promise(() => expect(panel.locator('.query-input')).toBeFocused());
-        yield* Effect.promise(() => expect(panel.locator('.telemetry-count')).toContainText(`/${SITES.length}`));
+        yield* Effect.promise(() => expect(panel.locator('.tab-position')).toContainText(`/${SITES.length}`));
         yield* drive(panel, page);
         yield* Effect.all([Effect.promise(() => expect.poll(() => panel.evaluate('document.getAnimations().length')).toBe(0)), Effect.promise(() => expect.poll(() => extension.evaluate(page, "browser.dom.openOrClosedShadowRoot(document.querySelector('varaq-switcher')).getAnimations().length")).toBe(0))]);
         yield* Effect.promise(() => expect(panel.locator('.card[aria-selected="true"] canvas[data-status="loaded"]')).toBeVisible());
@@ -130,18 +133,22 @@ const staged = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) => 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-storeMedia({ color: varaq.config.brand, font: FONT }, [
-    { ...stage, name: 'switch', after: staged(() => Effect.void) },
+storeMedia({ folder: outDir, mark: join(root, 'icons/mark.svg'), color: varaq.config.brand, font: FONT }, [
+    { ...stage, name: 'switch', after: showPanel(() => Effect.void) },
     {
         ...stage,
         name: 'cycle-dark',
         colorScheme: 'dark',
-        after: staged((panel) =>
-            Effect.repeat(
-                Effect.promise(() => panel.locator('.query-input').press('ArrowRight')),
-                { times: 2 },
+        after: showPanel((panel, page) =>
+            Effect.promise(() => page.keyboard.down('Alt')).pipe(
+                Effect.andThen(
+                    Effect.repeat(
+                        Effect.promise(() => panel.locator('.query-input').press('ArrowRight')),
+                        { times: 2 },
+                    ),
+                ),
             ),
         ),
     },
-    { ...stage, name: 'filter', after: staged((panel, page) => Effect.promise(() => page.keyboard.type('re')).pipe(Effect.andThen(Effect.promise(() => expect(panel.locator('.telemetry-count')).not.toContainText(`/${SITES.length}`))))) },
+    { ...stage, name: 'filter', after: showPanel((panel, page) => Effect.promise(() => page.keyboard.type('re')).pipe(Effect.andThen(Effect.promise(() => expect(panel.locator('.tab-position')).not.toContainText(`/${SITES.length}`))))) },
 ]);

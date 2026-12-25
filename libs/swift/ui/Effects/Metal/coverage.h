@@ -66,6 +66,40 @@ static inline auto fitted_coverage_uv(const shader_coverage_kind fit, const floa
     return 0.5F + (uv - 0.5F) * target / metal::max(filled, 1e-4F);
 }
 
+template <typename Value>
+static inline auto raster_corners(const metal::texture2d<Value> image, const float2 uv, const shader_texture_channel channel) -> float4 {
+    constexpr metal::sampler corner_clamp(metal::coord::normalized, metal::address::clamp_to_edge);
+    switch (channel) {
+    case shader_texture_channel_red:
+        return float4(image.gather(corner_clamp, uv, int2(0), metal::component::x));
+    case shader_texture_channel_green:
+        return float4(image.gather(corner_clamp, uv, int2(0), metal::component::y));
+    case shader_texture_channel_blue:
+        return float4(image.gather(corner_clamp, uv, int2(0), metal::component::z));
+    case shader_texture_channel_alpha:
+        return float4(image.gather(corner_clamp, uv, int2(0), metal::component::w));
+    }
+}
+
+template <typename Value>
+static inline auto raster_coverage(const metal::texture2d<Value> image, const float2 uv, const float2 extent, const shader_coverage_raster field) -> float {
+    const float2 size = field.extent.zw;
+    const float2 local = fitted_coverage_uv(field.fit, uv, extent, size) * size - 0.5F;
+    const auto interpolated = [&]() {
+        const float2 corner = metal::floor(local);
+        const float2 share = local - corner;
+        const float2 low = (1.0F - share) * float2(corner >= 0.0F);
+        const float2 high = share * float2(corner + 1.0F < size);
+        const float4 weights = float4(low.x, high.x, high.x, low.x) * float4(high.y, high.y, low.y, low.y);
+        const float4 corners = raster_corners(image, (field.extent.xy + corner + 1.0F) / float2(texture_extent(image)), field.channel);
+        const float value = metal::dot(corners, weights);
+        const float covered = metal::dot(weights, float4(1.0F));
+        const float edge = field.feather * 0.5F;
+        return edge > 0.0F ? covered * metal::smoothstep(-edge, edge, -value / metal::max(covered, FLT_MIN)) : metal::saturate(value);
+    };
+    return metal::all(local > -1.0F) && metal::all(local < size) ? interpolated() : 0.0F;
+}
+
 template <typename Color>
 static inline auto covered(const shader_coverage field, const Site at, const Color color) -> float {
     const float2 uv = at.uv();

@@ -2,7 +2,7 @@ import { posix, resolve } from 'node:path';
 import process from 'node:process';
 import { hashArray } from '@nx/devkit';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { type Array, Effect, type Record, Schema, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -31,7 +31,7 @@ class Environment extends Schema.Opaque<Environment>()(
             onUndefined: () => Effect.void,
             onDefined: (folder) =>
                 Effect.asVoid(
-                    run(['uv', 'sync', selected.locked ? '--locked' : '--frozen', '--no-active', '--project', '.', ...selected.selection], { cwd: resolve(root, selected.project), env: { ...env, UV_PROJECT_ENVIRONMENT: posix.relative(selected.project, folder) }, extendEnv: true, stdout: stdio, stderr: stdio }),
+                    runProcess(['uv', 'sync', selected.locked ? '--locked' : '--frozen', '--no-active', '--project', '.', ...selected.selection], { cwd: resolve(root, selected.project), env: { ...env, UV_PROJECT_ENVIRONMENT: posix.relative(selected.project, folder) }, extendEnv: true, stdout: stdio, stderr: stdio }),
                 ),
         });
     static readonly run = (

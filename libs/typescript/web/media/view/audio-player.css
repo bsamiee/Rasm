@@ -1,14 +1,32 @@
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
-    [data-audio-player] {
+    [part~='AudioPlayer-root'] {
         display: grid;
         gap: var(--space-3xs);
 
-        > audio, > svg { inline-size: 100%; }
+        > audio { inline-size: 100%; }
+    }
+
+    [part~='AudioPlayer-waveform'] {
+        position: relative;
+        touch-action: none;
+        cursor: pointer;
+
+        svg { display: block; inline-size: 100%; block-size: var(--waveform-height, 4rem); }
     }
 
     [data-audio-peaks] { fill: var(--color-muted); }
 
-    [data-audio-played] { fill: var(--color-accent-fill); }
+    [data-audio-played] { clip-path: inset(0 calc(100% - var(--slider-indicator-size, 0%)) 0 0) view-box; fill: var(--color-accent-fill); }
+
+    [part~='AudioPlayer-playhead'] {
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: calc(var(--slider-thumb-position, 0%) - 1px);
+        inline-size: 2px;
+        background: var(--color-accent-fill);
+
+        &:has(:focus-visible) { outline: var(--focus-ring) solid var(--color-accent-border); outline-offset: var(--focus-ring); }
+    }
 }

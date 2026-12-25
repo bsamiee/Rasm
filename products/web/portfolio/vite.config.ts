@@ -6,7 +6,8 @@ import { workspace } from '@rasm/vite/workspace';
 import { hostedApp } from '@rasm/web-hosting/vite/hosted-app.node';
 import { siteIcons } from '@rasm/web-hosting/vite/site-icons.node';
 import { ingestVite } from '@rasm/web-media/ingest/vite.node';
-import { ThemePlugin } from '@rasm/web-ui/theme.node';
+import { uiVite } from '@rasm/web-ui/vite.node';
+import { Result } from 'effect';
 import { defineConfig, type PluginOption } from 'vite';
 import hosting from '#/hosting.config';
 import { Labels } from '#/model/labels';
@@ -14,21 +15,39 @@ import theme from '#/theme.config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const devTools: PluginOption = DevToolsVite.plugin({ dispatch: true, overlay: { webMcp: { dispatch: true } }, workbench: { cases: '/site/**/*.cases.ts', setup: ['virtual:@rasm/web-ui/theme.css', '/site/theme.css'] } });
+const { colors } = Result.getOrThrow(theme.scheme());
+
+const devTools: PluginOption = DevToolsVite.plugin({ dispatch: true, fields: ['id'], overlay: { exclude: ['ReceivedUploadEvent'], webMcp: { dispatch: true } }, workbench: { cases: '/site/**/*.cases.ts', setup: ['virtual:@rasm/web-ui/theme.css', '/site/theme.css'] } });
 
 export default defineConfig({
     devtools: { apply: 'serve' },
-    build: { target: 'esnext', sourcemap: true },
-    environments: { client: { build: { rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'effect-ui', test: /[\/\\]node_modules[\/\\]effect[\/\\]dist[\/\\]ui[\/\\]/v, minShareCount: 2 }] } } } } } },
+    build: { target: 'esnext', sourcemap: true, chunkImportMap: true },
+    environments: {
+        client: {
+            build: {
+                rolldownOptions: {
+                    output: {
+                        codeSplitting: {
+                            groups: [
+                                { name: 'pdfjs', test: /[\/\\]node_modules[\/\\]pdfjs-dist[\/\\]legacy[\/\\]build[\/\\]/v },
+                                { name: 'effect', tags: ['$initial'], test: /[\/\\]node_modules[\/\\]effect[\/\\]dist[\/\\](?!ui[\/\\])/v },
+                                { name: 'packages', tags: ['$initial'], test: /[\/\\]node_modules[\/\\]/v },
+                            ],
+                        },
+                    },
+                },
+            },
+        },
+    },
     plugins: [
         checks(),
         workspace(),
-        ThemePlugin(theme),
+        uiVite(theme),
         devTools,
         pdfViewerAssets,
         ingestVite,
         nxTask({ readySignal: true }),
-        siteIcons({ fill: theme.color.colors['accent-text'], background: theme.color.colors.canvas, icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),
-        hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27', observability: { enabled: true, traces: { enabled: true } } } }),
+        siteIcons({ fill: colors['accent-text'], background: colors.canvas, icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),
+        hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27' } }),
     ],
 });

@@ -1,13 +1,17 @@
+internal import Algorithms
 public import Color
 public import CoreTransferable
 internal import Encoding
+internal import Files
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
+internal import System
 internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
+@MemberwiseInit(.public) public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     public enum Appearance: String, Codable, CodingKeyRepresentable, Hashable, Sendable {
         case all
         case light
@@ -37,6 +41,15 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
             }
         }
 
+        fileprivate var mediaQuery: String? {
+            switch self {
+            case .all, .light: nil
+            case .dark: "(prefers-color-scheme: dark)"
+            case .lightIncreasedContrast: "(prefers-color-scheme: light) and (prefers-contrast: more)"
+            case .darkIncreasedContrast: "(prefers-color-scheme: dark) and (prefers-contrast: more)"
+            }
+        }
+
         public var layers: [Self] {
             switch self {
             case .all: [.all]
@@ -47,12 +60,35 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
+    public enum Seed: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
+        case light
+        case dark
+        case accent
+        case success
+        case warning
+        case destructive
+        case info
+
+        var path: WritableKeyPath<SolvedColorScheme.Seeds, PerceptualColor> {
+            switch self {
+            case .light: \.light
+            case .dark: \.dark
+            case .accent: \.accent
+            case .success: \.success
+            case .warning: \.warning
+            case .destructive: \.destructive
+            case .info: \.info
+            }
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
         case schemaVersion
         case id
         case name
         case parent
         case colors
+        case tokens
         case seeds
         case variant
         case metrics
@@ -65,17 +101,12 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     }
 
     public struct Resolved: Sendable {
+        public let source: ThemeDocument
         public let document: ThemeDocument
         public let solvedPalette: Palette?
 
-        fileprivate init(document: ThemeDocument, solvedPalette: Palette?) {
-            self.document = document
-            self.solvedPalette = solvedPalette
-        }
-
         public func applying(to inherited: Theme) -> Theme {
             var palette = solvedPalette ?? inherited.colors
-            palette.washOverrides = inherited.colors.washOverrides
             palette.chartOverride = inherited.colors.chartOverride
             palette.systemColors = inherited.colors.systemColors
             palette.scopedAccent = inherited.colors.scopedAccent
@@ -86,6 +117,9 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
                     return (role, AdaptiveColor(overrides: layers, fallback: palette.unresolved(role)))
                 })
             palette.overrides.merge(roleOverrides) { _, child in child }
+            let tokenOverrides = Dictionary(
+                uniqueKeysWithValues: Set(document.tokens.values.flatMap(\.keys)).map { name in (name, document.tokens.compactMapValues { colors in colors[name].map(AdaptiveColor.init(uniform:)) }) })
+            palette.tokenOverrides = inherited.colors.tokenOverrides.merging(tokenOverrides) { held, own in held.merging(own) { _, child in child } }
             var theme = inherited
             theme.colors = palette
             theme.typography = document.typography?.merging(over: inherited.typography) ?? inherited.typography
@@ -100,103 +134,119 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     public static let currentVersion = 1
     public static let maximumDocumentBytes = 1 << 20
 
-    public let id: UUID
     public var name: String
-    public var parent: UUID?
-    public var colors: [Appearance: [Palette.Role: PerceptualColor]]
-    public var seeds: SchemeSeeds?
-    public var variant: SchemeVariant?
-    public var metrics: MetricsOverride?
-    public var typography: Typography?
+    public var id: UUID = UUID()
+    public var parent: UUID? = nil
+    public var colors: [Appearance: [SolvedColorScheme.Role: PerceptualColor]] = [:]
+    public var tokens: [Appearance: [String: PerceptualColor]] = [:]
+    public var seeds: [Seed: PerceptualColor] = [:]
+    public var variant: SolvedColorScheme.Variant? = nil
+    public var metrics: MetricsOverride? = nil
+    public var typography: Typography? = nil
 
-    public init(
-        name: String, id: UUID = UUID(), parent: UUID? = nil, colors: [Appearance: [Palette.Role: PerceptualColor]] = [:], seeds: SchemeSeeds? = nil, variant: SchemeVariant? = nil,
-        metrics: MetricsOverride? = nil, typography: Typography? = nil
-    ) {
-        self.id = id
-        self.name = name
-        self.parent = parent
-        self.colors = colors
-        self.seeds = seeds
-        self.variant = variant
-        self.metrics = metrics
-        self.typography = typography
-    }
-
-    public func duplicate(name: String) -> Self { Self(name: name, parent: parent, colors: colors, seeds: seeds, variant: variant, metrics: metrics, typography: typography) }
+    public func duplicate(name: String) -> Self { Self(name: name, parent: parent, colors: colors, tokens: tokens, seeds: seeds, variant: variant, metrics: metrics, typography: typography) }
 
     private static func channels(_ color: PerceptualColor) -> SIMD4<Float> {
         let linear = color.linear(.sRGB)
         return SIMD4(Float(linear.x), Float(linear.y), Float(linear.z), Float(color.alpha))
     }
 
-    private static func invalidField(name: String, colors: [Appearance: [Palette.Role: SIMD4<Float>]]) -> (key: CodingKeys, description: String)? {
+    private static func color(_ channels: SIMD4<Float>) -> PerceptualColor {
+        PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(channels.x), Double(channels.y), Double(channels.z)), alpha: Double(channels.w))
+    }
+
+    private static func flattened<Name: Hashable>(_ layers: [Appearance: [Name: PerceptualColor]], over inherited: [Appearance: [Name: PerceptualColor]]?) -> [Appearance: [Name: PerceptualColor]] {
+        Dictionary(
+            uniqueKeysWithValues: Appearance.resolvedCases.map { appearance in
+                let base = inherited?[appearance] ?? [:]
+                return (appearance, appearance.layers.compactMap { layer in layers[layer] }.reduce(base) { result, overrides in result.merging(overrides) { _, child in child } })
+            })
+    }
+
+    private static func invalidField(name: String, colors: some Sequence<SIMD4<Float>>) -> (key: CodingKeys, description: String)? {
         let invalidName = name.allSatisfy(\.isWhitespace) ? (CodingKeys.name, "Empty theme name") : nil
-        let invalidColor = colors.values.lazy.flatMap(\.values).first { channels in !channels.x.isFinite || !channels.y.isFinite || !channels.z.isFinite || !(0...1).contains(channels.w) }
+        let invalidColor = colors.first { channels in !channels.x.isFinite || !channels.y.isFinite || !channels.z.isFinite || !(0...1).contains(channels.w) }
         return invalidName ?? invalidColor.map { _ in (.colors, "Invalid linear color components") }
     }
 
     // --- [CODING]
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let version = try fields.decode(Int.self, forKey: .schemaVersion)
-            switch version {
-            case Self.currentVersion: break
-            default:
-                throw DecodingError.dataCorrupted(
-                    .init(
-                        codingPath: fields.codingPath + [CodingKeys.schemaVersion], debugDescription: "Unsupported theme schema version \(version)",
-                        underlyingError: InterfaceError(.unsupportedVersion(version))))
-            }
-            try decoder.rejectUnknownKeys(CodingKeys.self)
-            let id = try fields.decode(UUID.self, forKey: .id)
-            let name = try fields.decode(String.self, forKey: .name)
-            let linearColors = try fields.decodeIfPresent([Appearance: [Palette.Role: SIMD4<Float>]].self, forKey: .colors) ?? [:]
-            switch Self.invalidField(name: name, colors: linearColors) {
-            case let invalid?: throw DecodingError.dataCorruptedError(forKey: invalid.key, in: fields, debugDescription: invalid.description)
-            case nil: break
-            }
-            let decodedColors = linearColors.mapValues { layer in
-                layer.mapValues { channels in PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(channels.x), Double(channels.y), Double(channels.z)), alpha: Double(channels.w)) }
-            }
-            return Self(
-                name: name, id: id, parent: try fields.decodeIfPresent(UUID.self, forKey: .parent), colors: decodedColors, seeds: try fields.decodeIfPresent(SchemeSeeds.self, forKey: .seeds),
-                variant: try fields.decodeIfPresent(SchemeVariant.self, forKey: .variant), metrics: try fields.decodeIfPresent(MetricsOverride.self, forKey: .metrics),
-                typography: try fields.decodeIfPresent(Typography.self, forKey: .typography))
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let version = try fields.decode(Int.self, forKey: .schemaVersion)
+        switch version {
+        case Self.currentVersion: break
+        default:
+            throw DecodingError.dataCorrupted(
+                .init(
+                    codingPath: fields.codingPath + [CodingKeys.schemaVersion], debugDescription: "Unsupported theme schema version \(version)",
+                    underlyingError: InterfaceError.unsupportedVersion(version)))
         }
+        try decoder.rejectUnknownKeys(CodingKeys.self)
+        let id = try fields.decode(UUID.self, forKey: .id)
+        let name = try fields.decode(String.self, forKey: .name)
+        let linearColors = try fields.decodeIfPresent([Appearance: [SolvedColorScheme.Role: SIMD4<Float>]].self, forKey: .colors) ?? [:]
+        let linearTokens = try fields.decodeIfPresent([Appearance: [String: SIMD4<Float>]].self, forKey: .tokens) ?? [:]
+        switch Self.invalidField(name: name, colors: chain(linearColors.values.flatMap(\.values), linearTokens.values.flatMap(\.values))) {
+        case let invalid?: throw DecodingError.dataCorruptedError(forKey: invalid.key, in: fields, debugDescription: invalid.description)
+        case nil: break
+        }
+        self = Self(
+            name: name, id: id, parent: try fields.decodeIfPresent(UUID.self, forKey: .parent), colors: linearColors.mapValues { layer in layer.mapValues(Self.color) },
+            tokens: linearTokens.mapValues { layer in layer.mapValues(Self.color) }, seeds: try fields.decodeIfPresent([Seed: PerceptualColor].self, forKey: .seeds) ?? [:],
+            variant: try fields.decodeIfPresent(SolvedColorScheme.Variant.self, forKey: .variant), metrics: try fields.decodeIfPresent(MetricsOverride.self, forKey: .metrics),
+            typography: try fields.decodeIfPresent(Typography.self, forKey: .typography))
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            let linearColors: [Appearance: [Palette.Role: SIMD4<Float>]] = colors.mapValues { layer in layer.mapValues(Self.channels) }
-            switch Self.invalidField(name: name, colors: linearColors) {
-            case let invalid?: throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath + [invalid.key], debugDescription: invalid.description))
-            case nil: break
-            }
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(Self.currentVersion, forKey: .schemaVersion)
-            try fields.encode(id, forKey: .id)
-            try fields.encode(name, forKey: .name)
-            try fields.encodeIfPresent(parent, forKey: .parent)
-            try fields.encode(linearColors, forKey: .colors)
-            try fields.encodeIfPresent(seeds, forKey: .seeds)
-            try fields.encodeIfPresent(variant, forKey: .variant)
-            try fields.encodeIfPresent(metrics, forKey: .metrics)
-            try fields.encodeIfPresent(typography, forKey: .typography)
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let linearColors: [Appearance: [SolvedColorScheme.Role: SIMD4<Float>]] = colors.mapValues { layer in layer.mapValues(Self.channels) }
+        let linearTokens: [Appearance: [String: SIMD4<Float>]] = tokens.mapValues { layer in layer.mapValues(Self.channels) }
+        switch Self.invalidField(name: name, colors: chain(linearColors.values.flatMap(\.values), linearTokens.values.flatMap(\.values))) {
+        case let invalid?: throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath + [invalid.key], debugDescription: invalid.description))
+        case nil: break
         }
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(Self.currentVersion, forKey: .schemaVersion)
+        try fields.encode(id, forKey: .id)
+        try fields.encode(name, forKey: .name)
+        try fields.encodeIfPresent(parent, forKey: .parent)
+        try fields.encode(linearColors, forKey: .colors)
+        try fields.encodeIfPresent(linearTokens.isEmpty ? nil : linearTokens, forKey: .tokens)
+        try fields.encodeIfPresent(seeds.isEmpty ? nil : seeds, forKey: .seeds)
+        try fields.encodeIfPresent(variant, forKey: .variant)
+        try fields.encodeIfPresent(metrics, forKey: .metrics)
+        try fields.encodeIfPresent(typography, forKey: .typography)
     }
 
     public func encoded() throws(InterfaceError) -> Data {
-        let data = try InterfaceError.catching(
-            as: { failure in .encoding(id, failure) },
-            { () throws(EncodingError) in
-                try EncodingError.converting(self, at: []) { try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(FiniteFloatEncoder(self)) }
-            })
+        let data = try InterfaceError.catching(JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(self)) { failure in .encoding(id, failure) }
         return switch data.count {
         case ...Self.maximumDocumentBytes: data
-        default: throw InterfaceError(.oversizedDocument(id, bytes: data.count))
+        default: throw InterfaceError.oversizedDocument(id, bytes: data.count)
+        }
+    }
+
+    // --- [FILES]
+
+    public init(contentsOf file: URL, identifier: String = DesignTokens.identifier) throws(InterfaceError) {
+        let data = try Self.data(at: file)
+        switch try InterfaceError.decoded(JSONValue.self, from: data, at: file)[CodingKeys.schemaVersion.rawValue] {
+        case .some: self = try Self(data, from: file)
+        case nil:
+            let tokens = try InterfaceError.decoded(DesignTokens.self, from: data, at: file)
+            let name = file.lastPathComponent.split(separator: ".").first.map { name in String(name) }
+            self = try InterfaceError.catching(Self(tokens, name: name ?? file.lastPathComponent, identifier: identifier)) { failure in .decoding(file, failure) }
+        }
+    }
+
+    init(_ data: Data, from file: URL) throws(InterfaceError) { self = try InterfaceError.decoded(Self.self, from: data, at: file) }
+
+    static func data(at file: URL) throws(InterfaceError) -> Data {
+        let status = try InterfaceError.filing(file) { try file.filePath.stat() }
+        return switch (status.type, status.size) {
+        case (.regular, ...Int64(maximumDocumentBytes)): try InterfaceError.filing(file) { try Data(contentsOf: file) }
+        case (.regular, let bytes): throw .oversizedFile(file, bytes: bytes)
+        default: throw .notRegularFile(file)
         }
     }
 
@@ -221,8 +271,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
                                 state.next = child.parent.map { parent in
                                     state.visited.insert(parent).inserted
                                         ? known[parent].map(Ancestor.resolved) ?? lookup(parent).flatMap { candidate in candidate.id == parent ? .document(candidate) : nil }
-                                            ?? .resolved(.failure(.init(.missingParent(document: child.id, parent: parent))))
-                                        : .resolved(.failure(.init(.inheritanceCycle(document: child.id, ancestor: parent))))
+                                            ?? .resolved(.failure(.missingParent(document: child.id, parent: parent))) : .resolved(.failure(.inheritanceCycle(document: child.id, ancestor: parent)))
                                 }
                             case .resolved, nil: state.next = nil
                             }
@@ -247,35 +296,55 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     }
 
     private func resolving(over inherited: Resolved?) -> Result<Resolved, InterfaceError> {
-        let channels = colors.mapValues { layer in layer.mapValues(Self.channels) }
-        return Self.invalidField(name: name, colors: channels).map { invalid in Result.failure(.init(invalid.key == .name ? .invalidName(id) : .invalidColor(id))) } ?? merging(over: inherited)
+        let channels = chain(colors.values.flatMap(\.values), tokens.values.flatMap(\.values)).map(Self.channels)
+        return Self.invalidField(name: name, colors: channels).map { invalid in Result.failure(invalid.key == .name ? .invalidName(id) : .invalidColor(id)) } ?? merging(over: inherited)
     }
 
     private func merging(over inherited: Resolved?) -> Result<Resolved, InterfaceError> {
-        let flattened = Dictionary(
-            uniqueKeysWithValues: Appearance.resolvedCases.map { appearance in
-                let base = inherited?.document.colors[appearance] ?? [:]
-                let merged = appearance.layers.compactMap { layer in colors[layer] }.reduce(base) { result, overrides in result.merging(overrides) { _, child in child } }
-                return (appearance, merged)
-            })
-        let mergedSeeds = seeds ?? inherited?.document.seeds
+        let mergedSeeds = (inherited?.document.seeds ?? [:]).merging(seeds) { _, own in own }
         let mergedVariant = variant ?? inherited?.document.variant
         let mergedMetrics = metrics?.merging(over: inherited?.document.metrics) ?? inherited?.document.metrics
         let mergedTypography = typography?.merging(over: inherited?.document.typography) ?? inherited?.document.typography
         let solvedPalette: Result<Palette?, ColorError> =
-            switch (seeds, variant) {
-            case (nil, nil): .success(inherited?.solvedPalette)
-            default: Result { () throws(ColorError) in try Palette(seeds: mergedSeeds ?? SolvedColorScheme.default.seeds, variant: mergedVariant ?? .fidelity) }
+            switch (seeds.isEmpty, variant) {
+            case (true, nil): .success(inherited?.solvedPalette)
+            default:
+                Result { () throws(ColorError) in
+                    let solving = mergedSeeds.reduce(into: SolvedColorScheme.default.configuration.seeds) { seeds, entry in seeds[keyPath: entry.key.path] = entry.value }
+                    return try Palette(seeds: solving, variant: mergedVariant ?? .fidelity)
+                }
             }
-        let resolvedDocument = Self(name: name, id: id, colors: flattened, seeds: mergedSeeds, variant: mergedVariant, metrics: mergedMetrics, typography: mergedTypography)
+        let resolvedDocument = Self(
+            name: name, id: id, colors: Self.flattened(colors, over: inherited?.document.colors), tokens: Self.flattened(tokens, over: inherited?.document.tokens), seeds: mergedSeeds,
+            variant: mergedVariant, metrics: mergedMetrics, typography: mergedTypography)
 
-        return solvedPalette.map { Resolved(document: resolvedDocument, solvedPalette: $0) }.mapError { InterfaceError(.colorScheme(id, $0)) }
+        return solvedPalette.map { Resolved(source: self, document: resolvedDocument, solvedPalette: $0) }.mapError { InterfaceError.colorScheme(id, $0) }
+    }
+}
+
+extension ThemeDocument.Resolved {
+    public func css(over inherited: Theme = .default, tokens: [ColorToken] = [], selector: String = ":root", property: (String) -> String = { name in "--\(name.replacing(".", with: "-"))" }) -> String
+    {
+        let palette = applying(to: inherited).colors
+        let rules = ThemeDocument.Appearance.resolvedCases.compactMap { appearance in
+            appearance.traits.map { traits in
+                let colors = palette.resolved(for: traits.scheme, contrast: traits.contrast).named(tokens)
+                let declarations = colors.map { name, color in "  \(property(name)): \(color.css);" }.joined(separator: "\n")
+                let rule = "\(selector) {\n\(declarations)\n}"
+                return appearance.mediaQuery.map { query in "@media \(query) {\n\(rule)\n}" } ?? rule
+            }
+        }
+        return rules.joined(separator: "\n\n") + "\n"
     }
 }
 
 extension ThemeDocument.Resolved: Transferable {
     public static var transferRepresentation: some TransferRepresentation {
         DataRepresentation(exportedContentType: .json) { resolved in try resolved.document.encoded() }.suggestedFileName { resolved in resolved.document.name }
+        DataRepresentation(exportedContentType: DesignTokens.contentType) { resolved in
+            try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(resolved.designTokens())
+        }.suggestedFileName { resolved in resolved.document.name }
+        DataRepresentation(exportedContentType: .css) { resolved in Data(resolved.css().utf8) }.suggestedFileName { resolved in resolved.document.name }
     }
 }
 

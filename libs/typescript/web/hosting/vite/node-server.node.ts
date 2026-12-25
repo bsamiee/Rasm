@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join, posix, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { exactRegex } from '@rolldown/pluginutils';
 import { Array, Effect, Formatter, Option, Predicate, Record } from 'effect';
@@ -55,17 +55,11 @@ const nodeServer = ({ entry, external = [] }: { readonly entry: string; readonly
         filter: VIRTUAL_ENTRY_FILTER,
         handler() {
             const entryPath = resolve(this.environment.config.root, entry);
-            return Promise.all(['@effect/platform-node/NodeRuntime', '@rasm/telemetry/telemetry.node'].map((specifier) => this.resolve(specifier, entryPath).then((resolved) => resolved?.id ?? fileURLToPath(import.meta.resolve(specifier))))).then(([nodeRuntime, nodeTelemetry]) => ({
-                code: `import { runMain } from ${Formatter.formatJson(nodeRuntime)};\nimport { NodeTelemetry } from ${Formatter.formatJson(nodeTelemetry)};\nimport served from ${Formatter.formatJson(entryPath)};\nrunMain(served, { teardown: NodeTelemetry.teardown });`,
+            return this.resolve('@rasm/process/main.node', entryPath).then((resolved) => ({
+                code: `import { main } from ${Formatter.formatJson(resolved?.id ?? fileURLToPath(import.meta.resolve('@rasm/process/main.node')))};\nimport served from ${Formatter.formatJson(entryPath)};\nmain()(served);`,
                 moduleType: 'js' as const,
             }));
         },
-    },
-    outputOptions(options) {
-        const { name, config } = this.environment;
-        const isServer = name === App.bundle.environment;
-        const isMinified = options.minify === undefined || options.minify === true || options.minify === 'dce-only';
-        return { ...options, ...(isServer && isMinified && { minify: { mangle: false } }), ...(!isServer && config.consumer === 'server' && { chunkFileNames: posix.join(config.build.assetsDir, '[name].js') }) };
     },
     closeBundle: {
         order: 'post',
@@ -76,8 +70,8 @@ const nodeServer = ({ entry, external = [] }: { readonly entry: string; readonly
                 build: { write },
                 environments: { client, [App.bundle.environment]: server },
             } = config;
-            const stages = error === undefined && write && name === (this.meta.watchMode ? 'client' : App.bundle.environment);
-            return stages && client !== undefined && server !== undefined && existsSync(resolve(root, client.build.outDir)) ? stageAssets(resolve(root, client.build.outDir), resolve(root, server.build.outDir, App.bundle.assets)).pipe(Effect.asVoid, Effect.runPromise) : undefined;
+            const shouldStage = error === undefined && write && name === (this.meta.watchMode ? 'client' : App.bundle.environment);
+            return shouldStage && client !== undefined && server !== undefined && existsSync(resolve(root, client.build.outDir)) ? stageAssets(resolve(root, client.build.outDir), resolve(root, server.build.outDir, App.bundle.assets)).pipe(Effect.asVoid, Effect.runPromise) : undefined;
         },
     },
     buildApp: {

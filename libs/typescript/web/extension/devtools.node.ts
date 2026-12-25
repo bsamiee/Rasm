@@ -1,4 +1,4 @@
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Data, Duration, Effect, Formatter, Option, Schema, Struct } from 'effect';
 import { ExtensionError } from '#/errors';
 import { ExtensionManifest } from '#/manifest';
@@ -6,14 +6,17 @@ import { PageCondition } from '#/page-condition';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RELOAD = '() => chrome.runtime.reload()';
+const RELOAD_ON_CLOSE = "() => addEventListener('pagehide', () => chrome.runtime.reload())";
 const NAVIGATION_TIMEOUT = ['--timeout', `${Duration.toMillis(Duration.minutes(1))}`] as const;
 const INSTALL = [
-    `id=$(chrome-devtools install_extension "$1" | sed -n 's/^Extension installed. Id: //p')`,
-    `page=$(chrome-devtools new_page "chrome-extension://$id/${ExtensionManifest.file}" --background | sed -n 's/^\\([0-9]*\\): chrome-extension:.* \\[selected\\]$/\\1/p')`,
-    `chrome-devtools evaluate_script '${RELOAD}' --pageId "$page" --waitForStableDom false`,
-].join(' && ');
-const EXPANDED = '[role=combobox][aria-expanded=true]';
+    `ask() { said=$(chrome-devtools "$@") || { printf '%s\\n' "$said" >&2; exit 1; }; }`,
+    'ask install_extension "$1"',
+    `ask new_page "chrome-extension://\${said##*Id: }/${ExtensionManifest.file}" --background`,
+    `page=$(printf '%s\\n' "$said" | sed -n 's/^\\([0-9]*\\): chrome-extension:.* \\[selected\\]$/\\1/p')`,
+    `ask evaluate_script "${RELOAD_ON_CLOSE}" --pageId "$page" --waitForStableDom false`,
+    'ask close_page "$page"',
+].join('; ');
+const EXPANDED_COMBOBOX = '[role=combobox][aria-expanded=true]';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,11 +36,11 @@ class AccessibilityNode extends Schema.Opaque<AccessibilityNode>()(
 
 class DevTools extends Data.Class<{ readonly id: number; readonly url: string }> {
     static readonly daemon = { status: ['chrome-devtools', 'status'], connected: '--auto-connect', start: ['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/'] } as const;
-    static readonly invoke = Effect.fnUntraced(function* (...words: readonly [string, ...string[]]) {
-        const { stdout } = yield* run(['chrome-devtools', ...words, '--output-format', 'json']);
-        return yield* Effect.mapError(decodeAnswer(stdout), ExtensionError.from({ _tag: 'Undecodable' }, `chrome-devtools ${words.join(' ')}`));
+    static readonly invoke = Effect.fnUntraced(function* (...argv: readonly [string, ...string[]]) {
+        const { stdout } = yield* runProcess(['chrome-devtools', ...argv, '--output-format', 'json']);
+        return yield* Effect.mapError(decodeOutput(stdout), ExtensionError.from({ _tag: 'Undecodable' }, `chrome-devtools ${argv.join(' ')}`));
     });
-    static readonly connect = Effect.flatMap(run(DevTools.daemon.status), ({ stdout }) => (stdout.includes(DevTools.daemon.connected) ? Effect.void : run(DevTools.daemon.start)));
+    static readonly connect = Effect.flatMap(runProcess(DevTools.daemon.status), ({ stdout }) => (stdout.includes(DevTools.daemon.connected) ? Effect.void : runProcess(DevTools.daemon.start)));
     static readonly flatten = (node: AccessibilityNode): Array.NonEmptyReadonlyArray<AccessibilityNode> => [node, ...(node.children ?? []).flatMap(DevTools.flatten)];
     static readonly open = (url: string) =>
         Effect.acquireRelease(
@@ -52,11 +55,11 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
     static readonly install = Effect.fnUntraced(function* (folder: string) {
         const { message = '' } = yield* DevTools.invoke('install_extension', folder);
         const id = yield* Effect.fromOption(
-            Option.map(decodeInstalled(message), ([, installed]) => installed),
+            Option.map(decodeInstalled(message), ([, extensionId]) => extensionId),
             () => ExtensionError.of({ _tag: 'Missing', expected: 'an extension ID' }, `chrome-devtools install_extension ${folder}`),
         );
         const page = yield* DevTools.open(new URL(ExtensionManifest.file, `chrome-extension://${id}`).href);
-        yield* DevTools.invoke('evaluate_script', RELOAD, '--pageId', `${page.id}`, '--waitForStableDom', 'false');
+        yield* DevTools.invoke('evaluate_script', RELOAD_ON_CLOSE, '--pageId', `${page.id}`, '--waitForStableDom', 'false');
         return id;
     }, Effect.scoped);
     static readonly installCommand = (folder: string) => ['sh', '-c', INSTALL, 'sh', folder] as const;
@@ -73,7 +76,7 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
         return Effect.flatMap(this.snapshot, (nodes) => Effect.fromOption(select(nodes), () => ExtensionError.of({ _tag: 'Missing', expected }, this.url)));
     }
 
-    act<A, E, R>(condition: PageCondition, trigger: Effect.Effect<A, E, R>) {
+    waitFor<A, E, R>(condition: PageCondition, trigger: Effect.Effect<A, E, R>) {
         const evaluate = (source: string) => DevTools.invoke('evaluate_script', source, '--pageId', `${this.id}`, '--waitForStableDom', 'false');
         return evaluate(`() => (${PageCondition.observe.toString()})(${Formatter.formatJson(condition)})`).pipe(Effect.andThen(trigger), Effect.andThen(evaluate(PageCondition.result.toString())));
     }
@@ -81,7 +84,7 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
     click(role: string, name: string, condition?: PageCondition) {
         return Effect.flatMap(this.#getByRole(role, name), ({ id }) => {
             const click = DevTools.invoke('click', `${this.id}`, id);
-            return condition === undefined ? click : this.act(condition, click);
+            return condition === undefined ? click : this.waitFor(condition, click);
         });
     }
 
@@ -90,14 +93,14 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
     }
 
     choose(name: string, value: string) {
-        return Effect.andThen(this.click('combobox', name, { _tag: 'Attached', value: EXPANDED }), this.click('option', value, { _tag: 'Detached', value: EXPANDED }));
+        return Effect.andThen(this.click('combobox', name, { _tag: 'Attached', value: EXPANDED_COMBOBOX }), this.click('option', value, { _tag: 'Detached', value: EXPANDED_COMBOBOX }));
     }
 
     upload(isTarget: (name: string) => boolean, file: string, condition: PageCondition) {
         return this.find(
             Array.findFirst(({ role, name = '' }: AccessibilityNode) => role === 'button' && isTarget(name)),
             `a button to upload ${file} to`,
-        ).pipe(Effect.flatMap(({ id }) => this.act(condition, DevTools.invoke('upload_file', `${this.id}`, id, file))));
+        ).pipe(Effect.flatMap(({ id }) => this.waitFor(condition, DevTools.invoke('upload_file', `${this.id}`, id, file))));
     }
 
     #getByRole(role: string, name: string) {
@@ -111,7 +114,7 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Pages = Schema.Struct({ id: Schema.Int, url: Schema.String, selected: Schema.Boolean }).pipe(Schema.Array, Schema.optionalKey);
-const decodeAnswer = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ message: Schema.optionalKey(Schema.String), pages: Pages, extensionPages: Pages, snapshot: Schema.optionalKey(AccessibilityNode) })));
+const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ message: Schema.optionalKey(Schema.String), pages: Pages, extensionPages: Pages, snapshot: Schema.optionalKey(AccessibilityNode) })));
 const decodeInstalled = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Extension installed. Id: ', Schema.String]));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

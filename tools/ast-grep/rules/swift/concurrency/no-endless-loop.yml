@@ -1,0 +1,28 @@
+language: swift
+severity: error
+utils:
+    ends:
+        any:
+            - { kind: control_transfer_statement, regex: '^(break|return|throw)\b' }
+            - { kind: try_expression, has: { kind: try_operator, regex: '^try$' } }
+            - { kind: navigation_expression, regex: '^(_Concurrency(\.|::))?Task[\t-\r ]*\.[\t-\r ]*isCancelled$' }
+    sleep: { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, regex: '\.sleep$' } }
+    swallowed-sleep: { kind: try_expression, has: { kind: try_operator, regex: '^try\?$' }, any: [{ has: { matches: sleep } }, { has: { kind: await_expression, has: { matches: sleep } } }] }
+    weak-owner: { kind: lambda_literal, has: { field: captures, has: { kind: capture_list_item, regex: '^weak[\t-\r ]+self$' } } }
+    owner-call: { kind: navigation_expression, regex: '^self\?', has: { field: target, kind: self_expression } }
+rule:
+    any:
+        - kind: while_statement, repeat_while_statement
+          has: { field: condition, kind: boolean_literal, regex: '^true$' }
+          not: { has: { stopBy: { matches: swift-function-scope }, matches: ends } }
+        - kind: while_statement, repeat_while_statement
+          has: { stopBy: { matches: swift-function-scope }, matches: swallowed-sleep }
+          not: { has: { stopBy: { matches: swift-function-scope }, matches: ends } }
+        - kind: while_statement, repeat_while_statement
+          has: { stopBy: { matches: swift-function-scope }, matches: owner-call }
+          inside: { stopBy: end, matches: weak-owner }
+          not:
+              any:
+                  - has: { field: condition, any: [{ kind: self_expression }, { has: { stopBy: end, kind: self_expression } }] }
+                  - has: { stopBy: { matches: swift-function-scope }, any: [{ kind: control_transfer_statement, regex: '^(break|return|throw)\b' }, { kind: value_binding_pattern }] }
+message: 'Nothing ends this loop once its task is cancelled or its owner is gone. A cancelled sleep returns at once, so `try?` turns a paced loop into one without a rest. Iterate a sequence that finishes, let the sleep throw (`try await`), and bind the owner in the condition (`while let self`)'

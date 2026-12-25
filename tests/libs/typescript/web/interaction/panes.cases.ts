@@ -12,21 +12,19 @@ const Message = UiSchema.TaggedEnum({ Dragged: { event: Move.Event }, Pressed: {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Workspace = Html.component({ name: 'Workspace', props: Schema.Struct({ panes: Schema.Array(Panes.Pane), sizes: Schema.Array(Schema.Finite), extent: Schema.Finite }), model: Schema.Struct({ sizes: Schema.Array(Schema.Finite), from: Schema.Finite.pipe(Schema.Array, Schema.Option) }), message: Message }).make({
-    init: ($) => ({ sizes: $.props.sizes, from: Option.none() }),
+const Workspace = Html.component({ name: 'Workspace', props: Schema.Struct({ layout: Panes, extent: Schema.Finite }), model: Schema.Struct({ layout: Panes, from: Schema.Option(Panes) }), message: Message }).make({
+    init: ($) => ({ layout: $.props.layout, from: Option.none() }),
     update: ($, message) => {
-        const { panes, extent } = $.props;
-        const from = Option.getOrElse($.model.from, () => $.model.sizes);
+        const from = Option.getOrElse($.model.from, () => $.model.layout);
         return Message.match(message, {
-            Pressed: ({ delta }) => $.evolve({ sizes: Panes.step($.model.sizes, panes, 0, delta) }),
+            Pressed: ({ delta }) => $.evolve({ layout: $.model.layout.step(0, delta) }),
             Dragged: ({ event }) =>
-                Move.Event.matchOrElse(event, { Started: () => $.evolve({ from: Option.some($.model.sizes) }), Moved: ({ offset }) => $.evolve({ sizes: Panes.resize(from, panes, 0, (offset.inline / extent) * 100) }), Cancelled: () => $.set({ sizes: from, from: Option.none() }) }, () =>
-                    $.evolve({ from: Option.none() }),
-                ),
+                Move.Event.matchOrElse(event, { Started: () => $.evolve({ from: Option.some($.model.layout) }), Moved: ({ offset }) => $.evolve({ layout: from.resize(0, (offset.inline / $.props.extent) * 100) }), Cancelled: () => $.set({ layout: from, from: Option.none() }) }, () => $.evolve({ from: Option.none() })),
         });
     },
-    view: (h, { sizes }) => {
-        const { minimum, maximum } = Panes.limits(sizes, h.props.panes, 0);
+    view: (h, { layout }) => {
+        const { sizes } = layout;
+        const { minimum, maximum } = layout.limits(0);
         const { next, previous } = ListNavigation.arrowKeys('horizontal');
         const by: Readonly<Record<string, number>> = { [next]: 1, [previous]: -1, Home: -Infinity, End: Infinity };
         return h.div.children(
@@ -52,11 +50,13 @@ const Workspace = Html.component({ name: 'Workspace', props: Schema.Struct({ pan
 const PanesCases = Case.make(Workspace, {
     collapsible: {
         props: {
-            panes: [
-                { minimum: 20, maximum: 60, collapsed: 0 },
-                { minimum: 30, maximum: 100 },
-            ],
-            sizes: [30, 70],
+            layout: Panes.make({
+                panes: [
+                    { minimum: 20, maximum: 60, collapsedSize: 0 },
+                    { minimum: 30, maximum: 100 },
+                ],
+                sizes: [30, 70],
+            }),
             extent: 400,
         },
     },

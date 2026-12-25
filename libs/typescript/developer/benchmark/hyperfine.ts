@@ -1,5 +1,5 @@
 import { platform } from 'node:process';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, Record, Result, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
 import { BenchmarkError } from '#/errors';
@@ -8,11 +8,11 @@ import type { Suite } from '#/suite';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const METRICS = {
-    time_wall_clock: { name: 'wall_ns', scale: 1e9, series: { unit: 'ns', budget: 'latency' } },
-    time_cpu: { name: 'cpu_ns', scale: 1e9, series: { unit: 'ns', budget: 'latency', sampling: 'context' } },
+    time_wall_clock: { name: 'wall_ns', scale: 1e9, series: { unit: 'ns' } },
+    time_cpu: { name: 'cpu_ns', scale: 1e9, series: { unit: 'ns', sampling: 'context' } },
     memory_peak_resident: { name: 'resident_peak_bytes', scale: 1, series: { unit: 'bytes', budget: 'ceiling' } },
     instructions: { name: 'instructions', scale: 1, series: { budget: 'instructions' } },
-    cpu_cycles: { name: 'cycles', scale: 1, series: { budget: 'latency', sampling: 'context' } },
+    cpu_cycles: { name: 'cycles', scale: 1, series: { sampling: 'context' } },
     cache_misses: { name: 'cache_misses', scale: 1, series: { budget: 'ceiling', sampling: 'context' }, hosts: ['linux'] },
     branch_misses: { name: 'branch_misses', scale: 1, series: { budget: 'ceiling', sampling: 'context' }, hosts: ['linux'] },
 } as const;
@@ -52,7 +52,7 @@ const hyperfine = Effect.fnUntraced(function* (
     },
 ) {
     const [line, ...steps] = yield* Effect.fromResult(Result.all([CommandLine.join(command), ...Record.toEntries({ setup, prepare }).flatMap(([flag, words]) => Array.fromNullishOr(words).map((held) => Result.map(CommandLine.join(held), (text) => `--${flag}=${text}`)))]));
-    const { stdout } = yield* run(['hyperfine', '--style=none', `--metrics=${SELECTED}`, '--export-json=-', `--command-name=${name}`, ...Object.entries(flags).map(([flag, value]) => `--${flag}=${value}`), ...steps, line], { ...(cwd !== undefined && { cwd }), ...(env !== undefined && { env }), extendEnv });
+    const { stdout } = yield* runProcess(['hyperfine', '--style=none', `--metrics=${SELECTED}`, '--export-json=-', `--command-name=${name}`, ...Object.entries(flags).map(([flag, value]) => `--${flag}=${value}`), ...steps, line], { ...(cwd !== undefined && { cwd }), ...(env !== undefined && { env }), extendEnv });
     const { results } = yield* decodeExport(stdout).pipe(Effect.mapError(BenchmarkError.from({ _tag: 'Undecodable' }, name)));
     return results.map(({ command: invoked, name: label = invoked, measurements }): (typeof Suite.Case)['Encoded'] => {
         const [series, incomplete] = Array.partition(Record.toEntries(METRICS), ([key, metric]) => {

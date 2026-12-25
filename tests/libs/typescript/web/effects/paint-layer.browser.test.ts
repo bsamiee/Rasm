@@ -1,11 +1,16 @@
-import { assert, it } from '@effect/vitest';
+import '@rasm/web-motion/styles/motion.css';
+import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { pixelsOf } from '@rasm/testing/web/pixels-of';
 import { Paint } from '@rasm/web-effects/paint';
 import { PaintLayer } from '@rasm/web-effects/paint-layer';
 import { Pattern } from '@rasm/web-effects/pattern';
-import { Effect } from 'effect';
-import { BrowserHost } from 'effect/ui/html';
+import { Arrival } from '@rasm/web-motion/arrival';
+import { MotionScheme } from '@rasm/web-motion/scheme';
+import { Array, Effect, Schema } from 'effect';
+import { Component, Mount } from 'effect/ui';
+import { BrowserHost, Html } from 'effect/ui/html';
 import { PaintLayerCases } from '#/paint-layer.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -24,6 +29,38 @@ const surface = Effect.fnUntraced(function* (layers: readonly Parameters<typeof 
     });
     return page;
 });
+
+const Word = Html.component({ name: 'Word', props: Schema.Struct({ layers: Schema.Array(PaintLayer), color: Schema.String }), model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) => {
+        const text = ['H', h.span.style({ fontStyle: 'italic' }).children('I')] as const;
+        return h.p.style({ margin: '0', inlineSize: '240px', padding: '8px 24px', font: 'bold 80px sans-serif', color: h.props.color }).children(...text, ...h.props.layers.map((layer) => PaintLayer.view(h, layer, ...text)));
+    },
+});
+
+const Card = Html.component({ name: 'Card', model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+        h.section
+            .style({ blockSize: '200px' })
+            .onMount(Arrival({}).pipe(Mount.map(() => Component.noop)))
+            .children(PaintLayer.view(h, { arrival: true, opacity: { follows: 'arrival', from: 0, to: 1 }, paint: [red] })),
+});
+
+const text = { area: PaintLayer.Area.Text(), paint: [red] } as const;
+
+const written = Effect.fnUntraced(function* (color: string, layers: readonly Parameters<typeof PaintLayer.make>[0][]) {
+    yield* attachElement('style', { textContent: ':root { --color-accent-fill: rgb(255 0 0); }' });
+    const page = yield* attachElement('main');
+    yield* BrowserHost.mountEffect(Word, { color, layers: layers.map((layer) => PaintLayer.make(layer)) }, page, { head: false });
+    return page;
+});
+
+const picture = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1">
+    <rect width="1" height="1" fill="red"/>
+</svg>`;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -60,7 +97,7 @@ it.live.each([
     },
     {
         name: 'the place of the border a phase has reached',
-        layer: { paint: [red], area: PaintLayer.Area.Border({ width: 10 }), along: { size: 40, at: { follows: 'phase', from: 0, to: 0.5 } } },
+        layer: { paint: [red], area: PaintLayer.Area.Border({ width: 10, along: { size: 40, at: { follows: 'phase', from: 0, to: 0.5 } } }) },
         signals: '--phase: 0.5',
         inked: [
             [280, 4],
@@ -97,6 +134,29 @@ it.live.each([
             [160, 64],
             [80, 100],
         ],
+    },
+    {
+        name: 'a fade toward two sides',
+        layer: { paint: [red], mask: Paint.edges({ x: 0.25 }) },
+        signals: '',
+        inked: [
+            [81, 4],
+            [238, 252],
+        ],
+        bare: [
+            [-1, 128],
+            [321, 128],
+        ],
+    },
+    {
+        name: 'a picture whose address holds quotes and lines',
+        layer: { paint: [Paint.Image({ href: `data:image/svg+xml,${picture}`, center: { x: 0.5, y: 0.5 }, size: 'cover' })] },
+        signals: '',
+        inked: [
+            [4, 4],
+            [316, 252],
+        ],
+        bare: [[-4, 128]],
     },
     {
         name: 'a glow that leaves the box',
@@ -157,7 +217,96 @@ it.live(
         const { x, y, width, height } = page.querySelector('a')?.getBoundingClientRect() ?? new DOMRect();
         const from = page.getBoundingClientRect();
         const { at } = yield* pixelsOf(page);
-        const row = Array.from({ length: Math.floor(width) }, (_, step) => at(x - from.x + step, y - from.y + height / 2));
+        const row = Array.makeBy(Math.floor(width), (step) => at(x - from.x + step, y - from.y + height / 2));
         assert.isTrue(row.some(([red_]) => red_ < 200));
+    }, Effect.scoped),
+);
+
+it.live(
+    'paints the letters it is given, exactly where its host would draw them, and glows around them',
+    Effect.fnUntraced(function* () {
+        const inked = (color: string, layers: Parameters<typeof written>[1]) =>
+            written(color, layers).pipe(
+                Effect.flatMap(pixelsOf),
+                Effect.map(({ every }) => every(1).map(([, green]) => green < 128)),
+                Effect.scoped,
+            );
+        const own = yield* inked('rgb(255 0 0)', []);
+        const painted = yield* inked('transparent', [text]);
+        const lit = yield* inked('transparent', [{ ...text, glow: { blur: 4 } }]);
+        const count = (pixels: readonly boolean[]) => pixels.filter(Boolean).length;
+        assert.isAbove(count(own), 1000);
+        assert.isBelow(count(own.map((inside, index) => inside !== painted[index])), count(own) / 50);
+        assert.isAbove(count(lit), count(own) * 1.05);
+    }, Effect.scoped),
+);
+
+it.live(
+    'waits with its host until a reader reaches it, and comes in from there',
+    Effect.fnUntraced(function* () {
+        yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
+        const gap = yield* attachElement('div');
+        gap.style.blockSize = '4000px';
+        const page = yield* attachElement('main');
+        yield* BrowserHost.mountEffect(Card, {}, page, { head: false });
+        const drawing = yield* Effect.fromNullishOr(page.querySelector('[data-effect] > *'));
+        const opacity = () => globalThis.Number(getComputedStyle(drawing).opacity);
+        const becomes = (value: number) => Effect.promise(() => expect.poll(opacity, { timeout: 5000 }).toBe(value));
+        yield* becomes(0);
+        yield* Effect.sleep('200 millis');
+        assert.strictEqual(opacity(), 0);
+        page.scrollIntoView();
+        yield* becomes(1);
+    }, Effect.scoped),
+);
+
+it.live(
+    'leaves one copy of its text to a person who selects and copies it',
+    Effect.fnUntraced(function* () {
+        const page = yield* written('transparent', [{ ...text, glow: { blur: 4 } }]);
+        const selection = yield* Effect.fromNullishOr(getSelection());
+        selection.selectAllChildren(page);
+        assert.strictEqual(selection.toString().trim(), 'HI');
+    }, Effect.scoped),
+);
+
+it.live(
+    'gives the blur of a backdrop up for the color of the page where a person asks for more contrast',
+    Effect.fnUntraced(function* () {
+        yield* emulateMedia({ contrast: 'more' });
+        const page = yield* surface([{ backdrop: { blur: 16 }, stack: 'over' }], '--color-canvas: rgb(0 0 255);');
+        page.querySelector('section')?.style.setProperty('background', 'repeating-linear-gradient(90deg, #000 0 8px, #fff 8px 16px)');
+        const { at } = yield* pixelsOf(page);
+        assert.deepStrictEqual(
+            [at(60, 60), at(68, 60)],
+            [
+                [0, 0, 255],
+                [0, 0, 255],
+            ],
+        );
+    }, Effect.scoped),
+);
+
+it.live.each((['oklab', 'oklch', 'oklch longer hue', 'oklch increasing hue', 'oklch decreasing hue', 'display-p3', 'display-p3-linear', 'srgb', 'srgb-linear'] as const).map((interpolation) => ({ interpolation })))(
+    'eases from stop to stop through the colors between them, in $interpolation',
+    Effect.fnUntraced(function* ({ interpolation }) {
+        const parts = [
+            { from: 'rgb(170 110 110)', to: 'rgb(110 160 110)', start: 0, length: 80 },
+            { from: 'rgb(110 160 110)', to: 'rgb(110 120 170)', start: 80, length: 80 },
+            { from: 'rgb(110 120 170)', to: 'rgb(180 170 120)', start: 160, length: 160 },
+        ] as const;
+        const color = (css: string) => ({ toCss: () => css });
+        const eased = yield* attachElement('div');
+        const image = Paint.toCss(Paint.Linear({ angle: 90, interpolation, eased: true, stops: [{ color: color(parts[0].from) }, { color: color(parts[1].from) }, { color: color(parts[2].from), at: 0.5 }, { color: color(parts[2].to) }] }));
+        eased.setAttribute('style', `inline-size: 320px; block-size: 4px; background: ${image}`);
+        const mixed = yield* attachElement('div');
+        mixed.setAttribute('style', 'display: flex; inline-size: 320px; block-size: 4px');
+        mixed.innerHTML = parts.flatMap(({ from, to, length }) => Array.makeBy(length, (step) => `<i style="flex: none; inline-size: 1px; background: color-mix(in ${interpolation}, ${from}, ${to} ${50 * (1 - Math.cos((Math.PI * (step + 0.5)) / length))}%)"></i>`)).join('');
+        const [drawn = [], expected = []] = yield* Effect.forEach([eased, mixed], (element) => Effect.map(pixelsOf(element), ({ every }) => every(1).slice(320, 640)));
+        const strays = drawn.filter((pixel, x) => {
+            const near = expected.slice(Math.max(0, x - 1), x + 2);
+            return pixel.some((level, channel) => near.every((other) => (other[channel] ?? 0) < level - 6) || near.every((other) => (other[channel] ?? 0) > level + 6));
+        });
+        assert.deepStrictEqual(strays, []);
     }, Effect.scoped),
 );

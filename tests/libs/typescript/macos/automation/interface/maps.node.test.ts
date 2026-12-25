@@ -11,7 +11,7 @@ import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { DateTime, Deferred, Effect, FileSystem, Layer, Option, Path, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { TestConsole } from 'effect/testing';
-import { LayoutApplication } from '#/interface/layout-application';
+import { SampleApplication } from '#/interface/sample-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -20,9 +20,9 @@ const observing = (read: InterfaceSnapshot) => (map: InterfaceMap) => map.observ
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { BUNDLE, BUTTON, BUTTON_SHAPE, DIALOG, DOCUMENT, LAYOUT, NEW, OWNER, START, instant, newDocument, observation } = LayoutApplication;
+const { BUNDLE, BUTTON, BUTTON_SHAPE, DIALOG, DOCUMENT, LAYOUT, NEW, OWNER, START, instant, newDocument, observation } = SampleApplication;
 const storageLayer = Effect.map(Effect.all([FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), Path.Path]), ([folder, path]) => InterfaceMaps.database.layer(SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') })));
-const unlisted = { installed: { get: Effect.never, changes: Stream.never }, instances: { get: Effect.never, changes: Stream.never }, exit: () => Effect.never };
+const unlisted = { installed: { get: Effect.never, changes: Stream.never }, instances: { get: Effect.never, changes: Stream.never }, awaitExit: () => Effect.never };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
             const opened = yield* storageLayer;
             const written = yield* InterfaceMaps.open(BUNDLE, 'en').pipe(
                 Effect.tap(({ modify }) => Effect.forEach(newDocument, (read) => modify(observing(read)))),
-                Effect.flatMap(Struct.get('present')),
+                Effect.flatMap(Struct.get('get')),
                 Effect.scoped,
                 Effect.provide(opened),
             );
@@ -57,11 +57,11 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
                 assert.deepStrictEqual(yield* storedReads, original);
                 yield* Effect.forEach(newDocument, (read) => map.modify(observing(Struct.assign(read, { at: DateTime.add(read.at, { minutes: 1 }) }))));
                 assert.deepStrictEqual(yield* storedReads, original);
-                const { [LAYOUT]: opener } = (yield* map.present).containers;
+                const { [LAYOUT]: opener } = (yield* map.get).containers;
                 assertDefined(opener);
                 assert.deepStrictEqual(opener.controls[NEW]?.opens, Option.some(DIALOG));
                 yield* map.modify(observing(Struct.assign(dialog, { opened: DateTime.add(dialog.at, { minutes: 2 }), at: DateTime.add(dialog.at, { minutes: 2 }) })));
-                assert.strictEqual((yield* map.present).containers[LAYOUT], opener);
+                assert.strictEqual((yield* map.get).containers[LAYOUT], opener);
             }).pipe(Effect.scoped, Effect.provide(opened));
             assert.deepStrictEqual(yield* storedReads.pipe(Effect.provide(Layer.fresh(opened))), [
                 { locator: DIALOG, last: instant(3) },
@@ -89,7 +89,7 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
                 const map = yield* InterfaceMaps.open(BUNDLE, 'en');
                 yield* Effect.forEach([read, missed, neighbor], (each) => map.modify(observing(each)));
                 yield* corrupt(sql);
-                return yield* map.present;
+                return yield* map.get;
             }).pipe(Effect.scoped, Effect.provide(opened));
 
             const stale = yield* InterfaceMaps.read(BUNDLE, 'en').pipe(Effect.provide(Layer.fresh(opened)));
@@ -119,27 +119,30 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
             const second = { ...first, instance: secondId };
             const french = { ...first, instance: frenchId, language: 'fr' };
             const unrelated = { ...first, instance: unrelatedId, identifier: 'example.synthetic.other' };
-            const observed = observation({ controls: { [BUTTON]: BUTTON_SHAPE } });
+            const observed = observation({ title: 'Settings of Alice Doe', controls: { [BUTTON]: BUTTON_SHAPE } });
             const different = observation({ container: LAYOUT, title: 'Separate language' });
             const delivered = yield* Deferred.make<void>();
-            const observations = Stream.make(AutomationRpcs.Event.cases.observed.make({ instance: firstId, identifier: BUNDLE, language: 'en', observation: observed }), AutomationRpcs.Event.cases.observed.make({ instance: firstId, language: 'en', observation: observation({ container: 'unidentified' }) })).pipe(
+            const observations = Stream.make(AutomationRpcs.Event.cases.observed.make({ ...first, user: OWNER, observation: observed }), AutomationRpcs.Event.cases.observed.make({ instance: firstId, language: 'en', user: OWNER, observation: observation({ container: 'unidentified' }) })).pipe(
                 Stream.onEnd(Deferred.succeed(delivered, undefined)),
             );
 
-            const maps = InterfaceMaps.layer({ folder, user: OWNER }).pipe(Layer.provide(Layer.mock(AutomationClient, { ...unlisted, observations })));
+            const maps = InterfaceMaps.layer({ folder }).pipe(Layer.provide(Layer.mock(AutomationClient, { ...unlisted, observations })));
             yield* Effect.gen(function* () {
                 const store = yield* InterfaceMaps;
                 yield* Deferred.await(delivered);
                 const english = (yield* store.read(BUNDLE))['en'];
                 assertDefined(english);
-                assert.deepStrictEqual(Record.keys(english.containers), [DOCUMENT]);
+                assert.deepStrictEqual(
+                    Record.map(english.containers, ({ container }) => container.title),
+                    { [DOCUMENT]: Option.some('Settings of <private>') },
+                );
 
                 yield* store.use(first, ({ modify }) => modify(observing(Struct.assign(observed, { at: DateTime.add(observed.at, { seconds: 10 }) }))));
-                const shared = yield* store.use(second, Struct.get('present'));
+                const shared = yield* store.use(second, Struct.get('get'));
                 assert.deepStrictEqual(Record.keys(shared.containers), [DOCUMENT]);
                 assert.deepStrictEqual(shared.containers[DOCUMENT]?.container.stats.last, DateTime.makeUnsafe(START + 10_000));
-                assert.deepStrictEqual(yield* store.use(french, Struct.get('present')), InterfaceMap.empty);
-                assert.deepStrictEqual(yield* store.use(unrelated, Struct.get('present')), InterfaceMap.empty);
+                assert.deepStrictEqual(yield* store.use(french, Struct.get('get')), InterfaceMap.empty);
+                assert.deepStrictEqual(yield* store.use(unrelated, Struct.get('get')), InterfaceMap.empty);
 
                 yield* store.use(french, ({ modify }) => modify(observing(different)));
                 assert.deepStrictEqual(
@@ -151,18 +154,19 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
     );
 
     suite.effect(
-        'opens the map of an instance again after an open that failed',
+        'opens a map again after an open that failed in the database its caller gave',
         Effect.fnUntraced(function* () {
-            const [folder, path, instance] = yield* Effect.all([FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), Path.Path, Schema.decodeEffect(Instance.fields.instance)('101@1001')]);
-            const database = InterfaceMaps.database.layer(SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') }));
-            const watched = { instance, identifier: BUNDLE, language: 'en' };
+            const watched = { instance: yield* Schema.decodeEffect(Instance.fields.instance)('101@1001'), identifier: BUNDLE, language: 'en' };
+            const maps = InterfaceMaps.layerNoDeps().pipe(Layer.provide(Layer.mock(AutomationClient, { ...unlisted, observations: Stream.never })), Layer.provideMerge(yield* storageLayer));
             yield* Effect.gen(function* () {
-                const store = yield* InterfaceMaps;
-                yield* SqlClient.SqlClient.use((sql) => sql`ALTER TABLE containers RENAME TO hidden`).pipe(Effect.provide(Layer.fresh(database)));
-                yield* Effect.flip(store.use(watched, Struct.get('present')));
-                yield* SqlClient.SqlClient.use((sql) => sql`ALTER TABLE hidden RENAME TO containers`).pipe(Effect.provide(Layer.fresh(SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') }))));
-                assert.deepStrictEqual(yield* store.use(watched, Struct.get('present')), InterfaceMap.empty);
-            }).pipe(Effect.provide(InterfaceMaps.layer({ folder, user: OWNER }).pipe(Layer.provide(Layer.mock(AutomationClient, { ...unlisted, observations: Stream.never })))));
+                const [store, sql] = yield* Effect.all([InterfaceMaps, SqlClient.SqlClient]);
+                yield* sql`ALTER TABLE containers RENAME TO hidden`;
+                yield* Effect.flip(store.use(watched, Struct.get('get')));
+                yield* sql`ALTER TABLE hidden RENAME TO containers`;
+                assert.deepStrictEqual(yield* store.use(watched, Struct.get('get')), InterfaceMap.empty);
+                yield* store.use(watched, ({ modify }) => modify(observing(observation({ controls: { [BUTTON]: BUTTON_SHAPE } }))));
+                assert.deepStrictEqual(yield* storedReads, [{ locator: DOCUMENT, last: instant(0) }]);
+            }).pipe(Effect.provide(maps));
         }),
     );
 });

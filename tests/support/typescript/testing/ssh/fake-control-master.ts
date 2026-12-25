@@ -7,7 +7,7 @@ import { Array, Cause, Effect, Function, Match, Option, Predicate, Record, Undef
 
 const MUX = { hello: 0x00_00_00_01, version: 4, check: 0x10_00_00_04, alive: 0x80_00_00_05, proxy: 0x10_00_00_0f, proxied: 0x80_00_00_0f, pid: 4242 } as const;
 const CHANNEL = { open: 90, confirm: 91, windowAdjust: 93, data: 94, extendedData: 95, eof: 96, close: 97, request: 98, success: 99, failure: 100 } as const;
-const SFTP = { init: 1, version: 2, open: 3, close: 4, read: 5, write: 6, fstat: 8, stat: 17, status: 101, handle: 102, data: 103, attrs: 105, extended: 200, extendedReply: 201 } as const;
+const SFTP = { init: 1, version: 2, open: 3, close: 4, read: 5, write: 6, fstat: 8, opendir: 11, readdir: 12, stat: 17, status: 101, handle: 102, data: 103, name: 104, attrs: 105, extended: 200, extendedReply: 201 } as const;
 const PACKET = 32 * 1024;
 const controls = new Map<number, (id: number) => Fields>([
     [MUX.hello, () => [MUX.hello, MUX.version]],

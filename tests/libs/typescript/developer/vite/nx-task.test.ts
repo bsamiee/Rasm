@@ -1,11 +1,8 @@
-import { Buffer } from 'node:buffer';
-import { once } from 'node:events';
 import { mkdtempDisposableSync } from 'node:fs';
-import { Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { nxTask } from '@rasm/vite/nx-task';
-import { Effect, Function, Option, Result, Schema, Stream } from 'effect';
+import { PseudoIPCServer } from 'nx/src/tasks-runner/pseudo-ipc';
 import { createServer } from 'vite';
 import { expect, it, vi } from 'vitest';
 
@@ -15,31 +12,16 @@ it('tells Nx the task is ready at the address the development server listens on'
     await using stack = new AsyncDisposableStack();
     const folder = stack.use(mkdtempDisposableSync(join(tmpdir(), 'vite-'))).path;
     const path = join(folder, 'ready.sock');
-    const nx = stack.use(new Server());
-    const { promise, resolve } = Promise.withResolvers<Socket>();
-    nx.once('connection', resolve);
-    nx.listen(path);
-    await once(nx, 'listening');
-    vi.stubEnv('NX_READY_SIGNAL_SOCKET', path);
+    const nx = stack.adopt(new PseudoIPCServer(path), (ipc) => ipc.close());
+    const { promise, resolve } = Promise.withResolvers();
+    await nx.init();
+    nx.onMessageFromChildren(resolve);
     const taskId = 'صفحه:serve:preview';
+    vi.stubEnv('NX_READY_SIGNAL_SOCKET', path);
     vi.stubEnv('NX_READY_SIGNAL_TASK', taskId);
     const server = await createServer({ configFile: false, root: folder, logLevel: 'silent', plugins: [nxTask({ readySignal: true })], server: { host: '127.0.0.1', port: 0 } });
     stack.defer(() => server.close());
     await server.listen();
-    const socket = stack.use(await promise);
-    const signal = await Stream.fromAsyncIterable(socket.iterator({ destroyOnReturn: false }), (error) => error).pipe(
-        Stream.decodeText,
-        Stream.scan(
-            () => '',
-            (received, text: string) => received + text,
-        ),
-        Stream.filterMap((received) => {
-            const frame = /^NX_MSG_(?<length>\d+):(?<body>.*)$/sv.exec(received)?.groups;
-            return Result.fromNullishOr(frame?.['body'], Function.constVoid).pipe(Result.filterOrFail((body) => Buffer.byteLength(body) === Number(frame?.['length']), Function.constVoid));
-        }),
-        Stream.runHead,
-        Effect.runPromise,
-    );
 
-    expect(Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(Option.getOrThrow(signal))).toStrictEqual({ type: 'TO_PARENT_FROM_CHILDREN', message: { type: 'nx-ready-signal:ready', taskId, url: server.resolvedUrls?.local[0] } });
+    await expect(promise).resolves.toStrictEqual({ type: 'nx-ready-signal:ready', taskId, url: server.resolvedUrls?.local[0] });
 });

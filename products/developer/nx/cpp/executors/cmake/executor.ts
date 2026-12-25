@@ -2,8 +2,8 @@ import { join } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { Reach } from '@rasm/nx/reach';
-import { run } from '@rasm/process/child/run';
-import { ExitError } from '@rasm/process/errors';
+import { ProcessError } from '@rasm/process/errors';
+import { runProcess } from '@rasm/process/run';
 import { Array, Cause, Deferred, Effect, Equal, Exit, FileSystem, Option, Result, Schema, Stream, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { CMakeTree } from '#/cmake-tree';
@@ -53,9 +53,9 @@ const runCmake = executor.batch(
                 members,
                 (member) => {
                     const { task, commands, fixesDirs } = member;
-                    const invoke = ([program, ...args]: (typeof commands)[number], index: number) => Effect.map(run([program, ...args, ...(index < commands.length - 1 ? [] : words)], configured.shell), ({ stdout, stderr }) => stdout + stderr);
+                    const invoke = ([program, ...args]: (typeof commands)[number], index: number) => Effect.map(runProcess([program, ...args, ...(index < commands.length - 1 ? [] : words)], configured.shell), ({ stdout, stderr }) => stdout + stderr);
                     const applied = Effect.filter(fixesDirs, (dir) => fs.exists(dir)).pipe(
-                        Effect.flatMap((dirs) => Effect.forEach(dirs, (dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...(commands.length > 0 ? [] : words)], { ...configured.shell, cwd: join(root, task.project.data.root) }))),
+                        Effect.flatMap((dirs) => Effect.forEach(dirs, (dir) => runProcess(['clang-apply-replacements', '--format', '--style=file', dir, ...(commands.length > 0 ? [] : words)], { ...configured.shell, cwd: join(root, task.project.data.root) }))),
                         Effect.map(Array.map(({ stdout, stderr }) => stdout + stderr)),
                     );
                     return (outcomes.get(member) ?? Exit.succeed('')).pipe(
@@ -98,7 +98,7 @@ const runCmake = executor.batch(
                     );
                     const causes = exits.filter(Exit.isFailure).map(Struct.get('cause'));
                     const failures = causes.filter((cause) => !Cause.hasInterruptsOnly(cause)).flatMap(({ reasons }) => reasons.flatMap((reason) => (Cause.isFailReason(reason) ? Array.ensure(reason.error) : Cause.prettyErrors(Cause.fromReasons([reason])))));
-                    const messages = failures.flatMap((error) => (Schema.is(ExitError)(error) && String.isNonEmpty(error.stderr) && String.isNonEmpty(error.stdout) ? [error.stdout, error.message] : [error.message]));
+                    const messages = failures.flatMap((error) => (Schema.is(ProcessError)(error) && String.isNonEmpty(error.stderr) && String.isNonEmpty(error.stdout) ? [error.stdout, error.message] : [error.message]));
                     const terminalOutput = [...exits.filter(Exit.isSuccess).map(Struct.get('value')), ...messages]
                         .filter(String.isNonEmpty)
                         .join('\n')

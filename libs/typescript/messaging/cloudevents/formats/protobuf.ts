@@ -1,10 +1,13 @@
 import { DateTime, flow, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
 import { ProtobufDescriptor, ProtobufDescriptorProto, ProtobufMessage } from 'effect/protobuf';
+import { MIMEType } from 'whatwg-mimetype';
 import { CloudEvent } from '#/event';
 import { EventFormat } from '#/format';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const MESSAGE = 'application/protobuf';
+const DEFAULT_SCHEME = /^https:\/\//iv;
 const { LABEL_OPTIONAL, LABEL_REPEATED } = ProtobufDescriptor.FieldDescriptorProto_Label;
 const { TYPE_BOOL, TYPE_BYTES, TYPE_INT32, TYPE_INT64, TYPE_MESSAGE, TYPE_STRING } = ProtobufDescriptor.FieldDescriptorProto_Type;
 
@@ -68,15 +71,13 @@ const Timestamp = Schema.Struct({ seconds: Schema.Int.check(Schema.isBetween({ m
         }),
     ),
 );
-const Any = Schema.Struct({ typeUrl: Schema.String, value: Schema.Uint8Array }).pipe(Schema.encodeKeys({ typeUrl: 'type_url' }));
 const Attribute = Schema.TaggedUnion({ ce_boolean: { value: Schema.Boolean }, ce_integer: { value: Schema.Int }, ...Struct.Record(['ce_string', 'ce_uri', 'ce_uri_ref'], { value: Schema.String }), ce_bytes: { value: Schema.Uint8Array }, ce_timestamp: { value: Timestamp } });
-const EventData = Schema.TaggedUnion({ binary_data: { value: Schema.Uint8Array }, text_data: { value: Schema.String }, proto_data: { value: Any } });
+const EventData = Schema.TaggedUnion({ binary_data: { value: Schema.Uint8Array }, text_data: { value: Schema.String }, proto_data: { value: Schema.Struct({ type_url: Schema.String, value: Schema.Uint8Array }) } });
 const Event = Schema.Struct({ ...Struct.Record(['id', 'source', 'spec_version', 'type'], Schema.String), attributes: Schema.Record(Schema.String, Schema.Struct({ attr: Attribute })), data: Schema.optionalKey(EventData) });
 const Batch = Schema.Struct({ events: Schema.Array(Schema.Unknown) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isAny = Schema.is(Any);
 const encodeJson = Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown));
 const encodeEvent = Schema.encodeUnknownResult(Event);
 const decodeEvent = Schema.decodeUnknownResult(Event);
@@ -91,28 +92,20 @@ const attributeCase = Match.type<CloudEvent['extensions'][string]>().pipe(
     Match.orElse(() => 'ce_string'),
 );
 
+const isMessage = (contentType: unknown): contentType is string => Predicate.isString(contentType) && MIMEType.parse(contentType)?.essence === MESSAGE;
+
 const toMessage = (event: CloudEvent): Result.Result<object, unknown> =>
     Result.gen(function* () {
-        const any = event.data.pipe(
-            Option.filter(isAny),
-            Option.map((value) => ({ data: EventData.cases.proto_data.make({ value }) })),
+        const content = yield* Result.transposeMapOption(
+            yield* event.payload(),
+            Match.valueTags({
+                Binary: ({ bytes }) =>
+                    Result.succeed({ data: event.dataschema !== undefined && isMessage(event.datacontenttype) ? EventData.cases.proto_data.make({ value: { type_url: event.dataschema.replace(DEFAULT_SCHEME, ''), value: bytes } }) : EventData.cases.binary_data.make({ value: bytes }) }),
+                Text: ({ text }) => Result.succeed({ data: EventData.cases.text_data.make({ value: text }) }),
+                Json: ({ value }) =>
+                    event.datacontenttype === undefined && Predicate.isString(value) ? Result.succeed({ data: EventData.cases.text_data.make({ value }) }) : Result.map(encodeJson(value), (text) => ({ data: EventData.cases.text_data.make({ value: text }), datacontenttype: 'application/json' })),
+            }),
         );
-        const content: Option.Option<{ readonly data: typeof EventData.Type; readonly datacontenttype?: string }> = Option.isSome(any)
-            ? any
-            : yield* event
-                  .payload()
-                  .pipe(
-                      Result.flatMap(
-                          Result.transposeMapOption(
-                              Match.valueTags({
-                                  Binary: ({ bytes }) => Result.succeed({ data: EventData.cases.binary_data.make({ value: bytes }) }),
-                                  Text: ({ text }) => Result.succeed({ data: EventData.cases.text_data.make({ value: text }) }),
-                                  Json: ({ value }) =>
-                                      event.datacontenttype === undefined && Predicate.isString(value) ? Result.succeed({ data: EventData.cases.text_data.make({ value }) }) : Result.map(encodeJson(value), (text) => ({ datacontenttype: 'application/json', data: EventData.cases.text_data.make({ value: text }) })),
-                              }),
-                          ),
-                      ),
-                  );
         const { data, ...implied } = Option.getOrElse(content, () => ({ data: undefined }));
         const attributes: CloudEvent['extensions'] = { ...implied, ...Struct.omit(event.attributes(), ['specversion', 'id', 'source', 'type']) };
         return yield* encodeEvent({ ...Struct.pick(event, ['id', 'source', 'type']), spec_version: event.specversion, attributes: Record.map(attributes, (value, name) => ({ attr: { _tag: name === 'dataschema' ? 'ce_uri' : attributeCase(value), value } })), ...(data !== undefined && { data }) });
@@ -122,9 +115,16 @@ const fromMessage = (wire: unknown): Result.Result<CloudEvent, unknown> =>
     Result.gen(function* () {
         const { attributes, data, spec_version: specversion, ...context } = yield* decodeEvent(wire);
         const values = Record.map(attributes, ({ attr }) => attr.value);
-        const contentType = values['datacontenttype'];
-        const value = data?._tag === 'text_data' && Predicate.isString(contentType) ? yield* CloudEvent.decodeData(data.value, contentType) : data?.value;
-        return yield* CloudEvent.fromAttributes({ ...values, ...context, specversion }, Option.fromUndefinedOr(value));
+        const contentType = Option.getOrUndefined(Option.filter(Record.get(values, 'datacontenttype'), Predicate.isString));
+        const content = yield* Result.transposeMapOption(
+            Option.fromUndefinedOr(data),
+            EventData.match({
+                binary_data: ({ value }) => Result.succeed({ value, implied: {} }),
+                text_data: ({ value: text }) => Result.map(CloudEvent.decodeData(text, contentType), (value) => ({ value, implied: {} })),
+                proto_data: ({ value: { type_url: typeUrl, value } }) => Result.succeed({ value, implied: { datacontenttype: isMessage(contentType) ? contentType : MESSAGE, dataschema: typeUrl.includes('://') ? typeUrl : `https://${typeUrl}` } }),
+            }),
+        );
+        return yield* CloudEvent.fromAttributes({ ...values, ...Option.getOrUndefined(content)?.implied, ...context, specversion }, Option.map(content, Struct.get('value')));
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

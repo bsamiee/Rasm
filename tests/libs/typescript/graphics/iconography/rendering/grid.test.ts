@@ -37,7 +37,7 @@ describe(IconGrid, () => {
         { drawing: 'a point between subdivisions', canvas: CANVAS, layer: stroked('M6 12.25H18'), findings: [IconGrid.Finding.cases.OffSubdivision.make({ coordinate: 12.25 })] },
         { drawing: 'a filled shape', canvas: CANVAS, layer: Ink.Layer.cases.Fill.make(surface('M6 6H18V18H6Z')), findings: [IconGrid.Finding.cases.Fill.make({})] },
         { drawing: 'live text', canvas: CANVAS, layer: Ink.Layer.cases.Text.make(surface('M6 6H18V18H6Z')), findings: [IconGrid.Finding.cases.Text.make({})] },
-    ])('audits $drawing in an outline set', ({ canvas, layer, findings }) => {
+    ])('verifies $drawing in an outline set', ({ canvas, layer, findings }) => {
         assert.deepStrictEqual(OUTLINE.verify(Ink.make({ canvas, layers: [layer] })), findings);
     });
 
@@ -55,10 +55,18 @@ describe(IconGrid, () => {
     });
 
     it.each([
-        { keyline: 'circle', d: 'M2 11H22V13H2Z' },
+        { keyline: 'circle', d: 'M2.1 11H21.9V13H2.1Z' },
         { keyline: 'rounded square', d: 'M4 4H20V20H4Z' },
     ])('accepts ink the $keyline alone holds', ({ d }) => {
         assert.deepStrictEqual(SILHOUETTE.verify(Ink.make({ canvas: CANVAS, layers: [Ink.Layer.cases.Fill.make(surface(d))] })), []);
+    });
+
+    it.each([
+        { tolerance: 0, isAccepted: false },
+        { tolerance: 0.1, isAccepted: true },
+    ])('holds corners 0.05 past a circle to a reading tolerance of $tolerance', ({ tolerance, isAccepted }) => {
+        const ink = Ink.make({ canvas: CANVAS, layers: [Ink.Layer.cases.Fill.make(surface('M2 11H22V13H2Z'))], tolerance });
+        assert.strictEqual(SILHOUETTE.verify(ink).length === 0, isAccepted);
     });
 
     it('measures ink outside every keyline by the one it fits best', () => {

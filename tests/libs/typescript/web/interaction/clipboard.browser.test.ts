@@ -1,7 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
 import { Effect } from 'effect';
-import { page, server, userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { ClipboardCases } from '#/clipboard.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -17,14 +17,14 @@ const paste = Effect.promise(() => userEvent.paste());
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.live(
-    'gives back each copied item with all its types, or their text where the clipboard keeps text alone',
+    'gives back each copied item with all its types',
     Effect.fnUntraced(function* () {
         const { reads } = yield* openCase(ClipboardCases.editable);
         yield* focusRows;
         yield* copy;
         yield* reads('Reports', 'copied');
         yield* paste;
-        yield* reads('Reports', server.browser === 'firefox' ? 'copied | Plan\nSection' : 'copied | Plan at https://example.com/plan, Section at https://example.com/section');
+        yield* reads('Reports', 'copied | Plan at https://example.com/plan, Section at https://example.com/section');
     }),
 );
 

@@ -1,7 +1,8 @@
-import type { Format } from '@rasm/format/format';
+import type { Format } from '@rasm/intl/format';
 import type { ChartAxisPresentationOptions, ChartGuideLineStyle, ChartPositionScaleOptions, ChartValue, ConfiguredScaleLike } from '@tanstack/charts/types';
 import { Array, Match, Number, Option, Order, Predicate } from 'effect';
 import { dateOf } from '#/date-of';
+import { calendarOf } from '#/scene/calendar';
 import { textOf } from '#/scene/text';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -52,8 +53,7 @@ interface LocalScale extends Omit<ConfiguredScaleLike<ChartValue>, 'copy' | 'dom
 // --- [TIME]
 
 const calendar = (format: Format, domain: Array.NonEmptyReadonlyArray<Date>, count: number) => {
-    const { timeZone, calendar: system, locale } = new Intl.DateTimeFormat(format.locales, format.dateTimeFormat).resolvedOptions();
-    const { firstDay } = new Intl.Locale(locale).getWeekInfo();
+    const { timeZone, calendar: system, firstDay } = calendarOf(format);
     const first = Array.min(domain, Order.Date);
     const last = Array.max(domain, Order.Date);
     const target = (last.getTime() - first.getTime()) / count;

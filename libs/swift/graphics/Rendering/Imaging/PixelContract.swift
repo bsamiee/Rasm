@@ -8,6 +8,7 @@ public import ShadingLayout
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum ImagingContextCache {
+    static let renders = FrameSchedule(depth: 3, limit: .seconds(10), access: .process)
     private static let software = MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) != true
     static let linearSRGBSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
     static let displayP3 = context(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
@@ -34,6 +35,7 @@ public enum PixelColorSpace: CaseIterable, Hashable, Sendable {
     case extendedLinearSRGB
     case extendedSRGB
     case sRGB
+    case extendedLinearBT2020
 
     public var name: CFString {
         switch self {
@@ -42,23 +44,31 @@ public enum PixelColorSpace: CaseIterable, Hashable, Sendable {
         case .extendedLinearSRGB: CGColorSpace.extendedLinearSRGB
         case .extendedSRGB: CGColorSpace.extendedSRGB
         case .sRGB: CGColorSpace.sRGB
+        case .extendedLinearBT2020: CGColorSpace.extendedLinearITUR_2020
         }
     }
 
     public var cgColorSpace: CGColorSpace? { CGColorSpace(name: name) }
 
-    package var displayEncoding: DisplayEncoding {
+    public var displayEncoding: DisplayEncoding {
         switch self {
         case .extendedLinearSRGB: .linearSRGB
         case .extendedLinearDisplayP3: .linearDisplayP3
         case .displayP3: .displayP3
         case .extendedSRGB, .sRGB: .srgb
+        case .extendedLinearBT2020: .linearBT2020
         }
     }
 
-    package var linear: Self { displayEncoding.linear == .linearDisplayP3 ? .extendedLinearDisplayP3 : .extendedLinearSRGB }
+    public var linear: Self {
+        switch displayEncoding {
+        case .linearDisplayP3, .displayP3: .extendedLinearDisplayP3
+        case .linearSRGB, .srgb: .extendedLinearSRGB
+        case .linearBT2020: .extendedLinearBT2020
+        }
+    }
 
-    package func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? linear : self }
+    public func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? linear : self }
 }
 
 public enum DynamicRangeMode: Hashable, Sendable {
@@ -102,9 +112,11 @@ public struct PixelContract: Hashable, Sendable {
     public let drawablePixelFormat: MTLPixelFormat
     public let drawableColorSpace: PixelColorSpace
 
-    public init(dynamicRange: DynamicRangeMode = .sdr, prefersDisplayP3: Bool = true) {
+    public init(dynamicRange: DynamicRangeMode = .sdr, prefersDisplayP3: Bool = true, isOpaque: Bool = false) {
         let space: PixelColorSpace = prefersDisplayP3 ? .displayP3 : .sRGB
-        self.init(drawablePixelFormat: dynamicRange.isExtended ? .rgba16Float : .bgr10a2Unorm, colorSpace: dynamicRange.isExtended ? space.linear : space, dynamicRange: dynamicRange)
+        self.init(
+            drawablePixelFormat: dynamicRange.isExtended ? .rgba16Float : isOpaque ? .bgr10a2Unorm : .bgra8Unorm, colorSpace: dynamicRange.isExtended ? space.linear : space, dynamicRange: dynamicRange
+        )
     }
 
     public init(drawablePixelFormat: MTLPixelFormat, colorSpace: PixelColorSpace, dynamicRange: DynamicRangeMode) {
@@ -144,7 +156,7 @@ public struct PixelContract: Hashable, Sendable {
         try pixelColorSpace(for: role).map { space throws(RenderingError) in
             switch space.cgColorSpace {
             case let cgSpace?: cgSpace
-            case nil: throw .init(.colorSpaceUnavailable(space))
+            case nil: throw .colorSpaceUnavailable(space)
             }
         }
     }
@@ -176,7 +188,7 @@ public struct PixelContract: Hashable, Sendable {
                 filter.targetHeadroom = target
                 return switch filter.outputImage {
                 case let output?: output
-                case nil: throw RenderingError(.renderFailed(nil))
+                case nil: throw RenderingError.renderFailed(nil)
                 }
             default: return image
             }
@@ -226,20 +238,21 @@ extension PixelEncoding {
         }
     }
 
-    package func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? Self(encoding: encoding.linear, alpha: alpha) : self }
+    public func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? Self(encoding: encoding.linear, alpha: alpha) : self }
 }
 
 extension DisplayEncoding {
-    package var linear: Self {
+    public var linear: Self {
         switch self {
         case .linearSRGB, .srgb: .linearSRGB
         case .linearDisplayP3, .displayP3: .linearDisplayP3
+        case .linearBT2020: .linearBT2020
         }
     }
 }
 
 extension MTLPixelFormat {
-    package var appliesSRGBTransfer: Bool { PixelLayout(format: self, options: []).srgb }
+    public var appliesSRGBTransfer: Bool { PixelLayout(format: self, options: []).srgb }
 
     var bitmapFormat: CIFormat? {
         switch self {
@@ -268,12 +281,12 @@ extension CGRect {
     func finitePixelExtent() throws(RenderingError) -> (integral: CGRect, width: Int, height: Int) {
         switch hasFinitePixels {
         case true: ()
-        case false: throw .init(.unmet(.region))
+        case false: throw .unmet(.region)
         }
         let rounded = integral
         return switch (Int(exactly: rounded.width), Int(exactly: rounded.height)) {
         case (let width?, let height?) where width > 0 && height > 0 && rounded.hasFinitePixels: (rounded, width, height)
-        default: throw .init(.unmet(.region))
+        default: throw .unmet(.region)
         }
     }
 }

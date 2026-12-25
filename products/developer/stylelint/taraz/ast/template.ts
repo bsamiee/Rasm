@@ -1,71 +1,76 @@
-import { type ComponentValue, isFunctionNode, isTokenNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
+import { type ComponentValue, isFunctionNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
 import { isTokenAtKeyword, isTokenCloseParen } from '@csstools/css-tokenizer';
 import type { Lexer } from 'css-tree';
-import { Array, Data, Option, Predicate } from 'effect';
+import { Array, Data, Option } from 'effect';
 import { Value } from '#/ast/value';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const HOLE = /@(?<type>[\w\-]+)/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Bindings = ReadonlyMap<string, { readonly nodes: readonly ComponentValue[]; readonly start: number; readonly end: number }>;
 
-class Template<M extends string> extends Data.Class<{ readonly message: M; readonly find: readonly ComponentValue[]; readonly parts: readonly string[] }> {
+class Template<M extends string> extends Data.Class<{ readonly message: M; readonly find: readonly ComponentValue[]; readonly literals: readonly string[]; readonly holes: readonly string[] }> {
     static table<const M extends string>(rows: readonly { readonly message: M; readonly find: string; readonly replace: string }[]) {
         const templates = Map.groupBy(
-            rows.map(({ message, find, replace }) => new Template({ message, find: Value.parse(find), parts: replace.split(HOLE) })),
+            rows.map(({ message, find, replace }) => new Template({ message, find: Value.parse(find), literals: replace.split(/@[\w\-]+/v), holes: Array.fromIterable(replace.matchAll(/(?<=@)[\w\-]+/gv)).map(([hole]) => hole) })),
             ({ find }) => Value.callee(find[0]),
         );
-        return Object.assign((value: Value, node: ComponentValue, lexer: Lexer) => Array.findFirst([...(templates.get(Value.callee(node)) ?? []), ...(isFunctionNode(node) ? (templates.get(undefined) ?? []) : [])], (template) => template.#match(value, node, lexer)), {
-            callees: templates
-                .keys()
-                .filter((name) => name !== undefined)
-                .toArray(),
-        });
+        return Object.assign(
+            (value: Value, node: ComponentValue, lexer: Lexer) =>
+                Array.findFirst(
+                    [...new Set([Value.callee(node), undefined])].flatMap((callee) => templates.get(callee) ?? []),
+                    (template) => template.#match(value, node, lexer),
+                ),
+            { callees: [...templates.keys()].filter((callee) => callee !== undefined) },
+        );
     }
 
-    static #isSame(pattern: ComponentValue | undefined, node: ComponentValue | undefined): boolean {
-        return pattern !== undefined && node !== undefined && Value.canonical([pattern]).toLowerCase() === Value.canonical([node]).toLowerCase();
+    // --- [MATCHING]
+
+    static #isSame(left: ComponentValue, right: ComponentValue): boolean {
+        return Value.canonical([left]).toLowerCase() === Value.canonical([right]).toLowerCase();
     }
 
-    static #bind([head, ...tail]: readonly ComponentValue[], target: readonly ComponentValue[], end: number, lexer: Lexer, held: Bindings): Option.Option<Bindings> {
-        const at = target.findIndex((node) => !isWhiteSpaceOrCommentNode(node));
-        const node = target[at];
-        const hole = isTokenNode(head) && isTokenAtKeyword(head.value) ? head.value[4].value : undefined;
-        const [only = target.length] = tail.length === 0 ? [] : [target.findIndex((item) => Template.#isSame(tail[0], item))];
-        const stop = hole === undefined ? at + 1 : only;
-        const nodes = Value.trim(target.slice(0, stop));
+    static #bind([head, ...tail]: readonly ComponentValue[], target: readonly ComponentValue[], end: number, lexer: Lexer, bindings: Bindings): Option.Option<Bindings> {
+        const first = target.findIndex((node) => !isWhiteSpaceOrCommentNode(node));
+        const [next] = tail;
+        const hole = Value.token(head, isTokenAtKeyword)?.[4].value;
+        const reach = next === undefined ? target.length : target.findIndex((node) => Template.#isSame(next, node));
+        const stop = hole === undefined ? first + 1 : reach;
         const edge = target[stop] === undefined ? end : Value.span(target[stop]).start;
-        const prior = held.get(hole ?? '');
-        const isCall = isFunctionNode(head) && isFunctionNode(node) && Value.callee(head) === Value.callee(node) && isTokenCloseParen(node.endToken);
-        const literal = isCall ? Template.#bind(Value.significant(head.value), node.value, node.endToken[2], lexer, held) : Option.liftPredicate(node, (found) => Template.#isSame(head, found)).pipe(Option.map(() => held));
-        const bound =
-            hole === undefined
-                ? literal
-                : Option.liftPredicate(nodes, (filled) => (prior === undefined ? hole === 'declaration-value' || (node !== undefined && Value.matches(lexer, hole.replace(/(?<!\d)\d+$/v, ''), filled)) : Value.canonical(prior.nodes) === Value.canonical(filled) && !Value.calls(filled).some(Value.isCall('random')))).pipe(
-                      Option.map((filled) => new Map([...held, [hole, prior ?? { nodes: filled, ...(filled.length === 0 ? { start: edge, end: edge } : Value.span([...filled])) }]])),
-                  );
-        const ended = Option.map(Option.liftPredicate(node, Predicate.isUndefined), () => held);
-        return head === undefined ? ended : Option.flatMap(bound, (bindings) => Template.#bind(tail, target.slice(stop), end, lexer, bindings));
+        const bound = hole === undefined ? Template.#literal(head, target[first], lexer, bindings) : Template.#fill(hole, target.slice(0, stop), edge, lexer, bindings);
+        const rest = first === -1 ? Option.some(bindings) : Option.none();
+        return head === undefined ? rest : Option.flatMap(bound, (grown) => Template.#bind(tail, target.slice(stop), end, lexer, grown));
     }
+
+    static #literal(head: ComponentValue | undefined, node: ComponentValue | undefined, lexer: Lexer, bindings: Bindings): Option.Option<Bindings> {
+        const isCall = isFunctionNode(head) && isFunctionNode(node) && Value.callee(head) === Value.callee(node) && isTokenCloseParen(node.endToken);
+        const same = head !== undefined && node !== undefined && Template.#isSame(head, node) ? Option.some(bindings) : Option.none();
+        return isCall ? Template.#bind(Value.significant(head.value), node.value, node.endToken[2], lexer, bindings) : same;
+    }
+
+    static #fill(hole: string, target: readonly ComponentValue[], edge: number, lexer: Lexer, bindings: Bindings): Option.Option<Bindings> {
+        const nodes = Value.trim(target);
+        const prior = bindings.get(hole);
+        const isFirst = hole === 'declaration-value' || (target.some((node) => !isWhiteSpaceOrCommentNode(node)) && Value.matches(lexer, hole.replace(/(?<!\d)\d+$/v, ''), nodes));
+        const isRepeat = prior !== undefined && Value.canonical(prior.nodes) === Value.canonical(nodes) && !Value.within(nodes).some(Value.isCall('random'));
+        const span = nodes.length === 0 ? { start: edge, end: edge } : Value.span([...nodes]);
+        return (prior === undefined ? isFirst : isRepeat) ? Option.some(new Map([...bindings, [hole, prior ?? { nodes, ...span }]])) : Option.none();
+    }
+
+    // --- [REWRITING]
 
     #match({ text: source }: Value, node: ComponentValue, lexer: Lexer) {
-        const span = Value.span(node);
-        return Template.#bind(this.find, [node], span.end, lexer, new Map()).pipe(
+        const { start: from, end: to } = Value.span(node);
+        return Template.#bind(this.find, [node], to, lexer, new Map()).pipe(
             Option.map((bindings) => {
-                const kept = this.parts.flatMap((part, index) => (index % 2 === 1 ? Array.fromNullishOr(bindings.get(part)) : []));
-                const gaps = Array.zipWith([span.start, ...kept.map(({ end }) => end)], [...kept.map(({ start }) => start), span.end], (start, end) => ({ start, end, text: source.slice(start, end) }));
-                const edits = Array.zipWith(
-                    gaps,
-                    this.parts.filter((_, index) => index % 2 === 0),
-                    ({ start, end, text }, insert) => {
-                        const shared = text.startsWith(insert) ? insert.length + (end === span.end ? 0 : text.slice(insert.length).search(/\S|$/v)) : 0;
-                        return { start: start + shared, end, text: insert.slice(shared) };
-                    },
-                ).filter(({ start, end, text }) => source.slice(start, end).trim() !== text);
-                return { message: this.message, bindings, text: this.parts.map((part, index) => (index % 2 === 1 ? Value.canonical(bindings.get(part)?.nodes ?? []) : part)).join(''), edits: gaps.some(({ text }) => text.includes('/*')) ? [] : edits };
+                const kept = this.holes.flatMap((hole) => Array.fromNullishOr(bindings.get(hole)));
+                const gaps = Array.zipWith([from, ...kept.map(({ end }) => end)], [...kept.map(({ start }) => start), to], (start, end) => ({ start, end, text: source.slice(start, end) }));
+                const edits = Array.zipWith(gaps, this.literals, ({ start, end, text }, literal) => {
+                    const blank = end === to ? 0 : text.slice(literal.length).search(/\S|$/v);
+                    const shared = text.startsWith(literal) ? literal.length + blank : 0;
+                    return { start: start + shared, end, text: literal.slice(shared) };
+                }).filter(({ start, end, text }) => source.slice(start, end).trim() !== text);
+                return { message: this.message, bindings, text: String.raw({ raw: this.literals }, ...kept.map(({ nodes }) => Value.canonical(nodes))), edits: gaps.some(({ text }) => text.includes('/*')) ? [] : edits };
             }),
         );
     }

@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { HostObject } from '@rasm/object-model/host-object';
-import { Predicate, Schema } from 'effect';
+import { Predicate, Result, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -32,5 +32,14 @@ describe(HostObject, () => {
         { holder: 'an object', value: { status: 'ready' }, accepted: false },
     ])('answers $accepted to $holder where a callable with fields is declared', ({ value, accepted }) => {
         assert.strictEqual(Schema.is(HostObject({ status: Schema.String }, Predicate.isFunction))(value), accepted);
+    });
+
+    it('names every member a host module lacks or mistypes by its path', () => {
+        const Module = HostObject({ app: HostObject({ version: Schema.String, beginUndoGroup: HostObject.Callable, endUndoGroup: HostObject.Callable }), constants: Schema.Unknown });
+        const refused = Schema.decodeUnknownResult(Module)({ app: { version: 27, endUndoGroup: () => undefined } });
+        assert.deepStrictEqual(
+            Result.mapError(refused, ({ message }) => message.split(/\n(?! )/v)),
+            Result.fail(['Expected string\n  at ["app"]["version"]', 'Missing key\n  at ["app"]["beginUndoGroup"]', 'Missing key\n  at ["constants"]']),
+        );
     });
 });

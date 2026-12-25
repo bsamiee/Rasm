@@ -1,23 +1,16 @@
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CubicTube: Equatable, Sendable {
+@MemberwiseInit(.public) public struct CubicTube: Equatable, Sendable {
     public var start: SIMD4<Float>
     public var startHandle: SIMD4<Float>
     public var endHandle: SIMD4<Float>
     public var end: SIMD4<Float>
     public var color: SIMD4<Float>
-
-    public init(start: SIMD4<Float>, startHandle: SIMD4<Float>, endHandle: SIMD4<Float>, end: SIMD4<Float>, color: SIMD4<Float>) {
-        self.start = start
-        self.startHandle = startHandle
-        self.endHandle = endHandle
-        self.end = end
-        self.color = color
-    }
 
     fileprivate var controls: [SIMD4<Float>] { [start, startHandle, endHandle, end] }
 }
@@ -59,7 +52,7 @@ public struct CurveTubeScene: Sendable {
         origins: any MTLTexture, directions: any MTLTexture, destination: any MTLTexture, distances: ClosedRange<Float>, light: SIMD3<Float>, into graph: inout PassGraph, ambient: Float = 0.28
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
-        try destination.validateField(inputs: [origins, directions], device: device)
+        try destination.requireExtent(of: [origins, directions])
         let validDistances = distances.lowerBound.isFinite && distances.upperBound.isFinite && distances.lowerBound >= 0 && distances.upperBound > distances.lowerBound
         let lightLengthSquared = simd_length_squared(light)
         let valid = acceleration.device === device && validDistances && ambient.isFinite && lightLengthSquared.isFinite && lightLengthSquared > 0

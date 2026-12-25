@@ -38,4 +38,6 @@ LD_RUNPATH_SEARCH_PATHS = $(inherited) $(SWIFT_TESTING_RUNPATH_$(WRAPPER_EXTENSI
 // --- [APP_INTENTS] ---------------------------------------------------------------------
 
 LM_SKIP_METADATA_EXTRACTION = YES
+LM_SKIP_METADATA_EXTRACTION[target=Relay] = NO
+LM_SKIP_METADATA_EXTRACTION[target=RelayWidget] = NO
 LM_SKIP_METADATA_EXTRACTION[target=WindowControl] = NO

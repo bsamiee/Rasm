@@ -1,57 +1,66 @@
-import type { Action, Project, premierepro, Sequence, TickTime } from '@adobe/premierepro';
+import type { AAFExportOptions, Action, Project, premierepro, Sequence, TickTime } from '@adobe/premierepro';
 import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
+import { HostObject } from '@rasm/object-model/host-object';
 import { listen } from '@rasm/object-model/listen';
 import type { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
-import { Array, Cause, Context, Effect, Layer, MutableRef, Option, Path, Predicate, Schema, Stream, Struct } from 'effect';
+import { Array, Context, Effect, Layer, MutableRef, Option, Predicate, Schema, Stream, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Module = Schema.declare((module): module is premierepro => Array.every(['Project', 'Exporter', 'EventManager', 'Constants'] satisfies readonly (keyof premierepro)[], (key) => Predicate.hasProperty(module, key)));
-const SequenceKey = Schema.Struct({ guid: Schema.Unknown });
+const Module = HostObject(Struct.Record(['Project', 'EncoderManager', 'Exporter', 'ProjectConverter', 'EventManager', 'Constants'] satisfies readonly (keyof premierepro)[], Schema.Unknown), (module): module is premierepro => Predicate.isObjectKeyword(module));
 
 class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/application/PremierePro', { make: UxpHost.require('premierepro', Module) }) {
     // --- [OBJECTS]
 
-    static readonly project = PremierePro.use(({ Project: projects }) => Effect.tryPromise({ try: () => projects.getActiveProject(), catch: ObjectModelError.refused('active project') })).pipe(Effect.map((project: Project | null) => Option.fromNullOr(project)));
+    static readonly activeProject = PremierePro.use(({ Project: projects }) => Effect.tryPromise({ try: () => projects.getActiveProject(), catch: ObjectModelError.refused('active project') })).pipe(Effect.map((project: Project | null) => Option.fromNullOr(project)));
     static readonly snapshot = Effect.gen(function* () {
-        const project = yield* PremierePro.project;
-        const sequences = yield* Option.match(project, { onNone: () => Effect.succeed(Array.empty<Sequence>()), onSome: (open) => Effect.tryPromise({ try: () => open.getSequences(), catch: ObjectModelError.refused(`sequences of project ${open.name}`) }) });
+        const [{ Project: projects }, project] = yield* Effect.all([PremierePro, PremierePro.activeProject]);
         const active = Option.getOrUndefined(project);
-        const containment = new Containment({ project: active }, { project: Containment.kind({ property: (root: { readonly project: Project | undefined }) => root.project }), sequence: Containment.kind({ items: () => sequences, key: SequenceKey, owner: () => active }) });
+        const sequencesOf = (open: Project) => Effect.tryPromise({ try: () => open.getSequences(), catch: ObjectModelError.refused(`sequences of project ${open.name}`) });
+        const sequences = yield* Option.match(project, { onNone: () => Effect.succeed(Array.empty<Sequence>()), onSome: sequencesOf });
+        const open = yield* Effect.try({ try: () => projects.getOpenProjects(), catch: ObjectModelError.refused('open projects') });
+        const [others] = yield* Effect.partition(
+            open.filter(({ guid }) => guid.toString() !== active?.guid.toString()),
+            sequencesOf,
+            { concurrency: 'unbounded' },
+        );
+        const held = new Map([...others.flat(), ...sequences].map((sequence) => [sequence.guid.toString(), sequence]));
+        const containment = new Containment(
+            { project: active },
+            { project: Containment.kind({ property: (root: { readonly project: Project | undefined }) => root.project }), sequence: Containment.kind({ items: () => sequences, key: { guid: Struct.get('guid') }, by: { guid: (_, guid) => held.get(`${guid}`) }, owner: () => active }) },
+        );
         return { containment, sequences };
     });
 
-    static readonly sequence = Effect.fnUntraced(function* (target: Specifier) {
-        const { containment, sequences } = yield* PremierePro.snapshot;
-        const found = yield* containment.resolve(target);
-        return yield* Effect.fromOption(
-            Array.findFirst(sequences, (held) => held === found),
-            SearchError.from({ _tag: 'Missing' }, 'sequence', { query: target.path }),
+    static readonly resolveSequence = Effect.fnUntraced(function* (target: Specifier) {
+        const { containment } = yield* PremierePro.snapshot;
+        return yield* Effect.filterOrFail(
+            containment.resolve(target),
+            (found): found is Sequence => Predicate.hasProperty(found, 'getPlayerPosition' satisfies keyof Sequence),
+            () => SearchError.from({ _tag: 'Missing' }, 'sequence', { query: target.path })(),
         );
     });
 
     // --- [EXECUTION]
 
     static readonly execute = (code: string) => Effect.flatMap(PremierePro.snapshot, ({ containment }) => containment.evaluate(code));
-    static readonly commit = Effect.fnUntraced(function* (label: string, plan: (project: Project) => readonly { readonly subject: string; readonly action: Action }[]) {
-        const project = yield* Effect.flatMap(
-            PremierePro.project,
-            Effect.fromOption(() => new Cause.NoSuchElementError(`${label}: no active project`)),
-        );
+    static readonly commit = Effect.fnUntraced(function* (label: string, plan: (project: Project) => readonly { readonly subject: string; readonly action: Action }[], { project: stated }: { readonly project?: Project | undefined } = {}) {
+        const project = stated ?? (yield* Effect.flatMap(PremierePro.activeProject, Effect.fromOption(SearchError.from({ _tag: 'Missing' }, 'active project'))));
         const refused = ObjectModelError.refused(label);
         const declined = yield* Effect.try({
             try: () => {
                 const held = MutableRef.make<readonly string[]>([]);
                 project.lockedAccess(() => {
                     const planned = plan(project);
-                    project.executeTransaction((compound) => {
+                    const executed = project.executeTransaction((compound) => {
                         MutableRef.set(held, planned.filter(({ action }) => !compound.addAction(action)).map(Struct.get('subject')));
                     }, label);
+                    MutableRef.update(held, (subjects) => (executed ? subjects : planned.map(Struct.get('subject'))));
                 });
                 return MutableRef.get(held);
             },
@@ -59,43 +68,39 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
         });
         yield* Array.match(declined, { onEmpty: () => Effect.void, onNonEmpty: (subjects) => refused({ declined: subjects }) });
     });
-    static readonly encode = Effect.fnUntraced(function* (
+
+    // --- [EXPORTS]
+
+    static readonly exportSequence = Effect.fnUntraced(function* (
         target: Specifier,
         { nativePath }: Pick<File, 'nativePath'>,
-        { preset, area = 'FULL', queued = false }: { readonly preset?: string | undefined; readonly area?: keyof premierepro['Constants']['ExportArea'] | undefined; readonly queued?: boolean | undefined } = {},
+        { preset, area = 'FULL', type = 'IMMEDIATELY' }: { readonly preset?: string | undefined; readonly area?: keyof premierepro['Constants']['ExportArea'] | undefined; readonly type?: keyof premierepro['Constants']['ExportType'] | undefined } = {},
     ) {
-        const [{ EncoderManager, Constants: constants }, sequence] = yield* Effect.all([PremierePro, PremierePro.sequence(target)]);
-        const refused = ObjectModelError.refused(`export of sequence ${sequence.name} to ${nativePath}`);
-        yield* Effect.tryPromise({ try: () => EncoderManager.getManager().exportSequenceWithArea(sequence, constants.ExportType[queued ? 'QUEUE_TO_AME' : 'IMMEDIATELY'], { outputFile: nativePath, exportArea: constants.ExportArea[area], ...(preset !== undefined && { presetFile: preset }) }), catch: refused }).pipe(
-            Effect.filterOrFail(Predicate.isTruthy, () => refused()),
-        );
+        const [{ EncoderManager, Constants: constants }, sequence] = yield* Effect.all([PremierePro, PremierePro.resolveSequence(target)]);
+        yield* confirm(`export of sequence ${sequence.name} to ${nativePath}`, () => EncoderManager.getManager().exportSequenceWithArea(sequence, constants.ExportType[type], { outputFile: nativePath, exportArea: constants.ExportArea[area], ...(preset !== undefined && { presetFile: preset }) }));
     });
-    static readonly exportTimeline = Effect.fnUntraced(function* (target: Specifier, { nativePath }: Pick<File, 'nativePath'>, format: 'FinalCutProXML' | 'OpenTimelineIO' = 'OpenTimelineIO') {
-        const [{ ProjectConverter }, sequence] = yield* Effect.all([PremierePro, PremierePro.sequence(target)]);
-        const refused = ObjectModelError.refused(`${format} of sequence ${sequence.name} to ${nativePath}`);
-        yield* Effect.tryPromise({ try: () => ProjectConverter[`exportAs${format}`](sequence, nativePath, true), catch: refused }).pipe(Effect.filterOrFail(Predicate.isTruthy, () => refused()));
+    static readonly exportTimeline = Effect.fnUntraced(function* (target: Specifier, { nativePath }: Pick<File, 'nativePath'>, format: 'FinalCutProXML' | 'OpenTimelineIO' | AAFExportOptions = 'OpenTimelineIO') {
+        const [{ ProjectConverter }, sequence] = yield* Effect.all([PremierePro, PremierePro.resolveSequence(target)]);
+        const [name, write] = Predicate.isString(format) ? [format, () => ProjectConverter[`exportAs${format}`](sequence, nativePath, true)] : ['AAF', () => ProjectConverter.exportAAF(sequence, nativePath, format)];
+        yield* confirm(`${name} of sequence ${sequence.name} to ${nativePath}`, write);
     });
     static readonly render = Effect.fnUntraced(function* (target: Specifier, { name, nativePath }: Pick<File, 'name' | 'nativePath'>, { time, width, height }: { readonly time?: TickTime | undefined; readonly width?: number | undefined; readonly height?: number | undefined } = {}) {
-        const [{ Exporter }, sequence, path] = yield* Effect.all([PremierePro, PremierePro.sequence(target), Path.Path]);
-        const refused = ObjectModelError.refused(`exportSequenceFrame of sequence ${sequence.name} to ${nativePath}`);
-        const [at, frame] = yield* Effect.tryPromise({ try: () => Promise.all([time ?? sequence.getPlayerPosition(), sequence.getFrameSize()]), catch: refused });
-        yield* Effect.tryPromise({ try: () => Exporter.exportSequenceFrame(sequence, at, name, `${path.dirname(nativePath)}${path.sep}`, width ?? frame.width, height ?? frame.height), catch: refused }).pipe(Effect.filterOrFail(Predicate.isTruthy, () => refused()));
+        const [{ Exporter }, sequence] = yield* Effect.all([PremierePro, PremierePro.resolveSequence(target)]);
+        const [at, frame] = yield* Effect.tryPromise({ try: () => Promise.all([time ?? sequence.getPlayerPosition(), sequence.getFrameSize()]), catch: ObjectModelError.refused(`frame of sequence ${sequence.name}`) });
+        const size = { width: width ?? Math.round((height ?? frame.height) * (frame.width / frame.height)), height: height ?? Math.round((width ?? frame.width) * (frame.height / frame.width)) };
+        yield* confirm(`exportSequenceFrame of sequence ${sequence.name} to ${nativePath}`, () => Exporter.exportSequenceFrame(sequence, at, name, nativePath.slice(0, -name.length), size.width, size.height));
     });
 
     // --- [EVENTS]
 
     static readonly listen = (names: readonly Parameters<premierepro['EventManager']['addGlobalEventListener']>[0][], target?: Parameters<premierepro['EventManager']['addEventListener']>[0]) =>
-        PremierePro.useSync(({ EventManager }) =>
-            Stream.mergeAll(
-                names.map((name) =>
-                    listen<readonly [event?: object]>(`listener of ${name}`, {
-                        add: (listener) => (target === undefined ? EventManager.addGlobalEventListener(name, listener) : EventManager.addEventListener(target, name, listener)),
-                        remove: (listener) => (target === undefined ? EventManager.removeGlobalEventListener(name, listener) : EventManager.removeEventListener(target, name, listener)),
-                    }).pipe(Stream.map(([event]) => ({ name, event }))),
-                ),
+        PremierePro.useSync(({ EventManager }) => {
+            const [add, remove] = target === undefined ? [EventManager.addGlobalEventListener.bind(EventManager), EventManager.removeGlobalEventListener.bind(EventManager)] : [EventManager.addEventListener.bind(EventManager, target), EventManager.removeEventListener.bind(EventManager, target)];
+            return Stream.mergeAll(
+                names.map((name) => listen<readonly [event?: object]>(`listener of ${name}`, { add: (listener) => add(name, listener), remove: (listener) => remove(name, listener) }).pipe(Stream.map(([event]) => ({ name, event })))),
                 { concurrency: 'unbounded' },
-            ),
-        ).pipe(Stream.unwrap);
+            );
+        }).pipe(Stream.unwrap);
     static readonly events = PremierePro.useSync(({ Constants: { ProjectEvent, SequenceEvent } }) => PremierePro.listen([ProjectEvent.OPENED, ProjectEvent.ACTIVATED, ProjectEvent.CLOSED, SequenceEvent.ACTIVATED, SequenceEvent.CLOSED])).pipe(
         Stream.unwrap,
         Stream.map(({ name }) => ({ name: `${name}`, target: Option.none(), detail: Option.none() })),
@@ -105,6 +110,16 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
 
     static readonly layer = UxpApplication.layer({ execute: PremierePro.execute, render: PremierePro.render, events: PremierePro.events }).pipe(Layer.provideMerge(Layer.effect(PremierePro, PremierePro.make)));
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const confirm = (subject: string, ask: () => Promise<boolean>) => {
+    const refused = ObjectModelError.refused(subject);
+    return Effect.tryPromise({ try: ask, catch: refused }).pipe(
+        Effect.filterOrFail(Predicate.isTruthy, () => refused()),
+        Effect.asVoid,
+    );
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,17 +1,18 @@
-import { Predicate, Schema, SchemaAST } from 'effect';
+import { Option, Predicate, Result, Schema, SchemaAST, SchemaIssue, SchemaParser } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const makeHostObject = <const Fields extends Schema.Struct.Fields, Kind extends object = object>(fields: Fields, kind?: Predicate.Refinement<object, Kind>) => {
-    const properties = SchemaAST.toType(Schema.Struct(fields).ast).propertySignatures.map(({ name, type }) => ({
-        name,
-        has: Predicate.hasProperty(Object.prototype, name) ? (value: object, key: PropertyKey) => Reflect.getOwnPropertyDescriptor(value, key) !== undefined : Reflect.has,
-        optional: SchemaAST.isOptional(type),
-        is: Schema.is(Schema.make(type)),
-    }));
-    return Schema.declare((value): value is Kind & Schema.Struct.Type<Fields> => Predicate.isObjectKeyword(value) && (kind === undefined || kind(value)) && properties.every(({ name, has, optional, is }) => (has(value, name) ? is(Reflect.get(value, name)) : optional)));
+const declareHostObject = <const Fields extends Schema.Struct.Fields, Kind extends object = object>(fields: Fields, isKind?: Predicate.Refinement<object, Kind>) => {
+    const members = SchemaAST.toType(Schema.Struct(fields).ast).propertySignatures.map(({ name, type }) => {
+        const absent = SchemaAST.isOptional(type) ? Result.void : Result.fail(new SchemaIssue.MissingKey(undefined));
+        const holds = Predicate.hasProperty(Object.prototype, name) ? (value: object) => Reflect.getOwnPropertyDescriptor(value, name) !== undefined : (value: object) => Reflect.has(value, name);
+        return { name, absent, holds, decode: SchemaParser.decodeUnknownResult(Schema.make<Schema.Codec<unknown>>(type)) };
+    });
+    return Schema.declare((value): value is Kind & Schema.Struct.Type<Fields> => Predicate.isObjectKeyword(value) && (isKind === undefined || isKind(value)), { expected: 'host object' }).check(
+        Schema.makeFilter((value: object, _, options) => members.flatMap(({ name, absent, holds, decode }) => Option.toArray(Result.getFailure(holds(value) ? decode(Reflect.get(value, name), options) : absent)).map((issue) => ({ path: [name], issue })))),
+    );
 };
-const HostObject = Object.assign(makeHostObject, { Callable: Schema.declare((value): value is (...args: readonly unknown[]) => unknown => Predicate.isFunction(value)), Collection: makeHostObject({ length: Schema.Int }) });
+const HostObject = Object.assign(declareHostObject, { Callable: Schema.declare((value): value is (...args: readonly unknown[]) => unknown => Predicate.isFunction(value), { expected: 'function' }), Collection: declareHostObject({ length: Schema.Int }) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

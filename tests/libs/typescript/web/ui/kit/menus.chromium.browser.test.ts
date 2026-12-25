@@ -1,0 +1,37 @@
+import { assert, expect, it } from '@effect/vitest';
+import { DeviceInput } from '@rasm/testing/web/device-input';
+import { nextFrame } from '@rasm/testing/web/next-frame';
+import { openCase } from '@rasm/testing/web/open-case';
+import { Effect } from 'effect';
+import { page } from 'vitest/browser';
+import { MenusCases } from '#/kit/menus.cases';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const filter = page.getByRole('searchbox', { name: 'Filter' });
+
+const command = (name: string) => page.getByRole('menuitem', { name, exact: true });
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+it.live(
+    'shows its commands for a tap with no keyboard over them, and filters once a composed word is written',
+    Effect.fnUntraced(function* () {
+        const { focused, reads } = yield* openCase(MenusCases.filter);
+        yield* DeviceInput.touch(page.getByRole('button', { name: 'Edit' })).tap;
+        yield* Effect.promise(() => expect.element(command('Paste')).toBeVisible());
+        yield* nextFrame;
+        assert.notStrictEqual(document.activeElement, filter.element());
+        yield* DeviceInput.touch(filter).tap;
+        yield* focused(filter);
+        const word = DeviceInput.compose('pas');
+        yield* word.begin;
+        yield* Effect.promise(() => expect.element(filter).toHaveValue('pas'));
+        yield* nextFrame;
+        yield* reads('Query', '');
+        yield* word.end;
+        yield* reads('Query', 'pas');
+        yield* Effect.promise(() => expect.element(command('Copy')).not.toBeInTheDocument());
+        yield* Effect.promise(() => expect.element(command('Paste')).toBeVisible());
+    }),
+);

@@ -10,7 +10,8 @@
         "#/*.json": "./*.json"
     },
     "exports": {
-        "./rank": "./rank.ts",
+        "./recent-tabs": "./recent-tabs.ts",
+        "./switcher/entry": "./switcher/entry.ts",
         "./switcher/page.css": "./switcher/page.css",
         "./switcher/view": "./switcher/view.ts",
         "./package.json": "./package.json"
@@ -20,8 +21,10 @@
         "@rasm/color": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/web-extension": "workspace:*",
+        "@rasm/web-interaction": "workspace:*",
         "@rasm/web-media": "workspace:*",
         "@rasm/web-ui": "workspace:*",
+        "@tanstack/hotkeys": "catalog:",
         "effect": "catalog:",
         "idb-keyval": "catalog:"
     },

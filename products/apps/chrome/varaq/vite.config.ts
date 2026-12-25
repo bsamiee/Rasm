@@ -3,4 +3,4 @@ import { defineConfig } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig(extensionVite());
+export default defineConfig({ plugins: [extensionVite()] });

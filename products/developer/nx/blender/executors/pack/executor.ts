@@ -8,8 +8,8 @@ import { install } from '@rasm/nx/delivery/install';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
-import { systemError } from '@rasm/process/posix/errno';
+import { runProcess } from '@rasm/process/run';
+import { systemError } from '@rasm/process/system-error';
 import { Array, Effect, FileSystem, Glob, Option, Path, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
@@ -45,7 +45,7 @@ const pack = executor(
         const store = yield* UndefinedOr.match(wheelStore, { onUndefined: () => Effect.map(UserDirectories.make().cache('blender'), (cache) => path.join(cache, 'wheels')), onDefined: (at) => Effect.succeed(path.resolve(root, at)) });
         const manifest = path.join(project.data.root, Manifest.file);
         const pyprojectFile = path.join(project.data.root, Pyproject.file);
-        const [text, lock, python, owned] = yield* Effect.all(
+        const [text, lock, python, projectFiles] = yield* Effect.all(
             [
                 fs.readFileString(path.join(root, manifest)),
                 UndefinedOr.match(workspace, { onUndefined: () => Effect.undefined, onDefined: (at) => NxWorkspace.decodeFile(Manifest.Lock, path.join(root, at, 'uv.lock'), { parse: Toml.parse }) }),
@@ -65,7 +65,7 @@ const pack = executor(
         const [built, delivery, stage] = yield* Effect.all([
             fs.makeTempDirectoryScoped({ directory: output, prefix: '.pack-' }),
             fs.makeTempDirectoryScoped({ directory: output, prefix: '.pack-' }),
-            install.stage((owned[project.name] ?? []).map(({ file }) => [path.relative(project.data.root, file), path.join(root, file)] as const).filter(([staged]) => staged !== Pyproject.file && staged !== 'uv.lock')),
+            install.stage((projectFiles[project.name] ?? []).map(({ file }) => [path.relative(project.data.root, file), path.join(root, file)] as const).filter(([staged]) => staged !== Pyproject.file && staged !== 'uv.lock')),
         ]);
         const bundled = yield* Option.match(python, {
             onNone: () => Effect.succeed([]),
@@ -73,7 +73,7 @@ const pack = executor(
                 const supplied = hostDistributions === 'constraints' ? (lock?.manifest?.constraints ?? []).filter(({ specifier, marker }) => marker === undefined && specifier !== undefined && UvWorkspace.isExactPin(specifier)).map(Struct.get('name')) : hostDistributions.map(UvWorkspace.normalize);
                 const [{ stdout: pylock }, upstream] = yield* Effect.all(
                     [
-                        run(['uv', '--color', 'never', 'export', '--locked', '--format', 'pylock.toml', '--project', '.', '--no-emit-project', '--no-default-groups', ...Array.fromNullishOr(table.project?.name).flatMap((name) => ['--package', name]), ...supplied.flatMap((name) => ['--no-emit-package', name])], {
+                        runProcess(['uv', '--color', 'never', 'export', '--locked', '--format', 'pylock.toml', '--project', '.', '--no-emit-project', '--no-default-groups', ...Array.fromNullishOr(table.project?.name).flatMap((name) => ['--package', name]), ...supplied.flatMap((name) => ['--no-emit-package', name])], {
                             cwd: owner,
                         }),
                         files.pipe(
@@ -86,7 +86,7 @@ const pack = executor(
                 const repositoryLicense = path.join(root, 'LICENSE');
                 yield* upstream.length > 0 ? Effect.when(fs.copy(repositoryLicense, path.join(stage, 'licenses', 'LICENSE')), fs.exists(repositoryLicense)) : Effect.void;
                 const request = yield* Schema.encodeEffect(Request)({ lock: pylock, wheels: upstream, environments, ...lock?.options?.['minimum-libc-version'] });
-                const chosen = yield* run([...VENDORED, 'stage', stage], { cwd: owner, stdin: Stream.make(request).pipe(Stream.encodeText) }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(Wheels)(stdout)));
+                const chosen = yield* runProcess([...VENDORED, 'stage', stage], { cwd: owner, stdin: Stream.make(request).pipe(Stream.encodeText) }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(Wheels)(stdout)));
                 yield* Effect.forEach(chosen.length > 0 ? [store, path.join(stage, 'wheels')] : [], (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true });
                 yield* Effect.forEach(
                     chosen,
@@ -107,7 +107,7 @@ const pack = executor(
                         });
                         yield* held === sha256 ? Effect.void : download;
                         const destination = path.join(stage, 'wheels', file);
-                        yield* Effect.tryPromise({ try: () => copyFile(cached, destination, constants.COPYFILE_FICLONE), catch: (cause) => systemError({ module: 'FileSystem', method: 'copyFile', pathOrDescriptor: `${cached} -> ${destination}`, cause }) });
+                        yield* Effect.tryPromise({ try: () => copyFile(cached, destination, constants.COPYFILE_FICLONE), catch: systemError({ module: 'FileSystem', method: 'copyFile', pathOrDescriptor: `${cached} -> ${destination}` }) });
                     }, Effect.scoped),
                     { concurrency: 16, discard: true },
                 );
@@ -116,9 +116,9 @@ const pack = executor(
         });
         const wheels = Array.dedupe([...(declared.wheels ?? []), ...bundled]).toSorted();
         yield* fs.writeFileString(path.join(stage, Manifest.file), patch(text, { ...declared.document, ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(wheels) && { wheels }) }));
-        yield* run(['uv', '--color', 'never', ...Manifest.builder, 'build', ...(Array.isReadonlyArrayNonEmpty(platforms) && Array.isReadonlyArrayNonEmpty(wheels) ? ['--split-platforms'] : []), '--source-dir', stage, '--output-dir', built, ...__unparsed__], { cwd: root });
+        yield* runProcess(['uv', '--color', 'never', ...Manifest.builder, 'build', ...(Array.isReadonlyArrayNonEmpty(platforms) && Array.isReadonlyArrayNonEmpty(wheels) ? ['--split-platforms'] : []), '--source-dir', stage, '--output-dir', built, ...__unparsed__], { cwd: root });
         const archives = yield* Effect.filterOrFail(fs.glob(archivePattern, { root: built }), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'completed Blender extension archives' }, manifest));
-        yield* run([...VENDORED, 'seal', delivery, ...archives.map((file) => path.join(built, file))], { cwd: root });
+        yield* runProcess([...VENDORED, 'seal', delivery, ...archives.map((file) => path.join(built, file))], { cwd: root });
         const stale = Array.difference(yield* fs.glob(archivePattern, { root: output }), archives);
         yield* install([...archives.map((file) => [path.join(delivery, file), path.join(output, file)] as const), ...stale.map((file) => [undefined, path.join(output, file)] as const)]);
     },

@@ -3,9 +3,8 @@ import { executor } from '@rasm/nx/executor';
 import { Reach } from '@rasm/nx/reach';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { spawn } from '@rasm/process/child/spawn';
-import { ExitError } from '@rasm/process/errors';
-import { Array, Console, Deferred, Effect, FileSystem, Formatter, Option, Order, Record, Schema, Stream, String, Struct } from 'effect';
+import { runProcess } from '@rasm/process/run';
+import { Array, Chunk, Console, Deferred, Effect, FileSystem, Formatter, Function, Option, Order, Record, Ref, Schema, Stream, String, Struct } from 'effect';
 import { restore } from '#/executors/restore/executor';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
@@ -85,40 +84,35 @@ const build = executor.batch(
                             ...Array.fromNullishOr(buildProjectReferences).map((enabled) => `-p:BuildProjectReferences=${enabled}`),
                             ...__unparsed__,
                         ] as const;
-                        const handle = yield* spawn(command, { cwd: root, env: MsbuildAnalyzer.environment, stdin: 'ignore' });
-                        const [stdout, rows, reason] = yield* Effect.all(
-                            [
-                                handle.stdout.pipe(Stream.decodeText, Stream.mkString),
-                                handle.stderr.pipe(
-                                    Stream.decodeText,
-                                    Stream.splitLines,
-                                    Stream.map((line) =>
-                                        Option.match(decodeOutcome(line), {
-                                            onNone: () => ({ line, ended: Array.empty<Member>(), outcome: undefined }),
-                                            onSome: ({ project, ...outcome }) => ({ line: '', ended: group.filter(({ file: at }) => relative(at, project) === '' && (outcome.success || String.isNonEmpty(outcome.terminalOutput))), outcome }),
-                                        }),
-                                    ),
-                                    Stream.tap(({ ended, outcome }) => Effect.forEach(ended, ({ result }) => Deferred.succeed(result, Option.fromUndefinedOr(outcome)), { discard: true })),
-                                    Stream.runCollect,
-                                ),
-                                handle.exitStatus,
-                            ],
-                            { concurrency: 'unbounded' },
-                        );
-                        const succeeded = reason._tag === 'Exited' && reason.code === 0;
-                        const unattributed = rows.map(Struct.get('line')).join('\n').trim();
-                        const reported = new Map(rows.flatMap(({ ended, outcome }) => ended.map((each) => [each, outcome?.success === true] as const)));
+                        const rows = yield* Ref.make(Chunk.empty<{ readonly line: string; readonly ended: readonly Member[]; readonly success: boolean }>());
+                        const attribute = (line: string) =>
+                            Option.match(decodeOutcome(line), {
+                                onNone: () => Ref.update(rows, Chunk.append({ line, ended: [], success: false })),
+                                onSome: ({ project, ...outcome }) => {
+                                    const ended = group.filter(({ file: at }) => relative(at, project) === '' && (outcome.success || String.isNonEmpty(outcome.terminalOutput)));
+                                    return Effect.andThen(
+                                        Ref.update(rows, Chunk.append({ line: '', ended, success: outcome.success })),
+                                        Effect.forEach(ended, ({ result }) => Deferred.succeed(result, Option.some(outcome)), { discard: true }),
+                                    );
+                                },
+                            });
+                        const built = yield* runProcess(command, { cwd: root, env: MsbuildAnalyzer.environment, accepts: Function.constTrue, onLine: (line, from) => (from === 'stderr' ? attribute(line) : Effect.void) });
+                        const { stdout } = built;
+                        const read = Chunk.toReadonlyArray(yield* Ref.get(rows));
+                        const succeeded = built.exited(0);
+                        const unattributed = read.map(Struct.get('line')).join('\n').trim();
+                        const reported = new Map(read.flatMap(({ ended, success }) => ended.map((each) => [each, success] as const)));
                         const passed = new Set(group.filter((each) => reported.get(each) ?? (succeeded && single)));
                         const ran = new Set(group);
                         const left = group.filter((each) => !reported.has(each) && !requires(each, (dependency) => ran.has(dependency) && !passed.has(dependency)));
                         yield* Effect.forEach(left, (each) => Deferred.succeed(each.result, Option.some({ success: passed.has(each), terminalOutput: single ? [stdout, unattributed].filter(String.isNonEmpty).join('\n') : '' })), { discard: true });
                         const shared = single ? [] : Array.take([unattributed, left.length > 0 ? stdout : ''].filter(String.isNonEmpty), 1);
-                        return yield* succeeded || (reason._tag === 'Exited' && passed.size < group.length)
+                        return yield* succeeded || (built.status._tag === 'Exited' && passed.size < group.length)
                             ? Effect.as(
                                   Effect.forEach(shared, (text) => Console.error(text)),
                                   passed,
                               )
-                            : ExitError.of({ subject: command.join(' '), reason, stdout, stderr: unattributed, cwd: root });
+                            : built.toError().withOutput({ stderr: unattributed });
                     }, Effect.scoped);
                     yield* Stream.unfold(members, (left) => {
                         const waiting = new Set(left);

@@ -96,3 +96,21 @@ it.for([
 
     expect((await hashed(workspace, await workspace.graph(plugin))) !== before).toBe(changes);
 });
+
+it.for([
+    { edit: 'the field it names', settings: '{ "engine": "28", "note": "" }', changes: true },
+    { edit: 'another field', settings: '{ "engine": "27", "note": "edited" }', changes: false },
+])('hashes the build apart after an edit to $edit in a JSON file a Vite plugin declares by field: $changes', async ({ settings, changes }, { workspace }) => {
+    workspace
+        .install(import.meta.resolve('vite/package.json'))
+        .write({
+            ...Struct.pick(FILES, ['package.json', 'package-lock.json', 'apps/web/package.json', 'apps/web/index.html']),
+            'settings.json': '{ "engine": "27", "note": "" }',
+            'apps/web/vite.config.ts': "export default { plugins: [{ name: 'reads', api: { nx: { inputs: [{ json: '{workspaceRoot}/settings.json', fields: ['engine'] }] } } }] };\n",
+        });
+    const before = await hashed(workspace, await workspace.graph(plugin));
+
+    const after = await hashed(workspace, await workspace.write({ 'settings.json': settings }).graph(plugin));
+
+    expect(before !== after).toBe(changes);
+});

@@ -1,18 +1,19 @@
-import type { ESTree, Fixer, Scope, Variable } from '@oxlint/plugins';
+import type { ESTree, Fix, Scope, Variable } from '@oxlint/plugins';
 import { Edits } from '#/ast/edits';
-import { Nodes, type Site } from '#/ast/nodes';
+import { Node } from '#/ast/node';
 import type { Program } from '#/ast/program';
+import type { Selector } from '#/ast/selector';
 import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MATCHERS = { Match: ['fn', 'type', 'typeTags'] };
+const MATCHERS = { Match: ['fn', 'type', 'typeTags'] } satisfies Selector;
 const COMPILED = {
     ...MATCHERS,
     Schema: /^(?:Array|Literals|NonEmptyArray|Record|Struct|StructWithRest|TaggedStruct|TaggedUnion|Tuple|TupleWithRest|Union|(?:decode|encode)(?:Keys|To)?|fromJsonString|to(?!Type$|Encoded$|Equivalence$|Codec|Iso)[A-Z]\w*)$/v,
     SqlSchema: ['findAll', 'findNonEmpty', 'findOne', 'findOneOption', 'void'],
-};
-const TRANSFORMS = { Schema: ['decode', 'decodeTo', 'encode', 'encodeKeys', 'encodeTo', 'toTaggedUnion'] };
+} satisfies Selector;
+const TRANSFORMS = { Schema: ['decode', 'decodeTo', 'encode', 'encodeKeys', 'encodeTo', 'toTaggedUnion'] } satisfies Selector;
 const LAZY = new Set(['mapFields', 'memoize', 'suspend']);
 const RUNNERS = /(?:^|[\/:])(?:test|vitest)$|^@jest\/globals$/v;
 const MATCH_OPERATIONS = new Set(['exec', 'test']);
@@ -31,27 +32,27 @@ const bindings = (scope: Scope): readonly Variable[] => [
         ({ defs, identifiers }) =>
             identifiers.length > 0 &&
             defs.every(({ name, type }) => {
-                const value = Nodes.owner(name, 'VariableDeclarator', 'id')?.init ?? Nodes.owner(name, 'AssignmentPattern', 'left')?.right;
-                const init = value === undefined ? undefined : Nodes.unwrap(value);
-                return type !== 'FunctionName' && type !== 'ClassName' && !Nodes.isCallable(init) && !Nodes.isClass(init);
+                const value = Node.owner(name, 'VariableDeclarator', 'id')?.init ?? Node.owner(name, 'AssignmentPattern', 'left')?.right;
+                const init = value === undefined ? undefined : Node.unwrap(value);
+                return type !== 'FunctionName' && type !== 'ClassName' && !Node.isCallable(init) && !Node.isClass(init);
             }),
     ),
     ...scope.childScopes.flatMap(bindings),
 ];
 
-const label = ({ key }: ESTree.MethodDefinition): string => (key.type === 'PrivateIdentifier' ? `#${key.name}` : (Nodes.key(key.parent) ?? ''));
+const label = ({ key }: ESTree.MethodDefinition): string => (key.type === 'PrivateIdentifier' ? `#${key.name}` : (Node.key(key.parent) ?? ''));
 
 const compared = (scope: Scope) => {
     const { block, upper, through, type, set } = scope;
-    const callable = type === 'function' && Nodes.isCallable(block) ? block : undefined;
+    const callable = type === 'function' && Node.isCallable(block) ? block : undefined;
     const parent = callable?.parent;
     const method = parent?.type === 'MethodDefinition' && parent.kind === 'method' && !parent.computed && parent.decorators.length === 0 && (parent.key.type === 'PrivateIdentifier' || parent.accessibility === 'private') ? parent : undefined;
-    const binding = Nodes.as(Nodes.constant(parent)?.id, 'Identifier');
+    const binding = Node.as(Node.constant(parent)?.id, 'Identifier');
     const declared = callable?.type === 'FunctionDeclaration' && callable.id !== null && upper?.set.get(callable.id.name)?.defs.length === 1 ? callable.id : undefined;
     const node = method?.key ?? (binding?.typeAnnotation === null || binding?.typeAnnotation === undefined ? binding : undefined) ?? declared;
-    const body = Nodes.returned(callable) ?? callable?.body ?? undefined;
-    const isTrivial = body === undefined || Nodes.is('Literal', 'Identifier')(body) || Nodes.match<readonly unknown[]>(body, { BlockStatement: (held) => held.body, ArrayExpression: ({ elements }) => elements, ObjectExpression: ({ properties }) => properties })?.length === 0;
-    const isOverloaded = method !== undefined && Nodes.isClass(upper?.block) && upper.block.body.body.some((member) => member.type === 'MethodDefinition' && member.value.body === null && !member.computed && member.static === method.static && label(member) === label(method));
+    const body = Node.returned(callable) ?? callable?.body ?? undefined;
+    const isTrivial = body === undefined || Node.is('Literal', 'Identifier')(body) || Node.match<readonly unknown[]>(body, { BlockStatement: (statements) => statements.body, ArrayExpression: ({ elements }) => elements, ObjectExpression: ({ properties }) => properties })?.length === 0;
+    const isOverloaded = method !== undefined && Node.isClass(upper?.block) && upper.block.body.body.some((member) => member.type === 'MethodDefinition' && member.value.body === null && !member.computed && member.static === method.static && label(member) === label(method));
     const readsCall = through.some(({ identifier }) => identifier.name === 'eval' || identifier.name === 'arguments') || (set.get('arguments')?.references.length ?? 0) > 0;
     return node === undefined || callable === undefined || isTrivial || isOverloaded || readsCall ? [] : [{ scope, node, callable, method, parts: [callable.typeParameters, ...callable.params, callable.returnType, body].flatMap((part) => part ?? []) }];
 };
@@ -60,40 +61,40 @@ const spelling = (program: Program, { scope, callable, method, parts }: ReturnTy
     const locals = new Map(
         bindings(scope).flatMap(({ identifiers, references }, position) =>
             [...identifiers, ...references.map(({ identifier }) => identifier)].flatMap((identifier) => {
-                const property = Nodes.as(Nodes.owner(identifier, 'AssignmentPattern', 'left')?.parent ?? identifier.parent, 'Property');
+                const property = Node.as(Node.owner(identifier, 'AssignmentPattern', 'left')?.parent ?? identifier.parent, 'Property');
                 return property?.shorthand === true && property.key.range[0] === identifier.range[0] ? [] : [[identifier.range[0], position] as const];
             }),
         ),
     );
     const tokens = parts.map((part) => program.source.getTokens(part));
-    return [callable.async, callable.generator, method?.static, callable.params.length, ...tokens.flatMap((held) => [held.length, ...held.flatMap(({ type, range, value }) => [type, locals.get(range[0]) ?? value])])].join('\0');
+    return [callable.async, callable.generator, method?.static, callable.params.length, ...tokens.flatMap((part) => [part.length, ...part.flatMap(({ type, range, value }) => [type, locals.get(range[0]) ?? value])])].join('\0');
 };
 
 // --- [CONSTANTS]
 
 const chained = (program: Program, node: ESTree.Node): ESTree.Node => {
-    const outer = [Nodes.call(node.parent), node.parent].find((holder) => program.steps(holder)[0] === node);
+    const outer = [Node.call(node.parent), node.parent].find((holder) => program.steps(holder)[0] === node);
     return outer === undefined || outer === null ? node : chained(program, outer);
 };
 
 const isInitial = (program: Program, node: ESTree.Node): boolean => {
-    const callback = Nodes.closest(node, Nodes.isCallable);
-    const generated = Nodes.as(callback?.parent, 'CallExpression');
-    const isService = program.is(generated?.callee, { Effect: ['gen'] }) && generated !== undefined && (Nodes.key(generated.parent) === 'make' || [Nodes.head(generated.parent), program.next(generated)?.callee].some((owner) => program.is(owner, { Layer: /./v })));
+    const callback = Node.closest(node, Node.isCallable);
+    const generated = Node.as(callback?.parent, 'CallExpression');
+    const isService = program.is(generated?.callee, { Effect: ['gen'] }) && generated !== undefined && (Node.key(generated.parent) === 'make' || [Node.head(generated.parent), program.next(generated)?.callee].some((owner) => program.is(owner, { Layer: /./v })));
     return callback === undefined || (isService && isInitial(program, callback));
 };
 
 const rebuilt = (program: Program, node: ESTree.Node, callee: ESTree.Node) => {
-    const callback = Nodes.closest(node, Nodes.isCallable);
-    const lazy = Nodes.enclosing(node, (call) => LAZY.has(Nodes.key(call.callee) ?? '') || (callback !== undefined && Nodes.contains(call, callback) && program.is(Nodes.head(call), { Schema: /./v })));
-    const name = Nodes.as(Nodes.constant(node.parent)?.id, 'Identifier')?.name;
-    const declaration = Nodes.as(node.parent?.parent, 'VariableDeclaration');
-    const statement = program.source.ast.body.find((held) => Nodes.contains(held, node));
-    const isTested = program.source.ast.body.some((held) => held.type === 'ImportDeclaration' && RUNNERS.test(held.source.value));
+    const callback = Node.closest(node, Node.isCallable);
+    const lazy = Node.enclosing(node, (call) => LAZY.has(Node.key(call.callee) ?? '') || (callback !== undefined && Node.contains(call, callback) && program.is(Node.head(call), { Schema: /./v })));
+    const name = Node.as(Node.constant(node.parent)?.id, 'Identifier')?.name;
+    const declaration = Node.as(node.parent?.parent, 'VariableDeclaration');
+    const statement = program.source.ast.body.find((root) => Node.contains(root, node));
+    const isTested = program.source.ast.body.some((root) => root.type === 'ImportDeclaration' && RUNNERS.test(root.source.value));
     const isUnique = (scope: Scope): boolean => name !== undefined && (scope.set.get(name)?.identifiers ?? []).every(({ parent }) => parent === node.parent) && (scope.set.has(name) || scope.through.every(({ identifier, resolved }) => identifier.name !== name || resolved !== null));
-    const isDeclared = statement !== undefined && program.references(node).every(({ resolved }) => resolved === null || resolved.identifiers.every((identifier) => identifier.range[0] < statement.range[0] || Nodes.contains(node, identifier)));
+    const isDeclared = statement !== undefined && program.references(node).every(({ resolved }) => resolved === null || resolved.identifiers.every((identifier) => identifier.range[0] < statement.range[0] || Node.contains(node, identifier)));
     const isMovable = isDeclared && declaration?.declarations.length === 1 && program.source.scopeManager.scopes.every(isUnique);
-    const to = isMovable ? (fixer: Fixer) => [Edits.remove(program, declaration), fixer.insertTextBefore(statement, `${program.text(declaration)}\n`)] : undefined;
+    const to = isMovable ? [Edits.remove(program, declaration), { range: [statement.range[0], statement.range[0]], text: `${program.text(declaration)}\n` } satisfies Fix] : undefined;
     return callback !== undefined && !isTested && lazy === undefined && !isInitial(program, node) && program.isClosed(node) && { node, messageId: 'rebuilt' as const, data: { name: program.text(callee) }, to };
 };
 
@@ -110,7 +111,7 @@ const functions = defineRules(import.meta.url, {
                     .flatMap((siblings) => repeated(siblings, (sibling) => spelling(program, sibling)))
                     .flatMap((peers) => {
                         const parsed = peers.map(({ node, method, parts }) => ({ node, method, nodes: parts.flatMap((part) => program.all(part, () => true)) }));
-                        const portable = parsed.filter(({ method, nodes }) => nodes.every((held) => held.type !== 'WithStatement' && (method !== undefined || (!Nodes.is('ThisExpression', 'Super')(held) && (held.type !== 'MetaProperty' || held.meta.name !== 'new')))));
+                        const portable = parsed.filter(({ method, nodes }) => nodes.every((child) => child.type !== 'WithStatement' && (method !== undefined || (!Node.is('ThisExpression', 'Super')(child) && (child.type !== 'MetaProperty' || child.meta.name !== 'new')))));
                         return repeated(portable, ({ nodes }) => nodes.map(({ type }) => type).join());
                     })
                     .flatMap(([original, ...copies]) => copies.map(({ node }) => original !== undefined && { node, messageId: 'duplicate' as const, data: { name: program.text(original.node), line: original.node.loc.start.line } }))
@@ -123,28 +124,30 @@ const functions = defineRules(import.meta.url, {
         messages: { rebuilt: { fix: '`{{name}}` reads nothing from its function and is built again on each call, bind it at module or init scope' } },
         uses: COMPILED,
         member: (callee, program) => {
-            const call = Nodes.call(callee);
-            const applied = Nodes.call(call);
+            const call = Node.call(callee);
+            const applied = Node.call(call);
             const isTransform = program.is(callee, TRANSFORMS);
             const steps = isTransform ? program.steps(call?.parent) : [];
             const position = call === undefined ? -1 : steps.indexOf(call);
             const matcher = call !== undefined && program.is(callee, MATCHERS) ? chained(program, applied ?? call) : call;
             const node = isTransform ? (applied ?? (position > 0 ? call : undefined)) : matcher;
-            return node !== undefined && Nodes.enclosing(node, (outer) => program.is(Nodes.head(outer), COMPILED)) === undefined && steps.slice(0, Math.max(position, 0)).every((step) => program.isClosed(step)) && rebuilt(program, node, callee);
+            return node !== undefined && Node.enclosing(node, (outer) => program.is(Node.head(outer), COMPILED)) === undefined && steps.slice(0, Math.max(position, 0)).every((step) => program.isClosed(step)) && rebuilt(program, node, callee);
         },
         check: {
-            ':matches(CallExpression, NewExpression)[arguments.length>0]:matches([callee.name="RegExp"], [callee.property.name="RegExp"], [callee.property.value="RegExp"])': (node: ESTree.CallExpression | ESTree.NewExpression, program) => {
-                const [pattern, flags] = node.arguments;
-                const options = flags === undefined ? '' : program.value(flags)?.value;
-                const uses = program.bound(node);
-                const isMatch = (read: Site): boolean => {
-                    const member = Nodes.owner(read, 'MemberExpression', 'object');
-                    return MATCH_OPERATIONS.has(Nodes.key(member) ?? '') && Nodes.call(member) !== undefined;
-                };
-                const isConfigured = node.arguments.slice(0, 2).some((argument) => Nodes.unwrap(argument).type === 'Identifier');
-                const isStateless = typeof options === 'string' && !/[gy]/v.test(options) && typeof program.value(pattern)?.value === 'string' && program.isGlobal(node.callee, 'RegExp');
-                return isConfigured && isStateless && (uses === undefined ? [node] : program.reads(uses)).every(isMatch) && rebuilt(program, node, node.callee);
-            },
+            Program: (_, program) =>
+                program.globals(new Set(['RegExp'])).map(({ node: callee }) => {
+                    const node = Node.call(callee) ?? Node.owner(callee, 'NewExpression', 'callee');
+                    const [pattern, flags] = node?.arguments ?? [];
+                    const options = flags === undefined ? '' : program.value(flags)?.value;
+                    const isMatch = (read: Node): boolean => {
+                        const { name, call } = Node.access(read);
+                        return MATCH_OPERATIONS.has(name) && call !== undefined;
+                    };
+                    const isConfigured = [pattern, flags].some((argument) => argument !== undefined && Node.unwrap(argument).type === 'Identifier');
+                    const isStateless = typeof options === 'string' && !/[gy]/v.test(options) && typeof program.value(pattern)?.value === 'string';
+                    const uses = program.bound(node);
+                    return node !== undefined && isConfigured && isStateless && (uses === undefined ? [node] : program.reads(uses)).every(isMatch) && rebuilt(program, node, callee);
+                }),
         },
     },
 });

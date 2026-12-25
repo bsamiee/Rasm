@@ -103,11 +103,11 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
         switch handle.pool {
         case serial where contains(handle): Int(handle.index)
         case serial: throw missing(handle)
-        case let actual: throw HandlePoolError(.mismatchedPool(expected: serial, actual: actual))
+        case let actual: throw HandlePoolError.mismatchedPool(expected: serial, actual: actual)
         }
     }
 
-    private borrowing func missing(_ handle: Handle) -> HandlePoolError { HandlePoolError(.missingHandle(index: handle.index, generation: handle.generation)) }
+    private borrowing func missing(_ handle: Handle) -> HandlePoolError { HandlePoolError.missingHandle(index: handle.index, generation: handle.generation) }
 
     private mutating func reserve() throws(HandlePoolError) -> Handle {
         let index: UInt32
@@ -118,7 +118,7 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
         case nil where slots.count < capacity:
             index = UInt32(slots.count)
             slots.append(PoolSlot())
-        case nil: throw HandlePoolError(.capacityExhausted(limit: capacity))
+        case nil: throw HandlePoolError.capacityExhausted(limit: capacity)
         }
         occupiedCount += 1
         return Handle(index: index, generation: slots[Int(index)].generation, pool: serial)
@@ -129,8 +129,7 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
         let position = Int(index)
         let nextGeneration = slots[position].generation &+ 1
         slots[position].generation = nextGeneration
-        slots[position].nextFree = nextGeneration == .max ? nil : freeHead
-        freeHead = nextGeneration == .max ? freeHead : index
+        (slots[position].nextFree, freeHead) = nextGeneration == .max ? (nil, freeHead) : (freeHead, index)
     }
 }
 

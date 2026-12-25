@@ -1,7 +1,7 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { Array, DateTime, Duration, Effect, Option, Schema } from 'effect';
 import { HttpServerRespondable, type HttpStatus } from 'effect/http';
-import { problem } from '#/message/problem';
+import { problemResponse } from '#/message/problem-response';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,7 +12,7 @@ class HttpError extends ReasonError.tagged<HttpError>()(
         Credentials: {},
         Port: { port: Schema.Int },
         Host: { host: Schema.String },
-        Address: { address: Schema.String },
+        Address: { address: Schema.String, range: Schema.String },
         Redirect: { location: Schema.String },
         Unsigned: {},
         Mismatch: {},
@@ -38,7 +38,7 @@ class HttpError extends ReasonError.tagged<HttpError>()(
 
     static readonly rejectStale = (subject: string, tolerance: Duration.Duration, { issued, expires = Option.none() }: { readonly issued: Option.Option<DateTime.Utc>; readonly expires?: Option.Option<DateTime.Utc> }) =>
         Effect.flatMap(DateTime.now, (now) =>
-            Array.findFirst([...Option.toArray(issued).map((at) => at.pipe(DateTime.distance(now), Duration.abs)), ...Option.toArray(expires).map(DateTime.distance(now))], Duration.isGreaterThan(tolerance)).pipe(
+            Array.findFirst([...Option.toArray(issued).map((issuedAt) => issuedAt.pipe(DateTime.distance(now), Duration.abs)), ...Option.toArray(expires).map(DateTime.distance(now))], Duration.isGreaterThan(tolerance)).pipe(
                 Option.map((skew) => HttpError.of({ _tag: 'Stale', skew }, subject)),
                 Effect.transposeOption,
                 Effect.asVoid,
@@ -46,7 +46,7 @@ class HttpError extends ReasonError.tagged<HttpError>()(
         );
 
     [HttpServerRespondable.symbol]() {
-        return Effect.succeed(problem(HttpError.#statuses[this.reason._tag]));
+        return Effect.succeed(problemResponse(HttpError.#statuses[this.reason._tag]));
     }
 }
 

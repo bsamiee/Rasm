@@ -10,7 +10,7 @@ class ObjectModelError extends ReasonError.tagged<ObjectModelError>()(
 ) {
     static readonly #numbered = Schema.decodeUnknownOption(Schema.Struct({ number: Schema.Int }));
     static override readonly of = (reason: ObjectModelError['reason'], subject: string, cause?: unknown) => super.of(reason, subject, cause, { number: Option.map(ObjectModelError.#numbered(cause), Struct.get('number')) });
-    static override readonly format = (reason: ObjectModelError['reason'], subject: string, _describe?: unknown, { number = Option.none() }: Partial<Pick<ObjectModelError, 'number'>> = {}) => `${super.format(reason, subject)}${Option.match(number, { onNone: () => '', onSome: (code) => ` (error ${code})` })}`;
+    static override readonly format = (reason: ObjectModelError['reason'], subject: string, { number = Option.none() }: Partial<Pick<ObjectModelError, 'number'>> = {}) => `${super.format(reason, subject)}${Option.match(number, { onNone: () => '', onSome: (code) => ` (error ${code})` })}`;
 
     static readonly invalid = (subject: string) => ObjectModelError.from({ _tag: 'Invalid' }, subject);
     static readonly refused = (subject: string) => ObjectModelError.from({ _tag: 'Refused' }, subject);

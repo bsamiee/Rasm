@@ -8,7 +8,7 @@ Groups declare procedures, handlers become a layer, and the client is a service 
 
 ```ts
 import { Context, Effect, Layer, Schema, Stream } from 'effect';
-import { Rpc, RpcClient, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
+import { Rpc, RpcClient, RpcGroup, RpcSerialization, RpcServer, RpcTest } from 'effect/rpc';
 
 const Item = Schema.Struct({ id: Schema.String, name: Schema.NonEmptyString });
 
@@ -28,12 +28,14 @@ const ItemRoutes = RpcServer.layerHttp({ group: ItemRpcs, path: '/rpc', protocol
     Layer.provide([ItemsLive, RpcSerialization.layerNdjson]),
 );
 
-class Items extends Context.Service<Items>()('@app/Items', { make: RpcClient.make(ItemRpcs) }) {}
-
-const ItemsClient = (url: string) =>
-    Layer.effect(Items, Items.make).pipe(Layer.provide(RpcClient.layerProtocolHttp({ url })), Layer.provide(RpcSerialization.layerNdjson));
+class Items extends Context.Service<Items>()('@app/Items', { make: RpcClient.make(ItemRpcs) }) {
+    static readonly layer = (url: string) =>
+        Layer.effect(this, this.make).pipe(Layer.provide(RpcClient.layerProtocolHttp({ url })), Layer.provide(RpcSerialization.layerNdjson));
+    static readonly layerHandlers = Layer.effect(this, RpcTest.makeClient(ItemRpcs));
+}
 ```
 
+- `RpcTest.makeClient` answers the same client from `ItemsLive` in one process, its values passing no codec
 - `layerHttp` serves a WebSocket for `RpcClient.layerProtocolSocket` unless `protocol` is `http`
 - `RpcServer.layerHandlersHttp` in place of `toLayer` lets handlers read `HttpServerRequest`, which over a WebSocket is the request that opened it
 - `RpcServer.layer(group)` serves over any protocol layer (`layerProtocolSocketServer`, `layerProtocolStdio`, `layerProtocolWorkerRunner`)

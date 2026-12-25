@@ -1,0 +1,25 @@
+language: swift
+severity: error
+rule:
+    kind: attribute
+    regex: '^@MainActor$'
+    inside:
+        kind: modifiers
+        not: { follows: { kind: ERROR, regex: '^default$' } }
+        inside:
+            kind: class_declaration
+            not: { has: { field: declaration_kind, regex: '^extension$' } }
+            has:
+                kind: inheritance_specifier
+                pattern: $SOURCE
+                regex: |-
+                    (?x)^(?:(?:AppKit|SwiftUI)(?:\.|::))?(?:
+                    App|Commands|DropDelegate|Gesture|PreviewModifier|PreviewProvider|Scene|SceneAccessoryContent|TabContent|TableColumnContent|TableRowContent|ToolbarContent|Transition|View|ViewModifier|Widget|WidgetBundle
+                    |(?:ArrangementView|Button|ControlGroup|DatePicker|DisclosureGroup|Form|Gauge|GroupBox|Label|LabeledContent|Menu|NavigationSplitView|PrimitiveButton|ProgressView|TabView|Table|TextEditor|Toggle)Style
+                    |NS(?:GestureRecognizer|ViewController|View)Representable
+                    |NS(?:Application|BackgroundExtensionView|Box|Browser|Button|ClipView|CollectionView|CollectionViewItem|ColorPanel|ColorWell|ComboBox|ComboButton|Control|DatePicker|FontPanel|GestureRecognizer
+                    |GlassEffect(?:Container)?View|GridView|HostingController|HostingView|ImageView|LevelIndicator|OpenPanel|OutlineView|PageController|Panel|PathControl|PopUpButton|Popover|ProgressIndicator|Responder|RuleEditor
+                    |SavePanel|ScrollView|Scroller|Scrubber|SearchField|SecureTextField|SegmentedControl|Slider|SplitView|SplitViewController|StackView|Stepper|Switch|TabView|TabViewController|TableCellView|TableHeaderView
+                    |TableRowView|TableView|Text|TextField|TextInsertionIndicator|TextView|TitlebarAccessoryViewController|TokenField|View|ViewController|VisualEffectView|Window|WindowController)
+                    )(?:<.*>)?$
+message: '`$SOURCE` already isolates this type to the main actor, delete `@MainActor`'

@@ -4,7 +4,6 @@
     "description": "UXP plugin linking Photoshop to Atelier's MCP server",
     "type": "module",
     "dependencies": {
-        "@rasm/macos-automation": "workspace:*",
         "@rasm/photoshop": "workspace:*",
         "@rasm/uxp": "workspace:*",
         "effect": "catalog:"

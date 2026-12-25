@@ -163,7 +163,7 @@ describe('sparse index', () => {
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status }));
         const actions = await actionsOf(tree, 'app');
 
-        await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toBeNull();
+        await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toStrictEqual({ currentVersion: null, logText: 'the sparse index of crates.io' });
     });
 
     test('fails where the index answers 503, which says nothing of the version', async () => {

@@ -14,6 +14,7 @@ Everything a mod draws reaches the person alone, and the model reads only hook a
 - Refusals the hook returns draw as `⎿ Error: <deny>` on the call row
 - `ui.ask(...).pipe(Effect.timeoutOption(<duration>))` takes the dialog down when its moment passed, as interruption aborts the call
 - `Declined` answers a dismissal, a refused call, and a question answered in chat, and a dialog that failed fails with `ModError`
+- Sessions where nobody can be asked (`-p` with no surface) fail with `ModError` reason `Denied`, never `Declined`
 - Hooks fold every arm, and `.catch` on the registration refuses the call where the ask failed, as in `templates/ask.ts`
 - Asks run from a hook, a press, or a forked fiber alike
 - Answers that hold for later calls (a host, a folder) go in the mod's own service, so the person decides once
@@ -25,19 +26,21 @@ Everything a mod draws reaches the person alone, and the model reads only hook a
 
 Each call sends one message, picked by who reads it, how long it lasts, and whether it interrupts:
 
-| [INDEX] | [CALL]                          | [READER] | [LIFETIME]                               | [USE_WHEN]                                    |
-| :-----: | :------------------------------ | :------- | :--------------------------------------- | :-------------------------------------------- |
-|  [01]   | `Ui.toast(text, options)`       | Person   | 4 s, hover holds, click removes          | Outcome nobody acts on                        |
-|  [02]   | `Ui.notify(key, text, options)` | Person   | OS banner until `Option.none()` for key  | Ask or alarm for a person who may be away     |
-|  [03]   | `Ui.band.set(group, rows)`      | Person   | Until the group's rows go                | Row the person presses, one notification each |
-|  [04]   | `ui.log(text)`            | Person   | Transcript row, debug log with no screen | Outcome worth scrolling back to               |
-|  [05]   | `Engine.session.append(text, agentId)`  | Model    | Next request of its loop                 | Fact for an agent, busy or idle               |
-|  [06]   | `Engine.session.send(text, agentId)`    | Model    | Starts a turn, queued behind a busy one  | Work an agent must start now                  |
+| [INDEX] | [CALL]                                        | [READER] | [LIFETIME]                               | [USE_WHEN]                                    |
+| :-----: | :-------------------------------------------- | :------- | :--------------------------------------- | :-------------------------------------------- |
+|  [01]   | `Engine.ui.toast(text, options)`              | Person   | 4 s, hover holds, click removes          | Outcome nobody acts on                        |
+|  [02]   | `Engine.ui.notify(text, { key })`             | Person   | OS banner until `cancelNotify(key)`      | Ask or alarm for a person who may be away     |
+|  [03]   | `Ui.band(group, rows)`                        | Person   | Until the group's rows go                | Row the person presses, one notification each |
+|  [04]   | `Engine.ui.log(text)`                         | Person   | Transcript row, debug log with no screen | Outcome worth scrolling back to               |
+|  [05]   | `Engine.session.append({ message, agentId })` | Model    | Next request of its loop                 | Fact for an agent, busy or idle               |
+|  [06]   | `Engine.prompt.submit({ text })`              | Model    | Starts a turn, queued behind a busy one  | Work the main loop must start now             |
+|  [07]   | `Engine.session.send({ to, text })`           | Model    | Queue or inbox of its recipient          | Message to another agent or session           |
 
-- `Ui.toast` and `Ui.notify` take an `Option`, and `Option.none()` with the same key takes the message back
-- Notifications finding no channel log `message="notification skipped"` with `key` and `reason`, as the `auto` channel does under Zellij
-- `Engine.session.append` and `Engine.session.send` go to the main loop without an `agentId`, and `append` rows never show as typed
-- `Engine.session.send` settles once the message is queued, never once it is read, and a refusal fails with `ModError` reason `Refused`
+- `Engine.ui.toast(undefined, { key })` takes a toast back by its key
+- `Engine.ui.notify` answers `isSent: false` with a `reason` where no channel takes it, as the `auto` channel does under Zellij
+- `Engine.session.append` goes to the main loop without an `agentId`, and its rows never show as typed
+- `Engine.session.send` settles once the message is queued, never once it is read
+- Refused sends and dropped prompts fail with `ModError` reason `Denied`
 - Toasts outside fullscreen draw as one notification-bar line, and a shown `holdToasts` pane queues them undrawn
 
 ## [03]-[MODEL_CHANNELS]
@@ -57,7 +60,7 @@ Hook answers the model reads, each with what the screen shows of it:
 
 - Rewrites of `UserMessage`, `AssistantMessage`, `ToolResult`, and `CommandOutput` rows change the drawing alone, and the model reads the stored row
 - `context` on a mod's own `Engine.agent.call` answer is dropped, so a tool body passes it on through `CurrentToolCall.extend`
-- `prompt.context` blocks stay until `ui.invalidate('prompt.context')`, compaction, or `/clear`
+- `prompt.context` blocks stay until `Engine.ui.invalidate('prompt.context')`, compaction, or `/clear`
 - Invalidates ask every hook again, so one runs only when the facts changed
 
 ## [04]-[TEXT]

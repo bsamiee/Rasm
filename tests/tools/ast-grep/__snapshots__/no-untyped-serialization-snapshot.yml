@@ -1,0 +1,22 @@
+id: no-untyped-serialization
+snapshots:
+  "let tree = try JSONSerialization.jsonObject(with: data)":
+    labels:
+    - source: JSONSerialization.jsonObject
+      style: primary
+      start: 15
+      end: 43
+    - source: JSONSerialization
+      style: secondary
+      start: 15
+      end: 32
+  "let tree = try PropertyListSerialization.propertyList(from: data, format: nil)":
+    labels:
+    - source: PropertyListSerialization.propertyList
+      style: primary
+      start: 15
+      end: 53
+    - source: PropertyListSerialization
+      style: secondary
+      start: 15
+      end: 40

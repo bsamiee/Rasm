@@ -25,7 +25,7 @@ public struct FlowTrails: Sendable {
     ) throws(RenderingError) -> (state: Self, passes: [Pass]) {
         try RenderingError.require(size.x > 0 && size.y > 0 && count > 0 && count <= Int(UInt32.max) && lifetime.lowerBound > 0 && lifetime.upperBound.isFinite, .parameters)
         let scatter = starts?.record(at: 0) ?? ScatterRecord()
-        let needsPicture = starts.map { $0.needsLight || !$0.pictures.isEmpty } ?? false
+        let needsPicture = starts.map { $0.needsLight || $0.readsPicture } ?? false
         try RenderingError.require(!needsPicture || picture != nil, .effectCase)
         let extent = SIMD2<Float>(size)
         let smallestCell = 0.5 / Double(min(size.x, size.y))
@@ -35,14 +35,13 @@ public struct FlowTrails: Sendable {
         description.usage = [.shaderRead, .shaderWrite, .renderTarget]
         let first = try device.texture(description, label: "FlowTrails")
         let second = try device.texture(description, label: "FlowTrails")
-        try first.validateWrite(inputs: [picture?.texture].compactMap(\.self), matchingSize: false, usage: .renderTarget)
         let particles = try device.buffer(of: FlowParticleRecord.self, count: count, label: "FlowParticles")
         let updating = try device.buffer(of: FlowParticleRecord.self, count: count, label: "FlowParticles")
         let emission = FlowEmissionRecord(
             extent: extent, lifetime: SIMD2(lifetime.lowerBound, lifetime.upperBound), seed: seed, encoding: picture.map { $0.space.stored(in: $0.texture.pixelFormat).displayEncoding } ?? .linearSRGB)
         let spawn = EffectLibrary.pass(
             "flow_trails_seed", textures: [picture?.texture], buffers: [.buffer(particles), .value(emission), .value(scatter)], grid: .threads(RasterVisualization.grid(count)))
-        let clear = Pass.render(descriptor: .color(first, load: .clear), label: "FlowTrails.Clear", [])
+        let clear = Pass.render(into: first, label: "FlowTrails.Clear")
         return (
             Self(texture: first, count: count, starts: starts, writing: second, particles: (particles, updating), emission: emission, picture: picture?.texture, frame: 0, elapsed: 0), [spawn, clear]
         )
@@ -52,8 +51,6 @@ public struct FlowTrails: Sendable {
         with velocity: any MTLTexture, deltaTime: Float, speed: Float, fadeHalfLife: Float, colorReferenceSpeed: Float, ramp: VisualizationRamp, radius: Float? = nil, depositsPerSecond: Float = 60,
         ageFalloff: Float = 1, feather: Float = 1
     ) throws(RenderingError) -> (next: Self, passes: [Pass]) {
-        try writing.validateWrite(inputs: [velocity, texture], matchingSize: false, usage: .renderTarget)
-        try RenderingError.require(!StorageIdentity.overlaps(velocity, texture), .disjointStorage)
         let travel = deltaTime * speed
         let deposits = deltaTime * depositsPerSecond
         let reference = deltaTime * colorReferenceSpeed
@@ -84,7 +81,10 @@ public struct FlowTrails: Sendable {
                             .array(ramp.stops, accesses: []), .value(ramp.count), .value(SIMD2(ageFalloff.isFinite ? max(0, ageFalloff) : 1, feather.isFinite ? max(0, feather) : 1))
                         ]), fragmentBindings: [.buffer(0): .value(deposits)])
                 ] : []
-            let paint = Pass.render(descriptor: .color(writing, load: .dontCare), label: "FlowTrails", [fade] + trails)
+            let paint = Pass.render(into: writing, load: .dontCare, label: "FlowTrails") {
+                fade
+                trails
+            }
             let next = Self(
                 texture: writing, count: count, starts: starts, writing: texture, particles: (particles.writing, particles.reading), emission: emission, picture: picture, frame: tick, elapsed: elapsed
             )

@@ -25,9 +25,9 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
         { name: 'replaces inside double quotes', source: 'rec "pre $x post"', edits: (editor, at) => [editor.replace(at('ParamExp', '$x'), ['a"$b\\'])], args: [[String.raw`pre a"$b\ post`]] },
         { name: 'replaces inside a heredoc body', source: 'rec <<EOF\nline $x end\nEOF\nrec after', edits: (editor, at) => [editor.replace(at('Lit', 'line '), [String.raw`two \ `])], args: [[], ['after']], input: 'two \\  end\n' },
         { name: 'keeps a redirect between replaced words', source: 'rec a <<<in b c', edits: (editor, at) => [editor.replace([at('Word', 'a'), at('Word', 'b')], ['new'])], args: [['new', 'c']], input: 'in\n' },
-        { name: 'assigns a value on a command', source: 'ssh h \'rec "$V"\'; rec after', edits: (editor, at) => [editor.assign(at('Stmt', 'ssh h \'rec "$V"\';'), 'V', "x 'y'")], args: [["x 'y'"], ['after']] },
+        { name: 'assigns a value on a command', source: '/bin/sh -c \'rec "$V"\'; rec after', edits: (editor, at) => [editor.assign(at('Stmt', '/bin/sh -c \'rec "$V"\';'), 'V', "x 'y'")], args: [["x 'y'"], ['after']] },
         { name: 'removes a flag and its value', source: 'rec a -o out b', edits: (editor, at) => [editor.remove([at('Word', '-o'), at('Word', 'out')])], args: [['a', 'b']] },
-        { name: 'removes an assignment', source: `Y=1 ssh h 'rec "$Y"'`, edits: (editor, at) => [editor.remove(at('Assign', 'Y=1'))], args: [['']] },
+        { name: 'removes an assignment', source: `Y=1 /bin/sh -c 'rec "$Y"'`, edits: (editor, at) => [editor.remove(at('Assign', 'Y=1'))], args: [['']] },
         { name: 'removes a redirect', source: 'rec a <<<in', edits: (editor, at) => [editor.remove(at('Redirect', '<<<in'))], args: [['a']] },
         { name: 'removes a wrapper', source: 'wrap rec y', edits: (editor, at) => [editor.remove(at('Word', 'wrap'))], args: [['y']] },
         { name: 'removes a wrapper before a command its variable names', source: 'c=rec; wrap "$c" y', edits: (editor, at) => [editor.remove(at('Word', 'wrap'))], args: [['y']] },
@@ -40,10 +40,10 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
         { name: 'replaces a word with the words of a script', source: 'rec old tail', fragment: '"$X" more', edits: (editor, at, fragment) => [editor.replace(at('Word', 'old'), fragment)], args: [['value with spaces', 'more', 'tail']] },
         { name: 'replaces a command with a whole script', source: 'true && rec b', fragment: 'rec x; rec y', edits: (editor, at, fragment) => [editor.replaceCommand(at('Stmt', 'rec b'), fragment)], args: [['x'], ['y']] },
         { name: 'keeps a whole replacement under a false condition', source: 'false && rec b; rec after', fragment: 'rec x; rec y', edits: (editor, at, fragment) => [editor.replaceCommand(at('Stmt', 'rec b'), fragment)], args: [['after']] },
-        { name: 'precedes a command under a false condition', source: 'false && rec c; rec after', fragment: 'rec p', edits: (editor, at, fragment) => [editor.precede(fragment, ';', at('Stmt', 'rec c'))], args: [['after']] },
-        { name: 'precedes a command with an alternative under a false condition', source: 'false && rec e; rec after', fragment: 'rec p', edits: (editor, at, fragment) => [editor.precede(fragment, '||', at('Stmt', 'rec e'))], args: [['after']] },
+        { name: 'precedes a command under a false condition', source: 'false && rec c; rec after', fragment: 'rec p', edits: (editor, at, fragment) => [editor.precede(at('Stmt', 'rec c'), ';', fragment)], args: [['after']] },
+        { name: 'precedes a command with an alternative under a false condition', source: 'false && rec e; rec after', fragment: 'rec p', edits: (editor, at, fragment) => [editor.precede(at('Stmt', 'rec e'), '||', fragment)], args: [['after']] },
         { name: 'replaces a command beside a pending heredoc', source: 'rec <<EOF; rec old\nbody\nEOF\n', fragment: 'rec new', edits: (editor, at, fragment) => [editor.replaceCommand(at('Stmt', 'rec old'), fragment)], args: [[], ['new']], input: 'body\n' },
-        { name: 'precedes a list as one', source: 'false || rec c; rec after', fragment: 'false', edits: (editor, at, fragment) => [editor.precede(fragment, '&&', at('Stmt', 'false || rec c;'))], args: [['after']] },
+        { name: 'precedes a list as one', source: 'false || rec c; rec after', fragment: 'false', edits: (editor, at, fragment) => [editor.precede(at('Stmt', 'false || rec c;'), '&&', fragment)], args: [['after']] },
         { name: 'pipes a list as one', source: 'false && true; rec after', fragment: 'rec piped', edits: (editor, at, fragment) => [editor.follow(at('Stmt', 'false && true;'), '|', fragment)], args: [['piped'], ['after']] },
         { name: 'pipes a negated command as one', source: '! rec a', fragment: 'rec b', edits: (editor, at, fragment) => [editor.follow(at('Stmt', '! rec a'), '|', fragment)], args: [['a'], ['b']] },
         { name: 'follows a command with a whole conditional script', source: 'false\nrec d', fragment: 'rec x; rec y', edits: (editor, at, fragment) => [editor.follow(at('Stmt', 'false'), '&&', fragment)], args: [['d']] },
@@ -55,7 +55,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
                 [named.bash, named.zsh],
                 Effect.fnUntraced(function* (dialect) {
                     const [script, replacement] = yield* Effect.all([shell.parse(source, { dialect }), shell.parse(fragment, { dialect })]);
-                    const edited = yield* shell.edit(script, (editor) => edits(editor, find(script), replacement));
+                    const edited = yield* script.edit((editor) => edits(editor, find(script), replacement));
                     const { exit, records } = yield* installedShell.run(edited.argv(), { X: 'value with spaces' });
                     return { exit, args: records.map(Struct.get('args')), input: records.map(Struct.get('input')).join('') };
                 }),
@@ -76,7 +76,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
                 [named.bash, named.zsh],
                 Effect.fnUntraced(function* (dialect) {
                     const script = yield* shell.parse(source, { dialect });
-                    const edited = yield* shell.edit(script, (editor, within) => [editor.nested(find(script)('Word', word), within(inner).replace(find(inner)('Word', target), ['it\'s "quoted"']))]);
+                    const edited = yield* script.edit((editor) => [editor.nested(find(script)('Word', word), inner, (inside) => inside.replace(find(inner)('Word', target), ['it\'s "quoted"']))]);
                     const { exit, records } = yield* installedShell.run(edited.argv());
                     return { exit, args: records.map(Struct.get('args')) };
                 }),
@@ -98,7 +98,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
         Effect.fnUntraced(function* ({ source, fragment = ':', edits, offset, kind }) {
             const [shell, { named }] = yield* Effect.all([Shell, InstalledDialects]);
             const [script, replacement] = yield* Effect.all([shell.parse(source, { dialect: named.bash }), shell.parse(fragment, { dialect: named.bash })]);
-            const { reason } = yield* Effect.flip(shell.edit(script, (editor) => edits(editor, find(script), replacement)));
+            const { reason } = yield* Effect.flip(script.edit((editor) => edits(editor, find(script), replacement)));
             assert.deepStrictEqual<unknown>(reason, { _tag: 'Edit', offset, kind });
         }),
     );
@@ -108,7 +108,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
         Effect.fnUntraced(function* () {
             const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
             const [script, next] = yield* Effect.all([shell.parse('rec a & rec b; wait', { dialect: named.bash }), shell.parse('rec next', { dialect: named.bash })]);
-            const edited = yield* shell.edit(script, (editor) => [editor.follow(find(script)('Stmt', 'rec a &'), ';', next)]);
+            const edited = yield* script.edit((editor) => [editor.follow(find(script)('Stmt', 'rec a &'), ';', next)]);
             const [calls, { records }] = yield* Effect.all([edited.invocations, installedShell.run(edited.argv())]);
             assert.deepStrictEqual(
                 calls.filter((call) => call.runs('rec')).map((call) => [Option.getOrNull(call.operand()), call.background]),
@@ -127,7 +127,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
         Effect.fnUntraced(function* () {
             const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
             const script = yield* shell.parse('wrap x=1', { dialect: named.bash });
-            const edited = yield* shell.edit(script, (editor) => [editor.remove(find(script)('Word', 'wrap'))]);
+            const edited = yield* script.edit((editor) => [editor.remove(find(script)('Word', 'wrap'))]);
             const { exit } = yield* installedShell.run(edited.argv());
             assert.deepStrictEqual([edited.tree.nodes('Assign'), edited.tree.nodes('Word').map((word) => edited.expand(word).text), exit], [[], [Option.some('x=1')], 127]);
         }),
@@ -138,7 +138,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
         Effect.fnUntraced(function* () {
             const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
             const [script, inner] = yield* Effect.all([shell.parse("rec <<-'EOF'\n\trec old\n\tEOF\n", { dialect: named.bash }), shell.parse('rec old\n', { dialect: named.bash })]);
-            const edited = yield* shell.edit(script, (editor, within) => [editor.nested(find(script)('Word', '\trec old\n\tEOF'), within(inner).replace(find(inner)('Word', 'old'), [Redacted.make('sample', { label: 'example' })]))]);
+            const edited = yield* script.edit((editor) => [editor.nested(find(script)('Word', '\trec old\n\tEOF'), inner, (inside) => inside.replace(find(inner)('Word', 'old'), [Redacted.make('sample', { label: 'example' })]))]);
             const { records } = yield* installedShell.run(edited.argv());
             assert.deepStrictEqual(records.map(Struct.pick(['args', 'input'])), [{ args: [], input: 'rec sample\n' }]);
             assert.strictEqual(edited.toString(), "rec <<-'EOF'\n\trec <redacted:example>\n\tEOF\n");
@@ -150,7 +150,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
         Effect.fnUntraced(function* () {
             const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
             const script = yield* shell.script(named.bash)`rec ${Redacted.make('old', { label: 'example' })} visible`;
-            const edited = yield* shell.edit(script, (editor) => [editor.replace(find(script)('Word', 'old'), ['new'])]);
+            const edited = yield* script.edit((editor) => [editor.replace(find(script)('Word', 'old'), ['new'])]);
             const { records } = yield* installedShell.run(edited.argv());
             assert.deepStrictEqual(records.map(Struct.get('args')), [['new', 'visible']]);
             assert.strictEqual(edited.toString(), 'rec <redacted:example> visible');

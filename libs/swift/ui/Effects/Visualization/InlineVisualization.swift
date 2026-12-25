@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
+internal import MemberwiseInit
 public import SwiftUI
 internal import simd
 
@@ -13,19 +14,9 @@ internal enum InlineFunction: String, EffectFunction {
 }
 
 public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
-    public enum Axis: Equatable, Sendable {
-        case horizontal
-        case vertical
-    }
-
-    public struct Glyph: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Glyph: Equatable, Sendable {
         public let span: Range<Float>
         public let index: UInt32
-
-        public init(span: Range<Float>, index: UInt32) {
-            self.span = span
-            self.index = index
-        }
     }
 
     public struct Line: Equatable, Sendable {
@@ -33,12 +24,8 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
         public let glyphs: [Glyph]
 
         public init(span: Range<Float>, glyphs: [Glyph]) {
-            let ordered = glyphs.filter { glyph in !glyph.span.isEmpty && glyph.span.lowerBound.isFinite && glyph.span.upperBound.isFinite }.sorted { first, second in
-                first.span.lowerBound < second.span.lowerBound
-            }
-            precondition(ordered.adjacentPairs().allSatisfy { first, second in first.span.upperBound <= second.span.lowerBound })
             self.span = span
-            self.glyphs = ordered
+            self.glyphs = glyphs.separated(by: \.span).map { glyph, span in Glyph(span: span, index: glyph.index) }
         }
     }
 
@@ -75,9 +62,7 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     }
 
     public init(elapsed: Float, stagger: Float, duration: Float, lines: [Line] = [], axis: Axis = .horizontal, profile: Profile = .fade) {
-        let ordered = lines.filter { line in !line.span.isEmpty && !line.glyphs.isEmpty }.sorted { first, second in first.span.lowerBound < second.span.lowerBound }
-        precondition(ordered.adjacentPairs().allSatisfy { first, second in first.span.upperBound <= second.span.lowerBound })
-        self.lines = ordered
+        self.lines = lines.filter { line in !line.glyphs.isEmpty }.separated(by: \.span).map { line, span in Line(span: span, glyphs: line.glyphs) }
         self.elapsed = elapsed.isFinite ? elapsed : 0
         self.stagger = stagger.isFinite ? max(stagger, 0) : 0
         self.duration = duration.isFinite ? max(duration, Float.ulpOfOne) : Float.ulpOfOne
@@ -143,7 +128,7 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     }
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-        let (distance, radius, grain, softness) = budget.sampleScale == 1 && !budget.prefersTransitionCrossfade ? profile.controls : Profile.fade.controls
+        let (distance, radius, grain, softness) = budget.prefersTransitionCrossfade ? Profile.fade.controls : profile.controls
         let reach = CGFloat(abs(distance) + radius)
         let offsets = lines.map(\.glyphs.count).reductions(0, +)
         let rows = zip(lines, offsets.adjacentPairs()).flatMap { line, offset in [line.span.lowerBound, line.span.upperBound, Float(offset.0), Float(offset.1)] }
@@ -178,12 +163,11 @@ public struct RadialGaugeEffect: DrawnEffect {
         tickColor: Color = .primary, glowRadius: Float = 0, glowOpacity: Float = 0, glowFalloff: Float = 3, overflowTrackOpacity: Float = 0.7,
         widthLimit: (oneTurn: Float, twoTurns: Float) = (0.5, 0.22)
     ) {
-        precondition(range.lowerBound.isFinite && range.upperBound.isFinite && range.upperBound > range.lowerBound && !ramp.isEmpty)
         self.value = value.isFinite ? value : range.lowerBound
         self.range = range
         self.start = start.radians.isFinite ? start : .zero
         self.width = width.isFinite ? max(width, 0) : 0
-        self.ramp = ramp
+        self.ramp = ramp.isEmpty ? [.clear] : ramp
         self.track = track
         self.tickCount = tickCount
         self.tickLength = tickLength.isFinite ? max(tickLength, 0) : 0
@@ -198,7 +182,7 @@ public struct RadialGaugeEffect: DrawnEffect {
     public var authoredColors: Set<Color> { Set(ramp + [track, tickColor]) }
 
     public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let progress = Float(min(max((Double(value) - Double(range.lowerBound)) / (Double(range.upperBound) - Double(range.lowerBound)), 0), 2))
+        let progress = min(max(range.share(of: value), 0), 2)
         let turn = Float(start.radians.truncatingRemainder(dividingBy: 2 * Double.pi) / (2 * Double.pi))
         let pixel = Float(context.pixelLength)
         let available = max(0, Float(min(size.width, size.height)) * 0.5 - tickLength - max(pixel, glowRadius))
@@ -222,11 +206,10 @@ public struct ImageComparisonEffect: InlineSurfaceEffect {
     public let ramp: [Color]
 
     public init(candidate: Image, mode: RasterVisualization.Comparison, ramp: [Color], normalizedAlignment: CGAffineTransform = .identity) {
-        precondition(!ramp.isEmpty)
         self.candidate = candidate
         self.mode = mode
         alignment = normalizedAlignment
-        self.ramp = ramp
+        self.ramp = ramp.isEmpty ? [.clear] : ramp
     }
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {

@@ -1,106 +1,65 @@
-internal import Benchmark
 internal import BenchmarkSupport
 internal import Concurrency
-internal import Encoding
 internal import Foundation
 internal import JSONRPC
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [INPUTS] --------------------------------------------------------------------------
 
-private func envelope(_ index: Int) -> JSONValue {
-    switch index % 3 {
-    case 0: .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(index)), "method": .string("window.focus"), "params": .object(["windowId": .integer(Int128(index * 17)), "raise": .bool(true)])])
-    case 1: .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(index)), "result": .object(["ok": .bool(true), "frame": .array([.integer(0), .integer(0), .integer(1_280), .integer(800)])])])
-    default:
-        .object([
-            "jsonrpc": .string("2.0"), "id": .integer(Int128(index)),
-            "error": .object(["code": .integer(Int128(JSONRPCError.ErrorObject.Code.invalidParams)), "message": .string("invalid params \(index)")])
-        ])
+private struct Addition: Codable, Sendable {
+    let left: Int
+    let right: Int
+}
+
+private enum Call: Decodable, Sendable { case add(Addition) }
+
+private let add = RemoteMethod<Addition, Int>("add")
+
+@Sendable private func answer(_ call: Call) -> Server.Response {
+    switch call {
+    case .add(let addition): .value(addition.left + addition.right)
     }
 }
 
-private func transportChunks(frames: Int, chunkBytes: Int) throws(CodingError) -> [Data] {
-    let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
-    let stream = try (0..<frames).map { index throws(CodingError) in try JSONLines.encode(envelope(index), using: encoder) }.reduce(into: Data()) { stream, line in stream.append(line) }
-    return stride(from: 0, to: stream.count, by: chunkBytes).map { start in Data(stream[start..<min(start + chunkBytes, stream.count)]) }
-}
-
-private func faults(_ count: Int) -> [JSONRPCError] {
-    (0..<count).map { index in
-        let reason: JSONRPCError.Reason =
-            switch index % 6 {
-            case 0: .refused(.init(code: -32_000 - index % 100, message: "refused-\(index)", data: .integer(Int128(index))))
-            case 1: .timedOut(.milliseconds(100 + index))
-            case 2: .overflow(limit: 16_384)
-            case 3: .atCapacity
-            case 4: .closed
-            default: .cancelled
-            }
-        return JSONRPCError(reason)
-    }
-}
-
-private func failures(_ count: Int) -> [any Error] {
-    (0..<count).map { index -> any Error in
-        switch index % 5 {
-        case 0: CancellationError()
-        case 1: DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "frame \(index)"))
-        case 2: EncodingError.invalidValue(index, EncodingError.Context(codingPath: [], debugDescription: "frame \(index)"))
-        case 3: JSONRPCError(.closed)
-        default: URLError(.networkConnectionLost)
-        }
-    }
+private func connected() async throws(any Error) -> Connection<JSONRPCError> {
+    let socket = URL(filePath: "/tmp/\(String(UInt64.random(in: .min ... .max), radix: 36)).sock")
+    let (readiness, ready) = AsyncThrowingStream<Void, any Error>.makeStream()
+    let server = Server(on: .socket(socket), onReady: { ready.yield() }, answer)
+    let connection = Connection(to: .socket(socket), failure: \.self)
+    Task { do { try await server.run() } catch { ready.finish(throwing: error) } }
+    _ = try await readiness.first { _ in true }
+    Task { do { try await connection.run() } catch { ready.finish(throwing: error) } }
+    return connection
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
-    Benchmark.defaultConfiguration = Measurement.current.configuration()
-    let load = 1_024
-    [1, 4, 16].forEach { subscribers in
-        Benchmark("Broadcast.yield", configuration: .init(tags: ["subscribers": "\(subscribers)", "messages": "\(load)"])) { benchmark, payloads in
-            let broadcast = Broadcast<UInt64>()
-            let streams = (0..<subscribers).map { _ in broadcast.stream(bufferingPolicy: .bufferingOldest(payloads.count)) }
-            let received = await withTaskGroup { group in
-                streams.forEach { stream in group.addTask { await stream.reduce(0) { received, _ in received + 1 } } }
-                benchmark.startMeasurement()
-                payloads.forEach(broadcast.yield)
+    [1, 16].forEach { count in
+        BenchmarkCase("broadcast-messages", "drained", count, "readers", moves: [.counted, .timed]) { _ in
+            Array(0..<1_024)
+        } run: { messages in
+            let broadcast = Broadcast<Int>()
+            let streams = (0..<count).map { _ in broadcast.stream(bufferingPolicy: .bufferingOldest(messages.count)) }
+            return await withTaskGroup(of: Int.self) { group in
+                streams.forEach { stream in group.addTask { await stream.reduce(0) { sum, message in sum + message } } }
+                messages.forEach(broadcast.yield)
                 broadcast.finish()
-                return await group.reduce(0, +)
+                return await group.reduce(into: []) { sums, sum in sums.append(sum) }
             }
-            benchmark.stopMeasurement()
-            switch received {
-            case subscribers * payloads.count: blackHole(received)
-            default: benchmark.error("Broadcast delivered \(received) of \(subscribers * payloads.count) messages")
+        } check: { messages, sums in
+            sums == Array(repeating: messages.count * (messages.count - 1) / 2, count: count)
+        }.register()
+    }
+    [1, 64].forEach { count in
+        BenchmarkCase("answer-requests", "socket", count, "concurrent", moves: [.timed]) { _ in
+            try await connected()
+        } run: { connection in
+            try await withThrowingTaskGroup(of: Int.self) { group in
+                (0..<count).map { left in Addition(left: left, right: 1_000) }.forEach { addition in group.addTask { try await connection.request(add, addition) } }
+                return try await group.reduce(into: Set<Int>()) { sums, sum in sums.insert(sum) }
             }
-        } setup: {
-            (0..<UInt64(load)).map { index in index &* 0x9E37_79B9_7F4A_7C15 }
-        }
-    }
-    [64, 4_096].forEach { chunkBytes in
-        Benchmark("JSONLines.chunks", configuration: .init(tags: ["frames": "\(load)", "chunkBytes": "\(chunkBytes)"])) { benchmark, chunks in
-            let (source, feed) = AsyncStream<Data>.makeStream()
-            chunks.forEach { chunk in feed.yield(chunk) }
-            feed.finish()
-            benchmark.startMeasurement()
-            let frames = try await JSONLines.chunks(source, maxBytes: 16_384).reduce(0) { framed, _ in framed + 1 }
-            benchmark.stopMeasurement()
-            switch frames {
-            case load: blackHole(frames)
-            default: benchmark.error("JSONLines framed \(frames) of \(load) messages")
-            }
-        } setup: {
-            try transportChunks(frames: load, chunkBytes: chunkBytes)
-        }
-    }
-    Benchmark("JSONRPCError.encode", configuration: .init(tags: ["faults": "\(load)"])) { _, fixture in
-        blackHole(try fixture.faults.map { fault throws(CodingError) in try JSONLines.encode(EncodedError(error: fault, causes: .nest), using: fixture.encoder) })
-    } setup: {
-        (faults: faults(load), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
-    }
-    Benchmark("JSONRPCError.reason", configuration: .init(tags: ["failures": "\(load)"])) { _, input in
-        blackHole(input.map(JSONRPCError.reason(classifying:)))
-    } setup: {
-        failures(load)
+        } check: { _, sums in
+            sums == Set(1_000..<1_000 + count)
+        }.register()
     }
 }

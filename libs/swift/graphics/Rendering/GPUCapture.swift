@@ -1,34 +1,21 @@
 public import Foundation
-public import Metal
+internal import Metal
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public enum GPUCapture: Sendable {
-    public static func isCaptureDevice(_ device: any MTLDevice) -> Bool { MTLCaptureManager.shared().isCapturing || device.name.localizedCaseInsensitiveContains("capture") }
+extension MTLDevice { var isCaptured: Bool { String(describing: type(of: self)).hasPrefix("Capture") } }
 
-    public static func makeWholePassScope(commandQueue: any MTL4CommandQueue, label: String? = nil) -> any MTLCaptureScope {
-        let scope = MTLCaptureManager.shared().makeCaptureScope(commandQueue: commandQueue)
-        scope.label = label
-        return scope
-    }
-
-    public static func startTrace(scope: any MTLCaptureScope, outputURL: URL) throws(RenderingError) {
+extension FrameRing {
+    public func captured<Value>(to url: URL, _ body: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
         let manager = MTLCaptureManager.shared()
-        let destination = MTLCaptureDestination.gpuTraceDocument
-        switch manager.supportsDestination(destination) ? destination : nil {
-        case let supported?:
-            let descriptor = MTLCaptureDescriptor()
-            descriptor.captureObject = scope
-            descriptor.destination = supported
-            descriptor.outputURL = outputURL
-            try RenderingError.bridging(as: RenderingError.Reason.captureFailed) { try manager.startCapture(with: descriptor) }
-        case nil: throw .init(.captureUnsupported(destination))
-        }
-    }
-
-    public static func stopTrace() {
-        let manager = MTLCaptureManager.shared()
-        let stop = manager.isCapturing ? manager.stopCapture : nil
-        stop?()
+        let descriptor = MTLCaptureDescriptor()
+        descriptor.captureObject = commandQueue
+        descriptor.destination = .gpuTraceDocument
+        descriptor.outputURL = url
+        try RenderingError.bridging(as: RenderingError.captureFailed) { try manager.startCapture(with: descriptor) }
+        defer { manager.stopCapture() }
+        let outcome = await Result { () async throws(RenderingError) in try await body() }
+        try await drained()
+        return try outcome.get()
     }
 }

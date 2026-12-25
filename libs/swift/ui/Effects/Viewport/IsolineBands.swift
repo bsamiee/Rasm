@@ -1,30 +1,19 @@
 public import CoreGraphics
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct IsolineBands: InlineSurfaceEffect {
+@MemberwiseInit(.public) public struct IsolineBands: InlineSurfaceEffect {
     public let interval: Float
-    public let origin: Float
     public let indexEvery: Int
     public let lineWidth: Float
-    public let indexWidthScale: Float
     public let bandFill: Float
     public let low: Color
     public let high: Color
     public let ink: Color
-
-    public init(interval: Float, indexEvery: Int, lineWidth: Float, bandFill: Float, low: Color, high: Color, ink: Color, origin: Float = 0, indexWidthScale: Float = 1.8) {
-        self.interval = interval
-        self.origin = origin
-        self.indexEvery = indexEvery
-        self.lineWidth = lineWidth
-        self.indexWidthScale = indexWidthScale
-        self.bandFill = bandFill
-        self.low = low
-        self.high = high
-        self.ink = ink
-    }
+    public var origin: Float = 0
+    public var indexWidthScale: Float = 1.8
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
         let pixel = context.pixelLength

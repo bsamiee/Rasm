@@ -1,17 +1,18 @@
-import type { Client, DeserializerConfig, RuleRegistry, SchemaInfo, SerdeType, Serializer, SerializerConfig } from '@confluentinc/schemaregistry';
+import type { Client, Deserializer, DeserializerConfig, RuleRegistry, SchemaInfo, SerdeType, Serializer, SerializerConfig } from '@confluentinc/schemaregistry';
 import { Data, Effect, Formatter, Schema, SchemaGetter, SchemaIssue } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Serde<Members> = new (client: Client, serdeType: SerdeType, config: SerializerConfig & DeserializerConfig, rules?: RuleRegistry) => Members;
+type Serde<Instance> = new (client: Client, serdeType: SerdeType, config: SerializerConfig & DeserializerConfig, rules?: RuleRegistry) => Instance;
 
-class SchemaFormat<A, RD = never, RE = never> extends Data.Class<{
-    readonly info: SchemaInfo & { readonly schemaType: string };
-    readonly message: Schema.Codec<A, unknown, RD, RE>;
-    readonly Serializer: Serde<{ serialize(topic: string, message: unknown, headers?: Record<string, unknown>): Promise<Uint8Array>; getSchemaId(...request: Parameters<Serializer['getSchemaId']>): ReturnType<Serializer['getSchemaId']> }>;
-    readonly Deserializer: Serde<{ deserialize(topic: string, payload: Uint8Array, headers?: Record<string, unknown>): Promise<unknown> }>;
-    readonly config: object;
-}> {
+interface MessageSerializer extends Serializer {
+    readonly serialize: Serializer['serialize'];
+}
+interface MessageDeserializer extends Deserializer {
+    readonly deserialize: Deserializer['deserialize'];
+}
+
+class SchemaFormat<A, RD = never, RE = never> extends Data.Class<{ readonly info: SchemaInfo & { readonly schemaType: string }; readonly message: Schema.Codec<A, unknown, RD, RE>; readonly Serializer: Serde<MessageSerializer>; readonly Deserializer: Serde<MessageDeserializer>; readonly config: object }> {
     protected static readonly encodeDefinition = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
     protected static readonly attempt = <Input, Output>(run: (input: Input) => Output) =>

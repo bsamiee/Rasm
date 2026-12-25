@@ -1,9 +1,10 @@
+import { translate } from '@rasm/intl/translate';
 import { PanZoom } from '@rasm/web-motion/gestures/pan-zoom';
 import { Effect, MutableRef, Number, Option, Record, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema, View } from 'effect/ui';
 import { Html, HtmlKeyboard, HtmlMount } from 'effect/ui/html';
 import { Toolbar, ToolbarProps } from 'effect/ui/kit';
-import { Messages } from '#/messages';
+import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -17,7 +18,7 @@ const State = Schema.Struct({ scale: Schema.Finite, x: Schema.Finite, y: Schema.
 
 const Options = Schema.Struct({
     step: Schema.Finite.check(Schema.isGreaterThan(1)),
-    wheel: PanZoom.Options.fields.wheel,
+    wheelSpeed: PanZoom.Args.fields.wheelSpeed,
     bounds: Schema.Struct({ minimum: Schema.Finite.check(Schema.isGreaterThan(0)), maximum: Schema.Finite }),
     keys: Schema.Boolean,
     toolbar: Schema.optionalKey(Schema.Struct({ orientation: ToolbarProps.fields.orientation, loopFocus: ToolbarProps.fields.loopFocus })),
@@ -29,6 +30,8 @@ const Events = UiSchema.TaggedEnum({ Changed: { scale: Schema.Finite, x: Schema.
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const texts = translate('en', { zoom: 'Zoom', zoomIn: 'Zoom in', zoomOut: 'Zoom out', zoomReset: 'Reset zoom' }, { ar: { zoom: 'التكبير', zoomIn: 'تكبير', zoomOut: 'تصغير', zoomReset: 'إعادة ضبط التكبير' }, fa: { zoom: 'بزرگ‌نمایی', zoomIn: 'بزرگ‌نمایی بیشتر', zoomOut: 'کوچک‌نمایی', zoomReset: 'بازنشانی بزرگ‌نمایی' } });
+
 // --- [TRANSFORMS]
 
 const room = ({ scale, content, frame }: typeof State.Type) => ({ x: Number.max(0, scale * content.width - frame.width) / 2, y: Number.max(0, scale * content.height - frame.height) / 2 });
@@ -37,12 +40,9 @@ const clamp = (s: typeof State.Type, l = room(s)) => State.make({ ...s, x: Numbe
 
 const apply = (m: typeof State.Type, action: typeof Action.Type, bounds: (typeof Options.Type)['bounds']): typeof State.Type =>
     Action.match(action, {
-        Moved: ({ change: { origin, factor, delta } }) => {
-            const scale = Number.clamp(m.scale * factor, bounds);
-            const ratio = scale / m.scale;
-            const x = origin.x - m.frame.width / 2;
-            const y = origin.y - m.frame.height / 2;
-            return clamp(State.make({ ...m, scale, x: x + delta.x - ratio * (x - m.x), y: y + delta.y - ratio * (y - m.y) }));
+        Moved: ({ change }) => {
+            const { x, y, scale } = PanZoom.apply({ ...change, origin: { x: change.origin.x - m.frame.width / 2, y: change.origin.y - m.frame.height / 2 }, factor: Number.clamp(m.scale * change.factor, bounds) / m.scale }, m);
+            return clamp(State.make({ ...m, x, y, scale }));
         },
         Reset: () => clamp(State.make({ ...m, scale: Number.clamp(1, bounds), x: 0, y: 0 })),
         Measured: ({ box, size }) => clamp(State.make({ ...m, [box]: size })),
@@ -52,7 +52,7 @@ const transform = ({ x, y, scale }: Pick<typeof State.Type, 'x' | 'y' | 'scale'>
 
 // --- [GESTURES]
 
-const Frame = Mount.makeStream('ViewportFrame', { args: { gesture: PanZoom.Options, bounds: Options.fields.bounds, state: State } }, (node: HTMLElement, initial, changes) => {
+const Frame = Mount.makeStream('ViewportFrame', { args: { gesture: PanZoom.Args, bounds: Options.fields.bounds, state: State } }, (node: HTMLElement, initial, changes) => {
     const latest = MutableRef.make(initial);
     const surface = node.querySelector<HTMLElement>('[data-viewport-surface]');
     const show = (change: Option.Option<typeof PanZoom.Change.Type>) =>
@@ -65,9 +65,9 @@ const Frame = Mount.makeStream('ViewportFrame', { args: { gesture: PanZoom.Optio
         changes.pipe(
             Stream.tap((next) => Effect.sync(() => MutableRef.set(latest, next))),
             Stream.map(Struct.get('gesture')),
-            Stream.changesWith(Schema.toEquivalence(PanZoom.Options)),
+            Stream.changesWith(Schema.toEquivalence(PanZoom.Args)),
             (gestures) => PanZoom.stream(node, initial.gesture, gestures),
-            Stream.flatMap(PanZoom.Event.match({ Previewed: ({ change }) => Option.some(change).pipe(show, Stream.fromEffectDrain), Committed: ({ change }) => Stream.succeed(Action.Moved({ change })), Cancelled: () => Option.none().pipe(show, Stream.fromEffectDrain) })),
+            Stream.flatMap(PanZoom.Event.match({ Tapped: () => Stream.empty, Previewed: ({ change }) => Option.some(change).pipe(show, Stream.fromEffectDrain), Committed: ({ change }) => Stream.succeed(Action.Moved({ change })), Cancelled: () => Option.none().pipe(show, Stream.fromEffectDrain) })),
         ),
     );
 });
@@ -77,7 +77,7 @@ const Surface = Mount.makeStream('ViewportSurface', {}, (node: HTMLElement) => H
 // --- [COMPONENT]
 
 const Viewport = Object.assign(
-    Html.component({ name: 'Viewport', props: Options, model: State, message: Action, events: Events, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
+    Html.component({ name: 'Viewport', props: Options, model: State, message: Action, events: Events, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
         init: ($) => State.make({ scale: Number.clamp(1, $.props.bounds), x: 0, y: 0, frame: { width: 0, height: 0 }, content: { width: 0, height: 0 } }),
         update: ($, action) => {
             const next = apply($.model, action, $.props.bounds);
@@ -86,7 +86,7 @@ const Viewport = Object.assign(
         parts: (p, model) => {
             const { step, bounds, keys, toolbar } = p.props;
             const { width, height } = model.frame;
-            const messages = Messages.builtin(p.reads.locale);
+            const messages = texts(p.reads.locale);
             const limits = room(model);
             const pannable = limits.x > 0 || limits.y > 0;
             const moved = (factor: number, x = 0, y = 0) => Action.Moved({ change: PanZoom.Change.make({ factor, delta: { x, y }, origin: { x: width / 2, y: height / 2 } }) });
@@ -103,7 +103,7 @@ const Viewport = Object.assign(
                         scale: model.scale,
                         labels: { zoom: messages.zoom, zoomIn: messages.zoomIn, zoomOut: messages.zoomOut, reset: messages.zoomReset },
                         frame: p.part('div', (b) => {
-                            const own = b.attrs({ id: p.id('frame'), tabindex: keys ? '0' : undefined, 'data-viewport': '', 'data-pannable': pannable ? '' : undefined }).onMount(Frame({ gesture: { pan: pannable, ...Struct.pick(p.props, ['wheel']) }, bounds, state: model }));
+                            const own = b.attrs({ id: p.id('frame'), tabindex: keys ? '0' : undefined, 'data-viewport': '', 'data-pannable': pannable ? '' : undefined }).onMount(Frame({ gesture: { pan: pannable, ...Struct.pick(p.props, ['wheelSpeed']) }, bounds, state: model }));
                             return keys ? own.on('keydown', HtmlKeyboard.shortcuts(shortcuts), { preventDefault: true }) : own;
                         }),
                         surface: p.part('div', (b) => b.attrs({ 'data-viewport-surface': '', style: `transform:${transform(model)}` }).onMount(Surface())),

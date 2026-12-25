@@ -14,6 +14,10 @@ const oklch = (color: Color) => {
     return { lightness: lightness ?? Number.NaN, chroma: chroma ?? Number.NaN, hue: hue ?? Number.NaN };
 };
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Component = Schema.NullOr(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const LIGHT = Color.of(spaces.sRGB_Linear, [0.8, 0.8, 0.8]);
@@ -32,7 +36,7 @@ describe(Color, () => {
     it.each(['not-a-color', '', 'oklch(65% 0.15)'])('refuses CSS text %j without reporting it as a fault', (input) => {
         const error = Color.parse(input).pipe(Result.flip, Result.getOrThrow);
         assert.deepStrictEqual([error.reason._tag, error.subject, error[ErrorReporter.severity], error[ErrorReporter.ignore]], ['Parse', input, 'Info', true]);
-        assert.isTrue(Result.isFailure(Schema.decodeResult(Color.FromInput)(input)));
+        assert.isTrue(Result.isFailure(Schema.decodeResult(Color.Input)(input)));
     });
 
     it.each([
@@ -40,6 +44,13 @@ describe(Color, () => {
         { mode: 'overlay', expected: [0.875, 0.48, 0.24] },
     ] as const)('blends by the $mode formula of W3C Compositing Level 1', ({ mode, expected }) => {
         assert.deepStrictEqual(deviations(Color.blend([Color.of(spaces.sRGB, [0.75, 0.3, 0.2]), Color.of(spaces.sRGB, [0.75, 0.8, 0.6])], mode).coords, expected, 1e-9), []);
+    });
+
+    it('blends colors of a wide gamut in that gamut', () => {
+        const red = Color.of(spaces.P3, [1, 0, 0]);
+        const blended = Color.blend([Color.white, red], 'multiply');
+        assert.strictEqual(blended.space, spaces.P3);
+        assert.deepStrictEqual(deviations(blended.coords, red.coords, 1e-9), []);
     });
 
     it.each([
@@ -56,6 +67,11 @@ describe(Color, () => {
         assert.strictEqual(shown.alpha, 1);
         assert.deepStrictEqual(deviations(shown.coords, [0.5, 0.5, 0.5], 1e-9), []);
         assert.closeTo(veil.contrast(Color.white), 3.97665, 1e-5);
+    });
+
+    it.prop('paints a component or an alpha a color leaves out as zero', { coords: Schema.Tuple([Component, Component, Component]), alpha: Component }, ({ coords: [red, green, blue], alpha }) => {
+        const shown = (color: Color) => [...color.compositeOver(Color.white).components(), color.contrast(Color.white)];
+        assert.deepStrictEqual(shown(Color.of(spaces.sRGB, [red, green, blue], alpha)), shown(Color.of(spaces.sRGB, [red ?? 0, green ?? 0, blue ?? 0], alpha ?? 0)));
     });
 
     it.each([
@@ -79,11 +95,13 @@ describe(Color, () => {
         { algorithm: 'Lstar', name: 'black on white', text: Color.black, background: Color.white, expected: 100 },
         { algorithm: 'DeltaPhi', name: 'black on white', text: Color.black, background: Color.white, expected: 100 * Math.SQRT2 - 40 },
     ] as const)('measures $algorithm contrast of $name as $expected', ({ algorithm, text, background, expected }) => {
-        assert.closeTo(text.contrast(background, algorithm), expected, 1e-3);
+        assert.closeTo(text.contrast(background, { algorithm }), expected, 1e-3);
     });
 
     it('moves a color to the lightness where it first meets a contrast level, keeping it chromatic and in gamut', () => {
-        const solved = Color.of(spaces.sRGB, [0.45, 0.58, 0.92]).withContrast([Color.white], { level: { WCAG21: 7 } });
+        const solved = Color.of(spaces.sRGB, [0.45, 0.58, 0.92])
+            .withContrast([Color.white], { level: { WCAG21: 7 } })
+            .pipe(Result.getOrThrow);
         assert.isAtLeast(solved.contrast(Color.white), 7);
         assert.closeTo(solved.contrast(Color.white), 7, 1e-2);
         assert.isTrue(solved.inGamut(spaces.sRGB));
@@ -91,19 +109,21 @@ describe(Color, () => {
     });
 
     it('finds the lightness between two backdrops that reads on both, where neither black nor white does', () => {
-        const solved = Color.of(spaces.sRGB, [0.95, 0.75, 0.75]).withContrast([Color.black, Color.white], { level: { WCAG21: 4.5 } });
+        const solved = Color.of(spaces.sRGB, [0.95, 0.75, 0.75])
+            .withContrast([Color.black, Color.white], { level: { WCAG21: 4.5 } })
+            .pipe(Result.getOrThrow);
         assert.isAtLeast(solved.contrast(Color.black), 4.5);
         assert.isAtLeast(solved.contrast(Color.white), 4.5);
     });
 
-    it('takes the extreme with the most contrast where no lightness meets the level', () => {
-        assert.closeTo(
-            Color.of(spaces.sRGB, [0.5, 0.5, 0.5])
-                .withContrast([Color.white], { level: { WCAG21: 22 } })
-                .contrast(Color.white),
-            21,
-            1e-3,
-        );
+    it('states what no lightness meets, and holds the color that comes closest', () => {
+        const { reason, closest } = Color.of(spaces.sRGB, [0.5, 0.5, 0.5])
+            .withContrast([Color.white], { level: { WCAG21: 22 } })
+            .pipe(Result.flip, Result.getOrThrow);
+        assert.strictEqual(closest?.toHex(), '#000000');
+        assert(reason._tag === 'Unsolved');
+        assert.deepStrictEqual([reason.measure, reason.required], ['WCAG21', 22]);
+        assert.closeTo(reason.reached, 21, 1e-3);
     });
 
     it('measures CIEDE2000 unless asked for another difference', () => {

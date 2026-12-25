@@ -1,0 +1,156 @@
+id: no-unchained-optional
+snapshots:
+  "func close() async throws { switch session { case let session?: try await session.link.close(); case nil: break } }":
+    labels:
+    - source: "switch session { case let session?: try await session.link.close(); case nil: break }"
+      style: primary
+      start: 28
+      end: 113
+    - source: break
+      style: secondary
+      start: 106
+      end: 111
+    - source: "case nil: break"
+      style: secondary
+      start: 96
+      end: 111
+    - source: let
+      style: secondary
+      start: 50
+      end: 53
+    - source: session
+      style: secondary
+      start: 54
+      end: 61
+    - source: let session?
+      style: secondary
+      start: 50
+      end: 62
+    - source: session
+      style: secondary
+      start: 74
+      end: 81
+    - source: session.link
+      style: secondary
+      start: 74
+      end: 86
+    - source: session.link.close
+      style: secondary
+      start: 74
+      end: 92
+    - source: session.link.close()
+      style: secondary
+      start: 74
+      end: 94
+    - source: await session.link.close()
+      style: secondary
+      start: 68
+      end: 94
+    - source: try await session.link.close()
+      style: secondary
+      start: 64
+      end: 94
+    - source: try await session.link.close();
+      style: secondary
+      start: 64
+      end: 95
+    - source: "case let session?: try await session.link.close();"
+      style: secondary
+      start: 45
+      end: 95
+  "func close() { switch find(id) { case .some(let session): session.isOpen = false; case .none: () } }":
+    labels:
+    - source: "switch find(id) { case .some(let session): session.isOpen = false; case .none: () }"
+      style: primary
+      start: 15
+      end: 98
+    - source: ()
+      style: secondary
+      start: 94
+      end: 96
+    - source: "case .none: ()"
+      style: secondary
+      start: 82
+      end: 96
+    - source: let
+      style: secondary
+      start: 44
+      end: 47
+    - source: session
+      style: secondary
+      start: 48
+      end: 55
+    - source: .some(let session)
+      style: secondary
+      start: 38
+      end: 56
+    - source: session
+      style: secondary
+      start: 58
+      end: 65
+    - source: session.isOpen
+      style: secondary
+      start: 58
+      end: 72
+    - source: session.isOpen
+      style: secondary
+      start: 58
+      end: 72
+    - source: session.isOpen = false
+      style: secondary
+      start: 58
+      end: 80
+    - source: session.isOpen = false;
+      style: secondary
+      start: 58
+      end: 81
+    - source: "case .some(let session): session.isOpen = false;"
+      style: secondary
+      start: 33
+      end: 81
+  "func close() { switch session { case let session?: session.close(); case nil: () } }":
+    labels:
+    - source: "switch session { case let session?: session.close(); case nil: () }"
+      style: primary
+      start: 15
+      end: 82
+    - source: ()
+      style: secondary
+      start: 78
+      end: 80
+    - source: "case nil: ()"
+      style: secondary
+      start: 68
+      end: 80
+    - source: let
+      style: secondary
+      start: 37
+      end: 40
+    - source: session
+      style: secondary
+      start: 41
+      end: 48
+    - source: let session?
+      style: secondary
+      start: 37
+      end: 49
+    - source: session
+      style: secondary
+      start: 51
+      end: 58
+    - source: session.close
+      style: secondary
+      start: 51
+      end: 64
+    - source: session.close()
+      style: secondary
+      start: 51
+      end: 66
+    - source: session.close();
+      style: secondary
+      start: 51
+      end: 67
+    - source: "case let session?: session.close();"
+      style: secondary
+      start: 32
+      end: 67

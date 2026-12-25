@@ -3,7 +3,7 @@ import { assert, layer } from '@effect/vitest';
 import { Database } from '@rasm/database/database';
 import { Clickhouse } from '@rasm/database/dialects/clickhouse';
 import { Table } from '@rasm/database/schema/table';
-import { containerImages } from '@rasm/testing/container-images';
+import manifest from '@rasm/testing/package.json' with { type: 'json' };
 import { ClickHouseContainer, type StartedClickHouseContainer } from '@testcontainers/clickhouse';
 import { Array, BigDecimal, Context, DateTime, Effect, Layer, Logger, Number, Option, Predicate, Queue, Record, Ref, References, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
@@ -75,6 +75,8 @@ const metrics = Table.make('metricEvents', {
     points: Schema.Struct({ name: Schema.String, score: Schema.Finite }).pipe(Schema.Array, Schema.fromJsonString),
     note: Schema.NullOr(Schema.String),
 });
+const amounts = Table.make('amounts', { id: Schema.String, amount: Schema.BigDecimalFromString });
+const plans = Table.make('plans', { id: Table.Uuid, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })), plan: Schema.String }, { generated: { plan: { from: 'body', path: ['plan'] } } });
 class Server extends Context.Service<Server, { readonly container: StartedClickHouseContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/dialects/clickhouse.test/Server') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -165,7 +167,7 @@ const releasedStatements = [
     'ALTER TABLE "visits" MODIFY COLUMN "ratio" CODEC(Gorilla, ZSTD(3))',
 ];
 const server = Effect.gen(function* () {
-    const container = yield* Effect.acquireDisposable(Effect.promise(() => new ClickHouseContainer(containerImages.clickhouse).withTmpFs({ '/var/lib/clickhouse': 'rw' }).start()));
+    const container = yield* Effect.acquireDisposable(Effect.promise(() => new ClickHouseContainer(manifest.nx.metadata.docker.images.clickhouse).withTmpFs({ '/var/lib/clickhouse': 'rw' }).start()));
     const admin = Context.get(yield* Layer.build(ClickhouseClient.layer(container.getClientOptions())), SqlClient.SqlClient);
     return { container, admin, created: yield* Ref.make(0) };
 }).pipe(Layer.effect(Server));
@@ -188,7 +190,7 @@ const surviving = Effect.fnUntraced(function* (ages: readonly number[]) {
 
 layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (shared) =>
     shared.layer(database, { buildPerTest: true })('in a fresh database', (it) => {
-        reconciliationCases(it, clickhouse);
+        reconciliationCases.register(it, clickhouse);
 
         it.effect(
             'stores each schema kind in the ClickHouse type that holds every value of it, collections included',
@@ -276,7 +278,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                 const sql = yield* SqlClient.SqlClient;
                 yield* Effect.forEach(releasedStatements, (statement) => clickhouse.command(sql.unsafe(statement)), { discard: true });
                 const { statements, undeclared } = yield* Database.make({ tables: [released] }).plan();
-                assert.deepStrictEqual({ statements, undeclared }, { statements: [], undeclared: { tables: [], columns: [], indexes: [], references: [] } });
+                assert.deepStrictEqual({ statements, undeclared }, { statements: [], undeclared: { tables: [], columns: [], indexes: [], policies: [], references: [] } });
             }),
         );
 
@@ -365,6 +367,28 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                     },
                     { inserted: metricBatch, fetched: Option.some(second), byBytes: [1], byTags: [1], streamed: metricBatch },
                 );
+            }),
+        );
+
+        it.effect(
+            'returns the computed columns of the rows it inserts',
+            Effect.fnUntraced(function* () {
+                yield* Database.make({ tables: [plans] }).reconcile();
+                const offered = Array.map(['pro', 'free'] as const, (plan, index) => ({ id: `01900000-0000-7000-8000-00000000000${index}`, body: { plan } }));
+                const inserted = offered.map((row) => ({ ...row, plan: row.body.plan }));
+                assert.deepStrictEqual({ inserted: yield* plans.insert(offered), stored: yield* plans.select({}, { order: ['id'] }) }, { inserted, stored: inserted });
+            }),
+        );
+
+        it.effect(
+            'compares and orders decimals by their value',
+            Effect.fnUntraced(function* () {
+                yield* Database.make({ tables: [amounts] }).reconcile();
+                yield* amounts.insert(Array.map(['9', '10', '-3', '-20.5', '9.25'] as const, (id) => ({ id, amount: BigDecimal.fromStringUnsafe(id) })));
+                assert.deepStrictEqual(yield* Effect.all({ above: amounts.select({ amount: { gt: BigDecimal.fromStringUnsafe('9') } }, { order: ['amount'] }), ordered: amounts.select({}, { order: [{ descending: 'amount' }] }) }).pipe(Effect.map(Record.map(Array.map(Struct.get('id'))))), {
+                    above: ['9.25', '10'],
+                    ordered: ['10', '9.25', '9', '-3', '-20.5'],
+                });
             }),
         );
 

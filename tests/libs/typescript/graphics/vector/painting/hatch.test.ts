@@ -1,13 +1,24 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Hatch } from '@rasm/vector/painting/hatch';
 import { Path } from '@rasm/vector/path';
+import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
+import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { Region } from '@rasm/vector/region';
 import { Array, Result, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const PATTERNS = { ANSI31: Hatch.make({ description: 'Iron and brick', families: [{ angle: Math.PI / 4, origin: Point.of(1, 2), offset: Point.of(-0.25, 0.5), dashes: [2, -1, 0] }] }) };
+
+const Whole = Schema.Int.check(Schema.isBetween({ minimum: -30, maximum: 30 }));
+const Spacing = Schema.Literals([-2, -1, 1, 2]);
+const Length = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4 }));
+const FIELD = Region.of(Path.fromBox(Box.make({ x: -20, y: -15, width: 40, height: 30 })));
+const phase = (at: number, period: number) => {
+    const rest = ((at % period) + period) % period;
+    return period - rest < 1e-6 ? 0 : rest;
+};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -19,12 +30,31 @@ describe(Hatch, () => {
     });
 
     it.each([
-        { fault: 'lines before any name', text: '0, 0,0, 0,1\n' },
-        { fault: 'lines stacked on the first', text: '*ZERO\n0, 0,0, 0,0\n' },
-        { fault: 'dashes of no length', text: '*BAD\n0, 0,0, 0,1, 0,0\n' },
-    ])('refuses a PAT pattern of $fault', ({ text }) => {
-        assert.isTrue(Result.isFailure(Schema.decodeResult(Hatch.Pat)(text)));
+        { fault: 'lines before any name', text: '0, 0,0, 0,1\n', reason: '*NAME header before family lines' },
+        { fault: 'lines stacked on the first', text: '*ZERO\n0, 0,0, 0,0\n', reason: '["ZERO"]["families"][0]' },
+        { fault: 'dashes of no length', text: '*GOOD\n0, 0,0, 0,1\n*BAD\n0, 0,0, 0,1\n0, 0,0, 0,1, 0,0\n', reason: '["BAD"]["families"][1]' },
+    ])('says where a PAT pattern has $fault', ({ text, reason }) => {
+        assert.include(Result.getOrThrow(Result.flip(Schema.decodeResult(Hatch.Pat)(text))).message, reason);
     });
+
+    it.prop(
+        'draws the dashes of each line that crosses a rectangle, at any slant',
+        { angle: Whole, x: Whole, y: Whole, shift: Whole, spacing: Spacing, dash: Length, gap: Length },
+        ({ angle, x, y, shift, spacing, dash, gap }) => {
+            const along = Point.polar(angle / 10, 1);
+            const origin = Point.of(x, y);
+            const across = Point.perpendicular(along);
+            const drawn = Hatch.make({ families: [{ angle: angle / 10, origin, offset: Point.of(shift, spacing), dashes: [dash, -gap] }] }).fill(FIELD);
+            const placed = drawn.toPolygons().map((run) => run.map((point) => ({ along: Point.dot(Point.subtract(point, origin), along), line: Point.dot(Point.subtract(point, origin), across) / spacing })));
+            assert.deepStrictEqual(
+                placed.flat().filter(({ line, along: at }) => Math.abs(line - Math.round(line)) > 1e-6 || phase(at - Math.round(line) * shift, dash + gap) > dash + 1e-6),
+                [],
+            );
+            const covered = PathMeasure.of(drawn).length * Math.abs(spacing) * ((dash + gap) / dash);
+            assert.closeTo(covered, 40 * 30, (2 * (40 + 30) * (Math.abs(spacing) + dash + gap)) / 2);
+        },
+        { arbitrary: { seed: 42 } },
+    );
 
     it.each([
         { marks: 'dashes from the origin of each line', dashes: [2, -2], origin: Point.of(0, 1), side: 10, drawn: Array.cartesianWith([1, 3, 5, 7, 9], [0, 4, 8], (y, x) => [Point.of(x, y), Point.of(x + 2, y)]) },

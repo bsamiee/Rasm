@@ -2,228 +2,223 @@ internal import AppKit
 internal import CustomDump
 internal import Desktop
 internal import SwiftUI
+internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+@MainActor private final class Desk {
+    let screen: WindowState
+    private(set) var shown: [PanelProfile] = []
+    private(set) var hidden = 0
+    private(set) var activations = 0
+
+    init(screen: WindowState = .detached) { self.screen = screen }
+
+    func panel(_ profile: PanelProfile = .popover) -> SurfacePanel<SwiftUI.Color> {
+        let host = PanelHost(
+            offscreen: screen,
+            activateApplication: {
+                self.activations += 1
+                return nil
+            }, present: { _, profile in self.shown.append(profile) }, dismiss: { _ in self.hidden += 1 })
+        return SurfacePanel(profile: profile, host: host, content: { SwiftUI.Color.black })
+    }
+}
+
+private let place = CGRect(x: 100, y: 100, width: 200, height: 120)
+
+private func session(onConsole: Bool = true, locked: Bool = false, asleep: Bool = false) -> LoginSession { LoginSession(onConsole: onConsole, locked: locked, asleep: asleep) }
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-struct PanelsTests {
-    @MainActor @Test func panelPlacementReflectsLogicalEdgesAndConstrainsCursorToTheVisibleDisplay() throws {
-        let screen = WindowState(screenVisibleFrame: CGRect(x: -1600, y: 80, width: 1600, height: 920), backingScaleFactor: 2)
-        let size = CGSize(width: 300, height: 200)
-        func frame(_ placement: PanelPlacement, in direction: LayoutDirection) throws -> CGRect {
-            let fit = PanelPlacementResolver.fitting(placement, referenceScreen: nil, direction: direction, constrained: true, offscreen: screen)
-            return try #require(fit).frame(size)
+// --- [PLACEMENT]
+
+@MainActor
+@Test(
+    arguments: [
+        (.screen(.leading, inset: CGSize(width: 8, height: 0)), .leftToRight, CGPoint(x: -1592, y: 440)),
+        (.screen(.leading, inset: CGSize(width: 8, height: 0)), .rightToLeft, CGPoint(x: -308, y: 440)),
+        (.anchored(rect: CGRect(x: -900, y: 600, width: 100, height: 20), alignment: .leading, margin: 6), .leftToRight, CGPoint(x: -900, y: 394)),
+        (.anchored(rect: CGRect(x: -900, y: 600, width: 100, height: 20), alignment: .leading, margin: 6), .rightToLeft, CGPoint(x: -1100, y: 394)),
+        (.cursor(at: CGPoint(x: -20, y: 120)), .rightToLeft, CGPoint(x: -300, y: 80))
+    ] as [(PanelPlacement, LayoutDirection, CGPoint)]) func aPanelStandsInsideTheScreenOnTheSideItsLanguageReadsFrom(placement: PanelPlacement, direction: LayoutDirection, origin: CGPoint) throws
+{
+    let screen = WindowState(screenVisibleFrame: CGRect(x: -1600, y: 80, width: 1600, height: 920), backingScaleFactor: 2)
+    let fitting = try #require(PanelPlacementResolver.fitting(placement, referenceScreen: nil, direction: direction, constrained: true, offscreen: screen))
+    expectNoDifference(fitting.frame(CGSize(width: 300, height: 200)), CGRect(origin: origin, size: CGSize(width: 300, height: 200)))
+}
+
+@MainActor @Test(arguments: [(.bottom, CGPoint(x: 400, y: 274)), (.top, CGPoint(x: 400, y: 436)), (.leading, CGPoint(x: 244, y: 355)), (.trailing, CGPoint(x: 556, y: 355))] as [(Edge, CGPoint)])
+func aPanelStandsBeyondTheSideOfItsControl(edge: Edge, origin: CGPoint) {
+    let size = CGSize(width: 200, height: 120)
+    let frame = PanelPlacementResolver.resolveAnchored(
+        anchorRect: CGRect(x: 450, y: 400, width: 100, height: 30), size: size, edge: edge, margin: 6, flipIfOverflow: true, visibleBounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+    expectNoDifference(frame, CGRect(origin: origin, size: size))
+}
+
+@MainActor @Test(arguments: [(true, 46), (false, 0)] as [(Bool, CGFloat)]) func aPanelWithoutRoomBelowItsControlOpensAboveIt(flips: Bool, bottom: CGFloat) {
+    let frame = PanelPlacementResolver.resolveAnchored(
+        anchorRect: CGRect(x: 450, y: 10, width: 100, height: 30), size: CGSize(width: 200, height: 120), edge: .bottom, margin: 6, flipIfOverflow: flips,
+        visibleBounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+    expectNoDifference(frame, CGRect(x: 400, y: bottom, width: 200, height: 120))
+}
+
+// --- [NOTCH]
+
+@Test func anOpenNotchHangsFromTheTopOfTheScreenAroundItsHousing() {
+    let notch = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982), notchWidth: 180, notchHeight: 38, menuBarHeight: 38, expandedSize: CGSize(width: 420, height: 180))
+    expectNoDifference(notch.expandedFrame(bleed: 4), CGRect(x: 546, y: 798, width: 420, height: 184))
+}
+
+@Test func aNotchWithoutAHousingFloatsBelowTheMenuBar() {
+    let notch = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080), menuBarHeight: 24, expandedSize: CGSize(width: 360, height: 140))
+    expectNoDifference(notch.collapsedFrame(), CGRect(x: 870, y: 1024, width: 180, height: 24))
+    expectNoDifference(notch.expandedFrame(), CGRect(x: 780, y: 908, width: 360, height: 140))
+}
+
+@Test func aHousingOfHalfAPointIsCoveredWhole() {
+    let notch = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982), notchWidth: 180, notchHeight: 33.5, menuBarHeight: 33.5)
+    expectNoDifference(notch.collapsedFrame(), CGRect(x: 666, y: 948, width: 180, height: 34))
+}
+
+@Test(arguments: [(-14, CGPoint(x: 5, y: 50), false), (0, CGPoint(x: 1, y: 1), true), (18, CGPoint(x: 5, y: 50), true), (18, CGPoint(x: 1, y: 1), false)] as [(CGFloat, CGPoint, Bool)])
+func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, point: CGPoint, isInside: Bool) {
+    expectNoDifference(NotchIslandShape(topCornerRadius: radius, bottomCornerRadius: 20).path(in: CGRect(x: 0, y: 0, width: 320, height: 140)).contains(point), isInside)
+}
+
+// --- [CHROME]
+
+@Test(arguments: [(.leftToRight, [4, 8, 12, 0]), (.rightToLeft, [8, 4, 0, 12])] as [(LayoutDirection, [CGFloat])]) func cornersStayOnTheirSideOfTheScreenAndUnstatedOnesFollowThePolicy(
+    direction: LayoutDirection, corners: [CGFloat]
+) {
+    let chrome = PanelChromeConfiguration(cornerPolicy: .fixed(12), cornerRadii: SurfaceCornerRadii(topLeft: 4, topRight: 8, bottomRight: -1))
+    let radii = chrome.resolvedCornerRadii(in: .system, direction: direction)
+    expectNoDifference([radii.topLeading, radii.topTrailing, radii.bottomLeading, radii.bottomTrailing], corners)
+}
+
+@Test(arguments: [(.regular, false, true), (.regular, true, false), (nil, false, false)] as [(NSGlassEffectView.Style?, Bool, Bool)]) func aPanelDrawsGlassUnlessAPersonOrItsProfileRefusesIt(
+    style: NSGlassEffectView.Style?, reducesTransparency: Bool, isGlass: Bool
+) { expectNoDifference(PanelChromeConfiguration(glassStyle: style).usesNativeGlass(in: .system, reduceTransparency: reducesTransparency), isGlass) }
+
+// --- [TRANSITION]
+
+@Test(arguments: [(.system, true, true), (.reduced, false, true), (.disabled, false, false)] as [(Motion.Policy, Bool, Bool)]) func aPanelGrowsOnlyWhereAPersonAllowsMotion(
+    policy: Motion.Policy, grows: Bool, fades: Bool
+) {
+    let transition = SurfaceTransitionConfiguration.resolved(for: policy)
+    expectNoDifference(transition.sample(phase: .opening, progress: 0).scale < 1, grows)
+    expectNoDifference(transition.openDuration > 0, fades)
+}
+
+@Test(arguments: [(.opening, 0, 1), (.closing, 1, 0)] as [(SurfaceTransitionPhase, Double, Double)]) func aPanelEndsWhereItsTransitionLeads(phase: SurfaceTransitionPhase, start: Double, end: Double) {
+    let transition = SurfaceTransitionConfiguration.resolved(for: .system)
+    expectNoDifference([0, 1].map { transition.sample(phase: phase, progress: $0).opacity }, [start, end])
+}
+
+// --- [ACTIVITY]
+
+@Test(
+    arguments: [
+        (SurfaceSleepState(), .active), (SurfaceSleepState(requestedThrottleHz: 30), .throttled(hz: 30)), (SurfaceSleepState(isWindowOccluded: true), .paused),
+        (SurfaceSleepState(isWindowMiniaturized: true), .paused), (SurfaceSleepState(session: session(asleep: true)), .paused), (SurfaceSleepState(session: session(locked: true)), .paused),
+        (SurfaceSleepState(session: session(locked: true), staysAboveLockScreen: true), .active),
+        (SurfaceSleepState(session: session(locked: true, asleep: true), staysAboveLockScreen: true), .paused),
+        (SurfaceSleepState(session: session(onConsole: false), staysAboveLockScreen: true), .paused)
+    ] as [(SurfaceSleepState, RenderActivity)]) func aPanelDrawsWhileSomebodyCanSeeIt(state: SurfaceSleepState, activity: RenderActivity)
+{ expectNoDifference(state.activity, activity) }
+
+@MainActor @Test func aPanelOnScreenTakesTheRateAndTheLockScreenRuleOfItsNewProfile() {
+    var profile = PanelProfile.hud
+    (profile.renderThrottleHz, profile.staysAboveLockScreen) = (30, true)
+    let gate = SurfaceSleepGate(initialState: SurfaceSleepState(session: session(locked: true)))
+    gate.follow(profile)
+    expectNoDifference(gate.activity, .throttled(hz: 30))
+}
+
+@Test func aPausedTimelineStandsAtItsFirstDate() {
+    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    let schedule = PausedTimelineSchedule(base: .periodic(from: start, by: 1), isPaused: true)
+    expectNoDifference(Array(schedule.entries(from: start, mode: .normal)), [start])
+}
+
+// --- [PRESENTATION]
+
+@MainActor @Test(.windowGuard) func aPanelShownOffscreenHasAFrameAndNoWindow() {
+    let panel = Desk().panel()
+    panel.show(at: .frame(place))
+    #expect(panel.isPresented)
+    expectNoDifference(panel.frame, place)
+    expectNoDifference(panel.panelWindow, nil)
+}
+
+@MainActor @Test(.windowGuard) func aPanelWithoutAScreenToStandOnStaysClosed() {
+    let desk = Desk()
+    let panel = desk.panel()
+    panel.show(at: .screen())
+    #expect(!panel.isPresented)
+    expectNoDifference(desk.shown.count, 0)
+}
+
+@MainActor @Test(.windowGuard, arguments: [(.launcher, 1), (.popover, 0)] as [(PanelProfile, Int)]) func aLauncherAloneBringsItsAppForward(profile: PanelProfile, activations: Int) {
+    let desk = Desk()
+    let panel = desk.panel(profile)
+    panel.show(at: .frame(place))
+    expectNoDifference(desk.activations, activations)
+}
+
+@MainActor @Test(.windowGuard, arguments: [(.popover, 30, true), (.popover, 170, false), (.hud, 30, false)] as [(PanelProfile, CGFloat, Bool)])
+func aPanelTakesClicksInItsRegionUnlessItsProfileIgnoresThem(profile: PanelProfile, x: CGFloat, takes: Bool) {
+    let panel = Desk().panel()
+    panel.setHitRegion { point, bounds in point.x <= bounds.width * 0.5 }
+    panel.show(at: .frame(place))
+    panel.applyProfile(profile)
+    expectNoDifference(panel.contains(CGPoint(x: x, y: 30)), takes)
+}
+
+@MainActor @Test(.windowGuard, arguments: [(.programmatic, place), (.closed, nil)] as [(DismissReason, CGRect?)]) func aHiddenPanelKeepsItsPlaceAndAClosedOneForgetsIt(
+    reason: DismissReason, frame: CGRect?
+) {
+    let desk = Desk()
+    let panel = desk.panel()
+    var reasons: [DismissReason] = []
+    panel.onDismiss = { reasons.append($0) }
+    panel.show(at: .frame(place))
+    panel.dismiss(reason: reason, animated: false)
+    #expect(!panel.isPresented)
+    expectNoDifference(panel.frame, frame)
+    expectNoDifference(reasons, [reason])
+    expectNoDifference(desk.hidden, 1)
+}
+
+@MainActor @Test(.windowGuard) func aPanelClosedWhileItLeavesEndsOnceWithItsFirstReason() {
+    let desk = Desk(screen: WindowState(screenVisibleFrame: CGRect(x: 0, y: 0, width: 500, height: 400)))
+    let panel = desk.panel()
+    var reasons: [DismissReason] = []
+    panel.onDismiss = { reasons.append($0) }
+    panel.onPresentationChanged = { [weak panel] isPresented in
+        switch isPresented {
+        case false: panel?.dismiss(reason: .programmatic, animated: false)
+        case true: break
         }
-        let edge = PanelPlacement.screenEdge(edge: .leading, inset: 8)
-        expectNoDifference(try frame(edge, in: .leftToRight), CGRect(x: -1592, y: 440, width: 300, height: 200))
-        expectNoDifference(try frame(edge, in: .rightToLeft), CGRect(x: -308, y: 440, width: 300, height: 200))
-        expectNoDifference(try frame(.cursor(at: CGPoint(x: -20, y: 120)), in: .rightToLeft), CGRect(x: -300, y: 80, width: 300, height: 200))
     }
+    panel.show(at: .screen(), size: CGSize(width: 100, height: 100))
+    panel.dismiss(reason: .outsideClick)
+    panel.dismiss(reason: .closed, animated: false)
+    expectNoDifference(reasons, [.outsideClick])
+    expectNoDifference(desk.hidden, 1)
+}
 
-    @MainActor @Test func panelPlacementFlipsOverflowingAnchorsAndHonorsNotchBleed() {
-        let visible = CGRect(x: 0, y: 0, width: 1000, height: 800)
-        let bottomEdgeAnchor = CGRect(x: 450, y: 10, width: 100, height: 30)
-        let flipped = PanelPlacementResolver.resolveAnchored(
-            anchorRect: bottomEdgeAnchor, size: CGSize(width: 200, height: 120), edge: .bottom, margin: 6, flipIfOverflow: true, visibleBounds: visible)
-        #expect(flipped.minY >= bottomEdgeAnchor.maxY)
-
-        let notch = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982), notchWidth: 180, notchHeight: 38, menuBarHeight: 38, expandedSize: CGSize(width: 420, height: 180))
-        #expect(notch.hasHardwareNotch)
-        let expanded = notch.expandedFrame(bleed: 4, backingScaleFactor: 2)
-        expectNoDifference(expanded.maxY, 982)
-        expectNoDifference(expanded.height, 184)
-        expectNoDifference(expanded.midX, 756)
-
-        let notchless = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080), notchWidth: 0, notchHeight: 0, menuBarHeight: 24, expandedSize: CGSize(width: 360, height: 140))
-        #expect(!notchless.hasHardwareNotch)
-        expectNoDifference(notchless.menuBarHeight, 24)
-    }
-
-    @MainActor @Test func notchBehaviorInclusiveMaxYHitTestAndPinRefCounting() {
-        let geometry = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982), notchWidth: 180, notchHeight: 38, menuBarHeight: 38, expandedSize: CGSize(width: 400, height: 160))
-        let behavior = NotchBehavior(expandedSize: CGSize(width: 400, height: 160))
-        let collapsed = geometry.collapsedFrame()
-        #expect(NotchBehavior.containsInclusiveMaxY(CGPoint(x: collapsed.midX, y: collapsed.maxY), in: collapsed))
-        #expect(!NotchBehavior.containsInclusiveMaxY(CGPoint(x: collapsed.midX, y: collapsed.maxY + 0.5), in: collapsed))
-
-        #expect(!behavior.isExpanded)
-        expectNoDifference(behavior.transitionGeneration, 0)
-
-        let firstPin = behavior.acquirePin()
-        #expect(behavior.isExpanded)
-        expectNoDifference(behavior.transitionGeneration, 1)
-
-        let secondPin = behavior.acquirePin()
-        #expect(behavior.isExpanded)
-        expectNoDifference(behavior.transitionGeneration, 1)
-
-        firstPin.invalidate()
-        #expect(behavior.isExpanded)
-        expectNoDifference(behavior.transitionGeneration, 1)
-
-        secondPin.invalidate()
-        #expect(!behavior.isExpanded)
-        expectNoDifference(behavior.transitionGeneration, 2)
-    }
-
-    @Test func notchIslandShapeInterpolatesBetweenConcaveAndConvexSmoothly() {
-        let bounds = CGRect(x: 0, y: 0, width: 320, height: 140)
-        let concave = NotchIslandShape(topCornerRadius: -14, bottomCornerRadius: 20)
-        let square = NotchIslandShape(topCornerRadius: 0, bottomCornerRadius: 20)
-        let convex = NotchIslandShape(topCornerRadius: 18, bottomCornerRadius: 24)
-
-        let side = CGPoint(x: 5, y: 50)
-        let corner = CGPoint(x: 1, y: 1)
-        #expect(!concave.path(in: bounds).contains(side))
-        #expect(square.path(in: bounds).contains(corner))
-        #expect(convex.path(in: bounds).contains(side))
-        #expect(!convex.path(in: bounds).contains(corner))
-
-        var interpolated = concave
-        interpolated.animatableData.interpolate(towards: convex.animatableData, amount: 0.75)
-        expectNoDifference(interpolated.topCornerRadius, 10)
-        expectNoDifference(interpolated.bottomCornerRadius, 23)
-    }
-
-    @Test func chromeMirrorsPhysicalCornersAndRetainsTheFallbackForUnspecifiedCorners() {
-        let chrome = PanelChromeConfiguration(cornerPolicy: .fixed(12), cornerRadii: SurfaceCornerRadii(topLeft: 4, topRight: 8, bottomRight: -1))
-        let left = chrome.resolvedCornerRadii(in: .system, direction: .leftToRight)
-        let right = chrome.resolvedCornerRadii(in: .system, direction: .rightToLeft)
-        expectNoDifference([left.topLeading, left.topTrailing, left.bottomLeading, left.bottomTrailing], [4, 8, 12, 0])
-        expectNoDifference([right.topLeading, right.topTrailing, right.bottomLeading, right.bottomTrailing], [8, 4, 0, 12])
-        #expect(!chrome.usesNativeGlass(in: .system, reduceTransparency: true))
-        let opaque = PanelChromeConfiguration(glassStyle: nil)
-        #expect(!opaque.usesNativeGlass(in: .system, reduceTransparency: false))
-    }
-
-    @Test func surfaceTransitionAndPixelAlignmentAreDeterministic() {
-        let reduced = SurfaceTransitionConfiguration.resolved(for: .reduced)
-        let disabled = SurfaceTransitionConfiguration.resolved(for: .disabled)
-        let standard = SurfaceTransitionConfiguration.resolved(for: .system)
-        expectNoDifference(reduced.openDuration, MotionScale.reducedDuration)
-        expectNoDifference(disabled.openDuration, 0)
-        #expect(standard.closedScale < 1)
-
-        let openingStart = standard.sample(phase: .opening, progress: 0)
-        let openingEnd = standard.sample(phase: .opening, progress: 1)
-        let closingEnd = standard.sample(phase: .closing, progress: 1)
-        expectNoDifference(openingStart.opacity, 0)
-        expectNoDifference(openingEnd.opacity, 1)
-        expectNoDifference(openingEnd.scale, 1)
-        expectNoDifference(closingEnd.opacity, 0)
-
-        let aligned = CGRect(x: 10.2, y: 20.7, width: 100.3, height: 50.6).pixelAligned(scale: 2)
-        expectNoDifference(aligned.minX, 10)
-        expectNoDifference(aligned.minY, 20.5)
-        expectNoDifference(aligned.maxX, 110.5)
-        expectNoDifference(aligned.maxY, 71.5)
-    }
-
-    @MainActor @Test func surfaceSleepGatePausesForLockSleepOcclusionAndFreezesTimeline() {
-        let gate = SurfaceSleepGate(initialState: .awake)
-        expectNoDifference(gate.activity, .active)
-
-        gate.setThrottleHz(30)
-        expectNoDifference(gate.activity, .throttled(hz: 30))
-
-        gate.setSession(.screenLocked)
-        expectNoDifference(gate.activity, .paused)
-
-        gate.setSession(.available)
-        expectNoDifference(gate.activity, .throttled(hz: 30))
-
-        gate.setSystemSleeping(true)
-        expectNoDifference(gate.activity, .paused)
-
-        gate.setSystemSleeping(false)
-        gate.setOccluded(true)
-        expectNoDifference(gate.activity, .paused)
-
-        let origin = Date(timeIntervalSince1970: 1_700_000_000)
-        let schedule = PausedTimelineSchedule(base: .periodic(from: origin, by: 1), isPaused: true)
-        let entries = Array(schedule.entries(from: origin, mode: .normal))
-        expectNoDifference(entries, [origin])
-
-        gate.performTeardown()
-    }
-
-    @MainActor @Test func headlessPanelsApplyPlacementRegionAndProfileChangesWithoutCreatingWindows() {
-        var dismissedReasons: [PanelDismissReason] = []
-        var presentedProfiles: [PanelProfile] = []
-        var dismissedPanelCount = 0
-        var activationCount = 0
-        let presenter = SurfacePanelPresenter(
-            offscreen: .detached,
-            activateApplication: {
-                activationCount += 1
-                return nil
-            }, present: { _, profile in presentedProfiles.append(profile) }, dismiss: { _ in dismissedPanelCount += 1 })
-        let panel = SurfacePanel(profile: .popover, spaceBinder: { _ in Issue.record("A headless panel attempted to bind a window") }, presenter: presenter, content: { Color.black })
-        panel.onDismiss = { reason in dismissedReasons.append(reason) }
-        panel.setHitRegion { point, bounds in point.x >= 0 && point.x <= bounds.width * 0.5 }
-        panel.show(at: .frame(CGRect(x: 100, y: 100, width: 200, height: 120)))
-        #expect(panel.isPresented)
-        expectNoDifference(panel.panelWindow, nil)
-        expectNoDifference(presentedProfiles.first?.allowsKeyWindow, true)
-        expectNoDifference(activationCount, 0)
-        expectNoDifference(panel.frame, CGRect(x: 100, y: 100, width: 200, height: 120))
-        #expect(!panel.contains(CGPoint(x: 170, y: 30)))
-        #expect(panel.contains(CGPoint(x: 30, y: 30)))
-        panel.updateContent(Color.white)
-        panel.applyProfile(PanelProfile.hud)
-        #expect(!panel.contains(CGPoint(x: 30, y: 30)))
-
-        panel.dismiss(reason: .programmatic, animated: false)
-        #expect(!panel.isPresented)
-        expectNoDifference(dismissedPanelCount, 1)
-        expectNoDifference(dismissedReasons, [.programmatic])
-        #expect(panel.sleepGate.state.isWindowOccluded)
-        expectNoDifference(panel.sleepGate.activity, .paused)
-
-        panel.show(at: .center())
-        #expect(!panel.isPresented)
-        panel.show(at: .frame(CGRect(x: 120, y: 120, width: 200, height: 120)))
-        expectNoDifference(presentedProfiles.count, 2)
-        expectNoDifference(presentedProfiles.last?.allowsKeyWindow, false)
-        expectNoDifference(panel.frame?.origin, CGPoint(x: 120, y: 120))
-        panel.dismiss(reason: .closed, animated: false)
-        expectNoDifference(dismissedPanelCount, 2)
-        expectNoDifference(panel.frame, nil)
-
-        var launcherActivatedCount = 0
-        let launcherPresenter = SurfacePanelPresenter(
-            offscreen: .detached,
-            activateApplication: {
-                launcherActivatedCount += 1
-                return nil
-            })
-        let launcherPanel = SurfacePanel(profile: .launcher, presenter: launcherPresenter) { Color.black }
-        launcherPanel.show(at: .frame(CGRect(x: 40, y: 40, width: 240, height: 140)))
-        expectNoDifference(launcherActivatedCount, 1)
-        expectNoDifference(launcherPanel.panelWindow, nil)
-        launcherPanel.dismiss(reason: .closed, animated: false)
-    }
-
-    @MainActor @Test func immediateDismissalCompletesAnInFlightPanelDismissalOnce() {
-        var dismissals = 0
-        var reasons: [PanelDismissReason] = []
-        let presenter = SurfacePanelPresenter(offscreen: WindowState(screenVisibleFrame: CGRect(x: 0, y: 0, width: 500, height: 400)), dismiss: { _ in dismissals += 1 })
-        let panel = SurfacePanel(profile: .popover, presenter: presenter) { Color.black.frame(width: 100, height: 100) }
-        panel.onDismiss = { reason in reasons.append(reason) }
-        panel.onPresentationChanged = { [weak panel] presented in
-            switch presented {
-            case false: panel?.dismiss(reason: .programmatic, animated: false)
-            case true: break
-            }
-        }
-        panel.show(at: .center(), size: CGSize(width: 100, height: 100))
-        expectNoDifference(panel.frame, CGRect(x: 200, y: 150, width: 100, height: 100))
-        panel.dismiss(reason: .outsideClick)
-        panel.dismiss(reason: .closed, animated: false)
-        #expect(!panel.isPresented)
-        expectNoDifference(dismissals, 1)
-        expectNoDifference(reasons, [.outsideClick])
-    }
+@MainActor @Test(.windowGuard) func aCommandOfAPanelRunsOnceThePanelIsGone() {
+    let desk = Desk()
+    let panel = desk.panel()
+    var hiddenBefore: [Int] = []
+    panel.show(at: .frame(place))
+    panel.dismiss { hiddenBefore.append(desk.hidden) }
+    panel.dismiss(animated: false)
+    expectNoDifference(hiddenBefore, [1])
+    panel.dismiss { hiddenBefore.append(desk.hidden) }
+    expectNoDifference(hiddenBefore, [1, 1])
 }

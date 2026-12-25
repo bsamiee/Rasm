@@ -2,6 +2,7 @@ internal import AppKit
 internal import CoreGraphics
 internal import Encoding
 public import Foundation
+internal import Keyboard
 internal import OrderedCollections
 public import WindowServer
 
@@ -17,7 +18,7 @@ public struct InterfaceSnapshot: Encodable, Sendable {
         let help: String?
         let range: Control.Range?
         let options: [String]?
-        let shortcut: Control.Shortcut?
+        let shortcut: KeyChord?
         let mark: String?
         let opens: Locator?
         let separated: Bool?
@@ -32,7 +33,7 @@ public struct InterfaceSnapshot: Encodable, Sendable {
     }
 
     @TaggedEncodable enum Condition: Equatable, Sendable {
-        case value(at: Locator, value: AttributeValue.Scalar)
+        case value(at: Locator, value: AttributeScalar)
         case documents(held: Bool)
         case modal(at: Locator?)
     }
@@ -55,7 +56,7 @@ public struct InterfaceSnapshot: Encodable, Sendable {
     let conditions: [Condition]
     let controls: [String: ControlDescriptor]
     let layout: [String: CGRect]
-    public let values: [String: AttributeValue.Scalar]
+    public let values: [String: AttributeScalar]
 
     init(
         _ container: Container, in open: OrderedDictionary<Int, Container>, build: String?, opener: (control: Control, container: Int)?, after last: Self?, at: Date, locator: (Int) -> Locator

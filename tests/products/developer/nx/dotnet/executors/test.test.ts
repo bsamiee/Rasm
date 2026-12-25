@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { workspaceRoot } from '@nx/devkit';
@@ -30,7 +29,7 @@ public sealed class Tests {
 };
 
 const it = test.extend('built', { scope: 'file' }, async ({ fileWorkspace }) => {
-    execFileSync(...fileWorkspace.write(FIXTURE).spawned('dotnet', ['msbuild', PROJECT, '-restore', '-p:Configuration=Release'], { stdio: 'inherit' }));
+    await fileWorkspace.write(FIXTURE).run('dotnet', ['msbuild', PROJECT, '-restore', '-p:Configuration=Release']);
     return { workspace: fileWorkspace, graph: await fileWorkspace.graph(plugin) };
 });
 

@@ -5,10 +5,11 @@ import { MotionScheme } from '@rasm/web-motion/scheme';
 import { MotionToken } from '@rasm/web-motion/token';
 import { Transition } from '@rasm/web-motion/transition';
 import { Array, Effect, Number, Record } from 'effect';
+import { vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const scheme = MotionScheme.scaled({ visualDuration: '200 millis', ratio: 3, bounce: 0.4 });
+const scheme = MotionScheme.of({ visualDuration: '200 millis', ratio: 3, bounce: 0.4 });
 
 const read = (node: Element) => ({ ...Record.map(MotionToken.scale, (_, token) => MotionToken.timing(node, token).duration), travels: MotionToken.hasTravel(node) });
 
@@ -59,7 +60,7 @@ it.effect(
     'applies the policy of the nearest region to the pairs a stylesheet names',
     Effect.fnUntraced(function* () {
         yield* attachElement('style', { textContent: `${scheme.toCss()} [data-probe] { transition: translate var(--motion-spatial), opacity var(--motion-effects); }` });
-        const durations = ['', 'reduced', 'none'].map((policy) => {
+        const durations = ['', 'reduced', 'disabled'].map((policy) => {
             const region = document.createElement('div');
             region.innerHTML = '<div data-probe=""></div>';
             region.dataset['motion'] = policy;
@@ -92,5 +93,16 @@ it.effect(
         assert.deepStrictEqual(MotionToken.timing(inside, 'spatial'), { duration: 900, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
         assert.strictEqual(MotionToken.timing(inside, 'effects').duration, 250);
         assert.strictEqual(MotionToken.timing(yield* attachElement('div'), 'spatial').duration, 0);
+    }),
+);
+
+it.effect(
+    'gives a script no time and no travel while its tab is hidden, where no animation advances',
+    Effect.fnUntraced(function* () {
+        yield* attachElement('style', { textContent: scheme.toCss() });
+        const node = yield* attachElement('div');
+        vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+
+        assert.deepStrictEqual(read(node), { ...Record.map(MotionToken.scale, () => 0), travels: false });
     }),
 );

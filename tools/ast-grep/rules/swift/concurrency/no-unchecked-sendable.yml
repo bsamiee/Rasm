@@ -4,5 +4,13 @@ rule:
     kind: attribute
     regex: '^@unchecked$'
     precedes: { kind: inheritance_specifier, regex: '^(Swift(\.|::))?Sendable$' }
-    inside: { kind: class_declaration, has: { field: name, pattern: $TYPE } }
+    inside:
+        kind: class_declaration
+        has: { field: name, pattern: $TYPE }
+        not:
+            has:
+                kind: class_body
+                all:
+                    - has: { kind: property_declaration, has: { kind: modifiers, regex: '\boverride\b' } }
+                    - not: { has: { kind: property_declaration, not: { has: { kind: computed_property } } } }
 message: '`@unchecked Sendable` exempts `$TYPE` from Sendable checking, conform to `Sendable` with shared state in an actor, synchronous state in `Mutex` or `Atomic`, and generic storage conditional on `<Value>: Sendable`'

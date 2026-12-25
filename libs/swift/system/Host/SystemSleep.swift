@@ -1,38 +1,27 @@
 internal import CDarwin.IOMessage
 internal import Concurrency
-public import Darwin
+internal import Darwin
 internal import Dispatch
 internal import Encoding
 public import Foundation
 internal import IOKit
 internal import IOKit.pwr_mgt
-package import Processes
+public import Processes
 internal import Synchronization
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SystemSleep: Equatable, Sendable {
-    public enum Acknowledgment: Equatable, Sendable {
-        case automatic
-        case manual
-    }
-
     public struct Assertion: ~Copyable, Sendable {
-        public enum Kind: Sendable {
-            case preventUserIdleSystemSleep
-            case preventUserIdleDisplaySleep
-            case preventSystemSleep
-            case custom(String)
+        public struct Kind: RawRepresentable, Codable, CodingKeyRepresentable, Hashable, Sendable {
+            public static let preventUserIdleSystemSleep = Self(rawValue: kIOPMAssertionTypePreventUserIdleSystemSleep)
+            public static let preventUserIdleDisplaySleep = Self(rawValue: kIOPMAssertionTypePreventUserIdleDisplaySleep)
+            public static let preventSystemSleep = Self(rawValue: kIOPMAssertionTypePreventSystemSleep)
 
-            var rawValue: String {
-                switch self {
-                case .preventUserIdleSystemSleep: kIOPMAssertionTypePreventUserIdleSystemSleep
-                case .preventUserIdleDisplaySleep: kIOPMAssertionTypePreventUserIdleDisplaySleep
-                case .preventSystemSleep: kIOPMAssertionTypePreventSystemSleep
-                case .custom(let type): type
-                }
-            }
+            public let rawValue: String
+
+            public init(rawValue: String) { self.rawValue = rawValue }
         }
 
         private let id: IOPMAssertionID
@@ -40,20 +29,22 @@ public struct SystemSleep: Equatable, Sendable {
         public init(_ kind: Kind, reason: String, timeout: Duration? = nil) throws(HostError) {
             let base: [String: Any] = [kIOPMAssertionTypeKey: kind.rawValue, kIOPMAssertionNameKey: reason]
             let properties: [String: Any] =
-                switch timeout {
+                switch timeout.map({ limit in limit / .seconds(1) }) {
                 case nil: base
-                case let duration? where duration > .zero: base.merging([kIOPMAssertionTimeoutKey: duration / .seconds(1)]) { _, seconds in seconds }
-                case let duration?: throw .init(.outOfRange(.assertion(reason), duration / .seconds(1)))
+                case let seconds? where seconds > 0: base.merging([kIOPMAssertionTimeoutKey: seconds]) { _, limit in limit }
+                case let seconds?: throw .outOfRange(.assertion(reason), seconds)
                 }
             var created = IOPMAssertionID(kIOPMNullAssertionID)
-            let status: IOReturn = unsafe IOPMAssertionCreateWithProperties(properties as CFDictionary, &created)
-            switch status {
-            case kIOReturnSuccess: id = created
-            default: throw HostError(.mach(.assertion(reason), MachStatus(status)))
-            }
+            try HostQuery.assertion(reason).check(unsafe IOPMAssertionCreateWithProperties(properties as CFDictionary, &created))
+            id = created
         }
 
         deinit { _ = IOPMAssertionRelease(id) }
+    }
+
+    public enum Acknowledgment: Equatable, Sendable {
+        case automatic
+        case manual
     }
 
     public final class PowerChange: Sendable {
@@ -76,59 +67,29 @@ public struct SystemSleep: Equatable, Sendable {
             }
         }
 
-        private enum Response {
-            case allow
-            case veto
-
-            var query: HostQuery {
-                switch self {
-                case .allow: .allowPowerChange
-                case .veto: .cancelPowerChange
-                }
-            }
-        }
-
-        private enum State {
-            case informational
-            case pending(allow: @Sendable () -> IOReturn, veto: (@Sendable () -> IOReturn)?)
-            case answered(Response)
-        }
-
         public let message: Message
-        private let acknowledgment: Mutex<State>
+        private let answers: [HostQuery: @Sendable () -> IOReturn]
+        private let answered: Mutex<HostQuery?>
 
-        init(message: Message, vetoAction: (@Sendable () -> IOReturn)? = nil, allowAction: (@Sendable () -> IOReturn)?) {
-            self.message = message
-            acknowledgment = Mutex(allowAction.map { action in .pending(allow: action, veto: vetoAction) } ?? .informational)
+        init(message: Message, answers: [HostQuery: @Sendable () -> IOReturn]) {
+            (self.message, self.answers) = (message, answers)
+            answered = Mutex(answers.isEmpty ? .allowPowerChange : nil)
         }
 
-        deinit {
-            let allow: (@Sendable () -> IOReturn)? = acknowledgment.withLock { state in
-                switch state {
-                case .pending(let allow, _): allow
-                case .informational, .answered: nil
-                }
-            }
-            _ = allow?()
-        }
+        deinit { _ = Result { () throws(HostError) in try allow() } }
 
-        public func allow() throws(HostError) { try respond(.allow) }
+        public func allow() throws(HostError) { try answer(.allowPowerChange) }
 
-        public func vetoIdleSleep() throws(HostError) { try respond(.veto) }
+        public func vetoIdleSleep() throws(HostError) { try answer(.cancelPowerChange) }
 
-        private func respond(_ response: Response) throws(HostError) {
-            try acknowledgment.withLock { state throws(HostError) in
-                switch (state, response) {
-                case (.informational, .allow): ()
-                case (.answered(let previous), _) where previous == response: ()
-                case (.pending(let allow, let veto), _):
-                    let action = response == .allow ? allow : veto
-                    switch action?() {
-                    case kIOReturnSuccess: state = .answered(response)
-                    case let status?: throw .init(.mach(response.query, MachStatus(status)))
-                    case nil: throw .init(.unsupported(response.query))
-                    }
-                case (.informational, .veto), (.answered, _): throw .init(.unsupported(response.query))
+        private func answer(_ answer: HostQuery) throws(HostError) {
+            try answered.withLock { answered throws(HostError) in
+                switch (answered, answers[answer]) {
+                case (answer?, _): ()
+                case (nil, let send?):
+                    try answer.check(send())
+                    answered = answer
+                case (nil, nil), (_?, _): throw .unsupported(answer)
                 }
             }
         }
@@ -144,191 +105,130 @@ extension SystemSleep {
 
     private static func readWakeReason() throws(HostError) -> String? {
         do throws(HostError) {
-            let text = try Sysctl.string("kern.wakereason")
-            return text.isEmpty ? nil : text
-        } catch {
-            return switch error.reason {
-            case .system(_, .noSuchFileOrDirectory): nil
-            default: throw error
-            }
-        }
+            let reason = try Sysctl("kern.wakereason").string()
+            return reason.isEmpty ? nil : reason
+        } catch .system(_, .noSuchFileOrDirectory) { return nil }
     }
 
     private static func time(of name: String) throws(HostError) -> Date? {
-        let time: timeval = try Sysctl.value(name, as: timeval.self)
+        let time = try Sysctl(name).value(as: timeval.self)
         return time.tv_sec == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_usec) / TimeInterval(USEC_PER_SEC))
     }
 
-    public static func powerChanges(acknowledgment: Acknowledgment = .automatic) -> some AsyncSequence<Result<PowerChange, HostError>, HostError> & Sendable {
-        let (changes, continuation) = ResultStream<Result<PowerChange, HostError>, HostError>.makeStream()
-        let receiver = Receiver(changes: continuation, acknowledgment: acknowledgment)
-        continuation.onTermination = { _ in receiver.enqueue { receiver in receiver.registration = nil } }
-        receiver.enqueue { receiver in receiver.start() }
+    public static func request() throws(HostError) { try HostQuery.sleepSystem.check(RootDomain().sleep()) }
+
+    public static func powerChanges(
+        acknowledgment: Acknowledgment = .automatic, bufferingPolicy: AsyncStream<PowerChange>.Continuation.BufferingPolicy = .bufferingNewest(16)
+    ) throws(HostError) -> AsyncStream<PowerChange> {
+        let root = try RootDomain()
+        return try powerChanges(
+            acknowledgment: acknowledgment, bufferingPolicy: bufferingPolicy, answers: { id in [.allowPowerChange: { root.allowChange(id) }, .cancelPowerChange: { root.cancelChange(id) }] },
+            register: { receive throws(HostError) in
+                let registration = try PowerRegistration(receive)
+                return { registration.queue.async { withExtendedLifetime(registration) {} } }
+            })
+    }
+
+    static func powerChanges(
+        acknowledgment: Acknowledgment, bufferingPolicy: AsyncStream<PowerChange>.Continuation.BufferingPolicy, answers: @escaping @Sendable (Int) -> [HostQuery: @Sendable () -> IOReturn],
+        register: (@escaping @Sendable (PowerChange.Message, Int) -> Void) throws(HostError) -> @Sendable () -> Void
+    ) throws(HostError) -> AsyncStream<PowerChange> {
+        let (changes, continuation) = AsyncStream<PowerChange>.makeStream(bufferingPolicy: bufferingPolicy)
+        let stop = try register { message, id in
+            let awaited: Set<HostQuery> =
+                switch (message, acknowledgment) {
+                case (.canSleep, .manual): [.allowPowerChange, .cancelPowerChange]
+                case (.canSleep, .automatic), (.willSleep, _): [.allowPowerChange]
+                case (.willNotSleep, _), (.willPowerOn, _), (.hasPoweredOn, _): []
+                }
+            let change = PowerChange(message: message, answers: answers(id).filter { answer in awaited.contains(answer.key) })
+            switch acknowledgment {
+            case .automatic: _ = Result { () throws(HostError) in try change.allow() }
+            case .manual: ()
+            }
+            continuation.yield(change)
+        }
+        continuation.onTermination = { _ in stop() }
         return changes
     }
 
-    public static func request() throws(HostError) {
-        switch IOPMFindPowerManagement(kIOMainPortDefault) {
-        case IO_OBJECT_NULL: throw HostError(.absent(.powerManagement))
-        case let connection:
-            defer { _ = IOServiceClose(connection) }
-            let status = IOPMSleepSystem(connection)
-            let outcome: Result<Void, HostError> = status == kIOReturnSuccess ? .success(()) : .failure(HostError(.mach(.sleepSystem, MachStatus(status))))
-            try outcome.get()
+    // --- [ASSERTIONS]
+
+    public static func assertions() throws(HostError) -> Set<Assertion.Kind> {
+        let levels: [String: Int] = try unsafe table(.assertionsStatus, IOPMCopyAssertionsStatus)
+        return Set(levels.filter { assertion in assertion.value != kIOPMAssertionLevelOff }.keys.map(Assertion.Kind.init(rawValue:)))
+    }
+
+    public static func assertions(of process: ProcessInstance) throws(HostError) -> [Assertion.Kind: [String]] {
+        try process.read(exited: HostError.system(.process(process.pid), .noSuchProcess)) { () throws(HostError) in
+            let holders: [NSNumber: [[String: Any]]] = try unsafe table(.assertionsByProcess, IOPMCopyAssertionsByProcess)
+            let held = try (holders[NSNumber(value: process.pid)] ?? []).map { assertion throws(HostError) -> (kind: Assertion.Kind, reason: String, level: Int) in
+                func field<Value>(_ key: String) throws(HostError) -> Value { try HostQuery.assertionsByProcess.decode(HostQuery.assertionsByProcess.require(assertion[key])) }
+                return try (Assertion.Kind(rawValue: field(kIOPMAssertionTypeKey)), field(kIOPMAssertionNameKey), field(kIOPMAssertionLevelKey))
+            }
+            return Dictionary(grouping: held.filter { assertion in assertion.level == kIOPMAssertionLevelOn }, by: \.kind).mapValues { assertions in Set(assertions.map(\.reason)).sorted() }
         }
     }
 
-    public static func assertions() throws(HostError) -> Set<String> {
-        let table = try unsafe readAssertions(.assertionsStatus, IOPMCopyAssertionsStatus)
-        return try parseAssertionsStatus(table)
-    }
-
-    package static func parseAssertionsStatus(_ reply: Any) throws(HostError) -> Set<String> {
-        switch reply as? [String: Int] {
-        case let levels?: Set(levels.filter { assertion in assertion.value != kIOPMAssertionLevelOff }.keys)
-        case nil: throw HostError(.mistyped(.assertionsStatus, CFGetTypeID(reply as CFTypeRef)))
-        }
-    }
-
-    public static func assertions(of pid: pid_t) throws(HostError) -> [String: [String]] {
-        let process = try HostError.catching(as: HostError.system(.process(pid))) { () throws(Errno) in try ProcessInstance(of: pid) }
-        return try assertions(of: process)
-    }
-
-    package static func assertions(of process: ProcessInstance) throws(HostError) -> [String: [String]] {
-        let classify: (Errno) -> HostError = { code in .init(.system(.process(process.pid), code)) }
-        return try process.read(classifyingIdentityFailure: classify) { () throws(HostError) in
-            let table = try unsafe readAssertions(.assertionsByProcess, IOPMCopyAssertionsByProcess)
-            return try parseAssertionsByProcess(table, pid: process.pid)
-        }
-    }
-
-    private static func readAssertions(_ query: HostQuery, _ read: (UnsafeMutablePointer<Unmanaged<CFDictionary>?>) -> IOReturn) throws(HostError) -> CFDictionary {
+    private static func table<Table>(_ query: HostQuery, _ read: (UnsafeMutablePointer<Unmanaged<CFDictionary>?>) -> IOReturn) throws(HostError) -> Table {
         var output: Unmanaged<CFDictionary>?
         let status = unsafe read(&output)
-        let reply = unsafe output?.takeRetainedValue()
-        return switch (status, reply) {
-        case (kIOReturnSuccess, let table?): table
-        case (kIOReturnSuccess, nil): throw HostError(.absent(query))
-        default: throw HostError(.mach(query, MachStatus(status)))
-        }
-    }
-
-    package static func parseAssertionsByProcess(_ reply: Any, pid: pid_t) throws(HostError) -> [String: [String]] {
-        switch reply as? [NSNumber: [[String: Any]]] {
-        case nil: throw HostError(.mistyped(.assertionsByProcess, CFGetTypeID(reply as CFTypeRef)))
-        case let processes?:
-            let held: [(type: String, name: String, level: Int)] = try (processes[NSNumber(value: pid)] ?? []).map { assertion throws(HostError) in
-                switch (assertion[kIOPMAssertionTypeKey], assertion[kIOPMAssertionNameKey], assertion[kIOPMAssertionLevelKey]) {
-                case (.some(let type as String), .some(let name as String), .some(let level as Int)): (type, name, level)
-                default: throw HostError(.mistyped(.assertionsByProcess, CFGetTypeID(assertion as CFTypeRef)))
-                }
-            }
-            return Dictionary(grouping: held.filter { assertion in assertion.level == kIOPMAssertionLevelOn }, by: \.type).mapValues { assertions in Set(assertions.map(\.name)).sorted() }
-        }
+        let table = unsafe output?.takeRetainedValue()
+        try query.check(status)
+        return try query.decode(query.require(table))
     }
 }
 
 private final class RootDomain: Sendable {
-    let connection: io_connect_t
+    private let connection: io_connect_t
 
-    init(connection: io_connect_t) { self.connection = connection }
+    init() throws(HostError) {
+        connection = IOPMFindPowerManagement(kIOMainPortDefault)
+        switch connection {
+        case IO_OBJECT_NULL: throw .absent(.powerManagement)
+        default: ()
+        }
+    }
 
     deinit { _ = IOServiceClose(connection) }
+
+    func sleep() -> IOReturn { IOPMSleepSystem(connection) }
+
+    func allowChange(_ id: Int) -> IOReturn { IOAllowPowerChange(connection, id) }
+
+    func cancelChange(_ id: Int) -> IOReturn { IOCancelPowerChange(connection, id) }
 }
 
-@safe private actor Receiver {
-    @safe struct Registration: ~Copyable {
-        let rootDomain: RootDomain
-        let changes: ResultStream<Result<SystemSleep.PowerChange, HostError>, HostError>.Continuation
-        let port: IONotificationPortRef
-        let notifier: io_object_t
+@safe private final class PowerRegistration: Sendable {
+    private static let handlers = CallbackRegistry<@Sendable (SystemSleep.PowerChange.Message, Int) -> Void>()
 
-        init?(for receiver: Receiver) {
-            var port: IONotificationPortRef?
-            var notifier: io_object_t = IO_OBJECT_NULL
-            let connection: io_connect_t = unsafe IORegisterForSystemPower(
-                Unmanaged.passUnretained(receiver).toOpaque(), &port,
-                { refcon, _, message, argument in
-                    let notification = Int(bitPattern: argument)
-                    unsafe refcon.map { refcon in unsafe Unmanaged<Receiver>.fromOpaque(refcon).takeUnretainedValue() }?.assumeIsolated { receiver in
-                        receiver.registration?.receive(message, notification, acknowledgment: receiver.acknowledgment)
-                    }
-                }, &notifier)
-            switch (connection, unsafe port) {
-            case (IO_OBJECT_NULL, _), (_, nil):
-                switch notifier {
-                case IO_OBJECT_NULL: ()
-                default: _ = unsafe IODeregisterForSystemPower(&notifier)
-                }
-                switch connection {
-                case IO_OBJECT_NULL: ()
-                default: _ = IOServiceClose(connection)
-                }
-                switch unsafe port {
-                case let allocated?: unsafe IONotificationPortDestroy(allocated)
-                case nil: ()
-                }
-                return nil
-            case (let connection, let port?):
-                unsafe IONotificationPortSetDispatchQueue(port, receiver.queue)
-                rootDomain = RootDomain(connection: connection)
-                changes = receiver.changes
-                unsafe self.port = port
-                self.notifier = notifier
-            }
-        }
+    let queue = DispatchQueue(label: String(reflecting: SystemSleep.PowerChange.self))
+    private let handler: CallbackRegistry<@Sendable (SystemSleep.PowerChange.Message, Int) -> Void>.Registration
+    private let connection: io_connect_t
+    private let port: Mutex<IONotificationPortRef>
+    private let notifier: io_object_t
 
-        deinit {
-            var registered: io_object_t = notifier
-            _ = unsafe IODeregisterForSystemPower(&registered)
-            unsafe IONotificationPortDestroy(port)
-        }
-
-        func receive(_ rawMessage: IOMessage, _ notification: Int, acknowledgment: SystemSleep.Acknowledgment) {
-            switch IOSystemPowerMessage(rawValue: rawMessage).map(SystemSleep.PowerChange.Message.init) {
-            case nil: ()
-            case let message?:
-                let domain = rootDomain
-                let allowAction: (@Sendable () -> IOReturn)? =
-                    switch message {
-                    case .canSleep, .willSleep: { IOAllowPowerChange(domain.connection, notification) }
-                    case .willNotSleep, .willPowerOn, .hasPoweredOn: nil
-                    }
-                let vetoAction: (@Sendable () -> IOReturn)? =
-                    switch (acknowledgment, message) {
-                    case (.manual, .canSleep): { IOCancelPowerChange(domain.connection, notification) }
-                    default: nil
-                    }
-                let change = SystemSleep.PowerChange(message: message, vetoAction: vetoAction, allowAction: allowAction)
-                switch acknowledgment {
-                case .manual: ()
-                case .automatic: do throws(HostError) { try change.allow() } catch { changes.yield(.failure(error)) }
+    init(_ receive: @escaping @Sendable (SystemSleep.PowerChange.Message, Int) -> Void) throws(HostError) {
+        handler = Self.handlers.register(receive)
+        var registered: IONotificationPortRef?
+        var notifier: io_object_t = IO_OBJECT_NULL
+        connection = unsafe IORegisterForSystemPower(
+            handler.context, &registered,
+            { context, _, message, argument in
+                switch (unsafe PowerRegistration.handlers[context], IOSystemPowerMessage(rawValue: message).map(SystemSleep.PowerChange.Message.init)) {
+                case (let receive?, let message?): receive(message, Int(bitPattern: argument))
+                case (nil, _), (_, nil): ()
                 }
-                changes.yield(.success(change))
-            }
-        }
+            }, &notifier)
+        self.notifier = notifier
+        unsafe port = Mutex(try HostQuery.systemPowerRegistration.require(registered))
+        unsafe port.withLock { port in unsafe IONotificationPortSetDispatchQueue(port, queue) }
     }
 
-    private let changes: ResultStream<Result<SystemSleep.PowerChange, HostError>, HostError>.Continuation
-    private let acknowledgment: SystemSleep.Acknowledgment
-    private let queue = DispatchSerialQueue(label: String(reflecting: SystemSleep.PowerChange.self))
-    var registration: Registration?
-
-    init(changes: ResultStream<Result<SystemSleep.PowerChange, HostError>, HostError>.Continuation, acknowledgment: SystemSleep.Acknowledgment) {
-        self.changes = changes
-        self.acknowledgment = acknowledgment
-    }
-
-    nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
-
-    nonisolated func enqueue(_ work: @escaping @Sendable (isolated Receiver) -> Void) { queue.async { [self] in assumeIsolated(work) } }
-
-    func start() {
-        registration = Registration(for: self)
-        switch registration {
-        case nil: changes.finish(throwing: HostError(.absent(.systemPowerRegistration)))
-        case .some: ()
-        }
+    deinit {
+        var notifier = notifier
+        _ = unsafe IODeregisterForSystemPower(&notifier)
+        unsafe port.withLock { port in unsafe IONotificationPortDestroy(port) }
+        _ = IOServiceClose(connection)
     }
 }

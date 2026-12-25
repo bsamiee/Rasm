@@ -103,13 +103,19 @@ SPI_WEAK_SYMBOL(CGError,
 
 // --- [HOT_KEYS]
 
+SPI_WEAK_SYMBOL(CGError,
+    cgs_get_symbolic_hot_key_value,
+    CGSGetSymbolicHotKeyValue,
+    uint32_t hot_key,
+    uint16_t* key_equivalent,
+    uint16_t* key_code,
+    uint64_t* modifiers);
 SPI_WEAK_SYMBOL(bool, cgs_is_symbolic_hot_key_enabled, CGSIsSymbolicHotKeyEnabled, uint32_t hot_key);
 SPI_WEAK_SYMBOL(CGError, cgs_set_symbolic_hot_key_enabled, CGSSetSymbolicHotKeyEnabled, uint32_t hot_key, bool enabled);
 
 // --- [CURSORS]
 
 SPI_WEAK_SYMBOL(int32_t, sls_current_cursor_seed, SLSCurrentCursorSeed, void);
-SPI_WEAK_SYMBOL(CGError, sls_get_current_cursor_location, SLSGetCurrentCursorLocation, int32_t connection, CGPoint* location);
 SPI_WEAK_SYMBOL(CGError, sls_get_cursor_scale, SLSGetCursorScale, int32_t connection, float* scale);
 SPI_WEAK_SYMBOL(const char* _Nullable, sls_cursor_name_for_system_cursor, SLSCursorNameForSystemCursor, int32_t cursor);
 
@@ -159,9 +165,11 @@ SPI_WEAK_SYMBOL(CGError,
 
 // --- [WINDOWS]
 
+SPI_WEAK_IMPORT(CF_RETURNS_RETAINED CFArrayRef _Nullable, cg_window_list_create, CGWindowListCreate, uint32_t option, CGWindowID relative_to);
 SPI_WEAK_SYMBOL(CGError, cgs_new_region_with_rect, CGSNewRegionWithRect, const CGRect* rect, cgs_region_ref _Nullable CF_RETURNS_RETAINED* region);
 SPI_WEAK_SYMBOL(CGError, sls_new_window, SLSNewWindow, int32_t connection, int32_t backing, float origin_x, float origin_y, cgs_region_ref region, CGWindowID* window);
 SPI_WEAK_SYMBOL(void, sls_release_window, SLSReleaseWindow, int32_t connection, CGWindowID window);
+SPI_WEAK_SYMBOL(CGError, sls_set_window_tags, SLSSetWindowTags, int32_t connection, CGWindowID window, const uint64_t* tags, int32_t bits);
 SPI_WEAK_SYMBOL(CGError, sls_set_window_property, SLSSetWindowProperty, int32_t connection, CGWindowID window, CFStringRef property, CFTypeRef value);
 
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED sls_window_query_result_ref _Nullable, sls_window_query_windows, SLSWindowQueryWindows, int32_t connection, CFArrayRef window_ids, uint64_t options);

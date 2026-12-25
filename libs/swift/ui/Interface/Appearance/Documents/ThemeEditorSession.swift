@@ -10,7 +10,7 @@ public import SwiftUI
 @MainActor @Observable public final class ThemeEditorSession {
     public enum Source: Sendable {
         case document(ThemeDocument)
-        case saved(ThemeStore.SavedDocument)
+        case saved(ThemeStore.Entry)
 
         var document: ThemeDocument {
             switch self {
@@ -21,9 +21,9 @@ public import SwiftUI
     }
 
     public private(set) var draft: ThemeDocument
-    public let undoManager = UndoManager()
 
     private(set) var parentThemes: [ThemeDocument] = []
+    private(set) var parent: ThemeDocument.Resolved?
     private let store: ThemeStore
     private var source: Source
     private var saving: ThemeDocument?
@@ -34,7 +34,6 @@ public import SwiftUI
         self.source = source
         self.store = store
         draft = source.document
-        undoManager.groupsByEvent = false
     }
 
     public var preview: ThemeDocument.Resolved? { validation?[case: \.success] }
@@ -42,46 +41,43 @@ public import SwiftUI
     public var hasChanges: Bool { draft != source.document }
     public var isSaving: Bool { saving != nil }
 
-    public func edit(_ name: String? = nil, _ change: (inout ThemeDocument) -> Void) {
+    public func edit(_ name: String? = nil, undoManager: UndoManager? = nil, _ change: (inout ThemeDocument) -> Void) {
         var next = draft
         change(&next)
         switch (next.id, next) {
         case (draft.id, draft): break
-        case (draft.id, _): restore(next, action: name)
+        case (draft.id, _): restore(next, action: name, undoManager: undoManager)
         default: break
         }
     }
 
-    private func restore(_ document: ThemeDocument, action: String?) {
+    private func restore(_ document: ThemeDocument, action: String?, undoManager: UndoManager?) {
         let inverse = draft
-        let manualGroup = undoManager.isUndoing || undoManager.isRedoing ? nil : undoManager
-        manualGroup?.beginUndoGrouping()
-        undoManager.registerUndo(withTarget: self) { session in session.restore(inverse, action: action) }
+        undoManager?.registerUndo(withTarget: self) { [weak undoManager] session in session.restore(inverse, action: action, undoManager: undoManager) }
         switch action {
-        case let action?: undoManager.setActionName(action)
+        case let action?: undoManager?.setActionName(action)
         case nil: break
         }
-        manualGroup?.endUndoGrouping()
         draft = document
     }
 
-    public func discardChanges() {
-        undoManager.removeAllActions(withTarget: self)
+    public func discardChanges(undoManager: UndoManager? = nil) {
+        undoManager?.removeAllActions(withTarget: self)
         draft = source.document
     }
 
-    @discardableResult public func save() async throws(InterfaceError) -> ThemeStore.SavedDocument {
+    @discardableResult public func save() async throws(InterfaceError) -> ThemeStore.Entry {
         let submitted =
             switch saving {
-            case let pending?: throw InterfaceError(.saveInProgress(pending.id))
+            case let pending?: throw InterfaceError.saveInProgress(pending.id)
             case nil: draft
             }
         saving = submitted
         defer { saving = nil }
         let entry = try await Result { () async throws(InterfaceError) in
             switch source {
-            case .document: try await store.create(submitted)
-            case .saved(let original): try await store.update(submitted, replacing: original)
+            case .document: try await store.save(submitted)
+            case .saved(let original): try await store.save(submitted, replacing: original)
             }
         }.get()
         source = .saved(entry)
@@ -97,10 +93,10 @@ public import SwiftUI
                 switch (Task.isCancelled, document == draft, update) {
                 case (false, _, .failure(let error)): observationFailure = error
                 case (false, true, .success(let catalog)):
-                    let (resolution, parents) = await Self.resolve(document, in: catalog)
+                    let (resolution, followed, parents) = await Self.resolve(document, in: catalog)
                     switch document {
                     case draft where !Task.isCancelled:
-                        parentThemes = parents
+                        (parent, parentThemes) = (followed, parents)
                         validation = resolution
                         observationFailure = nil
                     default: break
@@ -111,7 +107,9 @@ public import SwiftUI
         }
     }
 
-    @concurrent private static func resolve(_ document: ThemeDocument, in catalog: ThemeStore.Catalog) async -> (Result<ThemeDocument.Resolved, InterfaceError>, [ThemeDocument]) {
+    @concurrent private static func resolve(
+        _ document: ThemeDocument, in catalog: ThemeStore.Catalog
+    ) async -> (Result<ThemeDocument.Resolved, InterfaceError>, ThemeDocument.Resolved?, [ThemeDocument]) {
         let themes = catalog.themes
         let children = Dictionary(grouping: themes.keys) { id in catalog.entries[id]?.document.parent }
         let excluded = Set(
@@ -122,7 +120,8 @@ public import SwiftUI
         let parents = themes.values.lazy.map(\.document).filter { !excluded.contains($0.id) }
         let order = [KeyPathComparator(\ThemeDocument.name, comparator: .localizedStandard), KeyPathComparator(\.id.uuidString)]
         let savedResolution = catalog.entries[document.id]?.document == document ? catalog.resolutions[document.id] : nil
-        return (savedResolution ?? Result { () throws(InterfaceError) in try document.resolve { id in catalog.entries[id]?.document } }, parents.sorted(using: order))
+        let resolution = savedResolution ?? Result { () throws(InterfaceError) in try document.resolve { id in catalog.entries[id]?.document } }
+        return (resolution, document.parent.flatMap { id in catalog.resolutions[id]?[case: \.success] }, parents.sorted(using: order))
     }
 }
 
@@ -142,9 +141,9 @@ private struct StoredThemeModifier: ViewModifier {
     func body(content: Content) -> some View {
         let identity = ObjectIdentifier(store)
         let snapshot = selection.flatMap { $0.store == identity ? $0 : nil }
-        let resolution = snapshot?.catalog.flatMap { catalog in document.map { id in catalog.resolutions[id] ?? .failure(.init(.staleDocument(id))) } }
+        let resolution = snapshot?.catalog.flatMap { catalog in document.map { id in catalog.resolutions[id] ?? .failure(.staleDocument(id)) } }
         let failure = snapshot?.failure ?? resolution?[case: \.failure]
-        return content.modifier(ThemeDocumentModifier(document: resolution?[case: \.success])).onChange(of: failure?.reason.case, initial: true) { _, _ in
+        return content.modifier(ThemeDocumentModifier(document: resolution?[case: \.success])).onChange(of: failure?.case, initial: true) { _, _ in
             switch (failure, onFailure) {
             case (let failure?, let onFailure?): onFailure(failure)
             default: break

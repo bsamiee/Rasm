@@ -5,7 +5,7 @@ import { assert, makeMethods, vi } from '@effect/vitest';
 import docker from '@rasm/nx-docker';
 import { upgradeImages } from '@rasm/nx-docker/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Context, Effect, Formatter, Layer, Option, Record, Schema } from 'effect';
+import { Array, Context, Effect, Formatter, Layer, Number, Option, Record, Schema } from 'effect';
 import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -123,5 +123,31 @@ it.live('fails naming the repository the registry lacks, after moving every othe
         assert.strictEqual(status, 'rejected');
         assert.include(reason, `${host}/removed`);
         assert.deepStrictEqual(written, { 'stack/package.json': manifest({ service: `${host}/postgres:17.10`, removed: `${host}/removed:1.0` }) });
+    }),
+);
+
+it.live('starts no more registry lookups at once than the run has slots', ({ upgraded, workspace }) =>
+    Effect.gen(function* () {
+        const pinned = (tag: string) => manifest(Record.fromEntries(Array.makeBy(12, (index) => [`image-${index}`, `registry.example/image-${index}:${tag}`] as const)));
+        vi.stubEnv('NX_PARALLEL', '2');
+        workspace.commands({ regctl: 'echo + >> lookups.txt\nsleep 0.1\necho 1.1\necho - >> lookups.txt' });
+
+        const { written } = yield* Effect.promise(() => upgraded({ 'stack/package.json': pinned('1.0') }));
+        const running = Array.scan(readFileSync(join(workspace.root, 'lookups.txt'), 'utf-8').trim().split('\n'), 0, (held, mark) => held + (mark === '+' ? 1 : -1));
+
+        assert.deepStrictEqual(written, { 'stack/package.json': pinned('1.1') });
+        assert.isAtMost(Array.max(running, Number.Order), 2);
+    }),
+);
+
+it.live('refuses images a package.json states in another form in its upgrade, naming the file', ({ upgraded }) =>
+    Effect.gen(function* () {
+        const files = { 'stack/package.json': '{ "name": "stack", "nx": { "metadata": { "docker": { "images": { "service": 17 } } } } }' };
+
+        const { status, reason, written } = yield* Effect.promise(() => upgraded(files));
+
+        assert.strictEqual(status, 'rejected');
+        assert.include(reason, 'stack/package.json: undecodable');
+        assert.deepStrictEqual(written, files);
     }),
 );

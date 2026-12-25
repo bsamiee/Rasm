@@ -1,8 +1,10 @@
+import { translate } from '@rasm/intl/translate';
+import { Hover } from '@rasm/web-interaction/pointer/hover';
 import { Array, Equal, Equivalence, Function, Number, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
-import { Command, UiSchema } from 'effect/ui';
+import { Command, Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlKeyboard } from 'effect/ui/html';
 import { DirectionProvider, ListNavigation } from 'effect/ui/kit';
-import { Messages } from '#/messages';
+import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -13,14 +15,6 @@ const Edges = { start: { direction: -1, pick: Array.head<string>, count: 'before
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Gap = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-
-const Point = { x: Schema.Finite, y: Schema.Finite };
-
-const Pointer = Schema.TaggedUnion({ Idle: {}, Resting: Point, Armed: {} });
-
-const lock = (pointer: typeof Pointer.Type) => (Pointer.guards.Armed(pointer) ? Pointer.cases.Idle.make({}) : pointer);
-
-const Sources = { keyboard: Function.flow(lock, Option.some), pointer: Option.liftPredicate(Pointer.guards.Armed) };
 
 const WindowRange = Schema.Struct(Struct.Record(['start', 'end', 'beforeCount', 'afterCount'], Schema.Natural));
 
@@ -43,15 +37,14 @@ const Layout = Schema.Struct({
     slots: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
 });
 
-const State = Schema.Struct({ activeId: Schema.Option(Schema.String), previousIds: Schema.Array(Schema.String), window: WindowRange, pointer: Pointer });
+const State = Schema.Struct({ activeId: Schema.Option(Schema.String), previousIds: Schema.Array(Schema.String), window: WindowRange });
 
 const Action = UiSchema.TaggedEnum({
     Stepped: { delta: Schema.Int },
     Paged: { direction: Schema.Literals([-1, 1]) },
     Jumped: { ordinal: Schema.Int.check(Schema.isBetween(DIGITS)) },
     JumpedEdge: { edge: Schema.Literals(Struct.keys(Edges)) },
-    Selected: { id: Schema.String, source: Schema.Literals(Struct.keys(Sources)) },
-    PointerMoved: Point,
+    Selected: { id: Schema.String },
     Activated: { id: Schema.String },
     ActivatedCurrent: {},
     Synced: { activeId: Schema.optional(Schema.String) },
@@ -62,6 +55,8 @@ const Selection = Schema.Struct({ id: Schema.String, index: Schema.Int });
 const ItemRef = Html.ref('FocusStripItem', 'div');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate('en', { previousItems: 'Previous items', nextItems: 'Next items' }, { ar: { previousItems: 'العناصر السابقة', nextItems: 'العناصر التالية' }, fa: { previousItems: 'موارد قبلی', nextItems: 'موارد بعدی' } });
 
 const Axes = Record.map(
     { horizontal: { mirror: { ltr: false, rtl: true }, scroll: Option.none<Html.ScrollOptions>(), geometry: Function.identity<Html.Style> }, vertical: { mirror: { ltr: false, rtl: false }, scroll: Option.some<Html.ScrollOptions>({ block: 'nearest', inline: 'nearest' }), geometry: Function.constant<Html.Style>({}) } },
@@ -103,7 +98,7 @@ const window = ({ count, active, slots, mode = 'spatial-anchor', previous }: { r
     return WindowRange.make({ start, end, beforeCount: start, afterCount: total - end });
 };
 
-const empty = State.make({ activeId: Option.none(), previousIds: [], window: window({ count: 0, active: 0, slots: 1 }), pointer: Pointer.cases.Idle.make({}) });
+const empty = State.make({ activeId: Option.none(), previousIds: [], window: window({ count: 0, active: 0, slots: 1 }) });
 
 const place = (spec: typeof Layout.Type, { count, active, rtl = false, coupled, window: given }: { readonly count: number; readonly active: number; readonly window?: typeof WindowRange.Type | undefined; readonly rtl?: boolean | undefined; readonly coupled?: ((l: number, r: number) => boolean) | undefined }) => {
     const settle = (value: number) => Number.round(value, 3) + 0;
@@ -149,19 +144,17 @@ const step = (ids: readonly string[], { activeId, delta, wrap = false }: { reado
 };
 
 const reduce = (state: typeof State.Type, action: typeof Action.Type, { ids, slots, mode, wrap = false }: { readonly ids: readonly string[]; readonly slots: number; readonly mode: (typeof Layout.Type)['mode']; readonly wrap?: boolean | undefined }): typeof State.Type => {
-    const locked = lock(state.pointer);
-    const apply = (activeId: Option.Option<string>, pointer: typeof Pointer.Type) => State.make({ activeId, previousIds: ids, window: window({ count: ids.length, active: activeIndex(ids, activeId), slots, mode, previous: state.window }), pointer });
-    const move = (found: Option.Option<string>, pointer: Option.Option<typeof Pointer.Type> = Option.some(locked)) => Option.match(Option.all([found, pointer]), { onNone: () => state, onSome: ([id, next]) => apply(Option.some(id), next) });
-    const present = (id: string) => Option.liftPredicate(id, (candidate) => ids.includes(candidate));
+    const apply = (activeId: Option.Option<string>) => State.make({ activeId, previousIds: ids, window: window({ count: ids.length, active: activeIndex(ids, activeId), slots, mode, previous: state.window }) });
+    const move = Option.match({ onNone: () => state, onSome: (id: string) => apply(Option.some(id)) });
+    const select = ({ id }: { readonly id: string }) => move(Option.liftPredicate(id, (candidate) => ids.includes(candidate)));
     return Action.match(action, {
-        Synced: ({ activeId }) => apply(reconcile(ids, Option.firstSomeOf([Option.fromUndefinedOr(activeId), state.activeId]), state.previousIds), state.pointer),
-        Stepped: ({ delta }) => apply(step(ids, { activeId: state.activeId, delta, wrap }), locked),
-        Paged: ({ direction }) => apply(step(ids, { activeId: state.activeId, delta: direction * Number.max(1, slots) }), locked),
+        Synced: ({ activeId }) => apply(reconcile(ids, Option.firstSomeOf([Option.fromUndefinedOr(activeId), state.activeId]), state.previousIds)),
+        Stepped: ({ delta }) => apply(step(ids, { activeId: state.activeId, delta, wrap })),
+        Paged: ({ direction }) => apply(step(ids, { activeId: state.activeId, delta: direction * Number.max(1, slots) })),
         Jumped: ({ ordinal }) => move(Array.get(ids, ordinal - 1)),
         JumpedEdge: ({ edge }) => move(Edges[edge].pick(ids)),
-        Selected: ({ id, source }) => move(present(id), Sources[source](state.pointer)),
-        PointerMoved: ({ x, y }) => Pointer.match(state.pointer, { Idle: () => State.make({ ...state, pointer: Pointer.cases.Resting.make({ x, y }) }), Resting: (rest) => (rest.x === x && rest.y === y ? state : State.make({ ...state, pointer: Pointer.cases.Armed.make({}) })), Armed: () => state }),
-        Activated: ({ id }) => move(present(id), Option.some(state.pointer)),
+        Selected: select,
+        Activated: select,
         ActivatedCurrent: () => state,
     });
 };
@@ -169,7 +162,6 @@ const reduce = (state: typeof State.Type, action: typeof Action.Type, { ids, slo
 const FocusStrip = {
     Layout,
     Window: WindowRange,
-    Pointer,
     State,
     Action,
     empty,
@@ -196,11 +188,11 @@ const FocusStrip = {
     of: <A, I>(itemCodec: Schema.Codec<A, I>) => {
         const Events = UiSchema.TaggedEnum({ Activated: { id: Schema.String, value: itemCodec, index: Schema.Int }, SelectionChanged: { selection: Schema.Option(Selection) }, WindowChanged: WindowRange.fields });
         const props = Schema.Struct({ items: Schema.Array(Schema.Struct({ id: Schema.String, value: itemCodec, label: Schema.String })), activeId: Schema.optional(Schema.String), label: Schema.String, layout: Layout, orientation: Schema.optional(ListNavigation.Orientation), wrap: Schema.optional(Schema.Boolean) });
-        return Html.component({ name: 'FocusStrip', props, model: State, message: Action, events: Events, reads: { locale: { provider: Messages.Locale, optional: true }, direction: { provider: DirectionProvider, optional: true } } }).make({
+        return Html.component({ name: 'FocusStrip', props, model: State, message: Action, events: Events, reads: { locale: { provider: LocaleProvider, optional: true }, direction: { provider: DirectionProvider, optional: true } } }).make({
             init: ($) => reduce(empty, Action.Synced({ activeId: $.props.activeId }), { ids: $.props.items.map(Struct.get('id')), slots: $.props.layout.slots, mode: $.props.layout.mode }),
             onPropsChange: (next, prev) => (next.activeId === prev.activeId && next.layout.slots === prev.layout.slots && next.layout.mode === prev.layout.mode && sameIds(next.items, prev.items) ? undefined : Action.Synced({ activeId: next.activeId })),
             update: ($, message) => {
-                const axis = Axes[$.props.orientation ?? 'horizontal'][Messages.direction($.reads)];
+                const axis = Axes[$.props.orientation ?? 'horizontal'][$.reads.direction?.direction ?? 'ltr'];
                 const ids = $.props.items.map(Struct.get('id'));
                 const state = reduce($.model, message, { ids, slots: $.props.layout.slots, mode: $.props.layout.mode, wrap: $.props.wrap });
                 const moved = Option.liftPredicate(state.activeId, Predicate.not(Equal.equals($.model.activeId)));
@@ -223,8 +215,8 @@ const FocusStrip = {
             parts: (p, model) => {
                 const { items, label, layout, orientation = 'horizontal' } = p.props;
                 const { beforeCount, afterCount } = model.window;
-                const axis = Axes[orientation][Messages.direction(p.reads)];
-                const messages = Messages.builtin(p.reads.locale);
+                const axis = Axes[orientation][p.reads.direction?.direction ?? 'ltr'];
+                const messages = texts(p.reads.locale);
                 const active = activeIndex(items.values().map(Struct.get('id')), model.activeId);
                 const placed = place(layout, { count: items.length, active, window: model.window, rtl: axis.rtl });
                 const visible = Array.filterMap(placed.items, (slot) => Result.map(Result.fromNullishOr(items[slot.index], Function.constVoid), (e) => ({ ...slot, ...e })));
@@ -240,8 +232,8 @@ const FocusStrip = {
                     active: Array.findFirst(visible, Struct.get('active')),
                     heroX: placed.heroX,
                     totalWidth: placed.totalWidth,
-                    root: p.part('div', (b) => {
-                        const root = b
+                    root: p.part('div', (b) =>
+                        b
                             .attrs({
                                 role: 'listbox',
                                 tabindex: '0',
@@ -254,15 +246,14 @@ const FocusStrip = {
                                 'data-overflow-end': afterCount > 0 ? `${afterCount}` : undefined,
                             })
                             .style({ '--active': `${active}`, ...axis.geometry({ '--hero-width': `${layout.heroWidth}px`, '--hero-x': `${placed.heroX}px`, '--strip-width': `${placed.totalWidth}px` }) })
-                            .on('keydown', axis.keys, { preventDefault: true });
-                        return Pointer.guards.Armed(model.pointer) ? root : root.on('pointermove', ({ x, y }) => Action.PointerMoved({ x, y }));
-                    }),
+                            .on('keydown', axis.keys, { preventDefault: true })
+                            .onMount(Hover({ item: 'data-focus-strip-item', current: Option.getOrUndefined(model.activeId) }).pipe(Mount.map(Option.match({ onNone: () => Component.noop, onSome: (id) => Action.Selected({ id }) })))),
+                    ),
                     item: p.part('div', (b, entry: (typeof visible)[number]) =>
                         b
                             .ref(ItemRef.at(entry.id))
-                            .attrs({ id: p.id('item', entry.id), role: 'option', 'aria-selected': `${entry.active}`, 'aria-label': entry.label, 'data-focus-strip-item': '', 'data-active': entry.active ? '' : undefined })
+                            .attrs({ id: p.id('item', entry.id), role: 'option', 'aria-selected': `${entry.active}`, 'aria-label': entry.label, 'data-focus-strip-item': entry.id, 'data-active': entry.active ? '' : undefined })
                             .style({ '--slot': `${entry.slot}`, ...axis.geometry({ '--item-x': `${entry.x}px`, '--item-scale': `${entry.scale}` }) })
-                            .on('pointerenter', () => Action.Selected({ id: entry.id, source: 'pointer' }))
                             .on('click', Action.Activated({ id: entry.id })),
                     ),
                     overflowStart: overflow('start'),

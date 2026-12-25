@@ -1,0 +1,60 @@
+import 'virtual:@rasm/web-ui/theme.css';
+import '@rasm/web-ui/styles/ui.css';
+import { assert, it } from '@effect/vitest';
+import { openCase } from '@rasm/testing/web/open-case';
+import { Effect } from 'effect';
+import { expect } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+import { after, before, DiffCases } from '#/code/diff.cases';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const until = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
+
+const rows = (container: HTMLElement, changes: readonly (string | undefined)[]) => [...container.querySelectorAll<HTMLElement>("[part~='CodeDiff-row']")].filter(({ dataset: { change } }) => changes.includes(change)).map((row) => row.querySelector('code')?.textContent);
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+it.live.each([
+    { layout: 'unified', state: DiffCases.joined },
+    { layout: 'split', state: DiffCases.beside },
+] as const)(
+    'shows a change $layout with the words that differ, and both whole texts once its gaps are open',
+    Effect.fnUntraced(function* ({ state }) {
+        const { container } = yield* openCase(state);
+        yield* until(() => container.querySelector("[data-syntax='keyword']")?.textContent.trim(), 'const');
+
+        assert.deepStrictEqual(new Set(rows(container, [undefined])), new Set(['const value11 = 11;', 'const value13 = 13;']));
+        assert.deepStrictEqual([rows(container, ['delete']), rows(container, ['insert'])], [['const value12 = 12;'], ['const value12 = 120;', 'const extra = true;']]);
+        assert.deepStrictEqual(
+            [...container.querySelectorAll("ins [data-mark~='inserted'], del [data-mark~='deleted']")].map(({ textContent }) => textContent),
+            ['12', '120'],
+        );
+        yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: '10 unchanged lines' })));
+        yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: '11 unchanged lines' })));
+        yield* until(() => container.querySelectorAll("[part~='CodeDiff-expand']").length, 0);
+        const getTexts = (side: 'before' | 'after') =>
+            state === DiffCases.joined
+                ? rows(container, [undefined, side === 'before' ? 'delete' : 'insert'])
+                : [...container.querySelectorAll<HTMLElement>("[part~='CodeDiff-row']")].filter((row, index) => index % 2 === (side === 'before' ? 0 : 1) && row.dataset['change'] !== 'none').map((row) => row.querySelector('code')?.textContent);
+
+        assert.deepStrictEqual([getTexts('before').join('\n'), getTexts('after').join('\n')], [before, after]);
+    }),
+);
+
+it.live(
+    'gives a line to a person by one tab stop, the arrows and Enter',
+    Effect.fnUntraced(function* () {
+        const { container, keys, focused } = yield* openCase(DiffCases.joined);
+        yield* until(() => container.querySelectorAll("[part~='CodeDiff-lineButton'][tabindex='0']").length, 1);
+        page.getByRole('button', { name: 'Line 11' }).element().focus();
+        yield* keys('{ArrowDown}');
+        yield* focused(page.getByRole('button', { name: 'Deleted line 12' }));
+        yield* keys('{ArrowDown}');
+        yield* focused(page.getByRole('button', { name: 'Added line 12' }));
+        yield* keys('{Enter}');
+        yield* until(() => container.querySelector('[role=note]')?.textContent, 'Note on after 12');
+        yield* keys('{Shift>}{Tab}{/Shift}{Tab}');
+        yield* focused(page.getByRole('button', { name: 'Added line 12' }));
+    }),
+);

@@ -22,7 +22,7 @@ const PANEL = [['panel', 'options']] as const;
 const MENU = [['menu', 'document']] as const;
 const FILE = Array.append(MENU, ['action', 'new'] as const);
 const HOLDING = ['rectangle-2'];
-const interning = (refs: HashMap.HashMap<string, number>) => (locators: readonly string[]) => Effect.forEach(locators, (locator) => refs.pipe(HashMap.get(locator), Effect.fromOption));
+const interning = (refs: HashMap.HashMap<string, number>) => (locators: readonly string[]) => Effect.succeed(HashMap.filter(refs, (_, locator) => locators.includes(locator)));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -47,7 +47,7 @@ describe('InterfaceDescription schema', () => {
         { name: 'a container inside itself', containers: [{ locator: TOOLBAR, parent: TOOLBAR, kind: 'toolbar', controls: [] }], expected: 'each container after its parent' },
     ] as const)('refuses $name', ({ containers, expected }) => {
         const failure = Schema.decodeResult(Schema.toType(InterfaceDescription))({ containers }).pipe(Result.flip, Result.getOrThrow);
-        assert.include(failure.message, expected);
+        assert.strictEqual(failure.message, `Expected ${expected}`);
     });
 
     it.each([
@@ -57,7 +57,7 @@ describe('InterfaceDescription schema', () => {
         { name: 'a repeated press', input: { pointer: [3, 5], count: 2 } },
     ] as const)('refuses $name on a described canvas', ({ input }) => {
         const failure = Schema.decodeResult(InterfaceDescription.Operation)({ _tag: 'pointer', locator: encodeLocator(CANVAS), input }).pipe(Result.flip, Result.getOrThrow);
-        assert.include(failure.message, 'left press or drag');
+        assert.strictEqual(failure.message, 'Expected left press or drag\n  at ["input"]');
     });
 });
 
@@ -161,7 +161,7 @@ describe('InterfaceDescription.compose', () => {
     );
 
     it.effect(
-        'sourcePaths a container a control opens though nothing describes it yet',
+        'keeps the path of a container a control opens, though nothing describes it yet',
         Effect.fnUntraced(function* () {
             const described = InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [{ locator: CHOICE, kind: 'choice', opens: MENU }] }] });
             const { model, sourcePaths } = yield* InterfaceDescription.compose(InterfaceTree.make({ sequence: 2 }), described, interning(HashMap.make([encodeLocator(TOOLBAR), 31], [encodeLocator(CHOICE), 37], [encodeLocator(MENU), 57])));
@@ -184,18 +184,18 @@ describe('InterfaceDescription.compose', () => {
                 ],
             } as const;
             const nativePointer = InterfaceTree.Pointer.make({ tool: 'Selection', shortcut: { key: 'v', modifiers: ['shift'] }, help: 'Choose shapes', holding: HOLDING, ...native });
-            const { model } = yield* InterfaceDescription.compose(InterfaceTree.make({ sequence: 8, pointer: nativePointer }), InterfaceDescription.make({ containers: [], pointer }), () => Effect.succeed([]));
+            const { model } = yield* InterfaceDescription.compose(InterfaceTree.make({ sequence: 8, pointer: nativePointer }), InterfaceDescription.make({ containers: [], pointer }), interning(HashMap.empty()));
             assert.deepStrictEqual(model.pointer, { ...expected, ...native });
         }),
     );
 
     it.effect(
-        'refuses fewer references than locators',
+        'refuses a description whose locator takes no reference, naming the locator',
         Effect.fnUntraced(function* () {
             const description = InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [{ locator: CHOICE, kind: 'choice' }] }] });
-            const failed = yield* Effect.flip(InterfaceDescription.compose(InterfaceTree.make({ sequence: 1 }), description, () => Effect.succeed([99])));
+            const failed = yield* Effect.flip(InterfaceDescription.compose(InterfaceTree.make({ sequence: 1 }), description, interning(HashMap.make([encodeLocator(TOOLBAR), 99]))));
             assertInstanceOf(failed, Cause.NoSuchElementError);
-            assert.match(failed.message, /1 references for 2 locators/v);
+            assert.strictEqual(failed.message, `no reference for ${encodeLocator(CHOICE)}`);
         }),
     );
 });
@@ -226,7 +226,10 @@ describe('InterfaceDescription.applyTools', () => {
         });
         const decorated = InterfaceDescription.applyTools(description, {
             tools: HashMap.make(['select', { label: 'Selection (static)', shortcut: { key: 'v', modifiers: [] } }], ['pen', { label: 'Pencil', shortcut: { key: 'b', modifiers: ['shift'] }, help: 'Static hint' }], ['hand', { label: 'Hand' }], ['eraser', { label: 'Eraser' }]),
-            toolbar: ['hand', 'select', 'hand', 'unknown'],
+            toolbar: [
+                ['hand', 'select'],
+                ['hand', 'unknown'],
+            ],
         });
         assert.deepStrictEqual(decorated, {
             containers: [
@@ -256,7 +259,7 @@ describe('InterfaceDescription.applyTools', () => {
 
     it('keeps the id a host without a listing selects its tool by', () => {
         const described = InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [{ locator: CHOICE, kind: 'choice', value: { _tag: 'text', value: 'pen' } }] }], pointer: { tool: 'Brush' } });
-        assert.deepStrictEqual(InterfaceDescription.applyTools(described, { tools: HashMap.make(['pen', { label: 'Static Pen', shortcut: { key: 'p', modifiers: [] } }]), toolbar: ['pen'] }), {
+        assert.deepStrictEqual(InterfaceDescription.applyTools(described, { tools: HashMap.make(['pen', { label: 'Static Pen', shortcut: { key: 'p', modifiers: [] } }]), toolbar: [['pen']] }), {
             containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [{ locator: CHOICE, kind: 'choice', value: { _tag: 'text', value: 'pen' }, options: [{ locator: PEN, label: 'Static Pen', shortcut: { key: 'p', modifiers: [] } }] }] }],
             pointer: { tool: 'Brush', shortcut: { key: 'p', modifiers: [] } },
         });
@@ -264,6 +267,6 @@ describe('InterfaceDescription.applyTools', () => {
 
     it('leaves a choice outside the toolbar as it was', () => {
         const described = InterfaceDescription.make({ containers: [{ locator: MENU, kind: 'menu', controls: [{ locator: FILE, kind: 'choice', options: [{ locator: Array.append(MENU, ['item', 'pen'] as const), label: 'pen' }] }] }] });
-        assert.deepStrictEqual(InterfaceDescription.applyTools(described, { tools: HashMap.make(['pen', { label: 'Pencil' }]), toolbar: ['pen'] }), described);
+        assert.deepStrictEqual(InterfaceDescription.applyTools(described, { tools: HashMap.make(['pen', { label: 'Pencil' }]), toolbar: [['pen']] }), described);
     });
 });

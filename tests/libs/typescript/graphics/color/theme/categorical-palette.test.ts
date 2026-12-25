@@ -9,7 +9,7 @@ import { Array, Number, Record, Schema } from 'effect';
 
 const SURFACES = Record.map({ light: 0.95, dark: 0.06 }, (gray) => ({ backdrops: Array.of(Color.of(spaces.sRGB, [gray, gray, gray])) }));
 
-const PROTANOPIA = Deficiency.cases.Anomaly.make({ cone: 'L', severity: 1 });
+const DICHROMACIES = Array.map(['L', 'M'] as const, (cone) => Deficiency.cases.Anomaly.make({ cone, severity: 1 }));
 
 const nearest = (colors: readonly Color[], reach: number) => Number.ReducerMin.combineAll(colors.flatMap((color, index) => colors.slice(Number.max(index - reach, 0), index).map((other) => color.deltaE(other, 'OK'))));
 
@@ -17,15 +17,18 @@ const nearest = (colors: readonly Color[], reach: number) => Number.ReducerMin.c
 
 describe(categoricalPalette, () => {
     it.prop(
-        'keeps eight series apart beside each other, and the first three in any order, on every surface',
+        'keeps eight series apart beside each other, the first three in any order, and no two alike, on every surface and without red or green cones',
         { hue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })), surface: Schema.Literals(['light', 'dark']) },
         ({ hue, surface }) => {
             const colors = categoricalPalette(Color.of(spaces.OKLCH, [0.6, 0.18, hue]), SURFACES).map((slot) => slot[surface]);
-            const protanope = colors.map((color) => Deficiency.simulate(PROTANOPIA, color));
             assert.lengthOf(colors, 8);
             assert.isAtLeast(Number.ReducerMin.combineAll(colors.map((color) => color.contrast(Array.headNonEmpty(SURFACES[surface].backdrops)))), 3);
             assert.isAtLeast(Number.min(nearest(colors, 1), nearest(colors.slice(0, 3), 2)), 0.15);
-            assert.isAtLeast(Number.min(nearest(protanope, 1), nearest(protanope.slice(0, 3), 2)), 0.08);
+            DICHROMACIES.forEach((deficiency) => {
+                const seen = colors.map((color) => Deficiency.simulate(deficiency, color));
+                assert.isAtLeast(Number.min(nearest(seen, 1), nearest(seen.slice(0, 3), 2)), 0.08);
+                assert.isAtLeast(nearest(seen, seen.length), Color.jnd);
+            });
         },
         { arbitrary: { runs: 20, seed: 7 } },
     );

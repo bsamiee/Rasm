@@ -1,17 +1,31 @@
 {
     "name": "@rasm/test-stylelint",
     "private": true,
-    "description": "Workspace Stylelint configuration over valid sheets, its own settings and package themes",
+    "description": "Workspace Stylelint configuration over valid sheets, its own settings, package themes and the cascade of a browser",
     "type": "module",
     "devDependencies": {
+        "@playwright/test": "catalog:",
+        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
+        "effect": "catalog:",
         "stylelint": "catalog:",
         "vitest": "catalog:"
     },
     "nx": {
         "targets": {
             "test": {
-                "inputs": ["...", "{workspaceRoot}/.config/stylelint.config.ts", { "input": "default", "projects": ["stylelint-taraz", "@rasm/web-ui", "@rasm/portfolio"] }]
+                "inputs": [
+                    "...",
+                    "{workspaceRoot}/.config/stylelint.config.ts",
+                    {
+                        "input": "default",
+                        "projects": [
+                            "stylelint-taraz",
+                            "@rasm/web-ui",
+                            "@rasm/portfolio"
+                        ]
+                    }
+                ]
             }
         }
     }

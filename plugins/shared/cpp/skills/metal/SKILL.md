@@ -103,8 +103,30 @@ rg -n "$member" "$(xcrun metal -print-resource-dir)/include/metal"
 - Choose half precision where its range and rounding meet the error budget, then measure register pressure and occupancy
 - Keep a function constant and the binding layout it changes together when constructing the pipeline
 
-Loops and folds end by their own arithmetic whatever their buffers hold, as a command that never ends keeps every window of the Mac from drawing:
-- Bound each count from a buffer, texture, or function constant in the shader, as a record at a wrong offset holds billions
+Loops stand in one fold over a step type, which holds the most steps it takes whatever a buffer says, as a command that never ends keeps every window of the Mac from drawing:
+
+```metal
+template <uint Most>
+struct Steps {
+    uint count = Most;
+
+    constexpr Steps() = default;
+    explicit constexpr Steps(const uint wanted) : count(wanted < Most ? wanted : Most) {}
+};
+
+template <uint Most, typename State, typename Step>
+static inline auto fold(const Steps<Most> steps, const State start, const Step step) -> State {
+    State state = start;
+    for (uint index = 0U; index < steps.count; ++index) { state = step(index, state); }
+    return state;
+}
+
+static inline auto coverage(const device float* const samples, const uint count) -> float {
+    return fold(Steps<256U>(count), 0.0F, [&](const uint index, const float sum) { return sum + samples[index]; });
+}
+```
+
+- Counts from a buffer, texture, or function constant enter through `Steps<Most>(count)`, as a record at a wrong offset holds billions
 - `subsat(end, first)` stops at 0, where `end - first` and `count - 1U` wrap near 2³² for an empty or reversed range
 - Limits of nested loops multiply with each other and the thread count, so their product decides each one
 - Loops ending on a state (`while (t < far)`) take a limit as well, as `t += 1` stops moving a `half` at 2¹¹ and a `float` at 2²⁴
@@ -188,6 +210,7 @@ Every app and the window server share one GPU, so the display waits behind a lon
 - Copy indirect dispatch counts through a kernel that writes 0 for a grid past its limit, as the GPU runs whatever their buffer holds
 - Bound each CPU wait (`waitUntilSignaledValue:timeoutMS:`) and return an error its caller sees
 - Time the oldest unfinished commit on a dispatch timer and give the device up after 3 seconds, as the window server waits 5
+- Start that time once a commit becomes the oldest, as a queue of short buffers outlasts 3 seconds while each one runs well
 - Wait for an event on the host and commit after it, as a buffer waiting on one counts as running
 
 `MTL4CommitFeedback.error` reads `MTL4CommandQueueErrorTimeout` for every fault, so walk `underlyingErrors` to the code of domain `IOGPUCommandQueueErrorDomain`:

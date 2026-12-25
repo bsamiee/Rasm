@@ -1,0 +1,30 @@
+id: no-ungated-hover
+snapshots:
+  "Text(title).onContinuousHover { phase in track(phase) }":
+    labels:
+    - source: .onContinuousHover
+      style: primary
+      start: 11
+      end: 29
+    - source: Text(title).onContinuousHover { phase in track(phase) }
+      style: secondary
+      start: 0
+      end: 55
+    - source: Text(title).onContinuousHover
+      style: secondary
+      start: 0
+      end: 29
+  "Text(title).onHover { inside in isHovered = inside }":
+    labels:
+    - source: .onHover
+      style: primary
+      start: 11
+      end: 19
+    - source: Text(title).onHover { inside in isHovered = inside }
+      style: secondary
+      start: 0
+      end: 52
+    - source: Text(title).onHover
+      style: secondary
+      start: 0
+      end: 19

@@ -1,8 +1,9 @@
+import { translate } from '@rasm/intl/translate';
 import { Array, Effect, Equal, Function, Option, pipe, Ref, Result, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { NavigationLinks, NavigationLinksProps } from 'effect/ui/kit';
-import { Messages } from '#/messages';
+import { LocaleProvider } from '#/localization';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,6 +16,8 @@ const Message = UiSchema.TaggedEnum({ Placed: { id: Current }, Rested: { id: Cur
 const Events = UiSchema.TaggedEnum({ Navigated: { id: Current } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate('en', { sections: 'On this page' }, { ar: { sections: 'في هذه الصفحة' }, fa: { sections: 'در این صفحه' } });
 
 const pixels = (length: string): number => {
     const parsed = Number.parseFloat(length);
@@ -72,11 +75,11 @@ const Spy = Mount.makeStream('SectionNavSpy', { args: { ids: Schema.NonEmptyArra
 
 const SectionNav = Html.component({
     name: 'SectionNav',
-    props: Schema.Struct({ ...NavigationLinksProps.fields, sections: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, label: Schema.String })) }),
+    props: Schema.Struct({ ...NavigationLinksProps.fields, sections: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, label: Schema.String, href: Schema.optional(Schema.String) })) }),
     model: Schema.Struct({ current: Current, requested: Current }),
     message: Message,
     events: Events,
-    reads: { locale: { provider: Messages.Locale, optional: true } },
+    reads: { locale: { provider: LocaleProvider, optional: true } },
 }).make({
     init: () => ({ current: Option.none(), requested: Option.none() }),
     update: { Placed: ($, { id }) => $.evolve({ current: id }), Rested: ($, { id }) => $.evolve({ current: id }).emit(...(Equal.equals(id, $.model.current) ? [] : [Events.Navigated({ id })])), Requested: ($, { id }) => $.evolve({ requested: Option.some(id) }) },
@@ -87,17 +90,17 @@ const SectionNav = Html.component({
             view: (links) =>
                 links
                     .root(h.nav)
-                    .attrs({ 'aria-label': Messages.builtin(h.reads.locale).sections, 'data-section-nav': '' })
+                    .attrs({ 'aria-label': texts(h.reads.locale).sections, 'data-section-nav': '' })
                     .onMount(Spy({ ids: Array.map(sections, Struct.get('id')), requested }))
                     .children(
                         links
                             .list(h.ul)
                             .attrs({ 'data-section-nav-list': '', 'data-orientation': orientation })
                             .children(
-                                sections.map(({ id, label }) =>
+                                sections.map(({ id, label, href = `#${encodeURIComponent(id)}` }) =>
                                     links.item(h.li.key(id)).children(
                                         links
-                                            .link({ element: h.a.attrs({ href: `#${encodeURIComponent(id)}`, 'data-section-nav-link': '' }).on('click', () => Message.Requested({ id })), active: Option.contains(current, id) })
+                                            .link({ element: h.a.attrs({ href, 'data-section-nav-link': '' }).on('click', () => Message.Requested({ id })), active: Option.contains(current, id) })
                                             .attr('aria-current', Option.contains(current, id) ? 'location' : undefined)
                                             .children(label),
                                     ),

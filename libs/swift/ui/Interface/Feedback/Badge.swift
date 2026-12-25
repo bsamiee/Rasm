@@ -1,5 +1,6 @@
-internal import Color
+public import Color
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,22 +12,12 @@ public enum BadgeAppearance: Hashable, CaseIterable, Sendable {
     case glass
 }
 
-public struct BadgeMetrics: Equatable, Hashable, Sendable {
-    public static let standard = Self()
-
-    public var horizontalInset: CGFloat?
-    public var verticalInset: CGFloat?
-    public var miniVerticalScale: CGFloat
-    public var statusDotCapHeightScale: CGFloat
-    public var borderWidthMultiplier: CGFloat
-
-    public init(horizontalInset: CGFloat? = nil, verticalInset: CGFloat? = nil, miniVerticalScale: CGFloat = 0.5, statusDotCapHeightScale: CGFloat = 0.5, borderWidthMultiplier: CGFloat = 1) {
-        self.horizontalInset = horizontalInset.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.verticalInset = verticalInset.flatMap { value in value.isFinite && value >= 0 ? value : nil }
-        self.miniVerticalScale = miniVerticalScale.isFinite && miniVerticalScale > 0 ? miniVerticalScale : 0.5
-        self.statusDotCapHeightScale = statusDotCapHeightScale.isFinite && statusDotCapHeightScale > 0 ? statusDotCapHeightScale : 0.5
-        self.borderWidthMultiplier = borderWidthMultiplier.isFinite && borderWidthMultiplier >= 0 ? borderWidthMultiplier : 1
-    }
+@MemberwiseInit(.public) public struct BadgeMetrics: Hashable, Sendable {
+    public var horizontalInset: CGFloat? = nil
+    public var verticalInset: CGFloat? = nil
+    public var miniVerticalScale: CGFloat = 0.5
+    public var statusDotCapHeightScale: CGFloat = 0.5
+    public var borderWidthMultiplier: CGFloat = 1
 
     func resolvedInsets(for controlSize: ControlSize, spacing: SpacingScale) -> (role: Typography.Role, horizontal: CGFloat, vertical: CGFloat) {
         let defaults: (role: Typography.Role, horizontal: CGFloat, vertical: CGFloat) =
@@ -44,7 +35,7 @@ public struct Badge<Leading: View, Trailing: View>: View {
     private let title: Text
     private let accessibilityTitle: Text?
     private let accessibilityStatus: Text?
-    private let tone: Palette.Role
+    private let tone: SolvedColorScheme.Role
     private let tint: AdaptiveColor?
     private let appearance: BadgeAppearance
     private let showsStatusDot: Bool
@@ -53,62 +44,76 @@ public struct Badge<Leading: View, Trailing: View>: View {
     private let leading: Leading
     private let trailing: Trailing
 
+    public var body: some View {
+        let hasAccessories = Leading.self != EmptyView.self || Trailing.self != EmptyView.self || onRemove != nil
+        let label = accessibilityTitle ?? title
+        let removeLabel = Text("Remove \(label)", bundle: .module)
+
+        BadgeSurface(tone: tone, tint: tint, appearance: appearance, showsStatusDot: showsStatusDot, isSelected: isSelected) {
+            leading
+            title.accessibilityLabel(label).accessibilityValue(accessibilityStatus ?? Text(verbatim: ""), isEnabled: accessibilityStatus != nil).accessibilityAddTraits(isSelected ? .isSelected : [])
+            trailing
+            onRemove.map { remove in
+                Button(action: remove) { ActionIconLabel(systemImage: "xmark", title: removeLabel).fontWeight(.semibold).imageScale(.small) }.buttonStyle(.borderless).help(removeLabel)
+            }
+        }.accessibilityElement(children: hasAccessories ? .contain : .combine)
+    }
+}
+
+private struct BadgeSurface<Content: View>: View {
+    let tone: SolvedColorScheme.Role
+    let tint: AdaptiveColor?
+    let appearance: BadgeAppearance
+    var showsStatusDot = false
+    let isSelected: Bool
+    @ContentBuilder let content: () -> Content
+
     @Environment(\.theme) private var theme
-    @Environment(\.badgeMetrics) private var badgeMetrics
+    @Environment(\.theme.badge) private var badgeMetrics
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.controlSize) private var controlSize
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.isEnabled) private var isEnabled
 
-    public var body: some View {
+    var body: some View {
         let shape = Capsule()
         let (colors, fonts, spacing) = (theme.colors, theme.typography, theme.spacing)
         let color = tint ?? colors[tone]
         let preferred = tint ?? colors[tone == .secondary ? .primary : tone]
-        let (symbol, wash) = tone.status
-        let hasAccessories = Leading.self != EmptyView.self || Trailing.self != EmptyView.self || onRemove != nil
+        let (symbol, wash, _) = tone.status
         let metrics = badgeMetrics.resolvedInsets(for: controlSize, spacing: spacing)
-        let font = fonts.font(for: metrics.role)
-        let mark = max(pixelLength, VerticalTextMetrics.snappedToPixel(fonts.opticalCapHeight(for: metrics.role, in: fontContext) * badgeMetrics.statusDotCapHeightScale, pixelLength: pixelLength))
-        let style: (fill: AdaptiveColor?, glass: SurfaceTier?, ink: AdaptiveColor, border: AdaptiveColor, drawsBorder: Bool) =
+        let mark = max(pixelLength, (fonts.opticalCapHeight(for: metrics.role, in: fontContext) * badgeMetrics.statusDotCapHeightScale).rounded(toPixel: pixelLength))
+        let style: (fill: AdaptiveColor?, glass: SurfaceStyle.Tier?, ink: AdaptiveColor, border: AdaptiveColor, drawsBorder: Bool) =
             switch appearance {
             case .subtle: (colors[isSelected ? .selected : wash], nil, preferred, colors.borderSubtle, differentiateWithoutColor)
             case .filled: (color, nil, colors.primary, colors.borderSubtle, false)
             case .outline: (nil, nil, preferred, color, true)
-            case .glass: (nil, .control(interactivity: .passive), preferred, colors.borderSubtle, false)
+            case .glass: (nil, .control(isInteractive: false), preferred, colors.borderSubtle, false)
             }
         let backdrop = style.fill ?? colors.surface
-        let ink = colors.foreground(isEnabled ? style.ink : colors.disabled, on: backdrop)
-        let markInk = colors.foreground(isEnabled ? color : colors.disabled, on: backdrop, requirement: .ui)
-        let label = accessibilityTitle ?? title
-        let removeLabel = Text("Remove \(label)", bundle: .module)
+        let (textColor, markColor) = isEnabled ? (style.ink, color) : (colors.disabled, colors.disabled)
+        let markInk = colors.foreground(markColor, on: backdrop, requirement: .ui)
 
         HStack(spacing: spacing.xs) {
             switch (showsStatusDot, differentiateWithoutColor ? symbol : nil) {
-            case (_, let symbol?): Image(systemName: symbol).font(font).foregroundStyle(markInk).accessibilityHidden(true)
+            case (_, let symbol?): Image(systemName: symbol).foregroundStyle(markInk).accessibilityHidden(true)
             case (true, nil): Circle().fill(markInk).frame(width: mark, height: mark).accessibilityHidden(true)
             case (false, nil): EmptyView()
             }
-            leading
-            title.font(font).lineLimit(1).accessibilityLabel(label).accessibilityValue(accessibilityStatus ?? Text(verbatim: ""), isEnabled: accessibilityStatus != nil).accessibilityAddTraits(
-                isSelected ? .isSelected : [])
-            trailing
-            onRemove.map { remove in
-                Button(action: remove) { ActionIconLabel(systemImage: "xmark", title: removeLabel).font(font.weight(.semibold)).imageScale(.small) }.buttonStyle(.borderless).help(removeLabel)
-            }
-        }.foregroundStyle(ink).padding(.horizontal, metrics.horizontal).padding(.vertical, metrics.vertical).background {
-            style.fill.map { fill in shape.fill(fill) }
-            style.glass.map { tier in SwiftUI.Color.clear.surface(tier, in: shape) }
-        }.hairlineBorder(isSelected ? colors.accent : style.border, in: shape, widthMultiplier: isSelected || style.drawsBorder ? badgeMetrics.borderWidthMultiplier : 0).accessibilityElement(
-            children: hasAccessories ? .contain : .combine
-        ).selectionCue(isSelected, in: shape)
+            content()
+        }.font(fonts.font(for: metrics.role)).lineLimit(1).foregroundStyle(colors.foreground(textColor, on: backdrop)).padding(.horizontal, metrics.horizontal).padding(.vertical, metrics.vertical)
+            .background {
+                style.fill.map { fill in shape.fill(fill) }
+                style.glass.map { tier in SwiftUI.Color.clear.surface(tier, in: shape) }
+            }.hairlineBorder(isSelected ? colors.accent : style.border, in: shape, widthMultiplier: isSelected || style.drawsBorder ? badgeMetrics.borderWidthMultiplier : 0).selectionCue(
+                isSelected, in: shape)
     }
 }
 
 extension Badge {
     public init(
-        _ title: Text, tone: Palette.Role = .secondary, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .subtle, showsStatusDot: Bool = false, isSelected: Bool = false,
+        _ title: Text, tone: SolvedColorScheme.Role = .secondary, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .subtle, showsStatusDot: Bool = false, isSelected: Bool = false,
         accessibilityStatus: Text? = nil, onRemove: (@MainActor () -> Void)? = nil, @ContentBuilder leading: () -> Leading = { EmptyView() }, @ContentBuilder trailing: () -> Trailing = { EmptyView() }
     ) {
         self.init(
@@ -119,15 +124,15 @@ extension Badge {
 
 extension Badge where Leading == EmptyView, Trailing == EmptyView {
     public init(
-        _ title: LocalizedStringResource, tone: Palette.Role = .secondary, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .subtle, showsStatusDot: Bool = false, isSelected: Bool = false,
-        accessibilityStatus: LocalizedStringResource? = nil, onRemove: (@MainActor () -> Void)? = nil
+        _ title: LocalizedStringResource, tone: SolvedColorScheme.Role = .secondary, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .subtle, showsStatusDot: Bool = false,
+        isSelected: Bool = false, accessibilityStatus: LocalizedStringResource? = nil, onRemove: (@MainActor () -> Void)? = nil
     ) {
         self.init(
             Text(title), tone: tone, tint: tint, appearance: appearance, showsStatusDot: showsStatusDot, isSelected: isSelected, accessibilityStatus: accessibilityStatus.map { Text($0) },
             onRemove: onRemove)
     }
 
-    public init(count: Int, maximum: Int = 99, tone: Palette.Role = .accent, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .filled) {
+    public init(count: Int, maximum: Int = 99, tone: SolvedColorScheme.Role = .accent, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .filled) {
         let (shown, cap) = (max(0, count), max(1, maximum))
         let full = Text(shown, format: .number)
         let label = shown > cap ? Text("\(Text(cap, format: .number))+", bundle: .module) : full
@@ -137,19 +142,37 @@ extension Badge where Leading == EmptyView, Trailing == EmptyView {
     }
 }
 
+public struct BadgeToggleStyle: ToggleStyle {
+    fileprivate let tone: SolvedColorScheme.Role
+    fileprivate let tint: AdaptiveColor?
+    fileprivate let appearance: BadgeAppearance
+
+    public func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            BadgeSurface(tone: tone, tint: tint, appearance: appearance, isSelected: configuration.isOn) { configuration.label }
+        }.buttonStyle(.plain).accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Palette.Role {
-    var status: (symbol: String?, wash: Palette.InteractionWash) {
+extension SolvedColorScheme.Role {
+    var status: (symbol: String?, wash: Self, label: LocalizedStringResource?) {
         switch self {
-        case .accent: (nil, .highlight)
-        case .info: ("info.circle.fill", .disabledSurface)
-        case .success: ("checkmark.circle.fill", .disabledSurface)
-        case .warning: ("exclamationmark.triangle.fill", .disabledSurface)
-        case .destructive: ("xmark.octagon.fill", .dangerSurface)
-        case .canvas, .surface, .panel, .raisedSurface, .overlay, .primary, .secondary, .muted, .disabled, .border, .borderSubtle, .selection, .scrim, .shadow: (nil, .disabledSurface)
+        case .accent: (nil, .highlight, nil)
+        case .info: ("info.circle.fill", .disabledSurface, .information)
+        case .success: ("checkmark.circle.fill", .disabledSurface, .success)
+        case .warning: ("exclamationmark.triangle.fill", .disabledSurface, .warning)
+        case .destructive: ("xmark.octagon.fill", .destructiveSurface, .error)
+        default: (nil, .disabledSurface, nil)
         }
     }
 }
 
-extension EnvironmentValues { @Entry public var badgeMetrics: BadgeMetrics = .standard }
+extension ToggleStyle where Self == BadgeToggleStyle {
+    public static func badge(_ appearance: BadgeAppearance = .subtle, tone: SolvedColorScheme.Role = .accent, tint: AdaptiveColor? = nil) -> Self {
+        Self(tone: tone, tint: tint, appearance: appearance)
+    }
+}

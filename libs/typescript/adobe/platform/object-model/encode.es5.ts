@@ -3,53 +3,41 @@ import { isRecord } from '#/is-record.es5';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const attempt = <A>(run: () => A, fallback: A): A => {
+const attempt = <A>(run: () => A): A | undefined => {
     try {
         return run();
     } catch {
-        return fallback;
+        return undefined;
     }
 };
-const encode = (value: unknown, host: { readonly describe?: (value: object) => Schema.Json | undefined; readonly replace?: (value: object) => unknown } = {}): Schema.Json | undefined => {
-    const walk = (current: unknown, seen: readonly object[], key: string): Schema.Json | undefined => {
-        if (seen.some((ancestor) => ancestor === current)) {
+const read = (object: object, key: string): unknown => attempt(() => (object as Readonly<Record<string, unknown>>)[key]);
+const isObject = (value: unknown): value is object => typeof value === 'function' || (typeof value === 'object' && value !== null);
+const isScalar = (value: unknown): value is string | number | boolean | null | undefined => value === null || value === undefined || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && isFinite(value));
+
+const encode = (value: unknown, { describe, replace }: { readonly describe?: (value: object) => Schema.Json | undefined; readonly replace?: (value: object) => unknown } = {}): Schema.Json | undefined => {
+    const walk = (current: unknown, ancestors: readonly object[], key: string): Schema.Json | undefined => (isObject(current) ? walkObject(current, ancestors, key) : isScalar(current) ? current : typeof current === 'number' ? null : String(current));
+    const walkObject = (object: object, ancestors: readonly object[], key: string): Schema.Json | undefined => {
+        if (ancestors.some((each) => each === object)) {
             throw new TypeError('Converting circular structure to JSON');
         }
-        const object = typeof current === 'function' || (typeof current === 'object' && current !== null) ? current : undefined;
-        const described = object === undefined ? undefined : host.describe?.(object);
-        const source = described === undefined ? object : undefined;
-        const replaced = source === undefined || host.replace === undefined ? current : host.replace(source);
-        const serializer: unknown = source === undefined || replaced !== source ? undefined : attempt(() => (source as Readonly<Record<string, unknown>>)['toJSON'], undefined);
-        const resolved: unknown = typeof serializer === 'function' ? serializer.call(source, key) : replaced;
-        const raw = resolved === source ? source : undefined;
-        const list = raw === undefined ? undefined : attempt((): readonly unknown[] | undefined => (Array.isArray(raw) ? raw : undefined), undefined);
-        const keys = raw === undefined || list !== undefined || !isRecord(raw) ? undefined : attempt(() => Object.keys(raw), undefined);
-        const next = source === undefined ? seen : seen.concat([source]);
-        return described === undefined
-            ? typeof current === 'number'
-                ? isFinite(current)
-                    ? current
-                    : null
-                : resolved === current
-                  ? current === null || current === undefined || typeof current === 'string' || typeof current === 'boolean'
-                      ? current
-                      : list === undefined
-                        ? keys === undefined
-                            ? (attempt(() => String(current), undefined) ?? attempt(() => Object.prototype.toString.call(current), '[object]'))
-                            : keys.reduce<Record<string, Schema.Json>>((record, property) => {
-                                  const field = walk(
-                                      attempt(() => (raw as Readonly<Record<string, unknown>>)[property], undefined),
-                                      next,
-                                      property,
-                                  );
-                                  return field === undefined ? record : Object.defineProperty(record, property, { value: field, enumerable: true, writable: true, configurable: true });
-                              }, {})
-                        : Array.prototype.join
-                              .call({ length: list.length + 1 }, ' ')
-                              .split('')
-                              .map((_hole, index) => walk(list[index], next, String(index)) ?? null)
-                  : walk(resolved, next, key)
-            : described;
+        const described = describe?.(object);
+        return described === undefined ? walkReplaced(object, ancestors.concat([object]), key) : described;
+    };
+    const walkReplaced = (object: object, path: readonly object[], key: string): Schema.Json | undefined => {
+        const replaced = replace === undefined ? object : replace(object);
+        const serializer = replaced === object ? read(object, 'toJSON') : undefined;
+        const resolved: unknown = typeof serializer === 'function' ? serializer.call(object, key) : replaced;
+        return resolved === object ? walkFields(object, path) : walk(resolved, path, key);
+    };
+    const walkFields = (object: object, path: readonly object[]): Schema.Json => {
+        const list = attempt((): readonly unknown[] | undefined => (Array.isArray(object) ? object : undefined));
+        const places = list === undefined ? undefined : Array.prototype.join.call({ length: list.length + 1 }, ' ').split('');
+        const keys = list === undefined && isRecord(object) ? attempt(() => Object.keys(object)) : undefined;
+        const fields = keys?.reduce<Record<string, Schema.Json>>((record, key) => {
+            const field = walk(read(object, key), path, key);
+            return field === undefined ? record : Object.defineProperty(record, key, { value: field, enumerable: true, writable: true, configurable: true });
+        }, {});
+        return places?.map((_, index) => walk(list?.[index], path, String(index)) ?? null) ?? fields ?? attempt(() => String(object)) ?? attempt(() => Object.prototype.toString.call(object)) ?? '[object]';
     };
     return walk(value, [], '');
 };

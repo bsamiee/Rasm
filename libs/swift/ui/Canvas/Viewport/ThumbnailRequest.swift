@@ -1,11 +1,14 @@
 internal import AVFoundation
+internal import Concurrency
+internal import Containers
 internal import CoreFoundation
 public import CoreGraphics
 internal import Desktop
 internal import Foundation
-internal import OrderedCollections
+internal import Host
 public import Rendering
 internal import SwiftUI
+internal import Synchronization
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -75,8 +78,7 @@ private struct FileRevisionKey: Equatable, Hashable, Sendable {
 
 public struct ImageSourceFamily: Hashable, Sendable {
     fileprivate enum Source: Hashable, Sendable {
-        case file(URL, FileRevisionKey?)
-        case data(Data)
+        case image(ImageSource, FileRevisionKey?)
         case raster(RasterRevision)
     }
 
@@ -112,18 +114,9 @@ public struct ThumbnailRequest: Hashable, Sendable {
     public let maximumPixelDimension: Int
     public let sourceFamily: ImageSourceFamily
 
-    public init(thumbnail: ImageThumbnail, maximumPixelDimension: Int, crop: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
-        let source: ImageSourceFamily.Source =
-            switch thumbnail {
-            case .file(let url): .file(url, thumbnail.fileVersion.map(FileRevisionKey.init))
-            case .data(let data): .data(data)
-            }
+    public init(_ source: ImageSource, maximumPixelDimension: Int, region: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
         self.maximumPixelDimension = max(1, maximumPixelDimension)
-        sourceFamily = ImageSourceFamily(source: source, region: crop, index: index, colorSpace: colorSpace, range: range)
-    }
-
-    public init(thumbnail: ImageThumbnail, bucket: ImagePixelBucket, crop: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
-        self.init(thumbnail: thumbnail, maximumPixelDimension: bucket.maximumPixelDimension, crop: crop, at: index, colorSpace: colorSpace, range: range)
+        sourceFamily = ImageSourceFamily(source: .image(source, source.fileVersion.map(FileRevisionKey.init)), region: region, index: index, colorSpace: colorSpace, range: range)
     }
 
     public init(raster: RasterRevision, maximumPixelDimension: Int, region: CGRect? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
@@ -131,107 +124,57 @@ public struct ThumbnailRequest: Hashable, Sendable {
         sourceFamily = ImageSourceFamily(source: .raster(raster), region: region, index: nil, colorSpace: colorSpace, range: range)
     }
 
-    public init(raster: RasterRevision, bucket: ImagePixelBucket, region: CGRect? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
-        self.init(raster: raster, maximumPixelDimension: bucket.maximumPixelDimension, region: region, colorSpace: colorSpace, range: range)
-    }
+    var heldPicture: DecodedPicture? { DecodedPictures.shared.held(for: self) }
 
-    func image(scale: CGFloat) async throws(RenderingError) -> Image {
-        let payload = try await DecodedImageCoalescer.shared.load(for: self)
-        return Image(decorative: payload.cgImage, scale: scale).allowedDynamicRange(payload.dynamicRange)
-    }
-}
+    func picture() async throws(RenderingError) -> DecodedPicture { try await DecodedPictures.shared.picture(for: self) }
 
-private struct DecodedImagePayload: Sendable {
-    let cgImage: CGImage
-    let dynamicRange: Image.DynamicRange?
-}
-
-private actor DecodedImageCoalescer {
-    private struct InFlight {
-        let task: Task<Void, Never>
-        var subscribers: [UUID: AsyncStream<Result<DecodedImagePayload, RenderingError>>.Continuation] = [:]
-    }
-
-    static let shared = DecodedImageCoalescer(capacity: 64)
-
-    private let capacity: Int
-    private var cache: OrderedDictionary<ThumbnailRequest, DecodedImagePayload> = [:]
-    private var inFlight: [ThumbnailRequest: InFlight] = [:]
-
-    init(capacity: Int) { self.capacity = max(1, capacity) }
-
-    func load(for request: ThumbnailRequest) async throws(RenderingError) -> DecodedImagePayload {
-        try RenderingError.checkCancellation()
-        let key = request
-        switch cache.removeValue(forKey: key) {
-        case let cached?:
-            cache[key] = cached
-            return cached
-        case nil:
-            let id = UUID()
-            let (results, subscriber) = AsyncStream.makeStream(of: Result<DecodedImagePayload, RenderingError>.self)
-            inFlight[
-                key,
-                default: InFlight(
-                    task: Task {
-                        let result = await Result { () async throws(RenderingError) in try await Self.decode(request) }
-                        switch Task.isCancelled ? nil : inFlight.removeValue(forKey: key) {
-                        case let flight?:
-                            switch result {
-                            case .success(let payload):
-                                cache[key] = payload
-                                cache.removeFirst(max(0, cache.count - capacity))
-                            case .failure: break
-                            }
-                            flight.subscribers.values.forEach { continuation in
-                                continuation.yield(result)
-                                continuation.finish()
-                            }
-                        case nil: break
-                        }
-                    })
-            ].subscribers[id] = subscriber
-            let outcome = await results.first { _ in true }
-            inFlight[key]?.subscribers[id] = nil
-            let abandoned = inFlight[key]?.subscribers.isEmpty == true ? inFlight.removeValue(forKey: key) : nil
-            abandoned?.task.cancel()
-            try RenderingError.checkCancellation()
-            return try (outcome ?? .failure(RenderingError(.cancelled))).get()
-        }
-    }
-
-    @concurrent private static func decode(_ request: ThumbnailRequest) async throws(RenderingError) -> DecodedImagePayload {
-        let family = request.sourceFamily
-        let dimension = request.maximumPixelDimension
-        func preview(_ revision: RasterRevision) async throws(RenderingError) -> CGImage {
-            let layout: StreamingPixelLayout? = family.range.map { $0.isExtended ? .rgba16Float : .rgba8 }
-            return try await revision.preview(maximumPixelDimension: dimension, in: family.region, layout: layout, colorSpace: family.colorSpace)
-        }
-        func decode(_ thumbnail: ImageThumbnail) async throws(RenderingError) -> CGImage {
-            switch (family.region, family.colorSpace) {
-            case (nil, nil): try await thumbnail.decode(maximumPixelDimension: dimension, at: family.index, range: family.range)
-            default: try await preview(thumbnail.revision(at: family.index, range: family.range))
-            }
-        }
-        try RenderingError.checkCancellation()
+    @concurrent fileprivate func decoded() async throws(RenderingError) -> DecodedPicture {
+        let family = sourceFamily
         let pixels: CGImage
         switch family.source {
-        case .file(let url, let version):
-            let thumbnail = ImageThumbnail.file(url)
-            switch thumbnail.fileVersion.map(FileRevisionKey.init) {
-            case version:
-                let decoded = try await decode(thumbnail)
-                switch thumbnail.fileVersion.map(FileRevisionKey.init) {
-                case version: pixels = decoded
-                default: throw .init(.cancelled)
-                }
-            default: throw .init(.cancelled)
+        case .image(let source, let version):
+            let decoded = try await source.decode(maximumPixelDimension: maximumPixelDimension, at: family.index, in: family.region, colorSpace: family.colorSpace, range: family.range)
+            switch source.fileVersion.map(FileRevisionKey.init) {
+            case version: pixels = decoded
+            default: throw .cancelled
             }
-        case .data(let bytes): pixels = try await decode(.data(bytes))
-        case .raster(let revision): pixels = try await preview(revision)
+        case .raster(let revision):
+            let layout: StreamingPixelLayout? = family.range.map { range in range.isExtended ? .rgba16Float : .rgba8 }
+            pixels = try await revision.preview(maximumPixelDimension: maximumPixelDimension, in: family.region, layout: layout, colorSpace: family.colorSpace)
         }
         try RenderingError.checkCancellation()
-        let range: Image.DynamicRange? = family.range.map { $0.isExtended ? .high : .standard } ?? (pixels.contentHeadroom > 1 ? .high : nil)
-        return DecodedImagePayload(cgImage: pixels, dynamicRange: range)
+        let range: Image.DynamicRange? = family.range.map { range in range.isExtended ? .high : .standard } ?? (pixels.contentHeadroom > 1 ? .high : nil)
+        return DecodedPicture(pixels: pixels, dynamicRange: range)
+    }
+}
+
+struct DecodedPicture: Sendable {
+    let pixels: CGImage
+    fileprivate let dynamicRange: Image.DynamicRange?
+
+    func image(scale: CGFloat) -> Image { Image(decorative: pixels, scale: scale).allowedDynamicRange(dynamicRange) }
+}
+
+private final class DecodedPictures: Sendable {
+    static let shared = DecodedPictures()
+
+    private let decodes = SharedTasks<ThumbnailRequest, DecodedPicture, RenderingError>()
+    private let pictures = Mutex(
+        BoundedCache<ThumbnailRequest, DecodedPicture>(capacity: 256, costLimit: 256 << 20) { _, picture in (cost: picture.pixels.bytesPerRow * picture.pixels.height, pinned: false) })
+
+    private init() { Task { [self] in await MemoryPressure.levels().filter { level in level >= .warning }.forEach { _ in pictures.withLock { cache in cache.removeAll() } } } }
+
+    func held(for request: ThumbnailRequest) -> DecodedPicture? { pictures.withLock { cache in cache[request] } }
+
+    func picture(for request: ThumbnailRequest) async throws(RenderingError) -> DecodedPicture {
+        try await decodes.value(for: request) { [self] () async throws(RenderingError) -> DecodedPicture in
+            switch held(for: request) {
+            case let held?: return held
+            case nil:
+                let decoded = try await request.decoded()
+                pictures.withLock { cache in _ = cache.insert(decoded, forKey: request) }
+                return decoded
+            }
+        }
     }
 }

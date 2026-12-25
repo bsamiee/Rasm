@@ -2,7 +2,7 @@ internal import AppKit
 public import CoreGraphics
 internal import Desktop
 public import Foundation
-public import Interface
+internal import Interface
 public import PaperKit
 public import PencilKit
 @unsafe @preconcurrency internal import QuartzCore
@@ -15,8 +15,8 @@ public enum PaperMarkupAdornmentEvent: Sendable {
     case moved(UUID, MarkupAdornment.Anchor)
 }
 
-public struct PaperMarkupCanvas<ID: Hashable>: View {
-    let markup: EditableField<ID, PaperMarkup>
+public struct PaperMarkupCanvas: View {
+    let markup: Binding<PaperMarkup>
     let features: FeatureSet?
     let maximumLinearExposure: CGFloat?
     let configureInitialScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)?
@@ -26,12 +26,14 @@ public struct PaperMarkupCanvas<ID: Hashable>: View {
     let adornments: Binding<[MarkupAdornment]>?
     let adornmentAnchor: (@MainActor (UUID, MarkupAdornment.Anchor) -> MarkupAdornment.Anchor?)?
     let onAdornment: (@MainActor (PaperMarkupAdornmentEvent, PaperMarkup) -> PaperMarkup?)?
+    let onBeginDrawing: (@MainActor () -> Void)?
 
     public init(
-        markup: EditableField<ID, PaperMarkup>, features: FeatureSet? = nil, maximumLinearExposure: CGFloat? = nil,
+        _ markup: Binding<PaperMarkup>, features: FeatureSet? = nil, maximumLinearExposure: CGFloat? = nil,
         configureInitialScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)? = nil, zoomRange: ClosedRange<CGFloat>? = nil,
         selection: Binding<Set<MarkupOrderedSet.ElementID>>? = nil, visibleFrame: Binding<CGRect>? = nil, adornments: Binding<[MarkupAdornment]>? = nil,
-        adornmentAnchor: (@MainActor (UUID, MarkupAdornment.Anchor) -> MarkupAdornment.Anchor?)? = nil, onAdornment: (@MainActor (PaperMarkupAdornmentEvent, PaperMarkup) -> PaperMarkup?)? = nil
+        adornmentAnchor: (@MainActor (UUID, MarkupAdornment.Anchor) -> MarkupAdornment.Anchor?)? = nil, onAdornment: (@MainActor (PaperMarkupAdornmentEvent, PaperMarkup) -> PaperMarkup?)? = nil,
+        onBeginDrawing: (@MainActor () -> Void)? = nil
     ) {
         self.markup = markup
         self.features = features
@@ -43,22 +45,23 @@ public struct PaperMarkupCanvas<ID: Hashable>: View {
         self.adornments = adornments
         self.adornmentAnchor = adornmentAnchor
         self.onAdornment = onAdornment
+        self.onBeginDrawing = onBeginDrawing
     }
 
-    public var body: some View { markup.value.map { _ in PaperMarkupSurface(configuration: self).id(markup.id).accessibilityLabel(Text("Markup", bundle: .module)) } }
+    public var body: some View { PaperMarkupSurface(configuration: self).accessibilityLabel(Text("Markup", bundle: .module)) }
 }
 
-private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
-    let configuration: PaperMarkupCanvas<ID>
+private struct PaperMarkupSurface: NSViewControllerRepresentable {
+    let configuration: PaperMarkupCanvas
 
-    func makeNSViewController(context _: Context) -> PaperMarkupEditor<ID> { PaperMarkupEditor<ID>() }
+    func makeNSViewController(context _: Context) -> PaperMarkupEditor { PaperMarkupEditor() }
 
-    func updateNSViewController(_ controller: PaperMarkupEditor<ID>, context: Context) { controller.update(configuration, environment: context.environment) }
+    func updateNSViewController(_ controller: PaperMarkupEditor, context: Context) { controller.update(configuration, environment: context.environment, transaction: context.transaction) }
 
-    static func dismantleNSViewController(_ controller: PaperMarkupEditor<ID>, coordinator _: Void) { controller.detach() }
+    static func dismantleNSViewController(_ controller: PaperMarkupEditor, coordinator _: Void) { controller.detach() }
 }
 
-@MainActor private final class PaperMarkupEditor<ID: Hashable>: NSViewController, @MainActor PaperMarkupViewController.Delegate {
+@MainActor private final class PaperMarkupEditor: NSViewController, @MainActor PaperMarkupViewController.Delegate {
     private struct Session {
         let paper: PaperMarkupViewController
         let defaultZoomRange: ClosedRange<CGFloat>
@@ -71,7 +74,7 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
     private let localUndo = UndoManager()
     private var toolbar: MarkupToolbarViewController?
     private var session: Session?
-    private var configuration: PaperMarkupCanvas<ID>?
+    private var configuration: PaperMarkupCanvas?
     private weak var documentUndo: UndoManager?
     private var windowObservation: WindowObservation?
     private var editingEnabled = false
@@ -118,12 +121,12 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
         }
     }
 
-    func update(_ configuration: PaperMarkupCanvas<ID>, environment: EnvironmentValues) {
+    func update(_ configuration: PaperMarkupCanvas, environment: EnvironmentValues, transaction: Transaction) {
         loadViewIfNeeded()
         self.configuration = configuration
         documentUndo = environment.undoManager
         editingEnabled = environment.isEnabled
-        synchronize()
+        synchronize(animated: transaction.animation != nil && !transaction.disablesAnimations)
     }
 
     func detach() {
@@ -142,7 +145,7 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
 
     // --- [HOSTING]
 
-    private func authoredFeatureSet(for options: PaperMarkupCanvas<ID>) -> FeatureSet {
+    private func authoredFeatureSet(for options: PaperMarkupCanvas) -> FeatureSet {
         let base = options.features ?? .latest
         let authoredLimits = [options.features?.colorMaximumLinearExposure, options.maximumLinearExposure].compactMap { value in value.flatMap { $0.isFinite ? max(1, $0) : nil } }
         var features = base
@@ -171,8 +174,8 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
         }
     }
 
-    private func synchronize() {
-        switch (committing || synchronizing, configuration, configuration?.markup.value) {
+    private func synchronize(animated: Bool = false) {
+        switch (committing || synchronizing, configuration, configuration?.markup.wrappedValue) {
         case (false, let options?, let markup?):
             synchronizing = true
             defer { synchronizing = false }
@@ -190,15 +193,15 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
                 paper = replacePaper(with: markup, using: nativeToolbar, options: options)
             }
             let selected = options.selection?.wrappedValue ?? paper.selection
-            switch paper.markup == markup ? nil : markup {
-            case let next?: paper.markup = next
-            case nil: break
+            switch paper.markup == markup {
+            case false: paper.markup = markup
+            case true: ()
             }
             session?.accepted = markup
             let selection = selected.filter { markup.subelements[$0] != nil }
-            switch paper.selection == selection ? nil : selection {
-            case let next?: paper.selection = next
-            case nil: break
+            switch paper.selection == selection {
+            case false: paper.selection = selection
+            case true: ()
             }
             switch options.validZoomRange ?? session?.defaultZoomRange {
             case let range? where range != paper.zoomRange: paper.zoomRange = range
@@ -209,15 +212,15 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
                 session?.requestedFrame = frame
                 session?.restoreFrame = paper.view.bounds.isEmpty ? frame : nil
                 switch session?.restoreFrame {
-                case nil where frame != paper.contentVisibleFrame: paper.contentVisibleFrame = frame
+                case nil where frame != paper.contentVisibleFrame: paper.setContentVisibleFrame(frame, animated: animated)
                 default: break
                 }
             default: break
             }
             let adornments = options.adornments?.wrappedValue ?? []
-            switch paper.adornments == adornments ? nil : adornments {
-            case let next?: paper.adornments = next
-            case nil: break
+            switch paper.adornments == adornments {
+            case false: paper.adornments = adornments
+            case true: ()
             }
             nativeToolbar.delegate = editingEnabled ? paper : nil
             nativeToolbar.view.isHidden = !editingEnabled
@@ -271,7 +274,7 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
         }
     }
 
-    private func replacePaper(with markup: PaperMarkup, using toolbar: MarkupToolbarViewController, options: PaperMarkupCanvas<ID>) -> PaperMarkupViewController {
+    private func replacePaper(with markup: PaperMarkup, using toolbar: MarkupToolbarViewController, options: PaperMarkupCanvas) -> PaperMarkupViewController {
         let previous = session?.accepted.id == markup.id ? session : nil
         let selection = previous?.paper.selection ?? []
         let savedFrame = previous?.restoreFrame ?? previous?.paper.contentVisibleFrame
@@ -306,6 +309,13 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
         }
     }
 
+    func paperMarkupViewControllerDidBeginDrawing(_ paper: PaperMarkupViewController) {
+        switch session?.paper === paper {
+        case true: configuration?.onBeginDrawing?()
+        case false: ()
+        }
+    }
+
     func paperMarkupViewControllerDidChangeSelection(_ paper: PaperMarkupViewController) {
         switch (!synchronizing && session?.paper === paper, configuration?.selection) {
         case (true, let selection?) where selection.wrappedValue != paper.selection: selection.wrappedValue = paper.selection
@@ -317,9 +327,9 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
         switch (!synchronizing && session?.paper === paper, configuration?.visibleFrame, paper.contentVisibleFrame) {
         case (true, let binding?, let frame) where frame.isFiniteNonEmpty:
             session?.requestedFrame = frame
-            switch binding.wrappedValue == frame ? nil : frame {
-            case let next?: binding.wrappedValue = next
-            case nil: break
+            switch binding.wrappedValue == frame {
+            case false: binding.wrappedValue = frame
+            case true: ()
             }
         default: break
         }
@@ -365,10 +375,14 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
         case (false, let session?, let field?) where session.paper === paper && proposed != session.accepted:
             committing = true
             defer { committing = false }
-            let applies = editingEnabled && paper.isEditable && proposed.id == session.accepted.id && field.value == session.accepted
-            let updated = applies ? field.commit(proposed, replacing: session.accepted) : nil
-            switch (updated, self.session?.paper === paper) {
-            case (let accepted?, true) where self.configuration?.markup.value == accepted && paper.markup == accepted: self.session?.accepted = accepted
+            let applies = editingEnabled && paper.isEditable && proposed.id == session.accepted.id && field.wrappedValue == session.accepted
+            switch applies {
+            case true: field.wrappedValue = proposed
+            case false: ()
+            }
+            let held = field.wrappedValue
+            switch (applies && paper.markup == held, self.session?.paper === paper) {
+            case (true, true): self.session?.accepted = held
             case (_, true):
                 paper.delegate = nil
                 toolbar?.delegate = nil
@@ -393,26 +407,16 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
 extension PaperMarkup {
     public init(drawing: PKDrawing, bounds: CGRect) {
         self.init(bounds: bounds)
-        subelements.append(contentsOf: drawing.strokes)
+        append(contentsOf: drawing)
     }
 }
 
 extension PKDrawing {
     public init?(paperMarkup: PaperMarkup) {
         let elements = paperMarkup.subelements
-        let decoded: [PKStroke] = elements.ids.compactMap { element in
-            switch element {
-            case .stroke(let id):
-                elements[id].map { stroke in
-                    PKStroke(
-                        ink: stroke.ink, path: stroke.path, transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed, id: id, renderGroupID: stroke.renderGroupID,
-                        renderState: stroke.renderState)
-                }
-            default: nil
-            }
-        }
+        let strokes = elements.strokes
         switch paperMarkup.backgroundColor {
-        case nil where decoded.count == elements.count: self.init(strokes: decoded)
+        case nil where strokes.count == elements.count: self.init(strokes: strokes)
         default: return nil
         }
     }

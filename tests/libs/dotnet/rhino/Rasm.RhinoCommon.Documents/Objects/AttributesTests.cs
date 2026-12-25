@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -18,7 +16,6 @@ public sealed class AttributesTests {
     // --- [EDITS]
 
     [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task SelectiveAttributeEditUpdatesAndRemovesKeysWithoutTouchingOtherObjects() {
         (Seq<Guid> changed, Guid target, string name, string? retired, string kept, string untouched) =
             await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
@@ -33,7 +30,7 @@ public sealed class AttributesTests {
                     ? [AttributeSteps.Text(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(("name", Some("after")), ("retired", Option<string>.None)))]
                     : [])
                 let updated = Assert.IsType<PointObject>(doc.Objects.FindId(setup.Target)).Attributes
-                select (modified, setup.Target, updated.GetUserString("name"), updated.GetUserString("retired"), updated.GetUserString("kept"),
+                select (modified, setup.Target, updated.GetUserString("name"), updated.GetUserStrings().Get("retired"), updated.GetUserString("kept"),
                     Assert.IsType<PointObject>(doc.Objects.FindId(setup.Other)).Attributes.GetUserString("name"))));
 
         Assert.Equal(target, Assert.Single(changed));

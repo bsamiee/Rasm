@@ -4,59 +4,85 @@ internal import ConcurrencyExtras
 private import Containers
 public import Foundation
 internal import IdentifiedCollections
+internal import MemberwiseInit
 internal import OrderedCollections
 internal import Search
 public import SwiftUI
 private import Synchronization
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CommandID: RawRepresentable, Hashable, Codable, Sendable, ExpressibleByStringLiteral {
-    public static let palette: Self = "interface.commands.palette"
+public enum CommandShortcut: Hashable, Sendable {
+    case keyboard(KeyboardShortcut)
+    case physical(PhysicalShortcut)
 
-    public let rawValue: String
+    public static func key(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> Self { .keyboard(KeyboardShortcut(key, modifiers: modifiers)) }
 
-    public init(rawValue: String) { self.rawValue = rawValue }
-
-    public init(stringLiteral value: String) { self.init(rawValue: value) }
+    fileprivate var chord: Self {
+        switch self {
+        case .keyboard(let shortcut): .key(shortcut.key, modifiers: shortcut.modifiers)
+        case .physical: self
+        }
+    }
 }
 
-public struct Command: Identifiable, Sendable {
-    struct Presentation: Equatable, Sendable {
-        let title: LocalizedStringResource
-        let subtitle: LocalizedStringResource?
-        let systemImage: String?
-        let keywords: [String]
-        let role: ButtonRole?
-        let shortcut: KeyboardShortcut?
-        let physicalShortcut: PhysicalShortcut?
-        let physicalAliases: [PhysicalShortcut]
-        let isEnabled: Bool
-        let recordsRecent: Bool
+@dynamicMemberLookup public struct Command: Identifiable, Sendable {
+    public struct Presentation: Equatable, Sendable {
+        public var title: LocalizedStringResource
+        public var subtitle: LocalizedStringResource?
+        public var systemImage: String?
+        public var keywords: [String]
+        public var role: ButtonRole?
+        public var shortcuts: [CommandShortcut]
+        public var alternate: Alternate?
+        public var isEnabled: Bool
+        public var recordsRecent: Bool
     }
 
-    public let id: CommandID
-    let presentation: Presentation
-    let action: @MainActor @Sendable () async throws(any Error) -> Void
+    public struct Alternate: Equatable, Sendable {
+        public var command: Command.ID
+        public var modifiers: EventModifiers
+
+        public init(of command: Command.ID, holding modifiers: EventModifiers = .option) { (self.command, self.modifiers) = (command, modifiers) }
+    }
+
+    public let id: Tagged<Self, String>
+    var presentation: Presentation
+    private(set) var action: (@MainActor @Sendable () async throws(any Error) -> Bool)?
     private(set) var target: ConcurrencyExtras.AnyHashableSendable?
 
-    private init(id: CommandID, presentation: Presentation, target: ConcurrencyExtras.AnyHashableSendable?, action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) {
+    public init(
+        _ id: Command.ID, _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, keywords: [String] = [], role: ButtonRole? = nil,
+        shortcuts: [CommandShortcut] = [], alternate: Alternate? = nil, isEnabled: Bool = true, recordsRecent: Bool = true, action: (@MainActor @Sendable () async throws(any Error) -> Void)? = nil
+    ) {
         self.id = id
-        self.presentation = presentation
-        self.target = target
-        self.action = action
+        self.action = action.map(Self.completing)
+        presentation = Presentation(
+            title: title, subtitle: subtitle, systemImage: systemImage, keywords: keywords, role: role, shortcuts: shortcuts, alternate: alternate, isEnabled: isEnabled, recordsRecent: recordsRecent)
     }
 
-    public init<Failure: Error>(
-        _ id: CommandID, _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, keywords: [String] = [], role: ButtonRole? = nil,
-        shortcut: KeyboardShortcut? = nil, physicalShortcut: PhysicalShortcut? = nil, physicalAliases: [PhysicalShortcut] = [], isEnabled: Bool = true, recordsRecent: Bool = true,
-        action: @escaping @MainActor @Sendable () async throws(Failure) -> Void
-    ) {
-        self.init(
-            id: id,
-            presentation: Presentation(
-                title: title, subtitle: subtitle, systemImage: systemImage, keywords: keywords, role: role, shortcut: shortcut, physicalShortcut: physicalShortcut, physicalAliases: physicalAliases,
-                isEnabled: isEnabled, recordsRecent: recordsRecent), target: nil, action: { () async throws(any Error) in try await action() })
+    public subscript<Value>(dynamicMember path: WritableKeyPath<Presentation, Value>) -> Value {
+        get { presentation[keyPath: path] }
+        set { presentation[keyPath: path] = newValue }
+    }
+
+    public var canPerform: Bool { presentation.isEnabled && action != nil }
+
+    private static func completing(_ action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) -> @MainActor @Sendable () async throws(any Error) -> Bool {
+        { () async throws(any Error) in
+            try await action()
+            return true
+        }
+    }
+
+    public func performing(isEnabled: Bool? = nil, _ action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) -> Self { answering(isEnabled: isEnabled, Self.completing(action)) }
+
+    func answering(isEnabled: Bool? = nil, _ action: @escaping @MainActor @Sendable () async throws(any Error) -> Bool) -> Self {
+        var command = self
+        command.action = action
+        command.presentation.isEnabled = isEnabled ?? presentation.isEnabled
+        return command
     }
 
     func targeting(_ target: some Hashable & Sendable) -> Self {
@@ -65,15 +91,37 @@ public struct Command: Identifiable, Sendable {
         return command
     }
 
-    func replacingAction(_ action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) -> Self { Self(id: id, presentation: presentation, target: target, action: action) }
+    func isDeclared(as other: Self) -> Bool { id == other.id && presentation == other.presentation && target == other.target && (action == nil) == (other.action == nil) }
 
     @MainActor @discardableResult public func perform() async throws(any Error) -> Bool {
-        switch (presentation.isEnabled, Task.isCancelled) {
-        case (true, false):
-            try await action()
-            return true
-        default: return false
+        switch (action, presentation.isEnabled && !Task.isCancelled) {
+        case (let action?, true): try await action()
+        default: false
         }
+    }
+}
+
+public enum CommandPlacement: Sendable {
+    case menu
+    case before(CommandGroupPlacement)
+    case after(CommandGroupPlacement)
+    case replacing(CommandGroupPlacement)
+}
+
+@MemberwiseInit(.public) public struct CommandScope: Hashable, Sendable {
+    public var prefix: Character? = nil
+    public var listsAtRest: Bool = true
+    public var limit: Int? = nil
+}
+
+public struct CommandSection: Sendable {
+    public var title: LocalizedStringResource
+    public var placement: CommandPlacement
+    public var scope: CommandScope
+    public var commands: [Command]
+
+    public init(_ title: LocalizedStringResource, placement: CommandPlacement = .menu, scope: CommandScope = CommandScope(), @CommandBuilder commands: () -> [Command]) {
+        (self.title, self.placement, self.scope, self.commands) = (title, placement, scope, commands())
     }
 }
 
@@ -99,129 +147,118 @@ public struct Command: Identifiable, Sendable {
     public static func buildLimitedAvailability(_ commands: [Command]) -> [Command] { commands }
 }
 
-struct ShortcutCollision: Equatable, Sendable {
-    enum Tier: Equatable, Sendable {
-        case primary
-        case alias
-        case logical
-    }
-
-    let tier: Tier
-    let existingCommand: CommandID
-    let conflictingCommand: CommandID
+public struct ShortcutCollision: Hashable, Sendable {
+    public let shortcut: CommandShortcut
+    public let command: Command.ID
+    public let blocked: Command.ID
 }
 
 struct CommandInventory: Sendable {
-    private struct LogicalChord: Hashable, Sendable {
-        let key: KeyEquivalent
-        let modifiers: EventModifiers
+    struct Section: Equatable, Sendable {
+        let title: LocalizedStringResource
+        let ids: [Command.ID]
+        var placement = CommandPlacement.menu
+        var scope = CommandScope()
 
-        func hash(into hasher: inout Hasher) {
-            hasher.combine(key)
-            hasher.combine(modifiers.rawValue)
-        }
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.title == rhs.title && lhs.ids == rhs.ids && lhs.scope == rhs.scope }
     }
 
-    private final class CandidateCache: Sendable {
-        private let storage = Mutex(BoundedCache<Locale, [CommandID: SearchableCandidate]>(capacity: 4))
+    private final class SearchIndexes: Sendable {
+        private let storage = Mutex(BoundedCache<Locale, SearchIndex<Command>>(capacity: 4))
 
-        func candidates(for commands: IdentifiedArrayOf<Command>, locale: Locale) -> [CommandID: SearchableCandidate] {
-            storage.withLock { cache in
-                cache.touch(locale)
-                    ?? {
-                        let built = Dictionary(
-                            uniqueKeysWithValues: commands.map { command in
-                                let display = command.presentation
-                                let title = display.title.resolved(in: locale)
-                                let subtitle = display.subtitle?.resolved(in: locale)
-                                return (command.id, SearchableCandidate(title: title, keywords: display.keywords, subtitle: subtitle))
-                            })
-                        cache[locale] = built
-                        return built
-                    }()
-            }
+        func index(of commands: IdentifiedArrayOf<Command>, locale: Locale) -> SearchIndex<Command> {
+            storage.withLock { cache in cache.value(forKey: locale) { SearchIndex(commands, locale: locale) { command in command.candidate(in: locale) } } }
         }
     }
 
     let commands: IdentifiedArrayOf<Command>
-    private let physical: [PhysicalShortcut: (id: CommandID, ordinal: Int)]
-    private let aliases: [PhysicalShortcut: (id: CommandID, ordinal: Int)]
-    private let logical: [LogicalChord: CommandID]
+    private let bindings: [CommandShortcut: (id: Command.ID, rank: (Int, Int))]
     let collisions: [ShortcutCollision]
-    private let candidateCache = CandidateCache()
+    private let searchIndexes = SearchIndexes()
 
-    init(_ commands: [Command]) {
-        let index = IdentifiedArray(commands, uniquingIDsWith: { _, latest in latest })
+    init(_ commands: [Command], shortcuts: [Command.ID: [CommandShortcut]] = [:]) {
+        let stating = commands.map { command in
+            var command = command
+            command.shortcuts = shortcuts[command.id] ?? command.shortcuts
+            return command
+        }
+        let index = IdentifiedArray(stating, uniquingIDsWith: { _, latest in latest })
         self.commands = index
 
-        let primary = Self.register(index.compactMap { command in command.presentation.physicalShortcut.map { ($0, command.id) } }, tier: .primary)
-        let alternate = Self.register(index.flatMap { command in command.presentation.physicalAliases.map { ($0, command.id) } }, tier: .alias)
-        let keyEquivalent = Self.register(index.compactMap { command in command.presentation.shortcut.map { (LogicalChord(key: $0.key, modifiers: $0.modifiers), command.id) } }, tier: .logical)
-        physical = primary.bindings
-        aliases = alternate.bindings
-        logical = keyEquivalent.bindings.mapValues(\.id)
-        collisions = primary.collisions + alternate.collisions + keyEquivalent.collisions
-    }
-
-    private static func register<Shortcut: Hashable>(
-        _ shortcuts: [(Shortcut, CommandID)], tier: ShortcutCollision.Tier
-    ) -> (bindings: [Shortcut: (id: CommandID, ordinal: Int)], collisions: [ShortcutCollision]) {
-        let grouped = OrderedDictionary(grouping: shortcuts.enumerated(), by: \.element.0)
-        let bindings = Dictionary(uniqueKeysWithValues: grouped.compactMap { shortcut, entries in entries.first.map { first in (shortcut, (id: first.element.1, ordinal: first.offset)) } })
-        let collisions = grouped.values.flatMap { entries -> [ShortcutCollision] in
-            entries.first.map { first in
-                entries.dropFirst().map(\.element.1).uniqued().filter { $0 != first.element.1 }.map { ShortcutCollision(tier: tier, existingCommand: first.element.1, conflictingCommand: $0) }
-            } ?? []
+        let stated = index.enumerated().flatMap { (ordinal: Int, command: Command) -> [(shortcut: CommandShortcut, id: Command.ID, rank: (Int, Int))] in
+            command.presentation.shortcuts.enumerated().map { (position: Int, shortcut: CommandShortcut) in (shortcut: shortcut.chord, id: command.id, rank: (min(position, 1), ordinal)) }
         }
-        return (bindings, collisions)
+        let ranked = stated.sorted { left, right in left.rank < right.rank }
+        let grouped = OrderedDictionary(grouping: ranked, by: \.shortcut)
+        bindings = Dictionary(uniqueKeysWithValues: grouped.compactMap { shortcut, entries in entries.first.map { first in (shortcut, (id: first.id, rank: first.rank)) } })
+        collisions = grouped.flatMap { shortcut, entries in
+            let ids = Array(entries.lazy.map(\.id).uniqued())
+            return ids.dropFirst().map { blocked in ShortcutCollision(shortcut: shortcut, command: ids[0], blocked: blocked) }
+        }
     }
 
-    subscript(id: CommandID) -> Command? { commands[id: id] }
+    subscript(id: Command.ID) -> Command? { commands[id: id] }
 
     // --- [BINDINGS]
 
     func command(matching shortcut: PhysicalShortcut, requiringSideGain side: NSEvent.ModifierFlags?) -> Command? {
-        let candidates = shortcut.matchModifiers.lazy.filter { flags in side.map { !flags.isDisjoint(with: $0) } ?? true }.compactMap { PhysicalShortcut(keyCodes: shortcut.keyCodes, modifiers: $0) }
-
-        func best(in tier: [PhysicalShortcut: (id: CommandID, ordinal: Int)]) -> CommandID? {
-            let matches = candidates.compactMap { candidate -> (id: CommandID, rank: (Int, Int))? in tier[candidate].map { binding in (binding.id, (-candidate.specificity, binding.ordinal)) } }
-            return matches.min { lhs, rhs in lhs.rank < rhs.rank }?.id
-        }
-
-        return (best(in: physical) ?? best(in: aliases)).flatMap { self[$0] }
+        let held = shortcut.matchModifiers.lazy.filter { flags in side.map { !flags.isDisjoint(with: $0) } ?? true }.compactMap { PhysicalShortcut(keyCodes: shortcut.keyCodes, modifiers: $0) }
+        let matches = held.compactMap { candidate in bindings[.physical(candidate)].map { binding in (id: binding.id, rank: (binding.rank.0, -candidate.specificity, binding.rank.1)) } }
+        return matches.min { left, right in left.rank < right.rank }.flatMap { self[$0.id] }
     }
 
-    func command(matching key: KeyEquivalent, modifiers: EventModifiers) -> Command? { logical[LogicalChord(key: key, modifiers: modifiers)].flatMap { self[$0] } }
+    func command(runBy shortcut: CommandShortcut) -> Command? { bindings[shortcut.chord].flatMap { self[$0.id] } }
+
+    func command(matching key: KeyEquivalent, modifiers: EventModifiers) -> Command? { bindings[.key(key, modifiers: modifiers)].flatMap { self[$0.id] } }
+
+    func shortcuts(running command: Command) -> [CommandShortcut] { command.presentation.shortcuts.filter { shortcut in bindings[shortcut.chord]?.id == command.id } }
 
     func shortcut(for command: Command) -> KeyboardShortcut? {
-        command.presentation.shortcut.flatMap { shortcut in logical[LogicalChord(key: shortcut.key, modifiers: shortcut.modifiers)] == command.id ? shortcut : nil }
-    }
-
-    // --- [DISCOVERY]
-
-    func results(query: String, recent: [CommandID] = [], recentLimit: Int? = nil, limit: Int? = nil, locale: Locale = .current, including: (Command) -> Bool = { _ in true }) -> [Command] {
-        let eligible = commands.filter(including)
-        let maximum = min(max(0, limit ?? eligible.count), eligible.count)
-        let matcher = SearchMatcher(query, locale: locale)
-        switch (maximum, matcher.isEmpty) {
-        case (0, _): return []
-        case (_, true):
-            let budget = min(max(0, recentLimit ?? maximum), maximum)
-            let preferred = OrderedSet(recent.lazy.filter { eligible[id: $0] != nil }.uniqued().prefix(budget))
-            return Array(chain(preferred.lazy.compactMap { eligible[id: $0] }, eligible.lazy.filter { command in !preferred.contains(command.id) }).prefix(maximum))
-        case (_, false):
-            let candidates = candidateCache.candidates(for: commands, locale: locale)
-            return matcher.ranked(eligible, limit: maximum) { command in
-                candidates[command.id]
-                    ?? {
-                        let display = command.presentation
-                        return SearchableCandidate(title: display.title.resolved(in: locale), keywords: display.keywords, subtitle: display.subtitle?.resolved(in: locale))
-                    }()
+        shortcuts(running: command).firstNonNil { shortcut -> KeyboardShortcut? in
+            switch shortcut {
+            case .keyboard(let shortcut): shortcut
+            case .physical: nil
             }
         }
     }
 
-    func recording(_ id: CommandID, in recent: [CommandID], limit: Int) -> [CommandID] {
+    // --- [DISCOVERY]
+
+    func results(
+        for query: String, in sections: [Section], recent: [Command.ID] = [], recentLimit: Int = 0, locale: Locale = .current, including: (Command) -> Bool = { _ in true }
+    ) -> (scope: Character?, terms: String, groups: [(title: LocalizedStringResource, commands: [Command])]) {
+        let scope = query.first.flatMap { first in sections.contains { $0.scope.prefix == first } ? first : nil }
+        let terms = scope == nil ? query : String(query.dropFirst().drop(while: \.isWhitespace))
+        let searched = sections.filter { section in scope == nil || section.scope.prefix == scope }
+        let listed = searched.map { section in section.ids.compactMap { commands[id: $0] }.filter(including) }
+        let owners = listed.enumerated().reduce(into: [Command.ID: Int]()) { owners, group in group.element.forEach { command in owners[command.id] = owners[command.id] ?? group.offset } }
+        let isAtRest = SearchMatcher(terms, locale: locale).isEmpty
+        let resting = searched.indices.filter { owner in scope != nil || searched[owner].scope.listsAtRest }
+        let recents = OrderedSet(recent.filter { owners[$0] != nil }.uniqued().prefix(isAtRest && scope == nil ? max(0, recentLimit) : 0))
+        let found: [(owner: Int, commands: [Command])] =
+            switch isAtRest {
+            case true: resting.map { owner in (owner, listed[owner].filter { command in !recents.contains(command.id) }) }
+            case false: ranked(terms, among: owners, locale: locale)
+            }
+        let groups = found.map { owner, commands in
+            let limit = scope == nil ? searched[owner].scope.limit : nil
+            return (title: searched[owner].title, commands: Array(commands.prefix(max(0, limit ?? commands.count))))
+        }
+        let latest = (title: LocalizedStringResource.recent, commands: recents.compactMap { commands[id: $0] })
+        return (scope, terms, ([latest] + groups).filter { group in !group.commands.isEmpty })
+    }
+
+    private func ranked(_ terms: String, among owners: [Command.ID: Int], locale: Locale) -> [(owner: Int, commands: [Command])] {
+        let found = searchIndexes.index(of: commands, locale: locale).ranked(terms) { command in owners[command.id] != nil }
+        let grouped = OrderedDictionary(grouping: found) { command in owners[command.id] }
+        return grouped.compactMap { owner, commands in owner.map { owner in (owner, commands) } }
+    }
+
+    func recording(_ id: Command.ID, in recent: [Command.ID], limit: Int) -> [Command.ID] {
         Array(chain(CollectionOfOne(id), recent).lazy.filter { self[$0]?.presentation.recordsRecent == true }.uniqued().prefix(max(0, limit)))
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Tagged<Command, String> { public static var palette: Self { "interface.commands.palette" } }

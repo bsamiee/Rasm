@@ -12,19 +12,15 @@ internal import UniformTypeIdentifiers
 private struct KeyedValue<Value: Decodable>: DecodableWithConfiguration {
     let value: Value?
 
-    init(from decoder: any Decoder, configuration key: StringCodingKey) throws(DecodingError) {
-        value = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: StringCodingKey.self).decodeIfPresent(Value.self, forKey: key) }
-    }
+    init(from decoder: any Decoder, configuration key: StringCodingKey) throws(any Error) { value = try decoder.container(keyedBy: StringCodingKey.self).decodeIfPresent(Value.self, forKey: key) }
 }
 
 private struct Flag: Decodable {
     let value: Bool
 
-    init(from decoder: any Decoder) throws(DecodingError) {
-        value = try DecodingError.converting(at: decoder.codingPath) {
-            let container = try decoder.singleValueContainer()
-            return try container.decodeIfMatching(Bool.self) ?? container.decodeIfMatching(Double.self).map { number in number != 0 } ?? NSString(string: container.decode(String.self)).boolValue
-        }
+    init(from decoder: any Decoder) throws(any Error) {
+        let container = try decoder.singleValueContainer()
+        value = try container.decodeIfMatching(Bool.self) ?? container.decodeIfMatching(Double.self).map { number in number != 0 } ?? NSString(string: container.decode(String.self)).boolValue
     }
 }
 
@@ -49,11 +45,11 @@ private struct TypeEntry: Decodable {
 private struct BundleInfo: Decodable {
     let metadata: Installation.Info
 
-    init(from decoder: any Decoder) throws(DecodingError) {
-        let plist = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: StringCodingKey.self) }
-        let text = { (key: String) throws(DecodingError) -> String? in try plist.decodeField(forKey: StringCodingKey(stringValue: key)) }
-        let flag = { (key: String) throws(DecodingError) -> Bool? in try plist.decodeField(forKey: StringCodingKey(stringValue: key), as: Flag?.self)?.value }
-        let entries = { (key: String) throws(DecodingError) -> [TypeEntry]? in try plist.decodeField(forKey: StringCodingKey(stringValue: key)) }
+    init(from decoder: any Decoder) throws(any Error) {
+        let plist = try decoder.container(keyedBy: StringCodingKey.self)
+        let text = { (key: String) throws(any Error) -> String? in try plist.decode(forKey: StringCodingKey(stringValue: key)) }
+        let flag = { (key: String) throws(any Error) -> Bool? in try plist.decodeIfPresent(Flag.self, forKey: StringCodingKey(stringValue: key))?.value }
+        let entries = { (key: String) throws(any Error) -> [TypeEntry]? in try plist.decode(forKey: StringCodingKey(stringValue: key)) }
         let policies: [(key: String, policy: NSApplication.ActivationPolicy)] = [("LSBackgroundOnly", .prohibited), ("LSUIElement", .accessory)]
         let declarations: [TypeEntry] = try (entries("UTExportedTypeDeclarations") ?? []) + (entries("UTImportedTypeDeclarations") ?? [])
         let declared: [String: [String]] = Dictionary(
@@ -67,7 +63,7 @@ private struct BundleInfo: Decodable {
                 Installation.DocumentType(role: role, extensions: Array(grouped.flatMap(tags).map { tag in tag.lowercased() }.uniqued()))
             }
         }
-        let activationPolicy = try policies.map { entry throws(DecodingError) in (policy: entry.policy, set: try flag(entry.key) == true) }.first(where: \.set)?.policy ?? .regular
+        let activationPolicy = try policies.map { entry throws(any Error) in (policy: entry.policy, set: try flag(entry.key) == true) }.first(where: \.set)?.policy ?? .regular
         metadata = try Installation.Info(
             identifier: text(kCFBundleIdentifierKey as String), executableName: text(kCFBundleExecutableKey as String), bundleName: text(kCFBundleNameKey as String),
             version: text("CFBundleShortVersionString"), build: text(kCFBundleVersionKey as String), scriptingDefinitionFile: text("OSAScriptingDefinition"),
@@ -115,13 +111,14 @@ private struct BundleInfo: Decodable {
         case activationPolicy
         case quarantine
         case appIntents
-        case unread
+        case unreadable
     }
 
     public let url: URL
     public let identifier: String
     public let name: String
     public let executable: URL?
+    public let architectures: Set<Int32>?
     public let quarantine: Quarantine?
     private let info: Info
     private let plist: Data
@@ -130,7 +127,6 @@ private struct BundleInfo: Decodable {
 
     public var isScriptable: Bool { get throws(ApplicationError) { try scriptability.get() } }
     public var appIntents: [AppIntent] { get throws(ApplicationError) { try intents.get() } }
-    public var runningInstances: [RunningApplication] { get throws(ApplicationError) { try RunningApplication.all(matching: runs) } }
 
     public subscript<Value>(dynamicMember keyPath: KeyPath<Info, Value>) -> Value { info[keyPath: keyPath] }
 
@@ -139,10 +135,10 @@ private struct BundleInfo: Decodable {
         hasher.combine(plist)
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(info, at: encoder.codingPath) { try info.encode(to: encoder) }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        try info.encode(to: encoder)
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        let unread: [ApplicationError] = [scriptability[case: \.failure], intents[case: \.failure]].compactMap(\.self)
+        let unreadable: [ApplicationError] = [scriptability[case: \.failure], intents[case: \.failure]].compactMap(\.self)
         let policy: String =
             switch info.activationPolicy {
             case .regular: "regular"
@@ -150,29 +146,29 @@ private struct BundleInfo: Decodable {
             case .prohibited: "prohibited"
             @unknown default: String(info.activationPolicy.rawValue)
             }
-        try fields.encodeField(url, forKey: .url)
-        try fields.encodeField(executable, forKey: .executable)
-        try fields.encodeField(identifier, forKey: .identifier)
-        try fields.encodeField(name, forKey: .name)
-        try fields.encodeField(scriptability[case: \.success], forKey: .scriptable)
-        try fields.encodeField(policy, forKey: .activationPolicy)
-        try fields.encodeField(quarantine, forKey: .quarantine)
-        try fields.encodeField(intents[case: \.success], forKey: .appIntents)
-        try fields.encodeField(unread.isEmpty ? nil : unread, forKey: .unread)
+        try fields.encode(url, forKey: .url)
+        try fields.encodeIfPresent(executable, forKey: .executable)
+        try fields.encode(identifier, forKey: .identifier)
+        try fields.encode(name, forKey: .name)
+        try fields.encodeIfPresent(scriptability[case: \.success], forKey: .scriptable)
+        try fields.encode(policy, forKey: .activationPolicy)
+        try fields.encodeIfPresent(quarantine, forKey: .quarantine)
+        try fields.encodeIfPresent(intents[case: \.success], forKey: .appIntents)
+        try fields.encodeIfPresent(unreadable.isEmpty ? nil : unreadable, forKey: .unreadable)
     }
 }
 
 extension Installation {
-    public init(at url: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) { try self.init(resolvedDirectory: Self.resolvedBundle(url), matching: predicate) }
+    public init(at url: URL) throws(ApplicationError) { try self.init(resolvedDirectory: Self.resolvedBundle(url)) }
 
-    public init?(bundleIdentifier: String, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) {
+    public init?(bundleIdentifier: String) throws(ApplicationError) {
         switch NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
-        case let url?: try self.init(at: url, matching: predicate)
+        case let url?: try self.init(at: url)
         case nil: return nil
         }
     }
 
-    init(resolvedDirectory bundle: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) {
+    init(resolvedDirectory bundle: URL) throws(ApplicationError) {
         let application = Bundle(url: bundle)
         let read: (plist: Data, info: Info)? = try application.flatMap { _ throws(ApplicationError) in
             try ApplicationError.catching {
@@ -189,23 +185,18 @@ extension Installation {
         let scriptability: Result<Bool, ApplicationError> = values.map { resources in resources.applicationIsScriptable == true }
         self =
             switch (read, read?.info.identifier) {
-            case ((let plist, let info)?, let identifier?) where Self.matches(predicate, bundleIdentifier: identifier, displayName: name, bundle: bundle):
+            case ((let plist, let info)?, let identifier?):
                 Self(
-                    url: bundle, identifier: identifier, name: name, executable: info.executableName.flatMap { _ in application?.executableURL }, quarantine: quarantine, info: info, plist: plist,
+                    url: bundle, identifier: identifier, name: name, executable: info.executableName.flatMap { _ in application?.executableURL },
+                    architectures: application?.executableArchitectures.map { architectures in Set(architectures.map(\.int32Value)) }, quarantine: quarantine, info: info, plist: plist,
                     scriptability: scriptability, intents: Result { () throws(ApplicationError) in try application.map(AppIntent.declared(by:)) ?? [] })
-            case (.some, .some): throw .init(.outsideScope)
-            case (nil, _), (_, nil): throw .init(.absent)
+            case (nil, _), (_, nil): throw .absent
             }
     }
 
     public func runs(_ instance: NSRunningApplication) -> Bool { !instance.isTerminated && instance.bundleIdentifier == identifier && instance.bundleURL.map(Self.resolvedDirectory) == url }
 
-    func matches(_ predicate: NSPredicate) -> Bool { Self.matches(predicate, bundleIdentifier: identifier, displayName: name, bundle: url) }
-
-    static func matches(_ predicate: NSPredicate, bundleIdentifier: String?, displayName: String? = nil, bundle: URL? = nil) -> Bool {
-        predicate.evaluate(
-            with: [NSMetadataItemCFBundleIdentifierKey: bundleIdentifier, NSMetadataItemDisplayNameKey: displayName, NSMetadataItemFSNameKey: bundle?.lastPathComponent].compactMapValues(\.self))
-    }
+    func isNamed(_ text: String) -> Bool { [name, url.lastPathComponent].contains { title in title.localizedStandardContains(text) } }
 
     public func infoPlistValue<Value: Decodable>(_: Value.Type, forKey key: String) throws(ApplicationError) -> Value? {
         try ApplicationError.catching { try PropertyListDecoder().decode(KeyedValue<Value>.self, from: plist, configuration: StringCodingKey(stringValue: key)).value }
@@ -221,5 +212,8 @@ extension Installation {
 
     static func resolvedDirectory(_ url: URL) -> URL { URL(filePath: url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false), directoryHint: .isDirectory) }
 
-    static func infoPlist(in bundle: URL) -> URL { bundle.appending(components: "Contents", "Info.plist") }
+    static func infoPlist(in bundle: URL) -> URL {
+        let wrapped = bundle.appending(components: "WrappedBundle", "Info.plist")
+        return FileManager.default.fileExists(atPath: wrapped.path(percentEncoded: false)) ? wrapped : bundle.appending(components: "Contents", "Info.plist")
+    }
 }

@@ -8,9 +8,19 @@
   ],
   "defaultOptions": {
     "codeCoverage": false,
+    "defaultTestExecutionTimeAllowance": 60,
+    "maximumTestExecutionTimeAllowance": 60,
     "environmentVariableEntries": [
       {
         "key": "MTL_DEBUG_LAYER",
+        "value": "1"
+      },
+      {
+        "key": "MTL_DEBUG_LAYER_VALIDATE_LOAD_ACTIONS",
+        "value": "1"
+      },
+      {
+        "key": "MTL_DEBUG_LAYER_VALIDATE_STORE_ACTIONS",
         "value": "1"
       },
       {
@@ -71,6 +81,13 @@
         "containerPath": "container:../..",
         "identifier": "EffectsMetalTests",
         "name": "EffectsMetalTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "TestSupportMetalTests",
+        "name": "TestSupportMetalTests"
       }
     }
   ],

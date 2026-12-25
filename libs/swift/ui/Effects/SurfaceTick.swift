@@ -1,72 +1,10 @@
 public import Foundation
 @unsafe @preconcurrency internal import Metal
+internal import MetalFX
 @unsafe @preconcurrency internal import QuartzCore
 internal import Rendering
-internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public struct GPUCircuitBreaker: Equatable, Sendable {
-    public enum Phase: Equatable, Sendable {
-        case closed
-        case open(remainingSkips: Int)
-        case halfOpen
-    }
-
-    public let frameBudgetSeconds: TimeInterval
-    public let tripConsecutiveOverruns: Int
-    public let cooldownFrames: Int
-    public private(set) var consecutiveOverruns: Int
-    public private(set) var totalOverruns: Int
-    public private(set) var phase: Phase
-
-    public init(frameBudgetSeconds: TimeInterval = 0.008, tripConsecutiveOverruns: Int = 3, cooldownFrames: Int = 30) {
-        self.frameBudgetSeconds = max(0.001, frameBudgetSeconds)
-        self.tripConsecutiveOverruns = max(1, tripConsecutiveOverruns)
-        self.cooldownFrames = max(1, cooldownFrames)
-        self.consecutiveOverruns = 0
-        self.totalOverruns = 0
-        self.phase = .closed
-    }
-
-    public var isTripped: Bool {
-        switch phase {
-        case .open: true
-        case .closed, .halfOpen: false
-        }
-    }
-
-    public mutating func shouldAttemptFrame() -> Bool {
-        switch phase {
-        case .closed, .halfOpen: return true
-        case .open(let remaining):
-            phase = remaining <= 1 ? .halfOpen : .open(remainingSkips: remaining - 1)
-            return false
-        }
-    }
-
-    public mutating func recordCommitDuration(_ duration: TimeInterval, available: TimeInterval? = nil) {
-        switch duration {
-        case 0... where duration.isFinite:
-            let estimated = available.flatMap { $0.isFinite && $0 > 0 ? max(0.001, $0) : nil }
-            let isOverrun = duration > min(frameBudgetSeconds, estimated ?? frameBudgetSeconds)
-            consecutiveOverruns = isOverrun ? consecutiveOverruns + 1 : 0
-            totalOverruns += isOverrun ? 1 : 0
-            phase =
-                switch (isOverrun, phase, consecutiveOverruns >= tripConsecutiveOverruns) {
-                case (true, .halfOpen, _), (true, _, true): .open(remainingSkips: cooldownFrames)
-                case (true, _, false): phase
-                case (false, _, _): .closed
-                }
-        default: ()
-        }
-    }
-
-    public mutating func reset() {
-        consecutiveOverruns = 0
-        phase = .closed
-    }
-}
 
 struct SurfaceRenderClock: Sendable {
     private var elapsed: Double = 0
@@ -79,13 +17,11 @@ struct SurfaceRenderClock: Sendable {
         return copy
     }
 
-    func admits(presentation: CFTimeInterval, configuration: MetalSurfaceConfiguration) -> Bool {
+    func admits(presentation: CFTimeInterval, configuration: MetalSurfaceConfiguration, pacing: FramePacing? = nil) -> Bool {
         let interval = configuration.minimumPresentationInterval.isFinite ? max(0, configuration.minimumPresentationInterval) : 0
         let tolerance = min(0.0005, interval * 0.05)
-        return lastSubmission.map { previous in presentation - previous + tolerance >= interval } ?? true
+        return pacing?.admits(presentation, after: lastSubmission) != false && lastSubmission.map { previous in presentation - previous + tolerance >= interval } ?? true
     }
-
-    func admits(_ tick: SurfaceTick, configuration: MetalSurfaceConfiguration) -> Bool { admits(presentation: tick.presentation, configuration: configuration) }
 
     func advancing(
         presentation: CFTimeInterval, deadline: CFTimeInterval?, context: EffectContext, configuration: MetalSurfaceConfiguration, budget: EffectBudget, nominalInterval: TimeInterval? = nil
@@ -108,6 +44,8 @@ struct SurfaceRenderClock: Sendable {
 }
 
 struct SurfaceTick: Sendable {
+    private enum Target { case scene }
+
     let drawable: any CAMetalDrawable
     let presentation: CFTimeInterval
     let deadline: CFTimeInterval
@@ -119,8 +57,19 @@ struct SurfaceTick: Sendable {
     }
 
     var extent: CGSize { CGSize(width: drawable.texture.width, height: drawable.texture.height) }
-    var gpuTime: TimeInterval { presentation - deadline }
     var isStale: Bool { deadline - CACurrentMediaTime() <= 0 }
+
+    func frame(
+        at time: Double, drawing size: CGSize, by renderer: Renderer, on ring: FrameRing, upscaling mode: MTLFXSpatialScalerColorProcessingMode
+    ) throws(RenderingError) -> (frame: Frame, finish: [Pass]) {
+        let whole = renderer.frame(for: drawable.texture, at: time, on: ring)
+        switch size {
+        case extent: return (whole, [])
+        default:
+            let scene = try whole.history(Target.scene, size: MTLSize(width: Int(size.width), height: Int(size.height), depth: 1))
+            return (renderer.frame(for: scene, at: time, on: ring), [.upscale(scene, to: drawable.texture, mode: mode)])
+        }
+    }
 
     func present(transactionally: Bool) {
         let present = { drawable.present() }
@@ -132,109 +81,28 @@ struct SurfaceTick: Sendable {
         (transactionally ? inTransaction : present)()
     }
 
-    func submit(
-        on ring: FrameRing, library: PipelineLibrary?, label: String, validate: () throws(RenderingError) -> Void, encode: (inout PassGraph) throws(RenderingError) -> Void
-    ) throws(RenderingError) -> GPUSubmission? {
+    func submit(on ring: FrameRing, label: String, validate: () throws(RenderingError) -> Void, encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) -> GPUSubmission? {
         let nextDrawable = { drawable }
-        return try ring.trySubmit(drawable: nextDrawable, presentation: .manual, label: label) { graph throws(RenderingError) in
-            try validate()
-            let result = EffectLibrary.$prepared.withValue(library) { Result { () throws(RenderingError) in try encode(&graph) } }
-            try result.get()
-            try validate()
-        }
+        do throws(RenderingError) {
+            return try ring.trySubmit(drawable: nextDrawable, presentation: .manual, label: label) { graph throws(RenderingError) in
+                try validate()
+                try encode(&graph)
+                try validate()
+            }
+        } catch .unmet(.preparedPipeline) { return nil }
     }
 
     func clear(on ring: FrameRing, validate: () throws(RenderingError) -> Void) throws(RenderingError) -> GPUSubmission? {
         let label = "Clear drawable"
-        return try submit(on: ring, library: nil, label: label, validate: validate) { graph throws(RenderingError) in
-            try graph.renderPass(descriptor: .color(drawable.texture, load: .clear), label: label) { _ in }
+        return try submit(on: ring, label: label, validate: validate) { graph throws(RenderingError) in try graph.renderPass(descriptor: .color(drawable.texture, load: .clear), label: label) { _ in }
         }
     }
-}
-
-final class SurfaceAttempt: Sendable {
-    let generation: UInt64
-    let revision: UInt64
-    private let invalidated = Atomic(false)
-
-    init(generation: UInt64, revision: UInt64) { (self.generation, self.revision) = (generation, revision) }
-
-    var isValid: Bool { !invalidated.load(ordering: .acquiring) }
-
-    func invalidate() { invalidated.store(true, ordering: .releasing) }
-
-    func validate(_ tick: SurfaceTick, for cadence: EffectPass.Cadence, requests: SurfacePresentationRequests) throws(RenderingError) {
-        switch tick.deadline {
-        case let deadline where deadline > CACurrentMediaTime() && isValid && !Task.isCancelled && requests.needsFrame(for: cadence): ()
-        default: throw .init(.cancelled)
-        }
-    }
-}
-
-struct SurfaceDemand: Sendable {
-    private(set) var revision: UInt64 = 0
-    private var accepted: SurfaceAttempt?
-
-    var needsFrame: Bool { accepted == nil }
-
-    mutating func invalidate() {
-        revision &+= 1
-        accepted = nil
-    }
-
-    mutating func accept(_ attempt: SurfaceAttempt) { accepted = attempt.revision == revision ? attempt : accepted }
-
-    @discardableResult mutating func retry(_ attempt: SurfaceAttempt) -> Bool {
-        switch accepted === attempt {
-        case true:
-            accepted = nil
-            return true
-        case false: return false
-        }
-    }
-}
-
-final class SurfacePresentationRequests: Sendable {
-    private let state: Mutex<(cadence: EffectPass.Cadence, attempt: SurfaceAttempt?)>
-
-    init(_ cadence: EffectPass.Cadence) { state = Mutex((cadence, nil)) }
-
-    func update(_ cadence: EffectPass.Cadence) { state.withLock { current in current = current.cadence == cadence ? current : (cadence, nil) } }
-
-    func claim(_ attempt: SurfaceAttempt, during encoding: SurfaceAttempt?, tick: SurfaceTick, for cadence: EffectPass.Cadence) -> SurfaceAttempt? {
-        encoding === attempt && !tick.isStale && !Task.isCancelled && needsFrame(for: cadence, claiming: attempt) ? attempt : nil
-    }
-
-    func needsFrame(for cadence: EffectPass.Cadence, claiming attempt: SurfaceAttempt? = nil) -> Bool {
-        state.withLock { current in
-            switch (current.cadence == cadence, cadence, current.attempt) {
-            case (true, .display, _), (true, .demand, _): return true
-            case (true, .request(.some), nil):
-                current.attempt = attempt
-                return true
-            default: return false
-            }
-        }
-    }
-
-    @discardableResult func retry(_ attempt: SurfaceAttempt) -> Bool {
-        state.withLock { current in
-            switch current.attempt === attempt {
-            case true:
-                current.attempt = nil
-                return true
-            case false: return false
-            }
-        }
-    }
-
-    func reset() { state.withLock { $0.attempt = nil } }
 }
 
 struct SurfaceCompletion: Sendable {
     let ticket: GPUSubmission
     let ring: FrameRing
-    let session: ComputeEffectSession?
+    let session: ComputeEffectSession
     let attempt: SurfaceAttempt
-    let available: TimeInterval
+    let encoded: TimeInterval
 }

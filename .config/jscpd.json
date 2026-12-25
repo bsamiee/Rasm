@@ -1,6 +1,5 @@
 {
     "formatsExts": { "cpp": ["m", "metal", "mm"] },
-    "ignore": ["plugins/*/*/skills/*/assets/**", "tests/benchmarks/typescript/{oxlint,stylelint}/fixtures/**"],
     "pattern": "**/*.{c,c++,cc,cjs,cpp,cppm,cs,csx,cts,cxx,es,es6,h,h++,hh,hpp,hxx,inl,ipp,ixx,java,js,jsx,m,metal,mjs,mm,mts,py,pyi,pyx,rs,swift,tpp,ts,tsx}",
     "kind": ["ast"],
     "minLines": 1,

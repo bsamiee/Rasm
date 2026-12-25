@@ -117,12 +117,12 @@ public struct AppIdentity: Sendable {
 
     var preferences: [AbsoluteConfigKey: ConfigValue] { UserDefaults.standard.configValues(of: identifier) }
 
-    package func store(_ value: any Sendable?, forKey key: ConfigKey) {
+    public func store(_ value: any Sendable?, forKey key: ConfigKey) {
         UserDefaults.standard.set(value, forKey: key.description)
         syncPreferences()
     }
 
-    package func syncPreferences() { stored.withValues { values in values = preferences } }
+    func syncPreferences() { stored.withValues { values in values = preferences } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -8,6 +8,7 @@
   ],
   "defaultOptions": {
     "codeCoverage": false,
+    "defaultTestExecutionTimeAllowance": 60,
     "environmentVariableEntries": [
       {
         "key": "SWIFT_BACKTRACE",
@@ -19,11 +20,26 @@
   },
   "testTargets": [
     {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "TestSupportTests",
+        "name": "TestSupportTests"
+      }
+    },
+    {
       "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
         "identifier": "RelayTests",
         "name": "RelayTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "ContainersTests",
+        "name": "ContainersTests"
       }
     },
     {
@@ -47,6 +63,22 @@
         "containerPath": "container:../..",
         "identifier": "KeyboardTests",
         "name": "KeyboardTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "PointerTests",
+        "name": "PointerTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "TrackpadTests",
+        "name": "TrackpadTests"
       }
     },
     {
@@ -77,6 +109,30 @@
         "containerPath": "container:../..",
         "identifier": "HostingTests",
         "name": "HostingTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "NowPlayingTests",
+        "name": "NowPlayingTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "PrivacyTests",
+        "name": "PrivacyTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "PrivacyUITests",
+        "name": "PrivacyUITests"
       }
     },
     {
@@ -122,6 +178,14 @@
         "containerPath": "container:../..",
         "identifier": "ConcurrencyTests",
         "name": "ConcurrencyTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "DisksTests",
+        "name": "DisksTests"
       }
     },
     {

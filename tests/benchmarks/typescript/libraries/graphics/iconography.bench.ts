@@ -26,7 +26,7 @@ const FRAME = Frame.cases.Contain.make({ width: 96, height: 96 });
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeOutline = Schema.decodeUnknownEffect(Path.Svg);
-const paths = (element: Xml.Element) => Master.descendants(element).flatMap(({ name, attributes }) => (name === 'path' ? [attributes['d']] : []));
+const paths = (element: Xml.Element) => Xml.children(element, 'path').map(({ attributes }) => attributes['d']);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -46,17 +46,17 @@ describe('@rasm/iconography', () => {
                 Effect.forEach(
                     Array.makeBy(count, (index) => Array.getUnsafe(files, Math.floor((index * files.length) / count))),
                     Effect.fnUntraced(function* (file: string) {
-                        const master = yield* Master.parse((yield* fs.readFileString(`${SYMBOLS_ROOT}${file}`)).replace('<svg ', '<svg fill="currentColor" '));
+                        const master = yield* Effect.fromResult(Master.parse((yield* fs.readFileString(`${SYMBOLS_ROOT}${file}`)).replace('<svg ', '<svg fill="currentColor" ')));
                         return { name: basename(file, '.svg'), master, icon: IconFamily.of(master), covered: Region.of(yield* decodeOutline(OUTLINE.exec(master.source)?.groups?.['data'])).area() / master.viewBox.area };
                     }),
                 ).pipe(Effect.map((symbols) => [count, symbols] as const)),
             );
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
-                    workload('SpriteSheet.build symbols', {
+                    workload('SpriteSheet.create symbols', {
                         work: (symbols) =>
                             run(
-                                SpriteSheet.build(
+                                SpriteSheet.create(
                                     Record.fromIterableWith(symbols, ({ name, icon }) => [name, icon]),
                                     { prefix: 'ic-' },
                                 ),

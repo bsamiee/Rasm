@@ -96,7 +96,7 @@ it.effect(
                     { table: 'ledgers', columns: ['tenant'], option: 'tenant' },
                     { table: 'reserved', columns: ['rowid'], option: 'fields' },
                 ],
-                attributes: { subject: 'sqlite-node', reason: 'Unsupported', tables: ['ledgers', 'reserved'] },
+                attributes: { subject: 'sqlite-node', reason: 'Unsupported', findings: ['ledgers (user_id) fields share a name', 'ledgers (tenant) tenant needs row policies which PostgreSQL alone has', 'reserved (rowid) fields take a name of the row id'], tables: ['ledgers', 'reserved'] },
             },
         );
     }),

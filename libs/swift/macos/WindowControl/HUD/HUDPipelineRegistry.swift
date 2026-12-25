@@ -1,3 +1,4 @@
+internal import Effects
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Observation
@@ -34,22 +35,30 @@ internal import Rendering
         let device: ObjectIdentifier
         let shader: HUDShaderPass
         let pixelFormat: MTLPixelFormat
-        let reflection: UInt
+        let reflects: Bool
     }
 
     static let shared = HUDPipelineRegistry()
+    static let bundle = ShaderBundle(.module, digest: shaderInterfaceDigest)
 
     @ObservationIgnored var retryPolicy = RetryPolicy.standard
     @ObservationIgnored private var libraries: [ObjectIdentifier: PipelineLibrary] = [:]
     @ObservationIgnored private var entries: [Key: Entry] = [:]
     private(set) var revision = 0
 
-    func entry(for shader: HUDShaderPass, pixelFormat: MTLPixelFormat, device: any MTLDevice, reflection: MTL4ShaderReflection = []) -> Entry {
-        let key = Key(device: ObjectIdentifier(device), shader: shader, pixelFormat: pixelFormat, reflection: reflection.rawValue)
+    func entry(for shader: HUDShaderPass, pixelFormat: MTLPixelFormat, device: any MTLDevice, reflects: Bool = false) -> Entry {
+        let key = Key(device: ObjectIdentifier(device), shader: shader, pixelFormat: pixelFormat, reflects: reflects)
         return switch entries[key] {
         case .coolingDown(_, let failures, let deadline) where ContinuousClock.now >= deadline: compile(key, device: device, failedAttempts: failures)
         case let entry?: entry
         case nil: compile(key, device: device, failedAttempts: 0)
+        }
+    }
+
+    func prepare(_ shaders: [HUDShaderPass], pixelFormat: MTLPixelFormat = MetalSurfaceConfiguration().pixels.drawablePixelFormat) {
+        switch MTLCreateSystemDefaultDevice() {
+        case let device?: shaders.forEach { shader in _ = entry(for: shader, pixelFormat: pixelFormat, device: device) }
+        case nil: ()
         }
     }
 
@@ -61,16 +70,17 @@ internal import Rendering
                     let library =
                         switch libraries[key.device] {
                         case let cached?: cached
-                        case nil: try PipelineLibrary(device: device, library: try PipelineLibrary.loadEffectsLibrary(device: device, bundle: .module))
+                        case nil: try PipelineLibrary(device: device, bundle: Self.bundle)
                         }
                     libraries[key.device] = library
-                    return try await library.renderPipeline(
-                        vertexFunction: key.shader.entryPoints.vertex, fragmentFunction: key.shader.entryPoints.fragment, colorPixelFormats: [key.pixelFormat], blendModes: [.premultipliedAlpha],
-                        functionConstants: key.shader.functionConstants, reflection: MTL4ShaderReflection(rawValue: key.reflection))
+                    return try await library.pipeline(
+                        for: RenderRequest(
+                            .vertex(key.shader.entryPoints.vertex), fragment: key.shader.entryPoints.fragment, attachments: [.init(key.pixelFormat, blend: .premultipliedAlpha)],
+                            constants: key.shader.functionConstants, reflects: key.reflects))
                 }
                 switch result {
                 case .success(let pipeline): entries[key] = .ready(pipeline)
-                case .failure(let error) where error.reason.isRetryableHUDCompilationFailure:
+                case .failure(let error) where error.isRetryableHUDCompilationFailure:
                     let failures = min(failedAttempts + 1, policy.maximumBackoffExponent)
                     let deadline = ContinuousClock.now.advanced(by: .milliseconds(policy.baseDelayMilliseconds << failures))
                     entries[key] = .coolingDown(error, attempts: failures, until: deadline)
@@ -96,7 +106,16 @@ internal import Rendering
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension RenderingError.Reason {
+extension WindowSettings.Overlays {
+    var shaders: [HUDShaderPass] {
+        let menu: [HUDShaderPass] = radial.isHidden ? [] : [.radialMenu]
+        let preview: [HUDShaderPass] = zones.visibility == .hidden ? [] : [.zoneQuad(appearance: zones.appearance), .zoneField(appearance: zones.appearance)]
+        let border: [HUDShaderPass] = focusBorder.fitsLayer ? [] : [.focusBorder(style: focusBorder.style, glowEnabled: focusBorder.halo > 0)]
+        return menu + preview + border
+    }
+}
+
+extension RenderingError {
     fileprivate var isRetryableHUDCompilationFailure: Bool {
         switch self {
         case .unavailable, .creationFailed, .libraryNotFound, .cancelled: true

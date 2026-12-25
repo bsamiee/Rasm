@@ -39,7 +39,8 @@ const priceOf = Atom.family((currency: string) => Atom.mapResult(rateOf(currency
 - `Atom.kvs` stores a value by schema in a `KeyValueStore`, and `Atom.searchParam` in the page address
 - `Atom.batch` joins writes into one notification
 - `Atom.toStream` and `Atom.getResult` read an atom from an effect that holds an `AtomRegistry`
-- `Atom.withServerValue` gives a server render its value, and `Atom.serializable` names an atom `Hydration.dehydrate` transfers
+- `Atom.initialValue` pairs in `initialValues` of `AtomRegistry.layerOptions` give a server render its values, as `effect/ui` never reads `Atom.withServerValue`
+- `Atom.serializable` names an atom `Hydration.dehydrate` transfers
 
 ## [03]-[UI_ATOM_BRIDGE_AND_SSR]
 

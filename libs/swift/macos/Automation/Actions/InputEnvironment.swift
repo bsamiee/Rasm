@@ -14,19 +14,19 @@ extension ActionStep {
     final class InputEnvironment<Timing: Clock<Duration>>: Sendable {
         let policy: ActionPolicy
         let clock: Timing
-        let held = Mutex<OrderedDictionary<Input.Contact, HeldContact>>([:])
+        let held = Mutex<OrderedDictionary<InputContact, HeldContact>>([:])
 
         init(policy: ActionPolicy, clock: Timing) {
             self.policy = policy
             self.clock = clock
         }
 
-        func timeline(for inputs: [Input], clickState: Int64, using held: CGEventSourceStateID?) async throws(AutomationError) -> sending Input.Timeline {
-            try LoginSession.require()
+        func timeline(for inputs: [Input<Sample>], clickState: Int64, using held: CGEventSourceStateID?) async throws(AutomationError) -> sending InputTimeline {
+            try await LoginSession.require()
             let source: CGEventSource =
                 switch CGEventSource(stateID: held ?? .privateState) {
                 case let source?: source
-                case nil: throw .init(.refused)
+                case nil: throw .refused
                 }
             let keyboardType = source.keyboardType
             let translates = inputs.contains { input in
@@ -36,29 +36,20 @@ extension ActionStep {
                 }
             }
             let points = inputs.contains { input in !input.path.isEmpty || input.contact.wheel != nil }
-            let host = try await MainActor.run {
-                Result { () throws(KeyboardError) in
-                    let keyboard = try (translates ? keyboardType : nil).flatMap { type throws(KeyboardError) -> KeyboardLayout? in
-                        switch Result(catching: { () throws(KeyboardError) in try KeyboardLayout.current(keyboardType: type) }) {
-                        case .success(let layout): layout
-                        case .failure(let failure) where failure.reason.is(\.noInputSource): nil
-                        case .failure(let failure): throw failure
-                        }
-                    }
-                    return (
-                        frames: points ? Display.refreshIntervals() : [:], doubleClick: Duration.seconds(NSEvent.doubleClickInterval), delay: Duration.seconds(NSEvent.keyRepeatDelay),
-                        interval: Duration.seconds(NSEvent.keyRepeatInterval), keyboard: keyboard
-                    )
-                }
-            }.mapError(AutomationError.init).get()
+            let host = await MainActor.run {
+                (
+                    displays: points ? Display.screens() : [], doubleClick: Duration.seconds(NSEvent.doubleClickInterval), delay: Duration.seconds(NSEvent.keyRepeatDelay),
+                    interval: Duration.seconds(NSEvent.keyRepeatInterval), keyboard: translates ? KeyboardLayout.current(keyboardType: keyboardType) : nil
+                )
+            }
             let keyRepeat = host.delay > .zero && host.interval > .zero ? (host.delay, host.interval) : nil
             var generator = SystemRandomNumberGenerator()
             let chunks = try inputs.map { input throws(AutomationError) in
                 let events = try input.timeline(
-                    doubleClick: host.doubleClick, keyRepeat: keyRepeat, frame: { at throws(AutomationError) in try frame(at: at, intervals: host.frames) },
+                    doubleClick: host.doubleClick, keyRepeat: keyRepeat, frame: { at throws(AutomationError) in try frame(at: at, among: host.displays) },
                     layout: { character, modifiers in host.keyboard?.strokes(typing: character, holding: modifiers) }, clickState: clickState, using: &generator, source: source,
                     timing: policy.inputTiming)
-                let dwell = input.stationaryHover && (input.modifiers.isEmpty || !input.edges.contains(.up)) ? input.hold : .zero
+                let dwell = input.isStationaryHover && (input.modifiers.isEmpty || input.pacing.edge == .down) ? input.pacing.hold : .zero
                 return (input: input, events: events, dwell: dwell)
             }
             let shifts = chunks.reductions(Duration.zero) { shift, chunk in
@@ -72,20 +63,20 @@ extension ActionStep {
                     default: false
                     }
                 }
-                return (input.edges.count == 1 && !events.isEmpty ? input.edges.first : nil).map { edge in (index, edge, lastClick?.event.getIntegerValueField(.mouseEventClickState) ?? clickState) }
+                return (events.isEmpty ? nil : input.pacing.edge).map { edge in (index, edge, lastClick?.event.getIntegerValueField(.mouseEventClickState) ?? clickState) }
             }
             let events = zip(chunks, shifts).flatMap { chunk, shift in
-                chunk.events.map { sample in Input.TimedEvent(offset: shift + sample.offset, event: sample.event, transition: sample.transition) }
+                chunk.events.map { sample in InputTimeline.TimedEvent(offset: shift + sample.offset, event: sample.event, transition: sample.transition) }
             }
-            return Input.Timeline(source: source, events: events, partials: partials, dwellAfterLastEvent: chunks.last?.dwell ?? .zero)
+            return InputTimeline(source: source, events: events, partials: partials, dwellAfterLastEvent: chunks.last?.dwell ?? .zero)
         }
 
-        private func frame(at: SIMD2<Double>, intervals: [CGDirectDisplayID: Duration]) throws(AutomationError) -> Duration {
-            let displays = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(DesktopError) in try Display.ids(.at(CGPoint(x: at.x, y: at.y))) }
-            return switch (displays.first, displays.compactMap { id in intervals[id] }.max()) {
-            case (nil, _): throw .init(.outsideDisplays)
-            case (_?, let refresh?): refresh
-            case (_?, nil): throw .init(.absent)
+        private func frame(at: SIMD2<Double>, among displays: [Display]) throws(AutomationError) -> Duration {
+            let shown = displays.filter { display in display.bounds.contains(CGPoint(x: at.x, y: at.y)) }
+            return switch (shown.isEmpty, shown.compactMap(\.refreshInterval).max()) {
+            case (true, _): throw .outsideDisplays
+            case (false, let refresh?): refresh
+            case (false, nil): throw .absent
             }
         }
     }

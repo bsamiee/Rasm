@@ -4,9 +4,9 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { workspaceRoot } from '@nx/devkit';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Duration, Effect, Formatter, Record } from 'effect';
+import { Effect, Formatter, Record } from 'effect';
 import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -147,9 +147,9 @@ it.for([
     { launch: 'a batch of several tasks', selected: '*', flags: [], said: SAID },
     { launch: 'a batch of one task', selected: '*-fails', flags: [], said: SAID.filter((marker) => /-fails|configure/v.test(marker)) },
     { launch: 'a run outside a batch', selected: '*', flags: ['--batch=false'], said: SAID },
-])('prints once what each task of $launch says, whether it passes or fails', { timeout: Duration.toMillis('2 minutes') }, async ({ selected, flags, said }, { repository }) => {
+])('prints once what each task of $launch says, whether it passes or fails', async ({ selected, flags, said }, { repository }) => {
     const [file, args, { cwd, env }] = repository.spawned(execPath, [NX, 'run-many', '-t', 'say', '-p', selected, '--output-style=static', ...flags]);
-    const { stdout, stderr } = await run([file, ...args], { cwd, env, extendEnv: false }).pipe(Effect.catchTag('ExitError', Effect.succeed), Effect.provide(layer), Effect.runPromise);
+    const { stdout, stderr } = await runProcess([file, ...args], { cwd, env, extendEnv: false }).pipe(Effect.catchTag('ProcessError', Effect.succeed), Effect.provide(layer), Effect.runPromise);
     const printed = `${stdout}${stderr}`;
 
     expect(printed.match(/said(?::[\w\-]+)+:/gv)?.toSorted()).toStrictEqual(said.toSorted());

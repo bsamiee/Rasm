@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
@@ -20,7 +19,7 @@ const nugetConfig = (feed: string) => `<configuration><packageSources><clear /><
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('task hashes', () => {
+describe.concurrent('task hashes', () => {
     test.for(['build', 'test'])('hashes in %s each variable an NxEnvironmentInput item names, and no other', async (target, { workspace, report }) => {
         const graph = await workspace.write(report({ 'libs/Lib/Lib.csproj': { test: true, environment: ['HOST_INSTALLER'] } })).graph(plugin);
         const task = { graph, project: 'Lib', target };
@@ -108,7 +107,7 @@ describe('task hashes', () => {
         const graph = await workspace
             .write(
                 report({
-                    'libs/SdkLib/SdkLib.csproj': { portable: true, platforms: ['macOS', 'Windows'], environment: ['DOTNET_HOST_PATH', 'DOTNET_ROOT', 'CUSTOM_FLAG'], runtime: ['usvg --version'] },
+                    'libs/SdkLib/SdkLib.csproj': { portable: true, platforms: ['macOS', 'Windows'], environment: ['DOTNET_HOST_PATH', 'DOTNET_ROOT', 'ROSLYN_CACHE_PATH', 'CUSTOM_FLAG'], runtime: ['usvg --version'] },
                     'libs/NativeLib/NativeLib.csproj': { portable: true, platforms: ['macOS'], nativeRuntimes: ['osx-arm64'] },
                     'libs/CompiledConsumer/CompiledConsumer.csproj': { portable: true, references: [{ root: 'libs/SdkLib', declared: 'libs/CompiledConsumer/CompiledConsumer.csproj', linked: true, copied: false, namedOutput: false }] },
                     'apps/App/App.csproj': { portable: true, publishable: true, references: [{ root: 'libs/SdkLib', declared: 'apps/App/App.csproj', linked: true, copied: true, namedOutput: false }] },
@@ -116,8 +115,9 @@ describe('task hashes', () => {
             )
             .graph(plugin);
         const inputsOf = (name: string, target: string) => graph.nodes[name]?.data.targets?.[target]?.inputs ?? [];
-        const hasPlatform = (inputs: readonly unknown[]) => inputs.some((input) => input === 'platform' || (Predicate.hasProperty(input, 'runtime') && input.runtime === 'node -p process.platform+process.arch'));
-        const toolRuntimes = (inputs: readonly unknown[]) => inputs.filter(Predicate.hasProperty('runtime')).filter(({ runtime }) => runtime !== 'node -p process.platform+process.arch');
+        const isPlatform = (input: unknown) => Predicate.hasProperty(input, 'runtime') && Predicate.isString(input.runtime) && input.runtime.startsWith('echo ');
+        const hasPlatform = (inputs: readonly unknown[]) => inputs.some(isPlatform);
+        const toolRuntimes = (inputs: readonly unknown[]) => inputs.filter(Predicate.hasProperty('runtime')).filter(Predicate.not(isPlatform));
 
         expect({
             sdkEnv: inputsOf('SdkLib', 'build').filter(Predicate.hasProperty('env')),
@@ -131,7 +131,7 @@ describe('task hashes', () => {
     });
 });
 
-describe('central package versions', () => {
+describe.concurrent('central package versions', () => {
     test.for([
         { reference: '<ProjectReference Include="../../libs/Shared/Shared.csproj" />', lock: 'packages.lock.json', scope: 'direct reference' },
         { reference: `<ProjectReference Include="../../libs/Shared/Shared.csproj" Condition="'$(SolutionName)' == 'First'" />`, lock: 'first.lock.json', scope: 'solution-conditioned reference and lock path' },
@@ -198,7 +198,7 @@ describe('central package versions', () => {
             })
             .graph(plugin);
         const restoreGraph = join(workspace.root, 'restore-graph.json');
-        execFileSync(...workspace.spawned('dotnet', ['msbuild', 'First.slnx', '-t:GenerateRestoreGraphFile', `-p:RestoreGraphOutputPath=${restoreGraph}`, '-p:RestoreLockedMode=true'], { cwd: join(workspace.root, 'solutions/First') }));
+        await workspace.run('dotnet', ['msbuild', 'First.slnx', '-t:GenerateRestoreGraphFile', `-p:RestoreGraphOutputPath=${restoreGraph}`, '-p:RestoreLockedMode=true'], { cwd: join(workspace.root, 'solutions/First') });
         const layout = Schema.fromJsonString(Schema.Struct({ projects: Schema.Record(Schema.String, Schema.Struct({ restore: Schema.Struct({ configFilePaths: Schema.Array(Schema.String) }) })) }));
         const decoded = Schema.decodeSync(layout)(readFileSync(restoreGraph, 'utf-8'));
         const configs = decoded.projects[join(workspace.root, projectPath)]?.restore.configFilePaths ?? [];

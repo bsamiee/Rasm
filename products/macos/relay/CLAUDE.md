@@ -35,12 +35,18 @@ One store owns every trigger and account state change, views call it and provide
 - Usage reads follow their last attempt by 3 minutes for an active account, 30 minutes for an inactive one, or at its next window reset
 - Timeouts, replies without rate limits, and Codex internal errors are due again after 3 minutes, and a second one in a row dims the reading
 - Scheduled reads run while a display is awake and the network is reachable, and one read of due accounts follows once both hold again
+- Two accounts read usage at a time, and a saved account's `codex app-server` ends with its read
 - Store watches compare the login before taking a turn and skip Relay's own file writes
 - Saves write `accounts.json` once after a group of usage reads, and only when its content changed
 - Refresh checks run on menu open and every 3 minutes while visible, then every 5 minutes within 15 minutes of opening
 - Hidden menu checks run every 15 minutes until an hour after opening, then every 30 minutes, with earlier checks at scheduled resets
+- Low Power Mode, Low Data Mode, expensive networks and a hot Mac (`thermalState` serious or critical) keep hidden menu checks at 30 minutes
+- One loop waits for the next read or the next sign-in to end, and each turn listens on a wake of its own, so no request is lost between turns
+- `flatMapLatest` of `AsyncAlgorithms` 1.1.7 stays out, as it traps, hangs and ignores a sooner wait asked for behind a busy reader
+- Quitting waits five seconds at most for account work, then saves the accounts
 - Log metadata marks account ids public and emails and paths private, errors pass as `error:`, failures hold no token
-- Pending and failed `accounts.json` loads start no trigger, a failed load leaves the file unwritten
+- `accounts.json` loads at launch, so the menu shows saved readings before the login shell answers
+- Failed `accounts.json` loads start no trigger and leave the file unwritten
 
 ## [02]-[CLAUDE]
 
@@ -147,7 +153,9 @@ Relay spawns one login shell at launch and drives each provider through its nati
 - Every child except `codex app-server` runs under a timeout, the server puts one on each request
 - Later children and file locations take the login shell's exports in place of the launch environment
 - Failed login shell reads stop launch and show in the menu bar extra
-- Launch registers Relay as a login item while `SMAppService` reports it unregistered, so a login item turned off stays off
+- Launch registers Relay as a login item while `SMAppService` reports it unregistered and defaults key `login.open` is on
+- Open at Login in the menus registers and unregisters it and sets that key
+- Items waiting for approval show as Allow Relay to Open at Login, which opens Login Items in System Settings and keeps the key on
 
 ## [07]-[INTERFACE]
 
@@ -157,7 +165,11 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Hidden menus lay out at launch and after each account change, so opening shows a finished window
 - Provider tabs (`TabRow`) list one provider's accounts at a time, and defaults key `provider` holds the selected tab
 - Tab switches keep the tab row and footer in place, replace the cards, and return the scroll position to the top
-- Cards name their provider and plan after the email
+- Cards name their provider and plan after the email, and the active one shows an Active badge
+- Providers without an account show an empty state with Add Account
+- Meters change tone at 80% and 95%, and the status dot shows once the active account passes defaults key `usage.alert` (0.95)
+- Tool tip and accessibility value of the status item name the active account with the highest current use, or what needs attention
+- Check All Usage Now (Command-R) and a pull on the cards read usage whatever its age
 - Gauges dim after a failed usage read, a timeout or a reply without rate limits after its second in a row
 - Stored readings load as current unless the account requires sign-in
 - Current windows past their reset display Reset and an empty meter. Previous readings keep their last value and never block a current window
@@ -165,13 +177,23 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Cards marked for sign-in state the cause: no login, a login the tool ended, or another account
 - Cards marked for sign-in or past sign-in expiry swap the provider glyph for an account symbol that starts browser sign-in
 - Add Account in the footer starts sign-in for the selected provider in one click, available whenever no sign-in runs
-- Sign-in progress, refusal, or confirmation shows beside Add Account
+- Sign-in progress, refusal, or confirmation shows beside Add Account and is announced to VoiceOver
 - Failed switches stay on their card until the menu closes or a later switch succeeds
 - Confirmations name the account added and disappear when dismissed or when the menu closes
+- Sign-ins that end while the menu is closed post a notification, which leaves once the menu opens
+- Exhausted windows schedule a notification for their reset, delivered by macOS whether Relay runs or not
+- Readings that lift a block take its scheduled notification away, and a delivered one stays until the menu opens
+- Notifications name the provider and the window, never an address, and one for an inactive account offers Switch to This Account
+- Clicks on a notification open the menu at its provider
+- Usage widget and Control Center control read `usage.json` in Relay's app group, and their extension reads no provider and no login
+- Relay writes that file after a group of usage reads when what the widget shows changed, with one entry for now and one for each reset or sign-in end to come
+- Widgets name services and plans, never an address, and keep their last reading while Relay is closed
+- Control shows the highest use of the active accounts, and a click opens the menu through App Intent Show Usage
+- App intents Switch Account and Check Usage act on the same store, and Spotlight and Siri offer both by account name
 - Account removal uses a confirmation from `OverlayCanvas` and checks that removal is still available after confirmation
-- Card context menus place Move Up and Move Down above a divider, Remove Account above the next divider, then Add Account, a divider, and Quit Relay
+- Card context menus open with Switch to This Account or Sign In and Check Usage Now, then Move Up and Move Down, then Remove Account, then the items of the status item
 - Move Up, Move Down, and drags reorder a card among its provider's accounts
-- Status item context menu contains Add Account and a divider when Relay has a store, followed by Quit Relay
+- Status item context menu holds Add Account, Check All Usage Now, Open at Login and Quit Relay
 
 ## [08]-[TELEMETRY]
 
@@ -184,9 +206,9 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - Failed account operations log one error per account, operation, and cause, and `account failure cleared` states repeats once a usage read succeeds
 - First failures of a timeout, a reply without rate limits, or a Codex internal error log at `info`, and a second in a row logs the error
 - Sign-in failures log as `account marked for sign-in` alone, once per change
-- Account operations run in a span and an Instruments signpost interval named by the operation
+- Account operations run in a span and an Instruments signpost interval named by the operation, which MetricKit counts and times by the day
 - Main thread stalls over half a second log their stack when the limit passes and their whole length once the thread answers
-- MetricKit hang, CPU exception, disk write, and launch reports log pid, bundle id, and version
+- MetricKit crash, hang, CPU exception, disk write, and launch reports log their measures, pid, version, build of macOS, and the operations that ran
 - Daily MetricKit reports log those fields and the whole report under `report`
 - Crash reports of `app.rasm.relay` written since the last launch log one `FATAL` record each at launch
 - `codex app-server` standard error logs at `debug` under `Relay.CodexClient`, drained after the connection ends to keep a failing server's last lines
@@ -196,6 +218,5 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - `log.size`, `log.age`, and `log.backups` values take `-int`, and `log.filter` values take `-array`
 - `log.level` and `log.filter` apply while Relay runs
 - `OTEL_EXPORTER_OTLP_ENDPOINT` in the environment or defaults starts the OTLP export of each signal, and `OTEL_<SIGNAL>_EXPORTER` set to `none` leaves one out
-- Defaults also set `OTEL_SDK_DISABLED`, the per-signal endpoints, and `OTEL_METRIC_EXPORT_INTERVAL`
-- swift-otel's backend builders read every other `OTEL_*` key from the process environment alone, so launch warns for each one set in defaults alone
+- Defaults set every other `OTEL_*` key swift-otel reads too (headers, protocol, sampler, batch settings), and a variable of the environment wins over its default
 - Quitting cancels and awaits account tasks and shuts down Codex with a 5-second timeout, saves accounts, and gracefully shuts down telemetry services

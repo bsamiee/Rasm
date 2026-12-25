@@ -20,17 +20,17 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
     readonly pointer?: Stream.Stream<typeof InterfaceDescription.Pointer.Type, EP, RP>;
 }> {
     static readonly toolbar = <E1, R1, EC = never, RC = never>({
-        current,
-        listed,
-        select,
+        activeTool,
+        tools,
+        selectTool,
         changes,
         options,
         pointer = Effect.succeed({}),
         canvas,
     }: {
-        readonly current: Effect.Effect<Tool, E1, R1>;
-        readonly listed?: Effect.Effect<readonly Tool[], E1, R1>;
-        readonly select: (id: string) => Effect.Effect<unknown, E1, R1>;
+        readonly activeTool: Effect.Effect<Tool, E1, R1>;
+        readonly tools?: Effect.Effect<readonly Tool[], E1, R1>;
+        readonly selectTool: (id: string) => Effect.Effect<unknown, E1, R1>;
         readonly changes?: Stream.Stream<unknown, EC, RC>;
         readonly options?: {
             readonly describe: (at: LocatorPath) => Effect.Effect<readonly (typeof InterfaceDescription.Control.Type)[], E1, R1>;
@@ -42,29 +42,29 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
             readonly apply: (input: typeof Action.PointerInput.Type) => Effect.Effect<Omit<typeof Action.Route.cases.source.Type, '_tag'>, E1 | SearchError, R1>;
         };
     }): InterfaceSource<E1 | SearchError | Cause.IllegalArgumentError | Cause.NoSuchElementError, R1, EC, R1 | RC> => {
-        const state = Effect.zipWith(current, pointer, (tool, held) => ({ tool, pointer: { ...held, ...Struct.pick(tool, ['shortcut', 'help']), tool: tool.label } satisfies typeof InterfaceDescription.Pointer.Type }), { concurrent: true });
+        const state = Effect.zipWith(activeTool, pointer, (tool, facts) => ({ tool, pointer: { ...facts, ...Struct.pick(tool, ['shortcut', 'help']), tool: tool.label } satisfies typeof InterfaceDescription.Pointer.Type }), { concurrent: true });
         const description = Effect.gen(function* () {
-            const [{ tool, pointer: read }, tools, view] = yield* Effect.all([state, listed ?? Effect.undefined, canvas?.view ?? Effect.succeedNone], { concurrency: 'unbounded' });
+            const [{ tool, pointer: read }, declared, view] = yield* Effect.all([state, tools ?? Effect.undefined, canvas?.view ?? Effect.succeedNone], { concurrency: 'unbounded' });
             const settings = yield* options?.describe(Toolbar.tool(tool.id)) ?? Effect.succeed([]);
             const choice: typeof InterfaceDescription.Control.Type = {
                 locator: Toolbar.choice,
                 kind: 'choice',
                 label: { text: 'tool' },
                 selected: 'attribute',
-                value: { _tag: 'text', value: tools === undefined ? tool.id : tool.label },
-                ...UndefinedOr.map(tools, (every) => ({ options: Array.map(every, ({ id, ...facts }) => ({ ...facts, ...(id === tool.id && Struct.omit(tool, ['id'])), locator: Toolbar.tool(id) })) })),
+                value: { _tag: 'text', value: declared === undefined ? tool.id : tool.label },
+                ...UndefinedOr.map(declared, (every) => ({ options: Array.map(every, ({ id, ...facts }) => ({ ...facts, ...(id === tool.id && Struct.omit(tool, ['id'])), locator: Toolbar.tool(id) })) })),
             };
             const region = Option.map(view, ({ frame }): typeof InterfaceDescription.Control.Type => ({ locator: Toolbar.canvas, kind: 'region', label: { text: 'canvas' }, frame }));
             return InterfaceDescription.make({ containers: [{ locator: Toolbar.root, kind: 'toolbar', controls: [choice, ...settings, ...Option.toArray(region)] }], pointer: read });
         });
-        const take = (id: string) =>
-            Effect.andThen(select(id), current).pipe(
+        const selectAndConfirm = (id: string) =>
+            Effect.andThen(selectTool(id), activeTool).pipe(
                 Effect.filterOrFail(
                     (taken) => taken.id === id,
                     (taken) => SearchError.from({ _tag: 'Missing' }, 'active tool', { query: id, candidates: [taken.id, taken.label] })(),
                 ),
             );
-        const reading = state.pipe(Effect.map(Struct.get('pointer')), Effect.result);
+        const readPointer = state.pipe(Effect.map(Struct.get('pointer')), Effect.result);
         return new InterfaceSource<E1 | SearchError | Cause.IllegalArgumentError | Cause.NoSuchElementError, R1, EC, R1 | RC>({
             roots: Effect.succeed([Toolbar.root]),
             describe: ({ within }: { readonly within?: LocatorPath }) => (within === undefined || Equal.equals(within, Toolbar.root) ? description : Effect.fail(SearchError.from({ _tag: 'Missing' }, 'toolbar container', { query: Formatter.format(within), candidates: [Formatter.format(Toolbar.root)] })())),
@@ -75,8 +75,8 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
                         frame: [[left, top]],
                         transform: [a, b, c, d, tx, ty],
                     } = yield* Effect.fromOption(yield* active.view, () => new Cause.NoSuchElementError('no active document'));
-                    const place = ([x, y, ...rest]: (typeof Action.PointerInput.Type)['pointer']): (typeof Action.PointerInput.Type)['pointer'] => [a * (x - left) + c * (y - top) + tx, b * (x - left) + d * (y - top) + ty, ...rest];
-                    return Action.Route.cases.source.make(yield* active.apply({ ...input, pointer: place(input.pointer), ...UndefinedOr.map(input.path, (path) => ({ path: Array.map(path, place) })) }));
+                    const toDocumentPoint = ([x, y, ...rest]: (typeof Action.PointerInput.Type)['pointer']): (typeof Action.PointerInput.Type)['pointer'] => [a * (x - left) + c * (y - top) + tx, b * (x - left) + d * (y - top) + ty, ...rest];
+                    return Action.Route.cases.source.make(yield* active.apply({ ...input, pointer: toDocumentPoint(input.pointer), ...UndefinedOr.map(input.path, (path) => ({ path: Array.map(path, toDocumentPoint) })) }));
                 }),
                 press: Effect.fnUntraced(function* ({ locator, to }: typeof InterfaceDescription.Operation.cases.press.Type): Effect.fn.Return<void, E1 | SearchError | Cause.IllegalArgumentError, R1> {
                     const [root, control, ...below] = locator;
@@ -85,18 +85,18 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
                         Match.withReturnType<Effect.Effect<unknown, E1 | SearchError | Cause.IllegalArgumentError, R1>>(),
                         Match.when(
                             { role: 'choice', path: Array.isReadonlyArrayEmpty, to: Match.string },
-                            ({ to: named }) =>
-                                listed?.pipe(
-                                    Effect.flatMap((tools) => lookup(tools, { subject: 'tool', name: named, names: ({ id, label }) => [label, id] })),
-                                    Effect.flatMap(({ id }) => take(id)),
-                                ) ?? take(named),
+                            ({ to: toolName }) =>
+                                tools?.pipe(
+                                    Effect.flatMap((declared) => lookup(declared, { subject: 'tool', name: toolName, names: ({ id, label }) => [label, id] })),
+                                    Effect.flatMap(({ id }) => selectAndConfirm(id)),
+                                ) ?? selectAndConfirm(toolName),
                         ),
-                        Match.when({ role: 'tool', path: Array.isReadonlyArrayEmpty, to: Match.undefined }, () => take(key)),
+                        Match.when({ role: 'tool', path: Array.isReadonlyArrayEmpty, to: Match.undefined }, () => selectAndConfirm(key)),
                         Match.when({ role: 'tool', path: Array.isReadonlyArrayNonEmpty }, ({ path }) =>
                             Effect.fromOption(Option.fromUndefinedOr(options), SearchError.from({ _tag: 'Missing' }, 'tool option', { query: key })).pipe(
                                 Effect.tap(() =>
                                     Effect.filterOrFail(
-                                        current,
+                                        activeTool,
                                         ({ id }) => id === key,
                                         ({ id }) => SearchError.from({ _tag: 'Missing' }, 'current tool option', { query: key, candidates: [id] })(),
                                     ),
@@ -108,16 +108,16 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
                     );
                 }),
             }),
-            ...UndefinedOr.map(changes, (noticed) => ({
-                pointer: Effect.map(reading, (seed) =>
-                    noticed.pipe(
-                        Stream.mapEffect(() => reading),
-                        Stream.prepend([seed]),
+            ...UndefinedOr.map(changes, (changeStream) => ({
+                pointer: Effect.map(readPointer, (firstRead) =>
+                    changeStream.pipe(
+                        Stream.mapEffect(() => readPointer),
+                        Stream.prepend([firstRead]),
                         Stream.changesWith((last, next) => Result.isFailure(last) && Result.isFailure(next)),
                         Stream.tap((read) => Effect.ignore(Effect.fromResult(read), { log: 'Warn', message: 'pointer read failed' })),
                         Stream.filterMap(Function.identity),
                         Stream.changes,
-                        Stream.drop(Result.isSuccess(seed) ? 1 : 0),
+                        Stream.drop(Result.isSuccess(firstRead) ? 1 : 0),
                     ),
                 ).pipe(Stream.unwrap),
             })),
@@ -131,7 +131,7 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
             const rooted = yield* Effect.forEach(sources, (source) => Effect.map(source.roots, (roots) => [source, roots] as const), { concurrency: 'unbounded' });
             return yield* Array.findFirst(rooted, ([, roots]) => Array.contains(roots, root)).pipe(
                 Option.map(Tuple.get(0)),
-                Effect.fromOption(() => SearchError.from({ _tag: 'Missing' }, 'interface source root', { query: Formatter.format(root), candidates: rooted.flatMap(([, roots]) => roots.map((held) => Formatter.format(held))) })()),
+                Effect.fromOption(() => SearchError.from({ _tag: 'Missing' }, 'interface source root', { query: Formatter.format(root), candidates: rooted.flatMap(([, roots]) => roots.map((known) => Formatter.format(known))) })()),
             );
         });
         const describeAll = Effect.gen(function* () {
@@ -155,7 +155,7 @@ class InterfaceSource<E = never, R = never, EP = never, RP = never> extends Data
         return {
             group: InterfaceRpcs,
             handlers: InterfaceRpcs.toLayer({ describe: Function.flow(describe, Effect.mapError(AutomationError.classify)), operate: Function.flow(operate, Effect.mapError(AutomationError.classify)) }),
-            events: Stream.map(pointer, (held) => ({ name: 'pointer' satisfies keyof typeof InterfaceDescription.fields, target: Option.none(), detail: Option.some(encodePointer(held)) })),
+            events: Stream.map(pointer, (changed) => ({ name: 'pointer' satisfies keyof typeof InterfaceDescription.fields, target: Option.none(), detail: Option.some(encodePointer(changed)) })),
         };
     }
 }

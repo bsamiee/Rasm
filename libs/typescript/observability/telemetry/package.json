@@ -12,6 +12,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./logs/log-file": "./logs/log-file.ts",
         "./logs/system": "./logs/system.ts",
         "./metrics/observable": "./metrics/observable.ts",
         "./metrics/operation": "./metrics/operation.ts",
@@ -49,6 +50,7 @@
         "@opentelemetry/resources": "catalog:peers",
         "@opentelemetry/sdk-logs": "catalog:peers",
         "@opentelemetry/sdk-trace": "catalog:peers",
+        "@types/node": "catalog:peers",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
@@ -77,6 +79,9 @@
             "optional": true
         },
         "@opentelemetry/sdk-trace": {
+            "optional": true
+        },
+        "@types/node": {
             "optional": true
         }
     }

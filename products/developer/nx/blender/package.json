@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-blender",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin building, validating, installing, testing, and publishing Blender extensions from blender_manifest.toml",
+    "description": "Nx plugin building, validating, installing, testing, and publishing Blender extensions from blender_manifest.toml",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -19,7 +19,7 @@
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
-        "./executors/test-host/decode": "./executors/test-host/decode.ts",
+        "./executors/test-host/decode-benchmark": "./executors/test-host/decode-benchmark.ts",
         "./version-actions": "./version-actions.ts",
         "./package.json": "./package.json"
     },

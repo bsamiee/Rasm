@@ -3,14 +3,16 @@ internal import CoreGraphics
 public import Desktop
 internal import Encoding
 public import Foundation
-internal import Synchronization
+internal import Keyboard
+internal import MemberwiseInit
+internal import Search
 public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [COMMANDS]
 
-@TaggedCodable public enum SpaceSelector: Hashable, Sendable {
+@TaggedCodable(tag: "action") public enum SpaceSelector: Hashable, Sendable {
     case next
     case previous
     case index(slot: Int)
@@ -62,10 +64,10 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
     }
 }
 
-@TaggedCodable public enum ZoneCommand: Hashable, Sendable {
-    case edit(surface: ZoneSurfaceKey)
+@TaggedCodable(tag: "action") public enum ZoneCommand: Hashable, Sendable {
+    case edit(surface: ZoneSurfaceKey? = nil)
     case assign(layout: ZoneLayout, surface: ZoneSurfaceKey)
-    case quickSwitch(hotkey: Int, displayID: DisplayFrame.ID?)
+    case quickSwitch(hotkey: Int, displayID: Display.ID? = nil)
     case cycleTab(surface: ZoneSurfaceKey, zoneIndex: Int, reverse: Bool)
 }
 
@@ -75,7 +77,7 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
     case logical(key: LogicalWorkspaceKey)
 }
 
-@TaggedCodable public enum WorkspaceCommand: Hashable, Sendable {
+@TaggedCodable(tag: "action") public enum WorkspaceCommand: Hashable, Sendable {
     case capture(name: String, id: WorkspaceLayoutSnapshot.ID)
     case editCapture(name: String, id: WorkspaceLayoutSnapshot.ID)
     case apply(id: WorkspaceLayoutSnapshot.ID)
@@ -96,113 +98,274 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
 }
 
 @TaggedCodable public indirect enum WindowCommand: Hashable, Sendable {
-    case place(action: WindowAction)
-    case custom(name: String, placement: CustomPlacement)
-    case cycle(id: String, steps: [Self], reverseOnShift: Bool)
-    case snapEdge(edge: DisplayDirection)
-    case zone(index: Int)
-    case zoneSpan(start: Int, end: Int)
-    case tileFocus(direction: DisplayDirection)
-    case tileSwap(direction: DisplayDirection)
-    case tileMove(direction: DisplayDirection)
-    case tilePromote
-    case tileToggleFloat
-    case tileBalance
-    case tileFlatten
-    case tileLayout(style: ContainerStyle)
-    case tileAll(columns: Int?)
-    case cascadeAll
-    case stripMove(offset: Int)
-    case stripResize(size: ProportionalSize)
-    case stripCenter
-    case stripToggleTabbed
-    case stripConsume(direction: DisplayDirection)
-    case stripExpel
-    case switcherMove(direction: SwitcherNavigation)
-    case switcherAction(action: SystemWindowCommand)
-    case switcherOpen(slot: Int)
-    case editZones
-    case zones(action: ZoneCommand)
-    case workspace(action: WorkspaceCommand)
-    case display(selector: DisplaySelector)
-    case space(selector: SpaceSelector)
+    @TaggedCodable(tag: "action") public enum Placement: Hashable, Sendable {
+        case frame(by: WindowAction, name: String? = nil)
+        case grid(GridCell)
+        case zone(index: Int)
+        case zoneSpan(start: Int, end: Int)
+        case undo
+        case initial
+
+        public static func half(_ edge: Direction) -> Self { .frame(by: .region(rect: WindowPlacement.gridRegion().divided(atDistance: 0.5, from: edge.rectEdge).slice)) }
+    }
+
+    @TaggedCodable(tag: "action") public enum Tile: Hashable, Sendable {
+        case focus(direction: Direction)
+        case swap(direction: Direction)
+        case move(direction: Direction)
+        case promote
+        case toggleFloating
+        case balance
+        case flatten
+        case container(style: ContainerStyle)
+    }
+
+    @TaggedCodable(tag: "action") public enum Strip: Hashable, Sendable {
+        case moveColumn(offset: Int)
+        case resizeColumn(size: ProportionalSize)
+        case centerColumn
+        case toggleTabbed
+        case consume(direction: Direction)
+        case expel
+    }
+
+    @TaggedCodable(tag: "action") public enum Arrangement: Hashable, Sendable {
+        case tile(columns: Int? = nil)
+        case cascade
+        case reverse
+    }
+
+    @TaggedCodable(tag: "action") public enum Switcher: Hashable, Sendable {
+        case open(slot: Int = 1)
+        case move(direction: SwitcherNavigation)
+        case perform(command: SystemWindowCommand)
+    }
+
+    case place(Placement)
+    case tile(Tile)
+    case strip(Strip)
+    case arrange(Arrangement)
+    case switcher(Switcher)
+    case zones(ZoneCommand)
+    case workspace(WorkspaceCommand)
+    case display(DisplaySelector)
+    case space(SpaceSelector)
     case system(command: SystemWindowCommand)
-    case stash(edge: DisplayDirection)
-    case unstash(edge: DisplayDirection)
-    case undo
-    case initial
+    case stash(edge: Direction)
+    case unstash(edge: Direction)
+    case cycle(id: String, steps: [Self], reverseOnShift: Bool = false)
     case paired(primary: Self, opposite: Self)
 
     public var opposite: Self? {
         switch self {
-        case .place(let action): action.opposite.map { .place(action: $0) }
-        case .custom(let name, let placement): placement.opposite.map { .custom(name: name, placement: $0) }
-        case .paired(_, let opposite): opposite
-        case .snapEdge(let edge): .snapEdge(edge: edge.opposite)
-        case .tileFocus(let direction): .tileFocus(direction: direction.opposite)
-        case .tileSwap(let direction): .tileSwap(direction: direction.opposite)
-        case .tileMove(let direction): .tileMove(direction: direction.opposite)
-        case .stripConsume(let direction): .stripConsume(direction: direction.opposite)
-        case .stripMove(let offset) where offset != Int.min: .stripMove(offset: -offset)
-        case .switcherMove(let direction): .switcherMove(direction: direction.opposite)
-        case .display(.next): .display(selector: .previous)
-        case .display(.previous): .display(selector: .next)
-        case .display(.direction(let direction)): .display(selector: .direction(direction: direction.opposite))
-        case .space(.next): .space(selector: .previous)
-        case .space(.previous): .space(selector: .next)
+        case .place(let placement): placement.opposite.map(Self.place)
+        case .tile(let tile): tile.opposite.map(Self.tile)
+        case .strip(let strip): strip.opposite.map(Self.strip)
+        case .switcher(.move(let direction)): .switcher(.move(direction: direction.opposite))
+        case .display(.next): .display(.previous)
+        case .display(.previous): .display(.next)
+        case .display(.direction(let direction)): .display(.direction(direction: direction.opposite))
+        case .space(.next): .space(.previous)
+        case .space(.previous): .space(.next)
         case .stash(let edge): .unstash(edge: edge)
         case .unstash(let edge): .stash(edge: edge)
-        case .tileToggleFloat, .stripToggleTabbed: self
-        case .cycle, .zone, .zoneSpan, .tilePromote, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll, .stripMove, .stripResize, .stripCenter, .stripExpel, .switcherAction,
-            .switcherOpen, .editZones, .zones, .workspace, .display(.index), .space(.index), .system, .undo, .initial:
-            nil
+        case .paired(_, let opposite): opposite
+        case .arrange, .switcher, .zones, .workspace, .display(.index), .space(.index), .system, .cycle: nil
         }
     }
 
     public func requiresTargetWindow(shiftHeld: Bool = false) -> Bool {
         switch self {
         case .paired(let primary, let opposite): (shiftHeld ? opposite : primary).requiresTargetWindow()
-        case .workspace(.moveWindow): true
-        case .space, .unstash, .switcherMove, .switcherAction, .switcherOpen, .editZones, .zones, .workspace, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll, .stripMove, .stripResize,
-            .stripCenter, .stripToggleTabbed, .stripConsume, .stripExpel:
-            false
-        case .place, .custom, .cycle, .snapEdge, .zone, .zoneSpan, .tileFocus, .tileSwap, .tileMove, .tilePromote, .tileToggleFloat, .display, .system, .stash, .undo, .initial: true
+        case .tile(let tile): tile.requiresTargetWindow
+        case .place, .display, .system, .stash, .cycle, .workspace(.moveWindow): true
+        case .strip, .arrange, .switcher, .zones, .workspace, .space, .unstash: false
+        }
+    }
+
+    private static let presetTitles = Dictionary(PlacementPreset.catalog.map { entry in (entry.preset.action, entry.title) }) { first, _ in first }
+
+    public var title: LocalizedStringResource {
+        switch self {
+        case .place(.frame(let action, nil)): Self.presetTitles[action].map { title in LocalizedStringResource(stringLiteral: title) } ?? traits.title
+        case .paired(let primary, _): primary.title
+        default: traits.title
+        }
+    }
+
+    var symbol: String { traits.symbol }
+
+    private var traits: (title: LocalizedStringResource, symbol: String) {
+        switch self {
+        case .place(let placement): placement.traits
+        case .tile(let tile): tile.traits
+        case .strip(let strip): strip.traits
+        case .arrange(.tile): (LocalizedStringResource("Tile All Windows", bundle: .module), "square.grid.2x2")
+        case .arrange(.cascade): (LocalizedStringResource("Cascade All Windows", bundle: .module), "square.stack")
+        case .arrange(.reverse): (LocalizedStringResource("Reverse Window Order", bundle: .module), "arrow.left.arrow.right.square")
+        case .switcher(.open): (LocalizedStringResource("Open Window Switcher", bundle: .module), "macwindow.on.rectangle")
+        case .switcher(.move): (LocalizedStringResource("Move Switcher Selection", bundle: .module), "macwindow.on.rectangle")
+        case .switcher(.perform(let command)), .system(let command): command.traits
+        case .zones(let command): (command.title, "square.grid.2x2")
+        case .workspace(let command): (command.title, "square.3.layers.3d")
+        case .display: (LocalizedStringResource("Move to Display", bundle: .module), "display")
+        case .space: (LocalizedStringResource("Switch Space", bundle: .module), "rectangle.3.group")
+        case .stash: (LocalizedStringResource("Stash Window", bundle: .module), "tray.and.arrow.down")
+        case .unstash: (LocalizedStringResource("Unstash Window", bundle: .module), "tray.and.arrow.up")
+        case .cycle: (LocalizedStringResource("Cycle Window Placement", bundle: .module), "arrow.triangle.2.circlepath")
+        case .paired(let primary, _): primary.traits
+        }
+    }
+}
+
+extension WindowCommand.Placement {
+    fileprivate var opposite: Self? {
+        switch self {
+        case .frame(let action, let name): action.opposite.map { action in .frame(by: action, name: name) }
+        case .grid(let cell): .grid(cell.opposite)
+        case .zone, .zoneSpan, .undo, .initial: nil
+        }
+    }
+
+    fileprivate var traits: (title: LocalizedStringResource, symbol: String) {
+        switch self {
+        case .frame(_, let name?): (LocalizedStringResource(stringLiteral: name), "macwindow")
+        case .frame(.maximizeAxis(.horizontal), nil): (LocalizedStringResource("Maximize Width", bundle: .module), "arrow.left.and.right")
+        case .frame(.maximizeAxis(.vertical), nil): (LocalizedStringResource("Maximize Height", bundle: .module), "arrow.up.and.down")
+        case .frame(.reasonableSize, nil): (LocalizedStringResource("Use Reasonable Size", bundle: .module), "macwindow")
+        case .frame(.move, nil): (LocalizedStringResource("Move Window", bundle: .module), "arrow.up.and.down.and.arrow.left.and.right")
+        case .frame(.resize, nil), .frame(.adjustSize, nil), .frame(.scale, nil): (LocalizedStringResource("Resize Window", bundle: .module), "macwindow")
+        case .frame(.fill, nil): (LocalizedStringResource("Fill Empty Space", bundle: .module), "macwindow")
+        case .frame(.region, nil), .frame(.aligned, nil), .frame(.custom, nil), .frame(.proportional, nil), .grid: (LocalizedStringResource("Place Window", bundle: .module), "macwindow")
+        case .zone(let index): (LocalizedStringResource("Place in Zone \(index == .max ? index : index + 1)", bundle: .module), "square.grid.2x2")
+        case .zoneSpan: (LocalizedStringResource("Span Zones", bundle: .module), "square.grid.2x2")
+        case .undo: (LocalizedStringResource("Undo Window Move", bundle: .module), "arrow.uturn.backward")
+        case .initial: (LocalizedStringResource("Restore Initial Frame", bundle: .module), "arrow.uturn.backward")
+        }
+    }
+}
+
+extension WindowCommand.Tile {
+    fileprivate var opposite: Self? {
+        switch self {
+        case .focus(let direction): .focus(direction: direction.opposite)
+        case .swap(let direction): .swap(direction: direction.opposite)
+        case .move(let direction): .move(direction: direction.opposite)
+        case .toggleFloating: self
+        case .promote, .balance, .flatten, .container: nil
+        }
+    }
+
+    fileprivate var requiresTargetWindow: Bool {
+        switch self {
+        case .focus, .swap, .move, .promote, .toggleFloating: true
+        case .balance, .flatten, .container: false
+        }
+    }
+
+    fileprivate var traits: (title: LocalizedStringResource, symbol: String) {
+        switch self {
+        case .focus: (LocalizedStringResource("Focus Tile", bundle: .module), "scope")
+        case .swap: (LocalizedStringResource("Swap Tiles", bundle: .module), "arrow.left.arrow.right")
+        case .move: (LocalizedStringResource("Move Tile", bundle: .module), "arrow.up.and.down.and.arrow.left.and.right")
+        case .promote: (LocalizedStringResource("Promote Tile", bundle: .module), "arrow.up.to.line")
+        case .toggleFloating: (LocalizedStringResource("Toggle Floating", bundle: .module), "square.on.square")
+        case .balance: (LocalizedStringResource("Balance Tiles", bundle: .module), "equal.square")
+        case .flatten: (LocalizedStringResource("Flatten Tiles", bundle: .module), "rectangle.compress.vertical")
+        case .container: (LocalizedStringResource("Change Tiling Layout", bundle: .module), "square.grid.2x2")
+        }
+    }
+}
+
+extension WindowCommand.Strip {
+    fileprivate var opposite: Self? {
+        switch self {
+        case .moveColumn(let offset) where offset != Int.min: .moveColumn(offset: -offset)
+        case .consume(let direction): .consume(direction: direction.opposite)
+        case .toggleTabbed: self
+        case .moveColumn, .resizeColumn, .centerColumn, .expel: nil
+        }
+    }
+
+    fileprivate var traits: (title: LocalizedStringResource, symbol: String) {
+        switch self {
+        case .moveColumn: (LocalizedStringResource("Move Strip Column", bundle: .module), "arrow.up.and.down.and.arrow.left.and.right")
+        case .resizeColumn: (LocalizedStringResource("Resize Strip Column", bundle: .module), "arrow.left.and.right.square")
+        case .centerColumn: (LocalizedStringResource("Center Strip Column", bundle: .module), "align.horizontal.center")
+        case .toggleTabbed: (LocalizedStringResource("Toggle Tabbed Strip", bundle: .module), "rectangle.stack")
+        case .consume: (LocalizedStringResource("Consume into Strip Column", bundle: .module), "square.and.arrow.down")
+        case .expel: (LocalizedStringResource("Expel from Strip Column", bundle: .module), "square.and.arrow.up")
+        }
+    }
+}
+
+extension SystemWindowCommand {
+    fileprivate var traits: (title: LocalizedStringResource, symbol: String) {
+        switch self {
+        case .close: (LocalizedStringResource("Close Window", bundle: .module), "xmark")
+        case .minimize: (LocalizedStringResource("Minimize Window", bundle: .module), "minus")
+        case .minimizeOthers: (LocalizedStringResource("Minimize Other Windows", bundle: .module), "minus")
+        case .fullscreen: (LocalizedStringResource("Toggle Full Screen", bundle: .module), "arrow.up.left.and.arrow.down.right")
+        case .hide: (LocalizedStringResource("Hide Application", bundle: .module), "minus")
+        case .quit: (LocalizedStringResource("Quit Application", bundle: .module), "xmark")
+        }
+    }
+}
+
+extension ZoneCommand {
+    fileprivate var title: LocalizedStringResource {
+        switch self {
+        case .edit: LocalizedStringResource("Edit Zones", bundle: .module)
+        case .assign, .quickSwitch: LocalizedStringResource("Switch Zone Layout", bundle: .module)
+        case .cycleTab: LocalizedStringResource("Cycle Zone Tab", bundle: .module)
+        }
+    }
+}
+
+extension WorkspaceCommand {
+    fileprivate var title: LocalizedStringResource {
+        switch self {
+        case .capture, .editCapture: LocalizedStringResource("Capture Workspace", bundle: .module)
+        case .apply, .applyNamed, .switchTo: LocalizedStringResource("Switch Workspace", bundle: .module)
+        case .save: LocalizedStringResource("Save Workspace", bundle: .module)
+        case .delete: LocalizedStringResource("Delete Workspace", bundle: .module)
+        case .undoLayout: LocalizedStringResource("Undo Workspace Layout", bundle: .module)
+        case .redoLayout: LocalizedStringResource("Redo Workspace Layout", bundle: .module)
+        case .toggleScratchpad: LocalizedStringResource("Toggle Scratchpad", bundle: .module)
+        case .setLayoutMode: LocalizedStringResource("Change Layout Mode", bundle: .module)
+        case .moveWindow: LocalizedStringResource("Move Window to Workspace", bundle: .module)
         }
     }
 }
 
 // --- [PLACEMENTS]
 
-public struct GridCell: Hashable, Codable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct GridCell: Hashable, Sendable {
     public let columns: Int
     public let rows: Int
-    public let column: Int
-    public let row: Int
-    public let columnSpan: Int
-    public let rowSpan: Int
-
-    public init(columns: Int, rows: Int, column: Int = 0, row: Int = 0, columnSpan: Int = 1, rowSpan: Int = 1) {
-        (self.columns, self.rows, self.column, self.row, self.columnSpan, self.rowSpan) = (columns, rows, column, row, columnSpan, rowSpan)
-    }
+    public var column: Int = 0
+    public var row: Int = 0
+    public var columnSpan: Int = 1
+    public var rowSpan: Int = 1
 
     public var region: CGRect { WindowPlacement.gridRegion(columns: columns, rows: rows, column: column, row: row, columnSpan: columnSpan, rowSpan: rowSpan) }
+
+    var opposite: Self { Self(columns: columns, rows: rows, column: columns - column - columnSpan, row: rows - row - rowSpan, columnSpan: columnSpan, rowSpan: rowSpan) }
 }
 
 @TaggedCodable public enum PlacementPreset: Hashable, Sendable {
-    public struct CatalogEntry: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct CatalogEntry: Hashable, Sendable {
         public let id: String
         public let title: String
         public let preset: PlacementPreset
-
-        public init(id: String, title: String, preset: PlacementPreset) { (self.id, self.title, self.preset) = (id, title, preset) }
     }
 
     case grid(cell: GridCell)
     case maximize
     case inset(margin: Double)
     case maximizeAxis(axis: LayoutAxis)
-    case edgeBand(edge: DisplayDirection, fraction: Double)
-    case anchor(anchor: CustomAnchor)
+    case edgeBand(edge: Direction, fraction: Double)
+    case anchor(anchor: CustomPlacement.Anchor)
     case reasonableSize
     case fill
     case scale(axis: LayoutAxis, factor: Double)
@@ -282,19 +445,19 @@ public struct GridCell: Hashable, Codable, Sendable {
             ]
     }()
 
-    public var command: WindowCommand { .place(action: action) }
+    public var command: WindowCommand { .place(.frame(by: action)) }
 
     public var action: WindowAction {
         switch self {
         case .grid(let cell): .region(rect: cell.region)
-        case .maximize: .region(rect: WindowPlacement.maximize)
+        case .maximize: .region(rect: WindowPlacement.gridRegion())
         case .inset(let margin): .region(rect: Self.insetRegion(margin: margin))
         case .maximizeAxis(let axis): .maximizeAxis(axis: axis)
-        case .edgeBand(let edge, let fraction): .region(rect: WindowPlacement.maximize.divided(atDistance: min(max(fraction, 0), 1), from: edge.rectEdge).slice)
-        case .anchor(let anchor): .custom(placement: CustomPlacement(positionMode: .anchor(anchor: anchor)))
-        case .reasonableSize: .reasonableSize
+        case .edgeBand(let edge, let fraction): .region(rect: WindowPlacement.gridRegion().divided(atDistance: min(max(fraction, 0), 1), from: edge.rectEdge).slice)
+        case .anchor(let anchor): .custom(placement: CustomPlacement(position: .anchor(anchor: anchor)))
+        case .reasonableSize: .reasonableSize()
         case .fill: .fill(avoiding: [])
-        case .scale(let axis, let factor): .scale(axes: [axis], factor: factor, minimum: nil)
+        case .scale(let axis, let factor): .scale(axes: [axis], factor: factor)
         }
     }
 
@@ -306,22 +469,18 @@ public struct GridCell: Hashable, Codable, Sendable {
 
 // --- [BINDINGS]
 
-public struct BindingLink<Trigger: Codable & Hashable & Sendable>: Identifiable, Codable, Hashable, Sendable {
-    public let id: UUID
+@MemberwiseInit(.public) public struct BindingLink<Trigger: Codable & Hashable & Sendable>: Identifiable, Codable, Hashable, Sendable {
     public let trigger: Trigger
     public let command: WindowCommand
-    public let sequenceOriginID: UUID?
-    public let allowsReservedShortcut: Bool
+    public var id: UUID = UUID()
+    public var sequenceOriginID: UUID? = nil
+    public var allowsReservedShortcut: Bool = false
 
-    public init(trigger: Trigger, command: WindowCommand, id: UUID = UUID(), sequenceOriginID: UUID? = nil, allowsReservedShortcut: Bool = false) {
-        (self.id, self.trigger, self.command, self.sequenceOriginID, self.allowsReservedShortcut) = (id, trigger, command, sequenceOriginID, allowsReservedShortcut)
-    }
-
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(
-            trigger: fields.decodeField(forKey: .trigger), command: fields.decodeField(forKey: .command), id: fields.decodeField(forKey: .id),
-            sequenceOriginID: fields.decodeField(forKey: .sequenceOriginID), allowsReservedShortcut: fields.decodeField(forKey: .allowsReservedShortcut, as: Bool?.self) ?? false)
+            trigger: fields.decode(forKey: .trigger), command: fields.decode(forKey: .command), id: fields.decode(forKey: .id), sequenceOriginID: fields.decode(forKey: .sequenceOriginID),
+            allowsReservedShortcut: fields.decodeIfPresent(Bool.self, forKey: .allowsReservedShortcut) ?? false)
     }
 }
 
@@ -330,9 +489,7 @@ public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Has
 
     public init(bindings: [BindingLink<Trigger>] = []) { self.bindings = bindings.uniqued(on: \.trigger) }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        try self.init(bindings: DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }.decodeField(forKey: .bindings))
-    }
+    public init(from decoder: any Decoder) throws(any Error) { self.init(bindings: try decoder.container(keyedBy: CodingKeys.self).decode(forKey: .bindings)) }
 
     public func adding(_ binding: BindingLink<Trigger>) -> Self { Self(bindings: bindings.filter { link in link.trigger != binding.trigger } + [binding]) }
 
@@ -341,80 +498,65 @@ public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Has
     public func link(for trigger: Trigger) -> BindingLink<Trigger>? { bindings.first { link in link.trigger == trigger } }
 }
 
+extension BindingStore<SystemShortcut> { func link(matching pressed: SystemShortcut) -> BindingLink<SystemShortcut>? { bindings.first { link in link.trigger.matches(pressed) } } }
+
 // --- [RULES]
 
-public struct RuleTarget: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct RuleTarget: Hashable, Codable, Sendable {
     public let appBundleID: String
     public let title: String
-    public let role: String?
-    public let subrole: String?
-
-    public init(appBundleID: String, title: String, role: String? = nil, subrole: String? = nil) { (self.appBundleID, self.title, self.role, self.subrole) = (appBundleID, title, role, subrole) }
+    public var role: String? = nil
+    public var subrole: String? = nil
 }
 
 public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
     public let rawValue: String
-    private let expression: Mutex<Regex<AnyRegexOutput>>
+    private let expression: NSRegularExpression
 
     public init?(rawValue: String) {
-        switch Result(catching: { try Regex<AnyRegexOutput>(rawValue) }) {
-        case .success(let regex):
-            self.rawValue = rawValue
-            expression = Mutex(regex)
+        switch Result(catching: { try NSRegularExpression(pattern: rawValue, options: .useUnicodeWordBoundaries) }) {
+        case .success(let expression): (self.rawValue, self.expression) = (rawValue, expression)
         case .failure: return nil
         }
     }
 
-    func matches(_ text: String?) -> Bool { text.map { text in expression.withLock { regex in text.contains(regex) } } ?? false }
-}
-
-public struct WindowRuleOutcome: Hashable, Codable, Sendable {
-    public let displayIndex: Int?
-    public let workspaceSlot: Tagged<VirtualWorkspace, Int>?
-    public let zoneIndex: Int?
-    public let manageFloating: Bool?
-    public let stickyAcrossSpaces: Bool?
-    public let opacity: Double?
-    public let scratchpadName: String?
-    public let command: WindowCommand?
-    public let isOneShot: Bool
-
-    public init(
-        displayIndex: Int? = nil, workspaceSlot: Tagged<VirtualWorkspace, Int>? = nil, zoneIndex: Int? = nil, manageFloating: Bool? = nil, stickyAcrossSpaces: Bool? = nil, opacity: Double? = nil,
-        scratchpadName: String? = nil, command: WindowCommand? = nil, isOneShot: Bool = false
-    ) {
-        (self.displayIndex, self.workspaceSlot, self.zoneIndex) = (displayIndex, workspaceSlot, zoneIndex)
-        (self.manageFloating, self.stickyAcrossSpaces, self.opacity) = (manageFloating, stickyAcrossSpaces, opacity)
-        (self.scratchpadName, self.command, self.isOneShot) = (scratchpadName, command, isOneShot)
+    func matches(_ text: String?, within limit: Duration) -> Bool {
+        text.map { text in !expression.matches(in: text, range: NSRange(text.startIndex..., in: text), within: limit).found.isEmpty } ?? false
     }
 }
 
-public struct WindowRule: Identifiable, Hashable, Codable, Sendable {
-    public let id: UUID
+@MemberwiseInit(.public) public struct WindowRuleOutcome: Hashable, Codable, Sendable {
+    public var displayIndex: Int? = nil
+    public var workspaceSlot: Tagged<VirtualWorkspace, Int>? = nil
+    public var zoneIndex: Int? = nil
+    public var manageFloating: Bool? = nil
+    public var stickyAcrossSpaces: Bool? = nil
+    public var opacity: Double? = nil
+    public var scratchpadName: String? = nil
+    public var command: WindowCommand? = nil
+    public var isOneShot: Bool = false
+}
+
+@MemberwiseInit(.public) public struct WindowRule: Identifiable, Hashable, Codable, Sendable {
     public let outcome: WindowRuleOutcome
-    public let appBundlePattern: RulePattern?
-    public let titlePattern: RulePattern?
-    public let rolePattern: RulePattern?
-    public let subrolePattern: RulePattern?
+    public var id: UUID = UUID()
+    public var appBundlePattern: RulePattern? = nil
+    public var titlePattern: RulePattern? = nil
+    public var rolePattern: RulePattern? = nil
+    public var subrolePattern: RulePattern? = nil
 
-    public init(
-        outcome: WindowRuleOutcome, id: UUID = UUID(), appBundlePattern: RulePattern? = nil, titlePattern: RulePattern? = nil, rolePattern: RulePattern? = nil, subrolePattern: RulePattern? = nil
-    ) { (self.id, self.outcome, self.appBundlePattern, self.titlePattern, self.rolePattern, self.subrolePattern) = (id, outcome, appBundlePattern, titlePattern, rolePattern, subrolePattern) }
-
-    public func matches(_ target: RuleTarget) -> Bool {
-        (appBundlePattern?.matches(target.appBundleID) ?? true) && (titlePattern?.matches(target.title) ?? true) && (rolePattern?.matches(target.role) ?? true)
-            && (subrolePattern?.matches(target.subrole) ?? true)
+    public func matches(_ target: RuleTarget, within limit: Duration = .milliseconds(50)) -> Bool {
+        let tested: [(pattern: RulePattern?, text: String?)] = [(appBundlePattern, target.appBundleID), (titlePattern, target.title), (rolePattern, target.role), (subrolePattern, target.subrole)]
+        return tested.allSatisfy { pattern, text in pattern?.matches(text, within: limit) ?? true }
     }
 }
 
-public struct RuleMatcher: Hashable, Codable, Sendable {
-    public let rules: [WindowRule]
-    public let excludedApps: Set<String>
+@MemberwiseInit(.public) public struct RuleMatcher: Hashable, Codable, Sendable {
+    public var rules: [WindowRule] = []
+    public var excludedApps: Set<String> = []
 
-    public init(rules: [WindowRule] = [], excludedApps: Set<String> = []) { (self.rules, self.excludedApps) = (rules, excludedApps) }
-
-    public func matching(_ target: RuleTarget, since previous: RuleTarget? = nil) -> [WindowRule] {
-        excludedApps.contains(target.appBundleID) ? [] : rules.filter { rule in rule.matches(target) && previous.map(rule.matches) != true }
+    public func matching(_ target: RuleTarget, since previous: RuleTarget? = nil, within limit: Duration = .milliseconds(50)) -> [WindowRule] {
+        excludedApps.contains(target.appBundleID) ? [] : rules.filter { rule in rule.matches(target, within: limit) && previous.map { previous in rule.matches(previous, within: limit) } != true }
     }
 }
 
@@ -428,26 +570,25 @@ extension WindowAction {
         case .resize(let edges, let delta, let threshold): .resize(edges: edges, delta: CGVector(dx: -delta.dx, dy: -delta.dy), pinThreshold: threshold)
         case .adjustSize(let axis, let delta, let threshold): .adjustSize(axis: axis, delta: -delta, pinThreshold: threshold)
         case .scale(let axes, let factor, let minimum) where factor > 0: .scale(axes: axes, factor: 1 / factor, minimum: minimum)
-        case .proportional(let source, let target): .proportional(from: target, to: source)
         case .custom(let placement): placement.opposite.map { .custom(placement: $0) }
-        case .aligned, .reasonableSize, .maximizeAxis, .scale, .fill: nil
+        case .aligned, .reasonableSize, .maximizeAxis, .scale, .proportional, .fill: nil
         }
     }
 }
 
 extension CustomPlacement {
     fileprivate var opposite: Self? {
-        switch positionMode {
-        case .anchor(let anchor): anchor.opposite.map { Self(positionMode: .anchor(anchor: $0), sizeMode: sizeMode, unit: unit) }
+        switch position {
+        case .anchor(let anchor): anchor.opposite.map { Self(position: .anchor(anchor: $0), size: size, unit: unit) }
         case .coordinates: nil
         }
     }
 }
 
-extension CustomAnchor {
+extension CustomPlacement.Anchor {
     fileprivate var opposite: Self? {
-        let reflected = CGPoint(x: 1 - traits.unit.x, y: 1 - traits.unit.y)
-        return Self.allCases.first { anchor in anchor != self && anchor.traits.unit == reflected }
+        let reflected = CGPoint(x: 1 - unit.x, y: 1 - unit.y)
+        return Self.allCases.first { anchor in anchor != self && anchor.unit == reflected }
     }
 }
 

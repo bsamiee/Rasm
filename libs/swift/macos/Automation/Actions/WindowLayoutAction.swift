@@ -5,19 +5,19 @@ internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
 internal import Encoding
+internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Processes
 internal import Synchronization
 internal import System
-internal import Tagged
 internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
     func applyFrame(
-        _ frame: CGRect, to number: CGWindowID, on element: AXUIElement, through worker: ProcessAXWorker, role: NSAccessibility.Role?, workAreas: [Display.WorkArea], policy: FrameWritePolicy,
-        accepting placement: WindowPlacement? = nil, reportingRestorationFailure report: (AutomationError) -> Void
+        _ frame: CGRect, to number: CGWindowID, on element: AXUIElement, through worker: ProcessAXWorker, role: NSAccessibility.Role?, displays: [Display], policy: FrameWritePolicy,
+        accepting placement: WindowPlacement? = nil, motion: FrameMotion = .instant, clock: some Clock<Duration> = ContinuousClock(), reportingRestorationFailure report: (AutomationError) -> Void
     ) async throws(AutomationError) -> CGRect {
         let (access, pid, tolerance) = (AXWindowAccess.targeted(element, windowID: number, through: worker), worker.pid, policy.readBackTolerance)
         let fitted = { @Sendable (size: CGSize) -> CGRect? in
@@ -26,7 +26,7 @@ extension ApplicationSession {
             case .some, nil: frame
             }
         }
-        let (before, target): (CGRect?, CGRect) = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+        let (before, target): (CGRect?, CGRect) = try await AutomationError.catching {
             try await access.perform(pid: pid) { () throws(WindowServerError) -> (CGRect?, CGRect) in
                 let before = try access.frame(number, pid)
                 let admits = { (attribute: NSAccessibility.Attribute, changing: Bool) throws(WindowServerError) -> Bool in
@@ -34,27 +34,24 @@ extension ApplicationSession {
                 }
                 return switch try admits(.size, before?.size != frame.size) ? frame : placement.flatMap({ _ in before }).flatMap({ current in fitted(current.size) }) {
                 case let target? where try admits(.position, before?.origin != target.origin): (before, target)
-                case .some, nil: throw .init(.refused)
+                case .some, nil: throw .refused
                 }
             }
         }
-        let writer = FrameWriter(accessor: access, policy: policy)
-        let displays = workAreas.map(\.displayFrame)
-        func write(_ goal: CGRect) async throws(AutomationError) -> CGRect {
-            let (outcome, restorationFailure) = await writer.apply(goal, to: number, pid: pid, workAreas: displays)
-            switch restorationFailure {
-            case let failure?: report(AutomationError(failure))
-            case nil: ()
-            }
-            return switch outcome {
+        func write(_ goal: CGRect, motion: FrameMotion = .instant) async throws(AutomationError) -> CGRect {
+            let request = FrameWriteRequest(windowID: number, pid: pid, targetFrame: goal)
+            let written = await connection.frameWriter.write(
+                [request], from: before.map { frame in [number: frame] } ?? [:], motion: motion, policy: policy, through: access, displays: displays, clock: clock)
+            written.restorationFailures.values.forEach { failure in report(AutomationError(failure)) }
+            return switch written.outcomes[number] {
             case .applied(let achieved): achieved
             case .failure(let failure): throw AutomationError(failure)
-            case .skippedStale: throw AutomationError(.cancelled)
+            case .superseded, nil: throw AutomationError.cancelled
             }
         }
-        let observed = try await Result(catching: { () async throws(AutomationError) in try await before == target ? target : write(target) }).flatMapError {
+        let observed = try await Result(catching: { () async throws(AutomationError) in try await before == target ? target : write(target, motion: motion) }).flatMapError {
             failure -> Result<CGRect, AutomationError> in
-            switch (placement, failure.reason[case: \.readBack].flatMap(\.self)) {
+            switch (placement, failure[case: \.readBack].flatMap(\.self)) {
             case (_?, .rect(let actual)): .success(actual)
             case (nil, _), (_?, nil), (_?, .bool), (_?, .number), (_?, .text), (_?, .date): .failure(failure)
             }
@@ -62,144 +59,126 @@ extension ApplicationSession {
         return switch fitted(observed.size) {
         case let goal? where abs(observed.minX - goal.minX) > tolerance || abs(observed.minY - goal.minY) > tolerance: try await write(goal)
         case .some: observed
-        case nil: throw .init(.readBack(.rect(observed)))
+        case nil: throw .readBack(.rect(observed))
         }
     }
 
     func applyArrangement(
-        _ request: WindowLayoutAction, at ref: Int, motion: ActionStep.WindowMotion, policy: ActionPolicy, clock: some Clock<Duration>
+        _ request: WindowLayoutAction, at target: ElementReference, among windowRecords: IdentifiedArrayOf<WindowRecord>, motion: ActionStep.WindowMotion, policy: ActionPolicy,
+        clock: some Clock<Duration>
     ) async throws(AutomationError) -> ActionStep.StepOutcome {
-        let workAreas = await Display.workAreas()
-        let id = open[ref].flatMap { _ in handleStore.located[ref] }
-        let element = try window(ref, held: id)
+        let displays = await Display.screens()
+        let id = target.control.flatMap { ref in open[ref].flatMap { _ in handleStore.located[ref] } }
+        let element = try window(target, held: id)
         let worker = try worker(for: element)
-        let read = await worker.readAttributes(of: [element], attributes: [.role, .enabled, .position, .size])[0]
-        let values: [NSAccessibility.Attribute: AttributeValue] = read[case: \.success]?.values ?? [:]
-        let (number, before, display): (CGWindowID, CGRect, DisplayFrame) =
+        let read = await worker.attributes([.role, .enabled, .position, .size], of: [element])[0]
+        let values: [NSAccessibility.Attribute: AttributeValue<AXElementHandle>] = read[case: \.success]?.values ?? [:]
+        let (number, before, display): (CGWindowID, CGRect, Display) =
             switch (
-                element.process == instance.process.pid ? element.drawingWindow(using: connection.windows()) : nil, read, values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)),
-                values[.enabled], values.frame, values.frame.flatMap { frame in DisplayFrame.greatestOverlap(for: frame, in: workAreas.map(\.displayFrame)) }
+                element.process == instance.process.pid ? element.drawingWindow(using: windowRecords) : nil, read, values.role, values[.enabled], values.frame,
+                values.frame.flatMap { frame in displays.display(holding: frame) }
             ) {
-            case (nil, _, _, _, _, _): throw .init(.notOpen(nearest: nil))
+            case (nil, _, _, _, _, _): throw .notOpen(nearest: nil)
             case (.some, .failure(let failure), _, _, _, _): throw AutomationError(failure)
-            case (.some, .success, .some(.window), .bool(value: false), .some, _): throw .init(.disabled)
+            case (.some, .success, .some(.window), .bool(value: false), .some, _): throw .disabled
             case (let number?, .success, .some(.window), _, let frame?, let display?): (number, frame, display)
-            case (.some, .success, .some(.window), _, .some, nil): throw .init(.outsideDisplays)
-            case (.some, .success, _, _, _, _): throw .init(.absent)
+            case (.some, .success, .some(.window), _, .some, nil): throw .outsideDisplays
+            case (.some, .success, _, _, _, _): throw .absent
             }
-        arrangement = arrangement.holding(element, at: number)
-        let initial = arrangement.windowLedger.entries[number]?.lastAppliedFrame ?? before
-        let (target, placement, _) = try arrangement.resolving(request, for: number, on: display, among: workAreas)
-        let animation: FrameMotion? =
+        arrangement.adopt(element, at: number)
+        let initial = arrangement.histories[number]?.appliedFrame ?? before
+        let (goal, placement, _) = try arrangement.resolving(request, for: number, on: display, among: displays)
+        let animation: FrameMotion =
             switch motion {
-            case .animated where before != target: FrameMotion(from: before, to: target, policy: await FrameMotionPolicy.system())
-            case .animated, .immediate: nil
+            case .animated: await .system()
+            case .immediate: .instant
             }
         let restorations = Mutex<[AutomationError]>([])
         let written = await Result { () async throws(AutomationError) -> CGRect in
-            _ = try await animation?.frames(clock: clock).filter { frame in frame != target }.map { [self] frame in
-                await Result { () async throws(AutomationError) in
-                    try await applyFrame(frame, to: number, on: window(ref, held: id, as: element), through: worker, role: .window, workAreas: workAreas, policy: policy.animatedFrameWrite) {
-                        failure in restorations.withLock { held in held.append(failure) }
-                    }
-                }
-            }.first { written in written.is(\.failure) }?.get()
-            let settling = await Display.workAreas()
-            return try await applyFrame(
-                target, to: number, on: window(ref, held: id, as: element), through: worker, role: .window, workAreas: settling, policy: policy.frameWrite, accepting: placement
+            try await applyFrame(
+                goal, to: number, on: window(target, held: id, as: element), through: worker, role: .window, displays: displays, policy: policy.frameWrite, accepting: placement, motion: animation,
+                clock: clock
             ) { failure in restorations.withLock { held in held.append(failure) } }
         }
-        let restored = AutomationError.joined(restorations.withLock { held in held })
+        let restored = AutomationError(restorations.withLock { held in held })
         let current = Result(catching: { () throws(AutomationError) -> AXUIElement in
-            let held = try window(ref, held: id, as: element, allowCancelled: true)
-            return switch held.drawingWindow(using: connection.windows()) {
+            let held = try window(target, held: id, as: element, allowCancelled: true)
+            return switch try held.drawingWindow(using: AutomationError.catching { try connection.windows() }) {
             case number: held
-            case _: throw stale(ref)
+            case _: throw stale(target.control)
             }
         })
-        let reached: (frame: CGRect?, failure: AutomationError?, commit: ((inout ArrangementState) -> Void)?) =
+        let reached: (frame: CGRect?, failure: AutomationError?, arrangement: ArrangementState?) =
             switch (written, current) {
             case (.failure(let failure), .success(let held)):
-                (await withTaskCancellationShield { await worker.readAttributes(of: [held], attributes: [.position, .size]) }[0][case: \.success]?.values.frame, failure, nil)
+                (await withTaskCancellationShield { await worker.attributes([.position, .size], of: [held]) }[0][case: \.success]?.values.frame, failure, nil)
             case (.failure(let failure), .failure): (nil, failure, nil)
             case (.success(let settled), .failure(let failure)): (settled, failure, nil)
             case (.success(let settled), .success):
-                switch Result(catching: { () throws(AutomationError) in try arrangement.resolving(request, for: number, on: display, among: workAreas) }) {
-                case .success((let still, _, let commit)) where still == target: (settled, nil, commit)
-                case .success: (settled, AutomationError(.readBack(.rect(settled))), nil)
+                switch Result(catching: { () throws(AutomationError) in try arrangement.resolving(request, for: number, on: display, among: displays) }) {
+                case .success((let still, _, let next)) where still == goal: (settled, nil, next)
+                case .success: (settled, AutomationError.readBack(.rect(settled)), nil)
                 case .failure(let error): (settled, error, nil)
                 }
             }
-        switch (reached.commit, reached.frame) {
-        case (let commit?, let settled?):
-            commit(&arrangement)
-            arrangement =
-                switch request {
-                case .place, .cycle, .restore: arrangement.recording(settled, from: initial, of: element, at: number, in: display)
-                case .undo, .redo, .stash, .peek, .reveal: arrangement.adopting(element, at: number)
-                }
-        case (_?, nil), (nil, _): ()
+        switch (reached.arrangement, reached.frame, request) {
+        case (let next?, let settled?, .place), (let next?, let settled?, .cycle), (let next?, let settled?, .restore):
+            arrangement = next
+            arrangement.histories[number, default: WindowHistory(from: initial, in: display.usableBounds)].record(settled, after: initial)
+        case (let next?, .some, _): arrangement = next
+        case (_, _, _): ()
         }
         return ActionStep.StepOutcome(
             proof: reached.failure == nil ? .value : .unanswered, frame: reached.frame,
             tried: reached.failure.map { failure in [ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure)] } ?? [], restored: restored)
     }
 
-    private func window(_ ref: Int, held id: AccessibilityElement.ID?, as expected: AXUIElement? = nil, allowCancelled: Bool = false) throws(AutomationError) -> AXUIElement {
-        let halts: [(halted: Bool, reason: AutomationError.Reason)] = [(closed, .system(.noSuchProcess)), (!allowCancelled && Task.isCancelled, .cancelled)]
+    private func window(_ target: ElementReference, held id: ElementID?, as expected: AXUIElement? = nil, allowCancelled: Bool = false) throws(AutomationError) -> AXUIElement {
+        let halts: [(halted: Bool, reason: AutomationError)] = [(closed, .system(.noSuchProcess)), (!allowCancelled && Task.isCancelled, .cancelled)]
         let held: AXUIElement? =
-            switch ref {
-            case ..<0:
-                switch Result(catching: { () throws(AutomationError) in try scopedElement(ElementReference(session: referenceScope, slot: ~ref)).element }) {
-                case .success(let element): element
-                case .failure: nil
-                }
-            default: id.flatMap { id in handleStore.handles[id] }
+            switch target {
+            case .bound: try? element(target)
+            case .control: id.flatMap { id in handleStore.handles[id] }
             }
         return switch (halts.first(where: \.halted)?.reason, held, expected) {
-        case (let reason?, _, _): throw .init(reason)
+        case (let reason?, _, _): throw reason
         case (nil, let element?, nil): element
         case (nil, let element?, let expected?) where element == expected: element
-        case (nil, .some, .some), (nil, nil, _): throw stale(ref)
+        case (nil, .some, .some), (nil, nil, _): throw stale(target.control)
         }
     }
 }
 
 extension ApplicationSession.ArrangementState {
     fileprivate func resolving(
-        _ request: WindowLayoutAction, for number: CGWindowID, on display: DisplayFrame, among workAreas: [Display.WorkArea]
-    ) throws(AutomationError) -> (frame: CGRect, placement: WindowPlacement?, commit: (inout Self) -> Void) {
-        let stashed = stashLedger.entries[number].flatMap { entry in workAreas.first { area in area.id == entry.displayID.rawValue } }?.usableBounds
-        return switch request {
-        case .place(let placement): (placement.frame, placement, { _ in })
-        case .undo: try settling(windowLedger.undo(for: number), into: \.windowLedger, missing: .init(.absent))
-        case .redo: try settling(windowLedger.redo(for: number), into: \.windowLedger, missing: .init(.absent))
+        _ request: WindowLayoutAction, for number: CGWindowID, on display: Display, among displays: [Display]
+    ) throws(AutomationError) -> (frame: CGRect, placement: WindowPlacement?, next: Self) {
+        var next = self
+        let stashed = stash[id: number].flatMap { stashed in displays.first { display in display.id == stashed.displayID } }?.usableBounds
+        let resolved: (frame: CGRect?, placement: WindowPlacement?, missing: AutomationError)
+        switch request {
+        case .place(let placement): resolved = (placement.frame, placement, .absent)
+        case .undo: resolved = (next.histories[number]?.undo(), nil, .absent)
+        case .redo: resolved = (next.histories[number]?.redo(), nil, .absent)
         case .cycle(let id, let placements, let transition):
-            switch cycleStore.stepping(CycleKey(windowID: number, cycleID: id), through: Array(placements.indices), transition: transition) {
-            case (let store, let index?): (placements[index].frame, placements[index], { state in state.cycleStore = store })
-            case (_, nil): throw .init(.absent)
-            }
+            let stepped = cycles[number, default: CycleProgress()].stepping(id, through: Array(placements.indices), transition: transition)
+            next.cycles[number] = stepped.progress
+            resolved = (stepped.step.map { index in placements[index].frame }, stepped.step.map { index in placements[index] }, .absent)
         case .stash(let placement, let target, let edge, let peek):
-            try settling(
-                stashLedger.stashing(number, edge: edge, restoredFrame: placement.frame, on: target, peekSize: peek).ledger.framing(
-                    number, in: workAreas.contains { area in area.id == target.id.rawValue && area.bounds == target.bounds } ? target.usableBounds : nil), into: \.stashLedger,
-                missing: .init(.outsideDisplays))
-        case .peek: try settling(stashLedger.settingRevealed(false, for: number).framing(number, in: stashed), into: \.stashLedger, missing: .init(.absent))
-        case .reveal: try settling(stashLedger.settingRevealed(true, for: number).framing(number, in: stashed), into: \.stashLedger, missing: .init(.absent))
-        case .restore(let target):
-            try settling(stashLedger.unstashing(number), into: \.stashLedger, otherwise: windowLedger.initialFrame(for: number, mappedTo: target ?? display), missing: .init(.absent))
+            let window = StashedWindow(id: number, edge: edge, restoredFrame: placement.frame, displayID: target.id, peekWidth: peek)
+            next.stash.stash(window, in: target.usableBounds)
+            resolved = (displays.contains { display in display.id == target.id && display.bounds == target.bounds } ? window.frame(in: target.usableBounds) : nil, nil, .outsideDisplays)
+        case .peek:
+            next.stash[id: number]?.isRevealed = false
+            resolved = (stashed.flatMap { bounds in next.stash[id: number]?.frame(in: bounds) }, nil, .absent)
+        case .reveal:
+            next.stash[id: number]?.isRevealed = true
+            resolved = (stashed.flatMap { bounds in next.stash[id: number]?.frame(in: bounds) }, nil, .absent)
+        case .restore(let target): resolved = (next.stash.remove(id: number)?.restoredFrame ?? histories[number]?.initialFrame(in: (target ?? display).usableBounds), nil, .absent)
         }
-    }
-
-    private func settling<Part>(
-        _ step: (Part, CGRect?), into part: WritableKeyPath<Self, Part>, otherwise fallback: CGRect? = nil, missing: @autoclosure () -> AutomationError
-    ) throws(AutomationError) -> (frame: CGRect, placement: WindowPlacement?, commit: (inout Self) -> Void) {
-        switch (step, fallback) {
-        case ((let next, let frame?), _): (frame, nil, { state in state[keyPath: part] = next })
-        case ((_, nil), let frame?): (frame, nil, { _ in })
-        case ((_, nil), nil): throw missing()
+        return switch resolved.frame {
+        case let frame?: (frame, resolved.placement, next)
+        case nil: throw resolved.missing
         }
     }
 }
-
-extension StashLedger { fileprivate func framing(_ window: WindowID, in bounds: CGRect?) -> (Self, CGRect?) { (self, bounds.flatMap { usable in stashedFrame(for: window, in: usable) }) } }

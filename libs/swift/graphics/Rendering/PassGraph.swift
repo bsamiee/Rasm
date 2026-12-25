@@ -1,63 +1,100 @@
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct QueueEventWait: Sendable {
+@MemberwiseInit(.public) public struct QueueEventWait: Sendable {
     public let event: any MTLSharedEvent
     public let value: UInt64
-    public let timeout: Duration
-
-    public init(event: any MTLSharedEvent, value: UInt64, timeout: Duration = .seconds(4)) {
-        self.event = event
-        self.value = value
-        self.timeout = timeout
-    }
+    public var timeout: Duration = .seconds(4)
 
     var isSatisfied: Bool { event.signaledValue >= value }
 }
 
-public struct QueueEventSignal: Sendable {
+@MemberwiseInit(.public) public struct QueueEventSignal: Sendable {
     public let event: any MTLSharedEvent
     public let value: UInt64
+}
 
-    public init(event: any MTLSharedEvent, value: UInt64) {
-        self.event = event
-        self.value = value
+package final class TextureExchange: Sendable {
+    private let first: any MTLTexture
+    private let second: any MTLTexture
+    private let turns = Atomic<Int>(0)
+
+    package init(_ first: any MTLTexture, _ second: any MTLTexture) {
+        self.first = first
+        self.second = second
     }
+
+    fileprivate func textures(after steps: Int) -> (held: any MTLTexture, next: any MTLTexture) { (turns.load(ordering: .acquiring) &+ steps).isMultiple(of: 2) ? (first, second) : (second, first) }
+
+    fileprivate func advance(by steps: Int) { turns.wrappingAdd(steps, ordering: .releasing) }
 }
 
 public struct PassGraph: ~Copyable, ~Sendable {
     public let commandQueue: any MTL4CommandQueue
     public let commandBuffer: any MTL4CommandBuffer
-    public var scratch: ScratchArena
-    public var argumentTables: ArgumentTablePool
-    public var residency = RecordingResidency()
+    public package(set) var scratch: ScratchArena
+    public package(set) var argumentTables: ArgumentTablePool
+    public package(set) var residency = RecordingResidency()
     private let reservedAllocations = Mutex(SubmissionRetentions())
     private var measurements: PassMeasurements?
     private var timestampHeap: (any MTL4CounterHeap)?
     let history: FrameHistory
     var submittedHistory: [ObjectIdentifier: @Sendable () -> Void] = [:]
+    private var exchanges: [ObjectIdentifier: Int] = [:]
     private var tracker: BarrierTracker
     private var fences: FencePool
+    private var transients: TransientPool
+    private var lent: [ObjectIdentifier: (transient: Pass.Transient, buffer: any MTLBuffer)] = [:]
+    private let passLimit: Int
+    private var passCount = 0
 
     init(
         commandQueue: any MTL4CommandQueue, commandBuffer: any MTL4CommandBuffer, scratch: consuming ScratchArena, argumentTables: consuming ArgumentTablePool, fences: consuming FencePool,
-        tracker: BarrierTracker, history: FrameHistory, timestampHeap: (any MTL4CounterHeap)? = nil
+        transients: consuming TransientPool, tracker: BarrierTracker, history: FrameHistory, timestampHeap: (any MTL4CounterHeap)? = nil, passLimit: Int
     ) {
         self.commandQueue = commandQueue
         self.commandBuffer = commandBuffer
         self.scratch = scratch
         self.argumentTables = argumentTables
         self.fences = fences
+        self.transients = transients
         self.tracker = tracker
         self.history = history
         self.timestampHeap = timestampHeap
+        self.passLimit = passLimit
     }
 
     package var historyRevision: UInt64 { history.revision }
 
     // --- [RESOURCES]
+
+    public mutating func retain(_ allocation: any MTLAllocation) { residency.retain(allocation) }
+
+    public mutating func buffer<Element: BitwiseCopyable>(of _: Element.Type, count: Int, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
+        let length = count.multipliedReportingOverflow(by: MemoryLayout<Element>.stride)
+        let buffer = try transients.buffer(length: length.overflow ? .max : length.partialValue, label: label)
+        residency.retain(buffer)
+        return buffer
+    }
+
+    mutating func buffer(for transient: Pass.Transient) throws(RenderingError) -> any MTLBuffer {
+        switch lent[ObjectIdentifier(transient)] {
+        case let held?: return held.buffer
+        case nil:
+            let made = try buffer(of: UInt8.self, count: transient.bytes, label: transient.label)
+            lent[ObjectIdentifier(transient)] = (transient, made)
+            return made
+        }
+    }
+
+    public mutating func texture(_ descriptor: MTLTextureDescriptor, label: String? = nil) throws(RenderingError) -> any MTLTexture {
+        let texture = try transients.texture(descriptor, label: label)
+        residency.retain(texture)
+        return texture
+    }
 
     public mutating func argumentTable(buffers: [BufferBinding] = [], textures: [(any MTLTexture)?] = [], samplers: [(any MTLSamplerState)?] = []) throws(RenderingError) -> any MTL4ArgumentTable {
         try argumentTables.acquire(residency: &residency, buffers: buffers, textures: textures, samplers: samplers)
@@ -71,6 +108,14 @@ public struct PassGraph: ~Copyable, ~Sendable {
             try encode(&self)
             submittedHistory[identity] = onSubmission
         }
+    }
+
+    package mutating func exchange(_ pair: TextureExchange, steps: Int = 1) -> (held: any MTLTexture, next: any MTLTexture) {
+        let identity = ObjectIdentifier(pair)
+        let taken = exchanges[identity, default: 0]
+        exchanges[identity] = taken + steps
+        submittedHistory[identity] = { pair.advance(by: taken + steps) }
+        return pair.textures(after: taken)
     }
 
     // --- [PASSES]
@@ -91,7 +136,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         try RenderingError.require(!StorageIdentity.overlaps(attachments, inputs), .disjointStorage)
         let rasterizationRateMap = descriptor.rasterizationRateMap
         switch rasterizationRateMap {
-        case let map? where map.device !== commandQueue.device: throw .init(.unmet(.sameDevice))
+        case let map? where map.device !== commandQueue.device: throw .unmet(.sameDevice)
         case let map?: residency.retain(rasterizationRateMap: map)
         case nil: ()
         }
@@ -101,7 +146,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
             return try executePass(
                 encoder: encoder, label: label, recording: recording,
                 makeScope: { encoder, residency, queue, accesses in RenderPassScope(encoder: encoder, residency: residency, queue: queue, accesses: accesses, attachments: attachments) }, body)
-        case nil: throw .init(.unavailable(.renderEncoder))
+        case nil: throw .unavailable(.renderEncoder)
         }
     }
 
@@ -109,7 +154,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         let recording = try preparePass(usages, stages: BarrierTracker.computeStages)
         switch commandBuffer.makeComputeCommandEncoder() {
         case let encoder?: return try executePass(encoder: encoder, label: label, recording: recording, makeScope: ComputePassScope.init, body)
-        case nil: throw .init(.unavailable(.computeEncoder))
+        case nil: throw .unavailable(.computeEncoder)
         }
     }
 
@@ -119,7 +164,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         let recording = try preparePass(usages, stages: .machineLearning)
         switch commandBuffer.makeMachineLearningCommandEncoder() {
         case let encoder?: return try executePass(encoder: encoder, label: label, recording: recording, makeScope: MachineLearningPassScope.init, body)
-        case nil: throw .init(.unavailable(.machineLearningEncoder))
+        case nil: throw .unavailable(.machineLearningEncoder)
         }
     }
 
@@ -132,7 +177,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         let fence: any MTLFence =
             switch supplied {
             case let fence? where fence.device === commandQueue.device: fence
-            case .some: throw RenderingError(.unmet(.sameDevice))
+            case .some: throw RenderingError.unmet(.sameDevice)
             case nil: try fences.acquire()
             }
         let (accesses, dependencies) = try preparePass(usages, stages: .dispatch, effect: ObjectIdentifier(effect))
@@ -142,7 +187,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
             let encoder: any MTL4ComputeCommandEncoder =
                 switch commandBuffer.makeComputeCommandEncoder() {
                 case let encoder?: encoder
-                case nil: throw .init(.unavailable(.computeEncoder))
+                case nil: throw .unavailable(.computeEncoder)
                 }
             var waits = dependencies
             switch supplied {
@@ -169,10 +214,12 @@ public struct PassGraph: ~Copyable, ~Sendable {
     private mutating func preparePass(
         _ usages: [PassResourceUsage], stages: MTLStages, effect: ObjectIdentifier? = nil
     ) throws(RenderingError) -> (BarrierTracker.Accesses, BarrierTracker.Dependencies) {
+        passCount += 1
+        try RenderingError.require(passCount <= passLimit, .capacity(passCount, limit: passLimit))
         try BarrierTracker.validate(usages, stages: stages)
         let device = commandQueue.device
         switch usages.first(where: { $0.resource.owningDevice.map { $0 !== device } ?? false }) {
-        case .some: throw .init(.unmet(.sameDevice))
+        case .some: throw .unmet(.sameDevice)
         case nil: usages.forEach { residency.retain($0.resource) }
         }
         let accesses = BarrierTracker.Accesses(usages, effect: effect)
@@ -184,7 +231,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
             let encoder: any MTL4ComputeCommandEncoder =
                 switch commandBuffer.makeComputeCommandEncoder() {
                 case let encoder?: encoder
-                case nil: throw .init(.unavailable(.computeEncoder))
+                case nil: throw .unavailable(.computeEncoder)
                 }
             aliases.forEach { wait in
                 residency.retain(fence: wait.fence)
@@ -206,7 +253,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         let (accesses, dependencies) = recording
         dependencies.encodeBarriers(in: encoder, at: .queue)
         dependencies.encodeFenceWaits(in: encoder, residency: &residency)
-        var scope = makeScope(encoder, exchange(&residency, with: RecordingResidency()), tracker, accesses)
+        var scope = makeScope(encoder, Swift::exchange(&residency, with: RecordingResidency()), tracker, accesses)
         defer {
             swap(&residency, &scope.residency)
             tracker.record(scope.accesses, source: .encoder)
@@ -225,10 +272,9 @@ public struct PassGraph: ~Copyable, ~Sendable {
         commandBuffer.writeTimestamp(counterHeap: counterHeap, index: index)
     }
 
-    mutating func measurePasses(labels: [String]) throws(RenderingError) -> PassMeasurements {
-        let measurements = try PassMeasurements(labels: labels, device: commandQueue.device, reusing: timestampHeap)
-        timestampHeap = measurements.heap
-        self.measurements = measurements
+    mutating func measurePasses(labels: [String]) -> PassMeasurements? {
+        measurements = try? PassMeasurements(labels: labels, device: commandQueue.device, reusing: timestampHeap)
+        timestampHeap = measurements?.heap ?? timestampHeap
         return measurements
     }
 
@@ -237,10 +283,10 @@ public struct PassGraph: ~Copyable, ~Sendable {
     package func retainAllocations(_ retentions: SubmissionRetentions) { reservedAllocations.withLock { $0.allocations.append(contentsOf: retentions.allocations) } }
 
     consuming func finish() -> FinishedPassGraph {
-        residency.retain(reservedAllocations.withLock { exchange(&$0, with: SubmissionRetentions()) }.allocations)
+        residency.retain(reservedAllocations.withLock { Swift::exchange(&$0, with: SubmissionRetentions()) }.allocations)
         return FinishedPassGraph(
-            scratch: scratch, argumentTables: argumentTables, fences: fences, tracker: tracker, retentions: residency.finalize(), measurements: measurements, timestampHeap: timestampHeap,
-            submittedHistory: submittedHistory)
+            scratch: scratch, argumentTables: argumentTables, fences: fences, transients: transients, tracker: tracker, retentions: residency.finalize(), measurements: measurements,
+            timestampHeap: timestampHeap, submittedHistory: submittedHistory)
     }
 }
 
@@ -248,6 +294,7 @@ struct FinishedPassGraph: ~Copyable {
     var scratch: ScratchArena
     var argumentTables: ArgumentTablePool
     var fences: FencePool
+    var transients: TransientPool
     var tracker: BarrierTracker
     let retentions: SubmissionRetentions
     let measurements: PassMeasurements?

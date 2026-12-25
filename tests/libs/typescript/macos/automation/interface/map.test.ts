@@ -6,8 +6,8 @@ import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import type { Shortcut } from '@rasm/macos-automation/interface/shortcut';
 import type { InterfaceSnapshot } from '@rasm/macos-automation/interface/snapshot';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
-import { Array, DateTime, Formatter, Option, Predicate, Record, Result, Struct } from 'effect';
-import { LayoutApplication } from '#/interface/layout-application';
+import { Array, DateTime, Formatter, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { SampleApplication } from '#/interface/sample-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ const optionFacts = ({ containers }: InterfaceDescription) => Array.flatMap(cont
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { BUILDS, BUTTON, BUTTON_SHAPE, DIALOG, DOCUMENT, LAYOUT, NEW, NEW_ITEM, OWNER, RECENT, RECENT_ITEM, START, UNITS, UNIT_CHOICE, WIDTH, locate, newDocument, observation } = LayoutApplication;
+const { BUILDS, BUTTON, BUTTON_SHAPE, DIALOG, DOCUMENT, LAYOUT, NEW, NEW_ITEM, OWNER, RECENT, RECENT_ITEM, START, UNITS, UNIT_CHOICE, WIDTH, locate, newDocument, observation } = SampleApplication;
 const TOGGLE = '["AXCheckBox","Facing Pages"]';
 const [CLOSE, CLOSE_ITEM] = locate({ kind: 'item', role: 'AXMenuItem', label: { text: 'Close' } });
 const [CLOSE_ALL, CLOSE_ALL_ITEM] = locate({ ...CLOSE_ITEM, label: { text: 'Close All' }, alternate: CLOSE });
@@ -23,6 +23,7 @@ const MENU_PATH = ['AXMenuBarItem', 'Window', 'AXMenu'] as const;
 const MENU = Formatter.formatJson(MENU_PATH);
 const SUBMENU = Formatter.formatJson([...MENU_PATH, RECENT_ITEM.role, RECENT_ITEM.label.text, 'AXMenu']);
 const POSITIONAL = { ...BUTTON_SHAPE, positional: true } as const;
+const SHOWN = { controls: { [BUTTON]: BUTTON_SHAPE } };
 const TOOLBAR: typeof InterfaceDescription.LocatorPath.Type = [['toolbar', 'tool']];
 const RECTANGLE: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'RECTANGLE_TOOL'] as const);
 const PEN: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'PEN_TOOL'] as const);
@@ -66,19 +67,32 @@ describe('InterfaceMap.observe', () => {
     });
 
     it.each([
-        { name: 'two unexplained misses across two openings', openings: [1, 2], retired: Option.none(), changes: [] },
-        { name: 'three unexplained misses in one opening', openings: [1, 1, 1], retired: Option.none(), changes: [] },
-        { name: 'three unexplained misses across two openings', openings: [1, 1, 2], retired: Option.some(BUILDS[0]), changes: [{ _tag: 'Retired', at: BUTTON }] },
-    ])('retires a control of the same build only after three unexplained misses across two openings: $name', ({ openings, retired, changes }) => {
-        const initial = observation({ controls: { [BUTTON]: BUTTON_SHAPE } });
-        const reads = openings.map((opened, index) => observation({ opened, at: index + 1 }));
-        const states = Array.scan(reads, InterfaceMap.empty.observe(initial, OWNER), ([, map], read) => map.observe(read, OWNER));
-        const [, last] = Array.lastNonEmpty(states);
+        { name: 'seen once and gone from four openings', openings: [SHOWN, {}, {}, {}, {}], retired: Option.none() },
+        { name: 'seen once and gone from five', openings: [SHOWN, {}, {}, {}, {}, {}], retired: Option.some(BUILDS[0]) },
+        { name: 'seen in each of 17 openings and gone from one', openings: [...Array.replicate(SHOWN, 17), {}], retired: Option.none() },
+        { name: 'seen in each of 19 and gone from one', openings: [...Array.replicate(SHOWN, 19), {}], retired: Option.some(BUILDS[0]) },
+        { name: 'seen in every other opening and gone from three', openings: [SHOWN, {}, SHOWN, {}, SHOWN, {}, SHOWN, {}, {}, {}], retired: Option.none() },
+        { name: 'gone from two openings where one chance in five is enough', openings: [SHOWN, {}, {}], policy: { significance: 0.2 }, retired: Option.some(BUILDS[0]) },
+    ])('retires a control of the same build once its absence is no accident: $name', ({ openings, policy, retired }) => {
+        const reads = openings.map((shown, at) => observation({ at, controls: {}, ...shown }));
+        const start: ReturnType<InterfaceMap['observe']> = [[], InterfaceMap.empty];
+        const states = Array.scan(reads, start, ([, map], read) => map.observe(read, OWNER, policy));
+        const [changes, last] = Array.lastNonEmpty(states);
         assert.deepStrictEqual(last.containers[DOCUMENT]?.controls[BUTTON]?.retired, retired);
-        assert.deepStrictEqual(
-            states.flatMap(([events]) => events).filter(({ _tag }) => _tag === 'Retired'),
-            changes,
+        assert.deepStrictEqual(changes, Option.toArray(Option.as(retired, { _tag: 'Retired', at: BUTTON })));
+    });
+
+    it('counts one absence per opening, however often its container is read and whichever document it shows', () => {
+        const [first, second] = [0, 1].map(
+            (opened) =>
+                (at: number, controls: Parameters<typeof observation>[0] = {}) =>
+                    observation({ ...controls, opened, at }),
         );
+        assertDefined(first);
+        assertDefined(second);
+        const map = observedMap([first(0, SHOWN), ...Array.makeBy(10, (round) => [second(2 * round + 1), first(2 * round + 2, SHOWN)]).flat(), ...Array.makeBy(20, (index) => second(index + 30))]);
+        const control = map.containers[DOCUMENT]?.controls[BUTTON];
+        assert.deepStrictEqual({ retired: control?.retired, absent: control?.stats.absent.openings, seen: control?.stats.seen }, { retired: Option.none(), absent: 1, seen: 1 });
     });
 
     it('retires nothing from a truncated read of a newer build', () => {
@@ -108,11 +122,10 @@ describe('InterfaceMap.observe', () => {
         const map = observedMap([observation({ conditions: present, controls: { [BUTTON]: BUTTON_SHAPE } }), ...paths.map((conditions, index) => observation({ conditions, at: index + 1 }))]);
         const entry = map.containers[DOCUMENT]?.controls[BUTTON];
         assert.deepStrictEqual(entry?.retired, Option.none());
-        assert.strictEqual(entry?.stats.missed, 4);
+        assert.strictEqual(entry?.stats.absent.openings, 2);
         const [changes, returned] = map.observe(observation({ conditions: present, at: 5, controls: { [BUTTON]: BUTTON_SHAPE } }), OWNER);
         assert.deepStrictEqual(changes, []);
         assert.deepStrictEqual(returned.containers[DOCUMENT]?.controls[BUTTON]?.retired, Option.none());
-        assert.strictEqual(returned.containers[DOCUMENT]?.controls[BUTTON]?.stats.persistent, false);
     });
 
     it('retires a control at its first unexplained absence from a newer build', () => {
@@ -125,14 +138,13 @@ describe('InterfaceMap.observe', () => {
     it('keeps a control that returned after retirement through later misses of that build', () => {
         const read = observation({ controls: { [BUTTON]: BUTTON_SHAPE } });
         const prior = observedMap([read, observation({ build: BUILDS[1], at: 1 })]);
-        const [returned, persistent] = prior.observe(observation({ build: BUILDS[1], at: 2, controls: { [BUTTON]: BUTTON_SHAPE } }), OWNER);
+        const [returned, restored] = prior.observe(observation({ build: BUILDS[1], at: 2, controls: { [BUTTON]: BUTTON_SHAPE } }), OWNER);
         assert.deepStrictEqual(prior.containers[DOCUMENT]?.controls[BUTTON]?.retired, Option.some(BUILDS[1]));
         assert.deepStrictEqual(returned, [{ _tag: 'Appeared', at: BUTTON }]);
-        assert.deepStrictEqual(persistent.containers[DOCUMENT]?.controls[BUTTON]?.retired, Option.none());
-        assert.strictEqual(persistent.containers[DOCUMENT]?.controls[BUTTON]?.stats.persistent, true);
+        assert.deepStrictEqual(restored.containers[DOCUMENT]?.controls[BUTTON]?.retired, Option.none());
         const final = observedMap(
             [3, 4, 5].map((at) => observation({ build: BUILDS[1], at })),
-            persistent,
+            restored,
         );
         assert.deepStrictEqual(final.containers[DOCUMENT]?.controls[BUTTON]?.retired, Option.none());
         const [retired] = final.observe(observation({ build: '23.0.0', at: 6 }), OWNER);
@@ -240,33 +252,30 @@ describe('InterfaceMap.observe', () => {
         { text: 'óalice alicé', expected: 'óalice alicé' },
         { text: '(alice)_alice', expected: '(<private>)_<private>' },
         { text: '/Users/alice/Notes', expected: '~/Notes' },
-    ])('redacts the user name and home only as whole words: $text', ({ text, expected }) => {
+        { text: 'Log Out Alice Doe…', expected: 'Log Out <private>…' },
+    ])('redacts the names and the home of the user only as whole words: $text', ({ text, expected }) => {
         const read = observedMap([observation({ title: text })]);
         assert.deepStrictEqual(read.containers[DOCUMENT]?.container.title, Option.some(expected));
     });
 
-    it('redacts the path, name, and stem of an open document from every text it stores', () => {
+    it('stores no name of a person or an open document in any text of a container', () => {
         const read = observedMap([
             observation({
                 title: 'draft.canvas — Preview',
                 documents: ['/tmp/work/draft.canvas'],
                 conditions: [{ _tag: 'value', at: UNITS, value: 'draft' }],
-                controls: { [UNITS]: { kind: 'choice', role: 'AXPopUpButton', label: { text: 'Open draft' }, help: 'Read /tmp/work/draft.canvas', options: ['draft.canvas', 'drafts'] } },
+                controls: { [UNITS]: { kind: 'choice', role: 'AXPopUpButton', label: { text: 'Open draft' }, labels: ['draft', 'Units'], section: 'draft.canvas of alice', help: 'Read /tmp/work/draft.canvas in /Users/alice', options: ['draft.canvas', 'drafts'] } },
                 values: { [UNITS]: 'draft.canvas' },
             }),
         ]);
-        const entry = read.containers[DOCUMENT];
-        const control = entry?.controls[UNITS];
-        assert.deepStrictEqual(entry?.container.title, Option.some('<private> — Preview'));
-        assert.deepStrictEqual(entry?.container.readings.map(Struct.get('conditions')), [[{ _tag: 'value', at: UNITS, value: '<private>' }]]);
-        assert.deepStrictEqual(control?.label, Option.some({ text: 'Open <private>' }));
-        assert.deepStrictEqual(control?.help, Option.some('Read <private>'));
-        assert.deepStrictEqual(control?.options, Option.some(['<private>', 'drafts']));
-        assert.deepStrictEqual(control?.value, Option.some('<private>'));
+        const stored = Schema.encodeSync(Schema.fromJsonString(InterfaceMap.Entry))(Option.getOrThrow(Record.get(read.containers, DOCUMENT)));
+        assert.notMatch(stored, /alice|draft(?!s)/v);
+        assert.include(stored, '"drafts"');
+        assert.deepStrictEqual(read.containers[DOCUMENT]?.controls[UNITS]?.help, Option.some('Read <private> in ~'));
     });
 
     it('stores text as it is where an account states no name and a document is the root folder', () => {
-        const [, map] = InterfaceMap.empty.observe(observation({ documents: ['/'], controls: { [BUTTON]: { ...BUTTON_SHAPE, label: { text: 'Width - Height' } } } }), { username: '', homedir: '' });
+        const [, map] = InterfaceMap.empty.observe(observation({ documents: ['/'], controls: { [BUTTON]: { ...BUTTON_SHAPE, label: { text: 'Width - Height' } } } }), { username: '', fullName: '', homedir: '' });
         assert.deepStrictEqual(map.containers[DOCUMENT]?.controls[BUTTON]?.label, Option.some({ text: 'Width - Height' }));
     });
 
@@ -326,25 +335,25 @@ describe('InterfaceMap.observe', () => {
 
 describe(InterfaceMap, () => {
     it('serves what it remembers of an application whose bundle states no build', () => {
-        const map = observedMap(newDocument.map((read) => Struct.assign(read, { build: Option.none<string>() }))).prove({ at: { container: DIALOG, control: UNITS }, from: 'window', outcome: Result.succeed({ proof: 'change', tried: [], popUps: [], disturbed: [] }) });
+        const map = observedMap(newDocument.map((read) => Struct.assign(read, { build: Option.none<string>() }))).recordRoute({ at: { container: DIALOG, control: UNITS }, from: 'window', outcome: Result.succeed({ proof: 'change', tried: [], popUps: [], disturbed: [] }) });
         assert.deepStrictEqual(map.coverage.containers, { window: 1, dialog: 1 });
         assert.deepStrictEqual(map.route({ container: DIALOG, control: UNITS }), Option.some('accessibility'));
     });
 
     it('serves the label learned from a selected option while the source lists it under another', () => {
         const first = new InterfaceMap({ application: { builds: [BUILDS[0]], options: {}, cursors: {} }, containers: {} });
-        const [learned, once] = first.learn(toolbarDescription('Rectangle Tool', [{ label: 'Rectangle Tool' }, { label: 'PEN_TOOL' }]));
-        const [served, twice] = once.learn(toolbarDescription('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, { label: 'Pen Tool' }]));
+        const [learned, once] = first.rememberOptions(toolbarDescription('Rectangle Tool', [{ label: 'Rectangle Tool' }, { label: 'PEN_TOOL' }]));
+        const [served, twice] = once.rememberOptions(toolbarDescription('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, { label: 'Pen Tool' }]));
         assert.deepStrictEqual<unknown>(optionFacts(learned), [{ label: 'Rectangle Tool' }, { label: 'PEN_TOOL' }]);
         assert.deepStrictEqual<unknown>(optionFacts(served), [{ label: 'Rectangle Tool' }, { label: 'Pen Tool' }]);
-        const [updated] = new InterfaceMap({ application: { builds: [BUILDS[1], BUILDS[0]], options: twice.application.options, cursors: {} }, containers: {} }).learn(toolbarDescription('SELECTION_TOOL', [{ label: 'RECTANGLE_TOOL' }, { label: 'PEN_TOOL' }]));
+        const [updated] = new InterfaceMap({ application: { builds: [BUILDS[1], BUILDS[0]], options: twice.application.options, cursors: {} }, containers: {} }).rememberOptions(toolbarDescription('SELECTION_TOOL', [{ label: 'RECTANGLE_TOOL' }, { label: 'PEN_TOOL' }]));
         assert.deepStrictEqual<unknown>(optionFacts(updated), [{ label: 'RECTANGLE_TOOL' }, { label: 'PEN_TOOL' }]);
     });
 
     it('serves the shortcut and help learned from a selected option listed later by its id alone', () => {
         const pen = { label: 'Pen Tool', shortcut: { key: 'p', modifiers: [] }, help: 'Draw a path' } as const;
-        const [, learned] = new InterfaceMap({ application: { builds: [BUILDS[0]], options: {}, cursors: {} }, containers: {} }).learn(toolbarDescription('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, pen]));
-        const [served] = learned.learn(toolbarDescription('RECTANGLE_TOOL', [{ label: 'RECTANGLE_TOOL' }, { label: 'PEN_TOOL' }]));
+        const [, learned] = new InterfaceMap({ application: { builds: [BUILDS[0]], options: {}, cursors: {} }, containers: {} }).rememberOptions(toolbarDescription('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, pen]));
+        const [served] = learned.rememberOptions(toolbarDescription('RECTANGLE_TOOL', [{ label: 'RECTANGLE_TOOL' }, { label: 'PEN_TOOL' }]));
         assert.deepStrictEqual<unknown>(optionFacts(served), [{ label: 'RECTANGLE_TOOL' }, pen]);
     });
 
@@ -352,14 +361,14 @@ describe(InterfaceMap, () => {
         { name: 'it already learned', current: 'Pen Tool', pen: 'Pen Tool' },
         { name: 'when none is selected', current: 'SELECTION_TOOL', pen: 'PEN_TOOL' },
     ])('learns nothing from options $name', ({ current, pen }) => {
-        const [, learned] = new InterfaceMap({ application: { builds: [BUILDS[0]], options: {}, cursors: {} }, containers: {} }).learn(toolbarDescription('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, { label: 'Pen Tool' }]));
-        assert.strictEqual(learned.learn(toolbarDescription(current, [{ label: 'RECTANGLE_TOOL' }, { label: pen }]))[1], learned);
+        const [, learned] = new InterfaceMap({ application: { builds: [BUILDS[0]], options: {}, cursors: {} }, containers: {} }).rememberOptions(toolbarDescription('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, { label: 'Pen Tool' }]));
+        assert.strictEqual(learned.rememberOptions(toolbarDescription(current, [{ label: 'RECTANGLE_TOOL' }, { label: pen }]))[1], learned);
     });
 
     it('starts a write at the route last proven in this build, keeping each route that failed', () => {
         const read = observedMap(newDocument);
         const at = { container: DIALOG, control: UNITS };
-        const passed = read.prove({
+        const passed = read.recordRoute({
             at,
             from: 'accessibility',
             outcome: Result.succeed({
@@ -373,35 +382,35 @@ describe(InterfaceMap, () => {
                 disturbed: [],
             }),
         });
-        const failed = passed.prove({ at, from: 'window', outcome: Result.fail(AutomationError.of({ _tag: 'reported', code: 'readBack' }, 'every route from window failed read-back')) });
+        const failed = passed.recordRoute({ at, from: 'window', outcome: Result.fail(AutomationError.of({ _tag: 'reported', code: 'readBack' }, 'every route from window failed read-back')) });
         const [, dialog] = newDocument;
         const [, rebuilt] = passed.observe(Struct.assign(dialog, { build: Option.some(BUILDS[1]), opened: DateTime.add(dialog.at, { minutes: 5 }), at: DateTime.add(dialog.at, { minutes: 5 }) }), OWNER);
         assert.deepStrictEqual({ unread: read.route(at), passed: passed.route(at), failed: failed.route(at), rebuilt: rebuilt.route(at) }, { unread: Option.none(), passed: Option.some('window'), failed: Option.none(), rebuilt: Option.none() });
         assert.deepStrictEqual({ passed: failedRoutes(passed), failed: failedRoutes(failed) }, { passed: ['accessibility', 'focused'], failed: ['accessibility', 'focused', 'window'] });
-        assert.strictEqual(passed.prove({ at: { container: DIALOG, control: '["AXButton","Missing"]' }, from: 'accessibility', outcome: Result.fail(AutomationError.of({ _tag: 'absent' }, 'gone')) }), passed);
+        assert.strictEqual(passed.recordRoute({ at: { container: DIALOG, control: '["AXButton","Missing"]' }, from: 'accessibility', outcome: Result.fail(AutomationError.of({ _tag: 'absent' }, 'gone')) }), passed);
     });
 
     it('remembers where a write started when only the focused route passed', () => {
         const at = { container: DIALOG, control: UNITS };
-        const focused = observedMap(newDocument).prove({ at, from: 'accessibility', outcome: Result.succeed({ proof: 'change', route: { _tag: 'focused', number: 7 }, tried: [], popUps: [], disturbed: [] }) });
+        const focused = observedMap(newDocument).recordRoute({ at, from: 'accessibility', outcome: Result.succeed({ proof: 'change', route: { _tag: 'focused', number: 7 }, tried: [], popUps: [], disturbed: [] }) });
         assert.deepStrictEqual(focused.route(at), Option.some('accessibility'));
     });
 
     it('learns no route from a step that proved nothing', () => {
         const read = observedMap(newDocument);
         const at = { container: DIALOG, control: UNITS };
-        const unproven = (['unanswered', 'exit', 'unchanged'] as const).map((proof) => read.prove({ at, from: 'accessibility', outcome: Result.succeed({ proof, tried: [], popUps: [], disturbed: [] }) }));
+        const unproven = (['unanswered', 'exit', 'unchanged'] as const).map((proof) => read.recordRoute({ at, from: 'accessibility', outcome: Result.succeed({ proof, tried: [], popUps: [], disturbed: [] }) }));
         assert.deepStrictEqual(unproven, [read, read, read]);
     });
 
     it('counts the tools seen with each custom cursor of the newest build', () => {
         const initial = observedMap([observation({})]);
         const learned = [customPointer('draw', 'digest-a'), customPointer('select', 'digest-a'), customPointer('draw', 'digest-a'), customPointer('select', 'digest-b')].reduce((map, pointer) => map.observePointer(pointer), initial);
-        assert.deepStrictEqual(learned.cursor('digest-a'), Option.some({ draw: 2, select: 1 }));
-        assert.deepStrictEqual(learned.cursor('digest-b'), Option.some({ select: 1 }));
+        assert.deepStrictEqual(learned.toolsWithCursor('digest-a'), Option.some({ draw: 2, select: 1 }));
+        assert.deepStrictEqual(learned.toolsWithCursor('digest-b'), Option.some({ select: 1 }));
         const [, rebuilt] = learned.observe(observation({ build: BUILDS[1] }), OWNER);
-        assert.deepStrictEqual(rebuilt.cursor('digest-a'), Option.none());
-        assert.deepStrictEqual(rebuilt.observePointer(customPointer('select', 'digest-a')).cursor('digest-a'), Option.some({ select: 1 }));
+        assert.deepStrictEqual(rebuilt.toolsWithCursor('digest-a'), Option.none());
+        assert.deepStrictEqual(rebuilt.observePointer(customPointer('select', 'digest-a')).toolsWithCursor('digest-a'), Option.some({ select: 1 }));
     });
 
     it('counts no system cursor', () => {
@@ -454,6 +463,15 @@ describe(InterfaceMap, () => {
     const [, rebuilt] = read.observe(rebuiltMenu, OWNER);
     const [, replaced] = read.observe(Struct.assign(layout, { build: Option.some(BUILDS[1]), opened: DateTime.add(layout.at, { minutes: 9 }), at: DateTime.add(layout.at, { minutes: 9 }) }), OWNER);
 
+    it('serves the menu an item opened last, whichever this build first saw under it and whatever another item opened since', () => {
+        const opening = (container: string, control: string, at: number, build: string = BUILDS[1]) => observation({ container, kind: 'menu', build, at, opener: { container: LAYOUT, control } });
+        const map = observedMap([opening('earlier build', NEW, 9, BUILDS[0]), opening('for text', NEW, 1), opening('for shapes', NEW, 3), opening('for text', RECENT, 5)]);
+        assert.deepStrictEqual(
+            [NEW, RECENT].map((control) => Option.map(map.menu(control), Struct.get('locator'))),
+            [Option.some('for shapes'), Option.some('for text')],
+        );
+    });
+
     it('serves the menu an item opened until a newer build is read', () => {
         assert.deepStrictEqual(Option.map(read.menu(NEW), Struct.get('locator')), Option.some(MENU));
         assert.deepStrictEqual(read.menu(RECENT), Option.none());
@@ -466,7 +484,7 @@ describe(InterfaceMap, () => {
         { name: 'a newer build whose menu was not read', map: replaced, known: { build: Option.some(BUILDS[1]), containers: [LAYOUT], labels: [] } },
     ])('knows the containers and Accessibility menu labels of the newest build: $name', ({ map, known }) => {
         assert.deepStrictEqual(
-            Option.map(map.known, ({ build, containers, labels }) => ({ build, containers: containers.toSorted(), labels: labels.toSorted() })),
+            Option.map(map.cachedContainers, ({ build, containers, labels }) => ({ build, containers: containers.toSorted(), labels: labels.toSorted() })),
             Option.some({ ...known, containers: known.containers.toSorted() }),
         );
     });

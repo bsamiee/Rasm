@@ -1,15 +1,11 @@
-import type { ApiContentBlock, EngineInterface, ToolCallResult, ToolSpec } from 'claude-code';
-import { Array, Cause, Context, Effect, Function, HashSet, Layer, ManagedRuntime, MutableRef, Option, PubSub, Record, Ref, type Scope, Stream, Struct, SubscriptionRef } from 'effect';
-import { type Prompt, Tool } from 'effect/ai';
-import type { ModError } from '#/errors';
+import type { EngineInterface, Next, ToolSpec } from 'claude-code';
+import { Cause, Context, Effect, Function, Layer, ManagedRuntime, MutableRef, Option, Record, type Scope, Struct } from 'effect';
+import { Tool } from 'effect/ai';
+import { makeCalls } from '#/host/calls';
 import { Dispatch } from '#/host/dispatch';
-import { makeEngine } from '#/host/engine';
 import { hostServices } from '#/host/services';
-import { makeStore } from '#/host/store';
-import { toSource } from '#/host/to-source';
-import { makeUi } from '#/host/ui';
-import type { Failure, Mod, Provided } from '#/mod';
-import { CurrentToolCall } from '#/session/current-tool-call';
+import { SessionState } from '#/host/session-state';
+import type { Mod } from '#/mod';
 import { Engine } from '#/session/engine';
 import { Store } from '#/session/store';
 import { Ui } from '#/session/ui';
@@ -30,57 +26,42 @@ const toToolSpec = (tool: Tool.Any, name: string): Omit<ToolSpec, 'name'> => {
         ...(Context.getOrUndefined(annotations, Tool.Destructive) === true && { isDestructive: true }),
     };
 };
-const toContentBlock = (part: Prompt.ToolModelOutputPart): ApiContentBlock => (part.type === 'text' ? { type: 'text', text: part.text } : { type: 'image', source: toSource(part) });
 
-function startRuntime<A, S>($: EngineInterface, mod: Mod<A, S>): ManagedRuntime.ManagedRuntime<A | Dispatch | Provided, Failure> {
-    return Option.getOrElse(MutableRef.get(mod.runtime), () => {
-        const { agents = {}, commands = {}, layer, toolkit } = mod.declared;
-        const tools = toolkit?.tools ?? {};
-        const services = Effect.gen(function* () {
-            const ui = yield* makeUi<S, A | Provided>($, { render: mod.declared.render, theme: mod.theme });
-            const engine = yield* makeEngine($, { commands, tools: Record.map(tools, toToolSpec), agents: Record.map(agents, Struct.omit(['isOffered'])), log: ui.service.log });
-            const host = yield* Effect.map(Effect.context<Layer.Success<ReturnType<typeof hostServices>>>(), (platform) => Context.mergeAll(platform, Engine.context(engine.service), Store.context(makeStore($)), Ui.context(ui.service)));
-            const built = yield* Layer.build(Layer.provideMerge(layer, Layer.succeedContext(host)));
-            const dispatch = Effect.gen(function* () {
-                const [context, handled, renderer] = yield* Effect.all([Effect.context<A | Provided>(), toolkit ?? Effect.undefined, ui.renderer]);
-                const names = new Map(Record.toEntries(engine.service.plugin.tools).map(([key, name]) => [name, key]));
-                const hidden = new Set(Record.keys(agents).flatMap((key) => (agents[key]?.isOffered === false ? Array.fromNullishOr(engine.service.plugin.agents[key]) : [])));
-                return Dispatch.of({
-                    ...renderer,
-                    cleared: SubscriptionRef.set(engine.running, HashSet.empty()),
-                    started: ({ agentId }) => SubscriptionRef.update(engine.running, HashSet.add(agentId)),
-                    ended: (turn) => Effect.andThen(SubscriptionRef.update(engine.running, HashSet.remove(turn.agentId)), PubSub.publish(engine.completions, turn)),
-                    isPrivateAgent: (agent) => hidden.has(agent),
-                    runTool: (e, proceed): Effect.Effect<ToolCallResult, ModError> => {
-                        const key = names.get(e.tool);
-                        return key === undefined || handled === undefined
-                            ? proceed(e)
-                            : Effect.gen(function* () {
-                                  const { tool_use_id, agentId } = e;
-                                  const extra = yield* Ref.make<Parameters<CurrentToolCall['Service']['extend']>[0]>({});
-                                  const { encodedResult, modelOutput } = yield* handled.handle(key, Struct.omit(e, ['tool', 'tool_use_id', 'agentId', 'requestMeta']), tool_use_id).pipe(
-                                      Effect.flatMap(Stream.runLast),
-                                      Effect.flatMap(Effect.fromOption),
-                                      Effect.updateContext((caller: Context.Context<never>) => Context.mergeAll(caller, context, CurrentToolCall.context({ tool_use_id, ...(agentId !== undefined && { agentId }), extend: (more) => Ref.update(extra, (held) => ({ ...held, ...more })) }))),
-                                  );
-                                  return { ...(yield* Ref.get(extra)), result: encodedResult, ...(modelOutput !== undefined && { content: modelOutput.map(toContentBlock) }) };
-                              }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('tool failed', cause).pipe(Effect.annotateLogs({ tool: key })), { deny: Cause.prettyErrors(cause).map(Struct.get('message')).join('; ') })));
-                    },
-                });
-            });
-            return Context.add(built, Dispatch, yield* Effect.updateContext(dispatch, (scope: Context.Context<Scope.Scope>) => Context.merge(scope, built)));
+function startRuntime<A, S>($: EngineInterface, mod: Mod<A, S>) {
+    const runtime = Option.getOrElse(MutableRef.get(mod.runtime), (): ManagedRuntime.ManagedRuntime<Dispatch | Mod<A, S>['Services'] | SessionState, object> => {
+        const { agents = {}, commands = {}, layer, render, toolkit } = mod.declared;
+        const calls = makeCalls($);
+        const host = Layer.merge(Store.layer, Ui.layer(Record.map(render?.Pane ?? {}, Struct.omit(['beforeClose', 'draw'])))).pipe(
+            Layer.provideMerge(Layer.effect(Engine, Engine.make(calls, { tools: Record.map(toolkit?.tools ?? {}, toToolSpec), commands: Record.map(commands, Struct.omit(['run'])), agents: Record.map(agents, Struct.omit(['isOffered'])) }))),
+            Layer.provideMerge(SessionState.layer),
+            Layer.provideMerge(hostServices(calls, MutableRef.get(mod.options))),
+        );
+        const own = Effect.gen(function* () {
+            const modContext = yield* Layer.build(layer);
+            const dispatch = yield* Effect.updateContext(Dispatch.make(mod.declared), (held: Context.Context<Mod<never>['Services'] | Scope.Scope | SessionState>) => Context.merge(held, modContext));
+            return Context.add(modContext, Dispatch, dispatch);
         });
-        const runtime = ManagedRuntime.make(Layer.provideMerge(Layer.effectContext(services), hostServices($, MutableRef.get(mod.options))));
-        MutableRef.set(mod.runtime, Option.some(runtime));
-        runtime
+        const started = own.pipe(Layer.effectContext, Layer.provideMerge(host), ManagedRuntime.make);
+        MutableRef.set(mod.runtime, Option.some(started));
+        started
             .context()
             .catch(() => {
-                MutableRef.compareAndSet(mod.runtime, Option.some(runtime), Option.none());
-                return runtime.dispose();
+                MutableRef.compareAndSet(mod.runtime, Option.some(started), Option.none());
+                return started.dispose();
             })
             .catch(Function.constVoid);
-        return runtime;
+        return started;
     });
+    return <X, E>({ event, signal }: Partial<Pick<Next, 'signal'>> & Pick<Next, 'event'>, effect: Effect.Effect<X, E, Dispatch | Mod<A, S>['Services'] | SessionState>): Promise<X> =>
+        runtime
+            .runPromise(
+                Effect.tapCause(effect, (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning('hook failed', cause).pipe(Effect.annotateLogs({ event })))),
+                { signal },
+            )
+            .catch((error: unknown) => {
+                signal?.throwIfAborted();
+                throw error;
+            });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

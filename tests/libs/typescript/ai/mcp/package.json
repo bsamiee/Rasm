@@ -11,6 +11,7 @@
         "@effect/vitest": "catalog:",
         "@modelcontextprotocol/conformance": "catalog:",
         "@rasm/mcp": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@rasm/rpc": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

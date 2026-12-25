@@ -5,7 +5,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Record, Schema, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { CargoConfig } from '#/cargo-config';
@@ -37,7 +37,7 @@ const resolveUnits = executor(
         const fs = yield* FileSystem.FileSystem;
         const directory = resolve(root, cwd);
         const output = resolve(root, outputDir);
-        const cargo = <A>(schema: Schema.Codec<A, string>, ...args: readonly string[]) => run(['cargo', ...args, '--all-features', '--locked'], { cwd: directory }).pipe(Effect.flatMap(({ stdout, subject }) => NxWorkspace.decode(schema, subject)(stdout)));
+        const cargo = <A>(schema: Schema.Codec<A, string>, ...args: readonly string[]) => runProcess(['cargo', ...args, '--all-features', '--locked'], { cwd: directory }).pipe(Effect.flatMap(({ stdout, subject }) => NxWorkspace.decode(schema, subject)(stdout)));
         const { lockfile } = yield* CargoConfig.load(root, cwd);
         const [lock, { profile, workspace = {} }, { packages }, graphs] = yield* Effect.all(
             [

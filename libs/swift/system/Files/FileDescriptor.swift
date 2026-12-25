@@ -1,7 +1,6 @@
 public import Concurrency
 internal import Darwin
 public import Dispatch
-internal import Encoding
 public import Foundation
 internal import MemberwiseInit
 internal import Synchronization
@@ -9,43 +8,20 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct OwnedFileDescriptor: ~Copyable, Sendable {
-    public let descriptor: FileDescriptor
-
-    public init(_ descriptor: FileDescriptor) { self.descriptor = descriptor }
+@MemberwiseInit(.public) public struct OwnedFileDescriptor: ~Copyable, Sendable {
+    @Init(label: "_") public let descriptor: FileDescriptor
 
     deinit { _ = Darwin.close(descriptor.rawValue) }
 
-    public consuming func intoRaw() -> FileDescriptor {
-        let raw = descriptor
+    public consuming func relinquish() -> FileDescriptor {
+        let relinquished = descriptor
         discard self
-        return raw
+        return relinquished
     }
 
-    public consuming func close() throws(Errno) { try intoRaw().closeTyped() }
-
-    public consuming func closing<Value>(_ file: URL, _ body: (FileDescriptor) throws(FileError) -> Value) throws(FileError) -> Value {
-        try closing(body, mapClose: { code in FileError(.system(code, at: file.filePath)) }, combine: FileError.combined)
-    }
-
-    public consuming func closing<Value>(_ file: URL, _ body: (FileDescriptor) async throws(FileError) -> Value) async throws(FileError) -> Value {
-        try await closing(body, mapClose: { code in FileError(.system(code, at: file.filePath)) }, combine: FileError.combined)
-    }
-
-    public consuming func closing<Value, Failure: Error>(
-        _ body: (FileDescriptor) throws(Failure) -> Value, mapClose: (Errno) -> Failure, combine: (Failure, Failure) -> Failure
-    ) throws(Failure) -> Value {
-        let raw = intoRaw()
-        return try AggregateError.withCleanup(
-            { () throws(Failure) in try body(raw) }, cleanup: { () throws(Failure) in do throws(Errno) { try raw.closeTyped() } catch { throw mapClose(error) } }, combine: combine)
-    }
-
-    public consuming func closing<Value, Failure: Error>(
-        _ body: (FileDescriptor) async throws(Failure) -> Value, mapClose: (Errno) -> Failure, combine: (Failure, Failure) -> Failure
-    ) async throws(Failure) -> Value {
-        let raw = intoRaw()
-        return try await AggregateError.withCleanup(
-            { () async throws(Failure) in try await body(raw) }, cleanup: { () async throws(Failure) in do throws(Errno) { try raw.closeTyped() } catch { throw mapClose(error) } }, combine: combine)
+    public consuming func close() throws(Errno) {
+        let relinquished = relinquish()
+        _ = try fileCall { Darwin.close(relinquished.rawValue) }
     }
 }
 
@@ -152,20 +128,11 @@ private final class ChunkReader: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 package func fileCall<Value: BinaryInteger>(retryingInterrupts retry: Bool = false, _ operation: () -> Value) throws(Errno) -> Value {
-    try withoutActuallyEscaping(operation) { operation throws(Errno) in
-        let terminal = sequence(state: ()) { _ -> Result<Value, Errno>? in
-            let status = operation()
-            return status >= 0 ? .success(status) : .failure(Errno(rawValue: errno))
-        }.first { outcome in
-            switch outcome {
-            case .failure(.interrupted): !retry
-            case .success, .failure: true
-            }
-        }
-        return switch terminal {
-        case let outcome?: try outcome.get()
-        case nil: preconditionFailure("The syscall must produce an outcome")
-        }
+    let status = operation()
+    return switch (status, Errno(rawValue: errno)) {
+    case (0..., _): status
+    case (_, .interrupted) where retry: try fileCall(retryingInterrupts: retry, operation)
+    case (_, let failure): throw failure
     }
 }
 
@@ -190,28 +157,30 @@ extension FileDescriptor {
     public enum Flush: Sendable {
         case full
         case barrier
+
+        fileprivate var command: Int32 {
+            switch self {
+            case .full: F_FULLFSYNC
+            case .barrier: F_BARRIERFSYNC
+            }
+        }
     }
 
     public enum LockKind: Sendable {
         case shared
         case exclusive
-    }
 
-    enum LockAttempt: Sendable {
-        case acquired
-        case contended
-    }
-
-    public func path() throws(Errno) -> FilePath {
-        try withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(MAXPATHLEN)) { buffer throws(Errno) -> FilePath in
-            switch buffer.baseAddress {
-            case nil: throw .ioError
-            case let base?:
-                _ = try fileCall { unsafe fcntl(rawValue, F_GETPATH, base) }
-                return unsafe FilePath(platformString: base)
+        fileprivate var operation: Int32 {
+            switch self {
+            case .shared: LOCK_SH
+            case .exclusive: LOCK_EX
             }
         }
     }
+
+    public static let workingDirectory = Self(rawValue: AT_FDCWD)
+
+    public func path() throws(Errno) -> FilePath { try FilePath { name, _ in unsafe fcntl(rawValue, F_GETPATH, &name) } }
 
     // --- [LIFETIME]
 
@@ -233,87 +202,61 @@ extension FileDescriptor {
         _ = try fileCall { fcntl(rawValue, F_SETFD, flags | FD_CLOEXEC) }
     }
 
-    public func closing<Value, Failure: Error>(after operation: () throws(Failure) -> Value, mapClose: (Errno) -> Failure, combine: (Failure, Failure) -> Failure) throws(Failure) -> Value {
-        try OwnedFileDescriptor(self).closing({ _ throws(Failure) in try operation() }, mapClose: mapClose, combine: combine)
-    }
-
-    public func closeTyped() throws(Errno) { _ = try fileCall { Darwin.close(rawValue) } }
-
     // --- [CONTENT]
 
     public func readData(fromAbsoluteOffset offset: Int64, length: Int) throws(Errno) -> Data {
-        switch (offset, length) {
-        case (..<0, _), (_, ..<0): throw .invalidArgument
-        case (_, 0): return Data()
+        switch length {
+        case ..<0: throw .invalidArgument
         default:
             var data = Data(count: length)
-            let count = try unsafe data.withUnsafeMutableBytes { buffer throws(Errno) in
+            data.count = try unsafe data.withUnsafeMutableBytes { buffer throws(Errno) in
                 try fileCall(retryingInterrupts: true) { unsafe Darwin.pread(rawValue, buffer.baseAddress, buffer.count, off_t(offset)) }
             }
-            data.count = count
             return data
         }
     }
 
-    public func chunks(ofSize chunkSize: Int = 64 << 10, queue: DispatchQueue = .global()) -> ResultStream<Data, Errno> {
+    public func chunks(ofSize chunkSize: Int = 64 << 10, queue: DispatchQueue = .global()) -> ThrowingStream<Data, Errno> {
         do throws(Errno) {
             let descriptor = try fileCall(retryingInterrupts: true) { fcntl(rawValue, F_DUPFD_CLOEXEC, 0) }
             let reader = ChunkReader(descriptor: descriptor, chunkSize: max(1, chunkSize), queue: queue)
-            return ResultStream(unfolding: reader.next, onCancel: reader.stop)
-        } catch { return ResultStream(unfolding: { () throws(Errno) in throw error }) }
+            return ThrowingStream(unfolding: reader.next, onCancel: reader.stop)
+        } catch { return ThrowingStream(unfolding: { () throws(Errno) in throw error }) }
     }
 
-    public func clone(to destination: FilePath, relativeTo directory: FileDescriptor? = nil, options: CloneOptions = []) throws(Errno) {
-        _ = try fileCall { unsafe destination.withPlatformString { path in unsafe fclonefileat(rawValue, directory?.rawValue ?? AT_FDCWD, path, options.rawValue) } }
+    public func clone(to destination: FilePath, relativeTo directory: FileDescriptor = .workingDirectory, options: CloneOptions = []) throws(Errno) {
+        _ = try fileCall { unsafe destination.withPlatformString { path in unsafe fclonefileat(rawValue, directory.rawValue, path, options.rawValue) } }
     }
 
     public static func synchronize(_ descriptors: some Collection<FileDescriptor>, _ flush: Flush) throws(Errno) {
-        let command: Int32 =
-            switch flush {
-            case .full: F_FULLFSYNC
-            case .barrier: F_BARRIERFSYNC
-            }
-        let devices: [DeviceID] = try descriptors.map { descriptor throws(Errno) in try descriptor.stat().deviceID }
-        let barriers: [DeviceID: FileDescriptor] = Dictionary(zip(devices, descriptors), uniquingKeysWith: { _, last in last })
-        let issued = Set(barriers.values)
-        try [false, true].reduce(Result<Void, Errno>.success(())) { phase, barrier in
-            descriptors.lazy.filter { issued.contains($0) == barrier }.reduce(phase) { result, descriptor in
-                result.flatMap { Result { () throws(Errno) in _ = try fileCall(retryingInterrupts: true) { barrier ? fcntl(descriptor.rawValue, command) : fsync(descriptor.rawValue) } } }
-            }
-        }.get()
+        let devices = try descriptors.map { descriptor throws(Errno) in (try descriptor.stat().deviceID, descriptor) }
+        let last = Set(Dictionary(devices) { _, last in last }.values)
+        _ = try descriptors.filter { descriptor in !last.contains(descriptor) }.map { descriptor throws(Errno) in try fileCall(retryingInterrupts: true) { fsync(descriptor.rawValue) } }
+        _ = try last.map { descriptor throws(Errno) in
+            do throws(Errno) { return try fileCall(retryingInterrupts: true) { fcntl(descriptor.rawValue, flush.command) } } catch
+                where [.notSupported, .invalidArgument, .inappropriateIOCTLForDevice].contains(error)
+            { return try fileCall(retryingInterrupts: true) { fsync(descriptor.rawValue) } }
+        }
     }
 
     // --- [LOCKING]
 
     public func lock(_ kind: LockKind) async throws(Errno) {
         switch try tryLock(kind) {
-        case .acquired: ()
-        case .contended: try await waitForLock(kind)
+        case true: ()
+        case false:
+            let unlocked = try watch(.unlocked)
+            let attempt = await unlocked.changes.map { _ in Result { () throws(Errno) in try tryLock(kind) } }.first { attempt in attempt != .success(false) }
+            await unlocked.end()
+            _ = try (attempt ?? .failure(.canceled)).get()
         }
     }
 
-    private func waitForLock(_ kind: LockKind) async throws(Errno) {
-        let events = try FileEvent.events(of: self, eventMask: .funlock)
-        let terminal = await events.map { _ in Result { () throws(Errno) in try tryLock(kind) } }.first { attempt in
-            switch attempt {
-            case .success(.contended): false
-            case .success(.acquired), .failure: true
-            }
-        }
-        _ = try (terminal ?? .failure(.canceled)).get()
-    }
-
-    func tryLock(_ kind: LockKind) throws(Errno) -> LockAttempt {
-        let operation: Int32 =
-            switch kind {
-            case .shared: LOCK_SH
-            case .exclusive: LOCK_EX
-            }
-        do { try Task.checkCancellation() } catch { throw .canceled }
+    public func tryLock(_ kind: LockKind) throws(Errno) -> Bool {
         do throws(Errno) {
-            _ = try fileCall(retryingInterrupts: true) { flock(rawValue, operation | LOCK_NB) }
-            return .acquired
-        } catch where error == .wouldBlock { return .contended }
+            _ = try fileCall(retryingInterrupts: true) { flock(rawValue, kind.operation | LOCK_NB) }
+            return true
+        } catch where error == .wouldBlock { return false }
     }
 
     public func unlock() throws(Errno) { _ = try fileCall(retryingInterrupts: true) { flock(rawValue, LOCK_UN) } }
@@ -326,35 +269,26 @@ extension FileDescriptor {
     }
 
     public func extendedAttributeNames(options: ExtendedAttributeOptions = []) throws(Errno) -> [String] {
-        let names: Data = try unsafe Self.sized { buffer in unsafe flistxattr(rawValue, buffer.baseAddress?.assumingMemoryBound(to: CChar.self), buffer.count, options.rawValue) }
+        let names = try unsafe Self.sized { buffer in unsafe flistxattr(rawValue, buffer.baseAddress?.assumingMemoryBound(to: CChar.self), buffer.count, options.rawValue) }
         return names.split(separator: 0).map { name in String(decoding: name, as: UTF8.self) }
     }
 
     public func setExtendedAttribute(_ name: String, to value: Data?, options: ExtendedAttributeOptions = []) throws(Errno) {
-        let status: Int32 =
-            switch value {
-            case let value?: unsafe value.withUnsafeBytes { buffer in unsafe fsetxattr(rawValue, name, buffer.baseAddress, buffer.count, 0, options.rawValue) }
-            case nil: unsafe fremovexattr(rawValue, name, options.rawValue)
+        do throws(Errno) {
+            _ = try fileCall {
+                switch value {
+                case let value?: unsafe value.withUnsafeBytes { buffer in unsafe fsetxattr(rawValue, name, buffer.baseAddress, buffer.count, 0, options.rawValue) }
+                case nil: unsafe fremovexattr(rawValue, name, options.rawValue)
+                }
             }
-        let outcome: Result<Void, Errno> =
-            switch (status, value, Errno(rawValue: errno)) {
-            case (0, _, _), (_, nil, .attributeNotFound): .success(())
-            case (_, _, let failure): .failure(failure)
-            }
-        try outcome.get()
+        } catch where error == .attributeNotFound && value == nil {}
     }
 
-    private static func sized(_ read: (UnsafeMutableRawBufferPointer) -> Int) throws(Errno) -> Data {
-        let size = try fileCall { unsafe read(UnsafeMutableRawBufferPointer(start: nil, count: 0)) }
-        switch size {
-        case 0: return Data()
-        default:
-            do throws(Errno) {
-                var bytes = Data(count: size)
-                let filled = try unsafe bytes.withUnsafeMutableBytes { buffer throws(Errno) in try fileCall { unsafe read(buffer) } }
-                bytes.count = filled
-                return bytes
-            } catch where error == .outOfRange { return try unsafe sized(read) }
-        }
+    private static func sized(attempts: Int = 8, _ read: (UnsafeMutableRawBufferPointer) -> Int) throws(Errno) -> Data {
+        var bytes = Data(count: try fileCall { unsafe read(UnsafeMutableRawBufferPointer(start: nil, count: 0)) })
+        do throws(Errno) {
+            bytes.count = bytes.isEmpty ? 0 : try unsafe bytes.withUnsafeMutableBytes { buffer throws(Errno) in try fileCall { unsafe read(buffer) } }
+            return bytes
+        } catch where error == .outOfRange && attempts > 1 { return try unsafe sized(attempts: attempts - 1, read) }
     }
 }

@@ -3,7 +3,7 @@ import { parseDockerfileAst, ShellLex } from '@e2b/dockerfile-utils';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Console, Effect, FileSystem, Filter, flow, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -23,9 +23,9 @@ const upgradeImages = executor(
         dockerfiles: executor.defaulted(Schema.Array(Schema.String), [], 'Dockerfiles whose FROM instructions pin images, relative to the workspace root'),
         dryRun: executor.dryRun,
     }).annotate({ description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag' }),
-    function* ({ manifest, dockerfiles, dryRun }, { root }) {
+    function* ({ manifest, dockerfiles, dryRun }, { root, parallel }) {
         const fs = yield* FileSystem.FileSystem;
-        const regctl = (...words: readonly string[]) => Effect.map(run(['regctl', ...words], { cwd: root }), ({ stdout }) => stdout);
+        const regctl = (...words: readonly string[]) => Effect.map(runProcess(['regctl', ...words], { cwd: root }), ({ stdout }) => stdout);
         const sources = [
             ...Array.fromNullishOr(manifest).map((file) => ({
                 file,
@@ -59,7 +59,7 @@ const upgradeImages = executor(
                 const newest = `${repository}:${Array.max([tag, ...tags.split(/\r?\n/v).filter(String.isNonEmpty)], NUMERIC_ORDER)}`;
                 return [from, digest === undefined ? newest : `${newest}@${String.trim(yield* regctl('image', 'digest', newest))}`] as const;
             }),
-            { concurrency: 16 },
+            { concurrency: parallel },
         );
         const moves = new Map(resolved.filter(([from, to]) => from !== to));
         yield* Effect.forEach(

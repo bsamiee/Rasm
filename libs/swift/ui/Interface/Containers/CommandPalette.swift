@@ -1,32 +1,22 @@
-internal import AppKit
+internal import Accessibility
+internal import Algorithms
 internal import Color
 public import Foundation
+internal import MemberwiseInit
+internal import Search
 public import SwiftUI
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CommandPaletteConfiguration: Sendable {
-    public var shortcut: KeyboardShortcut?
-    public var placeholder: LocalizedStringResource?
-    public var maxWidth: CGFloat
-    public var maxHeight: CGFloat
-    public var recentLimit: Int
-    public var recentStorageKey: String?
-    public var onFailure: (@MainActor @Sendable (any Error) -> Void)?
-
-    public init(
-        shortcut: KeyboardShortcut? = KeyboardShortcut("p", modifiers: [.command, .shift]), placeholder: LocalizedStringResource? = nil,
-        maxWidth: CGFloat = PanelMetrics.standard.commandPaletteMaxWidth, maxHeight: CGFloat = PanelMetrics.standard.commandPaletteMaxHeight, recentLimit: Int = 12, recentStorageKey: String? = nil,
-        onFailure: (@MainActor @Sendable (any Error) -> Void)? = nil
-    ) {
-        self.shortcut = shortcut
-        self.placeholder = placeholder
-        self.maxWidth = maxWidth
-        self.maxHeight = maxHeight
-        self.recentLimit = recentLimit
-        self.recentStorageKey = recentStorageKey
-        self.onFailure = onFailure
-    }
+@MemberwiseInit(.public) public struct CommandPaletteConfiguration: Sendable {
+    public var shortcuts: [CommandShortcut] = []
+    public var referenceShortcuts: [CommandShortcut] = [.key("/")]
+    public var placeholder: LocalizedStringResource? = nil
+    public var maxWidth: CGFloat? = nil
+    public var maxHeight: CGFloat? = nil
+    public var recentLimit: Int = 12
+    public var recentStorageKey: String? = nil
 }
 
 public struct PanelSections<Primary: View, Results: View>: View {
@@ -46,181 +36,168 @@ public struct PanelSections<Primary: View, Results: View>: View {
     public var body: some View {
         let spacing = containerSpacing ?? theme.spacing.contentPadding
         VStack(alignment: .leading, spacing: sectionSpacing ?? theme.spacing.item) {
-            GlassEffectContainer(spacing: spacing) { primary }
-            results.map { results in GlassEffectContainer(spacing: spacing) { results } }
+            GlassEffectContainer(spacing: spacing) { primary }.environment(\.surfaceShadowEdges, results == nil ? .all : [.top, .horizontal])
+            results.map { results in GlassEffectContainer(spacing: spacing) { results }.environment(\.surfaceShadowEdges, [.bottom, .horizontal]) }
         }
     }
 }
 
 private struct WindowCommandPalette: ViewModifier {
     private struct Installation: Equatable {
-        let mount: UUID?
+        let isAttached: Bool
         let recentLimit: Int
         let recentStorage: String?
+        let modal: Overlay.Presentation.ID?
+        let hints: ShortcutHintPolicy
+        let shortcuts: [Command.ID: [CommandShortcut]]
     }
 
-    let overlays: OverlayController?
+    let overlays: OverlayController
     let center: CommandCenter
 
     @Environment(\.theme) private var theme
+    @Environment(\.windowObserver) private var windowObserver
     @Environment(\.commandPaletteConfiguration) private var configuration
+    @Environment(\.shortcutHints) private var hints
+    @Environment(\.commandShortcuts) private var shortcuts
+    @Environment(\.reportActionFailure) private var reportActionFailure
     @State private var dispatch = CommandDispatch()
 
     func body(content: Content) -> some View {
-        let mount = overlays?.mountID
-        let installation = Installation(mount: mount, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey)
-        let fallbackWidth = theme.panels.commandPaletteMaxWidth
-        let scaleFadeFactor = theme.motion.scaleFadeFactor
+        let isAttached = overlays.isAttached
+        let installation = Installation(
+            isAttached: isAttached, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, modal: overlays.modal, hints: hints, shortcuts: shortcuts)
+        let (scale, commandPaletteSize) = (theme.motion.scaleFadeFactor, theme.panels.commandPaletteSize)
+        let palette = Overlay(.palette) { palette in
+            palette.maxWidth = .points(configuration.maxWidth ?? commandPaletteSize.width)
+            palette.transition = { AnyTransition(ScaleTransition(scale, anchor: .top).combined(with: .opacity)) }
+        }
 
-        return content.commands(LocalizedStringResource("Commands", bundle: .module)) {
-            Command(.palette, LocalizedStringResource("Command Palette", bundle: .module), systemImage: "command", shortcut: configuration.shortcut, isEnabled: mount != nil, recordsRecent: false) {
-                [weak center, weak overlays, configuration, fallbackWidth, scaleFadeFactor] in
-                switch (center, overlays, mount) {
-                case (let center?, let overlays?, let mount?) where overlays.mountID == mount:
-                    let width = configuration.maxWidth.isFinite && configuration.maxWidth > 0 ? configuration.maxWidth : fallbackWidth
-                    let descriptor = OverlayDescriptor<Void>(
-                        lane: .commandPalette, placement: .top, maxWidth: width, interaction: .modal(), transition: .scaleFade(scale: scaleFadeFactor, anchor: .top))
-                    _ = try await overlays.presentValue(descriptor) { handle in
-                        CommandPaletteView(
-                            center: center, configuration: configuration,
-                            onSelect: { id in
-                                let accepted = center.submit(id) {
-                                    switch try await handle.waitUntilFinished() {
-                                    case .completed: break
-                                    case .ended: throw CancellationError()
-                                    }
-                                }
-                                (accepted ? handle : nil)?.complete(())
-                            }, onDismiss: handle.dismiss)
-                    }
-                default: break
+        center.onFailure =
+            reportActionFailure ?? { [weak overlays] error in
+                overlays?.presentHUD(LocalizedStringResource.commandFailed, subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle", tone: .destructive)
+            }
+
+        return content.commands(LocalizedStringResource.commands) {
+            Command(.palette, LocalizedStringResource.commandPalette, systemImage: "command", shortcuts: configuration.shortcuts, isEnabled: isAttached, recordsRecent: false) {
+                [weak center, weak overlays, configuration] in
+                let chosen: Command.ID? = await overlays?.present(palette) { choose in
+                    center.map { CommandPaletteView(center: $0, configuration: configuration, onSelect: { choose($0) }, onDismiss: { choose.presentation.dismiss() }) }
+                }
+                switch (chosen, center) {
+                case (let id?, let center?): center.submit(id)
+                case (nil, _), (_, nil): break
                 }
             }
-        }.environment(\.commandCenter, center).observeWindow(
-            onUpdate: {
-                center.onFailure =
-                    configuration.onFailure ?? { [weak controller = overlays] error in
-                        switch (controller, mount) {
-                        case (let controller?, let mount?) where controller.mountID == mount:
-                            controller.presentHUD(
-                                OverlayHUDConfiguration(LocalizedStringResource("Command Failed", bundle: .module), subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle"))
-                        default: break
-                        }
-                    }
-            }, onEvent: { event, _ in dispatch.handleWindowEvent(event, center: center) }
-        ) { window in dispatch.attach(to: window, center: center) }.onChange(of: installation, initial: true) {
-            center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage)
-        }.onChange(of: [mount, overlays?.modalEntryID]) { center.rebuild() }.onAppear { dispatch.setMounted(true, center: center) }.onDisappear { dispatch.setMounted(false, center: center) }
+        }.commands(LocalizedStringResource.help, placement: .after(.help)) {
+            Command(.shortcuts, LocalizedStringResource.keyboardShortcuts, systemImage: "keyboard", shortcuts: configuration.referenceShortcuts, isEnabled: isAttached, recordsRecent: false) {
+                [weak overlays] in _ = await overlays?.present(palette) { (_: Overlay.Reply<Never>) in ShortcutReference() }
+            }
+        }.environment(\.commandCenter, center).onChange(of: windowObserver.map(ObjectIdentifier.init), initial: true) { dispatch.attach(to: windowObserver?.window, center: center) }.onChange(
+            of: installation, initial: true
+        ) { [overlays] in
+            center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage, hints: installation.hints, shortcuts: installation.shortcuts)
+            center.rebuild()
+        }.onAppear { dispatch.setMounted(true, center: center) }.onDisappear { dispatch.setMounted(false, center: center) }
     }
 }
 
 struct CommandPaletteView: View {
     let center: CommandCenter
     let configuration: CommandPaletteConfiguration
-    let onSelect: @MainActor (CommandID) -> Void
+    let onSelect: @MainActor (Command.ID) -> Void
     let onDismiss: @MainActor () -> Void
 
-    @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
-    @Environment(\.fontResolutionContext) private var fontContext
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
     @State private var query = ""
-    @State private var highlightedID: CommandID?
-    @State private var searchFocused = false
-    @State private var isComposing = false
 
     var body: some View {
-        let matches = center.inventory.results(query: query, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { command in command.id != .palette }
+        CommandPaletteResults(
+            results: center.inventory.results(for: query, in: center.groups, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { $0.id != .palette }, center: center,
+            configuration: configuration, query: $query, onSelect: onSelect
+        ).onExitCommand(perform: onDismiss)
+    }
+}
+
+private struct CommandPaletteResults: View {
+    let results: (scope: Character?, terms: String, groups: [(title: LocalizedStringResource, commands: [Command])])
+    let center: CommandCenter
+    let configuration: CommandPaletteConfiguration
+    @Binding var query: String
+    let onSelect: @MainActor (Command.ID) -> Void
+
+    @Environment(\.locale) private var locale
+    @Environment(\.theme) private var theme
+    @State private var highlightedID: Command.ID?
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        let matches = results.groups.flatMap(\.commands)
+        let titles = Dictionary(results.groups.flatMap { group in group.commands.map { command in (command.id, group.title) } }, uniquingKeysWith: { first, _ in first })
         let order = matches.compactMap { command in center.canSubmit(command.id) ? command.id : nil }
         let eligible = Set(order)
         let activeID = activeHighlight(in: order, eligible: eligible)
-        let height = configuration.maxHeight
-        let fittedHeight = height.isFinite && height > 0 ? height : theme.panels.commandPaletteMaxHeight
+        let fittedHeight = configuration.maxHeight ?? theme.panels.commandPaletteSize.height
+        let matcher = SearchMatcher(results.terms, locale: locale)
+        let scopes = Array(center.groups.compactMap { section in section.scope.prefix.map { prefix in (prefix: prefix, title: section.title) } }.uniqued(on: \.prefix))
+        let legend = scopes.isEmpty ? nil : self.legend(scopes)
 
         PanelSections {
-            searchField(eligibleIDs: order, eligible: eligible)
+            searchField(eligible: order, active: activeID)
         } results: {
             switch matches.first {
-            case nil: ContentUnavailableView.search(text: query)
+            case nil: ContentUnavailableView.search(text: results.terms).safeAreaBar(edge: .bottom, spacing: 0) { legend }
             case .some:
-                SelectableList(
-                    matches, selection: .activation(selected: activeID.map { Set([$0]) } ?? []), selectionKey: \.id, isSelectable: { eligible.contains($0.id) }, maxFittedHeight: fittedHeight,
-                    highlightedID: $highlightedID, onActivate: { command in onSelect(command.id) }
-                ) { command, isSelected, isHighlighted in commandRow(command, isSelected: isSelected, isHighlighted: isHighlighted) }.surface(.panel, in: theme.surfaceShape(.panel))
+                ListBox(
+                    Outline(matches), highlighted: $highlightedID, title: { $0.presentation.title }, section: { titles[$0.id] }, canActivate: { eligible.contains($0.id) },
+                    activate: { command in onSelect(command.id) }
+                ) { command, isHighlighted in commandRow(command, matcher: matcher, isSelected: activeID == command.id, isHighlighted: isHighlighted) }.safeAreaBar(edge: .bottom, spacing: 0) {
+                    legend
+                }.fittedScrollHeight(maxHeight: fittedHeight).surface(.panel, in: theme.surfaceShape(.panel))
             }
-        }.onExitCommand { (isComposing ? nil : dismissOrClear)?() }.onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) {
+        }.speaksMatches(matches.count, of: query).onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) {
             highlightedID = activeHighlight(in: order, eligible: eligible)
         }.padding(.top, theme.spacing.xxl)
     }
 
-    private func commandRow(_ command: Command, isSelected: Bool, isHighlighted: Bool) -> some View {
+    private func legend(_ scopes: [(prefix: Character, title: LocalizedStringResource)]) -> some View {
+        FlowLayout(spacing: theme.spacing.sm, lineSpacing: theme.spacing.xs) {
+            ForEach(scopes, id: \.prefix) { scope in
+                let isActive = results.scope == scope.prefix
+                Button {
+                    query = isActive ? results.terms : "\(scope.prefix)\(results.terms)"
+                } label: {
+                    HStack(spacing: theme.spacing.xs) {
+                        Text(verbatim: "\(scope.prefix)").monospaced()
+                        Text(scope.title)
+                    }.foregroundStyle(isActive ? theme.colors.accent : theme.colors.secondary).contentShape(.rect)
+                }.buttonStyle(.plain).focusable(false).accessibilityAddTraits(isActive ? .isSelected : [])
+            }
+        }.textRole(.caption).padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.sm).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func commandRow(_ command: Command, matcher: SearchMatcher, isSelected: Bool, isHighlighted: Bool) -> some View {
         let presentation = command.presentation
-        let badge = presentation.shortcutLabel
-        return CollectionRow(Text(presentation.title), subtitle: presentation.subtitle.map { Text($0) }, isSelected: isSelected, isHighlighted: isHighlighted) {
+        let (title, subtitle) = matcher.emphasized(command.candidate(in: locale))
+        return CollectionRow(title, subtitle: subtitle, isSelected: isSelected, isHighlighted: isHighlighted) {
             presentation.systemImage.map { symbol in
                 Image(systemName: symbol).foregroundStyle(isSelected ? theme.colors.accent : theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
             }
         } trailing: {
-            badge.map { shortcut in
-                Text(shortcut).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs)
-                    .background(theme.colors[.disabledSurface], in: theme.surfaceShape(.control))
-            }
+            center.inventory.shortcuts(running: command).first.map { ShortcutBadge($0) }
         }
     }
 
-    private func activeHighlight(in order: [CommandID], eligible: Set<CommandID>) -> CommandID? { highlightedID.flatMap { eligible.contains($0) ? $0 : nil } ?? order.first }
+    private func activeHighlight(in order: [Command.ID], eligible: Set<Command.ID>) -> Command.ID? { highlightedID.flatMap { eligible.contains($0) ? $0 : nil } ?? order.first }
 
-    private func searchField(eligibleIDs: [CommandID], eligible: Set<CommandID>) -> some View {
-        let placeholder = configuration.placeholder ?? .search
-        let font = theme.typography.title3.resolve(in: fontContext).ctFont as NSFont
-        let ink = NSColor(cgColor: theme.colors.resolved(for: colorScheme, contrast: contrast)[.primary].cgColor) ?? .labelColor
-        return HStack(spacing: theme.spacing.sm) {
-            Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
-            NativeSingleLineField(
-                text: $query, accessibilityLabel: placeholder.resolved(in: locale), accessibilitySubrole: .searchField, font: font, textColor: ink, initiallyFocused: true, isFocused: $searchFocused,
-                isComposing: $isComposing,
-                commands: NativeFieldCommands(
-                    onSubmit: { _ in
-                        switch activeHighlight(in: eligibleIDs, eligible: eligible) {
-                        case let active?:
-                            onSelect(active)
-                            return true
-                        case nil: return false
-                        }
-                    },
-                    onCancel: {
-                        dismissOrClear()
-                        return true
-                    },
-                    onMove: { steps, modifiers in
-                        let direction: RovingDelta = steps < 0 ? .up : .down
-                        switch modifiers.isEmpty ? direction.listTarget(in: eligibleIDs, current: highlightedID) : nil {
-                        case let id?:
-                            highlightedID = id
-                            return true
-                        case nil: return false
-                        }
-                    })
-            ).overlay(alignment: .leading) {
-                (query.isEmpty && !isComposing ? Text(placeholder) : nil).map { prompt in
-                    prompt.font(theme.typography.title3).foregroundStyle(theme.colors.secondary).allowsHitTesting(false).accessibilityHidden(true)
-                }
-            }
-
-            query.isEmpty
-                ? nil
-                : FieldClearButton(label: LocalizedStringResource("Clear search", bundle: .module)) {
-                    query = ""
-                    searchFocused = true
-                }
-        }.modifier(FieldChromeModifier(chrome: .glass, isFocused: searchFocused))
-    }
-
-    private func dismissOrClear() {
-        switch query {
-        case "": onDismiss()
-        default: query = ""
+    private func searchField(eligible: [Command.ID], active: Command.ID?) -> some View {
+        SearchField(configuration.placeholder, text: $query).textRole(.title3).focused($searchFocused).onAppear { searchFocused = true }.onSubmit { active.map(onSelect) }.onListStep { offset in
+            let next = RovingFocus.step(in: eligible, current: highlightedID, offset: offset)
+            highlightedID = next ?? highlightedID
+            next.flatMap { id in eligible.firstIndex(of: id).flatMap { index in center.inventory[id].map { (index, $0.presentation.title) } } }.map { index, title in
+                AccessibilityNotification.Announcement(highlighting: title, at: index, of: eligible.count)
+            }?.post()
+            return next != nil
         }
     }
 }
@@ -229,11 +206,30 @@ struct CommandPaletteView: View {
 
 extension EnvironmentValues { @Entry public var commandPaletteConfiguration = CommandPaletteConfiguration() }
 
-extension Command.Presentation {
-    @MainActor var shortcutLabel: String? {
-        let physical = physicalShortcut ?? physicalAliases.first
-        return shortcut.map { ShortcutDisplayFormatter.format($0) } ?? physical.map { ShortcutDisplayFormatter.format($0) }
+extension AccessibilityNotification.Announcement {
+    init(highlighting title: LocalizedStringResource, at index: Int, of count: Int) {
+        var text = AttributedString(localized: "\(String(localized: title)), \(index + 1) of \(count)", bundle: .module)
+        text.accessibilitySpeechAnnouncementPriority = .high
+        self.init(text)
     }
 }
 
-extension View { func commandPalette(using overlays: OverlayController?, commands center: CommandCenter) -> some View { modifier(WindowCommandPalette(overlays: overlays, center: center)) } }
+extension AttributedString {
+    init(_ text: String, emphasizing ranges: [Range<String.Index>]) {
+        let (end, emphasized) = ranges.reduce((text.startIndex, Self())) { partial, range in
+            var match = Self(text[range])
+            match.inlinePresentationIntent = .stronglyEmphasized
+            return (range.upperBound, partial.1 + Self(text[partial.0..<range.lowerBound]) + match)
+        }
+        self = emphasized + Self(text[end...])
+    }
+}
+
+extension SearchMatcher {
+    func emphasized(_ candidate: SearchableCandidate) -> (title: Text, subtitle: Text?) {
+        let found = isEmpty ? nil : match(candidate)
+        return (Text(AttributedString(candidate.title, emphasizing: found?.title ?? [])), candidate.subtitle.map { Text(AttributedString($0, emphasizing: found?.subtitle ?? [])) })
+    }
+}
+
+extension View { func commandPalette(using overlays: OverlayController, commands center: CommandCenter) -> some View { modifier(WindowCommandPalette(overlays: overlays, center: center)) } }

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/mcp",
     "version": "0.1.0",
-    "description": "MCP servers over Streamable HTTP or stdio, with per-agent handles, proxied upstream servers, and peer tool RPCs",
+    "description": "MCP servers over Streamable HTTP or stdio, with state per agent, answers before a long call ends, proxied upstream servers, and tools of RPC peers",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -12,35 +12,42 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./annotations": "./annotations.ts",
         "./cli.node": "./cli.node.ts",
-        "./client/server-config.node": "./client/server-config.node.ts",
-        "./client/upstream": "./client/upstream.ts",
-        "./handle-store.node": "./handle-store.node.ts",
-        "./protocol/peer-tools": "./protocol/peer-tools.ts",
-        "./protocol/tool-call": "./protocol/tool-call.ts",
-        "./resource": "./resource.ts",
+        "./handle": "./handle.ts",
+        "./peer-tools": "./peer-tools.ts",
         "./server": "./server.ts",
+        "./server-config": "./server-config.ts",
+        "./tool-call": "./tool-call.ts",
+        "./upstream": "./upstream.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@effect/platform-node": "catalog:",
-        "@effect/sql-sqlite-node": "catalog:",
         "@opentelemetry/semantic-conventions": "catalog:",
-        "@rasm/database": "workspace:*",
         "@rasm/http": "workspace:*",
-        "@rasm/rpc": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/telemetry": "workspace:*"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/sql-sqlite-node": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
+        "@effect/platform-node": "catalog:peers",
+        "@effect/sql-sqlite-node": "catalog:peers",
         "@types/node": "catalog:peers",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@effect/platform-node": {
+            "optional": true
+        },
+        "@effect/sql-sqlite-node": {
+            "optional": true
+        },
         "@types/node": {
             "optional": true
         }

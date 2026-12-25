@@ -1,5 +1,4 @@
 public import AppKit
-private import Containers
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -38,35 +37,7 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
     }
 }
 
-@MainActor package final class MenuRowHeightCache<Layout: Hashable> {
-    private struct Key: Hashable {
-        let layout: Layout
-        let width: CGFloat?
-        let backingScale: CGFloat?
-        let font: NSFont
-        let appearance: NSAppearance.Name
-        let direction: NSUserInterfaceLayoutDirection
-    }
-
-    package static var maximumEntries: Int { 128 }
-
-    private var storage = BoundedCache<Key, CGFloat>(capacity: maximumEntries)
-
-    package init() {}
-
-    package func resolveHeight(for layout: Layout, in view: NSView, font: NSFont, width: CGFloat?, measure: () -> CGFloat) -> CGFloat {
-        let key = Key(
-            layout: layout, width: width, backingScale: unsafe view.window?.backingScaleFactor, font: font, appearance: view.effectiveAppearance.name, direction: view.userInterfaceLayoutDirection)
-        return storage.touch(key)
-            ?? {
-                let measured = measure()
-                storage[key] = measured.isFinite && measured > 0 ? measured : nil
-                return measured
-            }()
-    }
-}
-
-@MainActor final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<HostedMenuCardContent<Label, Accessory>>, HostedMenuRow {
+final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<HostedMenuCardContent<Label, Accessory>>, HostedMenuRow {
     private weak var item: NSMenuItem?
 
     required init(rootView: HostedMenuCardContent<Label, Accessory>) {
@@ -82,7 +53,7 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
 
     // --- [MOUNTING]
 
-    func replant(into item: NSMenuItem, width: CGFloat? = nil, resolveHeight: (NSFont, CGFloat?, () -> CGFloat) -> CGFloat = { _, _, measure in measure() }) {
+    func replant(into item: NSMenuItem, width: CGFloat? = nil) {
         switch self.item {
         case let previous? where previous !== item && previous.view === self: previous.view = nil
         default: break
@@ -92,9 +63,7 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
         synchronize(with: item, highlighted: item.isHighlighted)
         let requestedWidth = width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         rootView.width = requestedWidth
-        let measuredHeight = resolveHeight(rootView.font, requestedWidth) { fittingSize.height }
-        let size = NSSize(width: requestedWidth ?? fittingSize.width, height: measuredHeight)
-        setFrameSize(size)
+        setFrameSize(NSSize(width: requestedWidth ?? fittingSize.width, height: fittingSize.height))
         switch item.view {
         case let view? where view === self: break
         default: item.view = self
@@ -248,7 +217,27 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
     }
 }
 
-@MainActor package final class HostedScenes<Content: Scene> {
+@MainActor public final class StatusMenuItem: NSMenuItem, nonisolated NSMenuItemValidation {
+    private var perform: (@MainActor () -> Void)?
+    private var isAvailable: @MainActor () -> Bool = { true }
+
+    public convenience init<Label: View, Accessory: View>(
+        _ title: LocalizedStringResource, width: CGFloat? = nil, keyEquivalent: String = "", isAvailable: @escaping @MainActor () -> Bool = { true }, perform: (@MainActor () -> Void)? = nil,
+        @ContentBuilder label: () -> Label, @ContentBuilder accessory: () -> Accessory = { EmptyView() }
+    ) {
+        self.init(title: String(localized: title), action: perform == nil ? nil : #selector(StatusMenuItem.run), keyEquivalent: keyEquivalent)
+        self.perform = perform
+        self.isAvailable = isAvailable
+        target = self
+        HostedMenuCardRow(rootView: HostedMenuCardContent(label: label(), accessory: accessory())).replant(into: self, width: width)
+    }
+
+    public func validateMenuItem(_: NSMenuItem) -> Bool { isAvailable() }
+
+    @objc func run() { perform?() }
+}
+
+@MainActor public final class HostedScenes<Content: Scene> {
     public let representation: NSHostingSceneRepresentation<Content>
     public private(set) var isInstalled = false
 
@@ -273,30 +262,30 @@ extension NSMenu {
         switch items.lazy.compactMap(\.submenu).first(where: { $0.items.contains { $0.action == #selector(NSText.copy(_:)) } }) {
         case .some: break
         case nil:
-            let title = String(localized: "Edit", bundle: .module)
+            let title = String(localized: LocalizedStringResource.edit)
             let menu = NSMenu(title: title)
             menu.items = [
-                NSMenuItem(title: String(localized: "Undo", bundle: .module), action: #selector((any StandardEditingActions).undo(_:)), keyEquivalent: "z"),
-                NSMenuItem(title: String(localized: "Redo", bundle: .module), action: #selector((any StandardEditingActions).redo(_:)), keyEquivalent: "Z"), .separator(),
-                NSMenuItem(title: String(localized: "Cut", bundle: .module), action: #selector(NSText.cut(_:)), keyEquivalent: "x"),
-                NSMenuItem(title: String(localized: "Copy", bundle: .module), action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
-                NSMenuItem(title: String(localized: "Paste", bundle: .module), action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
-                NSMenuItem(title: String(localized: "Delete", bundle: .module), action: #selector(NSText.delete(_:)), keyEquivalent: ""),
-                NSMenuItem(title: String(localized: "Select All", bundle: .module), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+                NSMenuItem(title: String(localized: LocalizedStringResource.undo), action: #selector((any StandardEditingActions).undo(_:)), keyEquivalent: "z"),
+                NSMenuItem(title: String(localized: LocalizedStringResource.redo), action: #selector((any StandardEditingActions).redo(_:)), keyEquivalent: "Z"), .separator(),
+                NSMenuItem(title: String(localized: LocalizedStringResource.cut), action: #selector(NSText.cut(_:)), keyEquivalent: "x"),
+                NSMenuItem(title: String(localized: LocalizedStringResource.copy), action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
+                NSMenuItem(title: String(localized: LocalizedStringResource.paste), action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
+                NSMenuItem(title: String(localized: LocalizedStringResource.delete), action: #selector(NSText.delete(_:)), keyEquivalent: ""),
+                NSMenuItem(title: String(localized: LocalizedStringResource.selectAll), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
             ]
             addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
         }
     }
 }
 
-extension NSMenuItem {
-    @MainActor public convenience init<Label: View, Accessory: View>(
-        statusCard title: LocalizedStringResource, width: CGFloat? = nil, action: Selector? = nil, target: AnyObject? = nil, keyEquivalent: String = "", @ViewBuilder label: () -> Label,
-        @ViewBuilder accessory: () -> Accessory = { EmptyView() }
-    ) {
-        self.init(title: String(localized: title), action: action, keyEquivalent: keyEquivalent)
-        self.target = target
-        let row = HostedMenuCardRow(rootView: HostedMenuCardContent(label: label(), accessory: accessory()))
-        row.replant(into: self, width: width)
+extension NSApplication {
+    @MainActor func installEditMenu() {
+        switch mainMenu {
+        case let menu?: menu.installEditMenu()
+        case nil:
+            let menu = NSMenu()
+            menu.installEditMenu()
+            mainMenu = menu
+        }
     }
 }

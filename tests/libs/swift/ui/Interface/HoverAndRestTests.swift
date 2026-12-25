@@ -1,80 +1,49 @@
-internal import CoreGraphics
+internal import Algorithms
 internal import CustomDump
-internal import Interface
 internal import Testing
+
+@testable internal import Interface
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+enum HoverStep {
+    case inside
+    case outside
+    case refused
+    case dwelled(Bool)
+}
+
+private func states(_ steps: [HoverStep], dwell: HoverDwell) -> [HoverIntentState] {
+    Array(
+        steps.reductions(into: HoverIntentState()) { hover, step in
+            switch step {
+            case .inside: hover.move(inside: true, dwell: dwell)
+            case .outside: hover.move(inside: false, dwell: dwell)
+            case .refused: hover.move(inside: false, dwell: .immediate)
+            case .dwelled(let target): hover.complete(target)
+            }
+        }.dropFirst())
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct HoverAndRestTests {
-    @Test func restSuppressesJitterWithinThresholdAndReleasesBeyondIt() {
-        var rest = RestFilter(threshold: 3)
-        #expect(!rest.isSuppressed)
-        let initialAccepted = rest.accepts(CGPoint(x: 10, y: 10))
-        #expect(initialAccepted)
-
-        rest.suppress(at: CGPoint(x: 10, y: 10))
-        #expect(rest.isSuppressed)
-
-        let microMove = rest.evaluating(CGPoint(x: 12, y: 11))
-        #expect(!microMove.accepted)
-        #expect(microMove.next.isSuppressed)
-
-        let edgeMove = rest.evaluating(CGPoint(x: 13, y: 10))
-        #expect(!edgeMove.accepted)
-        #expect(edgeMove.next.isSuppressed)
-
-        let escapeMove = rest.evaluating(CGPoint(x: 13.5, y: 10))
-        #expect(escapeMove.accepted)
-        #expect(!escapeMove.next.isSuppressed)
-
-        let rejectedInside = !rest.accepts(CGPoint(x: 11, y: 10))
-        let acceptedOutside = rest.accepts(CGPoint(x: 14, y: 10))
-        #expect(rejectedInside)
-        #expect(acceptedOutside)
-        #expect(!rest.isSuppressed)
-
-        rest.suppress(at: CGPoint(x: CGFloat.nan, y: 0))
-        #expect(!rest.isSuppressed)
-
-        rest.suppress(at: CGPoint(x: 1, y: 1))
-        rest.reset()
-        #expect(!rest.isSuppressed)
+    @Test(
+        arguments: [
+            (1, 2, [1, nil, 2, nil], [false, true, true, false]), (0, 2, [nil, nil, 2, nil], [true, true, true, false]), (1, 0, [1, nil, nil, nil], [false, true, false, false]),
+            (-1, -1, [nil, nil, nil, nil], [true, true, false, false])
+        ] as [(Int, Int, [Int?], [Bool])]) func hoverBeginsAndEndsEachAfterItsOwnDwell(enter: Int, exit: Int, delays: [Int?], engaged: [Bool])
+    {
+        let states = states([.inside, .dwelled(true), .outside, .dwelled(false)], dwell: HoverDwell(enterDelay: .seconds(enter), exitDelay: .seconds(exit)))
+        expectNoDifference(states.map(\.pending?.delay), delays.map { delay in delay.map { seconds in Duration.seconds(seconds) } })
+        expectNoDifference(states.map(\.isEngaged), engaged)
     }
 
-    @Test func hoverIntentSchedulesAsymmetricDwellAndCancelsOnReentryOrRevocation() {
-        let dwell = HoverDwell.asymmetric
-        let entered = HoverIntentState(isAllowed: true).next(on: .pointerChanged(inside: true), dwell: dwell)
-        expectNoDifference(entered.engagementChanged, nil)
-        expectNoDifference(entered.scheduleDelay, .milliseconds(90))
-        expectNoDifference(entered.state.pendingTarget, true)
-
-        let engaged = entered.state.next(on: .dwellCompleted(target: true), dwell: dwell)
-        expectNoDifference(engaged.engagementChanged, true)
-        expectNoDifference(engaged.scheduleDelay, nil)
-        #expect(engaged.state.isEngaged)
-
-        let exited = engaged.state.next(on: .pointerChanged(inside: false), dwell: dwell)
-        expectNoDifference(exited.engagementChanged, nil)
-        expectNoDifference(exited.scheduleDelay, .milliseconds(220))
-        expectNoDifference(exited.state.pendingTarget, false)
-
-        let reentered = exited.state.next(on: .pointerChanged(inside: true), dwell: dwell)
-        expectNoDifference(reentered.engagementChanged, nil)
-        expectNoDifference(reentered.scheduleDelay, nil)
-        #expect(reentered.state.isEngaged)
-        expectNoDifference(reentered.state.pendingTarget, nil)
-
-        let lateExit = reentered.state.next(on: .dwellCompleted(target: false), dwell: dwell)
-        expectNoDifference(lateExit.state, reentered.state)
-        expectNoDifference(lateExit.engagementChanged, nil)
-
-        let revoked = lateExit.state.next(on: .eligibilityChanged(allowed: false), dwell: dwell)
-        expectNoDifference(revoked.engagementChanged, false)
-        #expect(!revoked.state.isEngaged)
-        #expect(!revoked.state.isAllowed)
-
-        let immediate = HoverIntentState(isAllowed: true).next(on: .pointerChanged(inside: true), dwell: .immediate)
-        expectNoDifference(immediate.engagementChanged, true)
-        expectNoDifference(immediate.scheduleDelay, nil)
-    }
+    @Test(
+        arguments: [
+            ([.inside, .outside, .dwelled(true)], [false, false, false]), ([.inside, .dwelled(true), .outside, .inside, .dwelled(false)], [false, true, true, true, true]),
+            ([.refused, .dwelled(true)], [false, false]), ([.inside, .dwelled(true), .refused, .dwelled(true)], [false, true, false, false]),
+            ([.inside, .dwelled(true), .refused, .inside, .dwelled(true)], [false, true, false, false, true])
+        ] as [([HoverStep], [Bool])]) func onlyTheDwellOfAPointerThatIsStillThereCounts(steps: [HoverStep], engaged: [Bool])
+    { expectNoDifference(states(steps, dwell: HoverDwell(enterDelay: .seconds(1), exitDelay: .seconds(2))).map(\.isEngaged), engaged) }
 }

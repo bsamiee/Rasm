@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import process from 'node:process';
-import { run } from '@rasm/process/child/run';
-import { Array, Console, Effect, Function, Predicate, type Record, Schema, SchemaTransformation, UndefinedOr } from 'effect';
+import { runProcess } from '@rasm/process/run';
+import { Array, Console, Duration, Effect, Function, Predicate, type Record, Schema, SchemaTransformation, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { npmRunPathEnv } from 'npm-run-path';
 
@@ -28,15 +28,15 @@ class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(
                 const skip = ({ message }: Error) => Effect.as(Console.log(`skipped: ${line}, ${message}`), false);
                 return {
                     planned: `${line} when ${CommandLine.display(probe)} succeeds`,
-                    allowed: run(probe, spawned).pipe(
+                    allowed: runProcess(probe, spawned).pipe(
                         Effect.as(true),
-                        Effect.catchTag('ExitError', skip),
+                        Effect.catchTag('ProcessError', skip),
                         Effect.catchReason('PlatformError', 'NotFound', (_, absent) => skip(absent)),
                     ),
                 };
             },
         });
-        return options.dryRun === true ? Console.log(`would run: ${planned}`) : run(command, { ...spawned, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.when(allowed), Effect.asVoid);
+        return options.dryRun === true ? Console.log(`would run: ${planned}`) : runProcess(command, { ...spawned, stdout: 'inherit', stderr: 'inherit', forceKillAfter: Duration.infinity }).pipe(Effect.when(allowed), Effect.asVoid);
     };
 }
 

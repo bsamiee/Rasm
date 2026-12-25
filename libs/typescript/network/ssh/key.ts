@@ -1,5 +1,5 @@
 import { AlgorithmRegistry, getCrypto, parsePublicKey, SSH, type SshDigestAlgorithm, SshPrivateKey, SshPublicKey, SshSignature } from '@peculiar/ssh';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Bytes, Duration, Effect, Redacted, Result, Schema, SchemaTransformation, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Host } from 'effect/net';
@@ -63,10 +63,10 @@ class SshKey extends Schema.Class<SshKey, { readonly brand: unique symbol }>('Ss
         { port = 22, types = [], timeout = Duration.infinity }: { readonly port?: number | undefined; readonly types?: readonly ('ed25519' | 'ecdsa' | 'rsa' | 'ed25519-sk' | 'ecdsa-sk')[] | undefined; readonly timeout?: Duration.Input | undefined } = {},
     ) {
         const target = yield* Effect.mapError(Effect.fromResult(Host.hostPortFromInput({ host, port })), SshError.from({ _tag: 'Protocol', detail: 'invalid host or port' }, host));
-        const limit = Duration.fromInputUnsafe(timeout);
-        const { stdout, stderr } = yield* run(['ssh-keyscan', '-q', '-p', `${target.port}`, ...(types.length > 0 ? ['-t', Array.dedupe(types).join(',')] : []), ...(Duration.isFinite(limit) ? ['-T', `${Math.max(1, Math.ceil(Duration.toSeconds(limit)))}`] : []), '--', Host.formatHost(target.host)], {
-            within: limit,
-        }).pipe(Effect.catchTags({ ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr.trim() }, host, exit), TimeoutError: SshError.from({ _tag: 'Unreachable' }, host) }));
+        const limit = Math.max(1, Math.ceil(Duration.toSeconds(timeout)));
+        const { stdout, stderr } = yield* runProcess(['ssh-keyscan', '-q', '-p', `${target.port}`, ...(types.length > 0 ? ['-t', Array.dedupe(types).join(',')] : []), ...(Number.isFinite(limit) ? ['-T', `${limit}`] : []), '--', Host.formatHost(target.host)]).pipe(
+            Effect.catchTag('ProcessError', (processError) => SshError.of({ _tag: 'Unreachable', output: processError.stderr.trim() }, host, processError)),
+        );
         const keys = Array.filterMap(String.split(stdout, '\n'), (row) => Schema.decodeResult(SshKey.Line)(row.trim().split(/\s+/v).slice(1).join(' ')));
         return Array.isArrayNonEmpty(keys) ? keys : yield* SshError.of({ _tag: 'Unreachable', output: stderr.trim() === '' ? 'no host keys returned' : stderr.trim() }, host);
     });
@@ -84,7 +84,7 @@ class SshKey extends Schema.Class<SshKey, { readonly brand: unique symbol }>('Ss
 
     verify(signature: string, data: Uint8Array, { namespace = 'file' }: { readonly namespace?: string | undefined } = {}) {
         return Effect.try({ try: () => SshSignature.fromText(signature), catch: SshError.from({ _tag: 'Protocol', detail: 'invalid signature' }, 'ssh-key') }).pipe(
-            Effect.flatMap((stated) => (stated.namespace === namespace && stated.publicKey?.keyType === this.type ? attempt('signature verification', () => stated.verify(data, new SshPublicKey(parsePublicKey(this.toString())))) : Effect.succeed(false))),
+            Effect.flatMap((parsedSignature) => (parsedSignature.namespace === namespace && parsedSignature.publicKey?.keyType === this.type ? attempt('signature verification', () => parsedSignature.verify(data, new SshPublicKey(parsePublicKey(this.toString())))) : Effect.succeed(false))),
             Effect.withSpan('SshKey.verify'),
         );
     }

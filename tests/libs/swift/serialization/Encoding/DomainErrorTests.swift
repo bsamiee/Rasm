@@ -1,400 +1,278 @@
+internal import CasePaths
 internal import CustomDump
-internal import Darwin
-public import Encoding
+internal import Encoding
 internal import Foundation
-import Processes
-import Search
+internal import PropertyBased
 internal import Synchronization
 internal import TestSupport
 internal import Testing
-internal import notify
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private final class PhantomMarker {}
+private struct PlainFailure: LocalizedError { let errorDescription: String? }
 
-private struct SampleError: ModuleError {
-    @ErrorReason enum Reason {
-        case notOnConsole
-        case missingASCII
-        case httpServerError
-        case waited(Duration, optional: Int?)
-        case pair(Int, String)
-        case pairWithError(String, PlainLocalizedFailure)
-        case `default`
-        #if os(macOS)
-            case macOSOnly
-        #else
-            case nonMacOS
-        #endif
-        #if true
-            case enabledBranch(Int)
-        #endif
-    }
+private struct CodedFailure: Error { let code: Int }
 
-    let reason: Reason
-    let recoverySuggestion: String?
+private struct OtherFailure: LocalizedError { let errorDescription: String? }
 
-    init(_ reason: Reason, recoverySuggestion: String? = nil) { (self.reason, self.recoverySuggestion) = (reason, recoverySuggestion) }
-}
+private struct Advice: LocalizedError { let recoverySuggestion: String? }
 
-private struct CustomOverrideError: ModuleError {
-    @ErrorReason enum Reason { case denied(Int) }
+private final class CountedAdvice: LocalizedError, Sendable {
+    private let count = Mutex(0)
 
-    let reason: Reason
-    let overrideText: String
+    var reads: Int { count.withLock { reads in reads } }
 
-    var errorDescription: String? { overrideText }
-}
-
-@ErrorReason private enum TuplePayloadReason: Equatable {
-    case grouped((String, PlainLocalizedFailure))
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        switch (lhs, rhs) {
-        case (.grouped(let left), .grouped(let right)): left == right
-        }
+    var recoverySuggestion: String? {
+        count.withLock { reads in reads += 1 }
+        return "Sign in again"
     }
 }
 
-private struct TuplePayloadError: ModuleError, Equatable { let reason: TuplePayloadReason }
+private struct Opaque: Sendable { let value: Int }
 
-@ErrorReason private enum PhantomGenericReason<Tag> { case empty }
+private struct Refusal: StatusCode {
+    let code: Int32
 
-@ErrorReason private enum UnconstrainedGenericReason<T> { case held(T) }
-
-@ErrorReason private enum MixedGenericReason<Used, Phantom> { case held(Used) }
-
-@ErrorReason private enum ConstrainedGenericReason<Payload: Equatable & Sendable>: Equatable, Sendable { case held(Payload) }
-
-@ErrorReason private enum SendableGenericReason<Payload: Sendable> { case held(Payload) }
-
-public enum PublicExtensionReasonHost: Sendable {}
-
-extension PublicExtensionReasonHost {
-    #if true
-        @ErrorReason public enum Nested { case ping(Int) }
-    #endif
+    var name: String { "refused" }
 }
 
-package enum PackageExtensionReasonHost {}
-
-extension PackageExtensionReasonHost { @ErrorReason package enum Nested { case pong(String) } }
-
-@MainActor @ErrorReason private enum TopLevelIsolatedReason { case denied(String) }
-
-@MainActor private struct IsolatedError: ModuleError {
-    @ErrorReason enum Reason { case denied(String) }
-
-    let reason: Reason
+private struct DebuggedFailure: CustomNSError, LocalizedError {
+    var errorDescription: String? { "refused" }
+    var errorUserInfo: [String: Any] { [NSDebugDescriptionErrorKey: "by policy"] }
 }
 
-private enum PlainSwiftError: Error { case unrecognized }
+private struct Miss: RepresentativeError { let subject: String }
 
-private final class CountingFact: ErrorFactFormattable, Equatable, Sendable {
-    private let counter = Mutex(0)
+private final class CountedText: CustomStringConvertible, Sendable {
+    private let reads = Atomic(0)
 
-    func formattedFact() -> String? {
-        let count = counter.withLock { held in
-            held += 1
-            return held
-        }
-        return "call-\(count)"
-    }
-
-    static func == (lhs: CountingFact, rhs: CountingFact) -> Bool { lhs === rhs }
+    var description: String { "read \(reads.add(1, ordering: .relaxed).newValue)" }
 }
 
-private struct CountingError: ModuleError {
-    @ErrorReason(tag: "CounterError") enum Reason { case sampled(CountingFact) }
-
-    let reason: Reason
+@CaseDescription private enum Resource: Equatable, Sendable {
+    case commandQueue
+    case texture(width: Int, height: Int)
 }
 
-private struct SampledError: DomainError {
-    let reason: CountingError.Reason
+@CasePathable @DomainError private enum SampleError: ClassifyingError, Equatable {
+    case notOnConsole
+    case missingASCII
+    case httpServerError
+    case noHTTPResponse
+    case metal4Unsupported
+    case `default`
+    case waited(Duration, optional: Int?)
+    case pair(Int, String)
+    case bounded(Int?, Int?)
+    case grouped((String, PlainFailure))
+    case nested([[Int?]])
+    case titled(Set<String>)
+    case sized([String: Int])
+    case unavailable(Resource)
+    case counted(CountedText)
+    case caused(any Error)
+    case opaque(Opaque)
+    case failed([String: PlainFailure])
+    case aggregate(function: String)
+    case cancelled
 
-    init(_ reason: CountingError.Reason) { self.reason = reason }
-}
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
 
-private struct PlainLocalizedFailure: LocalizedError, Equatable { var errorDescription: String? { "localized failure" } }
-
-@ErrorStorage private struct RecoveryError: DomainError {
-    @ErrorReason enum Reason {
-        case refused(PlainLocalizedFailure)
-        case missing
-
-        var recoverySuggestion: String? {
-            switch self {
-            case .refused: "Retry"
-            case .missing: nil
+    init(classifying error: any Error) {
+        self =
+            switch error {
+            case is CancellationError: .cancelled
+            default: .caused(error)
             }
+    }
+}
+
+@DomainError private enum StatedError {
+    case denied(Int)
+    case ended
+
+    var errorDescription: String? { "Account refused" }
+
+    var recoverySuggestion: String? {
+        switch self {
+        case .denied: "Sign in again"
+        case .ended: nil
         }
     }
 }
 
-private struct CustomLocalizedFailure: CustomNSError, LocalizedError {
-    static let errorDomain = "com.rasm.tests.custom"
-    let errorCode = 42
+private enum Session { @DomainError enum Failure { case ended } }
 
-    var errorDescription: String? { "custom failure" }
-    var errorUserInfo: [String: Any] { [NSDebugDescriptionErrorKey: "debug detail"] }
+@DomainError private enum Stepped: RepresentativeError { case ended }
+
+@DomainError private enum Routed {
+    case undelivered
+
+    var underlyingErrors: [any Error] { [PlainFailure(errorDescription: "offline")] }
 }
 
-private final class CyclicClassError: CustomNSError, Sendable {
-    private let underlying = Mutex<CyclicClassError?>(nil)
+private final class CyclicFailure: CustomNSError, Sendable {
+    private let underlying = Mutex<CyclicFailure?>(nil)
 
     var errorUserInfo: [String: Any] { underlying.withLock { held in held.map { error in [NSUnderlyingErrorKey: error] } ?? [:] } }
 
-    func setUnderlying(_ error: CyclicClassError?) { underlying.withLock { held in held = error } }
+    func setUnderlying(_ error: CyclicFailure?) { underlying.withLock { held in held = error } }
 }
 
-private let missDescriptionCases: [(SearchError.Reason, String?, [String], String)] = [
-    (.missing, "9", [], "No window matching 9"), (.missing, "9", ["a"], "No window matching 9, candidates: a"), (.missing, "  ", [], "No window"),
-    (.missing, "  win  ", ["Window 1"], "No window matching win, nearest: Window 1"), (.missing, nil, [], "No window"), (.missing, nil, ["a"], "No window, candidates: a"),
-    (.ambiguous, nil, ["#7", "#8"], "Multiple window, candidates: #7 and #8"), (.ambiguous, "win", ["Window 1", "Window 2"], "Multiple window matching win, nearest: Window 1 and Window 2"),
-    (.ambiguous, "win", ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"], "Multiple window matching win, none of 9 candidates is near"),
-    (.missing, "win", ["dialog", "Window 1", "window 2"], "No window matching win, nearest: Window 1 and window 2"),
-    (.missing, "x", ["x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10"], "No window matching x, nearest: x1, x2, x3, x4, x5, x6, x7, x8, and 2 more"),
-    (.missing, "9", ["a", "b", "c", "d", "e", "f", "g", "h"], "No window matching 9, candidates: a, b, c, d, e, f, g, and h"),
-    (.missing, "9", ["a", "b", "c", "d", "e", "f", "g", "h", "i"], "No window matching 9, none of 9 candidates is near")
+private let statedErrors: [(any DomainError, String)] = [
+    (SampleError.notOnConsole, #"{"_tag":"SampleError","message":"not on console","reason":"notOnConsole","values":[]}"#),
+    (SampleError.missingASCII, #"{"_tag":"SampleError","message":"missing ascii","reason":"missingASCII","values":[]}"#),
+    (SampleError.httpServerError, #"{"_tag":"SampleError","message":"http server error","reason":"httpServerError","values":[]}"#),
+    (SampleError.noHTTPResponse, #"{"_tag":"SampleError","message":"no http response","reason":"noHTTPResponse","values":[]}"#),
+    (SampleError.metal4Unsupported, #"{"_tag":"SampleError","message":"metal 4 unsupported","reason":"metal4Unsupported","values":[]}"#),
+    (SampleError.default, #"{"_tag":"SampleError","message":"default","reason":"default","values":[]}"#),
+    (SampleError.waited(.seconds(2), optional: nil), #"{"_tag":"SampleError","message":"waited 2s","reason":"waited","values":["2s"]}"#),
+    (SampleError.waited(.milliseconds(250), optional: 7), #"{"_tag":"SampleError","message":"waited 250ms, 7","reason":"waited","values":["250ms","7"]}"#),
+    (SampleError.nested([[1, nil, 2], []]), #"{"_tag":"SampleError","message":"nested 1, 2","reason":"nested","values":["1, 2"]}"#),
+    (SampleError.unavailable(.commandQueue), #"{"_tag":"SampleError","message":"unavailable command queue","reason":"unavailable","values":["command queue"]}"#),
+    (SampleError.unavailable(.texture(width: 3, height: 4)), #"{"_tag":"SampleError","message":"unavailable texture 3, 4","reason":"unavailable","values":["texture 3, 4"]}"#),
+    (
+        SampleError.grouped(("a", PlainFailure(errorDescription: "offline"))),
+        #"{"_tag":"SampleError","cause":{"message":"offline","name":"PlainFailure"},"message":"grouped a offline","reason":"grouped","values":["a offline"]}"#
+    ),
+    (
+        SampleError.caused(SampleError.pair(3, "items")),
+        #"{"_tag":"SampleError","cause":{"_tag":"SampleError","message":"pair 3, items","reason":"pair","values":["3","items"]},"message":"caused pair 3, items","reason":"caused","values":["pair 3, items"]}"#
+    ), (StatedError.denied(403), #"{"_tag":"StatedError","message":"denied 403","reason":"denied","recoverySuggestion":"Sign in again","values":["403"]}"#),
+    (Session.Failure.ended, #"{"_tag":"Session.Failure","message":"ended","reason":"ended","values":[]}"#), (Stepped.ended, #"{"_tag":"Stepped","message":"ended","reason":"ended","values":[]}"#),
+    (Routed.undelivered, #"{"_tag":"Routed","cause":{"message":"offline","name":"PlainFailure"},"message":"undelivered","reason":"undelivered","values":[]}"#),
+    (SampleError.waited(.microseconds(300), optional: nil), #"{"_tag":"SampleError","message":"waited 300μs","reason":"waited","values":["300μs"]}"#),
+    (SampleError.aggregate(function: "max"), #"{"_tag":"SampleError","message":"aggregate max","reason":"aggregate","values":["max"]}"#)
 ]
+
+private let failures = Dictionary(uniqueKeysWithValues: (0..<20).map { index in ("\(index)", PlainFailure(errorDescription: "\(index)")) })
+
+private let roomyFailures = failures.reduce(into: [String: PlainFailure](minimumCapacity: 1_000)) { fields, field in fields[field.key] = field.value }
+
+private let comparedErrors: [(SampleError, SampleError, Bool)] = [
+    (.notOnConsole, .notOnConsole, true), (.notOnConsole, .cancelled, false), (.pair(1, "a"), .pair(1, "a"), true), (.pair(1, "a"), .pair(1, "b"), false), (.bounded(1, nil), .bounded(1, nil), true),
+    (.bounded(1, nil), .bounded(nil, 1), false), (.titled(["a", "b"]), .titled(["b", "a"]), true), (.titled(["a, b"]), .titled(["a", "b"]), false),
+    (.caused(NSError(domain: "Test", code: 1)), .caused(NSError(domain: "Test", code: 1)), true), (.caused(NSError(domain: "Test", code: 1)), .caused(NSError(domain: "Test", code: 2)), false),
+    (.caused(CodedFailure(code: 1)), .caused(CodedFailure(code: 2)), false), (.caused(CodedFailure(code: 1)), .caused(CodedFailure(code: 1)), true),
+    (.opaque(Opaque(value: 1)), .opaque(Opaque(value: 1)), true), (.opaque(Opaque(value: 1)), .opaque(Opaque(value: 2)), false), (.failed(failures), .failed(roomyFailures), true),
+    (.caused(PlainFailure(errorDescription: "offline")), .caused(OtherFailure(errorDescription: "offline")), false), (.caused(SampleError.pair(1, "a")), .caused(SampleError.pair(1, "a")), true)
+]
+
+private let cause = PlainFailure(errorDescription: "offline")
+
+private let encodedCauses: [(any Error, EncodedError.Causes, String)] = {
+    let name = String(reflecting: ChainedError.self)
+    let deep = (0..<3).reversed().reduce(ChainedError(label: "d3", underlying: nil)) { inner, depth in ChainedError(label: "d\(depth)", underlying: inner) }
+    let branch = ChainedError(label: "deep", underlying: Miss(subject: "button"))
+    let leaves: [any Error] = (0..<64).map { index in ChainedError(label: "leaf \(index)", underlying: nil) }
+    let stated = SampleError.caused(Miss(subject: "button"))
+    return [
+        (deep, .promoted, #"{"cause":{"cause":{"message":"d2","name":"\#(name)"},"message":"d1","name":"\#(name)"},"message":"d0","name":"\#(name)"}"#),
+        (MultiCauseError(causes: [branch, Miss(subject: "window")]), .promoted, #"{"subject":"window"}"#), (MultiCauseError(causes: leaves + [branch]), .promoted, #"{"subject":"button"}"#),
+        (stated, .promoted, #"{"subject":"button"}"#),
+        (stated, .nested, #"{"_tag":"SampleError","cause":{"subject":"button"},"message":"caused Miss(subject: \"button\")","reason":"caused","values":["Miss(subject: \"button\")"]}"#)
+    ]
+}()
+
+private func json(_ value: some Encodable) throws -> String { String(decoding: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), as: UTF8.self) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-struct ErrorsTests {
-    @Test func expandsErrorReasonWordsAcronymsConditionalsGenericsVisibilityAndIsolation() async throws {
-        expectNoDifference(SampleError.Reason.notOnConsole.wireCase.label, "notOnConsole")
-        expectNoDifference(SampleError.Reason.notOnConsole.wireCase.words, "not on console")
-        expectNoDifference(SampleError.Reason.notOnConsole.wireCase.values, [])
+struct DomainErrorTests {
+    @Test(arguments: statedErrors) private func statesItsCaseAndPayload(error: any DomainError, expected: String) throws { expectNoDifference(try json(error), expected) }
 
-        expectNoDifference(SampleError.Reason.missingASCII.wireCase.label, "missingASCII")
-        expectNoDifference(SampleError.Reason.missingASCII.wireCase.words, "missing ascii")
-        expectNoDifference(SampleError.Reason.httpServerError.wireCase.words, "http server error")
+    @Test(arguments: comparedErrors) private func comparesCaseAndPayload(left: SampleError, right: SampleError, equal: Bool) { expectNoDifference(left == right, equal) }
 
-        #if os(macOS)
-            expectNoDifference(SampleError.Reason.macOSOnly.wireCase.words, "mac os only")
-        #endif
-        expectNoDifference(SampleError.Reason.enabledBranch(9).wireCase.words, "enabled branch")
-        expectNoDifference(SampleError.Reason.enabledBranch(9).wireCase.values, ["9"])
-
-        let waited = SampleError.Reason.waited(.seconds(2), optional: nil)
-        expectNoDifference(waited.wireCase.words, "waited")
-        expectNoDifference(waited.wireCase.values, ["2s"])
-
-        let waitedWithOptional = SampleError.Reason.waited(.milliseconds(250), optional: 7)
-        expectNoDifference(waitedWithOptional.wireCase.values, ["250ms", "7"])
-
-        let pairWithError = SampleError(.pairWithError("a", PlainLocalizedFailure()))
-        expectNoDifference(pairWithError.reason.wireCase.values, ["a", "localized failure"])
-        expectNoDifference(pairWithError.errorUserInfo[NSUnderlyingErrorKey] as? PlainLocalizedFailure, PlainLocalizedFailure())
-
-        let tupleError = TuplePayloadError(reason: .grouped(("a", PlainLocalizedFailure())))
-        expectNoDifference(tupleError.reason.wireCase.values, ["a", "localized failure"])
-        expectNoDifference(tupleError.errorUserInfo[NSUnderlyingErrorKey] as? PlainLocalizedFailure, PlainLocalizedFailure())
-
-        expectNoDifference(SampleError.Reason.default.wireCase.label, "default")
-        expectNoDifference(SampleError.Reason.default.wireCase.words, "default")
-
-        let phantom: PhantomGenericReason<PhantomMarker> = .empty
-        expectNoDifference(phantom.wireCase.label, "empty")
-        expectNoDifference(phantom.wireCase.values, [])
-
-        let unconstrained: UnconstrainedGenericReason<Int> = .held(7)
-        expectNoDifference(unconstrained.wireCase.values, ["7"])
-
-        let mixed: MixedGenericReason<String, PhantomMarker> = .held("ok")
-        expectNoDifference(mixed.wireCase.values, ["ok"])
-
-        expectNoDifference(ConstrainedGenericReason.held("ok").wireCase.values, ["ok"])
-        expectNoDifference(SendableGenericReason.held("yes").wireCase.values, ["yes"])
-
-        let publicDetails: (label: String, words: String, values: [String]) = PublicExtensionReasonHost.Nested.ping(4).wireCase
-        expectNoDifference(publicDetails.values, ["4"])
-        let packageDetails: (label: String, words: String, values: [String]) = PackageExtensionReasonHost.Nested.pong("hi").wireCase
-        expectNoDifference(packageDetails.values, ["hi"])
-
-        let topIsolated = await MainActor.run { TopLevelIsolatedReason.denied("policy") }
-        expectNoDifference(topIsolated.wireCase.values, ["policy"])
-
-        let isolated = IsolatedError(reason: .denied("accessibility"))
-        expectNoDifference(isolated.reason.wireCase.values, ["accessibility"])
-        expectNoDifference(isolated.errorDescription, "denied accessibility")
+    @Test func formatsAPayloadOnceForItsValuesAndMessage() throws {
+        expectNoDifference(try json(SampleError.counted(CountedText())), #"{"_tag":"SampleError","message":"counted read 1","reason":"counted","values":["read 1"]}"#)
     }
 
-    @Test func encodesModuleErrorsHonoringOverridesAndEvaluatingReasonOnce() throws {
-        let error = SampleError(.pair(3, "items"), recoverySuggestion: "Unlock screen")
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let json = String(decoding: try encoder.encode(error), as: UTF8.self)
-        expectNoDifference(json, #"{"_tag":"SampleError","message":"pair 3, items","reason":"pair","recoverySuggestion":"Unlock screen","values":["3","items"]}"#)
-
-        let overridden = CustomOverrideError(reason: .denied(403), overrideText: "Custom account refusal")
-        expectNoDifference(overridden.errorDescription, "Custom account refusal")
-        let overriddenJson = String(decoding: try encoder.encode(overridden), as: UTF8.self)
-        expectNoDifference(overriddenJson, #"{"_tag":"CustomOverrideError","message":"denied 403","reason":"denied","values":["403"]}"#)
-
-        let counting = CountingError(reason: .sampled(CountingFact()))
-        let countingJson = String(decoding: try encoder.encode(counting), as: UTF8.self)
-        expectNoDifference(countingJson, #"{"_tag":"CounterError","message":"sampled call-1","reason":"sampled","values":["call-1"]}"#)
+    @Test func keepsAStatedDescriptionForPeopleAndTheReasonForReaders() {
+        expectNoDifference(StatedError.denied(403).errorDescription, "Account refused")
+        expectNoDifference(StatedError.denied(403).reason.description, "denied 403")
+        expectNoDifference(SampleError.caused(StatedError.denied(403)).errorDescription, "caused Account refused")
+        expectNoDifference(SampleError.caused(DebuggedFailure()).errorDescription, "caused refused by policy")
     }
 
-    @Test func domainErrorDerivesTagAndReasonRecoveryAndPreservesUnderlyingCause() throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let cause = PlainLocalizedFailure()
-        let error = RecoveryError(.refused(cause))
-        expectNoDifference(RecoveryError.errorTag, "RecoveryError")
-        expectNoDifference((error as NSError).domain, "RecoveryError")
-        expectNoDifference(error.recoverySuggestion, "Retry")
-        expectNoDifference(error.errorUserInfo[NSUnderlyingErrorKey] as? PlainLocalizedFailure, cause)
-        expectNoDifference(formatErrorFact(error), "refused localized failure")
-        expectNoDifference(
-            String(decoding: try encoder.encode(error), as: UTF8.self),
-            #"{"_tag":"RecoveryError","cause":{"message":"localized failure","name":"\#((cause as NSError).domain)"},"message":"refused localized failure","reason":"refused","recoverySuggestion":"Retry","values":["localized failure"]}"#
-        )
-        let missing = RecoveryError(.missing)
-        expectNoDifference(String(decoding: try encoder.encode(missing), as: UTF8.self), #"{"_tag":"RecoveryError","message":"missing","reason":"missing","values":[]}"#)
-        expectNoDifference(UnconstrainedGenericReason<Int>.errorTag, "UnconstrainedGenericError")
-        expectNoDifference(SampleError.Reason.errorTag, "SampleError")
+    @Test func ordersUnorderedPayloadsByTheirText() async {
+        await propertyCheck(
+            input: Gen.lowercaseLetter.string(of: 1...4).array(of: 1...12),
+            perform: { names in
+                let expected = Set(names).sorted().joined(separator: ", ")
+                expectNoDifference(SampleError.titled(Set(names)).reason.values, [expected])
+                expectNoDifference(SampleError.titled(Set(names.reversed())).reason.values, [expected])
+                expectNoDifference(
+                    SampleError.sized(Dictionary(names.map { name in (name, 1) }) { first, _ in first }).reason.values, [Set(names).sorted().map { name in "\(name) 1" }.joined(separator: ", ")])
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test func domainErrorHonorsExplicitTagAndEvaluatesReasonOnce() throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let error = SampledError(.sampled(CountingFact()))
-        expectNoDifference(String(decoding: try encoder.encode(error), as: UTF8.self), #"{"_tag":"CounterError","message":"sampled call-1","reason":"sampled","values":["call-1"]}"#)
+    @Test func foundationReadsTheUnderlyingErrors() {
+        let error = SampleError.caused(cause) as NSError
+        expectNoDifference(error.domain, "SampleError")
+        expectNoDifference(error.underlyingErrors.map(\.localizedDescription), ["offline"])
+        expectNoDifference((SampleError.pair(1, "a") as NSError).underlyingErrors.count, 0)
     }
 
-    @Test func formatsFactsDeterministicallyAcrossContainersTuplesEnumsAndErrors() {
-        let absent: Int? = nil
-        let present: Int? = 9
-        expectNoDifference(formatErrorFact(absent), nil)
-        expectNoDifference(formatErrorFact(present), "9")
-        expectNoDifference(formatErrorFact([absent, present, nil]), "9")
-        expectNoDifference(formatErrorFact(Set(["b", "a"])), "a, b")
-        expectNoDifference(formatErrorFact(["z": 1, "a": 2]), "a 2, z 1")
-        expectNoDifference(formatErrorFact(Duration.seconds(3)), "3s")
-        expectNoDifference(formatErrorFact((3, Duration.seconds(2))), "3 2s")
-        expectNoDifference(formatErrorFact(("a", PlainLocalizedFailure())), "a localized failure")
-        expectNoDifference(formatErrorFact((3, (Duration.seconds(2), absent))), "3 2s")
-        expectNoDifference(formatErrorFact([(3, Duration.seconds(2))]), "3 2s")
-        let context = ("device", 3, "retry", Duration.seconds(2), absent, "failed", PlainLocalizedFailure())
-        expectNoDifference(formatErrorFact(context), "device 3 retry 2s failed localized failure")
-        expectNoDifference(extractUnderlyingErrors(context).compactMap { $0 as? PlainLocalizedFailure }, [PlainLocalizedFailure()])
-        expectNoDifference(formatErrorFact(PlainSwiftError.unrecognized), "unrecognized")
-        expectNoDifference(formatErrorFact(PlainLocalizedFailure()), "localized failure")
-        expectNoDifference(formatErrorFact(CustomLocalizedFailure()), "custom failure debug detail")
-
-        let search = SearchError(subject: "target", reason: .missing, query: "x", candidates: [])
-        expectNoDifference(formatErrorFact(search), "No target matching x")
-        let aggregate = AggregateError(first: SampleError(.notOnConsole), remaining: [SampleError(.missingASCII)])
-        expectNoDifference(formatErrorFact(aggregate), "not on console\nmissing ascii")
-        expectNoDifference(formatErrorFact(SampleError.Reason.notOnConsole), "not on console")
-        expectNoDifference(formatErrorFact(SampleError(.notOnConsole)), "not on console")
+    @Test func suggestsWhatTheErrorBehindItSuggests() {
+        let suggested = SampleError.failed(["a": PlainFailure(errorDescription: "offline")]).recoverySuggestion ?? SampleError.caused(Advice(recoverySuggestion: "Sign in again")).recoverySuggestion
+        expectNoDifference(suggested, "Sign in again")
     }
 
-    @Test func derivesMachStatusDescriptionsFromCodes() {
-        let mach = MachStatus(KERN_INVALID_ARGUMENT)
-        expectNoDifference(mach.errorCode, Int(KERN_INVALID_ARGUMENT))
-        expectNoDifference(mach.errorDescription, mach.name)
-        expectNoDifference(formatErrorFact(mach), mach.name)
-        expectNoDifference(mach, MachStatus(KERN_INVALID_ARGUMENT))
+    @Test func readsTheSuggestionOfACauseOnceHoweverDeepItLies() {
+        let (direct, nested) = (CountedAdvice(), CountedAdvice())
+        expectNoDifference((direct as NSError).localizedRecoverySuggestion, "Sign in again")
+        expectNoDifference((0..<4).reduce(SampleError.caused(nested)) { error, _ in .caused(error) }.underlyingRecoverySuggestion, "Sign in again")
+        expectNoDifference(nested.reads, direct.reads)
     }
 
-    @Test func walksCausesInBreadthFirstOrderAndPrunesOnlyAncestorCycles() {
-        let tooDeep = NSError(domain: "Test", code: 100)
-        let shared = NSError(domain: "Test", code: 99, userInfo: [NSUnderlyingErrorKey: tooDeep])
-        let left = NSError(domain: "Test", code: 20, userInfo: [NSUnderlyingErrorKey: shared])
-        let right = MultiCauseError(causes: [shared], code: 10)
-        let diamond = MultiCauseError(causes: [left, right], code: 0)
-        let diamondWalk = EncodedError(error: diamond).causes()
-        expectNoDifference(diamondWalk.map(\.bridged.code), [0, 20, 10, 99, 99])
-        expectNoDifference(diamondWalk.map(\.parent), [nil, 0, 0, 1, 2])
-        expectNoDifference(diamondWalk.map(\.depth), [0, 1, 1, 2, 2])
-        expectNoDifference(diamondWalk.filter { $0.bridged === shared }.map(\.parent), [1, 2])
-
-        let first = CyclicClassError()
-        let second = CyclicClassError()
-        first.setUnderlying(second)
-        second.setUnderlying(first)
-        defer { first.setUnderlying(nil) }
-        let cyclicWalk = EncodedError(error: first).causes()
-        expectNoDifference(cyclicWalk.count, 2)
-        #expect(cyclicWalk.first?.original as? CyclicClassError === first)
-        #expect(cyclicWalk.last?.original as? CyclicClassError === second)
+    @Test func statesTheNameAndCodeOfAStatus() {
+        let error = Refusal(code: 5) as NSError
+        expectNoDifference(error.code, 5)
+        expectNoDifference(error.localizedDescription, "refused")
     }
 
-    @Test func stopsAtFirstMatchWithoutVisitingLaterSiblingsOrDeeperCauses() {
-        let descendant = NSError(domain: "Test", code: 6)
-        let match = NSError(domain: "Test", code: 4, userInfo: [NSUnderlyingErrorKey: descendant])
-        let root = MultiCauseError(causes: [MultiCauseError(causes: [NSError(domain: "Test", code: 3), match], code: 1), MultiCauseError(causes: [NSError(domain: "Test", code: 5)], code: 2)], code: 0)
-        let visited = Mutex<[Int]>([])
-        let walked = EncodedError(error: root, maximumDepth: 3).causes(
-            underlying: { cause in
-                #expect(cause.depth < 2, "Unexpected expansion of error \(cause.bridged.code)")
-                return cause.underlyingErrors
-            },
-            stoppingAt: { error in
-                let code = (error as NSError).code
-                visited.withLock { $0.append(code) }
-                return code == 4 || code == 5
-            })
-        expectNoDifference(visited.withLock(\.self), [0, 1, 2, 3, 4])
-        expectNoDifference(walked.map(\.bridged.code), [0, 1, 2, 3, 4])
-
-        let rootMatch = EncodedError(error: root).causes(
-            underlying: { _ in
-                Issue.record("A matching root should never request its children")
-                return []
-            }, stoppingAt: { error in (error as NSError).code == 0 })
-        expectNoDifference(rootMatch.map(\.bridged.code), [0])
-    }
-
-    @Test func preservesTheMissingKeyPathAndUnderlyingErrorWhenBridging() {
-        enum Keys: String, CodingKey {
-            case request
-            case item
-        }
-        let underlying = NSError(domain: "Inner", code: 7)
-        let decoding = DecodingError.keyNotFound(Keys.item, DecodingError.Context(codingPath: [Keys.request], debugDescription: "missing item", underlyingError: underlying))
-        let bridged = NSError.preservingCodingContext(decoding)
-        expectNoDifference(bridged.userInfo[NSDebugDescriptionErrorKey] as? String, "missing item")
-        #expect(bridged.userInfo[NSUnderlyingErrorKey] as? NSError === underlying)
-        #expect(bridged.localizedDescription.hasSuffix(#"at ["request", "item"]"#))
+    @Test(arguments: [(CancellationError(), .cancelled), (SampleError.pair(1, "a"), .pair(1, "a")), (cause, .caused(cause))] as [(any Error, SampleError)])
+    private func classifiesForeignErrorsAndKeepsItsOwn(thrown: any Error, expected: SampleError) {
+        let caught = #expect(throws: SampleError.self) { try SampleError.catching { () throws -> Int in throw thrown } }
+        expectNoDifference(caught, expected)
     }
 }
 
-struct SearchErrorTests {
-    @Test func encodesSearchReasonsWithPascalCaseTags() throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let error = SearchError(subject: "window", reason: .ambiguous, candidates: ["one", "two"])
+struct ErrorCauseTests {
+    @Test func walksCausesBreadthFirstAndEndsACycleAtItsAncestor() {
+        let tooDeep = NSError(domain: "Test", code: 100)
+        let shared = NSError(domain: "Test", code: 99, userInfo: [NSUnderlyingErrorKey: tooDeep])
+        let left = NSError(domain: "Test", code: 20, userInfo: [NSUnderlyingErrorKey: shared])
+        let diamond = MultiCauseError(causes: [left, MultiCauseError(causes: [shared], code: 10)], code: 0)
+        let walked = diamond.causes()
+        expectNoDifference(walked.map { found in (found.error as NSError).code }, [0, 20, 10, 99, 99])
+        expectNoDifference(walked.map(\.parent), [nil, 0, 0, 1, 2])
+        expectNoDifference(walked.map(\.depth), [0, 1, 1, 2, 2])
+
+        let (first, second) = (CyclicFailure(), CyclicFailure())
+        first.setUnderlying(second)
+        second.setUnderlying(first)
+        defer { first.setUnderlying(nil) }
+        expectNoDifference(first.causes(maximumDepth: 8).map { found in (found.error as AnyObject) === first }, [true, false])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func endsWithTheLastCauseWhateverItsDepth() { expectNoDifference(NSError(domain: "Test", code: 1).causes(maximumDepth: .max).count, 1) }
+
+    @Test(arguments: encodedCauses) private func encodesTheNearestRepresentativeOrTheNestedCauses(error: any Error, causes: EncodedError.Causes, expected: String) throws {
+        expectNoDifference(try json(EncodedError(error, causes: causes)), expected)
+    }
+
+    @Test func encodesAResultAsItsValueOrItsErrorUnderOneKey() throws {
+        let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes], dateEncodingStrategy: .fractionalISO8601)
+        let results: [Result<Date, SampleError>] = [.success(Date(timeIntervalSince1970: 0.25)), .failure(.pair(3, "items"))]
         expectNoDifference(
-            String(decoding: try encoder.encode(error), as: UTF8.self),
-            #"{"_tag":"SearchError","candidates":["one","two"],"message":"Multiple window, candidates: one and two","reason":{"_tag":"Ambiguous"},"subject":"window"}"#)
+            String(decoding: try encoder.encode(results.map(EncodedResult.init)), as: UTF8.self),
+            #"["1970-01-01T00:00:00.250Z",{"$error":{"_tag":"SampleError","message":"pair 3, items","reason":"pair","values":["3","items"]}}]"#)
     }
 
-    @Test(
-        arguments: [
-            ([7], "7", ["c"], .success(7)), ([], "9", ["a", "b"], .failure(SearchError(subject: "window", reason: .missing, query: "9", candidates: ["a", "b"]))),
-            ([7, 8], nil, ["c"], .failure(SearchError(subject: "window", reason: .ambiguous, query: nil, candidates: ["#7", "#8"])))
-        ] as [([Int], String?, [String], Result<Int, SearchError>)]) func singlesOutOneMatch(matches: [Int], query: String?, candidates: [String], expected: Result<Int, SearchError>)
-    { expectNoDifference(SearchError.single(matches, subject: "window", query: query, candidates: candidates, named: { match in "#\(match)" }), expected) }
-
-    @Test(arguments: missDescriptionCases) func describesTheMissFromItsQueryAndCandidates(reason: SearchError.Reason, query: String?, candidates: [String], expected: String) {
-        expectNoDifference(SearchError(subject: "window", reason: reason, query: query, candidates: candidates).localizedDescription, expected)
-    }
-
-    @Test func preservesOriginalQueryOnModelRanksNearestByTierAndMatchesRepeatedTokenParity() {
-        let blank = SearchError(subject: "window", reason: .missing, query: "   ", candidates: ["a"])
-        expectNoDifference(blank.query, "   ")
-        expectNoDifference(blank.localizedDescription, "No window, candidates: a")
-
-        let ranked = SearchError(subject: "window", reason: .missing, query: "win", candidates: ["Rewind", "Window 1", "window 2"])
-        expectNoDifference(ranked.localizedDescription, "No window matching win, nearest: Window 1, window 2, and Rewind")
-
-        let repeated = SearchError(subject: "window", reason: .missing, query: "open open", candidates: ["Open Window", "Open Open"])
-        expectNoDifference(repeated.localizedDescription, "No window matching open open, nearest: Open Open")
+    @Test func statesTheCodingPathOfADecodingFailure() throws {
+        let failure = #expect(throws: DecodingError.self) { try JSONDecoder().decode([String: [Int]].self, from: Data(#"{"request":[1,"two"]}"#.utf8)) }
+        let message = SampleError.caused(try #require(failure)).reason.description
+        #expect(message.contains("request") && message.contains("1"), "\(message)")
     }
 }

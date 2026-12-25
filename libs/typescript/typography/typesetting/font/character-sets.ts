@@ -1,7 +1,7 @@
 import { Array, Effect, Function, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Tuple } from 'effect';
 import { Csv } from 'effect/encoding';
-import { TypographyError } from '#/errors';
-import type { Face } from '#/font/face';
+import { TypesettingError } from '#/errors';
+import type { FontFace } from '#/font/face';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,24 +26,25 @@ class CharacterSets extends Schema.Class<CharacterSets, { readonly brand: unique
         return yield* Schema.decodeEffect(CharacterSets)({ sets: Record.map(Array.groupBy(rows.flatMap(Record.toEntries), Tuple.get(0)), (entries) => new Set(Array.map(entries, Tuple.get(1)).filter(Predicate.isTruthy))) });
     });
     static readonly exemplars = Effect.fn('CharacterSets.exemplars')(function* (language: string) {
-        const { CaseMapper, CodePointSetData, ExemplarCharacters, GeneralCategoryGroup, IndicConjunctBreak, Locale, Script, ScriptWithExtensions } = yield* Effect.promise(() => import('icu'));
+        const { CaseMapper, CodePointSetData, ExemplarCharacters, GeneralCategory, GeneralCategoryGroup, IndicConjunctBreak, Locale, Script, ScriptWithExtensions } = yield* Effect.promise(() => import('@rasm/icu/icu4x'));
         const sets = yield* Effect.try({
             try: () =>
                 Record.map(
                     { main: ExemplarCharacters.createMain, auxiliary: ExemplarCharacters.createAuxiliary, punctuation: ExemplarCharacters.createPunctuation, numbers: ExemplarCharacters.createNumbers, index: ExemplarCharacters.createIndex },
                     Function.apply(Locale.fromString(new Intl.Locale(language).minimize().toString())),
                 ),
-            catch: TypographyError.from({ _tag: 'Unsupported' }, `language ${language}`),
+            catch: TypesettingError.from({ _tag: 'Unsupported' }, `language ${language}`),
         });
-        const codespace = Array.fromIterable(CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.all()).iterRanges());
+        const uncharacterized = [GeneralCategory.PrivateUse, GeneralCategory.Surrogate].reduce((group, category) => group.union(category.toGroup()), GeneralCategory.Unassigned.toGroup());
+        const assigned = Array.fromIterable(CodePointSetData.createGeneralCategoryGroup(uncharacterized.complement()).iterRanges());
         const members = Record.map(sets, (set) =>
-            codespace
+            assigned
                 .values()
                 .filter((point) => set.contains(point))
                 .map((point) => String.fromCodePoint(point))
                 .toArray(),
         );
-        yield* Array.isReadonlyArrayEmpty(members.main) ? TypographyError.of({ _tag: 'Unsupported' }, `exemplar characters of ${language}`) : Effect.void;
+        yield* Array.isReadonlyArrayEmpty(members.main) ? TypesettingError.of({ _tag: 'Unsupported' }, `exemplar characters of ${language}`) : Effect.void;
         const scripts = new ScriptWithExtensions().asBorrowed;
         const scriptOf = (text: string) => scripts.getScriptVal(text.codePointAt(0) ?? 0);
         const inherited = Script.Inherited.toIntegerValue();
@@ -73,7 +74,7 @@ class CharacterSets extends Schema.Class<CharacterSets, { readonly brand: unique
         });
     });
 
-    coverage(face: Pick<Face, 'covers'>) {
+    coverage(face: Pick<FontFace, 'covers'>) {
         const parts = Record.map(this.sets, (characters) =>
             Array.partition(
                 characters,

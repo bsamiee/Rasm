@@ -1,9 +1,7 @@
 import path from 'node:path/posix';
 import { Predicate, Record, Struct } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const Separators = { windows: false };
+// --- [VALUES] --------------------------------------------------------------------------
 
 const windows = {
     ...path,
@@ -14,11 +12,16 @@ const windows = {
     }),
 };
 
-const { basename, delimiter, dirname, extname, format, isAbsolute, join, matchesGlob, normalize, parse, posix, relative, resolve, sep, win32 } = Record.map({ ...path }, (member, name) => {
-    const other = windows[name];
-    return Predicate.isFunction(member) && Predicate.isFunction(other) ? new Proxy(member, { apply: (target, receiver, args): unknown => Reflect.apply(Separators.windows ? other : target, receiver, args) }) : member;
-});
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Separators = {
+    windows: false,
+    path: Record.map({ ...path }, (member, name) => {
+        const other = windows[name];
+        return Predicate.isFunction(member) && Predicate.isFunction(other) ? new Proxy(member, { apply: (target, receiver, args): unknown => Reflect.apply(Separators.windows ? other : target, receiver, args) }) : member;
+    }),
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { basename, delimiter, dirname, extname, format, isAbsolute, join, matchesGlob, normalize, parse, posix, relative, resolve, Separators, sep, win32 };
+export { Separators };

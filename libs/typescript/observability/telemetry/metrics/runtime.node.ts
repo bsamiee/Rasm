@@ -144,20 +144,20 @@ const readProcess = Effect.fnUntraced(function* ({ process: statistics }: System
 const readSystem = Effect.fnUntraced(function* ({ memory, interfaces }: SystemStatistics['Service']) {
     const { used, available, paging } = yield* withFallback(memory, {});
     const limit = totalmem();
-    const free = size(available) ?? UndefinedOr.map(size(used), (held) => limit - held);
-    const paged = (direction: string, type: string) => ({ [ATTR_SYSTEM_PAGING_DIRECTION]: direction, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: type });
+    const free = size(available) ?? UndefinedOr.map(size(used), (usedBytes) => limit - usedBytes);
+    const pagingAttributes = (direction: string, type: string) => ({ [ATTR_SYSTEM_PAGING_DIRECTION]: direction, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: type });
     return [
         [METRIC_SYSTEM_UPTIME, uptime()],
         ...cpus().flatMap(({ times }, index) => Record.collect(CPU_MODES, (field, mode) => [METRIC_SYSTEM_CPU_TIME, times[field] / 1000, { [ATTR_CPU_LOGICAL_NUMBER]: `${index}`, [ATTR_CPU_MODE]: mode }] as const)),
         [METRIC_SYSTEM_MEMORY_LIMIT, limit],
         [METRIC_SYSTEM_MEMORY_USAGE, free, { [ATTR_SYSTEM_MEMORY_STATE]: SYSTEM_MEMORY_STATE_VALUE_AVAILABLE }],
-        [METRIC_SYSTEM_MEMORY_USAGE, UndefinedOr.map(free, (unused) => limit - unused), { [ATTR_SYSTEM_MEMORY_STATE]: SYSTEM_MEMORY_STATE_VALUE_USED }],
+        [METRIC_SYSTEM_MEMORY_USAGE, UndefinedOr.map(free, (freeBytes) => limit - freeBytes), { [ATTR_SYSTEM_MEMORY_STATE]: SYSTEM_MEMORY_STATE_VALUE_USED }],
         [METRIC_SYSTEM_PAGING_FAULTS, UndefinedOr.map(paging, ({ faults, majorFaults = 0 }) => faults - majorFaults), paging?.majorFaults === undefined ? {} : { [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR }],
         [METRIC_SYSTEM_PAGING_FAULTS, paging?.majorFaults, { [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR }],
-        [METRIC_SYSTEM_PAGING_OPERATIONS, paging?.pageins, paged(SYSTEM_PAGING_DIRECTION_VALUE_IN, SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR)],
-        [METRIC_SYSTEM_PAGING_OPERATIONS, paging?.pageouts, paged(SYSTEM_PAGING_DIRECTION_VALUE_OUT, SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR)],
-        [METRIC_SYSTEM_PAGING_OPERATIONS, paging?.swapins, paged(SYSTEM_PAGING_DIRECTION_VALUE_IN, SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR)],
-        [METRIC_SYSTEM_PAGING_OPERATIONS, paging?.swapouts, paged(SYSTEM_PAGING_DIRECTION_VALUE_OUT, SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR)],
+        [METRIC_SYSTEM_PAGING_OPERATIONS, paging?.pageins, pagingAttributes(SYSTEM_PAGING_DIRECTION_VALUE_IN, SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR)],
+        [METRIC_SYSTEM_PAGING_OPERATIONS, paging?.pageouts, pagingAttributes(SYSTEM_PAGING_DIRECTION_VALUE_OUT, SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR)],
+        [METRIC_SYSTEM_PAGING_OPERATIONS, paging?.swapins, pagingAttributes(SYSTEM_PAGING_DIRECTION_VALUE_IN, SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR)],
+        [METRIC_SYSTEM_PAGING_OPERATIONS, paging?.swapouts, pagingAttributes(SYSTEM_PAGING_DIRECTION_VALUE_OUT, SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR)],
         ...(yield* withFallback(interfaces, [])).flatMap(({ name, traffic }) =>
             Record.toEntries(traffic).flatMap(([direction, transfer]): Readings => {
                 const attributes = { [ATTR_NETWORK_INTERFACE_NAME]: name, [ATTR_NETWORK_IO_DIRECTION]: direction };
@@ -172,10 +172,18 @@ const readSystem = Effect.fnUntraced(function* ({ memory, interfaces }: SystemSt
     ] satisfies Readings;
 });
 
-const readV8 = Effect.sync((): Readings => [
-    ...getHeapSpaceStatistics().flatMap((space) => Record.collect(SPACES, (metric, field) => [metric, space[field], { [ATTR_V8JS_HEAP_SPACE_NAME]: space.space_name }] as const)),
-    ...Array.map(Record.toEntries(Array.groupBy(process.getActiveResourcesInfo(), Function.identity)), ([type, active]) => [METRIC_V8JS_RESOURCE_ACTIVE, active.length, { [ATTR_V8JS_RESOURCE_TYPE]: type }] as const),
-]);
+const readHeap = Effect.sync((): Readings => getHeapSpaceStatistics().flatMap((space) => Record.collect(SPACES, (metric, field) => [metric, space[field], { [ATTR_V8JS_HEAP_SPACE_NAME]: space.space_name }] as const)));
+
+const watchResources = Effect.sync(() => {
+    const seen = new Set<string>();
+    return (): Readings => {
+        const active = Array.groupBy(process.getActiveResourcesInfo(), Function.identity);
+        Record.keys(active).forEach((type) => {
+            seen.add(type);
+        });
+        return Array.fromIterable(seen).map((type) => [METRIC_V8JS_RESOURCE_ACTIVE, active[type]?.length ?? 0, { [ATTR_V8JS_RESOURCE_TYPE]: type }]);
+    };
+});
 
 const watchEventLoop = Effect.fnUntraced(function* (options: EventLoopMonitorOptions) {
     const delay = yield* Effect.acquireDisposable(Effect.sync(() => monitorEventLoopDelay(options)));
@@ -221,19 +229,27 @@ const recordCollections = Effect.fnUntraced(function* (boundaries: OperationMetr
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const runtimeMetrics = ({
-    fibers = true,
-    v8 = true,
-    eventLoop = {},
-    garbageCollection = { min: '1 milli', max: '10 seconds' },
-    system = false,
-}: { readonly fibers?: boolean; readonly v8?: boolean; readonly eventLoop?: false | EventLoopMonitorOptions; readonly garbageCollection?: false | OperationMetrics['boundaries']; readonly system?: boolean } = {}) =>
-    Effect.gen(function* () {
+const runtimeMetrics = (
+    options: {
+        readonly fibers?: boolean | undefined;
+        readonly process?: boolean | undefined;
+        readonly heap?: boolean | undefined;
+        readonly resources?: boolean | undefined;
+        readonly eventLoop?: false | EventLoopMonitorOptions | undefined;
+        readonly garbageCollection?: false | OperationMetrics['boundaries'];
+        readonly system?: boolean | undefined;
+    } = {},
+) => {
+    const { fibers = true, heap = true, resources = true, eventLoop = {}, garbageCollection = { min: '1 milli', max: '10 seconds' }, system = false } = options;
+    return Effect.gen(function* () {
         const statistics = yield* SystemStatistics;
         yield* garbageCollection === false ? Effect.void : recordCollections(garbageCollection);
-        const reads = [readProcess(statistics), ...(v8 ? [readV8] : []), ...(eventLoop === false ? [] : [Effect.sync(yield* watchEventLoop(eventLoop))]), ...(system ? [readSystem(statistics)] : [])];
-        return Layer.merge(observableMetrics(INSTRUMENTS, Effect.map(Effect.all(reads), Array.flatten)), fibers ? Metric.enableRuntimeMetricsLayer : Layer.empty);
+        const watched = yield* Effect.all([...(resources ? [watchResources] : []), ...(eventLoop === false ? [] : [watchEventLoop(eventLoop)])]);
+        const reads = [...((options.process ?? true) ? [readProcess(statistics)] : []), ...(heap ? [readHeap] : []), ...(system ? [readSystem(statistics)] : []), ...watched.map(Effect.sync<Readings>)];
+        const read = Effect.map(Effect.all(reads), Array.flatten);
+        return Layer.merge(observableMetrics(INSTRUMENTS, read), fibers ? Metric.enableRuntimeMetricsLayer : Layer.empty);
     }).pipe(Layer.unwrap);
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,11 +1,11 @@
 import { posix } from 'node:path';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Equal, Option, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Pinned = Schema.Struct({ nx: Schema.Struct({ metadata: Schema.Struct({ docker: Schema.Struct({ images: Schema.Record(Schema.String, Schema.String) }) }) }) });
+const Images = Schema.Struct({ nx: Schema.Struct({ metadata: Schema.Struct({ docker: Schema.Struct({ images: Schema.Unknown }) }) }) });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -19,15 +19,15 @@ const plugin = Plugin({
             const root = NxWorkspace.normalizeRoot(posix.dirname(file));
             const manifest = posix.join(root, 'package.json');
             const beside = dockerfiles[root] ?? [];
-            const pinned = Option.exists(context.readJson(manifest, Pinned), ({ nx }) => !Record.isEmptyRecord(nx.metadata.docker.images));
-            const engine = file === manifest && NxWorkspace.dependencyNames(context.settings(root), ['dependencies', 'devDependencies', 'optionalDependencies']).some((name) => context.options.clients.some((client) => posix.matchesGlob(name, client)));
+            const pinned = Option.exists(context.readJson(manifest, Images), ({ nx }) => !Equal.equals(nx.metadata.docker.images, {}));
+            const isClient = file === manifest && NxWorkspace.dependencyNames(context.settings(root), ['dependencies', 'devDependencies', 'optionalDependencies']).some((name) => context.options.clients.some((client) => posix.matchesGlob(name, client)));
             const upgrade = context.upgrade({
                 options: { commands: [{ executor: context.executor('upgrade'), options: { ...(pinned && { manifest }), dockerfiles: beside } }] },
                 inputs: [...(pinned ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...beside.map((at) => NxWorkspace.fileset(at))],
                 description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag',
                 help: 'regctl tag ls --help',
             });
-            const project = { ...(engine && { metadata: { channels: ['containers'] as const } }), ...(file === (pinned ? manifest : beside[0]) && { targets: [upgrade] }) };
+            const project = { ...(isClient && { metadata: { channels: ['containers'] as const } }), ...(file === (pinned ? manifest : beside[0]) && { targets: [upgrade] }) };
             return context.isProject(root) && Struct.keys(project).length > 0 ? { projects: { [root]: project } } : {};
         };
     },

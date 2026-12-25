@@ -6,7 +6,7 @@ import { normalizePath } from '@nx/devkit';
 import type { BatchExecutorTaskResult } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { Runtime } from '@rasm/nx/runtime';
-import { run as start } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Clock, Effect, Formatter, Number, Option, Order, Predicate, Record, Schema, Semaphore, Stream, String, Struct } from 'effect';
 import { Environment } from '#/environment';
 
@@ -43,17 +43,17 @@ const run = executor.batch(
             const structured = group.length > 1 && program === 'mypy' && values.output === undefined;
             const permits = Number.clamp(Math.round(taskGraph?.tasks[head.id]?.weight ?? head.project.data.targets?.[head.target]?.weight ?? 1), { minimum: 1, maximum: parallel });
             yield* program === 'mypy' && Predicate.isString(values['cache-dir']) && values['cache-dir'] !== devNull ? Runtime.hold(join(resolve(directory, values['cache-dir']), '.lock')) : Effect.void;
-            yield* Effect.acquireRelease(workers.take(permits), () => workers.release(permits));
+            yield* Semaphore.takeScoped(workers, permits);
             const startTime = yield* Clock.currentTimeMillis;
-            const { stdout, stderr, reason, message } = yield* start([...uv.command, ...command, ...(structured ? ['-O', 'json'] : []), ...group.flatMap(({ options }) => Array.fromNullishOr(options.source)), ...words], {
+            const { stdout, stderr, reason, message } = yield* runProcess([...uv.command, ...command, ...(structured ? ['-O', 'json'] : []), ...group.flatMap(({ options }) => Array.fromNullishOr(options.source)), ...words], {
                 cwd: directory,
                 env: { ...env, ...uv.env, ...(bases.length > 0 && { MYPYPATH: [...bases, process.env['MYPYPATH'] ?? ''].filter(String.isNonEmpty).join(delimiter) }) },
                 extendEnv: true,
                 stdout: stdio,
                 stderr: stdio,
             }).pipe(
-                Effect.map((ended) => ({ ...ended, reason: undefined, message: '' })),
-                Effect.catchTag('ExitError', Effect.succeed),
+                Effect.map((ran) => ({ stdout: ran.stdout, stderr: ran.stderr, reason: undefined, message: '' })),
+                Effect.catchTag('ProcessError', Effect.succeed),
             );
             const endTime = yield* Clock.currentTimeMillis;
             const printed = stripVTControlCharacters(stdout);
@@ -105,7 +105,7 @@ const run = executor.batch(
                         const [{ options }] = members;
                         return yield* Environment.sync(options, { root, stdio, ...Struct.pick(options, ['env']) }).pipe(
                             Effect.as(Stream.fromIterable(grouped(members, (task) => Struct.omit(task.options, ['source', 'base']))).pipe(Stream.mapEffect(check, { concurrency: 'unbounded', unordered: true }), Stream.flattenIterable)),
-                            Effect.catchTag('ExitError', ({ stdout, stderr, message }) =>
+                            Effect.catchTag('ProcessError', ({ stdout, stderr, message }) =>
                                 Effect.map(Clock.currentTimeMillis, (endTime) => {
                                     const said = stripVTControlCharacters(`${stdout}${stderr}`);
                                     return Stream.fromIterable(members.map(({ id }): BatchExecutorTaskResult => ({ task: id, result: { success: false, terminalOutput: String.isEmpty(said.trim()) ? `${message}\n` : said, startTime, endTime } })));

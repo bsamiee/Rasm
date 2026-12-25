@@ -10,45 +10,55 @@
     },
     "exports": {
         "./application": "./application.ts",
-        "./declarations.node": "./declarations.node.ts",
+        "./fields": "./fields.ts",
         "./find-change": "./find-change.ts",
-        "./inspect": "./inspect.ts",
+        "./inspection": "./inspection.ts",
         "./interface": "./interface.ts",
         "./object": "./object.ts",
         "./preflight-process": "./preflight-process.ts",
+        "./product.node": "./product.node.ts",
         "./protocol": {
             "types": "./protocol.d.ts"
         },
-        "./script.node": "./script.node.ts",
-        "./shortcuts.node": "./shortcuts.node.ts",
         "./text": "./text.ts",
         "./text-settings": "./text-settings.ts",
         "./tools": "./tools.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/adobe-installation": "workspace:*",
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
-        "@rasm/typography": "workspace:*",
+        "@rasm/typesetting": "workspace:*",
         "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@rasm/adobe-installation": "workspace:*",
+        "@rasm/extendscript": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@types/node": "catalog:",
+        "@typescript/native": "catalog:",
         "effect": "catalog:",
         "indesign-uxp-types": "catalog:",
-        "parse5": "catalog:"
+        "parse5": "catalog:",
+        "typescript": "catalog:"
     },
     "peerDependencies": {
+        "@rasm/adobe-installation": "workspace:^",
+        "@rasm/extendscript": "workspace:^",
         "@rasm/macos-automation": "workspace:^",
         "effect": "catalog:peers",
         "indesign-uxp-types": "catalog:peers",
         "parse5": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@rasm/adobe-installation": {
+            "optional": true
+        },
+        "@rasm/extendscript": {
+            "optional": true
+        },
         "@rasm/macos-automation": {
             "optional": true
         },

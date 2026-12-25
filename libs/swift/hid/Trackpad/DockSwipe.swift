@@ -1,47 +1,39 @@
 public import CoreGraphics
 internal import MacOSSPI
+internal import MemberwiseInit
+public import Pointer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct DockSwipe: Equatable, Sendable {
+@MemberwiseInit(.public) public struct DockSwipe: Equatable, Sendable {
     public enum Motion: Int64, Equatable, Sendable {
         case horizontal = 1
         case vertical = 2
         case pinch = 3
     }
 
-    public enum Phase: Int64, Equatable, Sendable {
-        case began = 1
-        case changed = 2
-        case ended = 4
-        case cancelled = 8
+    private enum Field: UInt32 {
+        case hidType = 110
+        case motion = 123
+        case phase = 132
+
+        func value(in event: CGEvent) -> Int64? { CGEventField(rawValue: rawValue).map(event.getIntegerValueField) }
     }
 
-    private static let dockControlEventType = CGEventType(rawValue: 30)
-    private static let hidType = CGEventField(rawValue: 110)
-    private static let motionField = CGEventField(rawValue: 123)
-    private static let phaseField = CGEventField(rawValue: 132)
-    private static let dockSwipeHIDType: Int64 = 23
+    public static let eventType = CGEventType(rawValue: 30)
+    private static let hidType: Int64 = 23
+    private static let phases: [Int64: GesturePhase] = [1: .began, 2: .changed, 4: .ended, 8: .cancelled]
 
     public let senderID: UInt64
     public let motion: Motion
-    public let phase: Phase
+    public let phase: GesturePhase
 
-    public init(senderID: UInt64, motion: Motion, phase: Phase) { (self.senderID, self.motion, self.phase) = (senderID, motion, phase) }
+    public init?(_ event: CGEvent) { self.init(event, senderID: HIDEventReference.isAvailable() ? copyHIDEvent(of: event)?.senderID : nil) }
 
-    public init?(_ event: CGEvent) {
-        let type = Self.hidType.map(event.getIntegerValueField)
-        let motion = Self.motionField.map(event.getIntegerValueField).flatMap(Motion.init(rawValue:))
-        let phase = Self.phaseField.map(event.getIntegerValueField).flatMap(Phase.init(rawValue:))
-        let sourcePID = event.getIntegerValueField(.eventSourceUnixProcessID)
-        let sender: UInt64 =
-            switch unsafe (CGEventCopyIOHIDEvent, IOHIDEventGetSenderID) {
-            case (let copy?, let readSender?) where event.type == Self.dockControlEventType && type == Self.dockSwipeHIDType && sourcePID == 0:
-                unsafe copy(event).map { hid in unsafe readSender(hid.takeRetainedValue()) } ?? 0
-            default: 0
-            }
-        switch (sender, motion, phase) {
-        case (let id, let motion?, let phase?) where id != 0: self.init(senderID: id, motion: motion, phase: phase)
+    init?(_ event: CGEvent, senderID: @autoclosure () -> UInt64?) {
+        let isHardwareSwipe = event.type == Self.eventType && Field.hidType.value(in: event) == Self.hidType && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
+        switch (isHardwareSwipe ? senderID() : nil, Field.motion.value(in: event).flatMap(Motion.init(rawValue:)), Field.phase.value(in: event).flatMap { phase in Self.phases[phase] }) {
+        case (let sender?, let motion?, let phase?) where sender != 0: self.init(senderID: sender, motion: motion, phase: phase)
         default: return nil
         }
     }

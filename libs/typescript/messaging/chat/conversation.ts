@@ -1,9 +1,15 @@
-import { Array, ByteSize, Chunk, Data, Effect, Function, Match, Number, Option, Predicate, Ref, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, ByteSize, Chunk, Data, Effect, Function, HashSet, Option, Ref, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Prompt, type Response, type Tool } from 'effect/ai';
 import { Chat, ChatInteraction, ChatMarkdown, type ChatMessage, type ChatThread } from 'effect/chat';
 import { degradeContent } from '#/degrade-content';
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+interface AttachmentPolicy {
+    readonly maxSize: ByteSize.Input;
+    readonly maxFiles?: number | undefined;
+    readonly accept?: ((attachment: ChatMessage.Attachment) => boolean) | undefined;
+}
 
 const Approval = Schema.Struct({ approvalId: Schema.NonEmptyString });
 const Decision = Schema.Struct({ ...Approval.fields, ...Struct.pick(Prompt.ToolApprovalResponsePart.fields, ['approved', 'reason']), ...Struct.pick(ChatInteraction.ModalSubmitted.fields, ['userId', 'thread', 'messageId']) });
@@ -12,20 +18,36 @@ class Conversation extends Data.Class<{ readonly thread: ChatThread.ChatThread }
     static readonly Decision = Decision;
 
     static readonly layerApprovals = <R = never>(onDecision: (decision: typeof Decision.Type, message: Prompt.ToolMessage) => Effect.Effect<unknown, never, R>, { rejection }: { readonly rejection?: { readonly title: string; readonly label: string; readonly placeholder?: string | undefined } | undefined } = {}) => {
-        const decide = (approved: boolean, { approvalId }: typeof Approval.Type, from: Pick<typeof Decision.Type, 'userId' | 'thread'> & { readonly messageId: string | undefined }, reason?: string) => {
-            const response = { approvalId, approved, ...(reason !== undefined && { reason }) };
-            return onDecision({ ...response, ...Struct.pick(from, ['userId', 'thread']), ...(from.messageId !== undefined && { messageId: from.messageId }) }, Prompt.toolMessage({ content: [Prompt.toolApprovalResponsePart(response)] }));
-        };
-        const reasoned = ChatInteraction.modal('tool_rejection', { title: rejection?.title ?? reject.label, metadata: Approval, fields: { reason: ChatInteraction.textInput({ label: 'Reason', multiline: true, optional: true, ...rejection }) } });
-        return ChatInteraction.group(approve, reject, reasoned).toLayer({
-            [approve.id]: (click) => Effect.as(decide(true, click.value, click), ChatInteraction.ack),
-            [reject.id]: Effect.fnUntraced(function* (click) {
-                const { capabilities } = yield* Effect.orDie(Chat.Chat.use((chat) => chat.descriptor(click.thread.platform)));
-                return rejection !== undefined && capabilities.has('modals') ? reasoned.open({ metadata: click.value }) : yield* Effect.as(decide(false, click.value, click), ChatInteraction.ack);
+        const rejectionModal = ChatInteraction.modal('tool_rejection', { title: rejection?.title ?? reject.label, metadata: Approval, fields: { reason: ChatInteraction.textInput({ label: 'Reason', multiline: true, optional: true, ...rejection }) } });
+        const answers = ChatInteraction.group(approve, reject, rejectionModal);
+        return answers.toLayer(
+            Effect.gen(function* () {
+                const [scope, decided] = yield* Effect.all([Effect.scope, Ref.make(HashSet.empty<string>())]);
+                const decide = Effect.fnUntraced(function* (approved: boolean, { approvalId }: typeof Approval.Type, { userId, thread, messageId }: Pick<typeof Decision.Type, 'userId' | 'thread'> & { readonly messageId: string | undefined }, reason?: string) {
+                    const response = { approvalId, approved, ...(reason !== undefined && { reason }) };
+                    const isFirst = yield* Ref.modify(decided, (ids) => [!HashSet.has(ids, approvalId), HashSet.add(ids, approvalId)]);
+                    const work = onDecision({ ...response, userId, thread, ...(messageId !== undefined && { messageId }) }, Prompt.toolMessage({ content: [Prompt.toolApprovalResponsePart(response)] }));
+                    yield* isFirst
+                        ? work.pipe(
+                              Effect.onError(() => Ref.update(decided, HashSet.remove(approvalId))),
+                              Effect.ignoreCause({ log: 'Error', message: 'Tool decision not worked' }),
+                              Effect.forkIn(scope, { startImmediately: true }),
+                          )
+                        : Effect.void;
+                });
+                return answers.of({
+                    [approve.id]: (click) => Effect.as(decide(true, click.value, click), ChatInteraction.ack),
+                    [reject.id]: Effect.fnUntraced(function* (click) {
+                        const { capabilities } = yield* Effect.orDie(Chat.Chat.use((chat) => chat.descriptor(click.thread.platform)));
+                        return rejection !== undefined && capabilities.has('modals') ? rejectionModal.open({ metadata: click.value }) : yield* Effect.as(decide(false, click.value, click), ChatInteraction.ack);
+                    }),
+                    [rejectionModal.id]: (submit) => Effect.as(decide(false, submit.metadata, submit, submit.values.reason), ChatInteraction.close),
+                });
             }),
-            [reasoned.id]: (submit) => Effect.as(decide(false, submit.metadata, submit, submit.values.reason), ChatInteraction.close),
-        });
+        );
     };
+
+    static readonly approvalActions = (approvalId: string, labels: { readonly approve?: string | undefined; readonly reject?: string | undefined } = {}) => [approve.of({ approvalId }, { label: labels.approve }), reject.of({ approvalId }, { label: labels.reject })] as const;
 
     readPrompt({
         system,
@@ -41,55 +63,30 @@ class Conversation extends Data.Class<{ readonly thread: ChatThread.ChatThread }
         readonly from?: string | undefined;
         readonly includeOpener?: boolean | undefined;
         readonly fallbackMessages?: readonly ChatMessage.ChatMessage[] | undefined;
-        readonly attachments?: { readonly maxSize: ByteSize.Input; readonly maxFiles?: number | undefined; readonly accept?: ((attachment: ChatMessage.Attachment) => boolean) | undefined } | undefined;
+        readonly attachments?: AttachmentPolicy | undefined;
         readonly formatUserMessage?: ((message: ChatMessage.ChatMessage) => string) | undefined;
     } = {}) {
         return Effect.gen({ self: this }, function* () {
             const { thread } = this;
             const chat = yield* Chat.Chat;
             const { capabilities } = yield* chat.descriptor(thread.platform);
-            const collected = yield* capabilities.has('history') ? Effect.map(chat.history(thread, { direction: 'backward', from }).pipe(Stream.take(maxMessages), Stream.runCollect), Array.reverse) : Effect.succeed(fallbackMessages);
-            const opener = yield* includeOpener && capabilities.has('opener') ? chat.opener(thread) : Effect.succeedNone;
-            const messages = [...Array.fromOption(opener).filter((root) => !collected.some(({ id }) => id === root.id)), ...collected];
-            const budget = yield* Ref.make(attachments?.maxFiles ?? Infinity);
-            const readFiles = UndefinedOr.match(attachments, {
-                onUndefined: () => () => Effect.succeed<[never[], never[]]>([[], []]),
-                onDefined: ({ maxSize, accept = Function.constTrue }) => {
-                    const maxBytes = ByteSize.toNumberUnsafe(ByteSize.fromInputUnsafe(maxSize));
-                    return Effect.partition((attachment: ChatMessage.Attachment) =>
-                        Match.value(attachment).pipe(
-                            Match.when(
-                                () => !capabilities.has('download'),
-                                () => Effect.fail({ _tag: 'Unsupported' as const }),
-                            ),
-                            Match.when(Predicate.not(accept), () => Effect.fail({ _tag: 'Filtered' as const })),
-                            Match.when(
-                                ({ size = 0 }) => size > maxBytes,
-                                () => Effect.fail({ _tag: 'TooLarge' as const }),
-                            ),
-                            Match.orElse(() =>
-                                Effect.filterOrFail(
-                                    Ref.getAndUpdate(budget, Number.decrement),
-                                    (left) => left > 0,
-                                    () => ({ _tag: 'OverLimit' as const }),
-                                ),
-                            ),
-                            Effect.andThen(() => Stream.mkUint8Array(chat.download(thread, attachment, { maxBytes })).pipe(Effect.mapError((error) => ({ _tag: 'Failed' as const, error })))),
-                            Effect.mapBoth({ onSuccess: (data) => Prompt.filePart({ mediaType: attachment.contentType ?? 'application/octet-stream', fileName: attachment.name, data }), onFailure: (reason) => ({ attachment, reason }) }),
-                        ),
-                    );
-                },
-            });
-            const [turns, skipped] = Array.unzip(
-                yield* Effect.forEach(
-                    messages,
-                    Match.type<ChatMessage.ChatMessage>().pipe(
-                        Match.when({ author: { isSelf: true } }, ({ text }) => Effect.succeed([Prompt.assistantMessage({ content: [Prompt.textPart({ text })] }), []] as const)),
-                        Match.orElse((message) => Effect.map(readFiles(message.attachments), ([files, refused]) => [Prompt.userMessage({ content: [...[Prompt.textPart({ text: formatUserMessage(message) })].filter(({ text }) => String.isNonEmpty(text) || files.length === 0), ...files] }), refused] as const)),
-                    ),
-                ),
+            const [recent, opener] = yield* Effect.all(
+                [capabilities.has('history') ? Effect.map(chat.history(thread, { direction: 'backward', from }).pipe(Stream.take(maxMessages), Stream.runCollect), Array.reverse) : Effect.succeed(fallbackMessages), includeOpener && capabilities.has('opener') ? chat.opener(thread) : Effect.succeedNone],
+                { concurrency: 'unbounded' },
             );
-            return { prompt: Prompt.fromMessages([...Array.fromNullishOr(system).map((content) => Prompt.systemMessage({ content })), ...turns]), messages, skippedAttachments: skipped.flat() };
+            const messages = [...Array.fromOption(opener).filter((root) => !recent.some(({ id }) => id === root.id)), ...recent];
+            const { maxBytes, choices } = chooseAttachments(messages, attachments, capabilities.has('download'));
+            const download = (attachment: ChatMessage.Attachment) =>
+                Stream.mkUint8Array(chat.download(thread, attachment, { maxBytes })).pipe(
+                    Effect.mapBoth({ onSuccess: (data) => Prompt.filePart({ mediaType: attachment.contentType ?? 'application/octet-stream', fileName: attachment.name, data }), onFailure: (error) => ({ attachment, reason: { _tag: 'Failed' as const, error } }) }),
+                );
+            const downloads = yield* Effect.forEach(choices, (files) => Effect.partition(files, (file) => Effect.flatMap(Effect.fromResult(file), download), { concurrency: 'unbounded' }), { concurrency: 'unbounded' });
+            const turns = Array.zipWith(messages, downloads, (message, [files]) => {
+                const { isSelf } = message.author;
+                const text = [isSelf ? message.text : formatUserMessage(message)].filter(String.hasNonWhitespace).map((line) => Prompt.textPart({ text: line }));
+                return isSelf ? Prompt.assistantMessage({ content: text }) : Prompt.userMessage({ content: [...text, ...files] });
+            });
+            return { prompt: Prompt.fromMessages([...Array.fromNullishOr(system).map((content) => Prompt.systemMessage({ content })), ...turns.filter(({ content }) => content.length > 0)]), messages, skippedAttachments: downloads.flatMap(([, skipped]) => skipped) };
         }).pipe(Effect.withSpan('Conversation.readPrompt'));
     }
 
@@ -98,19 +95,21 @@ class Conversation extends Data.Class<{ readonly thread: ChatThread.ChatThread }
         { stopSignal = Effect.never, ...options }: ChatMarkdown.Options<RPart> & { readonly recipient?: string | undefined; readonly stopSignal?: Effect.Effect<void> | undefined } = {},
     ) {
         return Effect.gen({ self: this }, function* () {
-            const recorded = yield* Ref.make(Chunk.empty<Response.StreamPart<Tools, Mode>>());
-            const deltas = Stream.filterMapEffect(parts, (part) => {
-                const capture = part.type === 'tool-approval-request' || part.type === 'tool-call' || part.type === 'finish' ? Ref.update(recorded, Chunk.append(part)) : Effect.void;
-                return Effect.as(capture, part.type === 'text-delta' ? Result.succeed(part.delta) : Result.failVoid);
-            });
-            const markdown = yield* ChatMarkdown.stream(this.thread, Stream.interruptWhen(deltas, stopSignal), options);
-            const seen = Chunk.toReadonlyArray(yield* Ref.get(recorded));
-            const toolCalls = seen.filter((part) => part.type === 'tool-call');
+            const streamedParts = yield* Ref.make(Chunk.empty<Response.StreamPart<Tools, Mode>>());
+            const deltas = parts.pipe(
+                Stream.interruptWhen(stopSignal),
+                Stream.tap((part) => Ref.update(streamedParts, Chunk.append(part))),
+                Stream.filterMap((part) => (part.type === 'text-delta' ? Result.succeed(part.delta) : Result.failVoid)),
+            );
+            const markdown = yield* ChatMarkdown.stream(this.thread, deltas, options);
+            const responseParts = Chunk.toReadonlyArray(yield* Ref.get(streamedParts));
+            const toolCalls = responseParts.filter((part) => part.type === 'tool-call');
             return {
                 markdown,
+                prompt: Prompt.fromResponseParts(responseParts),
                 toolCalls,
-                approvalRequests: seen.filter((part) => part.type === 'tool-approval-request').map(({ approvalId, toolCallId }) => ({ approvalId, toolCallId, toolName: toolCalls.find(({ id }) => id === toolCallId)?.name })),
-                finishReason: Array.findLast(seen, (part) => part.type === 'finish').pipe(Option.map(({ reason }) => reason)),
+                approvalRequests: responseParts.filter((part) => part.type === 'tool-approval-request').map((part) => ({ ...part, toolName: toolCalls.find(({ id }) => id === part.toolCallId)?.name })),
+                finishReason: Array.findLast(responseParts, (part) => part.type === 'finish').pipe(Option.map(({ reason }) => reason)),
             };
         }).pipe(Effect.withSpan('Conversation.reply'));
     }
@@ -122,26 +121,37 @@ class Conversation extends Data.Class<{ readonly thread: ChatThread.ChatThread }
         summary,
         labels,
         ...request
-    }: Pick<Response.ToolApprovalRequestPart, 'approvalId' | 'toolCallId'> & {
-        readonly toolName?: string | undefined;
-        readonly summary?: string | undefined;
-        readonly labels?: { readonly approve?: string | undefined; readonly reject?: string | undefined } | undefined;
-        readonly edit?: Pick<ChatMarkdown.Part, 'messageId' | 'markdown'> | undefined;
-    }) {
+    }: Pick<Response.ToolApprovalRequestPart, 'approvalId' | 'toolCallId'> & { readonly toolName?: string | undefined; readonly summary?: string | undefined; readonly labels?: Parameters<typeof Conversation.approvalActions>[1]; readonly edit?: Pick<ChatMarkdown.Part, 'messageId' | 'markdown'> | undefined }) {
         return Effect.gen({ self: this }, function* () {
             const chat = yield* Chat.Chat;
             const descriptor = yield* chat.descriptor(this.thread.platform);
             const edit = descriptor.capabilities.has('edit') ? request.edit : undefined;
             const subject = toolName === undefined ? `Tool call \`${toolCallId}\`` : `Tool \`${toolName}\` (\`${toolCallId}\`)`;
-            const { content, degraded } = degradeContent(descriptor, {
-                markdown: Array.getSomes([Option.fromUndefinedOr(edit?.markdown), Option.some(`${subject} requires approval.`), Option.fromUndefinedOr(summary)]).join('\n\n'),
-                actions: [approve.of({ approvalId }, { label: labels?.approve }), reject.of({ approvalId }, { label: labels?.reject })],
-            });
+            const { content, degraded } = degradeContent(descriptor, { markdown: Array.getSomes([Option.fromUndefinedOr(edit?.markdown), Option.some(`${subject} requires approval.`), Option.fromUndefinedOr(summary)]).join('\n\n'), actions: Conversation.approvalActions(approvalId, labels) });
             const messageId = yield* UndefinedOr.match(edit, { onUndefined: () => Effect.map(chat.post(this.thread, content), ({ id }) => id), onDefined: (part) => Effect.as(chat.edit(this.thread, part.messageId, content), part.messageId) });
             return { messageId, degraded };
         }).pipe(Effect.withSpan('Conversation.requestApproval'));
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const chooseAttachments = (messages: readonly ChatMessage.ChatMessage[], policy: AttachmentPolicy | undefined, canDownload: boolean) => {
+    const { maxSize, maxFiles = Infinity, accept = Function.constTrue } = policy ?? { maxSize: 0 };
+    const maxBytes = ByteSize.toNumberUnsafe(ByteSize.fromInputUnsafe(maxSize));
+    const choose = (remainingFiles: number, attachment: ChatMessage.Attachment) => {
+        const refusals = [
+            [!canDownload, 'Unsupported'],
+            [!accept(attachment), 'Filtered'],
+            [(attachment.size ?? 0) > maxBytes, 'TooLarge'],
+            [remainingFiles <= 0, 'OverLimit'],
+        ] as const;
+        const refusal = Array.findFirst(refusals, ([isRefused]) => isRefused).pipe(Option.map(([, _tag]) => ({ attachment, reason: { _tag } })));
+        return [Option.isSome(refusal) ? remainingFiles : remainingFiles - 1, Result.flip(Result.fromOption(refusal, () => attachment))] as const;
+    };
+    const [, latestFirst] = Array.mapAccum(messages.toReversed(), maxFiles, (remainingFiles, { author, attachments }) => Array.mapAccum(policy === undefined || author.isSelf ? [] : attachments, remainingFiles, choose));
+    return { maxBytes, choices: latestFirst.toReversed() };
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

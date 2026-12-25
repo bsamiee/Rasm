@@ -22,7 +22,8 @@ class Order extends Schema.Opaque<Order, { readonly Order: unique symbol }>()(
 ```
 
 - `Schema.Opaque` stays structural until its brand argument holds a `unique symbol` key, then only `make` and decoders produce `Order`
-- Consumers index the owner or callee (`Order['lines'][number]`, `Parameters<typeof f>[1]`)
+- Consumers index the owner (`Order['lines'][number]`), and records a caller writes down are static schemas of their class
+- `Parameters<typeof f>` fits functions passing the whole argument list of `f` on
 - Unions and plain records stay `const` values read as `typeof U.Type`, and a class serves a brand, members, recursion, or a type callers name
 - `TaggedUnion` derives `cases`, `guards`, `isAnyOf`, `match`, and `matchOrElse`, and `Schema.toTaggedUnion('kind')` derives them over another key
 - `Option.none<A>()` and `HashSet.empty<A>()` type a seed's empty slots, so a fold, `Ref`, or `Stream.paginate` step infers its state unannotated

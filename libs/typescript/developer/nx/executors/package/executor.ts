@@ -17,8 +17,8 @@ const packageArchive = executor(
     }).annotate({ description: 'Writes a deterministic ZIP archive of a source path or dependency outputs, preserving Unix modes and replacing earlier archives' }),
     function* ({ source, outputPath, name, exclude }, { project, root, sources }) {
         const fs = yield* FileSystem.FileSystem;
-        const base = name ?? NxWorkspace.slug(project.name);
-        const destination = name === undefined && extname(outputPath) !== '' ? resolve(root, outputPath) : join(resolve(root, outputPath), extname(base) === '' ? `${base}.zip` : base);
+        const archive = name === undefined || extname(name) === '' ? `${name ?? NxWorkspace.slug(project.name)}.zip` : name;
+        const destination = name === undefined && extname(outputPath) !== '' ? resolve(root, outputPath) : join(resolve(root, outputPath), archive);
         const directory = dirname(destination);
         const shared = Effect.map(sources, (files) => {
             const ancestry = files.map(NxWorkspace.ancestors);
@@ -28,9 +28,9 @@ const packageArchive = executor(
             const { type } = yield* fs.stat(resolve(root, at));
             return type === 'File' ? { files: [at], base: dirname(at) } : { files: (yield* install.files(resolve(root, at))).map((file) => posix.join(at, file)), base: at };
         });
-        const { files, base: from } = yield* source === undefined ? shared : stated(NxWorkspace.normalizeRoot(source));
+        const { files, base } = yield* source === undefined ? shared : stated(NxWorkspace.normalizeRoot(source));
         const omitted = [`**/*${extname(destination)}`, ...exclude].map((glob) => Glob.make(glob, { dot: true }));
-        const entries = files.map((file) => [normalizePath(posix.relative(from, file)), resolve(root, file)] as const);
+        const entries = files.map((file) => [normalizePath(posix.relative(base, file)), resolve(root, file)] as const);
         yield* fs.makeDirectory(directory, { recursive: true });
         const temporary = yield* fs.makeTempFileScoped({ directory });
         yield* ZipArchive.write(

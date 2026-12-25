@@ -5,11 +5,11 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor private final class SupplementalCommandTarget: NSResponder {
+private final class SupplementalCommandTarget: NSResponder {
     struct Registration {
         weak var view: NSView?
         weak var center: CommandCenter?
-        let overlayID: UUID?
+        let overlayID: Overlay.Presentation.ID?
         let depth: Int
         let resolve: @MainActor (Selector, Any?) -> AnyObject?
     }
@@ -106,47 +106,31 @@ public import SwiftUI
     }
 }
 
-private struct SupplementalTargetProbe: NSViewRepresentable {
-    final class Probe: NSView {
-        private var target: SupplementalCommandTarget?
-        private var registration: SupplementalCommandTarget.Registration?
+@MainActor private final class SupplementalAttachment {
+    private var target: SupplementalCommandTarget?
 
-        isolated deinit { target?.unregister(self) }
-
-        override func hitTest(_: NSPoint) -> NSView? { nil }
-
-        func configure(_ registration: SupplementalCommandTarget.Registration?) {
-            self.registration = registration
-            updateTarget()
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            updateTarget()
-        }
-
-        private func updateTarget() {
-            let proposed = registration.flatMap { _ in (unsafe window).map(SupplementalCommandTarget.mounted(in:)) }
-            (target === proposed ? nil : target)?.unregister(self)
-            target = proposed
-            registration.map { proposed?.register($0) }
-        }
+    func attach(_ view: NSView, to window: NSWindow?, as registration: SupplementalCommandTarget.Registration?) {
+        let proposed = registration.flatMap { _ in window.map(SupplementalCommandTarget.mounted(in:)) }
+        (target === proposed ? nil : target)?.unregister(view)
+        target = proposed
+        registration.map { proposed?.register($0) }
     }
+}
 
+private struct SupplementalTargetScope: ViewModifier {
     let resolve: @MainActor (Selector, Any?) -> AnyObject?
     @Environment(\.commandCenter) private var center
     @Environment(\.commandScopeDepth) private var scopeDepth
     @Environment(OverlayController.self) private var overlays: OverlayController?
-    @Environment(\.overlayContext) private var overlayContext
+    @Environment(\.overlayPresentation) private var overlayPresentation
+    @State private var attachment = SupplementalAttachment()
 
-    func makeNSView(context _: Context) -> Probe { Probe(frame: .zero) }
-
-    func updateNSView(_ view: Probe, context _: Context) {
-        let overlayID = overlayContext?.parentID(for: overlays)
-        view.configure(scopeDepth.map { depth in .init(view: view, center: center, overlayID: overlayID, depth: depth, resolve: resolve) })
+    func body(content: Content) -> some View {
+        let overlayID = overlays?.parent(overlayPresentation)
+        content.windowAnchor { [attachment, center, scopeDepth, resolve] view, window in
+            attachment.attach(view, to: window, as: scopeDepth.map { depth in .init(view: view, center: center, overlayID: overlayID, depth: depth, resolve: resolve) })
+        }
     }
-
-    static func dismantleNSView(_ view: Probe, coordinator _: Void) { view.configure(nil) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -155,8 +139,4 @@ extension NSView {
     func commandFrame(in window: NSWindow?) -> CGRect? { window.flatMap { window in (unsafe self.window) === window && !isHiddenOrHasHiddenAncestor ? convert(visibleRect, to: nil) : nil } }
 }
 
-extension View {
-    public func supplementalCommandTarget(_ resolve: @escaping @MainActor (Selector, Any?) -> AnyObject?) -> some View {
-        background { SupplementalTargetProbe(resolve: resolve).allowsHitTesting(false).accessibilityHidden(true) }
-    }
-}
+extension View { public func supplementalCommandTarget(_ resolve: @escaping @MainActor (Selector, Any?) -> AnyObject?) -> some View { modifier(SupplementalTargetScope(resolve: resolve)) } }

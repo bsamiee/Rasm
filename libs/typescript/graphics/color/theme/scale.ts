@@ -1,11 +1,13 @@
 import { spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
-import { Array, Function, Number, Option, Order, Record, Schema, pipe } from 'effect';
+import { Array, Function, Number, Option, Order, Record, Result, Schema, pipe } from 'effect';
 import { Color } from '#/color';
+import { ColorError } from '#/errors';
+import { ViewingConditions } from '#/vision/viewing-conditions';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scale')({ backdrops: Schema.NonEmptyArray(Color), stops: Schema.NonEmptyArray(Color) }) {
+class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scale')({ backdrops: Schema.NonEmptyArray(Color), stops: Schema.NonEmptyArray(Color), viewing: Schema.optionalKey(ViewingConditions) }) {
     static readonly solve = (
         seed: Color,
         {
@@ -13,9 +15,10 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
             targets,
             gamut: name = 'sRGB',
             shift = 0,
-            view,
-        }: { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly targets: Array.NonEmptyReadonlyArray<typeof Color.Contrast.Type>; readonly gamut?: typeof Color.Gamut.Type | undefined; readonly shift?: number; readonly view?: Parameters<Color['margin']>[2] },
-    ): Scale => {
+            viewing,
+        }: { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly targets: Array.NonEmptyReadonlyArray<typeof Color.Contrast.Type>; readonly gamut?: typeof Color.Gamut.Type | undefined; readonly shift?: number; readonly viewing?: ViewingConditions | undefined },
+    ): Result.Result<Scale, ColorError> => {
+        const view = viewing?.view();
         const { [name]: gamut } = Color.gamuts;
         const [anchor, chroma, hue] = seed.to(spaces.OKLCH).coords;
         const share = Option.match(Option.fromNullOr(hue), {
@@ -38,7 +41,7 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
             Order.mapInput(Number.Order, (end: number) => {
                 const color = tone(end);
                 return Array.min(
-                    Array.map(targets, (level) => color.margin(backdrops, level, view)),
+                    Array.map(targets, (level) => color.margin(backdrops, { level, view })),
                     Number.Order,
                 );
             }),
@@ -47,33 +50,37 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
             backdropLightnesses(backdrops),
             Order.mapInput(Number.Order, (lightness: number) => Math.abs(extreme - lightness)),
         );
-        const rawStops = Array.map(targets, (level) =>
-            Option.getOrElse(
-                Color.solve(tone, (color) => color.meetsMinimum(backdrops, level, view), { start, end: extreme }),
-                () => tone(extreme),
+        const reached = Array.map(targets, (level) =>
+            Result.fromOption(
+                Color.solve(tone, (color) => color.meetsMinimum(backdrops, { level, view }), { start, end: extreme }),
+                () => {
+                    const closest = tone(extreme);
+                    const { measure, required, reached: best } = Option.getOrThrow(closest.weakest(backdrops, { level, view }));
+                    return ColorError.of({ _tag: 'Unsolved', measure, required, reached: best }, 'scale', undefined, { closest });
+                },
             ),
         );
-        return Scale.make({
-            backdrops,
-            stops:
-                targets.length === 1
-                    ? rawStops
-                    : pipe(
-                          rawStops,
-                          Array.sortWith(({ coords: [lightness] }) => Math.abs(extreme - (lightness ?? extreme)), Order.flip(Number.Order)),
-                          Array.dedupeWith((self, that) => self.equals(that)),
-                      ),
-        });
+        return Result.map(Result.all(reached), (stops) =>
+            Scale.make({
+                backdrops,
+                stops: pipe(
+                    stops,
+                    Array.sortWith(({ coords: [lightness] }) => Math.abs(extreme - (lightness ?? extreme)), Order.flip(Number.Order)),
+                    Array.dedupeWith((self, that) => self.equals(that)),
+                ),
+                ...(viewing !== undefined && { viewing }),
+            }),
+        );
     };
 
     at(level: typeof Color.Contrast.Type): Option.Option<Color> {
-        return Array.findFirst(this.stops, (color) => color.meetsMinimum(this.backdrops, level));
+        return Array.findFirst(this.stops, (color) => color.meetsMinimum(this.backdrops, { level, view: this.viewing?.view() }));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const backdropLightnesses = Function.memoize((backdrops: Array.NonEmptyReadonlyArray<Color>): Array.NonEmptyReadonlyArray<number> => Array.map(backdrops, (backdrop) => backdrop.to(spaces.OKLCH).coords[0] ?? 0));
+const backdropLightnesses = Function.memoize((backdrops: Array.NonEmptyReadonlyArray<Color>): Array.NonEmptyReadonlyArray<number> => Array.map(backdrops, (backdrop) => backdrop.components(spaces.OKLCH)[0]));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

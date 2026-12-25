@@ -1,13 +1,17 @@
 import { assert, it } from '@effect/vitest';
 import { CloudEvent } from '@rasm/cloudevents/event';
-import { ByteSize, DateTime, Effect, Equal, Option, Result, Schema, SchemaIssue, Tracer } from 'effect';
+import { Arbitrary, ByteSize, DateTime, Effect, Option, Result, Schema, SchemaIssue, Struct, Tracer } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpTraceContext } from 'effect/http';
-import { TestClock } from 'effect/testing';
+import { Assert, TestClock } from 'effect/testing';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Nesting = Schema.TaggedUnion({ Child: {}, Root: {}, Received: { trace: Schema.Literals([0, 1, 2]), root: Schema.Boolean } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -95,6 +99,12 @@ it.each([
     { label: 'raw bytes with default media type', fields: { data: Option.some(Uint8Array.of(1, 2)) }, expected: Option.some({ bytes: Uint8Array.of(1, 2), contentType: 'application/octet-stream' }) },
     { label: 'raw bytes with declared media type', fields: { datacontenttype: 'image/png', data: Option.some(Uint8Array.of(137, 80)) }, expected: Option.some({ bytes: Uint8Array.of(137, 80), contentType: 'image/png' }) },
     { label: 'JSON value with default media type', fields: { data: Option.some({ count: 3 }) }, expected: Option.some({ bytes: encoder.encode('{"count":3}'), contentType: 'application/json' }) },
+    {
+        label: 'text declared in another charset',
+        fields: { datacontenttype: 'text/plain; name="a;charset=b"; charset="ISO-8859-1"; format=flowed', data: Option.some('é') },
+        expected: Option.some({ bytes: Uint8Array.of(0xc3, 0xa9), contentType: 'text/plain;name="a;charset=b";charset=utf-8;format=flowed' }),
+    },
+    { label: 'text declared in UTF-8 by another label', fields: { datacontenttype: 'Text/Plain; Charset=utf8', data: Option.some('é') }, expected: Option.some({ bytes: Uint8Array.of(0xc3, 0xa9), contentType: 'Text/Plain; Charset=utf8' }) },
 ])('encodes event body for $label', ({ fields, expected }) => {
     const body = Result.getOrThrow(CloudEvent.make({ ...required, ...fields }).body());
     assert.deepStrictEqual(body, expected);
@@ -117,6 +127,9 @@ it.each([
     { contentType: 'Application/JSON; charset=UTF-8', bytes: encoder.encode('{"n":1}'), expected: { n: 1 } },
     { contentType: 'application/problem+json', bytes: encoder.encode('{"n":1}'), expected: { n: 1 } },
     { contentType: 'text/plain', bytes: encoder.encode('{"n":1}'), expected: '{"n":1}' },
+    { contentType: 'text/plain; charset=ISO-8859-1', bytes: Uint8Array.of(0xe9), expected: 'é' },
+    { contentType: 'text/plain', bytes: Uint8Array.of(0xef, 0xbb, 0xbf, 0x61), expected: '\uFEFFa' },
+    { contentType: 'application/json', bytes: Uint8Array.of(0xef, 0xbb, 0xbf, 0x31), expected: 1 },
     { contentType: 'application/atom+xml', bytes: encoder.encode('<feed/>'), expected: '<feed/>' },
     { contentType: 'application/vnd.example+protobuf', bytes: encoder.encode('{"n":1}'), expected: encoder.encode('{"n":1}') },
 ])('reads bytes under media type $contentType as $expected', ({ contentType, bytes, expected }) => {
@@ -125,6 +138,7 @@ it.each([
 
 it.each([
     { label: 'invalid JSON', contentType: 'application/json', bytes: encoder.encode('{bad') },
+    { label: 'an unknown charset', contentType: 'text/plain; charset=klingon', bytes: encoder.encode('a') },
     { label: 'invalid UTF-8', contentType: 'text/plain', bytes: Uint8Array.of(0xff, 0xfe) },
 ])('refuses $label under $contentType', ({ contentType, bytes }) => {
     const failure = CloudEvent.decodeData(bytes, contentType).pipe(Result.getFailure, Option.getOrThrow);
@@ -138,8 +152,8 @@ it('compares events by their fields, never by content built from them', () => {
         },
     };
     const first = CloudEvent.make({ ...required, data: Option.some(data) });
-    assert.isTrue(Equal.equals(first, CloudEvent.make({ ...required, data: Option.some(data) })));
-    assert.isFalse(Equal.equals(first, CloudEvent.make({ ...required, id: 'other', data: Option.some(data) })));
+    Assert.equals(first, CloudEvent.make({ ...required, data: Option.some(data) }));
+    Assert.notEquals(first, CloudEvent.make({ ...required, id: 'other', data: Option.some(data) }));
 });
 
 it('measures attribute names, values and data in UTF-8 bytes', () => {
@@ -188,6 +202,25 @@ it.effect(
     Effect.fnUntraced(function* () {
         const [span, forwarded] = yield* traced.withSpan('forward', Effect.all([Effect.currentSpan, CloudEvent.make(required).injectTraceContext()]));
         assert.deepStrictEqual(forwarded.extensions, { traceparent: `00-${parent.traceId}-${span.spanId}-01`, tracestate: 'vendor=value', baggage: 'tenant=acme,tier=gold' });
+    }),
+);
+
+it.effect.prop(
+    'forwards an event under the current trace with the state of that trace alone, however spans nest',
+    { nestings: Arbitrary.array(Arbitrary.schema(Nesting), { maxLength: 5 }) },
+    Effect.fnUntraced(function* ({ nestings }) {
+        const states = ['vendor=zero', 'vendor=one', undefined];
+        const received = states.map((tracestate, trace) => CloudEvent.make({ ...required, extensions: { traceparent: `00-${`${trace + 1}`.repeat(32)}-${parent.spanId}-01`, ...(tracestate !== undefined && { tracestate }) } }));
+        const forwarding = Effect.all([Effect.option(Effect.currentSpan), traced.injectTraceContext()]);
+        const [span, { extensions }] = yield* nestings.reduceRight<typeof forwarding>(
+            (inner, nesting) => Nesting.match(nesting, { Child: () => Effect.withSpan(inner, 'child'), Root: () => Effect.withSpan(inner, 'root', { root: true }), Received: ({ trace, root }) => received[trace]?.withSpan('received', inner, { root }) ?? inner }),
+            forwarding,
+        );
+        const state = nestings.reduce<string | undefined>((held, nesting) => Nesting.match(nesting, { Child: () => held, Root: () => undefined, Received: ({ trace, root }) => (root ? undefined : states[trace]) }), undefined);
+        assert.deepStrictEqual(
+            Struct.omit(extensions, ['baggage']),
+            Option.match(span, { onNone: () => Struct.omit(traced.extensions, ['baggage']), onSome: ({ traceId, spanId }) => ({ traceparent: `00-${traceId}-${spanId}-01`, ...(state !== undefined && { tracestate: state }) }) }),
+        );
     }),
 );
 

@@ -1,7 +1,7 @@
 import { setInitializer } from '@effect/platform-cloudflare/CloudflareDurableObjects';
 import { ATTR_FAAS_CRON, ATTR_FAAS_INVOCATION_START_TIME, ATTR_FAAS_TRIGGER, ATTR_MESSAGING_DESTINATION_NAME, ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_TYPE, FAAS_TRIGGER_VALUE_TIMER, MESSAGING_OPERATION_TYPE_VALUE_PROCESS } from '@opentelemetry/semantic-conventions/incubating';
 import { env } from 'cloudflare:workers';
-import { Cause, ConfigProvider, Context, DateTime, Deferred, Duration, Effect, Exit, Function, Layer, Option, Predicate, Record, References, Scheduler, Schema, Scope } from 'effect';
+import { Cause, ConfigProvider, Context, DateTime, Deferred, Duration, Effect, Exit, Function, Layer, Option, Predicate, Record, References, Scheduler, Schema, Scope, type Types } from 'effect';
 import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer, type HttpServerRequest, type HttpServerResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
 
@@ -28,7 +28,7 @@ class CloudflareWorker extends Context.Service<CloudflareWorker, ExecutionContex
             readonly queue?: {
                 readonly schema: S;
                 readonly work: (body: S['Type'], delivery: Pick<Message, 'id' | 'attempts' | 'timestamp'> & { readonly queue: string; readonly retry: (options?: QueueRetryOptions) => void; readonly ack: () => void }) => Effect.Effect<unknown, EQ, R | CloudflareWorker | Scope.Scope>;
-                readonly concurrency?: number;
+                readonly concurrency?: Types.Concurrency;
                 readonly onDecodeError?: (error: Schema.SchemaError, message: Message) => Effect.Effect<void, EQ, R | CloudflareWorker | Scope.Scope>;
             };
             readonly tail?: (events: readonly TraceItem[]) => Effect.Effect<unknown, ET, R | CloudflareWorker | Scope.Scope>;
@@ -42,17 +42,17 @@ class CloudflareWorker extends Context.Service<CloudflareWorker, ExecutionContex
             Effect.gen(function* () {
                 const router = yield* Deferred.make<Context.Context<never>>();
                 const routes = yield* HttpRouter.use(() => Effect.contextWith((context: Context.Context<never>) => Deferred.succeed(router, context))).pipe(Layer.provideMerge(handlers.fetch ?? Layer.empty), Layer.provide(HttpServer.layerServices), HttpRouter.toHttpEffect);
-                const served = handlers.fetchMiddleware?.(routes) ?? routes;
+                const handled = handlers.fetchMiddleware?.(routes) ?? routes;
                 const app = Effect.gen(function* () {
                     const { promise, resolve } = Promise.withResolvers<void>();
                     (yield* PendingTasks).add(promise);
                     yield* Effect.addFinalizer(() => Effect.sync(resolve));
-                    return yield* served;
+                    return yield* handled;
                 });
                 return HttpEffect.toWebHandlerWith<never, Effect.Services<typeof app>, never>(yield* Deferred.await(router))(app, handlers.disableLogger === true ? HttpMiddleware.baggage : Function.flow(HttpMiddleware.logger, HttpMiddleware.baggage));
             }),
         ).pipe(Layer.provideMerge(services));
-        const ready = setInitializer(() =>
+        const buildServices = setInitializer(() =>
             Effect.gen(function* () {
                 const scope = yield* Scope.make();
                 return yield* graph.pipe(
@@ -65,7 +65,7 @@ class CloudflareWorker extends Context.Service<CloudflareWorker, ExecutionContex
         const invoke = <A, EI>(execution: ExecutionContext, effect: Effect.Effect<A, EI, Layer.Success<typeof graph> | CloudflareWorker | PendingTasks | Scope.Scope>): Promise<A> =>
             Effect.gen(function* () {
                 const pending = new Set<Promise<unknown>>();
-                const invocation = (yield* Effect.promise(() => ready(env))).pipe(Context.add(CloudflareWorker, execution), Context.add(PendingTasks, pending));
+                const invocation = (yield* Effect.promise(() => buildServices(env))).pipe(Context.add(CloudflareWorker, execution), Context.add(PendingTasks, pending));
                 const scope = yield* Scope.make('parallel');
                 const exit = yield* effect.pipe(Scope.provide(scope), Effect.provideContext(invocation), Effect.exit);
                 execution.waitUntil(
@@ -127,7 +127,7 @@ class CloudflareWorker extends Context.Service<CloudflareWorker, ExecutionContex
                                         attributes: { [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS, [ATTR_MESSAGING_DESTINATION_NAME]: batch.queue, [ATTR_MESSAGING_MESSAGE_ID]: message.id, 'cloudflare.queue.attempts': message.attempts },
                                     }),
                                 ),
-                            { concurrency: queue.concurrency ?? 4, discard: true },
+                            { concurrency: queue.concurrency ?? 'unbounded', discard: true },
                         ),
                     ),
             }),
@@ -149,19 +149,15 @@ class CloudflareWorker extends Context.Service<CloudflareWorker, ExecutionContex
 const ENV_CONFIG = ConfigProvider.layer(
     Effect.sync(() => {
         const bindings: Record.ReadonlyRecord<string, unknown> = { ...env };
-        const secrets = Record.filter(
-            bindings,
-            (value): value is SecretsStoreSecret => Predicate.hasProperty(value, 'get') && Predicate.isFunction(value.get) && value.get.length === 0 && ['put', 'head', 'delete', 'list', 'idFromName', 'create', 'fetch', 'connect', 'send', 'prepare'].every((member) => !(member in value)),
-        );
         return ConfigProvider.fromEnvRecord(Record.filter(bindings, Predicate.isString)).pipe(
             ConfigProvider.orElse(ConfigProvider.fromUnknown(Record.filter(bindings, (value) => Predicate.isNumber(value) || Predicate.isBoolean(value) || (Predicate.isObjectOrArray(value) && [Object.prototype, Array.prototype, null].includes(Reflect.getPrototypeOf(value)))))),
             ConfigProvider.orElse(
                 ConfigProvider.make((path) => {
                     const key = path.join('_');
-                    return Option.match(Record.get(secrets, key), {
-                        onNone: () => Effect.undefined,
-                        onSome: (secret) => Effect.tryPromise({ try: () => secret.get(), catch: (cause) => new ConfigProvider.SourceError({ message: `Failed to read Secrets Store binding ${key}`, cause }) }).pipe(Effect.map(ConfigProvider.makeValue)),
-                    });
+                    return Option.match(
+                        Option.filter(Record.get(bindings, key), (value): value is SecretsStoreSecret => Predicate.hasProperty(value, 'get') && Predicate.isFunction(value.get)),
+                        { onNone: () => Effect.undefined, onSome: (secret) => Effect.tryPromise({ try: () => secret.get(), catch: (cause) => new ConfigProvider.SourceError({ message: `Failed to read Secrets Store binding ${key}`, cause }) }).pipe(Effect.map(ConfigProvider.makeValue)) },
+                    );
                 }),
             ),
         );

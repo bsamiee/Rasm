@@ -15,7 +15,7 @@ Ranges and enumerations come from each host object model, localized names from r
 - [03]-[PREMIERE](references/premiere.md): Premiere Pro action transactions, events, projects, export, and Media Encoder
 - [04]-[AFTEREFFECTS](references/aftereffects.md): After Effects UXP DOM, 1-based collections, undo groups, dialog suppression, and frame export
 - [05]-[ILLUSTRATOR](references/illustrator.md): Illustrator UXP loading, DOM identity, capture, ExtendScript object model, and error codes
-- [06]-[EXTENDSCRIPT](references/extendscript.md): ES3 compilation pipeline, ES5 polyfills, AST rewrites, and Apple event reply envelopes
+- [06]-[EXTENDSCRIPT](references/extendscript.md): ES3 compilation pipeline, ES5 polyfills, AST rewrites, and Apple event replies
 - [07]-[ACROBAT](references/acrobat.md): Acrobat SpiderMonkey 24 runtime, CARO Apple events, and dialog-suppression membranes
 
 ## [01]-[HOSTS]
@@ -57,13 +57,15 @@ UXP context lifetime:
 
 UXP runtime differences:
 - CJS bundles set `codeSplitting: false`, `minify: { mangle: false }`, and strip `adobe:` prefixes through output `paths`
-- `chrome118` holds `Object.groupBy` and regex flag `v`, and lacks iterator helpers, `Promise.withResolvers`, `Set` algebra methods, and `using`
+- `chrome118` holds `Object.groupBy` and regex flag `v`, and lacks `using`, iterator helpers, `Promise.withResolvers`, `Promise.try`, and `Set` algebra methods. `@rasm/uxp/host` adds all but `using`
 - Hosts withhold `node:*`, `Buffer`, `MessageChannel`, `Worker`, and `structuredClone`
 - `effect` supplies `Array` for iterator helpers, `DateTime` for `Temporal`, `Predicate.isError`, and `Base64` and `Hex` (`effect/encoding`)
-- `URL.canParse` requires `core-js/modules/web.url.can-parse.js`; `TextEncoder` and `TextDecoder` inject from `@exodus/bytes/encoding-lite.js`
+- `URL.canParse` requires `core-js/modules/web.url.can-parse.js`; `TextEncoder` and `TextDecoder` inject from `@exodus/bytes/encoding-lite.js`, or from `encoding.js` for Shift JIS, Big5 and GB18030
 - `process.hrtime.bigint` returns a number, and nanosecond reads of Effect's default `Clock` throw on it
 - `fs` holds synchronous reads, `writeFileSync` (call on default import), and `lstatSync`, omitting `existsSync`, `mkdirSync`, `statSync`
 - `fs.lstatSync` throws raw numeric `-2` for missing paths while `fs.readFileSync` throws `{ code: -2 }`
+- `fs` reports libuv error numbers, which differ on Windows (missing path `-4058`)
+- Styles take named, hex, `rgb`, `rgba`, `hsl`, and `hsla` colors
 - `path` is a function with `resolve` and `basename`; Effect's POSIX `Path` service converts `file:` URLs, escaping `%`, `#`, `?`, and space
 - Plugin `main` runs as a classic script, where top-level `await` fails, WebAssembly dependencies loading through it included
 - Work outlasting a call belongs in a plugin; state a script persists sits in a document, file, or storage entry
@@ -104,34 +106,47 @@ const hostLayer = Layer.mergeAll(
     Socket.layerWebSocketConstructorGlobal,
 );
 
-const serve = <S = never, E = never, F = never>({
-    layer,
-    commands = {},
-    panels = {},
-}: {
-    readonly layer: Layer.Layer<S, E, Path.Path | Socket.WebSocketConstructor>;
-    readonly commands?: Record.ReadonlyRecord<string, Effect.Effect<void, F, NoInfer<S>>>;
-    readonly panels?: Record.ReadonlyRecord<string, (root: HTMLElement) => Effect.Effect<void, F, NoInfer<S> | Scope.Scope>>;
-}): void => {
+interface Panel<F, R> {
+    readonly show: (root: HTMLElement) => Effect.Effect<void, F, R | Scope.Scope>;
+    readonly menu?: readonly { readonly id: string; readonly label: string; readonly run: Effect.Effect<void, F, R> }[];
+}
+
+const serve = <S = never, E = never, F = never>(
+    layer: Layer.Layer<S, E, Path.Path | Socket.WebSocketConstructor>,
+    {
+        commands = {},
+        panels = {},
+    }: {
+        readonly commands?: Record.ReadonlyRecord<string, Effect.Effect<void, F, NoInfer<S>>>;
+        readonly panels?: Record.ReadonlyRecord<string, Panel<F, NoInfer<S>>>;
+    },
+): void => {
     const runtime = layer.pipe(Layer.tapCause(Effect.logError), Layer.provideMerge(hostLayer), ManagedRuntime.make);
     const running = FiberMap.make<string, void, F | Schema.SchemaError>().pipe(Scope.provide(runtime.scope), Effect.runSync);
     const start = (id: string, work: Effect.Effect<void, F | Schema.SchemaError, S>) =>
         Effect.andThen(
             FiberMap.remove(running, id),
-            FiberMap.run(running, id, Effect.tapCauseIf(work, Predicate.not(Cause.hasInterruptsOnly), Effect.logError)),
+            FiberMap.run(running, id, Effect.tapCauseIf(work, Predicate.not(Cause.hasInterruptsOnly), Effect.logError), { startImmediately: false }),
         );
+    const run = (id: string, work: Effect.Effect<void, F, S>) => runtime.runPromise(Effect.flatMap(start(id, work), Fiber.join));
     const stop = (id: string) => () => runtime.runPromise(FiberMap.remove(running, id));
     Reflect.apply(entrypoints.setup, entrypoints, [
         {
             plugin: { create: () => runtime.runPromise(Effect.void) },
-            commands: Record.map(commands, (command, id) => ({
-                run: () => runtime.runPromise(Effect.flatMap(start(id, command), Fiber.join)),
-                cancel: stop(id),
-            })),
-            panels: Record.map(panels, (panel, id) => {
+            commands: Record.map(commands, (command, id) => ({ run: () => run(id, command), cancel: stop(id) })),
+            panels: Record.map(panels, ({ show, menu = [] }, id) => {
                 const decodeRoot = Schema.decodeUnknownEffect(Schema.instanceOf(HTMLElement));
-                const mount = flow(decodeRoot, Effect.flatMap(panel), Effect.andThen(Effect.never), Effect.scoped);
-                return { show: (root?: unknown) => runtime.runPromise(Effect.asVoid(start(id, mount(root)))), hide: stop(id) };
+                const mount = flow(decodeRoot, Effect.flatMap(show), Effect.andThen(Effect.never), Effect.scoped);
+                return {
+                    show: (root?: unknown) => runtime.runPromise(Effect.asVoid(start(id, mount(root)))),
+                    hide: stop(id),
+                    menuItems: menu.map(({ run: _, ...item }) => item),
+                    invokeMenu: (chosen: string) =>
+                        Option.match(Array.findFirst(menu, (item) => item.id === chosen), {
+                            onNone: () => Promise.resolve(),
+                            onSome: (item) => run(`${id}/${chosen}`, item.run),
+                        }),
+                };
             }),
         } satisfies Pick<Parameters<typeof entrypoints.setup>[0], 'plugin' | 'commands' | 'panels'>,
     ]);
@@ -143,6 +158,8 @@ Entry point rules:
 - `Layer.provideMerge` keeps `hostLayer` in runtime context, so commands and panels read its `Clock` and log to stderr
 - `NoInfer<S>` makes `layer` the source of every service commands and panels require
 - `FiberMap.remove` awaits finalizers of an id's prior run before its rerun or next `show` starts
+- `startImmediately: false` registers a fiber before its first step, so a cancel during that step ends it
+- `menuItems` fills a panel's flyout menu, and `invokeMenu` receives the id of the item chosen
 - Panel bodies fork listener work through `FiberSet.makeRuntime`, and `hide` closes their scope, interrupting every forked fiber
 - Plugin records declare no `destroy` handler; InDesign invokes unload callbacks on its held main thread, where DOM calls or scope releases deadlock
 - `Reflect.apply` passes `entrypoints.setup` its receiver, as typings merge its argument with `getCommand` and `getPanel`
@@ -230,9 +247,10 @@ Object models come from each host's declared source:
 |  [03]   | Premiere Pro  | `@adobe/premierepro`, installed `ScriptingAPIManifest.json` as cross-check                         |
 |  [04]   | Media Encoder | Installed `ScriptingAPIManifest.json`, AdobeDocs `uxp-media-encoder`                               |
 |  [05]   | After Effects | AdobeDocs `uxp-after-effects` (omits enumerations)                                                 |
-|  [06]   | Illustrator   | Newest `Illustrator*/omv.xml` under `/Library/Application Support/Adobe/Scripting Dictionaries CC`, `types-for-adobe` `shared/` for core JavaScript and ScriptUI |
+|  [06]   | Illustrator   | Newest `Illustrator*/omv.xml` under `/Library/Application Support/Adobe/Scripting Dictionaries CC` |
 |  [07]   | Acrobat       | AdobeDocs `acrobat-pdfl-sdk` `jsapiref`, `acrohelp` parameter help                                 |
 
+- `types-for-adobe` `shared/` declares core JavaScript and ScriptUI, which Illustrator's `omv.xml` omits
 - `OSACopyScriptingDefinitionFromURL` opens apps with dynamic dictionaries (InDesign, Illustrator) and can emit XInclude references
 - InDesign `show`, `reveal in system`, and `reveal in Bridge`, Acrobat `bring to front`, and Premiere Pro `editoriginal` activate their host
 
@@ -293,8 +311,19 @@ const writeFields = (target: object, values: object): Effect.Effect<readonly str
 
 - `Object.assign` throws on every refused write, where `Reflect.set` returns `false` for getter-only fields and `true` for absent keys
 - `isPlainRecord` recurses plain nested records into host preference objects and assigns DOM objects, arrays, and enumerators whole
-- Evaluated source ends with `//# sourceURL=<name>`, and a scoped `Error.prepareStackTrace` installed before compilation reads its line numbers
-- Scope bindings enter evaluated source via `new Function('{ <keys> }', 'return eval(arguments[1])')`
+- Evaluated source ends with `//# sourceURL=<name>` with a name random per call, and its line follows that name in `error.stack`
+- Hooks on `Error.prepareStackTrace` break under concurrent bodies, as the first to end removes the hook the others need
+- `evaluate` gives source its scope through constant text, as a parameter list built from scope names runs a name such as `a = b()`
+- Scope functions called by their name receive the scope as `this`, so a host function is bound before it enters
+
+```ts
+const evaluate = (scope: Record.ReadonlyRecord<string, unknown>, source: string): unknown =>
+    Reflect.apply(
+        new Function('with (arguments[0]) { return (function () { return eval(arguments[0]); })(arguments[1]); }'),
+        undefined,
+        [{ __proto__: null, ...scope }, source],
+    );
+```
 
 ## [07]-[SCOPES_AND_UNDO]
 
@@ -336,6 +365,42 @@ Each host groups mutations into one undo step through one call:
 |  [04]   | Illustrator   | One `do javascript` call                          | Synchronous source      | One step per call               |
 |  [05]   | After Effects | `app.beginUndoGroup(label)`, `app.endUndoGroup()` | Synchronous calls       | One step per group, no rollback |
 
+`commit` runs a body inside the synchronous step its host opens and answers its typed failure, which the host replaces with its own:
+
+```ts
+const commit = <A, E, R>(
+    label: string,
+    step: (run: () => void) => void,
+    body: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | HostError, R> =>
+    Effect.gen(function* () {
+        const services = yield* Effect.context<R>();
+        const ended = MutableRef.make(Option.none<Exit.Exit<A, E | HostError>>());
+        const awaited = HostError.refused(label)(new Cause.IllegalArgumentError('body awaits inside a synchronous undo step'));
+        const stepped = yield* Effect.try({
+            try: () => {
+                step(() => {
+                    const fiber = Effect.runForkWith(services)(body, { scheduler: new Scheduler.MixedScheduler('sync') });
+                    fiber.currentDispatcher.flush();
+                    const exit: Exit.Exit<A, E | HostError> = fiber.pollUnsafe() ?? Exit.fail(awaited);
+                    fiber.interruptUnsafe();
+                    fiber.currentDispatcher.flush();
+                    MutableRef.set(ended, Option.some(exit));
+                    Option.map(Exit.getCause(exit), (cause) => {
+                        throw Cause.squash(cause);
+                    });
+                });
+            },
+            catch: HostError.refused(label),
+        }).pipe(Effect.exit);
+        return yield* Option.match(MutableRef.get(ended), {
+            onNone: () => Effect.andThen(stepped, HostError.refused(label)()),
+            onSome: (exit) => Effect.flatMap(exit, (value) => Effect.as(stepped, value)),
+        });
+    });
+```
+
+- `commit` throws a failed body's cause inside the step, so a host with rollback takes its edits back
+- Bodies that await are interrupted and refused before their step closes, so none edits outside it
 - Network, file, and decode work completes before an undo step opens and enters as plain data
-- Awaited work scheduled inside a synchronous body runs after its step closes, where rejections roll back no edits
 - Reads needing no undo step run outside these calls where their host permits

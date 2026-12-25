@@ -1,9 +1,10 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
+import { FeedbackProgress } from '@rasm/web-ui/feedback/progress';
 import { Choice } from '@rasm/web-ui/form/choice';
+import type { Localized } from '@rasm/web-ui/localization';
 import { Array, ByteSize, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { Mime } from 'effect/http';
-import type { Html } from 'effect/ui/html';
-import { Button, FileDrop, type FileDropRejectReason, Progress } from 'effect/ui/kit';
+import { Button, FileDrop, type FileDropRejectReason } from 'effect/ui/kit';
 import { EditorState } from '#/editor/state';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
@@ -12,15 +13,16 @@ import { Portfolio } from '#/model/portfolio';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const uploadProgress = EditorState.UploadStatus.match({
-    Queued: () => ({ value: 0, valueText: 'Queued' }),
-    Reading: () => ({ value: null, valueText: 'Reading file…' }),
+    Queued: () => ({ value: 0, text: 'Queued' }),
+    Waiting: () => ({ value: 0, text: 'Waiting for other uploads' }),
+    Reading: () => ({ value: null, text: 'Reading file…' }),
     Uploading: ({ uploaded, total }) => {
         const value = ByteSize.isZero(total) ? null : Math.min(100, (ByteSize.toNumberUnsafe(uploaded) / ByteSize.toNumberUnsafe(total)) * 100);
-        return { value, valueText: value === null ? 'Uploading…' : `Uploading ${Math.round(value)}%` };
+        return { value, text: value === null ? 'Uploading…' : `Uploading ${Math.round(value)}%` };
     },
-    Saving: () => ({ value: null, valueText: 'Saving file…' }),
-    Done: () => ({ value: 100, valueText: 'Uploaded' }),
-    Failed: ({ message }) => ({ value: 0, valueText: message }),
+    Saving: () => ({ value: null, text: 'Saving file…' }),
+    Done: () => ({ value: 100, text: 'Uploaded' }),
+    Failed: ({ message }) => ({ value: 0, text: message, tone: 'danger' as const }),
 });
 
 const UploadMenu = ActionMenu.of(EditorState.UploadItem);
@@ -30,7 +32,7 @@ const SheetsMenu = ActionMenu.of(Schema.Struct({ entry: Portfolio.Entry.fields.i
 const DestinationChoice = Choice.of(EditorState.UploadDestination);
 
 const Uploads = <Msg>(
-    h: Html.H<Msg>,
+    h: Localized<Msg>,
     options: {
         readonly assets: typeof Asset.Library.Service;
         readonly entries: readonly (typeof Portfolio.Entry)['Type'][];
@@ -39,13 +41,13 @@ const Uploads = <Msg>(
         readonly notices: readonly string[];
         readonly selectedId: string | null;
         readonly onDestination: (target: typeof EditorState.UploadDestination.Type) => Msg;
-        readonly onSelectFile: (id: string | null) => Msg;
-        readonly onFileDestination: (id: string, target: typeof EditorState.UploadDestination.Type) => Msg;
+        readonly onSelectFile: (id: typeof Asset.Id.Type | null) => Msg;
+        readonly onFileDestination: (id: typeof Asset.Id.Type, target: typeof EditorState.UploadDestination.Type) => Msg;
         readonly onPicked: (files: readonly File[]) => Msg;
         readonly onRejected: (reason: FileDropRejectReason, files: readonly File[]) => Msg;
         readonly onStartAll: Msg;
-        readonly onRetry: (id: string) => Msg;
-        readonly onRemove: (id: string) => Msg;
+        readonly onRetry: (id: typeof Asset.Id.Type) => Msg;
+        readonly onRemove: (id: typeof Asset.Id.Type) => Msg;
         readonly onClearDone: Msg;
         readonly onPlace: (entryId: (typeof Portfolio.Entry)['Type']['id'], assetId: typeof Asset.Id.Type) => Msg;
     },
@@ -54,7 +56,7 @@ const Uploads = <Msg>(
     const targets = Array.make(
         { value: EditorState.UploadDestination.cases.Library.make({}), label: 'Library' },
         { value: EditorState.UploadDestination.cases.Hero.make({}), label: 'Hero (one file)' },
-        ...entries.map((entry) => ({ value: EditorState.UploadDestination.cases.Entry.make({ id: entry.id }), label: Labels.joinDetails([Labels.entryTitle(entry), String.capitalize(entry.kind)]) })),
+        ...entries.map((entry) => ({ value: EditorState.UploadDestination.cases.Entry.make({ id: entry.id }), label: Labels.joinDetails([Portfolio.Entry.label(entry), String.capitalize(entry.kind)]) })),
     );
     const control = targets.length > 3 ? 'select' : 'radios';
     const byId = Record.fromIterableWith(targets, (option) => [EditorState.destinationKey(option.value), option]);
@@ -63,7 +65,7 @@ const Uploads = <Msg>(
     const documents = Array.filterMap(files, ({ status, destination: target }) => {
         const asset = EditorState.UploadStatus.guards.Done(status) ? assets[status.asset] : undefined;
         const entry = entries.find((candidate) => target._tag === 'Entry' && candidate.id === target.id);
-        return Asset.guards.pdf(asset) && entry !== undefined ? Result.succeed({ value: { entry: entry.id, asset: asset.id }, label: Labels.joinDetails([asset.name, Labels.entryTitle(entry)]) }) : Result.failVoid;
+        return Asset.guards.pdf(asset) && entry !== undefined ? Result.succeed({ value: { entry: entry.id, asset: asset.id }, label: Labels.joinDetails([asset.name, Portfolio.Entry.label(entry)]) }) : Result.failVoid;
     });
     const selectedFile = selectedId === null ? undefined : files.find((item) => item.id === selectedId);
     return [
@@ -85,10 +87,10 @@ const Uploads = <Msg>(
             .class('uploads')
             .attr('data-stack', 'xs')
             .children(
-                h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Array.map(Asset.mediaTypes, (type) => Mime.getExtension(type))).map(String.toUpperCase), { type: 'disjunction' }), `Up to ${Labels.format.bytes(Asset.limit)} per file`])),
+                h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Array.map(Asset.mediaTypes, (type) => Mime.getExtension(type))).map(String.toUpperCase), { type: 'disjunction' }), `Up to ${Labels.format.bytes(Asset.maxSize)} per file`])),
                 FileDrop(h, {
                     key: 'portfolio-file-drop',
-                    props: { accept: [...Asset.mediaTypes], multiple: true, maxSize: Asset.limit },
+                    props: { accept: [...Asset.mediaTypes], multiple: true, maxSize: Asset.maxSize },
                     onEmit: { Picked: ({ files: picked }) => onPicked(picked), Rejected: ({ reason, files: rejected }) => onRejected(reason, rejected) },
                     view: (drop) =>
                         drop
@@ -113,14 +115,7 @@ const Uploads = <Msg>(
                                       .attr('data-row', 'between')
                                       .children(
                                           h.div.class('upload-meta').children(h.span.class('asset-name', 'caption').children(item.file.name), h.span.class('meta', 'meta-line').children(Labels.joinDetails([Labels.format.bytes(ByteSize.bytes(item.file.size)), labelOf(item.destination)]))),
-                                          Progress(h, {
-                                              key: `progress-${item.id}`,
-                                              props: uploadProgress(item.status),
-                                              view: (progress) =>
-                                                  progress
-                                                      .root(h.div.class('upload-progress').attr('aria-label', `${item.file.name} upload progress`))
-                                                      .children(progress.value(h.span.class('meta', 'meta-line').attr('data-progress-value', '')), progress.track(h.div.attr('data-progress-track', '')).children(progress.indicator(h.div.attr('data-progress-indicator', '')))),
-                                          }),
+                                          h.div.class('upload-progress').children(FeedbackProgress(h, { label: `${item.file.name} upload progress`, labels: 'value', maximum: 100, ...uploadProgress(item.status) })),
                                           h.div.attr('data-row', '').children(
                                               EditorState.UploadStatus.guards.Failed(item.status)
                                                   ? Button(h, { onPress: onRetry(item.id) })

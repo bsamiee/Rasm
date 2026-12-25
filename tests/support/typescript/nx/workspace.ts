@@ -8,14 +8,14 @@ import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TaskGraph, type TaskGraphExecutor, type Tree, workspaceRoot } from '@nx/devkit';
 import { type FileMapCache, getExecutorNameForTask, getLastValueFromAsyncIterableIterator, readNxJsonFromDisk } from '@nx/devkit/internal';
 import { Reach } from '@rasm/nx/reach';
-import { Release } from '@rasm/nx/release';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
-import { ExitError } from '@rasm/process/errors';
+import { ProcessError } from '@rasm/process/errors';
+import { runProcess } from '@rasm/process/run';
 import { Array, Cause, DateTime, Duration, Effect, Formatter, Option, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Zip } from 'effect/encoding';
 import type { VersionActions } from 'nx/release';
+import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { LoadedNxPlugin, resolveImplementation, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
 import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
 import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
@@ -92,8 +92,11 @@ class Workspace {
     get #scope() {
         return CaseScope.at(this.root, this.#environment);
     }
+    capture<A>(operation: () => Promise<A>): Promise<A> {
+        return CaseScope.print(this.#scope, operation);
+    }
     get printed() {
-        return CaseScope.printed(this.#scope);
+        return Option.getOrThrowWith(CaseScope.printed(this.#scope), () => new Cause.NoSuchElementError('No executor ran in this case'));
     }
 
     [Symbol.dispose]() {
@@ -204,7 +207,7 @@ class Workspace {
 
     run(...call: Parameters<Workspace['spawned']>) {
         const [file, args, { cwd, env, timeout }] = this.spawned(...call);
-        return run([file, ...args], { cwd, env, extendEnv: false }).pipe(Effect.timeout(timeout), Runtime);
+        return Runtime(runProcess([file, ...args], { cwd, env, extendEnv: false }).pipe(Effect.timeout(timeout)));
     }
 
     // --- [GRAPH]
@@ -218,7 +221,7 @@ class Workspace {
                     const processes = matchError
                         .causes(error)
                         .filter(isExit)
-                        .flatMap(({ subject, cwd = '.', reason, stdout, stderr }) => [`process: ${subject}`, `cwd: ${cwd}`, `status: ${reason._tag === 'Exited' ? reason.code : reason.signal}`, `stdout: ${stdout.trim()}`, `stderr: ${stderr.trim()}`]);
+                        .flatMap(({ subject, cwd = '.', reason, stdout, stderr }) => [`process: ${subject}`, `cwd: ${cwd}`, `status: ${Formatter.format(reason)}`, `stdout: ${stdout.trim()}`, `stderr: ${stderr.trim()}`]);
                     return new Cause.UnknownError(error, [...stated, ...processes].join('\n').replaceAll(this.root, '.'));
                 },
             });
@@ -321,7 +324,7 @@ class Workspace {
     execute<O, R>(executor: (options: O, context: ExecutorContext) => AsyncIterable<R>, task: Task, overrides?: object): Promise<R>;
     execute<O>(executor: (options: O, context: ExecutorContext) => Promise<{ readonly success: boolean }> | AsyncIterable<{ readonly success: boolean }>, task: Task, overrides?: object): Promise<{ readonly success: boolean }>;
     execute<O, R>(executor: (options: O, context: ExecutorContext) => Promise<R> | AsyncIterable<R>, task: Task, overrides: object = {}): Promise<R | { readonly success: boolean }> {
-        return CaseScope.print(this.#scope, async () => {
+        return this.capture(async () => {
             const { tasks, rows } = scheduled(task);
             const stamped = await this.#stamp(task.graph, tasks, rows);
             const running = Array.map(rows, (row): Promise<R | { readonly success: boolean }> => {
@@ -332,7 +335,7 @@ class Workspace {
                 const ran = native
                     ? runCommands({ __unparsed__: [], ...options }, context)
                           .then((started) => started.getResults())
-                          .then(({ code, terminalOutput }) => (code === 0 ? { success: true } : Promise.reject(new AggregateError([ExitError.of({ subject: row.id, reason: { _tag: 'Exited', code }, stdout: terminalOutput, stderr: '' })], terminalOutput))))
+                          .then(({ code, terminalOutput }) => (code === 0 ? { success: true } : Promise.reject(new AggregateError([ProcessError.of({ _tag: 'Exited', code }, row.id, undefined, { stdout: terminalOutput, stderr: '' })], terminalOutput))))
                     : executor(options, context);
                 return Symbol.asyncIterator in ran ? getLastValueFromAsyncIterableIterator(ran) : ran;
             });
@@ -357,7 +360,7 @@ class Workspace {
             const left = removeTasksFromTaskGraph(stamped, [...passed, ...Reach.from(failed, (task) => dependents[task] ?? [])]);
             return results.length === 0 || Record.isEmptyRecord(left.tasks) ? results : [...results, ...(await complete(left))];
         };
-        return CaseScope.print(this.#scope, () => complete(taskGraph)).then(Record.fromEntries);
+        return this.capture(() => complete(taskGraph)).then(Record.fromEntries);
     }
 
     // --- [RELEASE]
@@ -367,8 +370,8 @@ class Workspace {
         { tree, graph, project, release = { projects: [project], projectsRelationship: 'independent' } }: { readonly tree: Tree; readonly graph: ProjectGraph; readonly project: string; readonly release?: NxJsonConfiguration['release'] | undefined },
     ) {
         return Effect.gen(function* () {
-            const nxReleaseConfig = yield* Release.config({ projectGraph: graph, nxJsonConfiguration: { release } });
-            const [node, [name, group]] = yield* Effect.fromOption(Option.all([Record.get(graph.nodes, project), Record.findFirst(nxReleaseConfig.groups, ({ projects }) => projects.includes(project))]), () => new Cause.NoSuchElementError(`${project} is no project of one release group`));
+            const { nxReleaseConfig } = yield* Effect.promise(() => createNxReleaseConfig(graph, {}, release));
+            const [node, [name, group]] = yield* Effect.fromOption(Option.all([Record.get(graph.nodes, project), Record.findFirst(nxReleaseConfig?.groups ?? {}, ({ projects }) => projects.includes(project))]), () => new Cause.NoSuchElementError(`${project} is no project of one release group`));
             const actions = new Actions({ ...Struct.omit(group, ['docker']), name, resolvedVersionPlans: false }, node, { ...group.version, versionActionsOptions: node.data.release?.version?.versionActionsOptions ?? group.version.versionActionsOptions, manifestRootsToUpdate: [], dockerOptions: {} });
             yield* Effect.promise(() => actions.init(tree));
             return actions;
@@ -399,7 +402,7 @@ const decodeManifest = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.Str
 
 const packageNodes = (versions: Record.ReadonlyRecord<string, string>): NonNullable<ProjectGraph['externalNodes']> => Record.mapEntries(versions, (version, packageName) => [`npm:${packageName}`, { type: 'npm', name: `npm:${packageName}`, data: { packageName, version } }]);
 
-const isExit = Schema.is(ExitError);
+const isExit = Schema.is(ProcessError);
 const Failure = Schema.Struct({ message: Schema.String });
 const decodeFailure = Schema.decodeUnknownOption(Schema.Struct({ ...Failure.fields, errors: Failure.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 

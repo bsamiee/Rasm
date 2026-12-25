@@ -1,60 +1,54 @@
 import { SourceMap } from 'node:module';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { transformSync } from '@swc/wasm';
-import { type AnyNode, parse } from 'acorn';
-import { full } from 'acorn-walk';
-import { Array, Chunk, Effect, Match, MutableRef, Option, Order, Record, Result, Schema, Struct } from 'effect';
-import { protectCompatibility } from 'extendscript-compat';
+import { parse } from 'acorn';
+import { simple } from 'acorn-walk';
+import { Effect, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { findRegExpRisks, protectCompatibility } from 'extendscript-compat';
+import { MagicString } from 'magic-string';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const DIAGNOSTIC = /^ +x (?<message>[^\n]+)\n +,-\[[^\n]+:(?<line>\d+):\d+\]/v;
 const reserved = new Map<string, boolean>();
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Line = Schema.String.check(Schema.isPattern(/^[^\n]+$/v));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeDiagnostic = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['  x ', Line, '\n', Schema.String.check(Schema.isPattern(/^ +$/v)), ',-[', Line, ':', Schema.Int, ':', Schema.Int, ']', Schema.String]));
-const decodeMapping = Schema.decodeEffect(
-    Schema.fromJsonString(
-        Schema.Struct({
-            version: Schema.Int,
-            mappings: Schema.String,
-            ...Struct.Record(['sources', 'sourcesContent', 'names'], Schema.String.pipe(Schema.Array, Schema.mutable, Schema.withDecodingDefaultKey(Effect.sync(() => [])))),
-            ...Struct.Record(['file', 'sourceRoot'], Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('')))),
-        }),
-    ),
-);
+const decodeMapping = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ version: Schema.Int, mappings: Schema.String, ...Struct.Record(['sources', 'sourcesContent', 'names'], Schema.String.pipe(Schema.Array, Schema.mutable)) })));
 
 const isReserved = (word: string) => reserved.getOrInsertComputed(word, (candidate) => ([3, 5] as const).some((ecmaVersion) => Result.isFailure(Result.try(() => parse(`a.${candidate}`, { ecmaVersion, allowReserved: 'never' })))));
 const quoteReserved = (code: string) => {
-    const nodes = MutableRef.make(Chunk.empty<AnyNode>());
-    full(parse(code, { ecmaVersion: 'latest', allowReturnOutsideFunction: true, preserveParens: true }), (node) => {
-        MutableRef.update(nodes, Chunk.append(node));
+    const edits = new MagicString(code);
+    simple(parse(code, { ecmaVersion: 'latest', allowReturnOutsideFunction: true, preserveParens: true }), {
+        MemberExpression: ({ computed, object, property }) => {
+            if (!computed && property.type === 'Identifier' && isReserved(property.name)) {
+                edits.update(object.end, property.end, `["${property.name}"]`);
+            }
+        },
+        Property: ({ computed, key }) => {
+            if (!computed && key.type === 'Identifier' && isReserved(key.name)) {
+                edits.update(key.start, key.end, `"${key.name}"`);
+            }
+        },
     });
-    const quoted = nodes.pipe(MutableRef.get, Chunk.toReadonlyArray).flatMap((node) =>
-        Match.value(node).pipe(
-            Match.when({ type: 'MemberExpression', computed: false, property: { type: 'Identifier', name: isReserved } }, ({ object, property }) => [{ start: object.end, end: property.end, text: `["${property.name}"]` }]),
-            Match.when({ type: 'Property', computed: false, key: { type: 'Identifier', name: isReserved } }, ({ key }) => [{ start: key.start, end: key.end, text: `"${key.name}"` }]),
-            Match.orElse(() => []),
-        ),
-    );
-    const [rest, pieces] = Array.mapAccum(Array.sortWith(quoted, Struct.get('start'), Order.Number), 0, (from, { start, end, text }) => [end, `${code.slice(from, start)}${text}`]);
-    return `${pieces.join('')}${code.slice(rest)}`;
+    return edits.toString();
 };
 const lower = Effect.fnUntraced(function* (code: string, { filename, targets = { ie: '6' }, minify = false }: { readonly filename: string; readonly targets?: Record.ReadonlyRecord<string, string>; readonly minify?: boolean }) {
     const refused = ObjectModelError.refused(`transform of ${filename}`);
-    const jsc = { output: { charset: 'ascii' }, assumptions: { iterableIsArray: true }, minify: { compress: false, mangle: minify, format: { asciiOnly: true, comments: false } } } as const;
+    const jsc = { output: { charset: 'ascii' }, assumptions: { iterableIsArray: true }, minify: { compress: false, mangle: minify, format: { asciiOnly: true, comments: { regex: String.raw`^@(include|includepath|script|strict|target|targetengine)\b` } } } } as const;
     const output = yield* Effect.try({
         try: () => transformSync(code, { filename, isModule: false, minify, env: { targets, exclude: ['transform-typeof-symbol'] }, jsc, sourceMaps: true }),
-        catch: (cause) => Option.match(decodeDiagnostic(cause), { onNone: () => refused, onSome: (parts) => ObjectModelError.thrown(parts[1], Option.some(parts[7])) })(cause),
+        catch: (cause) => {
+            const { message, line } = DIAGNOSTIC.exec(Predicate.isString(cause) ? cause : '')?.groups ?? {};
+            return (message === undefined ? refused : ObjectModelError.thrown(message, Option.some(Number(line))))(cause);
+        },
     });
     const map = yield* Effect.fromNullishOr(output.map).pipe(Effect.orDie);
-    const source = new SourceMap(yield* decodeMapping(map).pipe(Effect.orDie));
+    const source = new SourceMap({ file: filename, sourceRoot: '', ...(yield* Effect.orDie(decodeMapping(map))) });
+    const { text, risks } = yield* Record.has(targets, 'ie') ? Effect.try({ try: () => ({ text: protectCompatibility(quoteReserved(output.code)).code, risks: findRegExpRisks(output.code) }), catch: refused }) : Effect.succeed({ text: output.code, risks: [] });
     return {
-        code: Record.has(targets, 'ie') ? yield* Effect.try({ try: () => protectCompatibility(quoteReserved(output.code)).code, catch: refused }) : output.code,
+        code: text,
+        risks,
         map,
         origin: (line: number) => {
             const entry = source.findEntry(line - 1, Number.MAX_SAFE_INTEGER);

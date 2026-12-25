@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { DISK_IO_DIRECTION_VALUE_READ, DISK_IO_DIRECTION_VALUE_WRITE, NETWORK_IO_DIRECTION_VALUE_RECEIVE, NETWORK_IO_DIRECTION_VALUE_TRANSMIT } from '@opentelemetry/semantic-conventions/incubating';
-import { systemError } from '@rasm/process/posix/errno';
+import { systemError } from '@rasm/process/system-error';
 import { Array, ByteSize, Context, Effect, Iterable, Layer, Option, type PlatformError, Predicate, Record, Result, Schema, String, UndefinedOr, flow } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,10 +25,7 @@ class SystemStatistics extends Context.Service<
 >()('@rasm/telemetry/metrics/system-statistics.node/SystemStatistics') {
     static readonly fromProc = (root = '/proc'): SystemStatistics['Service'] => {
         const read = <A>(path: string, method: string, run: (path: string) => A) =>
-            Effect.try({ try: () => run(`${root}/${path}`), catch: (cause) => systemError({ module: SystemStatistics.key, method, pathOrDescriptor: `${root}/${path}`, cause }) }).pipe(
-                Effect.asSome,
-                Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }),
-            );
+            Effect.try({ try: () => run(`${root}/${path}`), catch: systemError({ module: SystemStatistics.key, method, pathOrDescriptor: `${root}/${path}` }) }).pipe(Effect.asSome, Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));
         const lines = (path: string, method: string) => read(path, method, (file) => readFileSync(file, 'utf-8')).pipe(Effect.map(Option.map(String.linesIterator)));
         const fields = <S extends Schema.ConstraintDecoder<unknown>>(path: string, method: string, schema: S) =>
             lines(path, method).pipe(

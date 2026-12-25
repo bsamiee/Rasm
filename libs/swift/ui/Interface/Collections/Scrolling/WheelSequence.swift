@@ -1,4 +1,5 @@
 public import AppKit
+internal import CasePaths
 internal import CoreGraphics
 public import Foundation
 internal import OrderedCollections
@@ -13,13 +14,13 @@ public struct WheelSample: Equatable, Sendable {
     public let isOnAxis: Bool
     public let startsSequence: Bool
 
-    let timing: WheelTiming
+    let timing: WheelEvent.Timing
 
     public init(delta: CGFloat, isPrecise: Bool, isOnAxis: Bool = true, phase: NSEvent.Phase = [], isMomentum: Bool = false, timestamp: TimeInterval = 0) {
         self.delta = delta
         self.isPrecise = isPrecise
         self.isOnAxis = isOnAxis
-        timing = WheelTiming(direct: isMomentum ? [] : phase, timestamp: timestamp, momentum: isMomentum ? phase : [])
+        timing = WheelEvent.Timing(direct: isMomentum ? [] : phase, timestamp: timestamp, momentum: isMomentum ? phase : [])
         startsSequence = timing.startsSequence
     }
 
@@ -45,40 +46,33 @@ public struct WheelSample: Equatable, Sendable {
 }
 
 public struct WheelSequence<Position: Equatable>: Equatable {
-    private let ownership: WheelOwnership<Position?>
+    private var capture: WheelCapture<Position?>?
 
-    private init(ownership: WheelOwnership<Position?>) { self.ownership = ownership }
-
-    public static var idle: Self { Self(ownership: .idle) }
+    public static var idle: Self { Self() }
     public static var handoffDelay: Duration { WheelRoutingPolicy().momentumHandoff }
 
-    public var pendingSnap: Self? { ownership.isAwaitingMomentum ? self : nil }
-    public var pendingPosition: Position? { ownership.owner.flatMap(\.self) }
-    public var withoutPosition: Self { Self(ownership: ownership.map { _ in nil }) }
+    public var pendingSnap: Self? { capture?.phase == .handoff ? self : nil }
+    public var pendingPosition: Position? { capture?.owner }
+    public var withoutPosition: Self { Self(capture: capture?.map { _ in nil }) }
 
-    var isDirect: Bool {
-        switch ownership {
-        case .direct: true
-        case .idle, .handoff, .momentum: false
-        }
-    }
+    var isDirect: Bool { capture?.phase == .gesture }
 
     public func rejectingWrite(for sample: WheelSample, committed: Bool) -> Self { sample.startsSequence && !committed ? .idle : withoutPosition }
 
     public func receiving(_ sample: WheelSample, position: Position, advance: (Position) -> Position?, finalize: (Position) -> Position) -> (sequence: Self, position: Position, consumed: Bool)? {
         let hasDelta = sample.delta.isFinite && sample.delta != 0
-        let routed = ownership.routing(sample.timing) { sample.isOnAxis && hasDelta ? advance(position).map(Optional.some) : nil }
+        let routed = sample.timing.route(capture) { _ in sample.isOnAxis && hasDelta ? advance(position).map(Optional.some) : nil }
         let ownsPosition = pendingPosition == position
         switch (routed.startsSequence, routed.owner) {
         case (true, .some(let proposed?)) where sample.timing.stage == .impulse:
             let next = finalize(proposed)
-            return next == position ? nil : (Self(ownership: routed.ownership.map { _ in nil }), next, true)
-        case (true, .some(let proposed?)): return (Self(ownership: routed.ownership), proposed, true)
+            return next == position ? nil : (Self(capture: routed.capture?.map { _ in nil }), next, true)
+        case (true, .some(let proposed?)): return (Self(capture: routed.capture), proposed, true)
         case (false, .some):
             let next = ownsPosition && hasDelta && !sample.phase.contains(.cancelled) ? advance(position) ?? position : position
-            let continued = routed.ownership.map { _ in ownsPosition ? next : nil }
-            return (Self(ownership: continued), ownsPosition && continued.owner == nil ? finalize(next) : next, true)
-        case (_, nil) where ownership.owner != nil && routed.ownership.owner == nil: return (.idle, ownsPosition ? finalize(position) : position, false)
+            let continued = routed.capture?.map { _ in ownsPosition ? next : nil }
+            return (Self(capture: continued), ownsPosition && continued == nil ? finalize(next) : next, true)
+        case (_, nil) where capture != nil && routed.capture == nil: return (.idle, ownsPosition ? finalize(position) : position, false)
         case (true, .some(nil)), (_, nil): return nil
         }
     }
@@ -92,12 +86,12 @@ package enum WheelDelivery {
 }
 
 @MainActor private final class WindowWheels {
-    private final class Receiver {
-        weak var view: WheelReceiver?
-        init(_ view: WheelReceiver) { self.view = view }
+    fileprivate final class Receiver {
+        weak var input: WheelReceiver?
+        init(_ input: WheelReceiver) { self.input = input }
     }
 
-    @MainActor private final class NativeRoute {
+    @MainActor fileprivate final class NativeRoute {
         weak var responder: NSView?
         private var begin: NSEvent?
 
@@ -116,17 +110,10 @@ package enum WheelDelivery {
         }
     }
 
-    private enum Destination {
+    @CasePathable @dynamicMemberLookup fileprivate enum Destination {
         case receiver(Receiver)
         case native(NativeRoute)
         case detached
-
-        var receiver: Receiver? {
-            switch self {
-            case .receiver(let receiver): receiver
-            case .native, .detached: nil
-            }
-        }
     }
 
     private struct Candidates {
@@ -135,20 +122,16 @@ package enum WheelDelivery {
         let fallback: NativeRoute?
     }
 
-    private static let windows = NSMapTable<NSWindow, WindowWheels>.weakToStrongObjects()
-    private static let monitor = EventMonitor.local(matching: .scrollWheel) { event in
-        let wheels = event.window.flatMap(windows.object(forKey:))
-        return wheels?.handles(event) == true ? nil : event
-    }
+    private static let windows = NSMapTable<NSWindow, WindowWheels>.weakToWeakObjects()
+    private static var scrolling: WindowWheels?
+    private static let monitor = EventMonitor.local(matching: [.scrollWheel, .smartMagnify]) { event in event.window.flatMap(windows.object(forKey:))?.handles(event) == true ? nil : event }
 
-    private weak var window: NSWindow?
     private var receivers: OrderedDictionary<ObjectIdentifier, Receiver> = [:]
-    private var ownership = WheelOwnership<Destination>.idle
+    private var capture: WheelCapture<Destination>?
     private var awaitingDirection: Candidates?
     private var observation: WindowObservation?
 
     private init(window: NSWindow) {
-        self.window = window
         observation = WindowObservation(for: window) { [weak self, weak window] event, state in
             switch WindowInputInterruption.classify(event, state: state, window: window) {
             case .some: self?.interrupt()
@@ -159,103 +142,106 @@ package enum WheelDelivery {
 
     // --- [REGISTRATION]
 
-    static func attach(_ view: WheelReceiver, in window: NSWindow) -> WindowWheels {
+    static func routing(_ window: NSWindow) -> WindowWheels {
         _ = monitor
-        let wheels = windows.object(forKey: window) ?? WindowWheels(window: window)
-        windows.setObject(wheels, forKey: window)
-        wheels.receivers[ObjectIdentifier(view)] = Receiver(view)
-        return wheels
+        return windows.object(forKey: window)
+            ?? {
+                let wheels = WindowWheels(window: window)
+                windows.setObject(wheels, forKey: window)
+                return wheels
+            }()
     }
 
-    func detach(_ view: WheelReceiver) {
-        let receiver = receivers.removeValue(forKey: ObjectIdentifier(view))
-        receiver?.view = nil
-        switch (receiver, ownership.owner) {
+    func attach(_ input: WheelReceiver) { receivers[ObjectIdentifier(input)] = Receiver(input) }
+
+    func detach(_ input: WheelReceiver) {
+        let receiver = receivers.removeValue(forKey: ObjectIdentifier(input))
+        receiver?.input = nil
+        switch (receiver, capture?.owner) {
         case (let removed?, .receiver(let active)) where removed === active:
-            ownership = ownership.map { _ in .detached }
-            view.interrupt()
+            capture = capture?.map { _ in .detached }
+            input.interrupt()
         default: break
         }
-        retireIfIdle()
     }
-
-    private func retireIfIdle() { (receivers.isEmpty && ownership.owner == nil && awaitingDirection == nil ? window : nil).map(Self.windows.removeObject(forKey:)) }
 
     // --- [ROUTING]
 
     private func handles(_ event: NSEvent) -> Bool {
-        switch WheelEvent(event) {
-        case let sample? where sample.timing.timestamp.isFinite: return handles(event, sample: sample)
-        default: return false
+        switch event.type {
+        case .smartMagnify: receivers(under: hitView(of: event), at: event.locationInWindow).contains { receiver in receiver.input?.magnify(at: event.locationInWindow) == true }
+        default: WheelEvent(event).map { sample in sample.timing.timestamp.isFinite && handles(event, sample: sample) } ?? false
         }
     }
 
     private func handles(_ event: NSEvent, sample: WheelEvent) -> Bool {
-        defer { retireIfIdle() }
+        defer { Self.scrolling = capture == nil && awaitingDirection == nil ? nil : self }
         let timing = sample.timing
         let location = sample.locationInWindow
         let pending = awaitingDirection
         let candidates: Candidates? =
             switch timing.stage {
-            case .impulse, .begin: self.candidates(for: event, sample: sample)
-            case .update: pending
+            case .impulse, .gesture(.began): self.candidates(for: event, sample: sample)
+            case .gesture(.changed): pending
             default: nil
             }
         awaitingDirection =
             switch timing.stage {
-            case .begin where candidates?.fallback != nil: candidates
+            case .gesture(.began) where candidates?.fallback != nil: candidates
             case .impulse, .preview, .ignored: awaitingDirection
-            case .update where !sample.hasMotion: awaitingDirection
+            case .gesture(.changed) where !sample.hasMotion: awaitingDirection
             default: nil
             }
 
-        let transition = ownership.routing(
-            timing, interrupt: { $0.receiver?.view?.interrupt() },
-            admit: {
-                sample.hasMotion
-                    ? candidates.flatMap { hit in
-                        let receiver = hit.receivers.first { $0.view?.receive(sample, native: event, at: hit.onset.locationInWindow, onset: hit.onset) == true }
-                        return receiver.map(Destination.receiver) ?? hit.fallback.map(Destination.native)
-                    } : nil
-            })
-        ownership = transition.ownership
+        let transition = timing.route(capture) { replaced in
+            replaced?.receiver?.input?.interrupt()
+            return sample.hasMotion
+                ? candidates.flatMap { hit in
+                    let receiver = hit.receivers.first { $0.input?.receive(sample, native: event, at: hit.onset.locationInWindow, onset: hit.onset) == true }
+                    return receiver.map(Destination.receiver) ?? hit.fallback.map(Destination.native)
+                } : nil
+        }
+        capture = transition.capture
         switch (timing.stage, transition.startsSequence, transition.owner) {
         case (_, true, .receiver): return true
         case (_, false, .receiver(let receiver)):
-            _ = receiver.view?.receive(sample, native: event, at: location, onset: nil)
+            _ = receiver.input?.receive(sample, native: event, at: location, onset: nil)
             return true
         case (_, _, .native(let route)):
             route.deliver(event)
             return true
         case (_, _, .detached): return true
-        case (.release, _, nil), (.cancel, _, nil):
+        case (.gesture(.ended), _, nil), (.gesture(.cancelled), _, nil):
             pending?.fallback?.deliver(event)
             return pending?.fallback != nil
-        case (.begin, _, nil), (.update, _, nil): return awaitingDirection?.fallback != nil
+        case (.gesture(.began), _, nil), (.gesture(.changed), _, nil): return awaitingDirection?.fallback != nil
         default: return false
         }
     }
 
     private func candidates(for event: NSEvent, sample: WheelEvent) -> Candidates? {
-        let location = sample.locationInWindow
-        let hitView = event.window?.contentView.flatMap { view in view.hitTest((unsafe view.superview)?.convert(location, from: nil) ?? location) }
+        let hitView = hitView(of: event)
+        let targets = receivers(under: hitView, at: sample.locationInWindow).filter { receiver in receiver.input?.onDelivery != nil }
+        let fallback = sample.timing.stage == .gesture(.began) && !sample.hasMotion ? hitView.map { NativeRoute(begin: event, responder: $0) } : nil
+        return targets.isEmpty ? nil : Candidates(onset: sample, receivers: targets, fallback: fallback)
+    }
+
+    private func hitView(of event: NSEvent) -> NSView? {
+        event.window?.contentView.flatMap { view in view.hitTest((unsafe view.superview)?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow) }
+    }
+
+    private func receivers(under hitView: NSView?, at location: CGPoint) -> [Receiver] {
         let hitChain: [ObjectIdentifier: Int] =
             hitView.map { hit in Dictionary(uniqueKeysWithValues: sequence(first: hit) { view in unsafe view.superview }.enumerated().map { depth, view in (ObjectIdentifier(view), depth) }) } ?? [:]
         let hits = receivers.values.reversed().compactMap { receiver -> (receiver: Receiver, hitDepth: Int?, zPath: [Int])? in
-            switch receiver.view {
-            case let view? where view.contains(location):
+            switch receiver.input?.view(at: location) {
+            case let view?:
                 let ownerDepth = (unsafe view.superview).flatMap { hitChain[ObjectIdentifier($0)] } ?? hitChain[ObjectIdentifier(view)]
                 return (receiver, ownerDepth, Self.zOrderPath(of: view))
-            default: return nil
+            case nil: return nil
             }
         }
-        switch hits.first {
-        case nil: return nil
-        case _?:
-            let targets = hits.sorted { lhs, rhs in Self.isInFront(lhs: (lhs.hitDepth, lhs.zPath), rhs: (rhs.hitDepth, rhs.zPath)) }.map(\.receiver)
-            let fallback = sample.timing.stage == .begin && !sample.hasMotion ? hitView.map { NativeRoute(begin: event, responder: $0) } : nil
-            return Candidates(onset: sample, receivers: targets, fallback: fallback)
-        }
+        return hits.sorted { lhs, rhs in Self.isInFront(lhs: (lhs.hitDepth, lhs.zPath), rhs: (rhs.hitDepth, rhs.zPath)) }.map(\.receiver)
     }
 
     private static func zOrderPath(of view: NSView) -> [Int] {
@@ -272,87 +258,55 @@ package enum WheelDelivery {
     }
 
     private func interrupt() {
-        let owner = ownership.owner
-        ownership = .idle
+        let interrupted = capture.take()
         awaitingDirection = nil
-        owner?.receiver?.view?.interrupt()
-        retireIfIdle()
+        interrupted?.owner.receiver?.input?.interrupt()
+        Self.scrolling = Self.scrolling === self ? nil : Self.scrolling
     }
 }
 
-@MainActor private final class WheelReceiver: NSView {
-    var onDelivery: (@MainActor (WheelDelivery) -> Bool)?
-    var isReceiverEnabled = true { didSet { isReceiverEnabled ? reconcile() : disconnect() } }
-
+@MainActor private final class WheelReceiver {
+    private(set) var onDelivery: (@MainActor (WheelDelivery) -> Bool)?
+    private var onSmartMagnify: (@MainActor (CGPoint) -> Bool)?
+    private weak var view: NSView?
     private var wheels: WindowWheels?
 
     isolated deinit { wheels?.detach(self) }
 
-    override var isFlipped: Bool { true }
-
-    override func hitTest(_: NSPoint) -> NSView? { nil }
-
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        switch (newWindow, unsafe window) {
-        case (nil, .some): disconnect()
-        case (let replacement?, let previous?) where replacement !== previous: disconnect()
-        default: break
+    func follow(_ view: NSView, in window: NSWindow?, receive: (@MainActor (WheelDelivery) -> Bool)?, magnify: (@MainActor (CGPoint) -> Bool)?) {
+        (self.view, onDelivery, onSmartMagnify) = (view, receive, magnify)
+        let next = window.map(WindowWheels.routing)
+        switch wheels {
+        case let current where current === next: break
+        case let current:
+            current?.detach(self)
+            wheels = next
+            next?.attach(self)
         }
-        super.viewWillMove(toWindow: newWindow)
     }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        reconcile()
+    func view(at locationInWindow: CGPoint) -> NSView? {
+        view.flatMap { view in !view.isHiddenOrHasHiddenAncestor && view.bounds.intersection(view.visibleRect).contains(view.convert(locationInWindow, from: nil)) ? view : nil }
     }
-
-    override func viewDidHide() {
-        disconnect()
-        super.viewDidHide()
-    }
-
-    override func viewDidUnhide() {
-        super.viewDidUnhide()
-        reconcile()
-    }
-
-    func contains(_ locationInWindow: CGPoint) -> Bool { isReceiverEnabled && !isHiddenOrHasHiddenAncestor && bounds.intersection(visibleRect).contains(convert(locationInWindow, from: nil)) }
 
     func receive(_ sample: WheelEvent, native: NSEvent, at locationInWindow: CGPoint, onset: WheelEvent?) -> Bool {
-        onDelivery?(.packet(sample, native: native, location: convert(locationInWindow, from: nil), onset: onset)) ?? false
+        view.flatMap { view in onDelivery?(.packet(sample, native: native, location: view.convert(locationInWindow, from: nil), onset: onset)) } ?? false
     }
+
+    func magnify(at locationInWindow: CGPoint) -> Bool { view.flatMap { view in onSmartMagnify?(view.convert(locationInWindow, from: nil)) } ?? false }
 
     func interrupt() { _ = onDelivery?(.interrupted) }
-
-    private func reconcile() {
-        switch (isReceiverEnabled, unsafe window, isHiddenOrHasHiddenAncestor, wheels) {
-        case (true, let window?, false, nil): wheels = WindowWheels.attach(self, in: window)
-        case (false, _, _, .some): disconnect()
-        default: break
-        }
-    }
-
-    func disconnect() { wheels.take()?.detach(self) }
 }
 
-private struct WheelInput: NSViewRepresentable {
-    let receive: @MainActor (WheelDelivery) -> Bool
+private struct WheelInput: ViewModifier {
+    var receive: (@MainActor (WheelDelivery) -> Bool)?
+    var magnify: (@MainActor (CGPoint) -> Bool)?
+
     @Environment(\.isEnabled) private var isEnabled
+    @State private var receiver = WheelReceiver()
 
-    func makeNSView(context _: Context) -> WheelReceiver {
-        let view = WheelReceiver()
-        view.isReceiverEnabled = isEnabled
-        return view
-    }
-
-    func updateNSView(_ view: WheelReceiver, context _: Context) {
-        view.onDelivery = receive
-        view.isReceiverEnabled = isEnabled
-    }
-
-    static func dismantleNSView(_ view: WheelReceiver, coordinator _: Void) {
-        view.disconnect()
-        view.onDelivery = nil
+    func body(content: Content) -> some View {
+        content.windowAnchor { [receiver, receive, magnify, isEnabled] view, window in receiver.follow(view, in: isEnabled ? window : nil, receive: receive, magnify: magnify) }
     }
 }
 
@@ -371,7 +325,7 @@ private struct WheelSteps: ViewModifier {
             case .packet(let wheel, _, _, let onset) where isEnabled:
                 let sample = WheelSample(wheel, axis: axis, startsSequence: onset != nil)
                 switch (sample.isOnAxis, sample.isPrecise, sample.timing.stage) {
-                case (_, _, .cancel), (_, _, .momentumCancel):
+                case (_, _, .gesture(.cancelled)), (_, _, .momentum(.cancelled)):
                     accumulator = nil
                     return false
                 case (false, _, _) where sample.startsSequence: return false
@@ -384,7 +338,7 @@ private struct WheelSteps: ViewModifier {
                     accumulator = sample.startsSequence || accumulator?.stepSize != distance ? PixelStepAccumulator(stepSize: distance) : accumulator
                     let count = accumulator?.accumulate(sample.delta)
                     switch sample.timing.stage {
-                    case .momentumEnd: accumulator = nil
+                    case .momentum(.ended): accumulator = nil
                     default: break
                     }
                     return count.map { $0 == 0 || perform($0) } ?? false
@@ -411,7 +365,9 @@ extension View {
         }
     }
 
-    package func onRoutedWheel(_ receive: @escaping @MainActor (WheelDelivery) -> Bool) -> some View { background { WheelInput(receive: receive).allowsHitTesting(false).accessibilityHidden(true) } }
+    package func onRoutedWheel(_ receive: @escaping @MainActor (WheelDelivery) -> Bool) -> some View { modifier(WheelInput(receive: receive)) }
+
+    public func onSmartMagnify(_ perform: @escaping @MainActor (_ location: CGPoint) -> Bool) -> some View { modifier(WheelInput(magnify: perform)) }
 
     public func onWheelSteps(of distance: CGFloat, axis: Axis = .vertical, perform: @escaping @MainActor (Int) -> Bool) -> some View {
         modifier(WheelSteps(distance: distance, axis: axis, perform: perform))

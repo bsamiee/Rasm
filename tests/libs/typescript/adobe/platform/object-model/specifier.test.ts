@@ -1,12 +1,25 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Option, Schema } from 'effect';
+import { Array, Equal, Hash, Option, Schema } from 'effect';
 import { TestSchema } from 'effect/testing';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const Steps = Schema.Array(Schema.Tuple([Schema.Literals(['page', '@color']), Schema.Union([Schema.Undefined, Schema.Literals([0, 1]), Schema.Struct({ name: Schema.Literals([0, '0']) })])])).check(Schema.isMaxLength(2));
+
+const buildSpecifier = Array.reduce(Specifier.root, (owner: Specifier, [kind, selector]: (typeof Steps.Type)[number]) => owner.child(kind, selector));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Specifier, () => {
     it.effect('reads back every path it writes', () => new TestSchema.Asserts(Specifier.FromString).verifyRoundTripEffect());
+
+    it.prop('equals and hashes as another specifier of its path, and equals no other', { one: Steps, other: Steps }, ({ one, other }) => {
+        const built = buildSpecifier(one);
+        const compared = buildSpecifier(other);
+        const read = Schema.decodeSync(Specifier.FromString)(built.path);
+        assert.deepStrictEqual([Equal.equals(built, read), Hash.hash(built) === Hash.hash(read), Equal.equals(built, compared)], [true, true, built.path === compared.path]);
+    });
 
     it('reads a range whose quoted name holds the range word', () => {
         assert.deepStrictEqual(
@@ -36,24 +49,26 @@ describe(Specifier, () => {
     });
 
     it.each([
-        { text: '/', expected: { root: true, parent: '/', withoutSelector: '/', isProperty: false, leaf: '/' } },
-        { text: '/document[2]/@color', expected: { root: false, parent: '/document[2]', withoutSelector: '/document[2]/@color', isProperty: true, leaf: '@color' } },
-        { text: '/document[2]/page[@name="i"]', expected: { root: false, parent: '/document[2]', withoutSelector: '/document[2]/page', isProperty: false, leaf: 'page[@name="i"]' } },
-        { text: '(/document[0]/page[1] to /document[2]/page[-1])', expected: { root: false, parent: '/document[0]', withoutSelector: '/document[0]/page', isProperty: false, leaf: 'page[1] to page[-1]' } },
-    ])('places $text among its parent, siblings, and properties', ({ text, expected }) => {
-        const { root, parent, withoutSelector, isProperty, leaf } = Schema.decodeSync(Specifier.FromString)(text);
-        assert.deepStrictEqual({ root, parent, withoutSelector, isProperty, leaf }, expected);
+        { text: '/', expected: { isRoot: true, isProperty: false, isCollection: false, parent: '/', collection: '/', leaf: '/' } },
+        { text: '/document[2]/@color', expected: { isRoot: false, isProperty: true, isCollection: false, parent: '/document[2]', collection: '/document[2]/@color', leaf: '@color' } },
+        { text: '/document[2]/page[@name="i"]', expected: { isRoot: false, isProperty: false, isCollection: false, parent: '/document[2]', collection: '/document[2]/page', leaf: 'page[@name="i"]' } },
+        { text: '/document[2]/page', expected: { isRoot: false, isProperty: false, isCollection: true, parent: '/document[2]', collection: '/document[2]/page', leaf: 'page' } },
+        { text: '(/document[0]/page[1] to /document[2]/page[-1])', expected: { isRoot: false, isProperty: false, isCollection: false, parent: '/document[0]', collection: '/document[0]/page', leaf: 'page[1] to page[-1]' } },
+    ])('places $text among its parent, collection, and kinds', ({ text, expected }) => {
+        const specifier = Schema.decodeSync(Specifier.FromString)(text);
+        const { isRoot, isProperty, isCollection, leaf } = specifier;
+        assert.deepStrictEqual({ isRoot, isProperty, isCollection, parent: specifier.parent().path, collection: specifier.collection().path, leaf }, expected);
     });
 
     it.each([
-        { text: '/document[@name="Ink"]', name: Option.some('Ink'), idKind: Option.none() },
-        { text: '/document[@name=7]', name: Option.some('7'), idKind: Option.none() },
-        { text: '/document[@id=7]', name: Option.none(), idKind: Option.some('document') },
-        { text: '/document[@id=7]/page[0]', name: Option.none(), idKind: Option.none() },
-        { text: '(/document[@id=7] to /document[@id=9])', name: Option.none(), idKind: Option.none() },
-    ])('answers $name as the name and $idKind as the kind an id selects in $text', ({ text, name, idKind }) => {
+        { text: '/document[@name="Ink"]', name: Option.some('Ink'), id: Option.none() },
+        { text: '/document[@name=7]', name: Option.some('7'), id: Option.none() },
+        { text: '/document[@id=7]', name: Option.none(), id: Option.some('7') },
+        { text: '/document[@id=7]/page[0]', name: Option.none(), id: Option.none() },
+        { text: '(/document[@id=7] to /document[@id=9])', name: Option.none(), id: Option.none() },
+    ])('answers name $name and id $id as the keys that select $text', ({ text, name, id }) => {
         const specifier = Schema.decodeSync(Specifier.FromString)(text);
-        assert.deepStrictEqual({ name: specifier.name, idKind: specifier.idKind }, { name, idKind });
+        assert.deepStrictEqual({ name: specifier.key('name'), id: specifier.key('id') }, { name, id });
     });
 
     it.each([
@@ -61,13 +76,5 @@ describe(Specifier, () => {
         { built: Specifier.root.child('document', -1).child('@color'), path: '/document[-1]/@color' },
     ])('builds $path step by step', ({ built, path }) => {
         assert.deepStrictEqual([built.path, built], [path, Schema.decodeSync(Specifier.FromString)(path)]);
-    });
-
-    it.each([
-        { text: '/document[2]/page[@name="i"]', collection: '/document[2]/page' },
-        { text: '/document[2]/@color', collection: '/document[2]/@color' },
-        { text: '/', collection: '/' },
-    ])('names $collection as the collection $text is selected from', ({ text, collection }) => {
-        assert.strictEqual(Schema.decodeSync(Specifier.FromString)(text).collection.path, collection);
     });
 });

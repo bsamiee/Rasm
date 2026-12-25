@@ -57,6 +57,7 @@ testRule('no-forwarded-member', {
                 { messageId: 'forwarded', line: 7 },
             ],
         },
+        { name: 'reports a forwarded member beside a prototype', code: `import { base, read } from 'io';\nexport const X = { read, __proto__: base };`, errors: [{ messageId: 'imported', line: 2 }] },
         {
             name: 'reports imported members forwarded through object literals, class fields, Object.fromEntries, and Object.freeze',
             code: `import { read } from 'io';\nconst key = 'extra';\nexport const A = { read, [key]: 1 };\nexport class B { readonly read = read; }\nexport const C = Object.fromEntries([['read', read]]);\nexport const D = Object.freeze({ ...{ read } });`,
@@ -125,6 +126,7 @@ testRule('no-forwarded-member', {
 
 testRule('no-reexport', {
     valid: [
+        { name: 'accepts exports that type a host module', code: `declare module 'adobe:indesign' { export * from '#/objects'; export { app } from '#/host'; }` },
         { name: 'accepts a value derived from an import', code: `import { a } from 'x'; const b = a(); export { b };` },
         { name: 'accepts a named import exported as default', code: `import { config } from 'testing'; export default config;` },
     ],

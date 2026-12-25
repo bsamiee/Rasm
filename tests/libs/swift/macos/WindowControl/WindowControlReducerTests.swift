@@ -1,15 +1,56 @@
-internal import CasePaths
 internal import CasePathsCore
+internal import Concurrency
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Foundation
 internal import Keyboard
+internal import OrderedCollections
+internal import Pointer
+internal import PropertyBased
 internal import Tagged
 internal import Testing
 internal import WindowServer
 
 @testable internal import WindowControl
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private let screen = DesktopFixtures.primaryDisplay.usableBounds
+private let left = CGRect(x: 0, y: 40, width: 960, height: 1_040)
+private let right = CGRect(x: 960, y: 40, width: 960, height: 1_040)
+private let standing = CGRect(x: 200, y: 180, width: 700, height: 500)
+private let halves = WindowCommand.cycle(id: "halves", steps: [PlacementPreset.leftHalf, .rightHalf, .maximize].map(\.command), reverseOnShift: true)
+private let corner = CGPoint(x: 960, y: 560)
+private let quarters = [
+    DesktopFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 960, height: 520)), DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 960, y: 40, width: 960, height: 520)),
+    DesktopFixtures.makeWindow(id: 3, frame: CGRect(x: 0, y: 560, width: 960, height: 520)), DesktopFixtures.makeWindow(id: 4, frame: CGRect(x: 960, y: 560, width: 960, height: 520))
+]
+private let listed = [
+    DesktopFixtures.makeWindow(id: 1, pid: 101, bundleID: "com.apple.Safari", appName: "Safari", title: "Docs", mruRank: 2).with { window in (window.creationRank, window.isMinimized) = (1, true) },
+    DesktopFixtures.makeWindow(id: 2, pid: 102, bundleID: "com.mitchellh.ghostty", appName: "Ghostty", title: "Build", mruRank: 0).with { window in window.creationRank = 4 },
+    DesktopFixtures.makeWindow(id: 3, pid: 103, bundleID: "com.apple.Preview", appName: "Preview", title: "Diagram", displayID: 2, spaceID: 20, mruRank: 1).with { window in
+        (window.creationRank, window.isFullscreen) = (3, true)
+    },
+    DesktopFixtures.makeWindow(id: 4, pid: 102, bundleID: "com.mitchellh.ghostty", appName: "Ghostty", title: "Shell", mruRank: 3).with { window in (window.creationRank, window.isHidden) = (2, true) }
+]
+
+private func resize(_ phase: GesturePhase, to cursor: CGPoint) -> DesktopEvent {
+    .input(.dragHover(DesktopFixtures.hover(1, at: cursor, phase: phase, kind: .resize(edges: [.right, .down]), isModifierDrag: true)))
+}
+
+private func menu(_ phase: GesturePhase) -> DesktopEvent { .input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: phase, cursorLocation: CGPoint(x: 600, y: 500)))) }
+
+private func pointing(_ offset: CGVector) -> DesktopEvent { .input(.pointerMoved(location: CGPoint(x: 600 + offset.dx, y: 500 + offset.dy), timestamp: .zero)) }
+
+extension DesktopEffect { fileprivate var writes: [FrameWriteRequest] { self[case: \.writeFrames] ?? [] } }
+
+extension DesktopState {
+    fileprivate mutating func perform(_ event: DesktopEvent) {
+        let previous = self
+        reduce(event).flatMap(\.writes).forEach { write in _ = settle(write, with: .applied(write.targetFrame), from: previous) }
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -17,81 +58,94 @@ struct WindowControlReducerTests {
 
     // --- [PLACEMENT]
 
-    @Test func placesWindowInLeftHalfRecordsUndoUpdatesFocusBorderAndRestoresInitial() {
-        let initialFrame = CGRect(x: 200, y: 180, width: 700, height: 500)
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, frame: initialFrame)])
-
-        let snapEffects = state.reduce(.execute(command: .place(action: .region(rect: WindowPlacement.leftHalf)), target: .focused))
-        let expectedLeft = CGRect(x: 0, y: 40, width: 960, height: 1_040)
-        expectNoDifference(state.windows[1]?.frame, expectedLeft)
-        let placement = WindowPlacement.resolve(.region(rect: WindowPlacement.leftHalf), in: DesktopFixtures.primaryDisplay.usableBounds)
-        #expect(snapEffects.contains(.writeFrames([FrameWriteRequest(windowID: 1, pid: 100, targetFrame: expectedLeft, lane: .ordinary, placement: placement)])))
-        #expect(snapEffects.contains { effect in effect.is(\.presentFocusBorder) })
-
-        let undoEffects = state.reduce(.execute(command: .undo))
-        expectNoDifference(state.windows[1]?.frame, initialFrame)
-        #expect(undoEffects.contains(.writeFrames([FrameWriteRequest(windowID: 1, pid: 100, targetFrame: initialFrame, lane: .ordinary)])))
-        #expect(undoEffects.contains { effect in effect.is(\.presentFocusBorder) })
-
-        _ = state.reduce(.execute(command: .place(action: .region(rect: WindowPlacement.rightHalf))))
-        _ = state.reduce(.execute(command: .initial))
-        expectNoDifference(state.windows[1]?.frame, initialFrame)
+    @Test func eachWindowIsSentToWhereTheDesktopShowsIt() async {
+        let commands: [WindowCommand] =
+            [.place(.half(.down)), .display(.next), .arrange(.tile()), .arrange(.cascade), .place(.undo), .place(.initial), halves] + [PlacementPreset.topRight, .center].map(\.command)
+        await propertyCheck(
+            input: Gen.int(in: 0...8).array(of: 1...12),
+            perform: { choices in
+                var state = DesktopFixtures.makeState(windows: quarters)
+                var sent = state.windows.mapValues(\.frame)
+                choices.forEach { choice in sent.merge(state.reduce(.execute(command: commands[choice])).written) { _, latest in latest } }
+                expectNoDifference(state.windows.mapValues(\.frame), sent)
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test func cyclesForwardReversesWithShiftAndRecordsBindingSequenceOrigin() {
+    @Test(arguments: [([.place(.undo)], left), ([.place(.undo), .place(.undo)], standing), ([.place(.initial)], standing)] as [([WindowCommand], CGRect)]) func aPlacedWindowGoesBackToWhereItStood(
+        commands: [WindowCommand], frame: CGRect
+    ) {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, frame: standing)])
+        ([PlacementPreset.leftHalf, .maximize].map(\.command) + commands).forEach { command in _ = state.reduce(.execute(command: command)) }
+        expectNoDifference(state.windows[1]?.frame, frame)
+    }
+
+    @Test func aWindowTooWideForItsHalfStaysOnTheScreen() {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1)])
+        let writes = state.reduce(.execute(command: PlacementPreset.rightHalf.command)).flatMap(\.writes)
+        expectNoDifference(writes.map { write in write.placement?.frame(accepting: CGSize(width: 1_200, height: 1_040)) }, [CGRect(x: 720, y: 40, width: 1_200, height: 1_040)])
+    }
+
+    @Test(arguments: [([false], left), ([false, false], right), ([false, false, false, false], left), ([false, false, true], left), ([true], screen)] as [([Bool], CGRect)])
+    func aCycleStepsOnWithEachPressAndBackUnderShift(presses: [Bool], frame: CGRect) {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 7)])
-        let originID = UUID(uuidString: "55555555-5555-5555-5555-555555555555") ?? UUID()
-        let cycle: WindowCommand = .cycle(
-            id: "halves",
-            steps: [.place(action: .region(rect: WindowPlacement.leftHalf)), .place(action: .region(rect: WindowPlacement.rightHalf)), .place(action: .region(rect: WindowPlacement.maximize))],
-            reverseOnShift: true)
-        let shortcut = SystemShortcut(keyCode: 4, modifiers: [.command, .option])
-        state.bindings = BindingStore(bindings: [BindingLink(trigger: shortcut, command: cycle, sequenceOriginID: originID)])
-
-        _ = state.reduce(.input(.keyChord(shortcut)))
-        expectNoDifference(state.windows[7]?.frame, CGRect(x: 0, y: 40, width: 960, height: 1_040))
-        expectNoDifference(state.cycles.cursors[CycleKey(windowID: 7, cycleID: "halves")]?.origin, originID)
-
-        _ = state.reduce(.execute(command: cycle))
-        expectNoDifference(state.windows[7]?.frame, CGRect(x: 960, y: 40, width: 960, height: 1_040))
-
-        _ = state.reduce(.execute(command: cycle, shiftHeld: true))
-        expectNoDifference(state.windows[7]?.frame, CGRect(x: 0, y: 40, width: 960, height: 1_040))
-
-        _ = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 7, pid: 200)))
-        _ = state.reduce(.execute(command: cycle, target: .window(id: 7)))
-        expectNoDifference(state.windows[7]?.frame, CGRect(x: 0, y: 40, width: 960, height: 1_040))
+        presses.forEach { isShiftHeld in _ = state.reduce(.execute(command: halves, shiftHeld: isShiftHeld)) }
+        expectNoDifference(state.windows[7]?.frame, frame)
     }
 
-    @Test func pairedCommandSelectsOppositeWhenShiftHeld() {
+    @Test func aCycleStartsOverOnceTheKeysOfAnotherRan() {
+        let links = [halves, .cycle(id: "whole", steps: [PlacementPreset.maximize.command], reverseOnShift: false)].enumerated().map { index, cycle in
+            BindingLink(trigger: SystemShortcut(keyCode: CGKeyCode(index), modifiers: [.command]), command: cycle, sequenceOriginID: UUID())
+        }
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 7)])
+        state.bindings = BindingStore(bindings: links)
+        let frames = [0, 0, 1, 0].map { key in
+            _ = state.reduce(.input(.keyChord(links[key].trigger)))
+            return state.windows[7]?.frame
+        }
+        expectNoDifference(frames, [left, right, screen, left])
+    }
+
+    @Test func aWindowNumberHandedToAnotherAppBringsNothingOfTheOldWindow() {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 7)])
+        _ = state.reduce(.execute(command: halves))
+        _ = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 7, pid: 200, frame: standing)))
+        _ = state.reduce(.execute(command: .place(.undo), target: .window(id: 7)))
+        expectNoDifference(state.windows[7]?.frame, standing)
+        _ = state.reduce(.execute(command: halves, target: .window(id: 7)))
+        expectNoDifference(state.windows[7]?.frame, left)
+    }
+
+    @Test func runsAChordPressedWithCapsLockOn() {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 7)])
+        state.bindings = BindingStore(bindings: [BindingLink(trigger: SystemShortcut(keyCode: 4, modifiers: [.command]), command: PlacementPreset.leftHalf.command)])
+        _ = state.reduce(.input(.keyChord(SystemShortcut(keyCode: 4, modifiers: [.command], capsLock: true))))
+        expectNoDifference(state.windows[7]?.frame, left)
+    }
+
+    @Test(arguments: [(false, left), (true, right)]) func aPairedCommandRunsItsOppositeUnderShift(isShiftHeld: Bool, frame: CGRect) {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 3)])
-        let paired: WindowCommand = .paired(primary: .place(action: .region(rect: WindowPlacement.leftHalf)), opposite: .place(action: .region(rect: WindowPlacement.rightHalf)))
-
-        _ = state.reduce(.execute(command: paired, shiftHeld: true))
-        expectNoDifference(state.windows[3]?.frame, CGRect(x: 960, y: 40, width: 960, height: 1_040))
+        _ = state.reduce(.execute(command: .paired(primary: PlacementPreset.leftHalf.command, opposite: PlacementPreset.rightHalf.command), shiftHeld: isShiftHeld))
+        expectNoDifference(state.windows[3]?.frame, frame)
     }
 
-    @Test func fillActionWithEmptyObstaclesAvoidsVisibleSiblingWindows() {
-        let obstacle = DesktopFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040))
-        let target = DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 100, y: 100, width: 400, height: 300))
-        var state = DesktopFixtures.makeState(windows: [obstacle, target], focusedWindowID: 2)
-
-        _ = state.reduce(.execute(command: .place(action: .fill(avoiding: [])), target: .focused))
-        expectNoDifference(state.windows[2]?.frame, CGRect(x: 960, y: 40, width: 960, height: 1_040))
+    @Test func fillTakesTheRoomAnotherWindowLeaves() {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, frame: left), DesktopFixtures.makeWindow(id: 2, frame: standing)], focusedWindowID: 2)
+        _ = state.reduce(.execute(command: PlacementPreset.fill.command))
+        expectNoDifference(state.windows[2]?.frame, right)
     }
 
     @Test func groupCommandsLeaveBackgroundWorkspacesAlone() throws {
-        let hidden = DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040))
+        let hidden = DesktopFixtures.makeWindow(id: 2, frame: left)
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), hidden])
         let other = try #require(state.workspaceKey(for: 10, slot: 2))
-        _ = state.reduce(.execute(command: .workspace(action: .moveWindow(workspace: other)), target: .window(id: hidden.id)))
+        _ = state.reduce(.execute(command: .workspace(.moveWindow(workspace: other)), target: .window(id: hidden.id)))
         let minimizing = state.reduce(.execute(command: .system(command: .minimizeOthers)))
         #expect(minimizing.isEmpty)
 
-        _ = state.reduce(.execute(command: .place(action: .fill(avoiding: []))))
-        expectNoDifference(state.windows[1]?.frame, DesktopFixtures.primaryDisplay.usableBounds)
-        _ = state.reduce(.execute(command: .tileAll(columns: 1)))
-        expectNoDifference(state.windows[1]?.frame, DesktopFixtures.primaryDisplay.usableBounds)
+        _ = state.reduce(.execute(command: PlacementPreset.fill.command))
+        expectNoDifference(state.windows[1]?.frame, screen)
+        _ = state.reduce(.execute(command: .arrange(.tile(columns: 1))))
+        expectNoDifference(state.windows[1]?.frame, screen)
         expectNoDifference(state.windows[2]?.frame, hidden.frame)
     }
 
@@ -107,10 +161,9 @@ struct WindowControlReducerTests {
     }
 
     @Test func movesWindowToNextDisplayProportionallyAndUpdatesSpaceID() {
-        let leftHalf = CGRect(x: 0, y: 40, width: 960, height: 1_040)
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 5, frame: leftHalf)])
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 5, frame: left)])
 
-        _ = state.reduce(.execute(command: .display(selector: .next)))
+        _ = state.reduce(.execute(command: .display(.next)))
         expectNoDifference(state.windows[5]?.displayID, 2)
         expectNoDifference(state.windows[5]?.spaceID, 20)
         expectNoDifference(state.windows[5]?.frame, CGRect(x: 1_920, y: 40, width: 720, height: 860))
@@ -123,130 +176,183 @@ struct WindowControlReducerTests {
         expectNoDifference(state.activeWorkspace, nil)
     }
 
-    @Test func cooperativeResizeAdjustsAdjacentSibling() {
-        let left = DesktopFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040))
-        let right = DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 960, y: 40, width: 960, height: 1_040))
-        var state = DesktopFixtures.makeState(windows: [left, right])
+    // --- [RESIZING]
 
-        let effects = state.reduce(.cooperativeResize(windowID: 1, proposedFrame: CGRect(x: 0, y: 40, width: 1_200, height: 1_040)))
-        expectNoDifference(state.windows[1]?.frame, CGRect(x: 0, y: 40, width: 1_200, height: 1_040))
-        expectNoDifference(state.windows[2]?.frame, CGRect(x: 1_200, y: 40, width: 720, height: 1_040))
-        #expect(!effects.isEmpty)
-
-        let upperLeft = DesktopFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 960, height: 520))
-        let upperRight = DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 960, y: 40, width: 960, height: 520))
-        let lowerLeft = DesktopFixtures.makeWindow(id: 3, frame: CGRect(x: 0, y: 560, width: 960, height: 520))
-        let lowerRight = DesktopFixtures.makeWindow(id: 4, frame: CGRect(x: 960, y: 560, width: 960, height: 520))
-        state = DesktopFixtures.makeState(windows: [upperLeft, upperRight, lowerLeft, lowerRight])
-        let edges: DragKind = .resize(edges: [.right, .down])
-        _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 1, cursor: CGPoint(x: 960, y: 560), phase: .began, dragKind: edges, isModifierDrag: true))))
-        _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 1, cursor: CGPoint(x: 1_100, y: 650), phase: .changed, dragKind: edges, isModifierDrag: true))))
-        expectNoDifference(state.windows[1]?.frame, CGRect(x: 0, y: 40, width: 1_100, height: 610))
-        expectNoDifference(state.windows[4]?.frame, CGRect(x: 1_100, y: 650, width: 820, height: 430))
-        #expect(state.ledger.entries.isEmpty)
-
-        _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 1, cursor: CGPoint(x: 1_020, y: 620), phase: .ended, dragKind: edges, isModifierDrag: true))))
-        expectNoDifference(state.windows[1]?.frame, CGRect(x: 0, y: 40, width: 1_020, height: 580))
-        expectNoDifference(state.windows[2]?.frame, CGRect(x: 1_020, y: 40, width: 900, height: 520))
-        expectNoDifference(state.windows[3]?.frame, CGRect(x: 0, y: 620, width: 960, height: 460))
-        expectNoDifference(state.windows[4]?.frame, CGRect(x: 1_020, y: 620, width: 900, height: 460))
-        expectNoDifference(state.ledger.entries[1]?.undoStack, [upperLeft.frame])
-        expectNoDifference(state.ledger.entries[4]?.undoStack, [lowerRight.frame])
-        expectNoDifference(state.interactionMode, .idle)
+    @Test func fourWindowsMeetWhereTheirCornerIsDragged() async {
+        await propertyCheck(
+            input: zip(Gen.int(in: 0...8), Gen.int(in: 0...8)).array(of: 1...6),
+            perform: { path in
+                var state = DesktopFixtures.makeState(windows: quarters)
+                let cursors = path.map { column, row in CGPoint(x: 320 + 160 * column, y: 240 + 80 * row) }
+                let end = cursors.last ?? corner
+                ([resize(.began, to: corner)] + cursors.map { cursor in resize(.changed, to: cursor) } + [resize(.ended, to: end)]).forEach { event in state.perform(event) }
+                expectNoDifference(
+                    state.windows.mapValues(\.frame),
+                    [
+                        1: CGRect(x: 0, y: 40, width: end.x, height: end.y - 40), 2: CGRect(x: end.x, y: 40, width: 1_920 - end.x, height: end.y - 40),
+                        3: CGRect(x: 0, y: end.y, width: end.x, height: 1_080 - end.y), 4: CGRect(x: end.x, y: end.y, width: 1_920 - end.x, height: 1_080 - end.y)
+                    ])
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
-    // --- [INTERACTION_MODES]
-
-    @Test func radialMenuLifecycleSupportsLeftClickCycleAdvanceAndConcentricRings() {
-        let cycleCommand: WindowCommand = .cycle(
-            id: "right-widths",
-            steps: [.place(action: .region(rect: WindowPlacement.rightHalf)), .place(action: .region(rect: WindowPlacement.rightThird)), .place(action: .region(rect: WindowPlacement.rightTwoThirds))],
-            reverseOnShift: true)
-        var slotCommands = DesktopPolicy.standard.radialSlotCommands
-        slotCommands[2] = cycleCommand
-        var policy = DesktopPolicy.standard
-        policy.radialSlotCommands = slotCommands
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 11)], policy: policy)
-        let origin = CGPoint(x: 600, y: 500)
-
-        let openEffects = state.reduce(.input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .began, cursorLocation: origin))))
-        #expect(state.interactionMode.is(\.radial))
-        #expect(openEffects.contains { effect in effect.is(\.presentRadialMenu) })
-        #expect(openEffects.contains { effect in effect.is(\.presentZonePreview) })
-
-        let moveEffects = state.reduce(.input(.pointerMoved(location: CGPoint(x: origin.x + 50, y: origin.y), timestamp: .zero)))
-        #expect(moveEffects.contains { effect in effect.is(\.presentZonePreview) })
-
-        let clickAdvanceEffects = state.reduce(.input(.radialCycleAdvance))
-        #expect(clickAdvanceEffects.contains { effect in effect.is(\.presentZonePreview) })
-
-        _ = state.reduce(.input(.pointerMoved(location: CGPoint(x: origin.x + 90, y: origin.y), timestamp: .zero)))
-        let commitEffects = state.reduce(.input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .ended))))
-        expectNoDifference(state.interactionMode, .idle)
-        #expect(commitEffects.contains(.hideRadialMenu))
-        #expect(commitEffects.contains(.hideZonePreview))
-        expectNoDifference(state.windows[11]?.frame.width, 640)
+    @Test func oneUndoTakesBackAWholeResize() {
+        var state = DesktopFixtures.makeState(windows: quarters)
+        [resize(.began, to: corner), resize(.changed, to: CGPoint(x: 1_100, y: 650)), resize(.changed, to: CGPoint(x: 1_060, y: 640)), resize(.ended, to: CGPoint(x: 1_020, y: 620))].forEach { event in
+            state.perform(event)
+        }
+        quarters.forEach { window in state.perform(.execute(command: .place(.undo), target: .window(id: window.id))) }
+        expectNoDifference(quarters.map { window in state.windows[window.id]?.frame }, quarters.map(\.frame))
     }
 
-    @Test func dragSessionPreservesRuleOpacityAndCommitsSpannedZone() {
-        let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
-        let threeCols = ZoneLayout(name: "Three Columns", kind: .columns(count: 3), spacing: 0)
-        let span = ZonePreview(layoutID: threeCols.id, zoneIndices: [0, 1], frame: CGRect(x: 0, y: 40, width: 1_280, height: 1_040))
+    @Test(
+        arguments: [
+            (quarters[1], CGRect(x: 1_100, y: 40, width: 820, height: 520)), (DesktopFixtures.makeWindow(id: 2, frame: quarters[1].frame, spaceID: 11), quarters[1].frame),
+            (quarters[1].with { window in window.isMinimized = true }, quarters[1].frame), (quarters[1].with { window in window.isHidden = true }, quarters[1].frame),
+            (quarters[1].with { window in window.isFullscreen = true }, quarters[1].frame)
+        ] as [(WindowSnapshot, CGRect)]) func onlyAWindowInViewMakesRoomForTheOneBesideIt(neighbor: WindowSnapshot, frame: CGRect)
+    {
+        var state = DesktopFixtures.makeState(windows: [quarters[0], neighbor])
+        [resize(.began, to: corner), resize(.changed, to: CGPoint(x: 1_100, y: 560))].forEach { event in state.perform(event) }
+        expectNoDifference(state.windows[2]?.frame, frame)
+    }
+
+    // --- [MENU]
+
+    @Test(
+        arguments: [
+            (.zero, screen), (CGVector(dx: 0, dy: -60), CGRect(x: 0, y: 40, width: 1_920, height: 520)), (CGVector(dx: 45, dy: -45), CGRect(x: 960, y: 40, width: 960, height: 520)),
+            (CGVector(dx: 60, dy: 0), right), (CGVector(dx: 0, dy: 60), CGRect(x: 0, y: 560, width: 1_920, height: 520)), (CGVector(dx: -60, dy: 0), left)
+        ] as [(CGVector, CGRect)]) func theMenuPutsTheWindowOnTheSidePointedTo(offset: CGVector, frame: CGRect)
+    {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 11)])
+        [menu(.began), pointing(offset), menu(.ended)].forEach { event in _ = state.reduce(event) }
+        expectNoDifference(state.windows[11]?.frame, frame)
+    }
+
+    private static let widths: DesktopPolicy = {
         var policy = DesktopPolicy.standard
-        policy.dragOpacity = 0.6
+        policy.radialSlotCommands[2] = .cycle(id: "widths", steps: [PlacementPreset.rightHalf, .rightThird, .rightTwoThirds].map(\.command), reverseOnShift: true)
+        return policy
+    }()
+
+    @Test(
+        arguments: [
+            (50, 0, right), (50, 1, CGRect(x: 1_280, y: 40, width: 640, height: 1_040)), (50, 2, CGRect(x: 640, y: 40, width: 1_280, height: 1_040)), (50, 3, right),
+            (90, 0, CGRect(x: 1_280, y: 40, width: 640, height: 1_040)), (90, 1, CGRect(x: 640, y: 40, width: 1_280, height: 1_040))
+        ] as [(CGFloat, Int, CGRect)]) func aClickOrARingOutTakesTheNextStepOfACycle(reach: CGFloat, clicks: Int, frame: CGRect)
+    {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 11)], policy: Self.widths)
+        ([menu(.began), pointing(CGVector(dx: reach, dy: 0))] + Array(repeating: DesktopEvent.input(.radialCycleAdvance), count: clicks) + [menu(.ended)]).forEach { event in _ = state.reduce(event) }
+        expectNoDifference(state.windows[11]?.frame, frame)
+    }
+
+    @Test func theMenuClosesAndTheWindowStandsWhereItsPreviewStood() async {
+        await propertyCheck(
+            input: Gen.int(in: 0...59).array(of: 0...10),
+            perform: { steps in
+                var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 11, frame: standing)], policy: Self.widths)
+                _ = state.reduce(menu(.began))
+                steps.forEach { step in _ = state.reduce(step < 49 ? pointing(CGVector(dx: 40 * (step % 7 - 3), dy: 40 * (step / 7 - 3))) : .input(.radialCycleAdvance)) }
+                let previewed = state.overlays.preview?.target
+                _ = state.reduce(menu(.ended))
+                expectNoDifference(state.windows[11]?.frame, previewed ?? standing)
+                expectNoDifference(state.overlays.panel, nil)
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    // --- [DRAG]
+
+    @Test(arguments: [GesturePhase.ended, .cancelled]) func aWindowThatWasSeeThroughIsSoAgainAfterItsDrag(ending: GesturePhase) {
+        var policy = DesktopPolicy.standard
         policy.makeDraggedWindowTransparent = true
-        policy.restoreWindowFrameOnDrag = true
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 15, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040), opacity: 0.85)], policy: policy)
-        state.ledger = state.ledger.recording(
-            CGRect(x: 0, y: 40, width: 960, height: 1_040), previousFrame: CGRect(x: 100, y: 120, width: 600, height: 500), for: 15, in: DesktopFixtures.primaryDisplay)
-        state.zones = state.zones.registering(threeCols).assigning(threeCols.id, to: surface)
-
-        let beginEffects = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 15, cursor: CGPoint(x: 200, y: 300), phase: .began, multiZoneSpanningRequested: true))))
-        #expect(state.interactionMode.is(\.dragging))
-        #expect(beginEffects.contains(.setWindowAlpha(windowID: 15, alpha: 0.6)))
-        expectNoDifference(state.windows[15]?.frame.size, CGSize(width: 600, height: 500))
-
-        let spanEffects = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 15, cursor: CGPoint(x: 960, y: 300), phase: .changed, multiZoneSpanningRequested: true, zonePreview: span))))
-        #expect(spanEffects.contains { effect in effect.is(\.presentZonePreview) })
-
-        let endEffects = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 15, cursor: CGPoint(x: 960, y: 300), phase: .ended, multiZoneSpanningRequested: true, zonePreview: span))))
-        expectNoDifference(state.interactionMode, .idle)
-        #expect(endEffects.contains(.setWindowAlpha(windowID: 15, alpha: 0.85)))
-        #expect(endEffects.contains(.hideZonePreview))
-        expectNoDifference(state.windows[15]?.frame, span.frame)
+        policy.dragOpacity = 0.6
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 15, opacity: 0.85)], policy: policy)
+        let effects = [.began, ending].flatMap { phase in state.reduce(.input(.dragHover(DesktopFixtures.hover(15, at: CGPoint(x: 200, y: 110), phase: phase)))) }
+        expectNoDifference(effects, [.setWindowAlpha(windowID: 15, alpha: 0.6), .setWindowAlpha(windowID: 15, alpha: 0.85)])
     }
 
-    @Test func switcherSwitchesProfilesWithoutFlickerFiltersPerformsInlineActionAndFocuses() throws {
-        let first = DesktopFixtures.makeWindow(id: 1, pid: 101, bundleID: "com.example.Alpha", appName: "Alpha", title: "Notes", mruRank: 1)
-        let second = DesktopFixtures.makeWindow(id: 2, pid: 102, bundleID: "com.example.Beta", appName: "Beta", title: "Terminal", mruRank: 2)
-        var state = DesktopFixtures.makeState(windows: [first, second], focusedWindowID: 1)
+    @Test(arguments: [CGFloat(0), 200, 959]) func aSnappedWindowTakesItsOwnSizeUnderThePointerThatDragsIt(x: CGFloat) throws {
+        var policy = DesktopPolicy.standard
+        policy.restoreWindowFrameOnDrag = true
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 15, frame: standing)], policy: policy)
+        let cursor = CGPoint(x: x, y: 60)
+        _ = state.reduce(.execute(command: PlacementPreset.leftHalf.command))
+        _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(15, at: cursor, phase: .began))))
+        let frame = try #require(state.windows[15]?.frame)
+        expectNoDifference(frame.size, standing.size)
+        #expect(frame.contains(cursor))
+    }
 
-        _ = state.reduce(.execute(command: .switcherOpen(slot: 1)))
-        #expect(state.interactionMode.is(\.switcher))
+    @Test(
+        arguments: [([0, 1], true, CGRect(x: 0, y: 40, width: 1_280, height: 1_040)), ([2], true, CGRect(x: 1_280, y: 40, width: 640, height: 1_040)), ([2], false, standing)]
+            as [([Int], Bool, CGRect)]) func aDropTakesTheZonesItsPreviewShowed(indices: [Int], isShown: Bool, frame: CGRect) throws
+    {
+        let thirds = ZoneLayout(name: "Thirds", kind: .columns(count: 3), spacing: 0)
+        let zone = ZonePreview(layoutID: thirds.id, zoneIndices: indices, frame: try #require(thirds.combinedZonesRect(indices, in: screen)))
+        let hover = { (phase: GesturePhase, zone: ZonePreview?) in DesktopEvent.input(.dragHover(DesktopFixtures.hover(15, at: CGPoint(x: 700, y: 300), phase: phase, zonePreview: zone))) }
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 15, frame: standing)])
+        state.zones = state.zones.registering(thirds).assigning(thirds.id, to: ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10))
+        [hover(.began, nil), hover(.changed, isShown ? zone : nil)].forEach { event in _ = state.reduce(event) }
+        expectNoDifference(state.overlays.preview?.target, isShown ? frame : nil)
+        _ = state.reduce(hover(.ended, zone))
+        expectNoDifference(state.windows[15]?.frame, frame)
+    }
 
-        let switchProfileEffects = state.reduce(.execute(command: .switcherOpen(slot: 2)))
-        #expect(!switchProfileEffects.contains(.hideSwitcher))
-        #expect(switchProfileEffects.contains { effect in effect.is(\.presentSwitcher) })
+    // --- [SWITCHER]
 
-        _ = state.reduce(.execute(command: .switcherOpen(slot: 1)))
-        let session = try #require(state.interactionMode[case: \.switcher]?.id)
-        _ = state.reduce(.switcherInteraction(session: session, action: .query("Term")))
-        let current = try #require(state.interactionMode[case: \.switcher])
-        expectNoDifference(current.items.map(\.id), [.window(2)])
+    @Test(
+        arguments: [
+            ([], .recentlyUsed, "", [2, 3, 1, 4]), ([], .alphabetical, "", [2, 4, 3, 1]), ([], .creationOrder, "", [1, 4, 3, 2]), ([], .spaceOrder, "", [2, 1, 4, 3]),
+            ([.activeApp], .recentlyUsed, "", [2, 4]), ([.activeSpace], .recentlyUsed, "", [2, 1, 4]), ([.activeDisplay], .recentlyUsed, "", [2, 1, 4]),
+            ([.notMinimized], .recentlyUsed, "", [2, 3, 4]), ([.notHidden], .recentlyUsed, "", [2, 3, 1]), ([.notFullscreen], .recentlyUsed, "", [2, 1, 4]),
+            ([.activeSpace, .notHidden], .alphabetical, "", [2, 1]), ([], .recentlyUsed, "Diagram", [3])
+        ] as [(Set<SwitcherFilter.Condition>, SwitcherProfile.Order, String, [WindowSnapshot.ID])]) func aProfileListsTheWindowsItAsksForInItsOrder(
+            conditions: Set<SwitcherFilter.Condition>, order: SwitcherProfile.Order, query: String, expected: [WindowSnapshot.ID]
+        )
+    {
+        let profile = SwitcherProfile(slot: 1, title: "Windows", filter: SwitcherFilter(conditions: conditions), order: order)
+        let state = SwitcherState(profile, query: query, input: .init(session: 1, focus: .search), displayID: nil, in: DesktopFixtures.makeState(windows: listed, focusedWindowID: 2))
+        expectNoDifference(state.items.map(\.id), expected.map(SwitcherCandidate.ID.window))
+    }
 
-        let inlineEffects = state.reduce(.execute(command: .switcherAction(action: .minimize)))
-        expectNoDifference(inlineEffects, [.performSystemCommand(windowID: 2, pid: 102, command: .minimize)])
+    @Test func anotherProfileOpensInTheSamePanelWithTheSameSearch() throws {
+        var state = DesktopFixtures.makeState(windows: listed, focusedWindowID: 2)
+        _ = state.reduce(.execute(command: .switcher(.open(slot: 1))))
+        let first = try #require(state.overlays.panel?.switcher)
+        _ = state.reduce(.input(.switcher(.acted(.query("Shell"), from: .panel(first.id)))))
+        _ = state.reduce(.execute(command: .switcher(.open(slot: 2))))
+        let second = try #require(state.overlays.panel?.switcher)
+        expectNoDifference(second.id, first.id)
+        expectNoDifference(second.items.map(\.id), [.window(4)])
+    }
 
-        let observedEffects = state.reduce(.windowObserved(second.with { window in window.isMinimized = true }))
-        let refreshed = try #require(state.interactionMode[case: \.switcher])
-        expectNoDifference(refreshed.selectedCandidate?.isMinimized, true)
-        #expect(observedEffects.contains(.presentSwitcher(refreshed)))
+    @Test func aCommandInTheSwitcherActsOnTheWindowChosenThere() {
+        var state = DesktopFixtures.makeState(windows: listed, focusedWindowID: 2)
+        _ = state.reduce(.execute(command: .switcher(.open(slot: 1))))
+        _ = state.reduce(.execute(command: .switcher(.move(direction: .next))))
+        expectNoDifference(state.reduce(.execute(command: .switcher(.perform(command: .close)))), [.performSystemCommand(windowID: 3, pid: 103, command: .close)])
+    }
 
-        let commitEffects = state.reduce(.switcherInteraction(session: session, action: .commit))
-        expectNoDifference(state.interactionMode, .idle)
-        expectNoDifference(state.focusedWindowID, 2)
-        #expect(commitEffects.contains(.hideSwitcher))
-        #expect(commitEffects.contains(.focusWindow(windowID: 2, pid: 102, sameAppHandoff: false)))
+    @Test func aWindowStaysChosenWhileTheListChangesAroundIt() throws {
+        var state = DesktopFixtures.makeState(windows: listed, focusedWindowID: 2)
+        _ = state.reduce(.execute(command: .switcher(.open(slot: 1))))
+        _ = state.reduce(.execute(command: .switcher(.move(direction: .next))))
+        _ = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 9, pid: 109, mruRank: -1)))
+        let switcher = try #require(state.overlays.panel?.switcher)
+        expectNoDifference(switcher.items.map(\.id), [.window(9), .window(2), .window(3), .window(1), .window(4)])
+        expectNoDifference(switcher.selectedCandidate?.id, .window(3))
+    }
+
+    @Test(arguments: [(SwitcherEvent.Action.commit, [2]), (.cancel, [])] as [(SwitcherEvent.Action, Set<WindowSnapshot.ID>)]) func theSwitcherClosesAndOnlyACommitMovesTheFocus(
+        ending: SwitcherEvent.Action, focused: Set<WindowSnapshot.ID>
+    ) throws {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, pid: 101), DesktopFixtures.makeWindow(id: 2, pid: 102, mruRank: 2)])
+        _ = state.reduce(.execute(command: .switcher(.open(slot: 1))))
+        _ = state.reduce(.execute(command: .switcher(.move(direction: .next))))
+        let session = try #require(state.overlays.panel?.switcher?.id)
+        expectNoDifference(Set(state.reduce(.input(.switcher(.acted(ending, from: .panel(session))))).focused), focused)
+        expectNoDifference(state.focusedWindowID, focused.first ?? 1)
+        expectNoDifference(state.overlays.panel, nil)
     }
 
     @Test func switcherTabGroupIdentityCannotCollideWithStandaloneWindowIDsOrOtherApps() {
@@ -263,6 +369,15 @@ struct WindowControlReducerTests {
         expectNoDifference(state.selectedCandidate?.id, .window(2))
     }
 
+    @Test(arguments: SwitcherProfile.Order.allCases) func anAppWithoutAWindowStandsBehindTheWindows(order: SwitcherProfile.Order) {
+        var desktop = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, appName: "Editor", mruRank: 2), DesktopFixtures.makeWindow(id: 2, appName: "Editor", mruRank: 1)])
+        desktop.applications = [SwitcherApplication(pid: 7, name: "Notes", bundleID: "com.example.Notes", isHidden: false)]
+        let profile = SwitcherProfile(slot: 1, title: "All", filter: SwitcherFilter(includeWindowlessApps: true), order: order)
+        let state = SwitcherState(profile, query: "", input: .init(session: 1, focus: .search), displayID: nil, in: desktop)
+        expectNoDifference(state.items.count, 3)
+        expectNoDifference(state.items.last?.id, .application(7))
+    }
+
     @Test func groupedSwitcherSearchFindsMatchingNonrepresentativeWindowAfterFiltering() {
         let windows = [
             DesktopFixtures.makeWindow(id: 1, bundleID: "a", appName: "A", title: "Notes", mruRank: 1), DesktopFixtures.makeWindow(id: 2, bundleID: "a", appName: "A", title: "Budget", mruRank: 2),
@@ -273,26 +388,47 @@ struct WindowControlReducerTests {
         let state = SwitcherState(profile, query: "Budget", input: .init(session: 1, focus: .search), displayID: nil, in: DesktopFixtures.makeState(windows: windows, focusedWindowID: 1))
         expectNoDifference(state.items.map(\.id), [.window(2)])
         expectNoDifference(state.groupCounts, [.window(2): 2])
-        expectNoDifference(state.navigating(.next).groupCounts, [.window(2): 2])
     }
 
-    @Test func interactionModesEnforceMutualExclusionAcrossAllFiveModes() {
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 21)])
-        let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
+    // --- [BACKLOG]
 
-        _ = state.reduce(.input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .began, cursorLocation: CGPoint(x: 500, y: 500)))))
-        #expect(state.interactionMode.is(\.radial))
+    @Test(.timeLimit(.minutes(1))) func aBusyReaderStillGetsTheEndOfEachDrag() async {
+        let drag = { (window: WindowSnapshot.ID, phase: GesturePhase, x: CGFloat) in DesktopEvent.input(.dragHover(DesktopFixtures.hover(window, at: CGPoint(x: x, y: 0), phase: phase))) }
+        let events = [drag(1, .began, 0), drag(1, .changed, 1), drag(1, .ended, 2), drag(2, .began, 3), drag(2, .changed, 4), drag(2, .changed, 5), drag(2, .ended, 6)]
+        let (source, continuation) = AsyncStream<DesktopEvent>.makeStream()
+        let queued = Deferred<Void, Never>()
+        let coalesced = source.coalesced(
+            by: { event in
+                (event == events.last ? queued : nil)?.resolve()
+                return event.coalescingKey
+            }, limit: 256)
+        events.forEach { event in continuation.yield(event) }
+        continuation.finish()
+        _ = await queued.outcome()
+        let received = await coalesced.reduce(into: []) { received, event in received.append(event) }
+        expectNoDifference(received, [events[0], events[2], events[3], events[5], events[6]])
+    }
 
-        let toSwitcher = state.reduce(.execute(command: .switcherOpen(slot: 1)))
-        #expect(state.interactionMode.is(\.switcher))
-        #expect(toSwitcher.contains(.hideRadialMenu))
+    @Test(arguments: [("Saved", 1, 1), ("Nothing to undo here", 1, 2), ("Nothing to undo here", 0, 0)]) func aMessageStaysAsLongAsItTakesToReadUnlessMessagesAreOff(
+        message: String, shortest: Int, expected: Int
+    ) {
+        var policy = DesktopPolicy.standard
+        policy.flashDuration = .seconds(shortest)
+        policy.flashDurationPerWord = .milliseconds(500)
+        expectNoDifference(policy.flashDuration(reading: message), .seconds(expected))
+    }
 
-        let toEditor = state.reduce(.execute(command: .zones(action: .edit(surface: surface))))
-        #expect(state.interactionMode.is(\.zoneEditing))
-        #expect(toEditor.contains(.hideSwitcher))
-
-        let securePause = state.reduce(.windowServer(.secureInputChanged(enabled: true)))
-        expectNoDifference(state.interactionMode, .idle)
-        #expect(securePause.contains(.hideZoneEditor))
+    @Test func theSwitcherCountsTheDesktopsOfADisplayAsMissionControlDoes() {
+        let windows = [
+            DesktopFixtures.makeWindow(id: 1, spaceID: 412), DesktopFixtures.makeWindow(id: 2, displayID: 2, spaceID: 20),
+            DesktopFixtures.makeWindow(id: 3, spaceID: 9).with { window in window.isFullscreen = true }
+        ]
+        var desktop = DesktopFixtures.makeState(windows: windows)
+        desktop.managedSurfaces = [
+            ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10), ZoneSurfaceKey(displayUUID: DesktopFixtures.secondaryUUID, spaceID: 20),
+            ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 412)
+        ]
+        let state = SwitcherState(SwitcherProfile(slot: 1, title: "All"), query: "", input: .init(session: 1, focus: .search), displayID: nil, in: desktop)
+        expectNoDifference(windows.map { window in state.desktop(of: .window(window)) }, [.ordinal(2), nil, .fullscreen])
     }
 }

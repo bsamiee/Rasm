@@ -216,11 +216,10 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const float2 local = particle_quad(vertex_id);
     const float2 size = float2(shape.y * metal::max(metal::abs(facing), 0.08F), 1.0F) * (shape.x * (1.0F + shape.z * (random.w - 0.5F)));
     const float2 travel = flight + float2(metal::sinpi(time * 9.0F + random.x) * launch.w, launch.z);
-    const bool reduced = motion.w != 0.0F;
-    const float2 center = reduced ? origin : origin + travel;
-    const float2 displacement = reduced ? local * shape.x * 2.0F : rotation(rotation_angle) * (local * size);
+    const float2 center = origin + travel;
+    const float2 displacement = rotation(rotation_angle) * (local * size);
     const float4 ink = colors[index % palette.x];
-    const float brightness = reduced ? 1.0F : metal::mix(0.6F, 1.0F, metal::abs(facing));
+    const float brightness = metal::mix(0.6F, 1.0F, metal::abs(facing));
     const float alpha = motion.z < 1.0F ? 1.0F - metal::smoothstep(motion.z, 1.0F, age) : 1.0F;
     return Layer_particle{particle_coordinate(center + displacement, layout.zw), local, half4(premultiply(ink * float4(float3(brightness), 1.0F), alpha)), 0.12F};
 }

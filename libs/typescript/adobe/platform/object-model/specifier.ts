@@ -43,45 +43,36 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
     static readonly encodeReference = Schema.encodeOption(Specifier.Reference);
 
     child(kind: string, selector?: number | Record.ReadonlyRecord<string, number | string>): Specifier {
-        const stated: Option.Option<typeof Selector.Type> = Predicate.isNumber(selector) ? Option.some(Selector.cases.Index.make({ index: selector })) : Option.map(Array.head(Record.toEntries(selector ?? {})), ([key, value]) => Selector.cases.Key.make({ key, value }));
-        return Specifier.make({ steps: [...this.steps, { separator: '/', kind, ...Record.getSomes({ selector: stated }) }] });
+        const selectors = Predicate.isNumber(selector) ? [Selector.cases.Index.make({ index: selector })] : Record.toEntries(selector ?? {}).map(([key, value]) => Selector.cases.Key.make({ key, value }));
+        return Specifier.make({ steps: [...this.steps, { separator: '/', kind, ...Record.getSomes({ selector: Array.head<typeof Selector.Type>(selectors) }) }] });
+    }
+    parent(): Specifier {
+        return Specifier.make({ steps: Array.dropRight(this.steps, 1) });
+    }
+    collection(): Specifier {
+        return Option.match(this.last, { onNone: () => this, onSome: (last) => Specifier.make({ steps: [...this.parent().steps, Struct.omit(last, ['selector'])] }) });
     }
 
     get path(): string {
         return format(this);
     }
-    get collection(): Specifier {
-        return Array.match(this.steps, { onEmpty: () => this, onNonEmpty: (steps) => Specifier.make({ steps: Array.modifyLastNonEmpty(steps, Struct.omit(['selector'])) }) });
-    }
-    get root(): boolean {
-        return Array.isReadonlyArrayEmpty(this.steps);
-    }
-    get selector() {
-        return Option.flatMapNullishOr(Array.last(this.steps), Struct.get('selector'));
-    }
-    get parent(): string {
-        return formatSteps(Array.dropRight(this.steps, 1));
-    }
-    get withoutSelector(): string {
-        return formatSteps(Array.isReadonlyArrayNonEmpty(this.steps) ? Array.modifyLastNonEmpty(this.steps, Struct.omit(['selector'])) : this.steps);
-    }
-    get isCollection(): boolean {
-        return this.end === undefined && Option.exists(Array.last(this.steps), ({ kind, selector }) => selector === undefined && !kind.startsWith('@'));
-    }
-    get isProperty(): boolean {
-        return Option.exists(Array.last(this.steps), ({ kind }) => kind.startsWith('@'));
-    }
-    get name(): Option.Option<string> {
-        return Option.flatMap(this.selector, Selector.match({ Index: () => Option.none(), Key: ({ key, value }) => (key === 'name' ? Option.some(`${value}`) : Option.none()) }));
-    }
-    get idKind(): Option.Option<string> {
-        return Array.last(this.steps).pipe(
-            Option.filter(({ selector }) => this.end === undefined && Selector.guards.Key(selector) && selector.key === 'id'),
-            Option.map(Struct.get('kind')),
-        );
+    get last(): Option.Option<typeof Step.Type> {
+        return Array.last(this.steps);
     }
     get leaf(): string {
         return Array.map([this.steps, ...Array.fromNullishOr(this.end)], (steps) => Option.match(Array.last(steps), { onNone: () => '/', onSome: formatStep })).join(RANGE);
+    }
+    get isRoot(): boolean {
+        return Option.isNone(this.last);
+    }
+    get isProperty(): boolean {
+        return Option.exists(this.last, ({ kind }) => kind.startsWith('@'));
+    }
+    get isCollection(): boolean {
+        return this.end === undefined && !this.isProperty && Option.exists(this.last, ({ selector }) => selector === undefined);
+    }
+    key(name: string): Option.Option<string> {
+        return Option.flatMap(this.last, ({ selector }) => (this.end === undefined && Selector.guards.Key(selector) && selector.key === name ? Option.some(`${selector.value}`) : Option.none()));
     }
 }
 
@@ -95,11 +86,11 @@ const parseSteps = (text: string) =>
     Option.map(Option.liftPredicate(Array.fromIterable(text.matchAll(STEP)), Array.isReadonlyArrayNonEmpty), (matches) => ({
         steps: Array.map(matches, ({ groups = {} }): typeof Step.Encoded => {
             const { separator, kind = '', index, key, number, value = '' } = groups;
-            const keyed =
+            const keySelector =
                 key === undefined
                     ? undefined
                     : ({ _tag: 'Key', key, value: number === undefined ? value.replaceAll(ESCAPE, (_match, code: string | undefined, character: string | undefined) => (code === undefined ? (character ?? '') : globalThis.String.fromCodePoint(Number.parseInt(code, 16)))) : Number(number) + 0 } as const);
-            const selector = index === undefined ? keyed : ({ _tag: 'Index', index: Number(index) + 0 } as const);
+            const selector = index === undefined ? keySelector : ({ _tag: 'Index', index: Number(index) + 0 } as const);
             return { separator: separator === '//' ? '//' : '/', kind, ...(selector !== undefined && { selector }) };
         }),
         rest: text.slice(Array.reduce(matches, 0, (length, [step]) => length + step.length)),

@@ -5,84 +5,87 @@ internal import Observation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum StorageState: Sendable {
-    case loading
-    case available
-    case unavailable(AccountError)
-}
-
 @Observable final class AccountModel: Identifiable, Codable {
     private enum CodingKeys: CodingKey { case signIn, usage, usageIsStale }
 
-    static let usageReadSpacing: (active: Duration, inactive: Duration) = (.seconds(180), .seconds(1800))
-
     nonisolated let id: UUID
-    nonisolated let provider: Provider
-    private(set) var identity: AccountIdentity
+    private(set) var account: Account
+    private(set) var usage: AccountUsage?
+    private(set) var usageIsStale: Bool
     var signIn: SignInCause?
-    var usage: UsageState
-    var isActive: Bool = false
+    var isActive = false
     var running: (token: UUID, kind: AccountOperation, task: Task<Void, Never>)?
     var failure: FailureRecord?
-    @ObservationIgnored var usageReadAt: Date?
+    @ObservationIgnored private var usageReadAt: Date?
 
-    init(account: Account, usage: UsageState, signIn: SignInCause? = nil) { (id, provider, identity, self.usage, self.signIn) = (account.id, account.provider, account.identity, usage, signIn) }
-
-    convenience init(from decoder: any Decoder) throws(DecodingError) {
-        let (account, usage, signIn) = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let signIn = try fields.decodeIfPresent(SignInCause.self, forKey: .signIn)
-            let usage = try fields.decodeIfPresent(AccountUsage.self, forKey: .usage)
-            let isStale = (try fields.decodeIfPresent(Bool.self, forKey: .usageIsStale) ?? false) || signIn != nil
-            return try (Account(from: decoder), usage.map(isStale ? UsageState.stale : UsageState.current) ?? .unavailable, signIn)
-        }
-        self.init(account: account, usage: usage, signIn: signIn)
+    init(_ account: Account, usage: AccountUsage? = nil, isStale: Bool = false, signIn: SignInCause? = nil) {
+        (id, self.account, self.usage, usageIsStale, self.signIn) = (account.id, account, usage, isStale, signIn)
     }
 
-    var account: Account { Account(id: id, provider: provider, identity: identity) }
-    var loginStore: LoginStore { isActive ? .active : .saved(id) }
-    var isBusy: Bool { running != nil }
-    var isConnected: Bool { signInPresentation(at: .now).cause == nil }
-    var acceptsOperation: Bool { running.map { running in running.kind == .refresh } ?? true }
-    var canActivate: Bool { isConnected && acceptsOperation && !isActive }
+    convenience init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let signIn = try fields.decodeIfPresent(SignInCause.self, forKey: .signIn)
+        let isStale = try fields.decodeIfPresent(Bool.self, forKey: .usageIsStale) ?? false
+        try self.init(Account(from: decoder), usage: fields.decodeIfPresent(AccountUsage.Reported<AccountUsage>.self, forKey: .usage)?.value, isStale: isStale || signIn != nil, signIn: signIn)
+    }
 
-    var knownSignInExpiry: Date? { signIn == nil ? usage.usage?.signInExpiresAt.flatMap { $0.timeIntervalSinceReferenceDate.isFinite ? $0 : nil } : nil }
+    var provider: Provider { account.provider }
+    var loginStore: LoginStore { isActive ? .active : .saved(id) }
+    func isConnected(at now: Date) -> Bool { signInPresentation(at: now).cause == nil }
+    var acceptsOperation: Bool { running == nil || running?.kind == .refresh }
+    func canActivate(at now: Date) -> Bool { isConnected(at: now) && acceptsOperation && !isActive }
+
+    var knownSignInExpiry: Date? { (signIn == nil ? usage?.signInExpiresAt : nil).flatMap { expiry in expiry.timeIntervalSinceReferenceDate.isFinite ? expiry : nil } }
 
     func signInPresentation(at now: Date) -> (cause: SignInCause?, expiresAt: Date?) {
-        let expiry = knownSignInExpiry
-        return switch expiry {
-        case let date? where date <= now: (.expired(date), nil)
-        default: (signIn, expiry)
+        switch knownSignInExpiry {
+        case let expiry? where expiry <= now: (.expired(expiry), nil)
+        case let expiry: (signIn, expiry)
         }
     }
 
     func update(_ current: AccountIdentity) throws(AccountError) {
-        switch current {
-        case _ where identity.isSameAccount(as: current): identity = identity.enrich(email: current.email, plan: current.plan, workspaceName: current.workspaceName)
-        default: throw AccountError(.activeAccountChanged(provider))
+        switch account.identity.enriched(by: current) {
+        case let enriched?: account.identity = enriched
+        case nil: throw AccountError.activeAccountChanged(provider)
         }
     }
 
-    func recordUsage(_ reading: AccountUsage) { usage = .current(reading.retainingWindows(from: usage.usage)) }
+    func finish(_ token: UUID) { running = running?.token == token ? nil : running }
 
-    func needsUsage(at now: Date) -> Bool { !isBusy && usageReadAfter.map { due in due <= now } ?? true }
+    // --- [USAGE]
 
-    private var usageReadAfter: Date? {
-        [usage.usage?.observedAt, usageReadAt].compactMap(\.self).max().map { read in
-            let spacing = isActive || failure?.cause.isTransient == true ? Self.usageReadSpacing.active : Self.usageReadSpacing.inactive
+    func recordUsage(_ reading: AccountUsage, at now: Date) { (usage, usageIsStale, usageReadAt) = (reading.retainingWindows(from: usage), false, now) }
+
+    func recordRefusedUsage(at now: Date) { usageReadAt = now }
+
+    func confirmUsage(_ isCurrent: Bool) { usageIsStale = usageIsStale || !isCurrent }
+
+    func recordSignIn() {
+        usage?.signInExpiresAt = nil
+        usageIsStale = true
+    }
+
+    func usedFraction(at now: Date) -> Double { usageIsStale ? 0 : usage?.displayedWindows(at: now).lazy.filter { window in !window.hasReset(at: now) }.map(\.fraction).max() ?? 0 }
+
+    func needsUsage(at now: Date) -> Bool { running == nil && restAfterReading.map { rest in !rest.contains(now) } ?? true }
+
+    private var restAfterReading: Range<Date>? {
+        [usage?.observedAt, usageReadAt].compactMap(\.self).max().map { read in
+            let spacing = isActive || failure?.cause.isTransient == true ? RefreshSchedule.spacing.active : RefreshSchedule.spacing.inactive
             let spaced = read.addingTimeInterval(spacing / .seconds(1))
-            return usage.usage?.nextReset.flatMap { reset in reset > read ? min(reset, spaced) : nil } ?? spaced
+            return read..<(usage?.nextReset.flatMap { reset in reset > read ? min(reset, spaced) : nil } ?? spaced)
         }
     }
 
-    func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try account.encode(to: encoder)
-            try fields.encodeIfPresent(signIn, forKey: .signIn)
-            try fields.encodeIfPresent(usage.usage, forKey: .usage)
-            try fields.encodeIfPresent(usage.is(\.stale) ? true : nil, forKey: .usageIsStale)
-        }
+    // --- [ENCODING]
+
+    func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try account.encode(to: encoder)
+        try fields.encodeIfPresent(signIn, forKey: .signIn)
+        try fields.encodeIfPresent(usage, forKey: .usage)
+        try fields.encodeIfPresent(usage != nil && usageIsStale ? true : nil, forKey: .usageIsStale)
     }
 }
 
@@ -92,13 +95,12 @@ struct FailureRecord {
     let repeats: Int
 
     init(operation: AccountOperation, cause: AccountError, after previous: Self?) {
-        self.operation = operation
-        self.cause = cause
+        (self.operation, self.cause) = (operation, cause)
         repeats =
-            previous.map { previous in
-                let recurs = previous.cause.reason.wireCase == cause.reason.wireCase || previous.cause.isTransient && cause.isTransient
-                return previous.operation == operation && recurs ? previous.repeats + 1 : 0
-            } ?? 0
+            switch previous {
+            case let previous? where previous.operation == operation && (previous.cause.reason == cause.reason || previous.cause.isTransient && cause.isTransient): previous.repeats + 1
+            case .some, nil: 0
+            }
     }
 
     private var confirming: Int { operation == .refresh && cause.isTransient ? 1 : 0 }

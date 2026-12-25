@@ -1,0 +1,171 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import swiftPlugin from '@rasm/nx-swift';
+import { install } from '@rasm/nx-swift/executors/install/executor';
+import { run } from '@rasm/nx-swift/executors/run/executor';
+import { Workspace } from '@rasm/testing-nx/workspace';
+import { Array, Record, Schema } from 'effect';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
+import { describe, expect } from 'vitest';
+import { test } from '@rasm/testing-nx/xcode-workspace';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Settings = Schema.Struct({ buildSettings: Schema.Struct({ DSTROOT: Schema.String, TARGET_BUILD_DIR: Schema.String, WRAPPER_NAME: Schema.String }) }).pipe(Schema.Array, Schema.fromJsonString);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const it = test
+    .extend('graph', { scope: 'file' }, ({ fileWorkspace, xcode, swiftpm, plist }) =>
+        fileWorkspace
+            .write({
+                ...xcode,
+                ...swiftpm({ 'packages/signer/Package.swift': 'let package = Package(name: "Signer", products: [.executable(name: "signer-cli", targets: ["Signer"])], targets: [.executableTarget(name: "Signer", exclude: ["Info.plist", "Signer.entitlements"])])\n' }),
+                'packages/signer/Sources/Signer/main.swift': 'print("signer")\n',
+                'packages/signer/Sources/Signer/Info.plist': plist({ CFBundleShortVersionString: '1.0.0' }),
+                'packages/signer/Sources/Signer/Signer.entitlements': plist({}),
+            })
+            .graph(swiftPlugin, { outputPath: 'dist' }),
+    )
+    .extend('benchmarked', { scope: 'file' }, async ({ benchmarks }, { onCleanup }) => {
+        const workspace = new Workspace();
+        onCleanup(() => workspace[Symbol.dispose]());
+        return { workspace, graph: await workspace.write(benchmarks).graph(swiftPlugin) };
+    });
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+describe('targets of SwiftPM products', () => {
+    it('signs and versions an executable product named apart from its module by the entitlements and Info.plist that module holds', async ({ graph, fileWorkspace }) => {
+        const { products = [] } = await fileWorkspace.targetOptions(install.options, { graph, project: 'Signer', target: 'install' });
+
+        expect({ products: products.map(({ product, sign }) => ({ product, entitled: sign.includes('packages/signer/Sources/Signer/Signer.entitlements') })), release: graph.nodes['Signer']?.data.release?.version?.versionActionsOptions }).toStrictEqual({
+            products: [{ product: 'signer-cli', entitled: true }],
+            release: { manifest: 'Sources/Signer/Info.plist' },
+        });
+    });
+});
+
+describe('targets of Xcode applications', () => {
+    it('installs the application at /Applications/Viewer.app below the DSTROOT its one xcodebuild invocation resolves', async ({ graph, fileWorkspace }) => {
+        const { runs = [] } = await fileWorkspace.targetOptions(install.options, { graph, project: 'Viewer', target: 'install' });
+        const [tool = '', ...words] = runs[0]?.run ?? [];
+
+        expect({
+            invocations: runs.length,
+            landed: Schema.decodeSync(Settings)(execFileSync(...fileWorkspace.spawned(tool, ['-showBuildSettings', '-json', ...words], { encoding: 'utf-8', env: { CFFIXED_USER_HOME: fileWorkspace.root } }))).map(({ buildSettings }) =>
+                join(sep, relative(buildSettings.DSTROOT, buildSettings.TARGET_BUILD_DIR), buildSettings.WRAPPER_NAME),
+            ),
+        }).toStrictEqual({ invocations: 1, landed: ['/Applications/Viewer.app'] });
+    });
+
+    it('attaches the disk image of a release pack built from its archive, keeping the .xcarchive out of the attached files', ({ graph }) => {
+        expect({
+            tasks: Record.keys(createTaskGraph(graph, {}, ['Viewer'], ['attach'], 'release', {}).tasks).toSorted(),
+            pack: Workspace.outputs({ graph, project: 'Viewer', target: 'pack', configuration: 'release' }),
+            archive: Workspace.outputs({ graph, project: 'Viewer', target: 'archive' }),
+            build: Workspace.outputs({ graph, project: 'Viewer', target: 'build', configuration: 'release' }),
+        }).toStrictEqual({
+            tasks: ['Viewer:archive', 'Viewer:attach:release', 'Viewer:pack:release'],
+            pack: ['dist/packages/Viewer/*.dmg'],
+            archive: ['dist/archives/Viewer/Viewer.xcarchive'],
+            build: ['Probe', 'Probe.dSYM', '*.bundle', '*.framework'].map((product) => `.cache/swiftpm/apps/Viewer/.build/out/Products/Release/${product}`),
+        });
+    });
+});
+
+describe('targets of native and shader modules', () => {
+    it('checks C, Objective-C, Objective-C++, C++, and standalone headers with the flags of their manifest, against the SDK clang reads', async ({ workspace, swiftpm }) => {
+        const graph = await workspace
+            .write({
+                ...swiftpm({
+                    'Package.swift':
+                        'let package = Package(name: "Bridge", platforms: [.macOS(.v27)], targets: [.target(name: "Native", path: "Sources/Native", cSettings: [.define("NATIVE"), .unsafeFlags(["-std=c2y"])], cxxSettings: [.unsafeFlags(["-std=c++2d"])]), .target(name: "StandardCpp"), .systemLibrary(name: "StandaloneABI", path: "Sources/Projection/include")], cLanguageStandard: .c2x, cxxLanguageStandard: .cxx2b)\n',
+                }),
+                'Sources/Native/include/native.h': 'int native_value(void);\n',
+                'Sources/Native/src/anchor.c': 'typedef int native_anchor;\n',
+                'Sources/Native/src/bridge.m': 'int objc_value(void) { return 1; }\n',
+                'Sources/Native/src/bridge.mm': 'int bridge_value() { return 1; }\n',
+                'Sources/StandardCpp/include/standard.h': 'int standard_value(void);\n',
+                'Sources/StandardCpp/standard.cpp': 'int standard_value() { return 1; }\n',
+                'Sources/Projection/include/module.modulemap': 'module StandaloneABI { header "standalone.h" export * }\n',
+                'Sources/Projection/include/standalone.h': 'int standalone_value(void);\n',
+            })
+            .graph(swiftPlugin);
+        const checked = await Promise.all(['Native', 'StandardCpp', 'StandaloneABI'].map((project) => workspace.targetOptions(run.options, { graph, project, target: 'check--swift' })));
+        const calls = join(workspace.root, 'clang-tidy.txt');
+        workspace.commands({ 'clang-tidy-cache': 'exec "$@"', 'clang-tidy': `printf '%s\\n' "$*" >> '${calls}'` });
+        const { success } = await workspace.execute(run, { graph, project: 'Native', target: 'check--swift' });
+        const located = readFileSync(calls, 'utf-8')
+            .trimEnd()
+            .split('\n')
+            .map((call) => [/-isysroot (?<sdk>\S+)/v.exec(call)?.groups?.['sdk'], /-resource-dir (?<resources>\S+)/v.exec(call)?.groups?.['resources']]);
+
+        expect({
+            launchers: checked.flatMap(({ checks = [] }) => checks.map(([program]) => program)),
+            flags: checked.flatMap(({ checks = [] }) => checks.map((argv) => argv.slice(argv.indexOf('--') - 1))),
+            success,
+            located: located.map((folders) => folders.map((folder) => folder !== undefined && existsSync(folder))),
+        }).toStrictEqual({
+            launchers: ['clang-tidy-cache', 'clang-tidy', 'clang-tidy', 'clang-tidy-cache', 'clang-tidy-cache', 'clang-tidy-cache', 'clang-tidy-cache'],
+            flags: [
+                ['Sources/Native/src/anchor.c', '--', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0'],
+                ['Sources/Native/src/bridge.m', '--', '-fobjc-arc', '-fmodules', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0'],
+                ['Sources/Native/src/bridge.mm', '--', '-fobjc-arc', '-fmodules', '-fno-cxx-modules', '-ISources/Native/include', '-DNATIVE', '-std=c++2d', '-mmacosx-version-min=27.0'],
+                ['Sources/Native/include/native.h', '--', '-x', 'c-header', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0'],
+                expect.arrayContaining(['Sources/StandardCpp/standard.cpp', '-std=c++2b']),
+                expect.arrayContaining(['Sources/StandardCpp/include/standard.h', '-std=c2x']),
+                ['Sources/Projection/include/standalone.h', '--', '-x', 'c-header', '-ISources/Projection/include', '-std=c2x', '-mmacosx-version-min=27.0'],
+            ],
+            success: true,
+            located: Array.makeBy(4, () => [true, true]),
+        });
+    });
+
+    it('gives a test target linking Metal a test-host target on the Metal host, and one depending on a shader module alone none', async ({ workspace, swiftpm }) => {
+        const graph = await workspace
+            .write({
+                ...swiftpm({
+                    'Package.swift':
+                        'let package = Package(name: "Shading", platforms: [.macOS(.v27)], targets: [.target(name: "Effects"), .target(name: "Plain"), .testTarget(name: "EffectsTests", dependencies: ["Effects"], linkerSettings: [.linkedFramework("Metal")]), .testTarget(name: "PlainTests", dependencies: ["Effects", "Plain"])])\n',
+                }),
+                'Sources/Effects/Shaders/blur.metal': '#include <metal_stdlib>\n',
+                'Sources/Effects/Effects.swift': 'public let effects = 1\n',
+                'Sources/Plain/Plain.swift': 'public let plain = 1\n',
+                'Tests/EffectsTests/EffectsTests.swift': 'import Effects\n',
+                'Tests/PlainTests/PlainTests.swift': 'import Plain\n',
+            })
+            .graph(swiftPlugin);
+
+        expect(['EffectsTests', 'PlainTests'].map((project): { readonly hosted: boolean; readonly host: unknown } => ({ hosted: 'test-host' in (graph.nodes[project]?.data.targets ?? {}), host: graph.nodes[project]?.data.metadata?.['host'] }))).toStrictEqual([
+            { hosted: true, host: 'metal' },
+            { hosted: false, host: undefined },
+        ]);
+
+        const portable = await workspace.targetOptions(run.options, { graph, project: 'Shading', target: 'test' });
+
+        expect(portable.runs[0]?.slice(-2)).toStrictEqual(['--skip', String.raw`^EffectsTests\.`]);
+        expect(graph.nodes['Shading']?.data.targets?.['test']?.cache).toBe(true);
+        expect(graph.nodes['EffectsTests']?.data.targets?.['test-host']?.cache).toBe(false);
+    });
+});
+
+describe('targets of benchmark packages', () => {
+    it('benches each executable of a benchmark package alone, linked to the modules it imports, and gives the package no bench, check, install, or pack target', ({ benchmarked: { graph } }) => {
+        expect({
+            packaged: Array.intersection(['bench', 'check', 'install', 'pack'], Record.keys(graph.nodes['swift-benchmarks']?.data.targets ?? {})),
+            suites: ['CoreBenchmarks', 'SmoothnessHost'].map((project) => Record.keys(graph.nodes[project]?.data.targets ?? {}).toSorted()),
+            linked: [graph.dependencies['CoreBenchmarks']?.some(({ target }) => target === 'Core'), graph.dependencies['swift-benchmarks']?.some(({ target }) => target === 'CoreBenchmarks')],
+            hashed: graph.nodes['CoreBenchmarks']?.data.targets?.['bench']?.inputs?.includes('{workspaceRoot}/packages/core/Sources/Core/**/*'),
+        }).toStrictEqual({
+            packaged: [],
+            suites: [
+                ['bench', 'build'],
+                ['bench', 'build'],
+            ],
+            linked: [true, true],
+            hashed: true,
+        });
+    });
+});

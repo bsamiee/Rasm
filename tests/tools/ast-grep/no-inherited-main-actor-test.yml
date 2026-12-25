@@ -1,0 +1,14 @@
+id: no-inherited-main-actor
+valid:
+    - '@MainActor final class Model { var count = 0 }'
+    - '@MainActor final class Delegate: NSObject, NSApplicationDelegate { var count = 0 }'
+    - 'final class Canvas: NSView { var count = 0 }'
+    - '@MainActor extension Canvas: Drawing { func draw() {} }'
+    - '@MainActor struct Rows: Layout { var count = 0 }'
+    - '@MainActor final class Items: NSMenu { var count = 0 }'
+invalid:
+    - '@MainActor final class Canvas: NSView { var count = 0 }'
+    - '@MainActor struct Row: View { var body: some View { Text("") } }'
+    - '@MainActor final class Host<Content: View>: NSHostingView<Content> { var count = 0 }'
+    - '@MainActor final class Push: NSButton { var count = 0 }'
+    - '@MainActor struct Plain: TableStyle { var count = 0 }'

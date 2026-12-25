@@ -77,14 +77,14 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
         ...(owner !== undefined && { HOST_USER_HOME: owner, HOST_APPLICATION_SUPPORT: join(owner, 'Library', 'Application Support') }),
     };
     const ambient = Record.filter(process.env, (_, name) => allowed(name));
-    const own = (command: ChildProcess.Command): ChildProcess.Command =>
+    const withEnvironment = (command: ChildProcess.Command): ChildProcess.Command =>
         ChildProcess.isPipedCommand(command)
-            ? own(command.left).pipe(ChildProcess.pipeTo(own(command.right), command.options))
+            ? withEnvironment(command.left).pipe(ChildProcess.pipeTo(withEnvironment(command.right), command.options))
             : ChildProcess.make(command.command, command.args, {
                   ...Struct.omit(command.options, ['env', 'extendEnv']),
                   env: { ...((command.options.extendEnv === true || command.options.env === undefined) && ambient), ...environment, ...Record.filter(command.options.env ?? {}, (value, name) => (allowed(name) && !Object.hasOwn(environment, name)) || value !== process.env[name]), ...seeded },
               });
-    return ChildProcessSpawner.make((command) => inherited.spawn(own(command)));
+    return ChildProcessSpawner.make((command) => inherited.spawn(withEnvironment(command)));
 });
 
 const Launch = {

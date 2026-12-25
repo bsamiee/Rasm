@@ -1,19 +1,18 @@
-import { Array, Context, Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Schema, Stream, Struct } from 'effect';
+import { Context, Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Ffi } from '#/ffi';
-import { CoreFoundation } from '#/frameworks/core-foundation';
-import { Notifications } from '#/notifications';
+import { DarwinNotifications } from '#/notifications';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Host extends Context.Service<Host>()('@rasm/darwin/host', {
+class DarwinHost extends Context.Service<DarwinHost>()('@rasm/darwin/host/DarwinHost', {
     make: Effect.gen(function* () {
-        const [{ functions, symbols, checkErrno }, cf, notifications, random] = yield* Effect.all([Ffi, CoreFoundation, Notifications, SecureRandom.SecureRandom]);
-        const { _dispatch_source_type_memorypressure } = symbols;
+        const [{ functions, checkErrno, adopt, create, readElements, readPropertyList, readDictionary }, notifications] = yield* Effect.all([Ffi, DarwinNotifications]);
         const { notify, IOPSGetProvidingPowerSourceType, IOPSGetPowerSourceDescription, IOPSCopyExternalPowerAdapterDetails } = sdk.strings;
         const { dispatch_source_memorypressure_flags_t, OSThermalPressureLevel, IOSystemLoadAdvisoryLevel, IOPSLowBatteryWarningLevel } = sdk.enumerations;
-        const call = (method: string, syscall: { readonly name: string }, pathOrDescriptor?: string): Parameters<Ffi['Service']['failPosix']>[0] => ({ module: Host.key, method, syscall: syscall.name, pathOrDescriptor });
+        const module: string = DarwinHost.key;
+        const call = Ffi.describeCall(module);
         const sysctl = (name: string) =>
             Effect.suspend(() => {
                 const value = new Int32Array(1);
@@ -29,34 +28,31 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
             ),
             advisory: Effect.gen(function* () {
                 const called = call('advisory', functions.IOCopySystemLoadAdvisoryDetailed);
-                const detailed = yield* cf.adoptOrFail(yield* Ffi.scopedStack, functions.IOCopySystemLoadAdvisoryDetailed(), called);
-                const levels = yield* decodeAdvisory(cf.readValue(detailed).pipe(Option.getOrUndefined)).pipe(Effect.mapError((cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'InvalidData', ...called, description: cause.message, cause })));
-                return yield* Effect.all(Record.map(levels, (level, factor) => Ffi.decodeEnum(IOSystemLoadAdvisoryLevel, level, call('advisory', functions.IOCopySystemLoadAdvisoryDetailed, factor))));
+                const detailed = yield* Effect.fromResult(create(yield* Ffi.scopedStack, called, functions.IOCopySystemLoadAdvisoryDetailed));
+                const levels = yield* decodeAdvisory(Option.getOrUndefined(readPropertyList(detailed))).pipe(Effect.mapError((cause) => Ffi.invalidError(called, cause)));
+                return yield* Effect.all(Record.map(levels, (level, factor) => Ffi.decodeEnum(IOSystemLoadAdvisoryLevel, level, { ...called, pathOrDescriptor: factor })));
             }).pipe(Effect.scoped),
             lowPowerMode: Effect.sync(() => functions.darwin_low_power_mode_read() !== 0),
             power: Effect.gen(function* () {
                 const stack = yield* Ffi.scopedStack;
-                const blob = yield* cf.adoptOrFail(stack, functions.IOPSCopyPowerSourcesInfo(), call('power', functions.IOPSCopyPowerSourcesInfo));
-                const list = yield* cf.adoptOrFail(stack, functions.IOPSCopyPowerSourcesList(blob), call('power', functions.IOPSCopyPowerSourcesList));
-                const providing = yield* Effect.fromOption(Option.filter(cf.readValue(functions.IOPSGetProvidingPowerSourceType(blob)), Predicate.isString), () => PlatformError.systemError({ _tag: 'InvalidData', ...call('power', functions.IOPSGetProvidingPowerSourceType), description: 'returned no CFString' }));
-                const remaining = functions.IOPSGetTimeRemainingEstimate();
+                const blob = yield* Effect.fromResult(create(stack, call('power'), functions.IOPSCopyPowerSourcesInfo));
+                const list = yield* Effect.fromResult(create(stack, call('power'), functions.IOPSCopyPowerSourcesList, blob));
+                const providing = yield* Effect.fromOption(Option.filter(readPropertyList(functions.IOPSGetProvidingPowerSourceType(blob)), Predicate.isString), () => Ffi.invalidError(call('power', functions.IOPSGetProvidingPowerSourceType), 'returned no CFString'));
                 return {
                     providing: yield* Ffi.decodeEnum(IOPSGetProvidingPowerSourceType, providing, call('power', functions.IOPSGetProvidingPowerSourceType)),
                     warning: yield* Ffi.decodeEnum(IOPSLowBatteryWarningLevel, functions.IOPSGetBatteryWarningLevel(), call('power', functions.IOPSGetBatteryWarningLevel)),
-                    remaining: yield* Match.value(remaining).pipe(
+                    remaining: yield* Match.value(functions.IOPSGetTimeRemainingEstimate()).pipe(
                         Match.when(sdk.constants.kIOPSTimeRemainingUnknown, () => Effect.succeedNone),
                         Match.when(sdk.constants.kIOPSTimeRemainingUnlimited, () => Effect.succeedSome(Duration.infinity)),
                         Match.when(
                             (seconds) => Number.isFinite(seconds) && seconds >= 0,
                             (seconds) => Effect.succeedSome(Duration.seconds(seconds)),
                         ),
-                        Match.orElse((seconds) => Effect.fail(PlatformError.systemError({ _tag: 'InvalidData', ...call('power', functions.IOPSGetTimeRemainingEstimate), description: `invalid time remaining ${seconds}` }))),
+                        Match.orElse((seconds) => Effect.fail(Ffi.invalidError(call('power', functions.IOPSGetTimeRemainingEstimate), `invalid time remaining ${seconds}`))),
                     ),
-                    sources: yield* Effect.forEach(Array.allocate(Number(functions.CFArrayGetCount(list))).keys(), (index) =>
-                        cf.readDictionary(functions.IOPSGetPowerSourceDescription(blob, functions.CFArrayGetValueAtIndex(list, index)), IOPSGetPowerSourceDescription, call('power', functions.IOPSGetPowerSourceDescription)),
-                    ),
-                    adapter: yield* cf.adopt(stack, functions.IOPSCopyExternalPowerAdapterDetails()).pipe(
-                        Option.map((details) => cf.readDictionary(details, IOPSCopyExternalPowerAdapterDetails, call('power', functions.IOPSCopyExternalPowerAdapterDetails))),
+                    sources: yield* Effect.all(readElements(list, (source) => readDictionary(functions.IOPSGetPowerSourceDescription(blob, source), IOPSGetPowerSourceDescription, call('power', functions.IOPSGetPowerSourceDescription)))),
+                    adapter: yield* adopt(stack, functions.IOPSCopyExternalPowerAdapterDetails()).pipe(
+                        Option.map((details) => readDictionary(details, IOPSCopyExternalPowerAdapterDetails, call('power', functions.IOPSCopyExternalPowerAdapterDetails))),
                         Effect.transposeOption,
                     ),
                 };
@@ -67,18 +63,12 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
         const observe = <A, E>(method: string, names: readonly string[], read: Effect.Effect<A, E>) =>
             Stream.unwrap(
                 Effect.gen(function* () {
-                    const bridge = `${call(method, functions.strdup).module}/${yield* random.uuidV7()}`;
+                    const bridge = `${module}/${SecureRandom.uuidV7Unsafe()}`;
                     const posted = yield* notifications.watch([bridge, ...names]);
                     yield* Effect.acquireRelease(Effect.sync(() => functions.darwin_low_power_mode_observe(bridge)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => PlatformError.systemError({ _tag: 'BadResource', ...call(method, functions.darwin_low_power_mode_observe, bridge) }))), (observer) =>
                         Effect.sync(() => functions.darwin_low_power_mode_stop(observer)),
                     );
-                    yield* notifications.relay(bridge, {
-                        type: _dispatch_source_type_memorypressure(),
-                        handle: 0n,
-                        mask: Record.values(dispatch_source_memorypressure_flags_t)
-                            .map(BigInt)
-                            .reduce((bits, flag) => bits | flag, 0n),
-                    });
+                    yield* notifications.relay(bridge, { _tag: 'MemoryPressure', levels: Struct.keys(dispatch_source_memorypressure_flags_t) });
                     return read.pipe(Stream.fromEffect, Stream.concat(Stream.mapEffect(posted, () => read)), Stream.changes);
                 }),
             );
@@ -86,7 +76,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
     }),
 }) {
     static readonly layerNoDeps = Layer.effect(this, this.make);
-    static readonly layer = this.layerNoDeps.pipe(Layer.provide([CoreFoundation.layer, Notifications.layer, Ffi.layer, SecureRandom.layerWebCrypto]));
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide([DarwinNotifications.layer, Ffi.layer]));
     static readonly Pressure = Schema.Struct({
         memory: Schema.Struct({ pressure: Schema.Literals(Struct.keys(sdk.enumerations.dispatch_source_memorypressure_flags_t)), freePercentage: Schema.Natural }),
         thermal: Schema.Literals(Struct.keys(sdk.enumerations.OSThermalPressureLevel)),
@@ -101,4 +91,4 @@ const decodeAdvisory = Schema.decodeUnknownEffect(Schema.Record(Schema.String, S
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Host };
+export { DarwinHost };

@@ -46,20 +46,21 @@ it.for([
 });
 
 it('writes selections of several folders, found from the project, into one destination', async ({ assets: { emitted } }) => {
-    const plugin = emitFiles({ files: (root) => Effect.succeed([{ root: `${root}/fonts`, include: ['*'], dest: 'download' }, { root: 'files', include: ['*.txt'], dest: 'download' }, { include: ['fonts/*'] }]) });
+    const plugin = emitFiles({ files: (root) => Effect.succeed([{ root: `${root}/fonts`, include: ['*'], dest: 'download' }, { root: 'files', include: ['*.txt', '!drafts/**'], dest: 'download' }, { include: ['fonts/*'] }]) });
 
     await expect(emitted({ plugins: [plugin] })).resolves.toStrictEqual({ 'download/titles.woff2': '7469746c6573', 'download/labels.txt': '696e6b', 'fonts/titles.woff2': '7469746c6573' });
 });
 
 it.for([
-    { missing: 'a pattern of a renamed file', root: 'files', include: 'names.txt' },
-    { missing: 'an absent folder', root: 'profiles', include: '*.icc' },
-])('fails a build over $missing', async ({ root, include }, { project: { root: project }, assets: { emitted } }) => {
-    await expect(emitted({ plugins: [emitFiles({ files: [{ include: ['fonts/*'] }, { root, include: [include] }] })] })).rejects.toThrow(`no file under ${project}/${root} matches ${include}`);
+    { missing: 'one pattern of a selection whose other pattern matches', root: 'files', include: ['labels.txt', 'names.txt'], unmatched: 'names.txt' },
+    { missing: 'an absent folder', root: 'profiles', include: ['*.icc'], unmatched: '*.icc' },
+])('fails a build over $missing', async ({ root, include, unmatched }, { project: { root: project }, assets: { emitted } }) => {
+    await expect(emitted({ plugins: [emitFiles({ files: [{ include: ['fonts/*'] }, { root, include }] })] })).rejects.toThrow(`no file under ${project}/${root} matches ["${unmatched}"]`);
 });
 
-it('serves the selected files alone under the base and destination, uncached and with their MIME types', async ({ project: { root }, assets: { serve } }) => {
+it('serves the selected files alone under the base and destination, uncached and with their MIME types', async ({ project: { root, add }, assets: { serve } }) => {
     const mimeTypes = { icc: 'application/vnd.iccprofile' };
+    await add({ 'index.html': '<title>Colors</title>' });
     const get = await serve({ base: '/application/', plugins: [emitFiles({ files: { root: pathToFileURL(`${root}/files/`), include: ['nested/**/*.icc', 'labels.txt'], dest: 'download' }, mimeTypes })] });
 
     await expect(get(['download/nested/profile.icc', 'download/labels.txt?v=1', 'download/nested/folder.icc', 'download/nested/unselected.txt', 'download/absent.txt', 'download/..%2Fentry.js', 'download/labels%ZZ.txt'])).resolves.toMatchObject([
@@ -91,6 +92,16 @@ it('serves the files of every selection beside the pages of the project', async 
 
     expect(page?.body).toContain('<title>Colors</title>');
     expect(files).toMatchObject([{ body: 'ink' }, { body: 'ink' }, { body: 'titles' }]);
+});
+
+it('leaves the import of a selected file to Vite, and serves the file itself', async ({ project: { add }, assets: { serve } }) => {
+    await add({ 'inks.json': '{"cyan":100}' });
+    const get = await serve({ plugins: [emitFiles({ files: { include: ['inks.json'] } })] });
+
+    const [module, file] = await get(['inks.json?import', 'inks.json']);
+
+    expect(module?.type).toBe('text/javascript');
+    expect(file).toMatchObject({ status: 200, body: '{"cyan":100}' });
 });
 
 it('serves a file added after the server started', async ({ project: { add }, assets: { serve } }) => {

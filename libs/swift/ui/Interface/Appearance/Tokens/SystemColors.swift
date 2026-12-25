@@ -1,6 +1,5 @@
 internal import AppKit
 internal import Color
-private import CoreGraphics
 internal import Foundation
 internal import Observation
 internal import SwiftUI
@@ -9,11 +8,12 @@ private import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 final class SystemColors: Hashable, Sendable {
-    private let samples: Mutex<[ThemeDocument.Appearance: [Palette.Role: PerceptualColor]]>
+    private let samples: Mutex<[ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]]>
+    let choosesAccent = UserDefaults.standard.object(forKey: "AppleAccentColor") != nil
 
-    init(_ samples: [ThemeDocument.Appearance: [Palette.Role: PerceptualColor]] = [:]) { self.samples = Mutex(samples) }
+    init(_ samples: [ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]] = [:]) { self.samples = Mutex(samples) }
 
-    func colors(for appearance: ThemeDocument.Appearance) -> [Palette.Role: PerceptualColor] {
+    func colors(for appearance: ThemeDocument.Appearance) -> [SolvedColorScheme.Role: PerceptualColor] {
         samples.withLock { samples in samples[appearance] }
             ?? {
                 let sample = Self.sample(appearance)
@@ -25,13 +25,15 @@ final class SystemColors: Hashable, Sendable {
     func refreshed() -> SystemColors {
         let held = samples.withLock(\.self)
         let current = Dictionary(uniqueKeysWithValues: held.keys.map { appearance in (appearance, Self.sample(appearance)) })
-        return current == held ? self : SystemColors(current)
+        let next = SystemColors(current)
+        return current == held && next.choosesAccent == choosesAccent ? self : next
     }
 
-    private static func sample(_ appearance: ThemeDocument.Appearance) -> [Palette.Role: PerceptualColor] {
+    private static func sample(_ appearance: ThemeDocument.Appearance) -> [SolvedColorScheme.Role: PerceptualColor] {
         appearance.traits.flatMap { scheme, contrast in
             NSAppearance.resolved(for: scheme, contrast: contrast).map { effective in
-                Dictionary(uniqueKeysWithValues: Palette.Role.allCases.compactMap { role in role.system.flatMap { color in color.resolvedPerceptualColor(in: effective).map { (role, $0) } } })
+                Dictionary(
+                    uniqueKeysWithValues: SolvedColorScheme.Role.allCases.compactMap { role in role.system.flatMap { color in color.resolvedPerceptualColor(in: effective).map { (role, $0) } } })
             }
         } ?? [:]
     }
@@ -72,13 +74,6 @@ final class SystemColorStore: Observable, Sendable {
 
 private struct SystemColorHost: ViewModifier { func body(content: Content) -> some View { content.environment(\.systemColors, SystemColorStore.shared.colors) } }
 
-private enum SystemColorSpace {
-    case linear(NSColorSpace)
-    case encoded(NSColorSpace)
-
-    static let preferred: Self = CGColorSpace(name: CGColorSpace.extendedLinearSRGB).flatMap(NSColorSpace.init(cgColorSpace:)).map(Self.linear) ?? .encoded(.extendedSRGB)
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NSAppearance {
@@ -98,26 +93,12 @@ extension NSAppearance {
 extension NSColor {
     func resolvedPerceptualColor(in appearance: NSAppearance) -> PerceptualColor? {
         var resolved: PerceptualColor?
-        appearance.performAsCurrentDrawingAppearance {
-            resolved =
-                switch SystemColorSpace.preferred {
-                case .linear(let space):
-                    usingColorSpace(space).map { converted in
-                        PerceptualColor(
-                            gamut: .sRGB, linear: SIMD3(Double(converted.redComponent), Double(converted.greenComponent), Double(converted.blueComponent)), alpha: Double(converted.alphaComponent))
-                    }
-                case .encoded(let space):
-                    usingColorSpace(space).map { converted in
-                        PerceptualColor(
-                            gamut: .sRGB, encoded: SIMD3(Double(converted.redComponent), Double(converted.greenComponent), Double(converted.blueComponent)), alpha: Double(converted.alphaComponent))
-                    }
-                }
-        }
+        appearance.performAsCurrentDrawingAppearance { resolved = PerceptualColor(cgColor: cgColor) }
         return resolved
     }
 }
 
-extension Palette.Role {
+extension SolvedColorScheme.Role {
     fileprivate var system: NSColor? {
         switch self {
         case .canvas: .textBackgroundColor
@@ -130,11 +111,15 @@ extension Palette.Role {
         case .disabled: .disabledControlTextColor
         case .border, .borderSubtle: .separatorColor
         case .accent: .controlAccentColor
+        case .hover: .quaternarySystemFill
+        case .pressed: .tertiarySystemFill
+        case .disabledSurface: .quinarySystemFill
+        case .borderFocused: .keyboardFocusIndicatorColor
         case .success: .systemGreen
         case .warning: .systemOrange
         case .destructive: .systemRed
         case .info: .systemTeal
-        case .selection, .scrim, .shadow: nil
+        default: nil
         }
     }
 }

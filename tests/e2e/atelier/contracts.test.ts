@@ -1,13 +1,13 @@
-import { acrobat } from '@rasm/testing-adobe/contracts/acrobat';
-import { afterEffects } from '@rasm/testing-adobe/contracts/after-effects';
-import { illustrator } from '@rasm/testing-adobe/contracts/illustrator';
-import { inDesign } from '@rasm/testing-adobe/contracts/indesign';
-import { mediaEncoder } from '@rasm/testing-adobe/contracts/media-encoder';
-import { photoshop } from '@rasm/testing-adobe/contracts/photoshop';
-import { premierePro } from '@rasm/testing-adobe/contracts/premiere-pro';
+import { acrobatContract } from '@rasm/testing-adobe/contracts/acrobat';
+import { afterEffectsContract } from '@rasm/testing-adobe/contracts/after-effects';
+import { illustratorContract } from '@rasm/testing-adobe/contracts/illustrator';
+import { inDesignContract } from '@rasm/testing-adobe/contracts/indesign';
+import { mediaEncoderContract } from '@rasm/testing-adobe/contracts/media-encoder';
+import { photoshopContract } from '@rasm/testing-adobe/contracts/photoshop';
+import { premiereProContract } from '@rasm/testing-adobe/contracts/premiere-pro';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[acrobat, afterEffects, illustrator, inDesign, mediaEncoder, photoshop, premierePro].forEach((contract) => {
+[acrobatContract, afterEffectsContract, illustratorContract, inDesignContract, mediaEncoderContract, photoshopContract, premiereProContract].forEach((contract) => {
     contract.inApplication();
 });

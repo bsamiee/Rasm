@@ -3,10 +3,10 @@ import { benchmarkExecutor } from '@rasm/benchmark/executor';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Config, Effect, FileSystem, Function, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { Toml, Xml } from 'effect/encoding';
-import { decodeBlenderBenchmark } from '#/executors/test-host/decode';
+import { decodeBlenderBenchmark } from '#/executors/test-host/decode-benchmark';
 import { Manifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
 
@@ -14,7 +14,7 @@ import { Pyproject } from '#/pyproject';
 
 const MODES = { headless: 'test', ui: 'test', bench: 'bench', viewport: 'bench' } as const;
 const GPU_BACKENDS: Partial<Record.ReadonlyRecord<NodeJS.Platform, 'metal' | 'vulkan'>> = { darwin: 'metal', linux: 'vulkan' };
-const TIMED = ['--benchmark-only', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-min-rounds=10', '--benchmark-max-time=30'] as const;
+const BENCHMARK_FLAGS = ['--benchmark-only', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-min-rounds=10', '--benchmark-max-time=30'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const decodeTotals = Schema.decodeUnknownEffect(Schema.Struct({ tests: Schema.Fi
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const flagged = (flag: string, value: string | number | undefined) => UndefinedOr.match(value, { onUndefined: Array.empty<string>, onDefined: (entry) => [flag, `${entry}`] });
+const flag = (name: string, value: string | number | undefined) => UndefinedOr.match(value, { onUndefined: Array.empty<string>, onDefined: (entry) => [name, `${entry}`] });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -47,7 +47,7 @@ const testHost = benchmarkExecutor(
         },
         thresholds: { minDeltaRatio: 0.08, instructionMinDeltaRatio: 0.01, noiseFloorNs: 1_000_000, tailRatio: 0.15 },
     },
-    function* ({ manifest, workspace, mode, testSupport, testDependencies, environmentPath, suitePackage, sessions, sessionThreads, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, __unparsed__: words }, context) {
+    Effect.fnUntraced(function* ({ manifest, workspace, mode, testSupport, testDependencies, environmentPath, suitePackage, sessions, sessionThreads, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, __unparsed__: words }, context) {
         const { files, project, root, targetName = 'test-host' } = context;
         const [fs, path, environment, workspaceArtifacts] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('BLENDER_TEST_ARTIFACTS')), Config.NonEmptyString('ARTIFACTS_DIR').pipe(Config.withDefault('.artifacts'))]);
         const subject = `${project.name}:${targetName}`;
@@ -73,11 +73,11 @@ const testHost = benchmarkExecutor(
             const projectDir = path.resolve(tree, workspace);
             const env = { ...variables, UV_PROJECT_ENVIRONMENT: path.resolve(tree, environmentPath) };
             const selection = ['--project', projectDir, '--package', suitePackage ?? runner.name, '--no-default-groups', '--group', group] as const;
-            const sync = run(['uv', 'sync', '--locked', '--no-active', ...selection], { cwd: tree, env, stdout: 'inherit' });
+            const sync = runProcess(['uv', 'sync', '--locked', '--no-active', ...selection], { cwd: tree, env, stdout: 'inherit' });
             const session = Effect.fnUntraced(function* (artifacts: string, share: number, shares: number) {
                 const { report, verdict, timings, metrics } = Record.map({ report: 'pytest.xml', verdict: 'session-exit.json', timings: 'benchmark.json', metrics: 'metrics.json' }, (file) => path.join(artifacts, file));
                 const uv = benchmark ? (['uv', 'run', '--no-sync', '--no-active', '--project', projectDir] as const) : (['uv', 'run', '--locked', '--no-active', '--exact', ...selection] as const);
-                yield* run(
+                yield* runProcess(
                     [
                         ...uv,
                         script,
@@ -88,9 +88,9 @@ const testHost = benchmarkExecutor(
                         artifacts,
                         '--mode',
                         mode,
-                        ...flagged('--gpu-backend', resolvedGpu),
-                        ...flagged('--blender-bin', blenderBin),
-                        ...flagged('--timeout', timeout),
+                        ...flag('--gpu-backend', resolvedGpu),
+                        ...flag('--blender-bin', blenderBin),
+                        ...flag('--timeout', timeout),
                         ...(debugCycles === true ? ['--debug-cycles'] : []),
                         '--',
                         path.resolve(tree, project.data.root),
@@ -99,7 +99,7 @@ const testHost = benchmarkExecutor(
                         '--blender-share',
                         `${share}`,
                         `${shares}`,
-                        ...(benchmark ? ['-o', `python_files=${glob}`, ...TIMED, '--benchmark-json', timings] : []),
+                        ...(benchmark ? ['-o', `python_files=${glob}`, ...BENCHMARK_FLAGS, '--benchmark-json', timings] : []),
                         ...words,
                     ],
                     { cwd: tree, env, stdout: 'inherit' },
@@ -153,16 +153,20 @@ const testHost = benchmarkExecutor(
             ? {
                   ecosystem: 'blender',
                   suites: Array.of(mode === 'viewport' ? `${project.name}-viewport` : project.name),
-                  outputDir: directory,
+                  outputPath: directory,
                   prepare: (checkout) =>
                       (checkout.root === root ? Effect.succeed(archive) : packed(checkout.root)).pipe(
                           Effect.flatMap((extension) => launcher(checkout, extension)),
                           Effect.tap(({ sync }) => sync),
+                          Effect.map(
+                              ({ measure }) =>
+                                  ({ folder }) =>
+                                      measure(folder),
+                          ),
                       ),
-                  measure: ({ measure }, { folder }) => measure(folder),
               }
             : undefined;
-    },
+    }),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

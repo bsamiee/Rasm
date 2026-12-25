@@ -18,14 +18,14 @@ const center = (locator: Locator): Point => {
     return { x: left + width / 2, y: top + height / 2 };
 };
 
-const onScreen = ({ x, y }: Point): Point => {
+const toPagePoint = ({ x, y }: Point): Point => {
     const frame = window.frameElement?.getBoundingClientRect() ?? new DOMRect();
     return { x: x + frame.left, y: y + frame.top };
 };
 
 const DeviceInput = {
     touch: (locator: Locator) => {
-        const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: readonly Point[]) => Effect.asVoid(Effect.promise(() => session().send('Input.dispatchTouchEvent', { type, touchPoints: points.map(onScreen) })));
+        const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: readonly Point[]) => Effect.asVoid(Effect.promise(() => session().send('Input.dispatchTouchEvent', { type, touchPoints: points.map(toPagePoint) })));
         const place = Effect.sync(() => center(locator));
         const press = place.pipe(Effect.flatMap((at) => send('touchStart', [at])));
         const release = send('touchEnd', []);
@@ -38,8 +38,20 @@ const DeviceInput = {
         });
         return { press, travel, release, tap: Effect.andThen(press, release), swipe: (offset: Point, rested: Duration.Input = 0) => Effect.all([press, Effect.sleep(rested), travel(offset), release], { discard: true }) };
     },
+    pen: (locator: Locator) => {
+        const send =
+            (type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', buttons: number) =>
+            ({ x, y, force = 0 }: Point & { readonly force?: number }) =>
+                Effect.asVoid(
+                    Effect.promise(() => {
+                        const { left, top } = locator.element().getBoundingClientRect();
+                        return session().send('Input.dispatchMouseEvent', { type, ...toPagePoint({ x: left + x, y: top + y }), pointerType: 'pen', force, buttons, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+                    }),
+                );
+        return { hover: send('mouseMoved', 0), press: send('mousePressed', 1), move: send('mouseMoved', 1), release: send('mouseReleased', 0) };
+    },
     files: (locator: Locator, files: readonly string[]) => {
-        const send = (type: 'dragEnter' | 'dragOver' | 'drop' | 'dragCancel') => Effect.asVoid(Effect.promise(() => session().send('Input.dispatchDragEvent', { type, ...onScreen(center(locator)), data: { items: [], files: [...files], dragOperationsMask: 1 } })));
+        const send = (type: 'dragEnter' | 'dragOver' | 'drop' | 'dragCancel') => Effect.asVoid(Effect.promise(() => session().send('Input.dispatchDragEvent', { type, ...toPagePoint(center(locator)), data: { items: [], files: [...files], dragOperationsMask: 1 } })));
         return { over: Effect.andThen(send('dragEnter'), send('dragOver')), leave: send('dragCancel'), drop: send('drop') };
     },
     compose: (text: string) => ({ begin: Effect.asVoid(Effect.promise(() => session().send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length }))), end: Effect.asVoid(Effect.promise(() => session().send('Input.insertText', { text }))) }),

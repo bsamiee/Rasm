@@ -43,7 +43,7 @@ const plugin = Plugin({
                 configurations: limits,
                 target: { ...target, executor: context.executor('pack'), options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? YAK_PLATFORMS[hosts[0]] : 'any', outputs: [posix.join(escapeGlob(outputPath), '[!.]*.yak')] }, metadata: { description: `Packs ${name} into a Rhino Yak archive` } },
             };
-            const hosted = [
+            const rhinoTargets = [
                 {
                     verb: 'install',
                     technology: 'yak',
@@ -67,7 +67,7 @@ const plugin = Plugin({
                 name,
                 metadata: { technologies: ['rhino', 'yak'] },
                 ...(released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(file)], ...(options.yakSource !== undefined && { source: options.yakSource }) } } } }),
-                targets: [pack, ...(hosts.length > 0 ? hosted : []), ...(released ? [publish] : [])],
+                targets: [pack, ...(hosts.length > 0 ? rhinoTargets : []), ...(released ? [publish] : [])],
             };
             return [file, { ...(publishable && YAK_EXTENSIONS.has(targetExt.toLowerCase()) && { projects: { [root]: project } }), ...stamp(node, file) }] as const;
         });

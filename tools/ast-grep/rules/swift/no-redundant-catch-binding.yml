@@ -1,0 +1,4 @@
+language: swift
+severity: error
+rule: { kind: catch_block, regex: '^catch[\t-\r ]+let[\t-\r ]+error[\t-\r ]*\{' }
+message: 'A `catch` binds `error` by itself, delete `let error`'

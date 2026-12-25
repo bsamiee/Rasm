@@ -1,25 +1,36 @@
-import { Schema, Struct } from 'effect';
+import { Schema, Struct, Tuple } from 'effect';
 import { Endpoint } from '#/endpoint';
 import { Scheme } from '#/signing/scheme';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const Stripe = Endpoint.make({
-    scheme: Scheme.hmac('stripe-signature', { label: 'v1', timestamp: { entry: 't' } }),
-    payload: Schema.Struct({
-        ...Struct.Record(['id', 'type'], Schema.NonEmptyString),
+const optionalString = Schema.String.pipe(Schema.NullOr, Schema.optionalKey);
+const Request = Schema.Struct(Struct.Record(['id', 'idempotency_key'], Schema.NullOr(Schema.String)));
+
+const Payload = Schema.Union([
+    Schema.Struct({
         object: Schema.Literal('event'),
         api_version: Schema.NullOr(Schema.String),
         created: Scheme.EpochSeconds,
         pending_webhooks: Schema.Natural,
         data: Schema.Struct({ object: Schema.JsonObject, previous_attributes: Schema.JsonObject.pipe(Schema.NullOr, Schema.optionalKey) }),
-        livemode: Schema.Boolean,
-        request: Schema.NullOr(Schema.Struct(Struct.Record(['id', 'idempotency_key'], Schema.NullOr(Schema.String)))),
-        ...Struct.Record(['account', 'context'], Schema.String.pipe(Schema.NullOr, Schema.optionalKey)),
+        request: Schema.NullOr(Request),
+        account: optionalString,
     }),
-    deliveryId: Struct.get('id'),
-    eventType: Struct.get('type'),
-});
+    Schema.Struct({
+        object: Schema.Literal('v2.core.event'),
+        created: Schema.DateTimeUtcFromString,
+        snapshot_event: optionalString,
+        reason: Schema.Struct({ type: Schema.NonEmptyString, request: Request.pipe(Schema.NullOr, Schema.optionalKey) }).pipe(Schema.NullOr, Schema.optionalKey),
+        related_object: Schema.Struct(Struct.Record(['id', 'type', 'url'], Schema.String)).pipe(Schema.NullOr, Schema.optionalKey),
+    }),
+])
+    .mapMembers(Tuple.map(Schema.fieldsAssign({ ...Struct.Record(['id', 'type'], Schema.NonEmptyString), livemode: Schema.Boolean, context: optionalString })))
+    .pipe(Schema.toTaggedUnion('object'));
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Stripe = Endpoint.make({ scheme: Scheme.hmac('stripe-signature', { label: 'v1', timestamp: { entry: 't' } }), payload: Payload, deliveryId: Struct.get('id'), eventType: Struct.get('type') });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

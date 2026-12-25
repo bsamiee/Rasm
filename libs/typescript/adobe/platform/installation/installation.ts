@@ -2,36 +2,56 @@ import { homedir } from 'node:os';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Array, Context, Effect, FileSystem, Glob, HashMap, Layer, Option, Order, Path, PathFilter, pipe, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cache, Cause, Context, Duration, Effect, Exit, FileSystem, Glob, HashMap, Layer, Option, Order, Path, PathFilter, pipe, Record, Result, Schema, String, Struct } from 'effect';
 import { Url } from 'effect/http';
 import { SqlClient, SqlSchema } from 'effect/sql';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BETA = /\bBeta\b/v;
-const WORDS = new Intl.Segmenter('en', { granularity: 'word' });
-const VersionOrder = Order.make<string>(
-    (left, right) =>
-        Iterator.zip([left.split('.').values().map(Number), right.split('.').values().map(Number)], { mode: 'longest', padding: [0, 0] })
-            .map(([a, b]) => Order.Number(a, b))
-            .find((ordering) => ordering !== 0) ?? 0,
-);
+const VersionOrder = Order.mapInput(Order.Array(Order.Number), (version: string) => {
+    const parts = version.split('.').map(Number);
+    return parts.slice(0, parts.findLastIndex((part) => part !== 0) + 1);
+});
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Tools = Parameters<typeof InterfaceDescription.applyTools>[1]['tools'];
+
 const Channel = Schema.Literals(['beta', 'release']);
 const Application = Schema.Struct({ ...Installation.fields, product: Schema.String, channel: Schema.OptionFromOptionalKey(Channel) });
-const Catalog = Schema.fromJsonString(
-    Schema.Struct({
-        meta: Schema.Struct({ host: Schema.String }),
-        items: Schema.Array(Schema.Struct({ name: Schema.String, itemId: Schema.String, context: Schema.optionalKey(Schema.Struct({ trigger: Schema.optionalKey(Schema.String) })), cmHelpXDetail: Schema.Struct({ id: Schema.String }).pipe(Schema.Array, Schema.optionalKey) })),
-    }),
-);
 
 class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adobe-installation/installation/AdobeInstallation', {
-    make: Effect.fnUntraced(function* ({ registry = '/Library/Application Support/Adobe/caps/hdpim.db', library = `${homedir()}/Library` }: { readonly registry?: string | undefined; readonly library?: string | undefined } = {}) {
+    make: Effect.fnUntraced(function* ({
+        registry = '/Library/Application Support/Adobe/caps/hdpim.db',
+        library = `${homedir()}/Library`,
+        dictionaries = '/Library/Application Support/Adobe/Scripting Dictionaries CC',
+    }: { readonly registry?: string | undefined; readonly library?: string | undefined; readonly dictionaries?: string | undefined } = {}) {
         const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const bundleOf = (application: Pick<Installation, 'url'>) => Effect.map(path.fromFileUrl(application.url), (folder) => ({ folder, name: path.basename(folder, '.app') }));
+        const shipped = yield* Cache.makeWith(
+            Effect.fnUntraced(function* ({ href, urlSchemes, locale }: { readonly href: string; readonly release: Option.Option<string>; readonly urlSchemes: Installation['urlSchemes']; readonly locale: string }) {
+                const schemes = new Set(Option.getOrElse(urlSchemes, Array.empty).map(String.toLowerCase));
+                const root = path.join((yield* bundleOf({ url: new URL(href) })).folder, 'Contents', 'Required', 'UXP');
+                const listed = yield* schemes.size === 0 ? Effect.succeed([]) : files.glob(PathFilter.select(`**/com.adobe.unifiedpanel/locale/${Glob.escape(locale)}/*/curatedContent.json`, { dot: true }), { root });
+                const catalogs = yield* Effect.forEach(listed, (file) => files.readFileString(path.join(root, file)).pipe(Effect.flatMap(decodeCatalog)), { concurrency: 'unbounded' });
+                const tools: Tools = HashMap.fromIterable(
+                    catalogs
+                        .filter(({ meta: { host } }) => schemes.has(String.toLowerCase(`adobe+${host}`)))
+                        .flatMap(({ items }) => items)
+                        .filter(({ context, itemId }) => context?.trigger === 'tool_technique' && itemId !== '')
+                        .map(({ name, itemId, cmHelpXDetail: [detail] = [] }) => {
+                            const page = Option.fromUndefinedOr(detail?.id).pipe(
+                                Option.filter(String.isNonEmpty),
+                                Option.flatMap((id) => Result.getSuccess(Url.fromString(`${id}.html`, 'https://helpx.adobe.com/'))),
+                            );
+                            return [itemId, { label: name, ...Record.getSomes({ help: Option.map(page, Struct.get('href')) }) }] as const;
+                        }),
+                );
+                return tools;
+            }),
+            { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },
+        );
         return {
             identify: Effect.fn('AdobeInstallation.identify')(function* (offered: readonly Installation[]) {
                 const rows = yield* findProducts().pipe(Effect.provide(SqliteNode.layer({ filename: registry, readonly: true })), Effect.when(files.exists(registry)));
@@ -60,25 +80,17 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
                 const entries = yield* files.glob(PathFilter.select([PathFilter.include(`${Glob.escape(name)} *Settings/${pattern}`, { dot: true }), PathFilter.exclude({ match: (entry) => !entry.includes('/') && BETA.test(entry) !== isBeta }, { directoryOnly: true })]), { root });
                 return entries.map((entry) => path.join(root, entry));
             }),
-            tools: Effect.fn('AdobeInstallation.tools')(function* (application: Pick<Installation, 'url' | 'urlSchemes'>, { locale = 'en' }: { readonly locale?: string | undefined } = {}) {
-                const schemes = new Set(Option.getOrElse(application.urlSchemes, Array.empty).map(String.toLowerCase));
-                const root = path.join((yield* bundleOf(application)).folder, 'Contents', 'Required', 'UXP');
-                const listed = yield* schemes.size === 0 ? Effect.succeed([]) : files.glob(PathFilter.select(`**/com.adobe.unifiedpanel/locale/${Glob.escape(locale)}/*/curatedContent.json`, { dot: true }), { root });
-                const catalogs = yield* Effect.forEach(listed, (file) => files.readFileString(path.join(root, file)).pipe(Effect.flatMap(decodeCatalog)), { concurrency: 'unbounded' });
-                const shipped: Parameters<typeof InterfaceDescription.applyTools>[1]['tools'] = HashMap.fromIterable(
-                    catalogs
-                        .filter(({ meta: { host } }) => schemes.has(String.toLowerCase(`adobe+${host}`)))
-                        .flatMap(({ items }) => items)
-                        .filter(({ context, itemId }) => context?.trigger === 'tool_technique' && itemId !== '')
-                        .map(({ name, itemId, cmHelpXDetail: [detail] = [] }) => {
-                            const page = Option.fromUndefinedOr(detail?.id).pipe(
-                                Option.filter(String.isNonEmpty),
-                                Option.flatMap((id) => Result.getSuccess(Url.fromString(`${id}.html`, 'https://helpx.adobe.com/'))),
-                            );
-                            return [itemId, { label: name, ...Record.getSomes({ help: Option.map(page, Struct.get('href')) }) }] as const;
-                        }),
-                );
-                return { tools: shipped };
+            tools: Effect.fn('AdobeInstallation.tools')(function* (
+                { url: { href }, urlSchemes, version, build }: Pick<Installation, 'url' | 'urlSchemes' | 'version' | 'build'>,
+                { locale = 'en', stated = [] }: { readonly locale?: string | undefined; readonly stated?: readonly (readonly [id: string, tool: HashMap.HashMap.Value<Tools>])[] | undefined } = {},
+            ) {
+                const known = yield* Cache.get(shipped, { href, release: Option.firstSomeOf([build, version]), urlSchemes, locale });
+                return { tools: Array.reduceRight(stated, known, (tools, [id, tool]) => HashMap.modifyAt(tools, id, (held) => Option.some({ ...Option.getOrUndefined(held), ...tool }))) };
+            }),
+            dictionary: Effect.fn('AdobeInstallation.dictionary')(function* (application: string) {
+                const releases = Array.filter(yield* files.readDirectory(dictionaries), String.startsWith(application));
+                const newest = yield* Effect.fromOption(Option.map(Option.liftPredicate(releases, Array.isArrayNonEmpty), Array.max(Order.String)), () => new Cause.NoSuchElementError(`No scripting dictionary of ${application} under ${dictionaries}: a release installs one, a beta does not`));
+                return yield* files.readFileString(path.join(dictionaries, newest, 'omv.xml'));
             }),
             logs: Effect.fn('AdobeInstallation.logs')(function* ({ name, version }: Pick<Installation, 'name' | 'version'>) {
                 const root = path.join(library, 'Logs', 'Adobe');
@@ -109,13 +121,15 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeCatalog = Schema.decodeEffect(Catalog);
-const wordsOf = (text: string) =>
-    new Set(
-        Iterator.from(WORDS.segment(text))
-            .filter(({ isWordLike }) => isWordLike === true)
-            .map(({ segment }) => segment),
-    );
+const decodeCatalog = Schema.decodeEffect(
+    Schema.fromJsonString(
+        Schema.Struct({
+            meta: Schema.Struct({ host: Schema.String }),
+            items: Schema.Array(Schema.Struct({ name: Schema.String, itemId: Schema.String, context: Schema.optionalKey(Schema.Struct({ trigger: Schema.optionalKey(Schema.String) })), cmHelpXDetail: Schema.Struct({ id: Schema.String }).pipe(Schema.Array, Schema.optionalKey) })),
+        }),
+    ),
+);
+const wordsOf = (text: string) => new Set(text.match(/[\p{L}\p{N}]+/gv));
 const findProducts = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({ product: Schema.String, channel: Channel, executable: Schema.String, build: Schema.OptionFromNullOr(Schema.String) }),

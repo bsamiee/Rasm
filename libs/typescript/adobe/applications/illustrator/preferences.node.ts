@@ -5,28 +5,28 @@ import { Dictionary } from '#/dictionary.node';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeRunConfig = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
-const decodePreferences = Schema.decodeEffect(
-    Dictionary.pipe(
-        Schema.decodeTo(Schema.Struct({ plugin: Schema.Struct({ KBSCShortcutFile: Schema.optionalKey(Schema.Struct({ IsPreset: Schema.Literals(['1', '0']).transform([true, false]), FileName: Schema.StringFromHex })), AIMCPServer: Schema.optionalKey(Schema.Struct({ AuthToken: Schema.StringFromHex })) }) })),
-    ),
-);
 
-const readPreferences = Effect.fnUntraced(function* (product: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'channel' | 'version'>) {
-    const [path, files, configs] = yield* Effect.all([Path.Path, FileSystem.FileSystem, AdobeInstallation.use(({ settings }) => settings(product, '*/.runConfig'))]);
-    const ran = yield* Effect.filter(configs, (file) =>
+const readIllustratorPreferences = Effect.fnUntraced(function* <S extends Schema.Constraint>(application: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'channel' | 'version'>, schema: S) {
+    const decodePreferences = Schema.decodeEffect(Dictionary.pipe(Schema.decodeTo(schema)));
+    const [path, files, { settings }] = yield* Effect.all([Path.Path, FileSystem.FileSystem, AdobeInstallation]);
+    const [configs, written] = yield* Effect.all([settings(application, '*/.runConfig'), settings(application, '*/Adobe Illustrator {Prefs,環境設定}')]);
+    const matching = yield* Effect.filter(configs, (file) =>
         files.readFileString(file).pipe(
             Effect.flatMap(decodeRunConfig),
-            Effect.map((versions) => Option.exists(product.version, (version) => Record.has(versions, version))),
+            Effect.map((versions) => Option.exists(application.version, (version) => Record.has(versions, version))),
         ),
     );
-    return yield* Effect.forEach(ran.map(path.dirname), (folder) =>
-        files.readFileString(path.join(folder, 'Adobe Illustrator Prefs')).pipe(
-            Effect.flatMap(decodePreferences),
-            Effect.map(({ plugin }) => ({ folder, plugin })),
-        ),
+    const folders = new Set(matching.map(path.dirname));
+    return yield* Effect.forEach(
+        written.filter((file) => folders.has(path.dirname(file))),
+        (file) =>
+            files.readFileString(file).pipe(
+                Effect.flatMap(decodePreferences),
+                Effect.map((preferences) => ({ folder: path.dirname(file), preferences })),
+            ),
     );
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { readPreferences };
+export { readIllustratorPreferences };

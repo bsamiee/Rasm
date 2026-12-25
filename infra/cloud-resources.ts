@@ -1,12 +1,13 @@
 import { workspaceRoot } from '@nx/devkit';
-import { getZeroTrustOrganizationOutput, R2Bucket, R2CustomDomain, Ruleset, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization } from '@pulumi/cloudflare';
+import { DnsRecord, getZeroTrustOrganizationOutput, getZoneOutput, R2Bucket, R2CustomDomain, Ruleset, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization, ZoneDnssec, ZoneSetting } from '@pulumi/cloudflare';
 import { local } from '@pulumi/command';
 import doppler from '@pulumi/doppler';
 import github from '@pulumi/github';
-import { getVaultOutput, Item, type ItemArgs } from '@pulumi/onepassword';
-import { interpolate, jsonStringify, runtime, secret } from '@pulumi/pulumi';
+import { Item, type ItemArgs } from '@pulumi/onepassword';
+import { interpolate, jsonStringify, secret } from '@pulumi/pulumi';
 import { CertRequest, LocallySignedCert, PrivateKey, SelfSignedCert } from '@pulumi/tls';
-import { Xcconfig } from '@rasm/nx/xcconfig';
+import { Xcconfig } from '@rasm/nx-swift/xcconfig';
+import { createAccountToken } from '@rasm/web-hosting/deploy/create-account-token.node';
 import { createR2BucketRules } from '@rasm/web-hosting/deploy/create-r2-bucket-rules.node';
 import { createR2Credentials } from '@rasm/web-hosting/deploy/create-r2-credentials.node';
 import { Cause, Duration, Effect, Option, Record } from 'effect';
@@ -15,9 +16,27 @@ import { Inventory } from '#/inventory';
 import { createRepositories } from '#/repositories';
 import { configureTailnet } from '#/tailnet';
 import { createWorkloadIdentityFederation } from '#/workload-identity-federation';
-import { configureZone } from '#/zone';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const configureZone = ({ domain, hosts, publicServices, cloudflare: { accountId } }: Pick<Inventory, 'domain' | 'hosts' | 'publicServices' | 'cloudflare'>) => {
+    const { zoneId } = getZoneOutput({ filter: { name: domain } });
+    return {
+        zoneId,
+        dnssec: new ZoneDnssec(domain, { zoneId, status: 'active' }),
+        http3: new ZoneSetting(`${domain}-http3`, { zoneId, settingId: 'http3', value: 'on' }),
+        services: Record.collect(publicServices, (name, { target, proxied }) => new DnsRecord(name, { zoneId, name, content: target, type: 'CNAME', ttl: 1, proxied })),
+        records: Record.collect(hosts, (label, { records, ingress }) => {
+            const host = `${label}.${domain}`;
+            const common = { zoneId, name: host, ttl: 1, proxied: false };
+            return [
+                ...Record.toEntries(records).flatMap(([type, contents]) => contents.map((content) => new DnsRecord(`${host}/${content}`, { ...common, type, content }))),
+                ...(ingress === null ? [] : [new DnsRecord(`${host}/HTTPS`, { ...common, type: 'HTTPS', data: { priority: 1, target: '.', value: `alpn="${ingress.alpn.join(',')}"${ingress.port === 443 ? '' : ` port=${ingress.port}`}` } })]),
+            ];
+        }),
+        dnsToken: createAccountToken(`${domain}-dns`, { accountId, title: `${domain} DNS edit`, scope: 'com.cloudflare.api.account.zone', permissions: ['DNS Write', 'Zone Read'], resources: [zoneId] }),
+    };
+};
 
 const createCloudResources = Effect.fnUntraced(function* ({ description, owner, name, project, hosted, localDomain }: Readonly<Record<'description' | 'owner' | 'name' | 'project' | 'localDomain', string>> & { readonly hosted: readonly string[] }) {
     const inventory = yield* Inventory.read;
@@ -26,23 +45,23 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         nixCacheUrl: { hostname },
         secretReferences,
     } = inventory;
-    const receiver = yield* HostedApp.webhook(hosted);
-    const feedHostname = yield* Xcconfig.setting(workspaceRoot, '.config/xcode/app.xcconfig', 'SPARKLE_FEED_URL').pipe(
-        Effect.flatMap((feed) =>
+    const webhooks = yield* HostedApp.webhooks(hosted);
+    const feedHostname = yield* Xcconfig.read(workspaceRoot, '.config/xcode/app.xcconfig').pipe(
+        Effect.flatMap(({ assignments }) =>
             Effect.fromOption(
-                Option.flatMapNullishOr(feed, (url) => URL.parse(url)?.hostname),
+                Option.flatMapNullishOr(Xcconfig.evaluate(assignments, { unstated: () => '' }).setting('SPARKLE_FEED_URL'), (url) => URL.parse(url)?.hostname),
                 () => new Cause.NoSuchElementError('SPARKLE_FEED_URL of app.xcconfig is missing'),
             ),
         ),
     );
     const { zoneId, dnsToken } = configureZone(inventory);
-    const { webhook } = yield* configureTailnet({ ...inventory, repository: `${owner}/${name}`, webhookUrl: receiver.url });
+    const { webhookSecrets } = yield* configureTailnet({ ...inventory, repository: `${owner}/${name}`, webhooks });
 
     // --- [BUCKETS]
 
-    const { nixCache, updates } = Record.map({ nixCache: { key: buckets.nixCache, title: buckets.nixCache, rules: { abortMultipartUpload: Duration.days(2) } }, updates: { key: `${name}-updates`, title: `${name} updates`, rules: { abortMultipartUpload: Duration.days(2) } } }, ({ key, title, rules }) => {
+    const { nixCache, updates } = Record.map({ nixCache: { key: buckets.nixCache, title: buckets.nixCache }, updates: { key: `${name}-updates`, title: `${name} updates` } }, ({ key, title }) => {
         const bucket = new R2Bucket(key, { accountId, name: key.toLowerCase() }, { protect: true });
-        createR2BucketRules(`${key}-lifecycle`, bucket, rules);
+        createR2BucketRules(`${key}-lifecycle`, bucket, { abortMultipartUpload: Duration.days(2) });
         return { bucket, ...createR2Credentials(`${key}-r2`, { buckets: [bucket], access: ['Read', 'Write'], title: `${title} R2` }) };
     });
     const nixCacheRules = new Ruleset('nix-cache-rules', {
@@ -72,8 +91,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
 
     // --- [REPOSITORIES]
 
-    const vault = getVaultOutput({ name: inventory.onePasswordVault }).uuid;
-    const { repository, fullName, provider, dopplerProject, configs, environments, sandbox, ...origin } = yield* createRepositories({ owner, name, project, description });
+    const { vault, repository, fullName, provider, dopplerProject, configs, environments, sandbox, ...origin } = yield* createRepositories({ owner, name, project, description });
 
     // --- [IDENTITIES]
 
@@ -82,27 +100,28 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
 
     // --- [SANDBOXES]
 
-    const createCommand = (resource: string, args: Pick<local.CommandArgs, 'create' | 'stdin'>) => new local.Command(resource, { ...args, environment: sandbox.credentials }, { ignoreChanges: runtime.isDryRun() ? ['environment', 'stdin'] : [] }).stdout;
+    const createCommand = (resource: string, args: Pick<local.CommandArgs, 'create' | 'delete' | 'stdin'>) => new local.Command(resource, { ...args, environment: sandbox.credentials }).stdout;
     const sandboxEnvironments = Record.map(sandbox.environments, (variables, environment) =>
         createCommand(`boat-${environment}`, {
             create: [
                 `boat env info ${environment} >/dev/null 2>&1 || boat env new ${environment} --safe-for-third-parties false >/dev/null`,
                 `jq '{safeForThirdParties: false, passSecrets: true, passGithub: false, passSandboxCredentials: false, passAgentsCredentials: false, secretFiles: [], repositories: [], envContents: (to_entries | map("\\(.key)=\\(.value)") | join("\\n"))}' | curl -fsS -X PUT -H "Authorization: Bearer $BOAT_API_KEY" --json @- "https://boat.dev/api/v1/environments/$(boat env info ${environment} --json | jq -r .environment.id)" | jq -e .environment.latestVersionNumber`,
             ].join('\n'),
+            delete: `boat env rm ${environment}`,
             stdin: jsonStringify(variables),
         }),
     );
 
     // --- [CERTIFICATES]
 
-    const authority = new PrivateKey(`${localDomain}-ca`, { algorithm: 'ECDSA', ecdsaCurve: 'P256' });
-    const root = new SelfSignedCert(localDomain, { privateKeyPem: authority.privateKeyPem, isCaCertificate: true, subject: { commonName: localDomain }, allowedUses: ['cert_signing', 'crl_signing'], validityPeriodHours: Duration.toHours(Duration.days(3650)) });
-    const leaf = new PrivateKey(localDomain, { algorithm: 'ECDSA', ecdsaCurve: 'P256' });
-    const request = new CertRequest(localDomain, { privateKeyPem: leaf.privateKeyPem, dnsNames: [localDomain, `*.${localDomain}`] });
+    const authorityKey = new PrivateKey(`${localDomain}-ca`, { algorithm: 'ECDSA', ecdsaCurve: 'P256' });
+    const rootCertificate = new SelfSignedCert(localDomain, { privateKeyPem: authorityKey.privateKeyPem, isCaCertificate: true, subject: { commonName: localDomain }, allowedUses: ['cert_signing', 'crl_signing'], validityPeriodHours: Duration.toHours(Duration.days(3650)) });
+    const leafKey = new PrivateKey(localDomain, { algorithm: 'ECDSA', ecdsaCurve: 'P256' });
+    const certificateRequest = new CertRequest(localDomain, { privateKeyPem: leafKey.privateKeyPem, dnsNames: [localDomain, `*.${localDomain}`] });
     const certificate = new LocallySignedCert(localDomain, {
-        caCertPem: root.certPem,
-        caPrivateKeyPem: authority.privateKeyPem,
-        certRequestPem: request.certRequestPem,
+        caCertPem: rootCertificate.certPem,
+        caPrivateKeyPem: authorityKey.privateKeyPem,
+        certRequestPem: certificateRequest.certRequestPem,
         allowedUses: ['digital_signature', 'server_auth'],
         validityPeriodHours: Duration.toHours(Duration.days(365)),
         earlyRenewalHours: Duration.toHours(Duration.days(30)),
@@ -111,22 +130,26 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
     // --- [OUTPUTS]
 
     const items = {
-        PREVIEW_CA: { category: 'secure_note', noteValue: root.certPem },
+        PREVIEW_CA: { category: 'secure_note', noteValue: rootCertificate.certPem },
         NIX_CACHE_R2_ACCESS_KEY: { category: 'login', username: nixCache.accessKeyId, password: nixCache.secretAccessKey, url: nixCache.endpoint.origin },
         CLOUDFLARE_DNS_TOKEN: { category: 'password', password: dnsToken.value },
         NIKS3_TOKEN: { category: 'password', passwordRecipes: [{ length: 64, digits: true, symbols: false }] },
     } satisfies Partial<Record<keyof Inventory['secretReferences'], Omit<ItemArgs, 'vault' | 'title'>>>;
     return {
         repository: fullName,
-        preview: Record.collect({ PREVIEW_CERTIFICATE: certificate.certPem, PREVIEW_PRIVATE_KEY: leaf.privateKeyPem }, (key, value) => new doppler.Secret(`${project}-dev-${key}`, { project: dopplerProject, config: configs.dev.config, name: key, value }).name),
-        webhooks: secret({ [receiver.variable]: webhook.secret }),
+        preview: Record.collect({ PREVIEW_CERTIFICATE: certificate.certPem, PREVIEW_PRIVATE_KEY: leafKey.privateKeyPem }, (key, value) => new doppler.Secret(`${project}-dev-${key}`, { project: dopplerProject, config: configs.dev.config, name: key, value }).name),
+        webhooks: secret(webhookSecrets),
         nixCache: new R2CustomDomain(hostname, { accountId, bucketName: nixCache.bucket.name, domain: hostname, enabled: true, minTls: '1.2', zoneId }).domain,
         nixCacheRules: nixCacheRules.id,
         items: Record.collect(items, (secretName, args) => new Item(secretReferences[secretName].item, { vault, title: secretReferences[secretName].item, ...args }).title),
         accessTeamDomain: new ZeroTrustOrganization('access', { accountId, name: organization.name, authDomain: organization.authDomain, strictServiceTokenAuth: true }, { protect: true }).authDomain,
         identityProvider: new ZeroTrustAccessIdentityProvider('onetimepin', { accountId, name: 'One-time PIN', type: 'onetimepin', config: {} }, { protect: true }).id,
         serviceAccountTokenCreators: workloadIdentityFederation.impersonation.members,
-        sandboxes: { environments: sandboxEnvironments, telemetry: createCommand('boat-telemetry', { create: `boat telemetry set https://otlp.${inventory.domain}` }), runners: createCommand(`boat-ci-${owner}`, { create: `boat ci public ${owner} on --users ${owner}` }) },
+        sandboxes: {
+            environments: sandboxEnvironments,
+            telemetry: createCommand('boat-telemetry', { create: `boat telemetry set https://otlp.${inventory.domain}`, delete: 'boat telemetry unset' }),
+            runners: createCommand(`boat-ci-${owner}`, { create: `boat ci public ${owner} on --users ${owner}`, delete: `boat ci public ${owner} off` }),
+        },
         release: {
             secrets: Record.collect(
                 { RCLONE_S3_ACCESS_KEY_ID: updates.accessKeyId, RCLONE_S3_ENDPOINT: updates.endpoint.origin, RCLONE_S3_PROVIDER: 'Cloudflare', RCLONE_S3_SECRET_ACCESS_KEY: updates.secretAccessKey, SPARKLE_REMOTE: interpolate`:s3:${updates.bucket.name}` },

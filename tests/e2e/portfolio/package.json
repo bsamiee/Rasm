@@ -1,7 +1,7 @@
 {
     "name": "@rasm/e2e-portfolio",
     "private": true,
-    "description": "@rasm/portfolio suites in Chromium and Firefox against its built Node bundle, covering site, accessibility, and owner editor",
+    "description": "@rasm/portfolio suites in Chromium, Firefox and WebKit against its built Node bundle, covering site, accessibility, and owner editor",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
@@ -9,13 +9,14 @@
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@playwright/test": "catalog:",
+        "@rasm/color": "workspace:*",
         "@rasm/object-storage": "workspace:*",
+        "@rasm/portfolio": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@types/node": "catalog:",
         "@uswriting/exiftool": "catalog:",
-        "effect": "catalog:",
-        "miniflare": "catalog:"
+        "effect": "catalog:"
     },
     "nx": {
         "metadata": {

@@ -1,4 +1,4 @@
-import { type TgpuFragmentFn, d, tgpu } from 'typegpu';
+import { type TgpuFragmentFn, d, std, tgpu } from 'typegpu';
 import { Domain } from '#/shaders/domain.gpu';
 import { Site } from '#/shaders/site.gpu';
 import { Stage } from '#/shaders/stage.gpu';
@@ -9,56 +9,105 @@ type Values = Readonly<Record<string, number | readonly [number, number]>>;
 
 type Draw<Params extends Values, Result> = (p: d.v2f, params: d.InferGPU<ReturnType<typeof Stage.uniforms<Params>>>, before: d.InferGPU<ReturnType<typeof Stage.uniforms<Params>>>) => Result;
 
+interface Pass<Params extends Values> {
+    readonly draw: Draw<Params, d.v4f>;
+    readonly scale?: number;
+    readonly across?: number;
+    readonly steps?: number | 'halving';
+    readonly rate?: number;
+    readonly initial?: readonly [number, number, number, number];
+    readonly levels?: boolean;
+}
+
 interface Setup<Params extends Values, Each extends Values> {
     readonly params: Params;
+    readonly moves?: readonly (keyof Params & string)[] | null;
+    readonly settles?: number;
     readonly domain?: Partial<{ readonly [Key in keyof typeof Domain.params]: (typeof Domain.params)[Key] extends number ? number : readonly [number, number] }>;
     readonly record?: Each;
-    readonly passes?: readonly { readonly draw: Draw<Params, d.v4f>; readonly scale?: number; readonly steps?: number | 'halving'; readonly initial?: readonly [number, number, number, number]; readonly levels?: boolean }[];
+    readonly passes?: readonly Pass<Params>[];
     readonly quality?: number;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const define = <Params extends Values, Each extends Values>({ params, domain = {}, record, passes = [], quality = 1 }: Setup<Params, Each>, finish: Draw<Params, d.v4f> | null) => {
+const still = (pixel: d.v2f) => {
+    'use gpu';
+    return d.vec2f(pixel);
+};
+
+const influenced = (pixel: d.v2f) => {
+    'use gpu';
+    const influence = Site.influence.smooth(Site.uv(d.vec2f()), 0);
+    const place = Domain.place(pixel, influence.xy);
+    Site.light.$ = place.z * (1 + influence.z);
+    Site.lift.$ = place.z * influence.w;
+    return place.xy;
+};
+
+const define = <Params extends Values, Each extends Values>({ params, moves = null, settles = 0, domain = {}, record, passes = [], quality = 1 }: Setup<Params, Each>, place: typeof still, colored: boolean) => {
     const struct = Stage.uniforms(params);
     const layout = tgpu.bindGroupLayout({ paramValues: { uniform: struct }, beforeValues: { uniform: struct } });
     const print = (draw: Draw<Params, d.v4f>): string => {
         const main: TgpuFragmentFn = tgpu.fragmentFn({ in: { pixel: d.builtin.position }, out: d.vec4f })(({ pixel }) => {
             'use gpu';
-            const place = Domain.place(pixel.xy);
             Site.position.$ = d.vec2f(pixel.xy);
-            Site.fade.$ = place.z;
-            return draw(place.xy, layout.$.paramValues, layout.$.beforeValues);
+            return draw(place(pixel.xy), layout.$.paramValues, layout.$.beforeValues);
         });
         return Stage.fragment(main);
     };
-    return { params, domain: { ...Domain.params, ...domain }, record: { ...record }, quality, passes: passes.map(({ draw, scale = 1, steps = 1, initial = [0, 0, 0, 0], levels = false }) => ({ fragment: print(draw), scale, steps, initial, levels })), fragment: finish && print(finish) };
+    return { params, moves, settles, domain: { ...Domain.params, ...domain }, record: { ...record }, quality, colored, passes: passes.map(({ draw, scale = 1, across = 0, steps = 1, rate = 0, initial = [0, 0, 0, 0], levels = false }) => ({ fragment: print(draw), scale, across, steps, rate, initial, levels })) };
 };
 
 const Program = {
-    field: <const Params extends Values, const Each extends Values = Readonly<Record<never, number>>>({ draw, initial = [0, 0], passes = [], ...setup }: Setup<Params, Each> & { readonly draw: Draw<Params, d.v2f>; readonly initial?: readonly [number, number] }) =>
+    plain: <const Params extends Values>(params: Params, passes: readonly Pass<Params>[]) => define<Params, Readonly<Record<never, number>>>({ params, passes, moves: [] }, still, true),
+    field: <const Params extends Values, const Each extends Values = Readonly<Record<never, number>>>({
+        draw,
+        initial = [0, 0],
+        rate,
+        across,
+        passes = [],
+        ...setup
+    }: Setup<Params, Each> & { readonly draw: Draw<Params, d.v2f>; readonly initial?: readonly [number, number]; readonly rate?: number; readonly across?: number }) =>
         define(
             {
                 ...setup,
                 passes: [
                     ...passes,
                     {
-                        initial: [...initial, 0, 1],
+                        initial: [...initial, 0, 0],
+                        ...(rate !== undefined && { rate }),
+                        ...(across !== undefined && { across }),
                         draw: (p, params, before) => {
                             'use gpu';
                             const value = draw(p, params, before);
-                            return d.vec4f(value.x * Site.fade.$, value.y, 0, 1);
+                            const bright = value.x * Site.light.$ + Site.lift.$;
+                            const glowing = std.max(bright, 0);
+                            return d.vec4f(bright, value.y, glowing * value.y, glowing);
                         },
                     },
                 ],
             },
-            null,
+            influenced,
+            false,
         ),
-    color: <const Params extends Values, const Each extends Values = Readonly<Record<never, number>>>({ draw, ...setup }: Setup<Params, Each> & { readonly draw: Draw<Params, d.v4f> }) =>
-        define(setup, (p, params, before) => {
-            'use gpu';
-            return draw(p, params, before).mul(Site.fade.$);
-        }),
+    color: <const Params extends Values, const Each extends Values = Readonly<Record<never, number>>>({ draw, passes = [], ...setup }: Setup<Params, Each> & { readonly draw: Draw<Params, d.v4f> }) =>
+        define(
+            {
+                ...setup,
+                passes: [
+                    ...passes,
+                    {
+                        draw: (p, params, before) => {
+                            'use gpu';
+                            return draw(p, params, before).mul(std.saturate(Site.light.$ + Site.lift.$));
+                        },
+                    },
+                ],
+            },
+            influenced,
+            true,
+        ),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

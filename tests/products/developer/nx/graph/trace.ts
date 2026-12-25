@@ -8,6 +8,7 @@ import { pathToFileURL, URL } from 'node:url';
 import { getCallSites } from 'node:util';
 import workerThreads from 'node:worker_threads';
 import { Array, Formatter, Match, Predicate, Schema } from 'effect';
+import { Separators } from '#/separators';
 import { TraceEvent } from '#/trace-event';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -100,12 +101,15 @@ Object.assign(workerThreads, {
     },
 });
 
-const separators = import.meta.resolve('#/separators');
+const SEPARATED = { url: 'separated:path', format: 'module', shortCircuit: true };
+const separated = `import { Separators } from '${import.meta.resolve('#/separators')}';
+export const { ${Object.keys(Separators.path).join(', ')} } = Separators.path;
+export default Separators.path;`;
 const pendingImports = new Map<string, { readonly specifier: string; readonly at: string }>();
 registerHooks({
     resolve: (specifier, context, nextResolve) => {
         const at = context.parentURL ?? '';
-        const resolved = specifier === 'node:path' && ownedBy(owners, at) ? nextResolve(separators, context) : nextResolve(specifier, context);
+        const resolved = specifier === 'node:path' && ownedBy(owners, at) ? SEPARATED : nextResolve(specifier, context);
         pendingImports.set(resolved.url, { specifier, at });
         return resolved;
     },
@@ -115,7 +119,7 @@ registerHooks({
             .filter(({ specifier, at }) => HEAVY.test(specifier) && ownedBy(owners, at))
             .forEach(({ specifier, at }) => writeEvent({ kind: 'import', what: specifier, at, owned: true }));
         pendingImports.delete(url);
-        return nextLoad(url, context);
+        return url === SEPARATED.url ? { ...SEPARATED, source: separated } : nextLoad(url, context);
     },
 });
 syncBuiltinESMExports();

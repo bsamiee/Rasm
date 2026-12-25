@@ -7,7 +7,7 @@ import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Clock, Effect, FileSystem, Number, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { Air } from '#/executors/analyze/air';
@@ -34,7 +34,7 @@ const Group = Schema.Struct({
 });
 const Findings = Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String, headroom: Schema.Finite }));
 const Held = Schema.fromJsonString(Schema.Struct({ key: Schema.String, files: Schema.Record(Schema.String, Schema.String), findings: Findings }));
-type Ended = Effect.Success<ReturnType<typeof run>>;
+type Ended = Effect.Success<ReturnType<typeof runProcess>>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -91,12 +91,12 @@ const analyze = executor.batch(
             const [busy = 0] = loadavg();
             const jobs = Number.clamp(Math.floor(availableParallelism() - busy), { minimum: 1, maximum: parallel });
             const each = { concurrency: jobs } as const;
-            const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof run>[1]) => run(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, ...options });
+            const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof runProcess>[1]) => runProcess(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, ...options });
 
             // --- [SELECTION]
 
             const packageOptions = Effect.fnUntraced(function* (name: string) {
-                const { stdout } = yield* run(['pkg-config', '--cflags', name], { cwd: root });
+                const { stdout } = yield* runProcess(['pkg-config', '--cflags', name], { cwd: root });
                 const flags = (yield* Effect.fromResult(CommandLine.template(Object.assign([stdout], { raw: [stdout] })))).filter(Predicate.isString);
                 const options = flags.flatMap((flag, index) => Array.fromNullishOr(SEARCH.exec(flag)?.[0]).map((option) => `${option === '-F' ? option : '-isystem'}${flag === option ? (flags[index + 1] ?? '') : flag.slice(option.length)}`));
                 return [name, options] as const;

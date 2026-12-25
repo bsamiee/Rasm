@@ -1,31 +1,19 @@
 internal import Algorithms
 public import Foundation
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct TimestampSample: Equatable, Sendable {
+@MemberwiseInit(.public) public struct TimestampSample: Equatable, Sendable {
     public let startTicks: UInt64
     public let endTicks: UInt64
-
-    public init(startTicks: UInt64, endTicks: UInt64) {
-        self.startTicks = startTicks
-        self.endTicks = endTicks
-    }
 
     public var elapsedTicks: UInt64 { endTicks >= startTicks ? endTicks - startTicks : 0 }
 
     public func duration(timestampFrequency: UInt64) -> Duration? {
-        switch (timestampFrequency, endTicks) {
-        case (1..., startTicks...):
-            let (seconds, remainder) = elapsedTicks.quotientAndRemainder(dividingBy: timestampFrequency)
-            return Int64(exactly: seconds).map { seconds in
-                let attoseconds = timestampFrequency.dividingFullWidth(remainder.multipliedFullWidth(by: 1_000_000_000_000_000_000)).quotient
-                return Duration(secondsComponent: seconds, attosecondsComponent: Int64(attoseconds))
-            }
-        default: return nil
-        }
+        timestampFrequency > 0 && endTicks >= startTicks ? Duration(attoseconds: Int128(elapsedTicks) * 1_000_000_000_000_000_000 / Int128(timestampFrequency)) : nil
     }
 }
 
@@ -44,7 +32,7 @@ struct PassMeasurements: Sendable {
 
     init(labels: [String], device: any MTLDevice, reusing recycled: (any MTL4CounterHeap)?) throws(RenderingError) {
         let count = labels.count + 1
-        let mapError: (NSError) -> RenderingError.Reason = { error in .creationFailed(.counterHeap, error) }
+        let mapError: (NSError) -> RenderingError = { error in .creationFailed(.counterHeap, error) }
         self.labels = labels
         self.heap =
             switch recycled {
@@ -151,7 +139,7 @@ public final class CounterHeapPool: Sendable {
                 case ..<liveHeapLimit:
                     held.allocating += 1
                     return nil
-                case let live: throw .init(.unmet(.capacity(live + 1, limit: liveHeapLimit)))
+                case let live: throw .unmet(.capacity(live + 1, limit: liveHeapLimit))
                 }
             }
         }
@@ -168,7 +156,7 @@ public final class CounterHeapPool: Sendable {
                 case .success(let heap):
                     held.checkedOut[ObjectIdentifier(heap)] = heap
                     return heap
-                case .failure(let error): throw .init(.creationFailed(.counterHeap, error as NSError))
+                case .failure(let error): throw .creationFailed(.counterHeap, error as NSError)
                 }
             }
         }

@@ -1,24 +1,17 @@
 internal import Darwin
 public import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ImageParticles: Sendable {
-    public struct Lattice: Sendable {
+    @MemberwiseInit(.public) public struct Lattice: Sendable {
         public var spacing: Float
         public var firstColumn: Int32
         public var count: SIMD2<UInt16>
         public var travel: SIMD4<Float>
         public var depthSlice: SIMD3<Float>
-
-        public init(spacing: Float, firstColumn: Int32, count: SIMD2<UInt16>, travel: SIMD4<Float>, depthSlice: SIMD3<Float>) {
-            self.spacing = spacing
-            self.firstColumn = firstColumn
-            self.count = count
-            self.travel = travel
-            self.depthSlice = depthSlice
-        }
 
         public init?(covering extent: SIMD2<Int>, layer: ParticleLayer, spacing: Float, depth: ClosedRange<Float>) {
             let side = Double(min(extent.x, extent.y))
@@ -105,7 +98,7 @@ public struct ImageParticles: Sendable {
             let variation = strata == 1 ? spread : 0
             switch depth.isFinite && variation.isFinite ? Lattice(covering: extent, layer: layer, spacing: cell, depth: (depth - variation)...(depth + variation)) : nil {
             case let window?: return window
-            case nil: throw .init(.unmet(.parameters))
+            case nil: throw .unmet(.parameters)
             }
         }
         try self.init(lattice: windows, colors: colors, shutter: shutter, quadrature: quadrature)

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-dotnet",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin for .NET, MSBuild, and NuGet packages over incremental MSBuild evaluation",
+    "description": "Nx plugin for .NET, MSBuild, and NuGet packages over incremental MSBuild evaluation",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -21,7 +21,7 @@
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
-        "./executors/bench/decode": "./executors/bench/decode.ts",
+        "./executors/bench/decode-benchmark-dotnet": "./executors/bench/decode-benchmark-dotnet.ts",
         "./msbuild": "./msbuild.ts",
         "./version-actions": "./version-actions.ts",
         "./package.json": "./package.json"
@@ -30,6 +30,7 @@
         "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
+        "@rgrove/parse-xml": "catalog:",
         "effect": "catalog:",
         "which": "catalog:"
     },

@@ -39,13 +39,14 @@ tests/
 └── support/typescript/bench/            # @rasm/bench, the harness every benchmark project imports
     ├── vitest.ts                        # benchConfig: Node and Chromium projects over @rasm/testing discovery
     ├── workload.ts                      # Workload.measure: registers, runs, verifies workloads
-    ├── sampler.ts                       # sample: batch calibration, timing, counters, digests
-    ├── provider.ts                      # nodeProvider: instructions, allocated bytes, host record
-    ├── instructions.ts                  # openInstructions: retired instructions of the main thread on Linux
-    ├── provider.config.ts               # Portable Node provider
+    ├── sample.ts                        # sample: batch calibration, timing, counters, digests
+    ├── node-provider.ts                 # nodeProvider: instructions, allocated bytes, host record
+    ├── open-instructions.ts             # openInstructions: retired instructions of the main thread on Linux
+    ├── provider.config.ts               # Node provider of every host, with no Mac framework
     ├── browser-provider.ts              # Chromium provider reading layout, style, script durations over CDP
-    ├── runner.ts                        # runBenchmarks: comparison of two checkouts by harnesses outside Vitest
-    └── subprocess.ts                    # measureCommands: hyperfine rows over a scratch folder and fixed environment
+    ├── cold-import.ts                   # coldImport: first import of a module in a fresh worker
+    ├── run-benchmarks.ts                # runBenchmarks: comparison of two checkouts by harnesses outside Vitest
+    └── measure-commands.ts              # measureCommands: hyperfine rows over a scratch folder and fixed environment
 ```
 
 Layout rules:
@@ -87,11 +88,11 @@ Benchmarks answer whether an event somebody waits on got slower:
 
 Workloads measure public Rasm operations over inputs shaped like production data:
 - Each `work` calls a Rasm export, and a case timing a dependency alone has no row, as the dependency owns that cost
-- Catalog aliases resolving a dependency name to a Rasm build (`harfbuzzjs` to `@rasm/harfbuzz`) make its cases Rasm operations
-- Fixtures come from pinned `fixtures/` corpora (stylesheets, ICC profiles), catalog packages (Material Symbols, fonts), or domain-shaped generators
-- Corpora read from the live tree (`git ls-files`) change with every commit, so a refresh copies them into `fixtures/` and starts a new series
+- Inputs come from repository files at a pinned commit, `fixtures/` (ICC profiles), catalog packages (fonts), or domain-shaped generators
+- `extractCorpus(folder, commit)` of `@rasm/bench/extract-corpus` reads a folder as a commit held it, as the live tree changes with every commit
+- Corpora are extracted inside the checkout, as a glob over files outside the working folder lists each folder up to their common parent
 - Benchmark config sets `seed: 'bench'`. Generators split the `random` fixture per input with `random.fork(<label>)`
-- Each family runs 2 sizes a decade apart, the larger one an input somebody has, so fixed cost and growth show apart
+- Each family runs at least 2 sizes a decade apart, the larger one an input somebody has, so fixed cost and growth show apart. Time over sizes takes at least 4 where the curve itself is the question
 - Growth bounds a count can state are assertions in the subject's cached `test` suite, and drift between revisions is the paired comparison's job
 - Regimes that change an algorithm's path (Latin against Nastaliq shaping, holes against no holes) take separate families
 
@@ -138,7 +139,7 @@ Measurement rules:
 - `total_allocated_bytes` counts every allocation of the isolate at any size of workload. A heap profile returns one string, which outgrows V8's limit
 - Both costs move by a few percent between processes, as V8 decides when to optimize, so they compare as medians of rounds under a tolerance
 - Linux counts the main thread and every thread and process it starts later, so V8's helper threads stay out, and a cold start's own work is in
-- Linux counters need `kernel.perf_event_paranoid` at 2 or below, and a host refusing them reports no `instructions`
+- Linux counters need `kernel.perf_event_paranoid` at 2 or below, and a host refusing them fails the run. Windows has none, so its runs judge time and allocation
 - Typed array and `Buffer` contents sit outside the V8 heap, so `alloc_bytes` leaves them out
 - V8 leaves a function unoptimized in some processes, which costs it up to 10 times the instructions, so a control of the counter hashes in native code
 - Cold starts report no `alloc_bytes`, as another isolate allocates, and tasks with hooks none, as V8 hands out more memory at a time than one call takes
@@ -164,16 +165,18 @@ Measurement rules:
 - `--suite` selects one suite, every suite running by default
 - `--mode` names an exported profile mode, which runs each suite once with no verdict
 - `--base` names the checkout to compare with, which the executor fills with the merge base. Without one each suite runs once
-- `nx` and `commands` export `profile`, writing Nx task profiles or Python import times under `.artifacts/bench/<ecosystem>/profiles`
+- `--min-pairs` raises the pair count of a comparison
+- `nx`, `commands` and `typecheck` export `profile`, writing Nx task profiles, Python import times or the checker's CPU profile under `.artifacts/bench/<ecosystem>/profiles`
 
 Raw samples reach the gate through one path:
 - Provider writes `{ host, benchmarks: { <name>: { digest, metrics } } }` into `test.meta`, and Vitest returns tinybench results with samples
-- `@rasm/nx-vitest:run` reads each `TestCase`, converts tinybench latency from milliseconds to nanoseconds, and merges provider metrics by name
-- `Suite.comparable` keeps throughput, rate, and ratio metrics out of the comparison
-- `Suite.merge` keeps each round's series per metric, refusing rounds with different coverage, digest, or unit
-- Vitest reports go to `outputDir`, and harness reports to `.artifacts/bench/<ecosystem>/<suite>.json`
+- `@rasm/nx-vitest:bench` reads each `TestCase`, converts tinybench latency from milliseconds to nanoseconds, and merges provider metrics by name
+- `Suite.regime` names throughput, rate and ratio metrics `context`, which comparisons leave out
+- `Comparison.measure` keeps each round's series per metric, refusing rounds with different coverage, digest or unit
+- Vitest reports go to `outputPath`, and harness reports to `.artifacts/bench/<ecosystem>/<suite>.json`
 - Vitest's `writeResult` and `bench.from()` baselines stay unused, as the merge base is the one reference
 - Harnesses outside Vitest hand `runBenchmarks` one function per suite returning `Suite` rows, which the gate merges by round
+- Suites start each program with `environment`, the variables of the run with paths below head pointing into the measured checkout
 
 Merge-base side:
 - Base checkouts install their own `node_modules`, as pnpm's relative workspace links in head's resolve back into head sources
@@ -239,29 +242,29 @@ Each row names who waits, and the production change that turns it red in `wall_n
 | [INDEX] | [ROW]                                       | [WAITS]                                      | [BREAK]                                                         |
 | :-----: | :------------------------------------------ | :------------------------------------------- | :-------------------------------------------------------------- |
 |  [01]   | `ExtendScript.compile`                      | Each `execute_script` call of an agent       | Second pass over the source                                     |
-|  [02]   | `bundleScript`                              | Script builds                                | Module read or lowered twice                                    |
+|  [02]   | `bundleScript`                              | Code generation of an Adobe package          | Module read or lowered twice                                    |
 |  [03]   | `interfaceOutline.find`                     | Agent naming a control in a large window     | Live and remembered controls each traced or searched twice      |
 |  [04]   | `interfaceMap.observe`                      | Every observation of an application          | Each control matched against every other                        |
 |  [05]   | `Database.plan`                              | Deploys and starts                           | Constraints or columns scanned again for each table             |
 |  [06]   | `Table.select`                              | Page loads                                   | Second decode per row                                           |
-|  [07]   | `Corpus.decode`                             | Start of a reader                            | Slower decode per verse                                         |
+|  [07]   | `Corpus.decode`                             | Start of a reader                            | Part of a line printed twice, or slower decode per verse        |
 |  [08]   | `rank new names`                            | Opening a command list                       | Second pass over the names                                      |
-|  [09]   | `rank names`                                | Each keystroke                               | Every item split into words per keystroke                       |
+|  [09]   | `rank names by word`, misspelling, initials | Each keystroke                               | Every item split into words per keystroke                       |
 |  [10]   | `Imposition.impose`                         | Person imposing a book                       | Page tree copied per page                                       |
-|  [11]   | `Assembly.merge`                            | Person merging a set                         | Document written twice                                          |
-|  [12]   | `Validation.validate`                       | Person checking a book                       | Engine run twice                                                |
-|  [13]   | `Text.pages`                                | Search over a drawing set                    | Page read twice                                                 |
-|  [14]   | `Inspection.inventory`                      | Preflight                                    | Page run once per kind of object                                |
+|  [11]   | `Document.assemble`                         | Person merging a set                         | Document written twice                                          |
+|  [12]   | `ConformanceReport.validate`                | Person checking a book                       | Engine run twice                                                |
+|  [13]   | `TextLayout.of`                             | Search over a drawing set                    | Page read twice                                                 |
+|  [14]   | `PageInventory.of`                          | Preflight                                    | Page run once per kind of object                                |
 |  [15]   | `Comparison.text`                           | Comparing two issues of a set                | Document read twice                                             |
 |  [16]   | `Comparison.pixels`                         | Same, by picture                             | Callback per sample in place of one per pixel                   |
-|  [17]   | `Structure.write`                           | Tagging a book                               | Parent tree rebuilt per element                                 |
+|  [17]   | `StructureElement.write`                    | Tagging a book                               | Parent tree rebuilt per element                                 |
 |  [18]   | `raster.to`, `lut.apply`                    | Export and grade of an image                 | Transform built per pixel                                       |
-|  [19]   | `transform.convertBuffer`                   | Press conversion of an image                 | Lookup table rebuilt per call                                   |
+|  [19]   | `transform.apply`                           | Press conversion of an image                 | Lookup table rebuilt per call                                   |
 |  [20]   | `Lut.of`, `profile.gamut`                   | Preview of a grade, gamut warning            | Node solved twice                                               |
 |  [21]   | `dominantColors`                            | Colors of a dropped image                    | Second pass over the pixels                                     |
 |  [22]   | `Pigment.recipe`                            | Mixing a paint                               | Extra solver steps                                              |
 |  [23]   | `ColorScheme.derive`, `material`            | Start of a terminal or extension page        | Contrast solved per color                                       |
-|  [24]   | `SpriteSheet.build`, `renderer.png`         | Icon builds                                  | Symbol drawn twice, or a renderer opened per symbol             |
+|  [24]   | `SpriteSheet.create`, `renderer.png`        | Icon builds                                  | Symbol drawn twice, or a renderer opened per symbol             |
 |  [25]   | `Path.Svg`, `path.flatten`                  | Opening and drawing a plan                   | Command parsed twice, or allocation per segment                 |
 |  [26]   | `Path.morph frame`                          | Each frame of a chart in motion              | Paths matched again per frame                                   |
 |  [27]   | `marks.nearest`                             | Each pointer move over a chart               | Marks measured past the nearest                                 |
@@ -274,20 +277,21 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [34]   | `list.Queried+cleared`                      | Each keystroke in a terminal list            | Every row built in place of the visible ones                    |
 |  [35]   | `harfbuzz.import`, `icu.import`             | First line of text                           | Larger or slower module                                         |
 |  [36]   | `segmenter.segment`                         | Line breaking                                | Build flags or baked data of `@rasm/icu`                        |
-|  [37]   | `fontStack.runs+ShapedText.of`              | Each paragraph                               | Shaping repeated per run                                        |
+|  [37]   | `FontStack.runs+FontInstance.shape`         | Each paragraph                               | Shaping repeated per run                                        |
 |  [38]   | `Paragraph.of`, `paragraph.compose`         | Each edit, resize and export of a text       | Breaks tried beyond the active set                              |
-|  [39]   | `opticalKerning.kerns`                      | Display type                                 | Outlines measured per pair                                      |
-|  [40]   | `Face.open`, `Subset.file`                  | First use of a face, site builds             | Second WOFF2 decode                                             |
+|  [39]   | `Paragraph.of optical kerning`              | Display type                                 | Outlines measured per pair                                      |
+|  [40]   | `Fonts.open`, `Fonts.subset`                | First use of a face, site builds             | Second WOFF2 decode                                             |
 |  [41]   | `HtmlRenderer.render`                       | Visitor of a portfolio                       | Page rendered or serialized twice                               |
 |  [42]   | `ingestFile`                                | Person uploading a photograph                | Second decode of the whole picture                              |
 |  [43]   | `listbox.mount`, `listbox.setProps`         | Opening and reordering a list                | Nodes replaced in place of moved                                |
-|  [44]   | `Chart.of` as SVG, as canvas                | Dashboard whose data changed                 | Unchanged marks drawn again                                     |
-|  [45]   | `Chart.live`                                | Each frame a person watches a live price     | Scene compiled twice a frame                                    |
-|  [46]   | `switcher.open`, `switcher.type`            | Shortcut to drawn tabs, keystroke to results | Index rebuilt per keystroke, or cards drawn past the strip      |
-|  [47]   | `oxlint`, `stylelint`                       | Each save and check                          | Rule visiting more nodes, references read per sheet             |
-|  [48]   | `graph`, `affected`, `sync`                 | Every `nx` command                           | Plugin reading more files, or missing its cache                 |
-|  [49]   | `conformance`                               | Each check                                   | Rule walking the graph twice                                    |
-|  [50]   | `cache`, `batch`                            | Fresh checkouts and cold builds              | Outputs widened, or setup repeated per task                     |
-|  [51]   | `hk`                                        | Person after each edit                       | Step added or widened                                           |
-|  [52]   | `view` in Photoshop                         | Each look an agent takes at a document       | Frame encoded twice                                             |
-|  [53]   | `typecheck`                                 | Editor and check                             | Type that expands (`type_instantiations`)                       |
+|  [44]   | `chart` as SVG, as canvas                   | Dashboard whose data changed                 | Unchanged marks drawn again                                     |
+|  [45]   | `chart` with `feed`                         | Each frame a person watches a live price     | Scene compiled twice a frame                                    |
+|  [46]   | `downsample rows`                           | Person zooming into a long series            | Levels of a row read again for each extreme                     |
+|  [47]   | `switcher.open`, `switcher.type`            | Shortcut to drawn tabs, keystroke to results | Index rebuilt per keystroke, or cards drawn past the strip      |
+|  [48]   | `oxlint`, `stylelint`                       | Each save and check                          | Rule visiting more nodes, references read per sheet             |
+|  [49]   | `graph`, `affected`, `sync`                 | Every `nx` command                           | Plugin reading more files, or missing its cache                 |
+|  [50]   | `conformance`                               | Each check                                   | Rule walking the graph twice                                    |
+|  [51]   | `cache`, `batch`                            | Fresh checkouts and cold builds              | Outputs widened, copied twice, or setup repeated per task       |
+|  [52]   | `hk`                                        | Person after each edit                       | Step added or widened                                           |
+|  [53]   | `view` in Photoshop                         | Each look an agent takes at a document       | Frame encoded twice                                             |
+|  [54]   | `typecheck`                                 | Editor and check                             | Type that expands (`type_instantiations`)                       |

@@ -16,6 +16,10 @@ utils:
         any:
             - matches: value-position
             - inside: { kind: if_statement, stopBy: { not: { kind: if_statement } }, matches: value-position }
+            - inside:
+                  kind: statements
+                  not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, multiline_comment' } } } } }
+                  inside: { kind: switch_entry, inside: { kind: switch_statement, matches: value-expression } }
     opaque-view:
         kind: opaque_type
         has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(View|Scene|Commands|ToolbarContent|CustomizableToolbarContent|TableRowContent|TableColumnContent)$' }
@@ -31,6 +35,18 @@ utils:
                             - has: { matches: opaque-view }
                             - has: { kind: type_annotation, has: { matches: opaque-view } }
                             - has: { kind: modifiers, has: { kind: attribute, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(ViewBuilder|SceneBuilder|CommandsBuilder|ToolbarContentBuilder|TableRowBuilder|TableColumnBuilder)$' } } }
+    built-content:
+        all:
+            - not: { has: { stopBy: { matches: swift-function-scope }, kind: 'assignment, control_transfer_statement' } }
+            - inside: { stopBy: { matches: swift-function-scope }, kind: 'function_declaration, property_declaration', has: { kind: modifiers, has: { kind: attribute, regex: '^@(\w+(\.|::))?\w*Builder\b' } } }
+    built-value:
+        all:
+            - not: { has: { stopBy: { matches: swift-function-scope }, kind: 'assignment, control_transfer_statement' } }
+            - has: { kind: switch_entry, has: { kind: statements, any: [{ regex: '^\w+$', has: { kind: simple_identifier } }, { regex: '^\p{Lu}\w*[(<{]', not: { regex: '^(Task|Logger)\b' } }] } }
+    fed-back:
+        all:
+            - has: { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, has: { field: target, pattern: $SOURCE } } }
+            - has: { kind: statements, has: { stopBy: end, kind: call_expression, has: { nthChild: 1, kind: navigation_expression, has: { field: target, pattern: $SOURCE } } } }
 rule:
     any:
         - kind: if_statement
@@ -53,9 +69,9 @@ rule:
                         - has: { kind: statements, has: { kind: try_expression, has: { kind: await_expression } } }
                         - not: { has: { field: collection, any: [{ kind: array_type }, { kind: array_literal, not: { has: { regex: '^,$' } } }] } }
         - kind: while_statement
-          not: { has: { kind: await_expression } }
+          not: { any: [{ has: { kind: await_expression } }, { has: { kind: value_binding_pattern }, any: [{ has: { kind: try_expression } }, { matches: fed-back }] }, { has: { kind: try_expression, has: { kind: await_expression } } }] }
         - kind: switch_statement
           has: { kind: switch_entry, has: { kind: switch_pattern, has: { kind: pattern, has: { kind: boolean_literal } } } }
-          not: { any: [{ matches: value-expression }, { has: { kind: switch_entry, has: { kind: statements, regex: '^(\([\t-\r ]*\)|break|return)[\t-\r ]*$' } } }] }
+          not: { any: [{ matches: value-expression }, { matches: built-content }, { matches: built-value }, { has: { kind: switch_entry, has: { kind: statements, regex: '^(\([\t-\r ]*\)|break|return)[\t-\r ]*$' } } }] }
         - { kind: ternary_expression, has: { kind: tuple_expression, regex: '^\([\t-\r ]*\)$' } }
-message: 'Select a value with an expression, call a member on the optional (`value?.close()`), return effects as values their caller performs, or traverse with a named algorithm. An effect with nothing on its other side is a `switch` with an arm of `()`'
+message: 'Select a value with an expression, call a member on the optional (`value?.close()`), set a field at construction so the question never comes up, return effects as values their caller performs (`[]` for none), or traverse with a named algorithm'

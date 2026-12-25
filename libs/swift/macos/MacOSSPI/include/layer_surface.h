@@ -44,6 +44,29 @@ __attribute__((objc_runtime_visible))
 @interface CASDFLayer : CALayer
 @end
 
+__attribute__((objc_runtime_visible))
+@interface CABackdropLayer : CALayer
+@property BOOL enabled;
+@property BOOL windowServerAware;
+@property double scale;
+@property (nullable, copy) NSString* groupName;
+@property BOOL allowsFilteredLuma;
+@property BOOL tracksLuma;
+@property double lumaUpdateRate;
+@property CGRect lumaSubrect;
+@end
+
+@protocol CABackdropLayerDelegate <CALayerDelegate>
+@optional
+- (void)backdropLayer:(CABackdropLayer*)layer didChangeLuma:(double)luma;
+@end
+
+__attribute__((objc_runtime_visible))
+@interface CAFilter : NSObject
++ (nullable instancetype)filterWithType:(NSString*)type;
+@property (readonly, copy) NSString* type;
+@end
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 @interface CALayer (MacOSSPI)
@@ -72,6 +95,8 @@ __attribute__((objc_runtime_visible))
 [[gnu::nothrow]] static inline bool ca_context_is_available() { return CAContext.class != Nil; }
 
 [[gnu::nothrow]] static inline bool ca_sdf_layer_is_available() { return CASDFLayer.class != Nil; }
+
+[[gnu::nothrow]] static inline bool ca_backdrop_layer_is_available() { return CABackdropLayer.class != Nil && CAFilter.class != Nil; }
 
 SPI_WEAK_SYMBOL(CGError, sls_set_window_layer_context, SLSSetWindowLayerContext, SInt32 connection, CGWindowID window, CAContext* context);
 

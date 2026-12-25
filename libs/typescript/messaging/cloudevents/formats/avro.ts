@@ -1,5 +1,5 @@
 import avsc from 'avsc';
-import { DateTime, Option, Predicate, Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
+import { DateTime, Effect, flow, Option, Predicate, Record, Result, Schema, SchemaIssue, SchemaTransformation, Struct } from 'effect';
 import { CloudEvent } from '#/event';
 import { EventFormat } from '#/format';
 
@@ -24,45 +24,63 @@ const Nested = Schema.suspend((): Schema.Codec<JsonRecord, unknown> => JsonRecor
 const Entries = map(Schema.Union([...Scalars, Schema.Array(Nested), map(Nested)]));
 const JsonRecord = Schema.Struct({ value: Entries }).pipe(Schema.decodeTo(Schema.toType(Entries), SchemaTransformation.transform({ decode: ({ value }) => value, encode: (value) => ({ value }) })));
 const EventData = Schema.Union([Schema.Uint8Array, ...Scalars, Schema.Array(JsonRecord), map(Schema.Union([...Scalars, JsonRecord]))]);
-const Envelope = Schema.Struct({ attribute: Schema.Record(Schema.String, Schema.Unknown), data: EventData });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const encodeData = Schema.encodeUnknownOption(EventData);
-const decodeEnvelope = Schema.decodeUnknownResult(Envelope);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const AvroFormat = new EventFormat({
-    suffix: 'avro',
-    definition,
-    subprotocol: 'cloudevents.avro',
-    event: {
-        encode: (event) =>
-            Result.gen(function* () {
+const EventRecord = Schema.Struct({ attribute: Schema.Record(Schema.String, Schema.Unknown), data: Schema.Unknown }).pipe(
+    Schema.decodeTo(
+        Schema.toType(CloudEvent),
+        SchemaTransformation.transformEffect({
+            decode: (record, options) =>
+                Result.gen(function* () {
+                    const { attribute } = record;
+                    const data = yield* decodeData(record.data);
+                    const contentType = attribute['datacontenttype'];
+                    return yield* CloudEvent.fromAttributes(attribute, Predicate.isUint8Array(data) && Predicate.isString(contentType) ? Option.some(yield* CloudEvent.decodeData(data, contentType)) : Option.fromNullOr(data));
+                }).pipe(
+                    Result.mapError((error) => (Schema.isSchemaError(error) ? error.issue : new SchemaIssue.InvalidValue({ message: error.message }, record, options))),
+                    Effect.fromResult,
+                ),
+            encode: (event, options) => {
                 const native = event.data.pipe(Option.filter(Predicate.isNotNull), Option.flatMap(encodeData));
-                const body = Option.isSome(native) ? Option.none() : yield* event.body();
-                const attribute = { ...Record.map(event.attributes(), (value) => (DateTime.isDateTime(value) ? DateTime.formatIso(value) : value)), ...Record.getSomes({ datacontenttype: Option.flatMapNullishOr(body, Struct.get('contentType')) }) };
-                return yield* Result.try((): Uint8Array =>
-                    definition.toBuffer({
-                        attribute,
+                return Result.mapBoth(Option.isSome(native) ? Result.succeedNone : event.body(), {
+                    onSuccess: (body) => ({
+                        attribute: { ...Record.map(event.attributes(), (value) => (DateTime.isDateTime(value) ? DateTime.formatIso(value) : value)), ...Record.getSomes({ datacontenttype: Option.map(body, Struct.get('contentType')) }) },
                         data: native.pipe(
                             Option.orElse(() => Option.map(body, Struct.get('bytes'))),
                             Option.getOrNull,
                         ),
                     }),
-                );
-            }),
-        decode: (input) =>
-            Result.gen(function* () {
-                const bytes = yield* Schema.decodeUnknownResult(Schema.Uint8Array)(input);
-                const { attribute, data } = yield* Result.flatMap(
-                    Result.try((): unknown => definition.fromBuffer(bytes)),
-                    decodeEnvelope,
-                );
-                const contentType = attribute['datacontenttype'];
-                return yield* CloudEvent.fromAttributes(attribute, Predicate.isUint8Array(data) && Predicate.isString(contentType) ? Option.some(yield* CloudEvent.decodeData(data, contentType)) : Option.fromNullOr(data));
-            }),
+                    onFailure: ({ message }) => new SchemaIssue.InvalidValue({ message }, event, options),
+                }).pipe(Effect.fromResult);
+            },
+        }),
+    ),
+);
+
+class AvroEventFormat extends EventFormat<Uint8Array, typeof definition> {
+    readonly record = EventRecord;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeData = Schema.encodeUnknownOption(EventData);
+const decodeData = Schema.decodeUnknownResult(EventData);
+const decodeBytes = Schema.decodeUnknownResult(Schema.Uint8Array);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const AvroFormat = new AvroEventFormat({
+    suffix: 'avro',
+    definition,
+    subprotocol: 'cloudevents.avro',
+    event: {
+        encode: flow(
+            Schema.encodeResult(EventRecord),
+            Result.flatMap((record) => Result.try((): Uint8Array => definition.toBuffer(record))),
+        ),
+        decode: flow(
+            decodeBytes,
+            Result.flatMap((bytes) => Result.try((): unknown => definition.fromBuffer(bytes))),
+            Result.flatMap(Schema.decodeUnknownResult(EventRecord)),
+        ),
     },
 });
 

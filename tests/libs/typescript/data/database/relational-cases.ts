@@ -4,19 +4,20 @@ import { Database } from '@rasm/database/database';
 import { DatabaseError } from '@rasm/database/errors';
 import { Table } from '@rasm/database/schema/table';
 import type { SqlDialect } from '@rasm/database/sql-dialect';
-import { Array, BigDecimal, Cause, DateTime, Deferred, Effect, Fiber, Option, Order, Result, Schema, Stream, Struct } from 'effect';
-import { SqlClient, SqlResolver } from 'effect/sql';
+import { Array, BigDecimal, Cause, DateTime, Deferred, Effect, Equal, Fiber, Number, Option, Order, Predicate, Queue, Record, Ref, Result, Schema, SchemaTransformation, Stream, Struct } from 'effect';
+import { SqlClient, SqlResolver, Statement } from 'effect/sql';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const volume = 501;
-const newest = 2;
+const rowsPerTenant = 2;
 const int64 = { minimum: -(2n ** 63n), maximum: 2n ** 63n - 1n };
 const ids = ['01900000-0000-7000-8000-000000000000', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-000000000002', '01900000-0000-7000-8000-000000000003'] as const;
 const marks = { open: '[', close: ']' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const amounts = Table.make('amounts', { id: Schema.String, amount: Schema.BigDecimalFromString });
 const Text = Schema.String.check(Schema.makeFilter((text) => text.isWellFormed() && !text.includes('\0'), { expected: 'well-formed text without U+0000' }));
 const parents = Table.make('parents', { id: Schema.String, label: Schema.String });
 const childReference = { references: [{ columns: ['parentId'], table: parents, onDelete: 'CASCADE' }] } as const;
@@ -58,14 +59,83 @@ const accounts = Table.make(
 const notes = Table.make('notes', { id: Schema.Int, title: Schema.String, body: Schema.String }, { fulltext: { columns: ['title', 'body'], tokenizer: Table.Tokenizer.Words({ configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61 remove_diacritics 2' }) } });
 const fragments = Table.make('fragments', notes.schema.fields, { fulltext: { columns: ['title', 'body'], tokenizer: Table.Tokenizer.Trigram() } });
 
+const Member = Schema.Struct({ id: Schema.Literals(['a', 'b', 'c', 'd', 'e', 'f']), team: Schema.NullOr(Schema.Literals(['x', 'y'])), level: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })) });
+const members = Table.make('members', Member.fields);
+const Offered = Schema.NonEmptyArray(Member).check(Schema.isMaxLength(4));
+const Where = Schema.Struct({
+    team: Schema.optionalKey(Schema.Struct({ listed: Schema.NonEmptyArray(Member.fields.team).check(Schema.isMaxLength(2)), negated: Schema.Boolean })),
+    level: Schema.optionalKey(Schema.Struct({ listed: Schema.NonEmptyArray(Member.fields.level).check(Schema.isMaxLength(2)), negated: Schema.Boolean, least: Member.fields.level })),
+});
+const Ordered = Schema.Array(Schema.Union([Schema.Literals(['id', 'level']), Schema.Struct({ descending: Schema.Literals(['id', 'level']) })])).check(Schema.isMaxLength(2));
+const Position = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 }));
+const Step = Schema.TaggedUnion({
+    Upsert: { offered: Offered, keep: Schema.Array(Schema.Literals(['team', 'level'])).check(Schema.isMaxLength(2)) },
+    Ensure: { offered: Offered },
+    Update: { where: Where, patch: Schema.Struct({ team: Schema.optionalKey(Member.fields.team), level: Member.fields.level }) },
+    Delete: { where: Where },
+    Select: { where: Where, order: Ordered, limit: Position, offset: Position, per: Schema.Boolean },
+    Rest: { where: Where, order: Ordered, offset: Position },
+});
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const named = Effect.map((found: readonly { readonly id: string }[]) => found.map(Struct.get('id')));
+const orders = { id: Order.mapInput(Order.String, ({ id }: typeof Member.Type) => id), level: Order.mapInput(Order.Number, ({ level }: typeof Member.Type) => level) };
+const byId = Array.sort(orders.id);
+const inOrder = (order: typeof Ordered.Type) => Array.sort(Order.combineAll([...order.map((entry) => (Predicate.isString(entry) ? orders[entry] : Order.flip(orders[entry.descending]))), orders.id]));
+const selection = ({ team, level }: typeof Where.Type) => ({ ...(team && { team: team.negated ? { not: team.listed } : team.listed }), ...(level && { level: level.negated ? { not: level.listed, gte: level.least } : level.listed }) });
+const matching =
+    ({ team, level }: typeof Where.Type) =>
+    (row: typeof Member.Type) =>
+        (team === undefined || team.listed.includes(row.team) !== team.negated) && (level === undefined || (level.negated ? !level.listed.includes(row.level) && row.level >= level.least : level.listed.includes(row.level)));
+const taken = (step: typeof Step.Type, held: readonly (typeof Member.Type)[]) => {
+    const stored = new Map(held.map((row) => [row.id, row]));
+    const settle = (rows: readonly (typeof Member.Type)[], answer: unknown) => ({ answer, held: byId(new Map([...stored, ...rows.map((row) => [row.id, row] as const)]).values()) });
+    return Step.match(step, {
+        Upsert: ({ offered, keep }) => {
+            const changed = offered.filter((row) => !Equal.equals(Struct.omit({ ...row, ...stored.get(row.id) }, keep), Struct.omit(row, keep)) || !stored.has(row.id));
+            return settle(
+                changed.map((row) => ({ ...row, ...Struct.pick({ ...row, ...stored.get(row.id) }, keep) })),
+                byId(changed).map((row) => ({ row, inserted: !stored.has(row.id) })),
+            );
+        },
+        Ensure: ({ offered }) =>
+            settle(
+                offered.filter(({ id }) => !stored.has(id)),
+                byId(offered.map((row) => stored.get(row.id) ?? row)),
+            ),
+        Update: ({ where, patch }) => {
+            const changed = held.filter(matching(where)).map((row) => ({ ...row, ...patch }));
+            return settle(changed, changed);
+        },
+        Delete: ({ where }) => ({ answer: held.filter(matching(where)), held: held.filter((row) => !matching(where)(row)) }),
+        Select: ({ where, order, limit, offset, per }) => {
+            const found = inOrder(order)(held.filter(matching(where)));
+            const groups = per ? Record.values(Array.groupBy(found, ({ level }) => `${level}`)) : [found];
+            return { answer: groups.flatMap((group) => group.slice(offset, offset + limit)), held };
+        },
+        Rest: ({ where, order, offset }) => ({ answer: inOrder(order)(held.filter(matching(where))).slice(offset), held }),
+    });
+};
+const run = Step.match({
+    Upsert: ({ offered, keep }) => Effect.map(members.upsert(offered, { keep }), Array.sort(Order.mapInput(orders.id, ({ row }: { readonly row: typeof Member.Type }) => row))),
+    Ensure: ({ offered }) => members.ensure(offered),
+    Update: ({ where, patch }) => Effect.map(members.update(selection(where), patch), byId),
+    Delete: ({ where }) => Effect.map(members.delete(selection(where)), byId),
+    Select: ({ where, order, limit, offset, per }) => members.select(selection(where), per ? { order, limit, offset, per: 'level' } : { order, limit, offset }),
+    Rest: ({ where, order, offset }) => Stream.runCollect(members.stream(selection(where), { order, offset })),
+});
+
+const selectIds = Effect.map((found: readonly { readonly id: string }[]) => found.map(Struct.get('id')));
+const countStatements = Effect.fnUntraced(function* <A, E, R>(operation: Effect.Effect<A, E, R>) {
+    const sent = yield* Ref.make(0);
+    const rows = yield* Effect.provideService(operation, Statement.CurrentTransformer, (statement) => Effect.as(Ref.update(sent, Number.increment), statement));
+    return { rows, statements: yield* Ref.get(sent) };
+});
 const pending = (database: Database) => Effect.map(database.plan(), Struct.pick(['statements', 'concurrent']));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const featured = Array.make(parents, children, accounts, events, notes, fragments, values);
+const everyFeature = Array.make(parents, children, accounts, events, notes, fragments, values);
 const written = Array.make({ id: 1, title: 'Concrete shell', body: 'Thin vaults' }, { id: 2, title: 'Timber frame', body: 'Glulam beams' }, { id: 3, title: 'Café crème', body: 'Voûte mince' });
 const searches = [
     { table: notes, text: 'vaults', titles: ['Concrete shell'] },
@@ -89,12 +159,42 @@ const account = (id: string, email: string, deletedAt: DateTime.Utc | null) => (
 const relationalCases = {
     register(it: Vitest.MethodsNonLive<SqlDialect<'writes' | 'search'> | SqlClient.SqlClient>, dialect: { readonly fault: (error: unknown) => unknown; readonly unique: unknown; readonly reference: unknown; readonly isolated: number }) {
         it.effect(
-            'writes and selects more rows than a statement takes parameters',
+            'writes, reads and deletes any number of rows in the statements one row takes',
             Effect.fnUntraced(function* () {
                 const batch = Array.makeBy(volume, (index) => event(`e${index}`, index % 3, index));
+                const cost = (rows: Array.NonEmptyReadonlyArray<typeof events.schema.Type>) => {
+                    const id = Array.map(rows, Struct.get('id'));
+                    return Effect.all({
+                        inserted: countStatements(events.insert(rows)),
+                        upserted: countStatements(events.upsert(rows)),
+                        ensured: countStatements(events.ensure(rows)),
+                        selected: countStatements(events.select({ id }, { order: ['at'] })),
+                        found: countStatements(Effect.forEach(rows, (row) => events.get({ id: row.id }), { concurrency: 'unbounded' })),
+                        deleted: countStatements(events.delete({ id })),
+                    });
+                };
                 yield* Database.make({ tables: [events] }).reconcile();
-                assert.sameDeepMembers([...(yield* events.insert(batch))], batch);
-                assert.deepStrictEqual(yield* events.select({ id: Array.map(batch, Struct.get('id')) }, { order: ['at'] }), batch);
+                const one = yield* cost([batch[0]]);
+                const { inserted, selected, ...rest } = yield* cost(batch);
+                assert.deepStrictEqual(Record.map({ inserted, selected, ...rest }, Struct.get('statements')), { ...Record.map(one, Struct.get('statements')), inserted: 1, selected: 1, found: 1, deleted: 1 });
+                assert.sameDeepMembers([...inserted.rows], batch);
+                assert.deepStrictEqual(selected.rows, batch);
+            }),
+        );
+        it.effect(
+            'plans many tables in as many statements as one, and decodes each selected row once',
+            Effect.fnUntraced(function* () {
+                const decoded = yield* Ref.make(0);
+                const counted = Schema.String.pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transformEffect({ decode: (text) => Effect.as(Ref.update(decoded, Number.increment), text), encode: Effect.succeed })));
+                const sent = (database: Database) => Effect.map(countStatements(database.plan()), Struct.get('statements'));
+                const sheets = Array.makeBy(12, (index) => Table.make(`sheets_${index}`, { id: Schema.Int, code: counted }));
+                yield* Database.make({ tables: sheets }).reconcile();
+                assert.strictEqual(yield* sent(Database.make({ tables: sheets })), yield* sent(Database.make({ tables: [Array.headNonEmpty(sheets)] })));
+                const rows = Array.makeBy(40, (id) => ({ id, code: `C-${id}` }));
+                yield* Array.headNonEmpty(sheets).insert(rows);
+                yield* Ref.set(decoded, 0);
+                assert.lengthOf(yield* Array.headNonEmpty(sheets).select({}), rows.length);
+                assert.strictEqual(yield* Ref.get(decoded), rows.length);
             }),
         );
         it.effect.each([
@@ -152,9 +252,9 @@ const relationalCases = {
         it.effect(
             'plans nothing after reconciling references, partial, covering, and case-insensitive indexes, computed columns, and text search',
             Effect.fnUntraced(function* () {
-                const database = Database.make({ tables: featured });
+                const database = Database.make({ tables: everyFeature });
                 yield* database.reconcile();
-                assert.deepStrictEqual({ pending: yield* pending(database), undeclared: yield* database.reconcile() }, { pending: { statements: [], concurrent: [] }, undeclared: { tables: [], columns: [], indexes: [], references: [] } });
+                assert.deepStrictEqual({ pending: yield* pending(database), undeclared: yield* database.reconcile() }, { pending: { statements: [], concurrent: [] }, undeclared: { tables: [], columns: [], indexes: [], policies: [], references: [] } });
             }),
         );
         it.effect(
@@ -169,7 +269,7 @@ const relationalCases = {
                         bytes: Uint8Array.of(0, 0xff, 0),
                         at: DateTime.toDateUtc(DateTime.makeUnsafe('2026-10-17T12:00:00.123Z')),
                         flag: true,
-                        ratio: -Number.MAX_VALUE,
+                        ratio: -Number.Number.MAX_VALUE,
                         code: '😀😀',
                         note: Option.some('kept'),
                     },
@@ -177,11 +277,11 @@ const relationalCases = {
                         id: ids[1],
                         count: int64.minimum,
                         amount: BigDecimal.fromStringUnsafe('-0.000000000000000001'),
-                        body: { camelKey: -Number.MIN_VALUE, label: '' },
+                        body: { camelKey: -Number.Number.MIN_VALUE, label: '' },
                         bytes: new Uint8Array(),
                         at: DateTime.toDateUtc(DateTime.makeUnsafe('1969-07-20T20:17:40.500Z')),
                         flag: false,
-                        ratio: Number.MIN_VALUE,
+                        ratio: Number.Number.MIN_VALUE,
                         code: '',
                         note: Option.none(),
                     },
@@ -190,6 +290,26 @@ const relationalCases = {
                 yield* values.insert(limits);
                 assertEquals(yield* values.select({ count: [int64.minimum, int64.maximum] }, { order: ['id'] }), limits);
             }),
+        );
+        it.effect.prop(
+            'answers and stores what a plain list does, after any writes and reads',
+            { start: Schema.Record(Member.fields.id, Member.mapFields(Struct.omit(['id']))), steps: Schema.Array(Step).check(Schema.isMaxLength(6)) },
+            Effect.fnUntraced(function* ({ start, steps }) {
+                const seeded = Record.collect(start, (id, row) => ({ ...row, id }));
+                yield* Database.make({ tables: [members] }).reconcile();
+                yield* members.delete({});
+                yield* Effect.forEach(Array.chunksOf(seeded, seeded.length), (rows) => members.insert(rows), { discard: true });
+                yield* Effect.reduce(
+                    steps.map((step) => ('offered' in step ? { ...step, offered: Array.dedupeWith(step.offered, (left, right) => left.id === right.id) } : step)),
+                    (): readonly (typeof Member.Type)[] => byId(seeded),
+                    Effect.fnUntraced(function* (before, step) {
+                        const { answer, held } = taken(step, before);
+                        assert.deepStrictEqual<unknown>({ answer: yield* run(step), held: yield* members.select({}, { order: ['id'] }), total: yield* members.count() }, { answer, held, total: held.length });
+                        return held;
+                    }),
+                );
+            }),
+            { arbitrary: { runs: 40 } },
         );
         it.effect.prop(
             'returns every generated row unchanged after insert',
@@ -204,7 +324,7 @@ const relationalCases = {
             { arbitrary: { runs: 12, concurrency: dialect.isolated } },
         );
         it.effect(
-            'returns each offered row it inserted or changed with whether it was inserted, keeps named fields on update, and leaves equal rows unreturned',
+            'returns each offered row it inserted or changed with whether it was inserted, keeps selectIds fields on update, and leaves equal rows unreturned',
             Effect.fnUntraced(function* () {
                 const stays = event('a', 0, 1);
                 const changes = event('b', 0, 2);
@@ -265,22 +385,22 @@ const relationalCases = {
             }),
         );
         it.effect(
-            'selects by one, listed, excluded, and null values, ordered, limited, and newest per group',
+            'selects by one, listed, excluded, and null values, ordered, limited, and rowsPerTenant per group',
             Effect.fnUntraced(function* () {
                 yield* Database.make({ tables: [events] }).reconcile();
                 yield* events.insert([event('a', 0, 1), event('b', 0, 2), event('c', 0, 3), event('d', 1, 4), { ...event('e', 1, 5), kind: 'buy', note: 'kept' }, event('f', 2, 6), { ...event('g', 2, 7), kind: 'buy', note: 'other' }]);
                 assert.deepStrictEqual(
                     yield* Effect.all({
-                        one: named(events.select({ tenant: 2, at: DateTime.add(epoch, { seconds: 6 }) })),
-                        listed: named(events.select({ tenant: [0, 2], kind: 'view' })),
-                        excluded: named(events.select({ tenant: { not: 0 } })),
-                        excludedList: named(events.select({ tenant: { not: [0, 1] } })),
-                        absent: named(events.select({ note: null }, { limit: newest })),
-                        present: named(events.select({ note: { not: null } })),
-                        either: named(events.select({ note: [null, 'kept'], tenant: [1] })),
-                        neither: named(events.select({ note: { not: [null, 'kept'] } })),
-                        descending: named(events.select({ tenant: [0] }, { order: [{ descending: 'at' }] })),
-                        newest: named(events.select({ tenant: [0, 1, 2] }, { order: [{ descending: 'at' }], limit: newest, per: 'tenant' })),
+                        one: selectIds(events.select({ tenant: 2, at: DateTime.add(epoch, { seconds: 6 }) })),
+                        listed: selectIds(events.select({ tenant: [0, 2], kind: 'view' })),
+                        excluded: selectIds(events.select({ tenant: { not: 0 } })),
+                        excludedList: selectIds(events.select({ tenant: { not: [0, 1] } })),
+                        absent: selectIds(events.select({ note: null }, { limit: rowsPerTenant })),
+                        present: selectIds(events.select({ note: { not: null } })),
+                        either: selectIds(events.select({ note: [null, 'kept'], tenant: [1] })),
+                        neither: selectIds(events.select({ note: { not: [null, 'kept'] } })),
+                        descending: selectIds(events.select({ tenant: [0] }, { order: [{ descending: 'at' }] })),
+                        newest: selectIds(events.select({ tenant: [0, 1, 2] }, { order: [{ descending: 'at' }], limit: rowsPerTenant, per: 'tenant' })),
                     }),
                     { one: ['f'], listed: ['a', 'b', 'c', 'f'], excluded: ['d', 'e', 'f', 'g'], excludedList: ['f', 'g'], absent: ['a', 'b'], present: ['e', 'g'], either: ['d', 'e'], neither: ['g'], descending: ['c', 'b', 'a'], newest: ['c', 'b', 'e', 'd', 'g', 'f'] },
                 );
@@ -331,15 +451,66 @@ const relationalCases = {
                 assert.deepStrictEqual(
                     {
                         emptyRange: emptyRange._tag,
-                        gt: yield* named(events.select({ at: { gt: DateTime.add(epoch, { seconds: 3 }) } }, { order: ['id'] })),
-                        between: yield* named(events.select({ at: { between: [DateTime.add(epoch, { seconds: 2 }), DateTime.add(epoch, { seconds: 4 })] } }, { order: ['id'] })),
-                        bounded: yield* named(events.select({ tenant: { gte: 1, lt: 2 } }, { order: ['id'] })),
-                        paged: yield* named(events.select({}, { order: ['id'], limit: 2, offset: 1 })),
-                        skipped: yield* named(events.select({}, { order: ['id'], offset: 3 })),
+                        gt: yield* selectIds(events.select({ at: { gt: DateTime.add(epoch, { seconds: 3 }) } }, { order: ['id'] })),
+                        between: yield* selectIds(events.select({ at: { between: [DateTime.add(epoch, { seconds: 2 }), DateTime.add(epoch, { seconds: 4 })] } }, { order: ['id'] })),
+                        bounded: yield* selectIds(events.select({ tenant: { gte: 1, lt: 2 } }, { order: ['id'] })),
+                        paged: yield* selectIds(events.select({}, { order: ['id'], limit: 2, offset: 1 })),
+                        skipped: yield* selectIds(events.select({}, { order: ['id'], offset: 3 })),
                         streamed: (yield* Stream.runCollect(events.stream({}, { order: ['id'], limit: 3 }))).map(Struct.get('id')),
                     },
                     { emptyRange: 'SchemaError', gt: ['d', 'e'], between: ['b', 'c', 'd'], bounded: ['c', 'd'], paged: ['b', 'c'], skipped: ['d', 'e'], streamed: ['a', 'b', 'c'] },
                 );
+            }),
+        );
+        it.effect.prop(
+            'compares and orders decimals by their value',
+            { units: Schema.NonEmptyArray(Schema.Int.check(Schema.isBetween({ minimum: -2000, maximum: 2000 }))).check(Schema.isMaxLength(6)), limit: Schema.Int.check(Schema.isBetween({ minimum: -200, maximum: 200 })) },
+            Effect.fnUntraced(function* ({ units, limit }) {
+                yield* Database.make({ tables: [amounts] }).reconcile();
+                yield* amounts.delete({});
+                const held = Array.map(Array.dedupe(units), (unit) => ({ id: `${unit}`, amount: BigDecimal.make(BigInt(unit), 2) }));
+                yield* amounts.insert(held);
+                const least = BigDecimal.make(BigInt(limit), 1);
+                const byAmount = Array.sort(Order.mapInput(BigDecimal.Order, ({ amount }: (typeof held)[number]) => amount));
+                const { above, ordered } = yield* Effect.all({ above: amounts.select({ amount: { gte: least } }, { order: ['amount'] }), ordered: amounts.select({}, { order: [{ descending: 'amount' }] }) });
+                assert.deepStrictEqual({ above: above.map(Struct.get('id')), ordered: ordered.map(Struct.get('id')) }, { above: byAmount(held.filter(({ amount }) => BigDecimal.isGreaterThanOrEqualTo(amount, least))).map(Struct.get('id')), ordered: byAmount(held).toReversed().map(Struct.get('id')) });
+            }),
+            { arbitrary: { runs: 20 } },
+        );
+        it.effect(
+            'states what an operation runs, and writes two tables as one or not at all',
+            Effect.fnUntraced(function* () {
+                yield* Database.make({ tables: [parents, children] }).reconcile();
+                yield* parents.insert([{ id: 'p', label: 'Parent' }]);
+                const child = { id: 'a', parentId: 'p', rank: 1 };
+                const seen = yield* Queue.unbounded<readonly (typeof child)[]>();
+                yield* children.watch().pipe(
+                    Stream.runForEach((rows) => Queue.offer(seen, rows)),
+                    Effect.forkScoped,
+                );
+                const before = yield* Queue.take(seen);
+                const returned = yield* Database.atomic([yield* children.statement.insert([child]), yield* parents.statement.update({ id: 'p' }, { label: 'Renamed' })], { written: [children, parents] });
+                const refused = yield* Database.atomic([yield* parents.statement.update({ id: 'p' }, { label: 'Lost' }), yield* children.statement.insert([{ id: 'b', parentId: 'missing', rank: 2 }])]).pipe(Effect.flip, Effect.map(dialect.fault));
+                const counted = yield* Effect.flatten(children.statement.count({ rank: 1 }));
+                assert.deepStrictEqual<unknown>(
+                    { before, returned, after: yield* Queue.take(seen), refused, stored: yield* parents.select(), counted: counted.map(({ count }) => Number.Number(count)) },
+                    { before: [], returned: [[child], [{ id: 'p', label: 'Renamed' }]], after: [child], refused: dialect.reference, stored: [{ id: 'p', label: 'Renamed' }], counted: [1] },
+                );
+            }),
+        );
+        it.effect(
+            'retypes a key with the column that references it, and keeps the reference',
+            Effect.fnUntraced(function* () {
+                const sql = yield* SqlClient.SqlClient;
+                const owners = (key: typeof Schema.Int | typeof Schema.String) => Table.make('owners', { id: key }, { retype: ['id'] });
+                const owned = (key: typeof Schema.Int | typeof Schema.String) => Table.make('owned', { id: Schema.Int, ownerId: key }, { retype: ['ownerId'], references: [{ columns: ['ownerId'], table: owners(key) }] });
+                yield* Database.make({ tables: [owned(Schema.Int), owners(Schema.Int)] }).reconcile();
+                yield* sql`INSERT INTO owners (id) VALUES (7)`;
+                yield* sql`INSERT INTO owned (id, owner_id) VALUES (1, 7)`;
+                const retyped = Database.make({ tables: [owned(Schema.String), owners(Schema.String)] });
+                yield* retyped.reconcile();
+                const orphan = yield* Effect.flip(sql`INSERT INTO owned (id, owner_id) VALUES (2, 'none')`);
+                assert.deepStrictEqual({ fault: dialect.fault(orphan), stored: yield* owned(Schema.String).select(), pending: yield* pending(retyped) }, { fault: dialect.reference, stored: [{ id: 1, ownerId: '7' }], pending: { statements: [], concurrent: [] } });
             }),
         );
         it.effect(
@@ -348,7 +519,7 @@ const relationalCases = {
                 yield* Database.make({ tables: [parents, children] }).reconcile();
                 const refused = yield* Effect.flip(Database.make({ tables: [events], retired: ['parents'] }).reconcile());
                 assertInstanceOf(refused, DatabaseError);
-                assert.deepStrictEqual(refused.reason.findings.map(Struct.omit(['detail'])), [{ table: 'children', columns: ['parent_id'], option: 'references' }]);
+                assert.deepStrictEqual(refused.reason.findings.map(Struct.omit(['detail'])), [{ table: 'children', columns: ['parent_id'], option: 'references', target: 'parents' }]);
             }),
         );
         it.effect(
@@ -412,6 +583,24 @@ const relationalCases = {
                 yield* Database.make({ tables: [notes, fragments] }).reconcile();
                 yield* table.insert(written);
                 assert.deepStrictEqual(yield* table.search({ text, limit: written.length }).pipe(Effect.map(Array.map(({ row }) => row.title))), titles);
+            }),
+        );
+        it.effect(
+            'searches among the rows a condition leaves',
+            Effect.fnUntraced(function* () {
+                yield* Database.make({ tables: [notes, fragments] }).reconcile();
+                yield* notes.insert(written);
+                yield* fragments.insert(written);
+                const found = Effect.map(Array.map(({ row }: { readonly row: { readonly id: number } }) => row.id));
+                assert.deepStrictEqual(
+                    yield* Effect.all({
+                        fragments: Effect.map(fragments.search({ text: 'a', limit: written.length, where: { id: { gt: 1 } } }).pipe(found), Array.sort(Order.Number)),
+                        longer: fragments.search({ text: 'fra', limit: written.length, where: { title: { not: 'Timber frame' } } }).pipe(found),
+                        words: notes.search({ text: 'vaults', limit: written.length, where: { id: [1, 2] } }).pipe(found),
+                        elsewhere: notes.search({ text: 'vaults', limit: written.length, where: { id: { not: 1 } } }).pipe(found),
+                    }),
+                    { fragments: [2, 3], longer: [], words: [1], elsewhere: [] },
+                );
             }),
         );
         it.effect(

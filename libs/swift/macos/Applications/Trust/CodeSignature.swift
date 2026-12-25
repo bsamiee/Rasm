@@ -1,11 +1,8 @@
-internal import CasePathsCore
 internal import CoreFoundation
 internal import CryptoKit
-internal import Darwin
 public import Encoding
 public import Foundation
 public import LightweightCodeRequirements
-public import Processes
 public import Security
 public import System
 
@@ -25,12 +22,26 @@ public struct CodeSignature: Equatable, Sendable {
         public let commonName: String?
         public let summary: String
         public let sha256: Data
+        public let validity: Range<Date>?
 
         init(_ certificate: SecCertificate) {
             commonName = copied { unsafe SecCertificateCopyCommonName(certificate, $0) }.value as String?
             summary = SecCertificateCopySubjectSummary(certificate) as String? ?? ""
             sha256 = Data(SHA256.hash(data: SecCertificateCopyData(certificate) as Data))
+            validity = Self.validity(from: SecCertificateCopyNotValidBeforeDate(certificate) as Date?, until: SecCertificateCopyNotValidAfterDate(certificate) as Date?)
         }
+
+        static func validity(from start: Date?, until end: Date?) -> Range<Date>? {
+            switch (start, end) {
+            case (let start?, let end?) where start <= end: start..<end
+            default: nil
+            }
+        }
+    }
+
+    public enum SigningDate: Equatable, Sendable {
+        case certified(Date)
+        case stated(Date)
     }
 
     public struct Entitlements: Equatable, Sendable {
@@ -54,12 +65,6 @@ public struct CodeSignature: Equatable, Sendable {
         }
     }
 
-    public struct Running: Equatable, Sendable {
-        public let identifier: String?
-        public let flags: SecCodeSignatureFlags
-        public let location: URL
-    }
-
     public let identifier: String
     public let teamIdentifier: String?
     public let bundleIdentifier: String?
@@ -70,165 +75,91 @@ public struct CodeSignature: Equatable, Sendable {
     public let uniqueHash: Data
     public let designatedRequirement: String?
     public let certificates: [Certificate]
+    public let signed: SigningDate?
+    public let isApple: Bool
     public let notarizationTicket: Data?
 }
 
 extension CodeSignature {
 
-    // --- [STATIC_CODE]
+    // --- [FILES]
 
-    public static func of(_ executable: FilePath, validating flags: SecCSFlags? = nil) throws(ApplicationError) -> Self? {
-        let code = try staticCode(at: executable)
-        return try decode(code, validity: flags.map { (flags: SecCSFlags) in reported { unsafe SecStaticCodeCheckValidityWithErrors(code, flags, nil, $0) } })
-    }
-
-    public static func validate(_ executable: FilePath, flags: SecCSFlags = .standardValidation) throws(ApplicationError) {
-        let code = try staticCode(at: executable)
-        try verify(reported { unsafe SecStaticCodeCheckValidityWithErrors(code, flags, nil, $0) })
-    }
-
-    public static func satisfies(_ executable: FilePath, requirement: OnDiskCodeRequirement, flags: SecCSFlags = .standardValidation) throws(ApplicationError) -> Bool {
-        try evaluate(SecStaticCodeCheckValidityWithOnDiskRequirement(code: staticCode(at: executable), flags: flags, requirement: requirement))
-    }
-
-    private static func staticCode(at executable: FilePath) throws(ApplicationError) -> SecStaticCode {
-        try copy { unsafe SecStaticCodeCreateWithPath(URL(filePath: executable.string) as CFURL, [], $0) }
-    }
-
-    // --- [DYNAMIC_CODE]
-
-    public static func running(of process: ProcessInstance) throws(ApplicationError) -> Running {
-        try inspecting(
-            process, { token throws(ApplicationError) in try (guest(token), task(token)) },
-            { (running: (SecCode, SecTask)) throws(ApplicationError) in
-                let (code, task) = running
-                let identifier = try obtain { unsafe SecTaskCopySigningIdentifier(task, $0) }
-                let staticCode = try copy { unsafe SecCodeCopyStaticCode(code, [], $0) }
-                let information: CFDictionary = try copy { unsafe SecCodeCopySigningInformation(staticCode, [], $0) }
-                let flags = (information as? [String: Any])?[kSecCodeInfoFlags as String] as? UInt32 ?? 0
-                let location: CFURL = try copy { unsafe SecCodeCopyPath(staticCode, [], $0) }
-                return Running(identifier: identifier as String?, flags: SecCodeSignatureFlags(rawValue: flags), location: location as URL)
-            })
-    }
-
-    public static func of(_ process: ProcessInstance, validating flags: SecCSFlags? = nil) throws(ApplicationError) -> Self? {
-        try inspecting(process, guest) { code throws(ApplicationError) -> Self? in
-            try decode(copy { unsafe SecCodeCopyStaticCode(code, [], $0) }, validity: flags.map { (flags: SecCSFlags) in reported { unsafe SecCodeCheckValidityWithErrors(code, flags, nil, $0) } })
+    public init?(of file: FilePath) async throws(ApplicationError) {
+        switch try await blocking({ () throws(ApplicationError) in try Self(reading: Self.code(at: file)) }) {
+        case let signature?: self = signature
+        case nil: return nil
         }
     }
 
-    public static func identifier(of process: ProcessInstance) throws(ApplicationError) -> String? {
-        try inspecting(process, task) { task throws(ApplicationError) -> String? in try obtain { unsafe SecTaskCopySigningIdentifier(task, $0) } as String? }
-    }
-
-    public static func runsInstalledCode(_ process: ProcessInstance) throws(ApplicationError) -> Bool {
-        try inspecting(process, guest) { code throws(ApplicationError) -> Bool in
-            switch reported({ unsafe SecCodeCheckValidityWithErrors(code, .strictValidate, nil, $0) }) {
-            case (errSecSuccess, _): true
-            case (errSecCSStaticCodeChanged, _): false
-            case (let status, let error): throw .init(security: status, error: error)
-            }
+    @discardableResult public static func validate(_ file: FilePath, flags: SecCSFlags = .standardValidation) async throws(ApplicationError) -> Self {
+        try await blocking { () throws(ApplicationError) in
+            let code = try code(at: file)
+            return try Self(validated: code, reported { unsafe SecStaticCodeCheckValidityWithErrors(code, flags, nil, $0) })
         }
     }
 
-    public static func satisfies(_ process: ProcessInstance, requirement: OnDiskCodeRequirement, flags: SecCSFlags = .strictValidate) throws(ApplicationError) -> Bool {
-        try inspecting(process, guest) { code throws(ApplicationError) in try evaluate(SecCodeCheckValidityWithOnDiskRequirement(code: code, flags: flags, requirement: requirement)) }
+    public static func satisfies(_ file: FilePath, _ requirement: OnDiskCodeRequirement, flags: SecCSFlags = .standardValidation) async throws(ApplicationError) -> Bool {
+        try await blocking { () throws(ApplicationError) in try SecStaticCodeCheckValidityWithOnDiskRequirement(code: code(at: file), flags: flags, requirement: requirement).isMatched }
     }
 
-    public static func satisfies(_ process: ProcessInstance, requirement: ProcessCodeRequirement) throws(ApplicationError) -> Bool {
-        try inspecting(process, task) { task throws(ApplicationError) in
-            try ApplicationError.catching(
-                as: { (error: any Error) -> ApplicationError.Reason in
-                    switch error {
-                    case ConstraintError.taskIsNoLongerValid: .system(.noSuchProcess)
-                    case let failure: ApplicationError(security: failure).reason
-                    }
-                }, { try SecTaskValidateForRequirement(task: task, requirement: requirement) })
+    private static func code(at file: FilePath) throws(ApplicationError) -> SecStaticCode { try copy { unsafe SecStaticCodeCreateWithPath(URL(filePath: file.string) as CFURL, [], $0) } }
+
+    // --- [READING]
+
+    init(validated code: SecStaticCode, _ validity: (result: OSStatus, error: CFError?)) throws(ApplicationError) {
+        switch try (validity.result, validity.result == errSecSuccess ? Self(reading: code) : nil) {
+        case (errSecSuccess, let signature?): self = signature
+        case (errSecSuccess, nil): throw .init(security: errSecCSUnsigned)
+        case (let status, _): throw .init(security: status, error: validity.error)
         }
     }
 
-    public static func entitlements(_ keys: [String], of process: ProcessInstance) throws(ApplicationError) -> Entitlements {
-        try inspecting(process, task) { task throws(ApplicationError) -> Entitlements in
-            try Entitlements(values: decodeEntitlements(obtain { unsafe SecTaskCopyValuesForEntitlements(task, keys as CFArray, $0) }))
-        }
-    }
-
-    public static func userProcesses(satisfying requirement: ProcessCodeRequirement) throws(ApplicationError) -> [ProcessInstance] {
-        try ApplicationError.catching { try ProcessInstance.currentUser() }.filter { instance throws(ApplicationError) in
-            switch Result(catching: { () throws(ApplicationError) in try satisfies(instance, requirement: requirement) }) {
-            case .success(let matched): matched
-            case .failure(let error) where error.reason[case: \.system] == .noSuchProcess: false
-            case .failure(let error): throw error
-            }
-        }
-    }
-
-    private static func inspecting<Handle, Value>(
-        _ process: ProcessInstance, _ handle: (audit_token_t) throws(ApplicationError) -> Handle, _ body: (Handle) throws(ApplicationError) -> Value
-    ) throws(ApplicationError) -> Value {
-        try process.read(exited: ApplicationError(.system(.noSuchProcess))) { () throws(ApplicationError) -> Value in
-            let token = try ApplicationError.catching(
-                as: { (error: ProcessError) -> ApplicationError.Reason in
-                    switch error.reason {
-                    case .system(.noSuchProcess): .system(.noSuchProcess)
-                    default: .process(error)
-                    }
-                }, { () throws(ProcessError) in try process.auditToken() })
-            return try body(handle(token))
-        }
-    }
-
-    private static func guest(_ token: audit_token_t) throws(ApplicationError) -> SecCode {
-        try copy { unsafe SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: withUnsafeBytes(of: token) { bytes in unsafe Data(bytes) }] as CFDictionary, [], $0) }
-    }
-
-    private static func task(_ token: audit_token_t) throws(ApplicationError) -> SecTask {
-        switch SecTaskCreateWithAuditToken(nil, token) {
-        case let task?: task
-        case nil: throw .init(.system(.noMemory))
-        }
-    }
-
-    // --- [DECODING]
-
-    private static func decode(_ code: SecStaticCode, validity: (result: OSStatus, error: CFError?)?) throws(ApplicationError) -> Self? {
-        try verify(validity)
+    init?(reading code: SecStaticCode) throws(ApplicationError) {
         let information: CFDictionary = try copy { signing in
             unsafe SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation | kSecCSContentInformation | kSecCSRequirementInformation), signing)
         }
-        let fields: [String: Any] =
-            switch information as? [String: Any] {
-            case let fields?: fields
-            case nil: throw .init(.invalidData)
-            }
         let location: CFURL = try copy { unsafe SecCodeCopyPath(code, [], $0) }
-        let requirement = copied { unsafe SecCodeCopyDesignatedRequirement(code, [], $0) }.value.flatMap { designated in copied { unsafe SecRequirementCopyString(designated, [], $0) }.value }
-        let signed: (identifier: String?, flags: UInt32?, cdHashes: [Data]?, uniqueHash: Data?) = (
+        let designated = copied { unsafe SecCodeCopyDesignatedRequirement(code, [], $0) }.value.flatMap { requirement in copied { unsafe SecRequirementCopyString(requirement, [], $0) }.value }
+        let anchor: SecRequirement = try copy { unsafe SecRequirementCreateWithString("anchor apple" as CFString, [], $0) }
+        let directory = SecCSFlags(rawValue: kSecCSDoNotValidateExecutable | kSecCSDoNotValidateResources)
+        try self.init(
+            information as? [String: Any] ?? [:], location: location as URL, designatedRequirement: designated as String?,
+            isApple: SecStaticCodeCheckValidityWithErrors(code, directory, anchor, nil) == errSecSuccess)
+    }
+
+    init?(_ fields: [String: Any], location: URL, designatedRequirement: String?, isApple: Bool) throws(ApplicationError) {
+        let signature: (identifier: String?, flags: UInt32?, cdHashes: [Data]?, uniqueHash: Data?) = (
             fields[kSecCodeInfoIdentifier as String] as? String, fields[kSecCodeInfoFlags as String] as? UInt32, fields[kSecCodeInfoCdHashes as String] as? [Data],
             fields[kSecCodeInfoUnique as String] as? Data
         )
-        return switch signed {
+        switch signature {
         case (let identifier?, let flags?, let cdHashes?, let uniqueHash?):
-            try Self(
+            try self.init(
                 identifier: identifier, teamIdentifier: fields[kSecCodeInfoTeamIdentifier as String] as? String,
-                bundleIdentifier: (fields[kSecCodeInfoPList as String] as? [String: Any])?[kCFBundleIdentifierKey as String] as? String, location: location as URL,
-                flags: SecCodeSignatureFlags(rawValue: flags), entitlements: Entitlements(values: decodeEntitlements(fields[kSecCodeInfoEntitlementsDict as String])), cdHashes: cdHashes,
-                uniqueHash: uniqueHash, designatedRequirement: requirement as String?, certificates: (fields[kSecCodeInfoCertificates as String] as? [SecCertificate] ?? []).map(Certificate.init),
+                bundleIdentifier: (fields[kSecCodeInfoPList as String] as? [String: Any])?[kCFBundleIdentifierKey as String] as? String, location: location,
+                flags: SecCodeSignatureFlags(rawValue: flags), entitlements: Entitlements(fields[kSecCodeInfoEntitlementsDict as String]), cdHashes: cdHashes, uniqueHash: uniqueHash,
+                designatedRequirement: designatedRequirement, certificates: (fields[kSecCodeInfoCertificates as String] as? [SecCertificate] ?? []).map(Certificate.init),
+                signed: (fields[kSecCodeInfoTimestamp as String] as? Date).map(SigningDate.certified) ?? (fields[kSecCodeInfoTime as String] as? Date).map(SigningDate.stated), isApple: isApple,
                 notarizationTicket: fields[kSecCodeInfoStapledNotarizationTicket as String] as? Data)
-        case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): nil
+        case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): return nil
+        }
+    }
+}
+
+extension CodeSignature.Entitlements {
+    init(_ dictionary: Any?) throws(ApplicationError) {
+        switch try dictionary.map({ value throws(ApplicationError) in try Self.json(value) }) {
+        case nil: values = [:]
+        case .object(let fields): values = fields
+        case .null, .bool, .integer, .unsignedInteger, .number, .string, .array: throw .invalidData
         }
     }
 
-    static func decodeEntitlements(_ entitlements: Any?) throws(ApplicationError) -> [String: JSONValue] {
-        switch try entitlements.map({ value throws(ApplicationError) in try json(value) }) {
-        case nil: [:]
-        case .object(let values): values
-        case .null, .bool, .integer, .unsignedInteger, .number, .string, .array: throw .init(.invalidData)
-        }
-    }
+    private static let maximumDepth = 128
 
-    private static func json(_ value: Any) throws(ApplicationError) -> JSONValue {
+    private static func json(_ value: Any, depth: Int = 0) throws(ApplicationError) -> JSONValue {
         switch value {
+        case _ where depth > maximumDepth: throw .invalidData
         case is NSNull: .null
         case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID(): .bool(number.boolValue)
         case let number as NSNumber where CFNumberIsFloatType(number): .number(number.doubleValue)
@@ -236,25 +167,22 @@ extension CodeSignature {
         case let text as String: .string(text)
         case let date as Date: .string(date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
         case let data as Data: .string(data.base64EncodedString())
-        case let items as [Any]: .array(try items.map { item throws(ApplicationError) in try json(item) })
-        case let fields as [String: Any]: .object(try fields.mapValues { field throws(ApplicationError) in try json(field) })
-        default: throw .init(.invalidData)
+        case let items as [Any]: .array(try items.map { item throws(ApplicationError) in try json(item, depth: depth + 1) })
+        case let fields as [String: Any]: .object(try fields.mapValues { field throws(ApplicationError) in try json(field, depth: depth + 1) })
+        default: throw .invalidData
         }
     }
+}
 
-    // --- [VALIDATION]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    private static func verify(_ report: (result: OSStatus, error: CFError?)?) throws(ApplicationError) {
-        switch report?.result {
-        case nil, errSecSuccess: ()
-        case let status?: throw .init(security: status, error: report?.error)
-        }
-    }
-
-    private static func evaluate(_ result: ValidationResult) throws(ApplicationError) -> Bool {
-        switch result.signatureIsValid ? result.requirementMatched : nil {
-        case let matched?: matched
-        case nil: throw .init(security: result.failureReason)
+extension ValidationResult {
+    var isMatched: Bool {
+        get throws(ApplicationError) {
+            switch signatureIsValid {
+            case true: requirementMatched
+            case false: throw .init(security: failureReason)
+            }
         }
     }
 }

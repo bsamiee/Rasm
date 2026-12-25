@@ -1,0 +1,130 @@
+id: no-gated-switch-subject
+snapshots:
+  "func close() throws { switch isStale ? Refused.closed(at: now) : nil { case let refusal?: throw refusal; case nil: () } }":
+    labels:
+    - source: "switch isStale ? Refused.closed(at: now) : nil { case let refusal?: throw refusal; case nil: () }"
+      style: primary
+      start: 22
+      end: 119
+    - source: isStale
+      style: secondary
+      start: 29
+      end: 36
+    - source: "isStale ? Refused.closed(at: now) : nil"
+      style: secondary
+      start: 29
+      end: 68
+    - source: refusal
+      style: secondary
+      start: 80
+      end: 87
+    - source: let refusal?
+      style: secondary
+      start: 76
+      end: 88
+    - source: refusal
+      style: secondary
+      start: 96
+      end: 103
+    - source: throw refusal
+      style: secondary
+      start: 90
+      end: 103
+    - source: throw refusal;
+      style: secondary
+      start: 90
+      end: 104
+    - source: "case let refusal?: throw refusal;"
+      style: secondary
+      start: 71
+      end: 104
+    - source: nil
+      style: secondary
+      start: 65
+      end: 68
+    - source: "isStale ? Refused.closed(at: now) : nil"
+      style: secondary
+      start: 29
+      end: 68
+  "func close() throws { switch isStale ? Refused.stale : nil { case let refusal?: throw refusal; case nil: () } }":
+    labels:
+    - source: "switch isStale ? Refused.stale : nil { case let refusal?: throw refusal; case nil: () }"
+      style: primary
+      start: 22
+      end: 109
+    - source: isStale
+      style: secondary
+      start: 29
+      end: 36
+    - source: "isStale ? Refused.stale : nil"
+      style: secondary
+      start: 29
+      end: 58
+    - source: nil
+      style: secondary
+      start: 55
+      end: 58
+    - source: Refused
+      style: secondary
+      start: 39
+      end: 46
+    - source: Refused.stale
+      style: secondary
+      start: 39
+      end: 52
+    - source: "isStale ? Refused.stale : nil"
+      style: secondary
+      start: 29
+      end: 58
+  "func close() { switch isOpen ? view : nil { case let view?: end(view); case nil: () } }":
+    labels:
+    - source: "switch isOpen ? view : nil { case let view?: end(view); case nil: () }"
+      style: primary
+      start: 15
+      end: 85
+    - source: isOpen
+      style: secondary
+      start: 22
+      end: 28
+    - source: "isOpen ? view : nil"
+      style: secondary
+      start: 22
+      end: 41
+    - source: nil
+      style: secondary
+      start: 38
+      end: 41
+    - source: view
+      style: secondary
+      start: 31
+      end: 35
+    - source: "isOpen ? view : nil"
+      style: secondary
+      start: 22
+      end: 41
+  "func close() { switch next == tree ? nil : next { case let next?: apply(next); case nil: break } }":
+    labels:
+    - source: "switch next == tree ? nil : next { case let next?: apply(next); case nil: break }"
+      style: primary
+      start: 15
+      end: 96
+    - source: next == tree
+      style: secondary
+      start: 22
+      end: 34
+    - source: "next == tree ? nil : next"
+      style: secondary
+      start: 22
+      end: 47
+    - source: nil
+      style: secondary
+      start: 37
+      end: 40
+    - source: next
+      style: secondary
+      start: 43
+      end: 47
+    - source: "next == tree ? nil : next"
+      style: secondary
+      start: 22
+      end: 47

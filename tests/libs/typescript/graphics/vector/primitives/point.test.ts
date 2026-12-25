@@ -34,9 +34,10 @@ describe(Point, () => {
     it.prop(
         'turns a vector a quarter from x toward y at its own length',
         { x: Coordinate, y: Coordinate },
-        ({ x, y }) => {
-            const turned = Point.perpendicular({ x, y });
-            assert.deepStrictEqual({ x: turned.x + 0, y: turned.y + 0 }, { x: -y + 0, y: x + 0 });
+        (vector) => {
+            const turned = Point.perpendicular(vector);
+            assert.strictEqual(Point.dot(vector, turned) + 0, 0);
+            assert.strictEqual(Point.cross(vector, turned), Point.dot(vector, vector));
         },
         { arbitrary: { seed: 42 } },
     );

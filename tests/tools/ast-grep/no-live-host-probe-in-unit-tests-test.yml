@@ -1,0 +1,17 @@
+id: no-live-host-probe-in-unit-tests
+valid:
+    - 'import Testing; @Test func pastes() { let board = NSPasteboard(name: .init("fixture")) }'
+    - 'import Testing; @Test func stores() { let defaults = UserDefaults(suiteName: "fixture") }'
+    - 'func screen() -> NSScreen? { NSScreen.main }'
+    - 'import Testing; @Test func ends() async { await #expect(processExitsWith: .success) { try await Task.sleep(for: .milliseconds(20)) } }'
+    - 'import Testing; let shows = #selector(NSWindow.orderFront(_:))'
+    - 'import Testing; @Test(.windowGuard) func shows() { withKnownIssue { panel.orderFrontRegardless() } }'
+invalid:
+    - 'import Testing; @Test func ends() async { await #expect(processExitsWith: .success) { NSApplication.shared.activate() } }'
+    - 'import Testing; @Test func waits() async throws { try await Task.sleep(for: .seconds(1)) }'
+    - 'import Testing; @Test func shows() { panel.makeKeyAndOrderFront(nil) }'
+    - 'import Testing; @Test func shows() { let screen = NSScreen.main }'
+    - 'import Testing; @Test func pastes() { NSPasteboard.general.clearContents() }'
+    - 'import Testing; @Test func clicks() { event.post(tap: .cghidEventTap) }'
+    - 'import Testing; @Test func reads() { let element = AXUIElementCreateSystemWide() }'
+    - 'import Testing; @Test func stores() { UserDefaults.standard.set(1, forKey: "count") }'

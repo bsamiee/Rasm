@@ -1,0 +1,17 @@
+language: swift
+severity: error
+utils:
+    settled: { any: [{ kind: 'simple_identifier, self_expression' }, { kind: navigation_expression, has: { field: target, kind: simple_identifier, regex: '^\p{Lu}' } }] }
+    thrown:
+        kind: switch_entry
+        all:
+            - has: { kind: switch_pattern, has: { stopBy: end, field: bound_identifier, pattern: $ERROR } }
+            - has: { kind: statements, has: { kind: control_transfer_statement, regex: '^throw\b', has: { pattern: $ERROR } } }
+rule:
+    kind: switch_statement
+    all:
+        - has: { field: expr, kind: ternary_expression, has: { field: condition, pattern: $CONDITION } }
+        - any:
+              - has: { field: expr, any: [{ all: [{ has: { field: if_true, kind: nil_literal } }, { has: { field: if_false, matches: settled } }] }, { all: [{ has: { field: if_false, kind: nil_literal } }, { has: { field: if_true, matches: settled } }] }] }
+              - { has: { field: expr, has: { kind: nil_literal }, not: { has: { kind: await_expression } } }, all: [{ has: { matches: thrown } }] }
+message: 'This `switch` asks again what `$CONDITION` decided, through a `nil` made for it. Match the condition with the optional at once (`case (true, let value?)` over a tuple), or the condition alone where the value is always there'

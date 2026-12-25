@@ -1,42 +1,31 @@
+internal import CasePathsCore
 public import Color
 public import Desktop
-internal import Encoding
+public import Encoding
 internal import Files
 internal import Foundation
+public import JSONRPC
 public import Keyboard
-public import System
+internal import System
 public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WindowSettings: Codable, Equatable, Sendable {
-    fileprivate enum CodingKeys: String, CodingKey, CaseIterable {
-        case policy
-        case bindings
-        case rules
-        case zones
-        case input
-        case overlays
-        case motion
-        case socket
-
-        var mergesFields: Bool {
-            switch self {
-            case .policy, .input, .overlays, .socket: true
-            case .bindings, .rules, .zones, .motion: false
-            }
-        }
-    }
-
     public struct Input: Codable, Equatable, Sendable {
         public var eventTap = EventTapPolicy.default
         public var multitouch = MultitouchPolicy.default
         public var windows = WindowFilterPolicy(excludedTags: [], minimumAlpha: .zero)
         public var hyperKey: HyperKeyPolicy?
-        public var symbolicHotKeys: Set<UInt32> = []
-        public var reservedShortcutCacheTTL: Duration = .seconds(30)
+        @Seconds public var reservedShortcutCacheTTL: Duration = .seconds(30)
 
         public init() {}
+
+        fileprivate mutating func clamp() {
+            eventTap.clamp()
+            multitouch.clamp()
+            reservedShortcutCacheTTL = max(.zero, reservedShortcutCacheTTL)
+        }
     }
 
     public struct Overlays: Codable, Equatable, Sendable {
@@ -47,7 +36,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         public var switcher = SwitcherConfiguration()
         public var proxy = WindowProxyStyle()
         public var glassVariant: Int?
-        public var forcesActiveAppearance: Bool?
+        public var forcesActiveAppearance = false
         public var proxyPixelBudget: Int?
         public var lockScreenLevel: Int32?
         public var accent = WindowAccent.system
@@ -55,37 +44,41 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         public var notchToasts = false
 
         public init() {}
+
+        fileprivate mutating func clamp() {
+            (radial, navigation) = (radial.clamped, navigation.clamped)
+            focusBorder.clamp()
+            zones.clamp()
+            switcher.clamp()
+            proxy.clamp()
+        }
     }
 
     public struct Socket: Codable, Equatable, Sendable {
         public var enabled = true
-        public var requestTimeout: Duration?
-        public var maxConcurrentCalls: Int?
-        public var maxLineBytes = Int.max
-        public var allowedUID: UInt32?
+        @Seconds public var requestTimeout: Duration? = nil
+        public var server = JSONRPC::Server.Configuration()
 
         public init() {}
 
-        public var allowedUser: UserID? {
-            get { allowedUID.map(UserID.init(rawValue:)) }
-            set { allowedUID = newValue?.rawValue }
-        }
+        fileprivate mutating func clamp() { requestTimeout = requestTimeout.map { duration in max(.zero, duration) } }
     }
 
     public static let `default` = Self()
 
-    public var policy: DesktopPolicy
+    public var policy: DesktopPolicy { didSet { policy.clamp() } }
     public var bindings = BindingStore<KeyChord>()
     public var rules = RuleMatcher()
     public var zones = ZoneStore()
-    public var input = Input()
-    public var overlays = Overlays()
+    public var input = Input() { didSet { input.clamp() } }
+    public var overlays = Overlays() { didSet { overlays.clamp() } }
     public var motion = WindowMotion.instant
-    public var socket = Socket()
+    public var socket = Socket() { didSet { socket.clamp() } }
 
     public init(policy: DesktopPolicy = .standard, shortcuts: [KeyChord: WindowCommand] = [:]) {
         self.policy = policy
         self.shortcuts = shortcuts
+        clamp()
     }
 
     public var shortcuts: [KeyChord: WindowCommand] {
@@ -102,18 +95,9 @@ public struct WindowSettings: Codable, Equatable, Sendable {
 
     mutating func clamp() {
         policy.clamp()
-        input.eventTap.clamp()
-        input.multitouch.clamp()
-        input.reservedShortcutCacheTTL = max(.zero, input.reservedShortcutCacheTTL)
-        overlays.radial = overlays.radial.clamped
-        overlays.focusBorder.clamp()
-        overlays.navigation = overlays.navigation.clamped
-        overlays.zones.clamp()
-        overlays.switcher.clamp()
-        overlays.proxy.clamp()
-        socket.requestTimeout = socket.requestTimeout.map { duration in max(.zero, duration) }
-        socket.maxConcurrentCalls = socket.maxConcurrentCalls.map { count in max(1, count) }
-        socket.maxLineBytes = max(1, socket.maxLineBytes)
+        input.clamp()
+        overlays.clamp()
+        socket.clamp()
     }
 }
 
@@ -130,64 +114,89 @@ public enum WindowMotion: Codable, Equatable, Sendable {
         case combined
     }
 
+    public struct Timing: Codable, Equatable, Sendable {
+        @Seconds public var duration: Duration
+        @Seconds public var interval: Duration?
+
+        public init(duration: Duration = .milliseconds(180), interval: Duration? = nil) {
+            self.duration = duration
+            self.interval = interval
+        }
+    }
+
     case instant
-    case frame(duration: Duration, interval: Duration)
-    case proxy(duration: Duration, interval: Duration, mode: WindowProxyMode = .card, rendering: ProxyRendering = .combined)
+    case frame(timing: Timing = Timing())
+    case proxy(timing: Timing = Timing(), mode: WindowProxyMode = .card, rendering: ProxyRendering = .combined)
 }
 
 struct WindowSettingsFile: Sendable {
     let path: FilePath
     let defaults: WindowSettings
 
-    func load() throws(WindowControlError) -> WindowSettings? {
-        let classify: (any Error) -> WindowControlError.Reason = { error in .statePersistenceFailed(path: path, cause: error as NSError) }
-        return try WindowControlError.catching(as: classify) {
-            let url = path.url
-            return try url.ifPresent {
-                let stored = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
-                let base = try fields(of: defaults)
-                let merged = base.merging(
-                    stored.map { key, value in
-                        let resolved: JSONValue =
-                            switch (base[key], value) {
-                            case (.object(let fields), .object(let edits)) where WindowSettings.CodingKeys(rawValue: key)?.mergesFields == true: .object(fields.merging(edits) { _, edit in edit })
-                            case (_, _): value
-                            }
-                        return (key, resolved)
-                    }
-                ) { _, stored in stored }
-                return try JSONDecoder().decode(WindowSettings.self, from: JSONEncoder().encode(merged))
+    func load() throws(WindowControlError) -> (settings: WindowSettings, refused: JSONValue?)? {
+        try storing {
+            try stored().map { stored throws(any Error) in
+                let (accepted, refused) = readable(stored, within: \.self)
+                return (try settings(changedBy: accepted ?? .object([:])), refused)
             }
         }
     }
 
     func save(_ settings: WindowSettings) throws(WindowControlError) {
-        let classify: (any Error) -> WindowControlError.Reason = { error in .statePersistenceFailed(path: path, cause: error as NSError) }
-        try WindowControlError.catching(as: classify) {
-            let base = try fields(of: defaults)
-            let current = try fields(of: settings)
-            let delta: [String: JSONValue] = Dictionary(
-                uniqueKeysWithValues: WindowSettings.CodingKeys.allCases.compactMap { field -> (String, JSONValue)? in
-                    let key = field.rawValue
-                    let changed: JSONValue? =
-                        switch (base[key], current[key]) {
-                        case (.object(let original), .object(let edited)) where field.mergesFields: Self.changes(from: original, to: edited).map(JSONValue.object)
-                        case (let original, let edited): original == edited ? nil : edited ?? .null
-                        }
-                    return changed.map { value in (key, value) }
-                })
-            try path.url.writeAtomically(JSONLines.encode(delta, using: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])))
+        try storing {
+            let refused = try stored().flatMap { stored in readable(stored, within: \.self).refused }
+            let changes = try value(of: defaults).patch(to: value(of: settings)).flatMap { patch in meaningful(patch, within: \.self) }
+            let kept = [refused, changes].compactMap(\.self).reduce(.object([:]), joined)
+            try path.url.writeAtomically(JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(kept))
         }
     }
 
-    private func fields(of settings: WindowSettings) throws(any Error) -> [String: JSONValue] { try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(settings)) }
+    private func stored() throws(any Error) -> JSONValue? {
+        let url = path.url
+        return try url.ifPresent {
+            let decoder = JSONDecoder()
+            decoder.allowsJSON5 = true
+            return try decoder.decode(JSONValue.self, from: Data(contentsOf: url))
+        }
+    }
 
-    private static func changes(from base: [String: JSONValue], to current: [String: JSONValue]) -> [String: JSONValue]? {
-        let fields = Dictionary(
-            uniqueKeysWithValues: Set(base.keys).union(current.keys).compactMap { key -> (String, JSONValue)? in
-                let (old, new) = (base[key], current[key])
-                return old == new ? nil : (key, new ?? .null)
-            })
-        return fields.isEmpty ? nil : fields
+    private func readable(_ patch: JSONValue, within wrap: @escaping (JSONValue) -> JSONValue) -> (accepted: JSONValue?, refused: JSONValue?) {
+        switch (Result { try settings(changedBy: wrap(patch)) }, patch) {
+        case (.success, _): return (patch, nil)
+        case (.failure, .object(let fields)):
+            let parts = fields.map { key, value in (key, readable(value) { inner in wrap(.object([key: inner])) }) }
+            let accepted = parts.compactMap { key, part in part.accepted.map { value in (key, value) } }
+            let refused = parts.compactMap { key, part in part.refused.map { value in (key, value) } }
+            return (accepted.isEmpty ? nil : .object(Dictionary(uniqueKeysWithValues: accepted)), refused.isEmpty ? nil : .object(Dictionary(uniqueKeysWithValues: refused)))
+        case (.failure, _): return (nil, patch)
+        }
+    }
+
+    private func joined(_ lhs: JSONValue, _ rhs: JSONValue) -> JSONValue {
+        switch (lhs, rhs) {
+        case (.object(let lhs), .object(let rhs)): .object(lhs.merging(rhs, uniquingKeysWith: joined))
+        case (_, _): rhs
+        }
+    }
+
+    private func meaningful(_ patch: JSONValue, within wrap: @escaping (JSONValue) -> JSONValue) -> JSONValue? {
+        switch patch {
+        case .object(let fields):
+            let kept = Dictionary(uniqueKeysWithValues: fields.compactMap { key, value in meaningful(value) { inner in wrap(.object([key: inner])) }.map { value in (key, value) } })
+            return kept.isEmpty ? nil : .object(kept)
+        default: return Result { try settings(changedBy: wrap(patch)) }[case: \.success] == defaults ? nil : patch
+        }
+    }
+
+    private func settings(changedBy changes: JSONValue) throws(any Error) -> WindowSettings {
+        var changed = try JSONDecoder().decode(WindowSettings.self, from: JSONEncoder().encode(value(of: defaults).applying(changes)))
+        changed.clamp()
+        return changed
+    }
+
+    private func value(of settings: WindowSettings) throws(any Error) -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(settings)) }
+
+    private func storing<Value>(_ body: () throws(any Error) -> Value) throws(WindowControlError) -> Value {
+        try WindowControlError.catching(body()) { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }
     }
 }

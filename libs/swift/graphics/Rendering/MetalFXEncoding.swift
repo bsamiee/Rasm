@@ -1,7 +1,9 @@
 internal import Containers
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 @unsafe @preconcurrency public import MetalFX
 internal import Synchronization
+public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,20 +29,7 @@ final class MetalFXResources: Sendable {
 
     private static let defaultSpatialCacheCapacity = 8
 
-    private let compiler = Mutex<(any MTL4Compiler)?>(nil)
     private let spatialScalers = Mutex(BoundedCache<SpatialKey, any MTL4FXSpatialScaler>(capacity: defaultSpatialCacheCapacity))
-
-    func compiler(for device: any MTLDevice) throws(RenderingError) -> any MTL4Compiler {
-        try compiler.withLock { compiler throws(RenderingError) in
-            switch compiler {
-            case let cached?: return cached
-            case nil:
-                let created = try RenderingError.bridging(as: { error in .creationFailed(.compiler, error) }) { try device.makeCompiler(descriptor: MTL4CompilerDescriptor()) }
-                compiler = created
-                return created
-            }
-        }
-    }
 
     func spatial(source: any MTLTexture, target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode, device: any MTLDevice) throws(RenderingError) -> any MTL4FXSpatialScaler {
         let layout = ScalingLayout(input: source, output: target)
@@ -52,9 +41,7 @@ final class MetalFXResources: Sendable {
         try RenderingError.require(all(layout.input .<= layout.output), .parameters)
         let key = SpatialKey(layout: layout, mode: mode)
         return try spatialScalers.withLock { cache throws(RenderingError) in
-            switch cache.touch(key) {
-            case let cached?: return cached
-            case nil:
+            try cache.value(forKey: key) { () throws(RenderingError) in
                 let descriptor = MTLFXSpatialScalerDescriptor()
                 descriptor.colorTextureFormat = layout.inputFormat
                 descriptor.outputTextureFormat = layout.outputFormat
@@ -63,11 +50,85 @@ final class MetalFXResources: Sendable {
                 descriptor.outputWidth = layout.output.x
                 descriptor.outputHeight = layout.output.y
                 descriptor.colorProcessingMode = mode
-                switch descriptor.makeSpatialScaler(device: device, compiler: try compiler(for: device)) {
-                case let scaler?:
-                    cache.insert(scaler, forKey: key)
-                    return scaler
-                case nil: throw .init(.unavailable(.spatialScaler))
+                return switch descriptor.makeSpatialScaler(device: device, compiler: try device.sharedCompiler()) {
+                case let scaler?: scaler
+                case nil: throw .unavailable(.spatialScaler)
+                }
+            }
+        }
+    }
+}
+
+private final class EffectHistory<Configuration: Equatable & Sendable, Effect: Sendable>: Sendable {
+    private final class Submission: Sendable {
+        let configuration: Configuration
+        let revision: UInt64
+        let time: Double
+        let depthReversed: Bool
+        let effect: Effect
+
+        init(_ configuration: Configuration, revision: UInt64, time: Double, depthReversed: Bool, effect: Effect) {
+            self.configuration = configuration
+            self.revision = revision
+            self.time = time
+            self.depthReversed = depthReversed
+            self.effect = effect
+        }
+    }
+
+    private struct State {
+        weak var owner: FrameHistory?
+        weak var recording: Submission?
+        var committed: Submission?
+    }
+
+    private let state = Mutex(State())
+
+    func reset() { state.withLock { $0 = State() } }
+
+    func encode(
+        _ configuration: Configuration, at time: Double, after previousTime: Double?, depthReversed: Bool, into graph: inout PassGraph, make: (any MTL4Compiler) throws(RenderingError) -> Effect,
+        _ encode: (Effect, Bool, inout PassGraph) throws(RenderingError) -> Void
+    ) throws(RenderingError) {
+        let identity = ObjectIdentifier(self)
+        let history = graph.history
+        let device = graph.commandQueue.device
+        let revision = history.revision
+        switch graph.submittedHistory[identity] {
+        case .some: throw .unmet(.exclusiveFrame)
+        case nil: ()
+        }
+        let (submission, previous) = try state.withLock { state throws(RenderingError) -> (Submission, Submission?) in
+            switch (state.recording, state.owner) {
+            case (.some, _): throw .unmet(.exclusiveFrame)
+            case (_, let owner?) where owner !== history: throw .unmet(.sameQueue)
+            default: ()
+            }
+            let previous = state.committed.flatMap { state.owner === history && $0.configuration == configuration && $0.revision == revision ? $0 : nil }
+            let effect: Effect =
+                switch previous {
+                case let previous?: previous.effect
+                case nil: try make(device.sharedCompiler())
+                }
+            let submission = Submission(configuration, revision: revision, time: time, depthReversed: depthReversed, effect: effect)
+            state.recording = submission
+            return (submission, previous)
+        }
+        try encode(submission.effect, previous.map { $0.time != previousTime || $0.depthReversed != depthReversed } ?? true, &graph)
+        state.withLock { state in
+            switch (state.recording, previous) {
+            case (let recording?, .some) where recording === submission: state.committed = nil
+            default: ()
+            }
+        }
+        graph.submittedHistory[identity] = { [self] in
+            state.withLock { state in
+                switch state.recording {
+                case let recording? where recording === submission:
+                    state.owner = history
+                    state.committed = submission
+                    state.recording = nil
+                default: ()
                 }
             }
         }
@@ -78,6 +139,13 @@ public final class TemporalUpscaler: Sendable {
     public enum Exposure: Sendable {
         case automatic
         case texture(any MTLTexture)
+
+        fileprivate var texture: (any MTLTexture)? {
+            switch self {
+            case .automatic: nil
+            case .texture(let texture): texture
+            }
+        }
     }
 
     public struct Frame: Sendable {
@@ -129,55 +197,20 @@ public final class TemporalUpscaler: Sendable {
         let dynamicScale: ClosedRange<Float>?
     }
 
-    private final class Submission: Sendable {
-        let configuration: Configuration
-        let queueRevision: UInt64
-        let time: Double
-        let depthReversed: Bool
-        let scaler: any MTL4FXTemporalScaler
-
-        init(_ frame: Frame, configuration: Configuration, queueRevision: UInt64, scaler: any MTL4FXTemporalScaler) {
-            self.configuration = configuration
-            self.queueRevision = queueRevision
-            time = frame.time
-            depthReversed = frame.depthReversed
-            self.scaler = scaler
-        }
-    }
-
-    private struct State {
-        weak var owner: FrameHistory?
-        weak var recording: Submission?
-        var committed: Submission?
-    }
-
-    private let state = Mutex(State())
+    private let history = EffectHistory<Configuration, any MTL4FXTemporalScaler>()
 
     public init() {}
 
-    public func reset() { state.withLock { $0 = State() } }
+    public func reset() { history.reset() }
 
     fileprivate func encode(_ frame: Frame, into graph: inout PassGraph) throws(RenderingError) {
-        let identity = ObjectIdentifier(self)
-        let history = graph.history
         let device = graph.commandQueue.device
         let layout = ScalingLayout(input: frame.color, output: frame.output)
         let motionExtent = frame.motion.pixelExtent
         let content = frame.inputRegion.map { SIMD2($0.size.width, $0.size.height) } ?? layout.input
         let origin = frame.inputRegion.map { SIMD2($0.origin.x, $0.origin.y) } ?? .zero
         let motionAtOutputResolution = motionExtent != layout.input
-        let (exposureTexture, automaticExposure): ((any MTLTexture)?, Bool) =
-            switch frame.exposure {
-            case .automatic: (nil, true)
-            case .texture(let texture): (texture, false)
-            case nil: (nil, false)
-            }
-        switch graph.submittedHistory[identity] {
-        case .some: throw .init(.unmet(.exclusiveFrame))
-        case nil: ()
-        }
-        let inputs = [frame.color, frame.depth, frame.motion, frame.reactiveMask, exposureTexture].compactMap(\.self)
-        let textures = inputs + [frame.output]
+        let exposureTexture = frame.exposure?.texture
         let dimensions =
             frame.depth.pixelExtent == layout.input && (motionExtent == layout.input || motionExtent == layout.output) && all(layout.input .<= layout.output)
             && (frame.reactiveMask?.pixelExtent ?? layout.input) == layout.input
@@ -185,10 +218,7 @@ public final class TemporalUpscaler: Sendable {
         let validTime = frame.time.isFinite && frame.previousTime?.isFinite != false
         let finite = [frame.preExposure, frame.jitter.x, frame.jitter.y, frame.motionScale.x, frame.motionScale.y].allSatisfy(\.isFinite)
         try RenderingError.require(MTLFXTemporalScalerDescriptor.supportsMetal4FX(device), .metalFX)
-        try RenderingError.require(textures.allSatisfy { $0.device === device }, .sameDevice)
-        try RenderingError.require(textures.allSatisfy { $0.textureType == .type2D }, .textureType(.type2D))
-        try RenderingError.require(inputs.allSatisfy { !StorageIdentity.overlaps($0, frame.output) }, .disjointStorage)
-        try RenderingError.require(frame.output.storageMode == .private, .storageMode(.private))
+        try requireTextures([frame.color, frame.depth, frame.motion, frame.reactiveMask, exposureTexture], into: frame.output, on: device)
         try RenderingError.require(dimensions, .matchingExtent)
         try RenderingError.require(exposed, .pixelFormat(.r16Float))
         try RenderingError.require(validTime && finite && frame.preExposure > 0, .parameters)
@@ -204,73 +234,39 @@ public final class TemporalUpscaler: Sendable {
             return lower...upper
         }
         let configuration = Configuration(
-            layout: layout, depth: frame.depth.pixelFormat, motion: frame.motion.pixelFormat, reactiveMask: frame.reactiveMask?.pixelFormat, automaticExposure: automaticExposure,
-            jitteredMotion: frame.motionIncludesJitter, outputResolutionMotion: motionAtOutputResolution, dynamicScale: dynamicScale)
-        let queueRevision = history.revision
-        let submitted = try state.withLock { state throws(RenderingError) -> Submission in
-            switch (state.recording, state.owner) {
-            case (.some, _): throw .init(.unmet(.exclusiveFrame))
-            case (_, let owner?) where owner !== history: throw .init(.unmet(.sameQueue))
-            default: ()
-            }
-            let previous = state.committed.flatMap { state.owner === history && $0.configuration == configuration && $0.queueRevision == queueRevision ? $0 : nil }
-            let scaler: any MTL4FXTemporalScaler =
-                switch previous {
-                case let previous?: previous.scaler
-                case nil: try makeScaler(configuration, device: device, compiler: history.metalFX.compiler(for: device))
-                }
-            scaler.reset = previous.map { $0.time != frame.previousTime || $0.depthReversed != frame.depthReversed } ?? true
-            let submission = Submission(frame, configuration: configuration, queueRevision: queueRevision, scaler: scaler)
-            state.recording = submission
-            return submission
-        }
-        let scaler = submitted.scaler
-        scaler.colorTexture = frame.color
-        scaler.depthTexture = frame.depth
-        scaler.motionTexture = frame.motion
-        scaler.outputTexture = frame.output
-        scaler.reactiveMaskTexture = frame.reactiveMask
-        scaler.exposureTexture = exposureTexture
-        (scaler.inputContentWidth, scaler.inputContentHeight) = (content.x, content.y)
-        (scaler.colorContentOffsetX, scaler.colorContentOffsetY) = (origin.x, origin.y)
-        (scaler.depthContentOffsetX, scaler.depthContentOffsetY) = (origin.x, origin.y)
-        (scaler.motionContentOffsetX, scaler.motionContentOffsetY) = motionAtOutputResolution ? (0, 0) : (origin.x, origin.y)
-        (scaler.reactiveMaskContentOffsetX, scaler.reactiveMaskContentOffsetY) = frame.reactiveMask == nil ? (0, 0) : (origin.x, origin.y)
-        scaler.jitterOffsetX = frame.jitter.x
-        scaler.jitterOffsetY = frame.jitter.y
-        scaler.motionVectorScaleX = frame.motionScale.x
-        scaler.motionVectorScaleY = frame.motionScale.y
-        scaler.isDepthReversed = frame.depthReversed
-        scaler.preExposure = frame.preExposure
-        defer {
-            scaler.colorTexture = nil
-            scaler.depthTexture = nil
-            scaler.motionTexture = nil
-            scaler.outputTexture = nil
-            scaler.reactiveMaskTexture = nil
-            scaler.exposureTexture = nil
-        }
-        try graph.encode(scaler)
-        state.withLock { state in
-            switch (state.recording, state.committed) {
-            case (let recording?, let previous?) where recording === submitted && previous.scaler === scaler: state.committed = nil
-            default: ()
-            }
-        }
-        graph.submittedHistory[identity] = { [self] in
-            state.withLock { state in
-                switch state.recording {
-                case let recording? where recording === submitted:
-                    state.owner = history
-                    state.committed = submitted
-                    state.recording = nil
-                default: ()
-                }
-            }
-        }
+            layout: layout, depth: frame.depth.pixelFormat, motion: frame.motion.pixelFormat, reactiveMask: frame.reactiveMask?.pixelFormat,
+            automaticExposure: frame.exposure.map { $0.texture == nil } ?? false, jitteredMotion: frame.motionIncludesJitter, outputResolutionMotion: motionAtOutputResolution,
+            dynamicScale: dynamicScale)
+        try history.encode(
+            configuration, at: frame.time, after: frame.previousTime, depthReversed: frame.depthReversed, into: &graph,
+            make: { compiler throws(RenderingError) in try Self.makeScaler(configuration, device: device, compiler: compiler) },
+            { scaler, resets, graph throws(RenderingError) in
+                Self.bind(frame, to: scaler)
+                defer { Self.bind(nil, to: scaler) }
+                scaler.reset = resets
+                (scaler.inputContentWidth, scaler.inputContentHeight) = (content.x, content.y)
+                (scaler.colorContentOffsetX, scaler.colorContentOffsetY) = (origin.x, origin.y)
+                (scaler.depthContentOffsetX, scaler.depthContentOffsetY) = (origin.x, origin.y)
+                (scaler.motionContentOffsetX, scaler.motionContentOffsetY) = motionAtOutputResolution ? (0, 0) : (origin.x, origin.y)
+                (scaler.reactiveMaskContentOffsetX, scaler.reactiveMaskContentOffsetY) = frame.reactiveMask == nil ? (0, 0) : (origin.x, origin.y)
+                (scaler.jitterOffsetX, scaler.jitterOffsetY) = (frame.jitter.x, frame.jitter.y)
+                (scaler.motionVectorScaleX, scaler.motionVectorScaleY) = (frame.motionScale.x, frame.motionScale.y)
+                scaler.isDepthReversed = frame.depthReversed
+                scaler.preExposure = frame.preExposure
+                try graph.encode(scaler)
+            })
     }
 
-    private func makeScaler(_ configuration: Configuration, device: any MTLDevice, compiler: any MTL4Compiler) throws(RenderingError) -> any MTL4FXTemporalScaler {
+    private static func bind(_ frame: Frame?, to scaler: any MTL4FXTemporalScaler) {
+        scaler.colorTexture = frame?.color
+        scaler.depthTexture = frame?.depth
+        scaler.motionTexture = frame?.motion
+        scaler.outputTexture = frame?.output
+        scaler.reactiveMaskTexture = frame?.reactiveMask
+        scaler.exposureTexture = frame?.exposure?.texture
+    }
+
+    private static func makeScaler(_ configuration: Configuration, device: any MTLDevice, compiler: any MTL4Compiler) throws(RenderingError) -> any MTL4FXTemporalScaler {
         let descriptor = MTLFXTemporalScalerDescriptor()
         let layout = configuration.layout
         descriptor.colorTextureFormat = layout.inputFormat
@@ -297,15 +293,239 @@ public final class TemporalUpscaler: Sendable {
         }
         return switch descriptor.makeTemporalScaler(device: device, compiler: compiler) {
         case let scaler?: scaler
-        case nil: throw .init(.unavailable(.temporalScaler))
+        case nil: throw .unavailable(.temporalScaler)
+        }
+    }
+}
+
+public final class TemporalDenoiser: Sendable {
+    @MemberwiseInit(.public) public struct Frame: Sendable {
+        public let color: any MTLTexture
+        public let depth: any MTLTexture
+        public let motion: any MTLTexture
+        public let diffuseAlbedo: any MTLTexture
+        public let specularAlbedo: any MTLTexture
+        public let normal: any MTLTexture
+        public let roughness: any MTLTexture
+        @Init(label: "into") public let output: any MTLTexture
+        @Init(label: "at") public let time: Double
+        public let worldToView: simd_float4x4
+        public let viewToClip: simd_float4x4
+        public var previousTime: Double? = nil
+        public var jitter: SIMD2<Float> = .zero
+        public var motionScale: SIMD2<Float> = SIMD2(repeating: 1)
+        public var depthReversed: Bool = false
+        public var specularHitDistance: (any MTLTexture)? = nil
+        public var denoiseStrengthMask: (any MTLTexture)? = nil
+        public var transparencyOverlay: (any MTLTexture)? = nil
+        public var reactiveMask: (any MTLTexture)? = nil
+        public var exposure: TemporalUpscaler.Exposure? = nil
+        public var preExposure: Float = 1
+
+        fileprivate var guides: [(any MTLTexture)?] { [depth, motion, diffuseAlbedo, specularAlbedo, normal, roughness, specularHitDistance, denoiseStrengthMask, transparencyOverlay, reactiveMask] }
+    }
+
+    private struct Configuration: Equatable, Sendable {
+        let layout: ScalingLayout
+        let guides: [MTLPixelFormat?]
+        let automaticExposure: Bool
+    }
+
+    private let history = EffectHistory<Configuration, any MTL4FXTemporalDenoisedScaler>()
+
+    public init() {}
+
+    public func reset() { history.reset() }
+
+    fileprivate func encode(_ frame: Frame, into graph: inout PassGraph) throws(RenderingError) {
+        let device = graph.commandQueue.device
+        let configuration = Configuration(
+            layout: ScalingLayout(input: frame.color, output: frame.output), guides: frame.guides.map { $0?.pixelFormat }, automaticExposure: frame.exposure.map { $0.texture == nil } ?? false)
+        let layout = configuration.layout
+        let finite = [frame.preExposure, frame.jitter.x, frame.jitter.y, frame.motionScale.x, frame.motionScale.y].allSatisfy(\.isFinite)
+        try RenderingError.require(MTLFXTemporalDenoisedScalerDescriptor.supportsMetal4FX(device), .metalFX)
+        try requireTextures([frame.color, frame.exposure?.texture] + frame.guides, into: frame.output, on: device)
+        try RenderingError.require(frame.guides.allSatisfy { $0.map { $0.pixelExtent == layout.input } ?? true } && all(layout.input .<= layout.output), .matchingExtent)
+        try RenderingError.require(finite && frame.time.isFinite && frame.preExposure > 0, .parameters)
+        try history.encode(
+            configuration, at: frame.time, after: frame.previousTime, depthReversed: frame.depthReversed, into: &graph,
+            make: { compiler throws(RenderingError) in try Self.makeScaler(for: frame, configuration, device: device, compiler: compiler) },
+            { scaler, resets, graph throws(RenderingError) in
+                Self.bind(frame, to: scaler)
+                defer { Self.bind(nil, to: scaler) }
+                scaler.shouldResetHistory = resets
+                (scaler.jitterOffsetX, scaler.jitterOffsetY) = (frame.jitter.x, frame.jitter.y)
+                (scaler.motionVectorScaleX, scaler.motionVectorScaleY) = (frame.motionScale.x, frame.motionScale.y)
+                scaler.isDepthReversed = frame.depthReversed
+                scaler.preExposure = frame.preExposure
+                scaler.worldToViewMatrix = frame.worldToView
+                scaler.viewToClipMatrix = frame.viewToClip
+                try graph.encode(scaler)
+            })
+    }
+
+    private static func bind(_ frame: Frame?, to scaler: any MTL4FXTemporalDenoisedScaler) {
+        scaler.colorTexture = frame?.color
+        scaler.depthTexture = frame?.depth
+        scaler.motionTexture = frame?.motion
+        scaler.diffuseAlbedoTexture = frame?.diffuseAlbedo
+        scaler.specularAlbedoTexture = frame?.specularAlbedo
+        scaler.normalTexture = frame?.normal
+        scaler.roughnessTexture = frame?.roughness
+        scaler.specularHitDistanceTexture = frame?.specularHitDistance
+        scaler.denoiseStrengthMaskTexture = frame?.denoiseStrengthMask
+        scaler.transparencyOverlayTexture = frame?.transparencyOverlay
+        scaler.reactiveMaskTexture = frame?.reactiveMask
+        scaler.exposureTexture = frame?.exposure?.texture
+        scaler.outputTexture = frame?.output
+    }
+
+    private static func makeScaler(for frame: Frame, _ configuration: Configuration, device: any MTLDevice, compiler: any MTL4Compiler) throws(RenderingError) -> any MTL4FXTemporalDenoisedScaler {
+        let descriptor = MTLFXTemporalDenoisedScalerDescriptor()
+        let layout = configuration.layout
+        descriptor.colorTextureFormat = layout.inputFormat
+        descriptor.outputTextureFormat = layout.outputFormat
+        (descriptor.inputWidth, descriptor.inputHeight) = (layout.input.x, layout.input.y)
+        (descriptor.outputWidth, descriptor.outputHeight) = (layout.output.x, layout.output.y)
+        descriptor.depthTextureFormat = frame.depth.pixelFormat
+        descriptor.motionTextureFormat = frame.motion.pixelFormat
+        descriptor.diffuseAlbedoTextureFormat = frame.diffuseAlbedo.pixelFormat
+        descriptor.specularAlbedoTextureFormat = frame.specularAlbedo.pixelFormat
+        descriptor.normalTextureFormat = frame.normal.pixelFormat
+        descriptor.roughnessTextureFormat = frame.roughness.pixelFormat
+        descriptor.isSpecularHitDistanceTextureEnabled = frame.specularHitDistance != nil
+        descriptor.specularHitDistanceTextureFormat = frame.specularHitDistance?.pixelFormat ?? .invalid
+        descriptor.isDenoiseStrengthMaskTextureEnabled = frame.denoiseStrengthMask != nil
+        descriptor.denoiseStrengthMaskTextureFormat = frame.denoiseStrengthMask?.pixelFormat ?? .invalid
+        descriptor.isTransparencyOverlayTextureEnabled = frame.transparencyOverlay != nil
+        descriptor.transparencyOverlayTextureFormat = frame.transparencyOverlay?.pixelFormat ?? .invalid
+        descriptor.isReactiveMaskTextureEnabled = frame.reactiveMask != nil
+        descriptor.reactiveMaskTextureFormat = frame.reactiveMask?.pixelFormat ?? .invalid
+        descriptor.isAutoExposureEnabled = configuration.automaticExposure
+        return switch descriptor.makeTemporalDenoisedScaler(device: device, compiler: compiler) {
+        case let scaler?: scaler
+        case nil: throw .unavailable(.denoiser)
+        }
+    }
+}
+
+public final class FrameInterpolator: Sendable {
+    @MemberwiseInit(.public) public struct Frame: Sendable {
+        public let color: any MTLTexture
+        public let depth: any MTLTexture
+        public let motion: any MTLTexture
+        @Init(label: "into") public let output: any MTLTexture
+        @Init(label: "between") public let previousTime: Double
+        @Init(label: "and") public let time: Double
+        public let fieldOfView: Float
+        public let depthRange: ClosedRange<Float>
+        public let worldToView: simd_float4x4
+        public let viewToClip: simd_float4x4
+        public var previousColor: (any MTLTexture)? = nil
+        public var aspectRatio: Float? = nil
+        public var jitter: SIMD2<Float> = .zero
+        public var motionScale: SIMD2<Float> = SIMD2(repeating: 1)
+        public var depthReversed: Bool = false
+        public var overlay: (any MTLTexture)? = nil
+        public var overlayIncludesColor: Bool = false
+        public var distortion: (any MTLTexture)? = nil
+    }
+
+    private struct Configuration: Equatable, Sendable {
+        let layout: ScalingLayout
+        let input: SIMD2<Int>
+        let depth: MTLPixelFormat
+        let motion: MTLPixelFormat
+        let overlay: MTLPixelFormat?
+        let distorts: Bool
+        let keepsPreviousColor: Bool
+    }
+
+    private let history = EffectHistory<Configuration, any MTL4FXFrameInterpolator>()
+
+    public init() {}
+
+    public func reset() { history.reset() }
+
+    fileprivate func encode(_ frame: Frame, into graph: inout PassGraph) throws(RenderingError) {
+        let device = graph.commandQueue.device
+        let configuration = Configuration(
+            layout: ScalingLayout(input: frame.color, output: frame.output), input: frame.depth.pixelExtent, depth: frame.depth.pixelFormat, motion: frame.motion.pixelFormat,
+            overlay: frame.overlay?.pixelFormat, distorts: frame.distortion != nil, keepsPreviousColor: frame.previousColor == nil)
+        let output = SIMD2<Float>(configuration.layout.output)
+        let aspectRatio = frame.aspectRatio ?? output.x / output.y
+        let interval = Float(frame.time - frame.previousTime)
+        let finite = [frame.jitter.x, frame.jitter.y, frame.motionScale.x, frame.motionScale.y, frame.depthRange.upperBound, interval, aspectRatio].allSatisfy(\.isFinite)
+        try RenderingError.require(MTLFXFrameInterpolatorDescriptor.supportsMetal4FX(device), .metalFX)
+        try requireTextures([frame.color, frame.previousColor, frame.depth, frame.motion, frame.overlay, frame.distortion], into: frame.output, on: device)
+        try RenderingError.require(frame.motion.pixelExtent == configuration.input, .matchingExtent)
+        try RenderingError.require(finite && interval > 0 && aspectRatio > 0 && frame.depthRange.lowerBound > 0 && frame.fieldOfView > 0 && frame.fieldOfView < 180, .parameters)
+        try history.encode(
+            configuration, at: frame.time, after: frame.previousTime, depthReversed: frame.depthReversed, into: &graph,
+            make: { compiler throws(RenderingError) in try Self.makeInterpolator(configuration, device: device, compiler: compiler) },
+            { interpolator, resets, graph throws(RenderingError) in
+                Self.bind(frame, to: interpolator)
+                defer { Self.bind(nil, to: interpolator) }
+                interpolator.shouldResetHistory = resets
+                interpolator.deltaTime = interval
+                (interpolator.nearPlane, interpolator.farPlane) = (frame.depthRange.lowerBound, frame.depthRange.upperBound)
+                (interpolator.fieldOfView, interpolator.aspectRatio) = (frame.fieldOfView, aspectRatio)
+                interpolator.worldToViewMatrix = frame.worldToView
+                interpolator.viewToClipMatrix = frame.viewToClip
+                (interpolator.jitterOffsetX, interpolator.jitterOffsetY) = (frame.jitter.x, frame.jitter.y)
+                (interpolator.motionVectorScaleX, interpolator.motionVectorScaleY) = (frame.motionScale.x, frame.motionScale.y)
+                interpolator.isDepthReversed = frame.depthReversed
+                interpolator.isUITextureComposited = frame.overlayIncludesColor
+                try graph.encode(interpolator)
+            })
+    }
+
+    private static func bind(_ frame: Frame?, to interpolator: any MTL4FXFrameInterpolator) {
+        interpolator.colorTexture = frame?.color
+        interpolator.prevColorTexture = frame?.previousColor
+        interpolator.depthTexture = frame?.depth
+        interpolator.motionTexture = frame?.motion
+        interpolator.uiTexture = frame?.overlay
+        interpolator.distortionTexture = frame?.distortion
+        interpolator.outputTexture = frame?.output
+    }
+
+    private static func makeInterpolator(_ configuration: Configuration, device: any MTLDevice, compiler: any MTL4Compiler) throws(RenderingError) -> any MTL4FXFrameInterpolator {
+        let descriptor = MTLFXFrameInterpolatorDescriptor()
+        let layout = configuration.layout
+        descriptor.colorTextureFormat = layout.inputFormat
+        descriptor.outputTextureFormat = layout.outputFormat
+        descriptor.depthTextureFormat = configuration.depth
+        descriptor.motionTextureFormat = configuration.motion
+        descriptor.uiTextureFormat = configuration.overlay ?? .invalid
+        (descriptor.inputWidth, descriptor.inputHeight) = (configuration.input.x, configuration.input.y)
+        (descriptor.outputWidth, descriptor.outputHeight) = (layout.output.x, layout.output.y)
+        descriptor.isDistortionTextureEnabled = configuration.distorts
+        descriptor.requiresPrevColorTexture = !configuration.keepsPreviousColor
+        return switch descriptor.makeFrameInterpolator(device: device, compiler: compiler) {
+        case let interpolator?: interpolator
+        case nil: throw .unavailable(.frameInterpolator)
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+private func requireTextures(_ inputs: [(any MTLTexture)?], into output: any MTLTexture, on device: any MTLDevice) throws(RenderingError) {
+    let inputs = inputs.compactMap(\.self)
+    let textures = inputs + [output]
+    try RenderingError.require(textures.allSatisfy { $0.device === device }, .sameDevice)
+    try RenderingError.require(textures.allSatisfy { $0.textureType == .type2D }, .textureType(.type2D))
+    try RenderingError.require(inputs.allSatisfy { !StorageIdentity.overlaps($0, output) }, .disjointStorage)
+    try RenderingError.require(output.storageMode == .private, .storageMode(.private))
+}
+
 extension PassGraph {
     public mutating func encode(_ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler) throws(RenderingError) { try upscaler.encode(frame, into: &self) }
+
+    public mutating func encode(_ frame: TemporalDenoiser.Frame, using denoiser: TemporalDenoiser) throws(RenderingError) { try denoiser.encode(frame, into: &self) }
+
+    public mutating func encode(_ frame: FrameInterpolator.Frame, using interpolator: FrameInterpolator) throws(RenderingError) { try interpolator.encode(frame, into: &self) }
 
     public mutating func encode(_ scaler: any MTL4FXSpatialScaler) throws(RenderingError) {
         let input = SIMD2(scaler.inputWidth, scaler.inputHeight)
@@ -404,7 +624,7 @@ extension PassResourceUsage {
             try RenderingError.require(all(offset .>= .zero) && all(offset .< bounds) && all(content .>= .zero) && all(content .<= bounds &- offset), .region)
             try RenderingError.require(access.writeStages.isEmpty || texture.storageMode == .private, .storageMode(.private))
             return Self(resource: texture, access: access)
-        case nil: throw .init(.unmet(.requiredInput))
+        case nil: throw .unmet(.requiredInput)
         }
     }
 }

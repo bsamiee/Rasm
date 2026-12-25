@@ -1,0 +1,119 @@
+internal import Encoding
+internal import Foundation
+internal import MemberwiseInit
+internal import NIOCore
+internal import NIOFoundationCompat
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct Dialect: Equatable, Sendable {
+    public enum Framing: Sendable {
+        case lines
+        case contentLength
+    }
+
+    public enum Failures: Equatable, Sendable {
+        case causes
+        case errorObjects(cancelled: JSONRPCError.ErrorObject.Code?)
+    }
+
+    public static let standard = Self()
+    public static let effect = Self(cancel: "@effect/rpc/Interrupt", acknowledge: "@effect/rpc/Ack", idKey: "requestId", failures: .causes)
+    public static let languageServer = Self(framing: .contentLength, cancel: "$/cancelRequest", failures: .errorObjects(cancelled: .requestCancelled))
+    public static let modelContext = Self(cancel: "notifications/cancelled", idKey: "requestId")
+
+    public var framing: Framing = .lines
+    public var cancel: String? = nil
+    public var acknowledge: String? = nil
+    public var idKey: String = "id"
+    public var failures: Failures = .errorObjects(cancelled: nil)
+
+    func message(_ method: String?, about id: JSONValue) -> Message<[String: JSONValue]>? { method.map { method in .call(id: nil, method: method, params: [idKey: id]) } }
+
+    func target(of envelope: Envelope) throws(any Error) -> JSONValue? { try envelope.fields.decodeIfPresent([String: JSONValue].self, forKey: .params)?[idKey] }
+}
+
+struct FrameDecoder: NIOSingleStepByteToMessageDecoder, Sendable {
+    private let framing: Dialect.Framing
+    private let limit: Int
+    private let splitsAtLimit: Bool
+    private var scanned = 0
+    private var announced: Int?
+
+    init(_ framing: Dialect.Framing, limit: Int, splitsAtLimit: Bool = false) { (self.framing, self.limit, self.splitsAtLimit) = (framing, limit, splitsAtLimit) }
+
+    mutating func decode(buffer: inout ByteBuffer) throws(JSONRPCError) -> ByteBuffer? {
+        switch (framing, announced) {
+        case (.lines, _): try line(in: &buffer)
+        case (.contentLength, nil):
+            switch try header(in: &buffer) {
+            case let length?: try body(of: length, in: &buffer)
+            case nil: nil
+            }
+        case (.contentLength, let length?): try body(of: length, in: &buffer)
+        }
+    }
+
+    mutating func decodeLast(buffer: inout ByteBuffer, seenEOF _: Bool) throws(JSONRPCError) -> ByteBuffer? {
+        let rest = try decode(buffer: &buffer)
+        return framing == .lines && rest == nil && buffer.readableBytes > 0 ? buffer.readSlice(length: buffer.readableBytes) : rest
+    }
+
+    private mutating func line(in buffer: inout ByteBuffer) throws(JSONRPCError) -> ByteBuffer? {
+        let end = buffer.readableBytesView.dropFirst(scanned).firstIndex(of: UInt8(ascii: "\n")).map { index in index - buffer.readerIndex }
+        let length = min(end ?? buffer.readableBytes, splitsAtLimit ? limit : .max)
+        try admit(length)
+        switch (end, length == limit && splitsAtLimit) {
+        case (nil, false):
+            scanned = buffer.readableBytes
+            return nil
+        case (let end, _):
+            scanned = 0
+            defer { buffer.moveReaderIndex(forwardBy: end == length ? 1 : 0) }
+            return buffer.readSlice(length: length)
+        }
+    }
+
+    private mutating func header(in buffer: inout ByteBuffer) throws(JSONRPCError) -> Int? {
+        let separator = "\r\n\r\n"
+        switch buffer.readableBytesView.dropFirst(max(0, scanned - separator.utf8.count)).firstRange(of: separator.utf8) {
+        case nil:
+            try admit(buffer.readableBytes)
+            scanned = buffer.readableBytes
+            return nil
+        case let end?:
+            scanned = 0
+            let fields = buffer.readString(length: end.upperBound - buffer.readerIndex)?.split(whereSeparator: \.isNewline).map { field in field.split(separator: ":", maxSplits: 1) }
+            let length = fields?.first { field in field.first?.lowercased() == "content-length" }?.last.flatMap { text in UInt32(text.trimmingCharacters(in: .whitespaces)) }
+            switch length {
+            case let length?: return Int(length)
+            case nil: throw .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "A message header states no Content-Length")))
+            }
+        }
+    }
+
+    private mutating func body(of length: Int, in buffer: inout ByteBuffer) throws(JSONRPCError) -> ByteBuffer? {
+        try admit(length)
+        let body = buffer.readSlice(length: length)
+        announced = body == nil ? length : nil
+        return body
+    }
+
+    private func admit(_ length: Int) throws(JSONRPCError) {
+        switch length {
+        case ...limit: ()
+        default: throw .overflow(limit: limit)
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Dialect.Framing {
+    func framed(_ message: Data) -> ByteBuffer {
+        switch self {
+        case .lines: ByteBuffer(data: message + [UInt8(ascii: "\n")])
+        case .contentLength: ByteBuffer(data: Data("Content-Length: \(message.count)\r\n\r\n".utf8) + message)
+        }
+    }
+}

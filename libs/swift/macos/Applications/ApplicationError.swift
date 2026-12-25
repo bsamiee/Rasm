@@ -1,4 +1,5 @@
 public import CasePaths
+public import Concurrency
 internal import CoreServices.AE
 public import Encoding
 public import Files
@@ -12,86 +13,83 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@ErrorStorage public struct ApplicationError: ClassifyingError, Equatable {
-    @CasePathable @ErrorReason public enum Reason: Equatable {
-        case absent
-        case alreadyRunning
-        case notRunning
-        case outsideScope
-        case refused
-        case noExecutable
-        case cancelled
-        case undeclared
-        case invalidDefinition
-        case encodingFailed
-        case activating
-        case osa(AppleEventStatus)
-        case notPermitted(AppleEventStatus)
-        case undelivered(AppleEventStatus)
-        case unanswered(AppleEventStatus)
-        case replied(AppleEventStatus, message: String?, offending: String?)
-        case itemNotFound
-        case duplicateItem
-        case authenticationFailed
-        case userCanceled
-        case interactionNotAllowed
-        case invalidData
-        case security(SecurityStatus, NSError?)
-        case constraint(ConstraintError)
-        case process(ProcessError)
-        case unmatched(SearchError)
-        case file(FileError)
-        case system(Errno)
-        case foundation(NSError)
-        case attempts([ApplicationError])
+@CasePathable @DomainError public enum ApplicationError: AggregateError, CancellableError, ClassifyingError, Equatable {
+    case absent
+    case alreadyRunning
+    case multipleInstancesProhibited(running: ProcessInstance)
+    case notRunning
+    case refused
+    case noExecutable
+    case cancelled
+    case undeclared
+    case invalidDefinition
+    case encodingFailed
+    case activating
+    case osa(AppleEventStatus)
+    case notPermitted(AppleEventStatus)
+    case undelivered(AppleEventStatus)
+    case unanswered(AppleEventStatus)
+    case replied(AppleEventStatus, message: String?, offending: String?)
+    case itemNotFound
+    case duplicateItem
+    case authenticationFailed
+    case userCanceled
+    case interactionNotAllowed
+    case invalidData
+    case security(SecurityStatus, NSError?)
+    case constraint(ConstraintError)
+    case process(ProcessError)
+    case unmatched(SearchError)
+    case file(FileError)
+    case system(Errno)
+    case foundation(NSError)
+    case aggregate([Self])
 
-        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.wireCase == rhs.wireCase }
-
-        public var recoverySuggestion: String? {
-            switch self {
-            case .notPermitted: "Allow Automation access for the target application in System Settings (\(Permission.appleEvents.settingsURL.absoluteString))."
-            case .absent, .alreadyRunning, .notRunning, .outsideScope, .refused, .noExecutable, .cancelled, .undeclared, .invalidDefinition, .encodingFailed, .activating, .osa, .undelivered,
-                .unanswered, .replied, .itemNotFound, .duplicateItem, .authenticationFailed, .userCanceled, .interactionNotAllowed, .invalidData, .security, .constraint, .process, .unmatched, .file,
-                .system, .foundation, .attempts:
-                nil
-            }
+    public var recoverySuggestion: String? {
+        switch self {
+        case .notPermitted: "Let this app control the target application in System Settings, under \(String(localized: Permission.appleEvents.title))."
+        default: underlyingRecoverySuggestion
         }
     }
 
-    private var native: NSError?
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
 
-    public init(_ error: any Error) {
+    public init(classifying error: any Error) {
         let native = error as NSError
-        switch (error as? Self, native.domain, Int32(exactly: native.code)) {
-        case (let own?, _, _): self = own
-        case (nil, NSOSStatusErrorDomain, let code?):
-            let status = AppleEventStatus(code)
-            let reason: Reason =
-                switch code {
-                case OSStatus(errAEEventNotPermitted), OSStatus(errAEEventWouldRequireUserConsent): .notPermitted(status)
-                case OSStatus(procNotFound), OSStatus(errAETargetAddressNotPermitted): .undelivered(status)
-                case OSStatus(errAEWaitCanceled), OSStatus(errAETimeout), OSStatus(connectionInvalid): .unanswered(status)
-                default: .osa(status)
-                }
-            self.init(reason)
-            self.native = native.userInfo.isEmpty ? nil : native
-        case (nil, NSPOSIXErrorDomain, let code?):
-            self.init(.system(Errno(rawValue: code)))
-            self.native = native.userInfo.isEmpty ? nil : native
-        case (nil, _, _): self.init(Self.reason(classifying: error))
-        }
+        self =
+            switch (error, native.domain, Int32(exactly: native.code)) {
+            case (is CancellationError, _, _): .cancelled
+            case (let value as SearchError, _, _): .unmatched(value)
+            case (let value as FileError, _, _): .file(value)
+            case (let value as ProcessError, _, _): .process(value)
+            case (let value as ConstraintError, _, _): .constraint(value)
+            case (_, NSOSStatusErrorDomain, let code?): Self(AppleEventStatus(code, cause: native.userInfo.isEmpty ? nil : native))
+            case (_, NSPOSIXErrorDomain, let code?): .system(Errno(rawValue: code))
+            default: .foundation(native)
+            }
+    }
+
+    private init(_ status: AppleEventStatus) {
+        self =
+            switch status.code {
+            case OSStatus(errAEEventNotPermitted), OSStatus(errAEEventWouldRequireUserConsent): .notPermitted(status)
+            case OSStatus(procNotFound), OSStatus(errAETargetAddressNotPermitted): .undelivered(status)
+            case OSStatus(errAEWaitCanceled), OSStatus(errAETimeout), OSStatus(connectionInvalid): .unanswered(status)
+            default: .osa(status)
+            }
     }
 
     init(security error: any Error) {
         let native = error as NSError
-        switch (native.domain, Int32(exactly: native.code)) {
-        case (NSOSStatusErrorDomain, let status?): self.init(security: status, error: native)
-        default: self.init(error)
-        }
+        self =
+            switch (native.domain, Int32(exactly: native.code)) {
+            case (NSOSStatusErrorDomain, let status?): Self(security: status, error: native)
+            default: Self(error)
+            }
     }
 
     init(security status: OSStatus, error: (any Error)? = nil) {
-        let reason: Reason =
+        self =
             switch status {
             case errSecItemNotFound: .itemNotFound
             case errSecDuplicateItem: .duplicateItem
@@ -100,21 +98,5 @@ public import System
             case errSecInteractionNotAllowed: .interactionNotAllowed
             default: .security(SecurityStatus(status), error.map { failure in failure as NSError })
             }
-        self.init(reason)
-        native = reason.is(\.security) ? nil : error.map { failure in failure as NSError }
-    }
-
-    public var underlyingErrors: [any Error] { native.map { [$0] } ?? reason.underlyingErrors }
-
-    public static func reason(classifying error: any Error) -> Reason {
-        switch error {
-        case is CancellationError: .cancelled
-        case let value as SearchError: .unmatched(value)
-        case let value as FileError: .file(value)
-        case let value as ProcessError: .process(value)
-        case let value as ConstraintError: .constraint(value)
-        case let value as Errno: .system(value)
-        default: .foundation(error as NSError)
-        }
     }
 }

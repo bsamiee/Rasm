@@ -1,0 +1,13 @@
+{
+    "name": "@rasm/test-intl",
+    "private": true,
+    "description": "@rasm/intl suites over numbers, sizes, durations, dates, names, digits, locale tags, and texts per language",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/intl": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

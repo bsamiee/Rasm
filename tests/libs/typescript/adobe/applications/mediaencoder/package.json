@@ -1,15 +1,17 @@
 {
     "name": "@rasm/test-mediaencoder",
     "private": true,
-    "description": "@rasm/mediaencoder suites over job references and queue events against a fake host, and declarations",
+    "description": "@rasm/mediaencoder suites over encodes, their progress, object references and queue events against a fake host, and declarations",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/mediaencoder": "workspace:*",
         "@rasm/object-model": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@rasm/testing-adobe": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

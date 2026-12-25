@@ -1,4 +1,4 @@
-import { Array, Filter, Order, Predicate, Record, Result, Schema, SchemaGetter, Struct } from 'effect';
+import { Array, Filter, Match, Order, Predicate, Record, Result, Schema, SchemaGetter, Struct } from 'effect';
 import { Suite } from '#/suite';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,16 +16,22 @@ const Report = Schema.Struct({ version: Schema.optionalKey(Schema.NonEmptyString
 
 const finite = Filter.fromPredicate(Schema.is(Schema.Finite));
 
+const budgetOf = Match.type<string>().pipe(
+    Match.when('instructions', () => 'instructions' as const),
+    Match.when(
+        (metric) => /(?:^|_)(?:leaked_objects|live_bytes|retain_release_delta)$/v.test(metric),
+        () => 'zero-tolerance' as const,
+    ),
+    Match.orElse(() => 'ceiling' as const),
+);
+
 const measured = ({ benchmarks, machine_info: machine, version }: typeof Report.Type): (typeof Suite.Measurement)['Encoded'] => ({
     ...(machine !== undefined && {
         host: { toolchain: [machine.python_implementation, machine.python_implementation_version, ...machine.python_build, machine.python_compiler, ...Array.fromNullishOr(version)].join('-'), ...(machine.cpu?.flags !== undefined && { isaFeatures: machine.cpu.flags.toSorted(Order.String).join(' ') }) },
     }),
     benchmarks: benchmarks.map(({ name, fullname = name, stats: { data }, extra_info: extra = {} }) => ({
         name: fullname,
-        metrics: {
-            ...Record.filterMap(extra, (value, metric) => Result.map(finite(value), (counted) => ({ samples: [counted] as const, budget: /(?:^|_)(?:leaked_objects|live_bytes|retain_release_delta)$/v.test(metric) ? ('zero-tolerance' as const) : ('ceiling' as const) }))),
-            wall_ns: { samples: Array.map(data, (seconds) => seconds * 1e9), unit: 'ns' },
-        },
+        metrics: { ...Record.filterMap(extra, (value, metric) => Result.map(finite(value), (counted) => ({ samples: [counted] as const, budget: budgetOf(metric) }))), wall_ns: { samples: Array.map(data, (seconds) => seconds * 1e9), unit: 'ns' } },
         ...(Predicate.isString(extra['digest']) && { digest: extra['digest'] }),
     })),
 });

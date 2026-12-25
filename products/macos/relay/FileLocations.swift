@@ -11,13 +11,9 @@ nonisolated struct FileLocations: Sendable {
     let stateDirectory: URL
     let xdgStateDirectory: URL
 
-    init(environment: [Environment.Key: String], state: URL) {
-        let resolvedHome = environment["HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) } ?? URL.homeDirectory
-        home = resolvedHome
-        stateDirectory = state
-        xdgStateDirectory =
-            environment["XDG_STATE_HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) }
-            ?? resolvedHome.appending(components: ".local", "state", directoryHint: .isDirectory)
+    init(state: URL, environment: [Environment.Key: String] = [:]) {
+        (stateDirectory, home) = (state, environment.directory("HOME") ?? .homeDirectory)
+        xdgStateDirectory = environment.directory("XDG_STATE_HOME") ?? home.appending(components: ".local", "state", directoryHint: .isDirectory)
     }
 
     var accountsFile: URL { stateDirectory.appending(path: "accounts.json") }
@@ -33,8 +29,12 @@ nonisolated struct FileLocations: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+nonisolated extension [Environment.Key: String] {
+    func directory(_ key: Environment.Key) -> URL? { self[key].flatMap { path in path.isEmpty ? nil : URL(filePath: path, directoryHint: .isDirectory) } }
+}
+
 nonisolated extension URL {
-    func contents() throws(AccountError) -> Data? { try AccountError.catching(as: AccountError.Reason.file) { () throws(FileError) in try FileError.ifPresent(self) { try Data(contentsOf: self) } } }
+    func contents() throws(AccountError) -> Data? { try AccountError.catching { try FileError.ifPresent(self) { try Data(contentsOf: self) } } }
 
     func createDirectory(permissions: FilePermissions? = nil) throws(AccountError) {
         try AccountError.catching {
@@ -42,15 +42,7 @@ nonisolated extension URL {
         }
     }
 
-    func remove() throws(AccountError) {
-        _ = try AccountError.catching(as: AccountError.Reason.file) { () throws(FileError) in try FileError.ifPresent(self) { try FileManager.default.removeItem(at: self) } }
-    }
-}
-
-nonisolated extension Data {
-    @concurrent func write(to file: URL, permissions: FilePermissions = .ownerReadWrite) async throws(AccountError) { try writeAtomically(to: file, permissions: permissions) }
-
-    func writeAtomically(to file: URL, permissions: FilePermissions) throws(AccountError) {
-        try AccountError.catching(as: AccountError.Reason.file) { () throws(FileError) in try file.writeAtomically(self, permissions: permissions) }
+    @concurrent func write(_ data: Data, permissions: FilePermissions = .ownerReadWrite) async throws(AccountError) {
+        try AccountError.catching { try writeAtomically(data, permissions: permissions) }
     }
 }

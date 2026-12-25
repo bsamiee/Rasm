@@ -1,0 +1,12 @@
+language: swift
+severity: error
+utils:
+    test: { any: [{ pattern: $NAME }, { kind: prefix_expression, has: { pattern: $NAME } }] }
+    expected: { kind: macro_invocation, has: { kind: simple_identifier, regex: '^(expect|require)$' }, all: [{ has: { kind: call_suffix, has: { kind: value_arguments, has: { kind: value_argument, has: { field: value, matches: test } } } } }] }
+rule:
+    kind: property_declaration
+    all:
+        - has: { field: name, has: { field: bound_identifier, pattern: $NAME } }
+        - has: { field: value, kind: 'equality_expression, comparison_expression, conjunction_expression, disjunction_expression, infix_expression' }
+        - precedes: { stopBy: end, any: [{ matches: expected }, { kind: try_expression, has: { matches: expected } }] }
+message: '`$NAME` prints `false` when it fails. Write its expression inside `#expect`, which prints both operands, and give each side of `&&` an expectation of its own'

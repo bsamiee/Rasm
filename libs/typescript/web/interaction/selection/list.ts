@@ -5,26 +5,29 @@ import { UiSchema } from 'effect/ui';
 
 const Ids = Schema.HashSet(Schema.String);
 
-const State = Schema.Struct({ selected: Ids, anchor: Schema.Option(Schema.String), lead: Schema.Option(Schema.String), before: Schema.Option(Ids) });
+const Row = Schema.Option(Schema.String);
 
-const Action = UiSchema.TaggedEnum({
+const State = Schema.Struct({ selected: Ids, anchor: Row, lead: Row, passed: Row, baseline: Schema.Option(Ids) });
+
+const Event = UiSchema.TaggedEnum({
     Replaced: { ids: Schema.Array(Schema.String) },
     Toggled: { ids: Schema.Array(Schema.String) },
-    Extended: { id: Schema.String, adds: Schema.Boolean },
+    Extended: { id: Schema.String, adds: Schema.Boolean, from: Schema.Literals(['anchor', 'focus']) },
+    Passed: { id: Schema.String },
     Covered: { ids: Schema.Array(Schema.String), combine: Schema.Literals(['replace', 'add', 'invert']) },
     Settled: {},
     Restored: {},
-    All: {},
-    Reconciled: {},
+    SelectedAll: {},
+    Reconciled: { previous: Schema.Array(Schema.String) },
 });
 
 interface Rules {
     readonly ids: readonly string[];
-    readonly mode: 'single' | 'multiple';
     readonly behavior: 'replace' | 'toggle';
     readonly limit?: number;
     readonly required?: boolean;
     readonly exists?: (id: string) => boolean;
+    readonly locked?: (id: string) => boolean;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -32,65 +35,76 @@ interface Rules {
 const range = (ids: readonly string[], from: string, to: string): readonly string[] => {
     const start = ids.indexOf(from);
     const end = ids.indexOf(to);
-    return start <= end ? ids.slice(start, end + 1) : ids.slice(end, start + 1).toReversed();
+    const between = start <= end ? ids.slice(start, end + 1) : ids.slice(end, start + 1).toReversed();
+    return start === -1 || end === -1 ? [] : between;
 };
 
-const marked = (selected: HashSet.HashSet<string>, last: Option.Option<string>) => State.make({ selected, anchor: last, lead: last, before: Option.none() });
+const heirOf = (previous: readonly string[], ids: ReadonlySet<string>, id: string): Option.Option<string> => {
+    const at = previous.indexOf(id);
+    const others = at === -1 ? [] : [...previous.slice(at + 1), ...previous.slice(0, at).toReversed()];
+    return Array.findFirst([id, ...others], (other) => ids.has(other));
+};
 
-const ListSelection = {
-    State,
-    Action,
-    empty: marked(HashSet.empty(), Option.none()),
-    apply: (state: typeof State.Type, action: typeof Action.Type, { ids, mode, limit = Infinity, required = false, exists = () => false }: Rules): typeof State.Type => {
-        const room = mode === 'single' ? 1 : limit;
-        const admit = (kept: HashSet.HashSet<string>, added: readonly string[]) => HashSet.union(kept, HashSet.fromIterable(added.filter((id) => !HashSet.has(kept, id)).slice(0, Number.max(0, room - HashSet.size(kept)))));
-        const replace = (replacement: readonly string[]) => marked(admit(HashSet.empty(), room === 1 ? replacement.slice(-1) : replacement), Array.last(replacement));
-        const next = Action.match(action, {
-            Replaced: (replacement) => {
-                const replaced = replace(replacement.ids);
-                return { ...replaced, lead: Option.orElse(replaced.lead, () => state.lead) };
-            },
+class ListSelection extends Schema.Class<ListSelection, { readonly ListSelection: unique symbol }>('ListSelection')(State) {
+    static readonly Event = Event;
+
+    static readonly empty = ListSelection.make({ selected: HashSet.empty(), anchor: Option.none(), lead: Option.none(), passed: Option.none(), baseline: Option.none() });
+
+    transition(event: typeof Event.Type, { ids, limit = Infinity, required = false, exists = () => false, locked = () => false }: Rules): ListSelection {
+        const { selected, anchor, lead, passed, baseline } = this;
+        const began = Option.getOrElse(baseline, () => selected);
+        const kept = HashSet.filter(began, locked);
+        const addWithinLimit = (held: HashSet.HashSet<string>, added: readonly string[]) => HashSet.union(held, HashSet.fromIterable(added.filter((id) => !HashSet.has(held, id) && !locked(id)).slice(0, Number.max(0, limit - HashSet.size(held)))));
+        const without = (held: HashSet.HashSet<string>, removed: readonly string[]) => HashSet.difference(held, HashSet.fromIterable(removed.filter((id) => !locked(id))));
+        const settle = (next: Partial<typeof State.Type>): typeof State.Type => ({ selected, anchor, lead, passed: Option.none(), baseline: Option.none(), ...next });
+        const replace = (replacement: readonly string[]) => settle({ selected: addWithinLimit(kept, limit === 1 ? replacement.slice(-1) : replacement), anchor: Array.last(replacement), lead: Option.orElse(Array.last(replacement), () => lead) });
+        const next = Event.match(event, {
+            Replaced: ({ ids: replacement }) => replace(replacement),
             Toggled: ({ ids: scope }) => {
-                const others = HashSet.difference(state.selected, HashSet.fromIterable(scope));
-                const left = Option.exists(state.anchor, (id) => scope.includes(id)) ? Array.findFirst(ids, (id) => HashSet.has(others, id)) : state.anchor;
-                const lead = Array.last(scope);
-                return scope.every((id) => HashSet.has(state.selected, id)) ? { selected: others, anchor: left, lead, before: Option.none() } : marked(admit(room === 1 ? HashSet.empty() : state.selected, scope), lead);
+                const last = Array.last(scope);
+                const others = without(selected, scope);
+                const left = Option.exists(anchor, (id) => scope.includes(id)) ? Array.findFirst(ids, (id) => HashSet.has(others, id)) : anchor;
+                return scope.every((id) => HashSet.has(selected, id)) ? settle({ selected: others, anchor: left, lead: last }) : settle({ selected: addWithinLimit(limit === 1 ? kept : selected, scope), anchor: last, lead: last });
             },
-            Extended: ({ id, adds }) => {
-                const anchor = Option.firstSomeOf([state.anchor, state.lead]).pipe(
-                    Option.filter((from) => ids.includes(from)),
+            Extended: ({ id, adds, from }) => {
+                const begins = from === 'focus' && Option.isSome(passed);
+                const start = Option.firstSomeOf([begins ? passed : anchor, lead]).pipe(
+                    Option.filter((row) => ids.includes(row)),
                     Option.getOrElse(() => id),
                 );
-                const last = Option.match(state.lead, { onNone: () => [], onSome: (lead) => (ids.includes(lead) ? range(ids, anchor, lead) : []) });
-                const kept = adds ? HashSet.difference(state.selected, HashSet.fromIterable(last)) : HashSet.empty<string>();
-                return room === 1 ? replace([id]) : { ...marked(admit(kept, range(ids, anchor, id)), Option.some(anchor)), lead: Option.some(id) };
+                const end = Option.getOrElse(lead, () => start);
+                const last = begins ? [] : range(ids, start, end);
+                return limit === 1 ? replace([id]) : settle({ selected: addWithinLimit(adds ? without(selected, last) : kept, range(ids, start, id)), anchor: Option.some(start), lead: Option.some(id) });
             },
+            Passed: ({ id }) => settle({ passed: Option.some(id) }),
             Covered: ({ ids: covered, combine }) => {
-                const before = Option.getOrElse(state.before, () => state.selected);
-                const [kept, added] = { replace: [HashSet.empty<string>(), covered] as const, add: [before, covered] as const, invert: [HashSet.difference(before, HashSet.fromIterable(covered)), covered.filter((id) => !HashSet.has(before, id))] as const }[combine];
-                return { selected: admit(kept, added), anchor: Array.head(covered), lead: Array.last(covered), before: Option.some(before) };
+                const held = { replace: kept, add: began, invert: without(began, covered) }[combine];
+                const added = combine === 'invert' ? covered.filter((id) => !HashSet.has(began, id)) : covered;
+                return settle({ selected: addWithinLimit(held, added), anchor: Array.head(covered), lead: Array.last(covered), baseline: Option.some(began) });
             },
-            Settled: () => ({ ...state, before: Option.none() }),
-            Restored: () => ({ ...state, selected: Option.getOrElse(state.before, () => state.selected), before: Option.none() }),
-            All: () => (room === 1 ? state : { selected: admit(state.selected, ids), anchor: Array.head(ids), lead: Array.last(ids), before: Option.none() }),
-            Reconciled: () => {
+            Settled: () => settle({}),
+            Restored: () => settle({ selected: began }),
+            SelectedAll: () => settle(limit === 1 ? {} : { selected: addWithinLimit(selected, ids), anchor: Array.head(ids), lead: Array.last(ids) }),
+            Reconciled: ({ previous }) => {
                 const listed = new Set(ids);
-                const present = Option.filter<string>((id) => listed.has(id));
-                return { ...state, selected: HashSet.filter(state.selected, (id) => listed.has(id) || exists(id)), anchor: present(state.anchor), lead: present(state.lead) };
+                const heir = Option.flatMap((id: string) => heirOf(previous, listed, id));
+                return settle({ selected: HashSet.filter(selected, (id) => listed.has(id) || exists(id)), anchor: heir(anchor), lead: heir(lead), passed: heir(passed), baseline });
             },
         });
-        const least = Option.firstSomeOf([next.lead, next.anchor, Array.head(ids)]);
-        return required && HashSet.isEmpty(next.selected) && !HashSet.isEmpty(state.selected) ? marked(least.pipe(Array.fromOption, HashSet.fromIterable), least) : next;
-    },
-    ofPress: (id: string, { shift, ctrl = false, meta = false, pointerType = '' }: { readonly shift: boolean; readonly ctrl?: boolean; readonly meta?: boolean; readonly pointerType?: string }, { behavior }: Pick<Rules, 'behavior'>): typeof Action.Type => {
-        const alone = behavior === 'toggle' || ctrl !== meta || pointerType === 'touch' || pointerType === '' ? Action.Toggled({ ids: [id] }) : Action.Replaced({ ids: [id] });
-        return shift ? Action.Extended({ id, adds: behavior === 'toggle' || ctrl !== meta }) : alone;
-    },
-    ofMove: ({ id, shift, keep }: { readonly id: string; readonly shift: boolean; readonly keep: boolean }, { behavior }: Pick<Rules, 'behavior'>): typeof Action.Type => {
-        const alone = behavior === 'replace' && !keep ? Action.Replaced({ ids: [id] }) : Action.Settled();
-        return shift ? Action.Extended({ id, adds: behavior === 'toggle' || keep }) : alone;
-    },
-} as const;
+        const fallback = Array.findFirst([...Option.toArray(next.lead), ...Option.toArray(next.anchor), ...ids], (id) => !locked(id));
+        return ListSelection.make(required && HashSet.isEmpty(next.selected) && !HashSet.isEmpty(selected) ? { ...next, selected: fallback.pipe(Array.fromOption, HashSet.fromIterable), anchor: fallback, lead: fallback } : next);
+    }
+
+    static readonly ofPress = (id: string, { shift, ctrl = false, meta = false, pointerType = '' }: { readonly shift: boolean; readonly ctrl?: boolean; readonly meta?: boolean; readonly pointerType?: string }, { behavior }: Pick<Rules, 'behavior'>): typeof Event.Type => {
+        const alone = behavior === 'toggle' || ctrl !== meta || pointerType === 'touch' || pointerType === '' ? Event.Toggled({ ids: [id] }) : Event.Replaced({ ids: [id] });
+        return shift ? Event.Extended({ id, adds: behavior === 'toggle' || ctrl !== meta, from: 'anchor' }) : alone;
+    };
+
+    static readonly ofMove = ({ id, shift, keepSelection }: { readonly id: string; readonly shift: boolean; readonly keepSelection: boolean }, { behavior }: Pick<Rules, 'behavior'>): typeof Event.Type => {
+        const alone = behavior === 'replace' && !keepSelection ? Event.Replaced({ ids: [id] }) : Event.Passed({ id });
+        return shift ? Event.Extended({ id, adds: behavior === 'toggle' || keepSelection, from: 'focus' }) : alone;
+    };
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

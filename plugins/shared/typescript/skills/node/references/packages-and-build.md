@@ -71,7 +71,9 @@ Published libraries emit one `.js` and `.d.ts` per source, and a bundle serves a
 - Shared `config` hook keys Vite's workspace cache by package folder. `node_modules/.vite` stays empty
 - Rolldown reports `INEFFECTIVE_DYNAMIC_IMPORT` where another module imports a lazy module statically, so a lazy dependency has one importer
 - Server and CLI bundles inline every dependency (`environments.ssr.resolve.noExternal: true`), and only `node:*` builtins stay external
-- `node --build-sea <config.json>` writes one executable, and `useVfs` with `useCodeCache` embeds V8 code cache for every archived module
+- `node --build-sea <config.json>` writes one executable, and `useVfs` with `vfsArchive` mounts a ZIP archive of its files
+- `useCodeCache` with `useVfs` embeds compiled code Node never reads at startup, adding build time and size alone
+- `main` calls `enableCompileCache()`, awaits an `import()` of the archived bundle and calls `flushCompileCache()`, so later starts skip compilation
 - `--build-sea` runs on a nodejs.org binary of the same version, as Nix `nodejs-slim` links `/nix/store` libz, libuv, llhttp, and abseil
 - `execArgv` holds every launch flag of an executable, and `execArgvExtension: 'none'` stops `NODE_OPTIONS` and arguments from adding more
 - `strip -x` then `codesign --force --sign -` follow on macOS, where an unsigned executable is killed at launch
@@ -79,11 +81,10 @@ Published libraries emit one `.js` and `.d.ts` per source, and a bundle serves a
 
 ```json
 {
-    "main": "app.mjs",
+    "main": "app.main.mjs",
     "mainFormat": "module",
     "output": "app",
     "useVfs": true,
-    "useCodeCache": true,
     "vfsArchive": "app.zip",
     "execArgv": ["--enable-source-maps", "--disable-warning=ExperimentalWarning", "--report-on-fatalerror", "--report-uncaught-exception"],
     "execArgvExtension": "none"

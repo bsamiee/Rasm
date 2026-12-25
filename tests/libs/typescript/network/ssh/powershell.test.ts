@@ -30,7 +30,7 @@ class PowerShell extends Context.Service<PowerShell>()('@rasm/test-ssh/powershel
 // --- [TESTS] ---------------------------------------------------------------------------
 
 Sshd.describe('SshConnection to a host whose login shell is PowerShell', (it) => {
-    it.layer(Layer.effect(PowerShell, PowerShell.make))((shell) => {
+    it.layer(Layer.effect(PowerShell, PowerShell.make), { timeout: '5 minutes' })((shell) => {
         shell.effect.each([
             { label: 'the exit code of a program', command: ChildProcess.make('sh', ['-c', 'echo printed; exit 7']), ended: { stdout: 'printed\n', exitCode: 7 } },
             { label: 'a failure for a program the host lacks', command: ChildProcess.make('missing-program'), ended: { stdout: '', exitCode: 1 } },

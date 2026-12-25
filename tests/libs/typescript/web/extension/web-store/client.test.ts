@@ -1,7 +1,10 @@
+import { join } from 'node:path';
+import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { WebStoreClient } from '@rasm/web-extension/web-store/client';
-import { ConfigProvider, DateTime, Effect, Option, Queue, Schema, Stream } from 'effect';
+import { Array, Config, ConfigProvider, DateTime, Effect, Fiber, FileSystem, Layer, Queue, Redacted, Stream } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
+import { TestClock } from 'effect/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -14,26 +17,25 @@ const connect = Effect.fnUntraced(function* (...answers: readonly object[]) {
     const answer = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
         const { method, url, body } = yield* request.pipe(HttpClientRequest.toWeb, Effect.orDie);
         const { pathname, searchParams } = new URL(url);
-        yield* Queue.offer(requests, { call: `${method} ${pathname}`, query: Object.fromEntries([...new Set(searchParams.keys())].map((name) => [name, searchParams.getAll(name)])), body: body === null ? null : yield* Effect.promise(() => new Response(body).json()) });
+        yield* Queue.offer(requests, {
+            call: `${method} ${pathname}`,
+            query: Object.fromEntries([...new Set(searchParams.keys())].map((name) => [name, searchParams.getAll(name)])),
+            body: body === null ? null : yield* Effect.promise(() => (request.headers['content-type'] === 'application/json' ? new Response(body).json() : new Response(body).text())),
+        });
         return HttpClientResponse.fromWeb(request, Response.json(unused.next().value ?? {}));
     });
-    const store = yield* Schema.decodeEffect(WebStoreClient.Variables)({}).pipe(
-        Effect.flatMap(WebStoreClient.connect),
-        Effect.flatMap(Effect.fromOption),
-        Effect.provideService(HttpClient.HttpClient, HttpClient.make(answer)),
-        Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ CHROME_WEB_STORE_TOKEN: 'access-9', CHROME_WEB_STORE_PUBLISHER: 'publisher 7' }))),
-    );
+    const store = yield* WebStoreClient.make({ publisher: 'publisher 7', token: Redacted.make('access-9') }).pipe(Effect.provideService(HttpClient.HttpClient, HttpClient.make(answer)));
     return { store, requests: Queue.takeAll(requests) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
-    { change: 'withdraws a submission', act: (store: WebStoreClient) => store.cancelSubmission(ITEM), call: 'cancelSubmission', body: null },
-    { change: 'rolls a release out to more users', act: (store: WebStoreClient) => store.rollOut(ITEM, 25), call: 'setPublishedDeployPercentage', body: { deployPercentage: 25 } },
+    { change: 'withdraws a submission', act: (store: WebStoreClient['Service']) => store.cancelSubmission(ITEM), call: 'cancelSubmission', body: null },
+    { change: 'rolls a release out to more users', act: (store: WebStoreClient['Service']) => store.rollOut(ITEM, 25), call: 'setPublishedDeployPercentage', body: { deployPercentage: 25 } },
     {
         change: 'rolls back to an earlier version',
-        act: (store: WebStoreClient) => store.rollBack(ITEM, { targetCrxVersion: '1.1', newVersion: '1.2.1', rollbackReason: 'Shortcut lost', validateOnly: true }),
+        act: (store: WebStoreClient['Service']) => store.rollBack(ITEM, { targetCrxVersion: '1.1', newVersion: '1.2.1', rollbackReason: 'Shortcut lost', validateOnly: true }),
         call: 'rollback',
         body: { targetCrxVersion: '1.1', newVersion: '1.2.1', rollbackReason: 'Shortcut lost', validateOnly: true },
     },
@@ -107,17 +109,46 @@ it.effect(
     }),
 );
 
+it.layer(layer)((suite) => {
+    suite.effect.each([
+        { answered: 'SUCCEEDED', processed: [], outcome: 'taken' },
+        { answered: 'IN_PROGRESS', processed: ['IN_PROGRESS', 'SUCCEEDED'], outcome: 'taken' },
+        { answered: 'FAILED', processed: [], outcome: 'FAILED' },
+        { answered: 'IN_PROGRESS', processed: ['IN_PROGRESS', 'FAILED'], outcome: 'FAILED' },
+        { answered: 'IN_PROGRESS', processed: [...Array.replicate('IN_PROGRESS', 300), 'SUCCEEDED'], outcome: 'taken' },
+    ])(
+        'answers $outcome for an upload the store calls $answered, then asks until it states an end',
+        Effect.fnUntraced(function* ({ answered, processed, outcome }) {
+            const fs = yield* FileSystem.FileSystem;
+            const archive = join(yield* fs.makeTempDirectoryScoped(), 'drawing tools.zip');
+            yield* fs.writeFileString(archive, 'packed drawing tools');
+            const { store, requests } = yield* connect({ uploadState: answered }, ...processed.map((lastAsyncUploadState) => ({ lastAsyncUploadState })));
+            const uploading = yield* store.upload(ITEM, archive).pipe(
+                Effect.as('taken'),
+                Effect.catchReason('ExtensionError', 'Refused', ({ detail }) => Effect.succeed(detail)),
+                Effect.forkChild({ startImmediately: true }),
+            );
+            yield* TestClock.adjust('1 minute').pipe(Effect.repeat({ until: () => uploading.pollUnsafe() !== undefined }));
+            const uploaded = yield* Fiber.join(uploading);
+            assert.strictEqual(uploaded, outcome);
+            assert.deepStrictEqual(yield* requests, [{ call: `POST /upload${PATH}:upload`, query: {}, body: 'packed drawing tools' }, ...processed.map(() => ({ call: `GET ${PATH}:fetchStatus`, query: {}, body: null }))]);
+        }, Effect.scoped),
+    );
+});
+
 it.effect(
-    'connects to no store while a variable it reads is unset',
+    'names the setting a deployment left out',
     Effect.fnUntraced(function* () {
-        const store = yield* Schema.decodeEffect(WebStoreClient.Variables)({ credential: 'STORE_TOKEN' }).pipe(
-            Effect.flatMap(WebStoreClient.connect),
+        const settings = Config.all({ publisher: Config.NonEmptyString('PUBLISHER'), token: Config.Redacted('TOKEN') });
+        const failed = yield* Layer.build(WebStoreClient.layerConfig(settings)).pipe(
+            Effect.scoped,
             Effect.provideService(
                 HttpClient.HttpClient,
                 HttpClient.make(() => Effect.die('no request')),
             ),
-            Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ CHROME_WEB_STORE_TOKEN: 'access-9', CHROME_WEB_STORE_PUBLISHER: 'publisher 7' }))),
+            Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ PUBLISHER: 'publisher-7' }))),
+            Effect.flip,
         );
-        assert.deepStrictEqual(store, Option.none());
+        assert.include(failed.message, 'TOKEN');
     }),
 );

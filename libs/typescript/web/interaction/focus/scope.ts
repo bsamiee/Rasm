@@ -1,62 +1,82 @@
-import { Array, Context, Effect, MutableRef, Option, Schema } from 'effect';
+import { Array, Context, Effect, MutableRef, Schema, Stream } from 'effect';
 import { Component, Mount } from 'effect/ui';
-import { createFocusTrap } from 'focus-trap';
+import { createFocusTrap, type FocusTrap } from 'focus-trap';
+import { isFocusable } from 'tabbable';
+import { ancestors } from '#/ancestors';
+import { track } from '#/track';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Args = Schema.Struct({ initial: Schema.optional(Schema.String), contain: Schema.optional(Schema.Boolean), restore: Schema.optional(Schema.Boolean) });
 
 interface Region {
-    readonly node: Element;
-    readonly opener: Element | null;
+    readonly node: HTMLElement;
+    readonly opener: HTMLElement | SVGElement | undefined;
+    readonly trap: FocusTrap;
 }
 
-const Open = Context.Reference<MutableRef.MutableRef<readonly Region[]>>('@rasm/web-interaction/focus/scope/Open', { defaultValue: () => MutableRef.make<readonly Region[]>([]) });
+const OpenRegions = Context.Reference<MutableRef.MutableRef<readonly Region[]>>('@rasm/web-interaction/focus/scope/OpenRegions', { defaultValue: () => MutableRef.make<readonly Region[]>([]) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const close = (open: MutableRef.MutableRef<readonly Region[]>, node: Element): Element | null => {
-    const regions = MutableRef.get(open);
-    const at = regions.findIndex((region) => region.node === node);
-    const opener = regions[at]?.opener ?? null;
-    MutableRef.set(
-        open,
-        regions.filter((region) => region.node !== node).map((region, index) => (index === at && region.opener !== null && node.contains(region.opener) ? { ...region, opener } : region)),
-    );
-    return at === regions.length - 1 ? opener : null;
+const arrange = (open: MutableRef.MutableRef<readonly Region[]>, change: (regions: readonly Region[]) => readonly Region[]): void => {
+    const regions = MutableRef.updateAndGet(open, change);
+    const holds = (nodes: readonly HTMLElement[], inner: Element | undefined) => inner !== undefined && nodes.some((node) => node.contains(inner));
+    regions.forEach(({ node, trap }) => {
+        trap.updateContainerElements(Array.reduce(regions, [node], (nodes, other) => (holds(nodes, other.opener) && !holds(nodes, other.node) ? [...nodes, other.node] : nodes)));
+    });
 };
+
+const recover = (node: HTMLElement): Stream.Stream<never> =>
+    track<undefined, { readonly control?: Element }, never>(
+        {
+            initial: {},
+            listeners: [
+                [
+                    node.ownerDocument,
+                    {
+                        focusin: (_, event) => {
+                            const [control] = event.composedPath();
+                            return { state: event.composedPath().includes(node) && control instanceof Element ? { control } : {} };
+                        },
+                        pointerdown: ({ control }, event) => (control === undefined || event.composedPath().includes(control) ? undefined : { state: {} }),
+                    },
+                    { capture: true },
+                ],
+            ],
+            onFlush: ({ control }) => (control === undefined || isFocusable(control, { displayCheck: 'full-native' }) ? undefined : { state: {}, act: () => node.focus({ preventScroll: true }) }),
+        },
+        undefined,
+    );
 
 const FocusScope = Object.assign(
     Mount.make('FocusScope', { args: Args }, (node: HTMLElement, { initial, contain = true, restore = true }) =>
         Effect.gen(function* () {
-            const open = yield* Open;
-            const returns = MutableRef.make(Option.none<HTMLElement | SVGElement>());
-            const { activeElement } = node.ownerDocument;
-            MutableRef.update(open, Array.append({ node, opener: activeElement }));
+            const open = yield* OpenRegions;
+            const root = node.getRootNode();
+            const active = () => (root instanceof ShadowRoot ? root.activeElement : null) ?? node.ownerDocument.activeElement;
+            const named = MutableRef.make(initial === undefined ? null : node.querySelector<HTMLElement>(initial));
+            node.setAttribute('tabindex', node.getAttribute('tabindex') ?? '-1');
+            yield* recover(node).pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }));
             yield* Effect.acquireRelease(
                 Effect.sync(() => {
-                    const trap = createFocusTrap(node, {
-                        allowOutsideClick: true,
-                        delayInitialFocus: false,
-                        escapeDeactivates: false,
-                        fallbackFocus: node,
-                        preventScroll: true,
-                        returnFocusOnDeactivate: restore,
-                        setReturnFocus: () =>
-                            returns.pipe(
-                                MutableRef.get,
-                                Option.getOrElse(() => false as const),
-                            ),
-                        tabbableOptions: { getShadowRoot: true },
-                        ...(initial !== undefined && { initialFocus: initial }),
-                    }).activate();
-                    return contain ? trap : trap.pause();
+                    const opener = active();
+                    const trap = createFocusTrap(node, { allowOutsideClick: true, delayInitialFocus: false, escapeDeactivates: false, fallbackFocus: node, initialFocus: () => MutableRef.getAndSet(named, null) ?? undefined, preventScroll: true, returnFocusOnDeactivate: false, tabbableOptions: { getShadowRoot: true } });
+                    arrange(open, Array.append({ node, opener: opener instanceof HTMLElement || opener instanceof SVGElement ? opener : undefined, trap }));
+                    trap.activate();
+                    return contain ? trap : trap.deactivate();
                 }),
                 (trap) =>
-                    Effect.sync(() => {
-                        const opener = close(open, node);
-                        MutableRef.set(returns, opener instanceof HTMLElement || opener instanceof SVGElement ? Option.some(opener) : Option.none());
-                        trap.deactivate();
+                    Effect.suspend(() => {
+                        const opener = MutableRef.get(open).find((region) => region.node === node)?.opener;
+                        const around = ancestors(node);
+                        const giveBack = Effect.sync(() => {
+                            const now = active() ?? node;
+                            (restore && (node.contains(now) || around.includes(now)) ? opener : undefined)?.focus({ preventScroll: true });
+                        });
+                        arrange(open, (regions) => regions.filter((region) => region.node !== node).map((region) => (region.opener !== undefined && node.contains(region.opener) ? { ...region, opener } : region)));
+                        trap.pause();
+                        return giveBack.pipe(Effect.andThen(Effect.yieldNow), Effect.andThen(giveBack), Effect.andThen(Effect.sync(() => trap.deactivate())));
                     }),
             );
             return Component.noop;

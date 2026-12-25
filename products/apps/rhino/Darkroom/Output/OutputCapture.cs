@@ -164,7 +164,7 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
             from delivered in DeliveryReading.Publish(doc, plan)
             from told in DeliveryReading.Reported(doc, delivered)
             select unit),
-        Row.Run<OutputEdit>("ExportLut", _ => OutputExport.Lut.Default.Run(doc)),
-        Row.Run<OutputEdit>("ExportStMap", _ => new OutputExport.StMap().Run(doc)),
+        Row.Run<OutputEdit>(nameof(OutputExport.Lut), _ => OutputExport.Lut.Default.Run(doc)),
+        Row.Run<OutputEdit>(nameof(OutputExport.StMap), _ => new OutputExport.StMap().Run(doc)),
     ];
 }

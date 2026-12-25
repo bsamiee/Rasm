@@ -1,20 +1,20 @@
 public import AppKit
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum PanelArchetype: String, Hashable, CaseIterable, Sendable {
-    case popover
-    case launcher
-    case barExtension
-    case hud
-    case tooltip
-    case notch
-}
-
 public enum NotchPresentation: Equatable, Sendable {
     case expanded
-    case onHover
+    case onHover(HoverDwell = .asymmetric)
+    case onClick
+
+    var dwell: HoverDwell? {
+        switch self {
+        case .onHover(let dwell): dwell
+        case .expanded, .onClick: nil
+        }
+    }
 }
 
 public enum PanelSizing: Equatable, Sendable {
@@ -22,52 +22,35 @@ public enum PanelSizing: Equatable, Sendable {
     case tallest
 }
 
-public struct SurfaceCornerRadii: Equatable, Sendable {
-    public let topLeft: CGFloat?
-    public let topRight: CGFloat?
-    public let bottomLeft: CGFloat?
-    public let bottomRight: CGFloat?
-
-    public init(topLeft: CGFloat? = nil, topRight: CGFloat? = nil, bottomLeft: CGFloat? = nil, bottomRight: CGFloat? = nil) {
-        self.topLeft = topLeft
-        self.topRight = topRight
-        self.bottomLeft = bottomLeft
-        self.bottomRight = bottomRight
-    }
+@MemberwiseInit(.public) public struct SurfaceCornerRadii: Equatable, Sendable {
+    public var topLeft: CGFloat? = nil
+    public var topRight: CGFloat? = nil
+    public var bottomLeft: CGFloat? = nil
+    public var bottomRight: CGFloat? = nil
 }
 
-public struct PanelChromeConfiguration: Equatable, Sendable {
-    public var glassStyle: NSGlassEffectView.Style?
-    public var cornerPolicy: SurfaceCornerPolicy
-    public var cornerRadii: SurfaceCornerRadii?
-    public var interaction: SurfaceInteractivity
-    public var hasShadow: Bool
-    public var tint: SwiftUI.Color?
+@MemberwiseInit(.public) public struct PanelChromeConfiguration: Equatable, Sendable {
+    public var glassStyle: NSGlassEffectView.Style? = .regular
+    public var cornerPolicy: CornerRadii.Style = .themed(.sheet)
+    public var cornerRadii: SurfaceCornerRadii? = nil
+    public var isInteractive: Bool? = false
+    public var hasShadow: Bool = true
+    public var tint: SwiftUI.Color? = nil
 
-    public init(
-        glassStyle: NSGlassEffectView.Style? = .regular, cornerPolicy: SurfaceCornerPolicy = .themed(.sheet), cornerRadii: SurfaceCornerRadii? = nil, interaction: SurfaceInteractivity = .passive,
-        hasShadow: Bool = true, tint: SwiftUI.Color? = nil
-    ) {
-        self.glassStyle = glassStyle
-        self.cornerPolicy = cornerPolicy
-        self.cornerRadii = cornerRadii
-        self.interaction = interaction
-        self.hasShadow = hasShadow
-        self.tint = tint
-    }
-
-    var role: SurfaceConfiguration.GlassRole { glassStyle == .clear ? .clearPanel : .panel }
+    var layer: KeyPath<SurfaceStyle, SurfaceStyle.Layer> { glassStyle == .clear ? \.clearPanel : \.panel }
 
     func resolved(in theme: Theme) -> Self {
         Self(
-            glassStyle: glassStyle, cornerPolicy: cornerPolicy.resolved(in: theme), cornerRadii: cornerRadii,
-            interaction: interaction.isInteractive(in: theme.surface, isEnabled: true) ? .interactive : .passive, hasShadow: hasShadow, tint: tint)
+            glassStyle: glassStyle, cornerPolicy: cornerPolicy.resolved(in: theme), cornerRadii: cornerRadii, isInteractive: isInteractive ?? theme.surface.isInteractive, hasShadow: hasShadow,
+            tint: tint)
     }
 
-    func usesNativeGlass(in theme: Theme, reduceTransparency: Bool) -> Bool { glassStyle != nil && theme.surface.usesGlass(reduceTransparency: reduceTransparency) && theme.surface.glass[role] == nil }
+    func usesNativeGlass(in theme: Theme, reduceTransparency: Bool) -> Bool {
+        glassStyle != nil && theme.surface.usesGlass(reduceTransparency: reduceTransparency) && theme.surface[keyPath: layer].glass == SurfaceStyle()[keyPath: layer].glass
+    }
 
     func outline(in direction: LayoutDirection) -> ConcentricRectangle {
-        let uniform = cornerPolicy.cornerStyle
+        let uniform = cornerPolicy.edgeCornerStyle
         let leadingIsLeft = direction == .leftToRight
         func style(_ radius: CGFloat?) -> Edge.Corner.Style { radius.map { .fixed(max(0, $0)) } ?? uniform }
         return switch cornerRadii {
@@ -83,7 +66,7 @@ public struct PanelChromeConfiguration: Equatable, Sendable {
         let fallback: CGFloat =
             switch cornerPolicy.resolved(in: theme) {
             case .fixed(let radius), .concentricMinimum(let radius): max(0, radius)
-            case .themed(let tier): theme.radii.value(for: tier)
+            case .themed(let tier): theme.radii[tier]
             case .concentric: theme.radii.sheet
             case .capsule(let maximum): max(0, maximum ?? theme.radii.pill)
             }
@@ -99,68 +82,64 @@ public struct PanelChromeConfiguration: Equatable, Sendable {
     }
 }
 
-public struct PanelDismissalPolicy: Equatable, Sendable {
+@MemberwiseInit(.public) public struct PanelDismissalPolicy: Equatable, Sendable {
     public static let manual = Self(dismissOnResignKey: false, dismissOnOutsideClick: false, dismissOnEscape: false)
 
-    public var dismissOnResignKey: Bool
-    public var dismissOnOutsideClick: Bool
-    public var dismissOnEscape: Bool
-
-    public init(dismissOnResignKey: Bool = true, dismissOnOutsideClick: Bool = true, dismissOnEscape: Bool = true) {
-        self.dismissOnResignKey = dismissOnResignKey
-        self.dismissOnOutsideClick = dismissOnOutsideClick
-        self.dismissOnEscape = dismissOnEscape
-    }
+    public var dismissOnResignKey: Bool = true
+    public var dismissOnOutsideClick: Bool = true
+    public var dismissOnEscape: Bool = true
 }
 
-public struct PanelProfile: Equatable, Sendable {
-    public static let popover = Self(archetype: .popover)
-    public static let menuBar = Self(archetype: .popover, allowsPinning: true)
+public enum KeyFocus: Hashable, Sendable {
+    case never
+    case whenNeeded
+    case whenShown
+}
+
+@MemberwiseInit(.public, optionalsDefaultNil: true) public struct PanelProfile: Equatable, Sendable {
+    public static let popover = Self()
+    public static let menuBar = Self(allowsPinning: true)
     public static let launcher = Self(
-        archetype: .launcher, level: .floating, collectionPolicy: [.moveToActiveSpace, .fullScreenAuxiliary, .transient], activatesApplication: true, allowsMainWindow: true, usesFirstMouse: false,
+        level: .floating, collectionPolicy: [.moveToActiveSpace, .canJoinAllApplications, .fullScreenAuxiliary, .transient], activatesApplication: true, allowsMainWindow: true, usesFirstMouse: false,
         allowsInactiveToolTips: false, prefersMouseMovedEvents: false)
-    public static let barExtension = Self(
-        archetype: .barExtension, chrome: .init(glassStyle: .clear, cornerPolicy: .themed(.panel), interaction: .automatic), dismissal: .init(dismissOnResignKey: false))
+    public static let barExtension = Self(chrome: .init(glassStyle: .clear, cornerPolicy: .themed(.panel), isInteractive: nil), dismissal: .init(dismissOnResignKey: false))
     public static let hud = Self(
-        archetype: .hud, level: .statusBar, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle], allowsKeyWindow: false, usesFirstMouse: false,
+        level: .statusBar, collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], keyFocus: .never, usesFirstMouse: false,
         ignoresMouseEvents: true, allowsInactiveToolTips: false, prefersMouseMovedEvents: false, chrome: .init(glassStyle: .clear, cornerPolicy: .capsule(maximumRadius: nil)), dismissal: .manual)
-    public static let tooltip = Self(
-        archetype: .tooltip, allowsKeyWindow: false, usesFirstMouse: false, ignoresMouseEvents: true, prefersMouseMovedEvents: false, chrome: .init(cornerPolicy: .themed(.card)), dismissal: .manual)
+    public static let tooltip = Self(keyFocus: .never, usesFirstMouse: false, ignoresMouseEvents: true, prefersMouseMovedEvents: false, chrome: .init(cornerPolicy: .themed(.card)), dismissal: .manual)
     public static let notch = Self(
-        archetype: .notch, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle], takesKeyOnPresentation: false, constrainToVisibleFrame: false,
+        collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], keyFocus: .whenNeeded, constrainToVisibleFrame: false,
         chrome: .init(glassStyle: nil, hasShadow: false))
 
-    public let archetype: PanelArchetype
     public var level: NSWindow.Level = .popUpMenu
-    public var collectionPolicy: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
-    public var isNonactivating = true
-    public var activatesApplication = false
-    public var allowsKeyWindow = true
-    public var takesKeyOnPresentation = true
-    public var allowsMainWindow = false
-    public var usesFirstMouse = true
-    public var ignoresMouseEvents = false
-    public var hidesOnDeactivate = false
-    public var allowsInactiveToolTips = true
-    public var constrainToVisibleFrame = true
-    public var prefersMouseMovedEvents = true
-    public var chrome = PanelChromeConfiguration()
-    public var motionPolicy = MotionPolicy.system
+    public var collectionPolicy: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .transient, .ignoresCycle]
+    public var isNonactivating: Bool = true
+    public var activatesApplication: Bool = false
+    public var keyFocus: KeyFocus = .whenShown
+    public var installsEditMenu: Bool = true
+    public var allowsMainWindow: Bool = false
+    public var usesFirstMouse: Bool = true
+    public var ignoresMouseEvents: Bool = false
+    public var takesClicksOnCardsAlone: Bool = false
+    public var hidesOnDeactivate: Bool = false
+    public var worksWhenModal: Bool = false
+    public var staysAboveLockScreen: Bool = false
+    public var allowsInactiveToolTips: Bool = true
+    public var constrainToVisibleFrame: Bool = true
+    public var prefersMouseMovedEvents: Bool = true
+    public var chrome: PanelChromeConfiguration = .init()
+    public var motionPolicy: Motion.Policy = .system
     public var renderThrottleHz: Int?
-    public var dismissal = PanelDismissalPolicy()
-    public var allowsPinning = false
+    public var dismissal: PanelDismissalPolicy = .init()
+    public var allowsPinning: Bool = false
     public var sizing: PanelSizing = .fitted
     public var notchPresentation: NotchPresentation = .expanded
-    public var sharingType: NSWindow.SharingType = .readOnly
 
-    public static func hudOverlay(
-        level: NSWindow.Level = .floating, glassStyle: NSGlassEffectView.Style? = nil, cornerPolicy: SurfaceCornerPolicy? = nil, interactive: Bool = false,
-        sharingType: NSWindow.SharingType = .readOnly
-    ) -> Self {
+    public static func hudOverlay(level: NSWindow.Level = .floating, glassStyle: NSGlassEffectView.Style? = nil, cornerPolicy: CornerRadii.Style? = nil, interactive: Bool = false) -> Self {
         Self(
-            archetype: .hud, level: level, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle], allowsKeyWindow: false, takesKeyOnPresentation: false,
-            usesFirstMouse: interactive, ignoresMouseEvents: !interactive, allowsInactiveToolTips: false, constrainToVisibleFrame: false, prefersMouseMovedEvents: interactive,
-            chrome: PanelChromeConfiguration(glassStyle: glassStyle, cornerPolicy: cornerPolicy ?? .fixed(0), hasShadow: false), dismissal: .manual, sharingType: sharingType)
+            level: level, collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], keyFocus: .never, usesFirstMouse: interactive,
+            ignoresMouseEvents: !interactive, allowsInactiveToolTips: false, constrainToVisibleFrame: false, prefersMouseMovedEvents: interactive,
+            chrome: PanelChromeConfiguration(glassStyle: glassStyle, cornerPolicy: cornerPolicy ?? .fixed(0), hasShadow: false), dismissal: .manual)
     }
 
     public var pinned: Self {
@@ -173,5 +152,5 @@ public struct PanelProfile: Equatable, Sendable {
         return profile
     }
 
-    var styleMask: NSWindow.StyleMask { isNonactivating ? [.borderless, .nonactivatingPanel] : [.borderless] }
+    public var styleMask: NSWindow.StyleMask { isNonactivating ? [.borderless, .nonactivatingPanel] : [.borderless] }
 }

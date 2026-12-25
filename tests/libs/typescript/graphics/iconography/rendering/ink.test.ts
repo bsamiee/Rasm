@@ -7,7 +7,8 @@ import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
-import { Option, Record, Schema } from 'effect';
+import { Effect, Option, Record, Schema, Stream } from 'effect';
+import { Xml } from 'effect/encoding';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -70,10 +71,17 @@ describe(Ink, () => {
         { layer: BASE, form: 'a fill in its fixed color', attributes: { fill: 'rgba(255, 0, 0)', 'fill-rule': 'nonzero', opacity: '1' } },
         { layer: TAPER, form: 'a tapering stroke, which SVG cannot state, as its outline', attributes: { fill: 'currentColor', 'fill-rule': 'nonzero', opacity: '0.5' } },
     ])('writes $form', ({ layer, attributes }) => {
-        const [, ...paths] = Master.descendants(Ink.make({ canvas: CANVAS, layers: [layer] }).toSvg());
         assert.deepStrictEqual(
-            paths.map((path) => Record.remove(path.attributes, 'd')),
+            Xml.children(Ink.make({ canvas: CANVAS, layers: [layer] }).toSvg(), 'path').map((path) => Record.remove(path.attributes, 'd')),
             [attributes],
         );
     });
+
+    it.effect(
+        'writes an element that stands as a drawing of its own',
+        Effect.fnUntraced(function* () {
+            const written = yield* Stream.fromArray(Xml.toEvents(ICON.toSvg())).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString);
+            assert.deepStrictEqual((yield* Effect.fromResult(Master.parse(written))).viewBox, CANVAS);
+        }),
+    );
 });

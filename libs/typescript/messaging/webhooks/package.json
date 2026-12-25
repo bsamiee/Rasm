@@ -32,6 +32,8 @@
         "./providers/vercel": "./providers/vercel.ts",
         "./receiver": "./receiver.ts",
         "./sender": "./sender.ts",
+        "./signing/jwt": "./signing/jwt.ts",
+        "./signing/key": "./signing/key.ts",
         "./signing/scheme": "./signing/scheme.ts",
         "./signing/signature-scheme": "./signing/signature-scheme.ts",
         "./signing/twilio": "./signing/twilio.ts",
@@ -39,17 +41,23 @@
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
-        "@rasm/cloudevents": "workspace:*",
         "@rasm/errors": "workspace:*",
         "@rasm/http": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "whatwg-mimetype": "catalog:"
     },
     "devDependencies": {
+        "@rasm/cloudevents": "workspace:*",
         "@types/whatwg-mimetype": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
+        "@rasm/cloudevents": "workspace:^",
         "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@rasm/cloudevents": {
+            "optional": true
+        }
     }
 }

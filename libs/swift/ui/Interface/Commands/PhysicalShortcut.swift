@@ -10,12 +10,11 @@ public struct PhysicalShortcut: Hashable, Sendable {
     private static let modifierPairs: [(aggregate: NSEvent.ModifierFlags, sides: NSEvent.ModifierFlags)] = Keyboard::Modifier.allCases.compactMap { modifier in
         modifier.rightKey.map { right in
             let left = modifier.key
-            let sides = left.flag.union(right.flag).subtracting(left.logicalFlag)
-            return (NSEvent.ModifierFlags(rawValue: UInt(left.logicalFlag.rawValue)), NSEvent.ModifierFlags(rawValue: UInt(sides.rawValue)))
+            return (NSEvent.ModifierFlags(modifier.flag), NSEvent.ModifierFlags(left.flag.union(right.flag).subtracting(modifier.flag)))
         }
     }
-    static let aggregateModifiers = NSEvent.ModifierFlags(rawValue: UInt(ModifierMask(modifiers: Keyboard::Modifier.allCases).cgEventFlags.rawValue))
-    private static let sideModifiers = Keyboard::Modifier.byCode.values.map { NSEvent.ModifierFlags(rawValue: UInt($0.rawValue)).subtracting(aggregateModifiers) }.filter { !$0.isEmpty }
+    static let aggregateModifiers = NSEvent.ModifierFlags(CGEventFlags(Set(Keyboard::Modifier.allCases)))
+    private static let sideModifiers = Keyboard::Modifier.byCode.values.map { NSEvent.ModifierFlags($0).subtracting(aggregateModifiers) }.filter { !$0.isEmpty }
     private static let trackedModifiers = aggregateModifiers.union(NSEvent.ModifierFlags(sideModifiers))
 
     public let keyCodes: Set<UInt16>
@@ -33,14 +32,14 @@ public struct PhysicalShortcut: Hashable, Sendable {
 
     public init(_ systemShortcut: SystemShortcut) {
         self.keyCodes = [systemShortcut.keyCode]
-        self.modifiers = NSEvent.ModifierFlags(rawValue: UInt(systemShortcut.modifierMask.cgEventFlags.rawValue)).intersection(Self.aggregateModifiers)
+        self.modifiers = NSEvent.ModifierFlags(CGEventFlags(systemShortcut.modifiers))
     }
 
     private static func isModifier(_ code: UInt16) -> Bool { code == Key.Special.capsLock.codes.key || Keyboard::Modifier.byCode[code] != nil }
 
     public var systemShortcut: SystemShortcut? {
         switch (keyCodes.count, keyCodes.first) {
-        case (1, let keyCode?): return SystemShortcut(keyCode: keyCode, modifierMask: ModifierMask(flags: CGEventFlags(rawValue: UInt64(modifiers.rawValue))))
+        case (1, let keyCode?): return SystemShortcut(keyCode: keyCode, flags: CGEventFlags(modifiers), functionHeld: true)
         default: return nil
         }
     }
@@ -64,7 +63,7 @@ public struct PhysicalShortcut: Hashable, Sendable {
 
     fileprivate static func modifierGain(for key: UInt16, from previous: NSEvent.ModifierFlags, to current: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
         let gained = current.subtracting(previous)
-        let flags = Keyboard::Modifier.byCode[key].map { NSEvent.ModifierFlags(rawValue: UInt($0.rawValue)) } ?? []
+        let flags = Keyboard::Modifier.byCode[key].map { NSEvent.ModifierFlags($0) } ?? []
         let aggregate = flags.intersection(aggregateModifiers)
         let sides = modifierPairs.first { $0.aggregate == aggregate }?.sides ?? []
         return current.isDisjoint(with: sides) ? gained.intersection(aggregate) : gained.isDisjoint(with: flags.intersection(sides)) ? [] : gained.intersection(flags)

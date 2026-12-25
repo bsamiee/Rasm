@@ -21,8 +21,8 @@ Files of the Python workspace and the change each owns:
 |  [11]   | `<script>.py`, `<script>.py.lock`              | PEP 723 script requirements and their lock                                             |
 |  [12]   | `products/developer/nx/python/`                | `@rasm/nx-python` plugin, `check`, `run` and `bench` executors, version actions        |
 |  [13]   | `products/developer/nx/blender/`               | `@rasm/nx-blender` plugin, `pack`, `install`, `test-host` executors, `vendored.py`     |
-|  [14]   | `nx.json` `@rasm/nx-python` row                | Output, environment, and benchmark paths, `hostedManifests`, `typeCheckFiles`          |
-|  [15]   | `nx.json` `@rasm/nx-blender` row               | `outputPath`, `testSupport`, hosted `suites` outside `tests/<extension path>`          |
+|  [14]   | `.config/nx.json` `@rasm/nx-python` row        | Output, environment, and benchmark paths, `hostedManifests`, `typeCheckFiles`          |
+|  [15]   | `.config/nx.json` `@rasm/nx-blender` row       | `outputPath`, `testSupport`, hosted `suites` outside `tests/<extension path>`          |
 |  [16]   | `.config/nix/shells.nix`                       | Python environments, native libraries, Blender root                                    |
 |  [17]   | `flake.lock`                                   | Forge revision, which decides every Nix tool and interpreter release                   |
 |  [18]   | `.vscode/settings.json` `ruff.path`, `ty.path` | Editor binaries at `.cache/editor-tools/bin`                                           |
@@ -222,7 +222,7 @@ Tool behavior that decides where each setting sits:
 
 ## [05]-[TARGETS]
 
-`@rasm/nx-python` infers projects from each `**/uv.lock`, its members, and the member globs of the manifest beside it:
+`@rasm/nx-python` infers projects from each `**/uv.lock` and its members:
 
 | [INDEX] | [TARGET]             | [PROJECTS]                            | [RUNS]                                                         |
 | :-----: | :------------------- | :------------------------------------ | :------------------------------------------------------------- |
@@ -260,11 +260,11 @@ Inference rules:
 - Each uv root shares one mypy cache. Checks serialize writers and reserve the configured workers. Refurb parses serially without caching
 - Batch tasks share an installation per selection and interpreter. Builds from source include compiler variables in that choice
 - Vulture installs only its tool group where declared
-- `typeCheckFiles` in `nx.json` gives Blender's ty check the shared `ocio.py` fixture and the debugging templates, and their cache inputs
+- `typeCheckFiles` in `.config/nx.json` gives Blender's ty check the shared `ocio.py` fixture and the debugging templates, and their cache inputs
 - Tasks without `environmentPath` use `--isolated`
 - Each tool runs with the dependency group of its member or uv root whose closure holds it, and a tool outside every group gets no target
 - Members holding `blender_manifest.toml` or reaching a local distribution holding one are hosted and get no `test` or `bench`
-- Hosted suites at `tests/<extension path>` join `test-host` without configuration, and others need a `suites` row in `nx.json`
+- Hosted suites at `tests/<extension path>` join `test-host` without configuration, and others need a `suites` row in `.config/nx.json`
 - `suites` row `ui: true` adds configuration `ui` to `test-host` and `viewport` to `bench`
 - Task hashes hold the lock, the interpreter version and projection link targets
 - Locked runs (ty, pytest) add the platform, uv's version, each workspace manifest and `UV_*` variables deciding a resolution
@@ -353,7 +353,7 @@ Add a Blender extension:
 Add a test suite:
 1. Create `tests/<source path>/pyproject.toml`, virtual member `<subject>-tests` naming its subject, `pytest`, `rasm-testing[<extra>]`, and imports
 2. Write `test_*.py` at the project root
-3. For a hosted suite outside `tests/<extension path>`, add a `suites` row naming its manifest to `@rasm/nx-blender` in `nx.json`
+3. For a hosted suite outside `tests/<extension path>`, add a `suites` row naming its manifest to `@rasm/nx-blender` in `.config/nx.json`
 4. Run `uv lock` in the owning root and commit manifest and lock
 
 Add a dependency:

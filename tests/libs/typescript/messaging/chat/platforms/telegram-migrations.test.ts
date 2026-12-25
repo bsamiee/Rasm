@@ -1,7 +1,7 @@
-import { TelegramChat } from '@effect/chat-telegram';
+import { TelegramBotApi, TelegramChat } from '@effect/chat-telegram';
 import { assert, it } from '@effect/vitest';
 import { TelegramMigrations } from '@rasm/chat/platforms/telegram-migrations';
-import { Array, Effect, Layer, Redacted, Ref, Schema } from 'effect';
+import { Array, Effect, Layer, Option, Redacted, Ref, Schema } from 'effect';
 import { Chat, ChatMarkdown } from 'effect/chat';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { Persistence } from 'effect/persistence';
@@ -48,6 +48,19 @@ it.effect(
         assert.deepStrictEqual(yield* Ref.get(sent), [{ chat_id: -42, reply_parameters: { message_id: 3 } }, { chat_id: -10_084 }, { chat_id: -10_084 }]);
         assert.deepStrictEqual(yield* Ref.get(moves), [[group.id, supergroup.id]]);
         assert.deepStrictEqual(yield* TelegramMigrations.use(({ resolve }) => resolve(group)).pipe(Effect.provide(migrations)), supergroup);
+    }, Effect.provide(Persistence.layerMemory)),
+);
+
+it.effect(
+    'makes any other call of a bot where a group moved to, asking its old address once',
+    Effect.fnUntraced(function* () {
+        const { sent, telegram } = yield* openTelegram;
+        yield* Effect.gen(function* () {
+            const [{ follow }, api] = yield* Effect.all([TelegramMigrations, TelegramBotApi.TelegramBotApi]);
+            const pin = follow(group, (thread) => api.call('pinChatMessage', { chat_id: Option.getOrThrow(Option.map(TelegramChat.parts(thread), ({ chatId }) => Number(chatId))), message_id: 7 }, { write: true }));
+            yield* Effect.andThen(pin, pin);
+        }).pipe(Effect.provide(TelegramMigrations.layer().pipe(Layer.provideMerge(telegram))));
+        assert.deepStrictEqual(yield* Ref.get(sent), [{ chat_id: -42 }, { chat_id: -10_084 }, { chat_id: -10_084 }]);
     }, Effect.provide(Persistence.layerMemory)),
 );
 

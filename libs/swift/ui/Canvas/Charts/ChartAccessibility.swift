@@ -1,63 +1,43 @@
 internal import Accessibility
-internal import Foundation
-internal import SwiftUI
+public import Foundation
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct ChartAccessibilityProjection: AXChartDescriptorRepresentable {
-    enum XAxis: Sendable {
-        case numeric(title: String, range: ClosedRange<Double>, format: @Sendable (Double) -> String)
-        case categorical(title: String, categories: [String])
+struct ChartSpeech: AXChartDescriptorRepresentable {
+    enum Axis {
+        case numeric(range: ClosedRange<Double>, text: @Sendable (Double) -> String)
+        case categorical([String])
     }
 
-    enum XValue: Sendable {
-        case numeric(Double)
+    enum Place {
+        case number(Double)
         case category(String)
     }
 
-    struct Point: Sendable {
-        let x: XValue
-        let y: Double?
-        let label: String?
-    }
-
-    struct Series: Sendable {
+    struct Series {
         let name: String
         let isContinuous: Bool
-        let points: [Point]
+        let points: [(x: Place, y: Double?)]
     }
 
     let title: String
-    let yAxisTitle: String
-    let yRange: ClosedRange<Double>
-    let locale: Locale
+    let summary: String?
+    let axisTitles: (x: String, y: String)
+    let valueRange: ClosedRange<Double>
+    let valueText: @Sendable (Double) -> String
     let layoutDirection: LayoutDirection
-    let data: () -> (axis: XAxis, series: [Series])
+    let content: @Sendable () -> (axis: Axis, series: [Series])
 
     func makeChartDescriptor() -> AXChartDescriptor {
-        func extent(_ range: ClosedRange<Double>) -> ClosedRange<Double> {
-            let lower = range.lowerBound.isFinite ? range.lowerBound : 0
-            let upper = range.upperBound.isFinite ? range.upperBound : max(lower, 1)
-            return lower < upper ? lower...upper : lower < Double.greatestFiniteMagnitude ? lower...max(lower.nextUp, lower + 1) : lower.nextDown...lower
-        }
-        let (xAxis, series) = data()
-        let yAxis = AXNumericDataAxisDescriptor(title: yAxisTitle, range: extent(yRange), gridlinePositions: []) { [locale] value in value.formatted(.number.locale(locale)) }
-        let resolvedXAxis: any AXDataAxisDescriptor =
-            switch xAxis {
-            case .numeric(let axisTitle, let range, let format): AXNumericDataAxisDescriptor(title: axisTitle, range: extent(range), gridlinePositions: [], valueDescriptionProvider: format)
-            case .categorical(let axisTitle, let categories): AXCategoricalDataAxisDescriptor(title: axisTitle, categoryOrder: categories)
+        let (axis, series) = content()
+        let positions: any AXDataAxisDescriptor =
+            switch axis {
+            case .numeric(let range, let text): AXNumericDataAxisDescriptor(title: axisTitles.x, range: Self.widened(range), gridlinePositions: [], valueDescriptionProvider: text)
+            case .categorical(let names): AXCategoricalDataAxisDescriptor(title: axisTitles.x, categoryOrder: names)
             }
-        let descriptors = series.map { entry in
-            AXDataSeriesDescriptor(
-                name: entry.name, isContinuous: entry.isContinuous,
-                dataPoints: entry.points.map { point in
-                    switch point.x {
-                    case .numeric(let x): AXDataPoint(x: x, y: point.y, label: point.label)
-                    case .category(let category): AXDataPoint(x: category, y: point.y, label: point.label)
-                    }
-                })
-        }
-        let descriptor = AXChartDescriptor(title: title, summary: nil, xAxis: resolvedXAxis, yAxis: yAxis, additionalAxes: [], series: descriptors)
+        let values = AXNumericDataAxisDescriptor(title: axisTitles.y, range: Self.widened(valueRange), gridlinePositions: [], valueDescriptionProvider: valueText)
+        let descriptor = AXChartDescriptor(title: title, summary: summary, xAxis: positions, yAxis: values, additionalAxes: [], series: series.map(Self.descriptor))
         descriptor.contentDirection = layoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
         return descriptor
     }
@@ -65,9 +45,42 @@ struct ChartAccessibilityProjection: AXChartDescriptorRepresentable {
     func updateChartDescriptor(_ descriptor: AXChartDescriptor) {
         let next = makeChartDescriptor()
         descriptor.title = next.title
+        descriptor.summary = next.summary
         descriptor.xAxis = next.xAxis
         descriptor.yAxis = next.yAxis
         descriptor.series = next.series
         descriptor.contentDirection = next.contentDirection
+    }
+
+    private static func descriptor(of series: Series) -> AXDataSeriesDescriptor {
+        let points = series.points.map { point in
+            switch point.x {
+            case .number(let x): AXDataPoint(x: x, y: point.y)
+            case .category(let name): AXDataPoint(x: name, y: point.y)
+            }
+        }
+        return AXDataSeriesDescriptor(name: series.name, isContinuous: series.isContinuous, dataPoints: points)
+    }
+
+    private static func widened(_ range: ClosedRange<Double>) -> ClosedRange<Double> {
+        let limits = -Double.greatestFiniteMagnitude...Double.greatestFiniteMagnitude
+        let held = range.clamped(to: limits)
+        let step = max(1, abs(held.lowerBound).ulp)
+        return held.lowerBound < held.upperBound ? held : (held.lowerBound - step...held.upperBound + step).clamped(to: limits)
+    }
+}
+
+struct ChartDescription {
+    let title: LocalizedStringResource
+    let summary: LocalizedStringResource?
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry var chartDescription: ChartDescription? }
+
+extension View {
+    public func chartDescription(_ title: LocalizedStringResource, summary: LocalizedStringResource? = nil) -> some View {
+        environment(\.chartDescription, ChartDescription(title: title, summary: summary))
     }
 }

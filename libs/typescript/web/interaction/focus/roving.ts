@@ -1,7 +1,9 @@
-import { Array, Number, Option, Record, Schema, type Stream, Struct, UndefinedOr } from 'effect';
+import { Array, type Duration, Number, Option, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
+import { HtmlMount } from 'effect/ui/html';
 import { Typeahead } from 'effect/ui/kit';
-import { Rects } from '#/rects';
+import { Boxes } from '#/boxes';
+import { scrollers } from '#/scroll/scrollers';
 import { track } from '#/track';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -19,17 +21,19 @@ const keepsArrows = [
     ...['combobox', 'grid', 'listbox', 'menu', 'menubar', 'radiogroup', 'separator', 'slider', 'spinbutton', 'tablist', 'toolbar', 'tree', 'treegrid'].map((role) => `[role=${role}]`),
 ].join(', ');
 
-const steps: Record.ReadonlyRecord<string, readonly ReturnType<typeof Rects.listEnd>[]> = {
-    ArrowLeft: [Rects.toward('inline', -1), Rects.toward('inline', -1, 1)],
-    ArrowRight: [Rects.toward('inline', 1), Rects.toward('inline', 1, 1)],
-    ArrowUp: [Rects.toward('block', -1), Rects.toward('block', -1, 1)],
-    ArrowDown: [Rects.toward('block', 1), Rects.toward('block', 1, 1)],
-    PageUp: [Rects.page(-1)],
-    PageDown: [Rects.page(1)],
-    Home: [Rects.rowEnd('start')],
-    End: [Rects.rowEnd('end')],
-    'Control+Home': [Rects.listEnd('start')],
-    'Control+End': [Rects.listEnd('end')],
+const vertical: ReadonlySet<string> = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
+
+const steps: Record.ReadonlyRecord<string, ReturnType<typeof Boxes.toward>> = {
+    ArrowLeft: Boxes.toward('inline', -1),
+    ArrowRight: Boxes.toward('inline', 1),
+    ArrowUp: Boxes.toward('block', -1),
+    ArrowDown: Boxes.toward('block', 1),
+    PageUp: Boxes.page(-1),
+    PageDown: Boxes.page(1),
+    Home: Boxes.rowEnd('start'),
+    End: Boxes.rowEnd('end'),
+    'Control+Home': Boxes.listEnd('start'),
+    'Control+End': Boxes.listEnd('end'),
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -37,194 +41,290 @@ const steps: Record.ReadonlyRecord<string, readonly ReturnType<typeof Rects.list
 const Args = Schema.Struct({
     current: Schema.optional(Schema.String),
     wrap: Schema.optional(Schema.Boolean),
-    typeahead: Schema.optional(Schema.Boolean),
-    order: Schema.optional(Schema.Struct({ ids: Schema.Array(Schema.String), lanes: Schema.Int })),
-    seek: Schema.optional(Schema.Struct({ id: Schema.String, request: Schema.Int })),
+    typeahead: Schema.optional(Schema.Union([Schema.Boolean, Schema.Duration])),
+    order: Schema.optional(Schema.Struct({ groups: Schema.String.pipe(Schema.Array, Schema.Array), lanes: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))) })),
+    focus: Schema.optional(Schema.Struct({ id: Schema.String, request: Schema.Int })),
 });
 
-const Event = UiSchema.TaggedEnum({ Moved: { id: Schema.String, shift: Schema.Boolean, keep: Schema.Boolean }, Activated: { id: Schema.String }, Toggled: { id: Schema.String, shift: Schema.Boolean }, Sought: { id: Schema.String } });
+const Event = UiSchema.TaggedEnum({ Moved: { id: Schema.String, shift: Schema.Boolean, keepSelection: Schema.Boolean }, Picked: { id: Schema.String }, Toggled: { id: Schema.String, shift: Schema.Boolean }, RequestedScroll: { id: Schema.String } });
 
-interface Held {
+interface Lane {
+    readonly column: number;
+    readonly left: number;
+    readonly right: number;
+}
+
+interface State {
     readonly id?: string | undefined;
-    readonly at?: { readonly row: HTMLElement; readonly index: number } | undefined;
-    readonly to?: HTMLElement | undefined;
+    readonly at?: { readonly focused: HTMLElement; readonly index: number } | undefined;
+    readonly lane?: Lane | undefined;
+    readonly pressed?: boolean;
+    readonly sent?: { readonly shift: boolean; readonly keepSelection: boolean } | undefined;
     readonly sought?: string | undefined;
     readonly request?: number | undefined;
     readonly current?: string | undefined;
     readonly stop?: string | undefined;
-    readonly keys?: { readonly shift: boolean; readonly keep: boolean } | undefined;
     readonly typed: Typeahead.State;
+}
+
+interface Press {
+    readonly node: HTMLElement;
+    readonly row: HTMLElement;
+    readonly focused: HTMLElement;
+    readonly event: KeyboardEvent;
+    readonly key: string;
+    readonly args: typeof Args.Type;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ELEMENTS]
 
-const marked = (root: Element, mark: string) => {
-    const region = root.closest(`[${area}]`);
-    return Array.fromIterable(root.querySelectorAll<HTMLElement>(`[${mark}]`)).filter((element) => element.parentElement?.closest(`[${area}]`) === region);
-};
+const elementsWith = (root: Element, mark: string) => Array.fromIterable(root.querySelectorAll<HTMLElement>(`[${mark}]:not(:scope [${area}] *)`));
 
 const reachable = (element: HTMLElement) => element.checkVisibility({ visibilityProperty: true }) && !element.matches(':disabled');
 
-const rowsOf = (node: Element) => marked(node, item).filter(reachable);
+const rowsOf = (node: Element) => elementsWith(node, item).filter(reachable);
 
-const widgets = (row: HTMLElement) => marked(row, widget).filter(reachable);
+const idOf = (row: Element) => row.getAttribute(item) ?? '';
 
-const outer = (row: HTMLElement) => widgets(row).filter((element) => element.getAttribute(widget) !== 'inner');
+const widgets = (row: HTMLElement) => elementsWith(row, widget).filter(reachable);
 
-const holder = (row: HTMLElement): HTMLElement => {
-    const [first, second] = outer(row);
+const rowWidgets = (row: HTMLElement) => widgets(row).filter((element) => element.getAttribute(widget) !== 'inner');
+
+const focusTargetOf = (row: HTMLElement): HTMLElement => {
+    const [first, second] = rowWidgets(row);
     return first === undefined || second !== undefined || first.matches(keepsArrows) ? row : first;
 };
 
-const place = (node: HTMLElement, current: string | undefined): void => {
-    const rows = marked(node, item);
-    const focused = Array.findFirst(rows, (row) => row.matches(':focus-within'));
-    const stops = focused.pipe(
-        Option.filter((row) => !row.matches(':focus') && !holder(row).matches(':focus')),
-        Option.match({
-            onSome: widgets,
-            onNone: () =>
-                focused.pipe(
-                    Option.orElse(() => Array.findFirst(rows, (row) => row.getAttribute(item) === current && reachable(row))),
-                    Option.orElse(() => Array.findFirst(rows, reachable)),
-                    Option.map(holder),
-                    Option.toArray,
-                ),
-        }),
-    );
-    const held = new Set(stops);
-    [...rows, ...marked(node, widget)]
-        .map((element) => ({ element, stop: held.has(element) ? '0' : '-1' }))
-        .filter(({ element, stop }) => element.getAttribute('tabindex') !== stop)
-        .forEach(({ element, stop }) => element.setAttribute('tabindex', stop));
+const stopOf = (node: Element, id: string | undefined): HTMLElement | undefined => {
+    const rows = elementsWith(node, item);
+    return rows.find((row) => idOf(row) === id && reachable(row)) ?? rows.find(reachable);
 };
 
-// --- [KEYS]
-
-const move = (node: HTMLElement, row: HTMLElement, { key, ctrlKey }: KeyboardEvent, wrap: boolean): Option.Option<HTMLElement> =>
-    Option.orElse(ctrlKey ? Record.get(steps, `Control+${key}`) : Option.none(), () => Record.get(steps, key)).pipe(
-        Option.flatMap(([step, lap]) => {
-            const rows = rowsOf(node);
-            const from = { rects: rows.map((element) => element.getBoundingClientRect()), origin: row.getBoundingClientRect(), box: node.getBoundingClientRect(), rtl: node.matches(':dir(rtl)') };
-            const reached = Option.orElse(step?.(from) ?? Option.none(), () => (wrap ? (lap?.(from) ?? Option.none()) : Option.none()));
-            return Option.flatMap(reached, (index) => Array.get(rows, index));
-        }),
-        Option.map(holder),
-    );
-
-const type = (node: HTMLElement, row: HTMLElement, key: string, typed: Typeahead.State) => {
-    const rows = rowsOf(node);
-    const labels = rows.map((element) => ({ label: (element.ariaLabel ?? element.textContent).trim() }));
-    const { state, index } = Typeahead.step(typed, key, labels, rows.indexOf(row));
-    return { typed: state, to: Array.get(rows, index).pipe(Option.map(holder), Option.getOrUndefined) };
+const updateTabStops = (node: HTMLElement, id: string | undefined): void => {
+    const rows = elementsWith(node, item);
+    const focused = rows.find((row) => row.matches(':focus-within'));
+    const entered = focused !== undefined && !focused.matches(':focus') && !focusTargetOf(focused).matches(':focus');
+    const stops = new Set(entered ? widgets(focused) : Array.fromNullishOr(focused ?? stopOf(node, id)).map(focusTargetOf));
+    [...rows, ...elementsWith(node, widget)]
+        .map((element) => ({ element, tabindex: stops.has(element) ? '0' : '-1' }))
+        .filter(({ element, tabindex }) => element.getAttribute('tabindex') !== tabindex)
+        .forEach(({ element, tabindex }) => element.setAttribute('tabindex', tabindex));
 };
 
-const stride = (node: HTMLElement, state: Held, event: KeyboardEvent, { order, wrap = false }: typeof Args.Type, from: string) => {
-    const { ids = [], lanes = 1 } = order ?? {};
-    const last = ids.length - 1;
-    const { key, ctrlKey } = event;
-    const drawn = rowsOf(node);
-    const at = ids.indexOf(from);
-    const height = drawn[0]?.getBoundingClientRect().height ?? node.clientHeight;
-    const paged = Number.max(1, Math.floor(node.clientHeight / height)) * lanes;
-    const ends = ctrlKey || lanes === 1 ? { Home: 0, End: last } : {};
-    const strides: Record.ReadonlyRecord<string, number> = { ArrowUp: at - lanes, ArrowDown: at + lanes, PageUp: Number.max(at % lanes, at - paged), PageDown: Number.min(ids.length - lanes + (at % lanes), at + paged), ...ends };
-    const keys = { shift: event.shiftKey, keep: event.altKey || ctrlKey };
-    const stays = Math.floor(at / lanes) < Math.floor(last / lanes) && key === 'ArrowDown' ? last : at;
-    const within = (index: number) => (Number.between(index, { minimum: 0, maximum: last }) ? index : stays);
-    return (at === -1 ? Option.none() : Record.get(strides, key)).pipe(
-        Option.flatMap((index) => Array.get(ids, wrap ? (index + ids.length) % ids.length : within(index))),
+const viewOf = (node: HTMLElement) => Boxes.meet([node.getBoundingClientRect(), ...scrollers(node).map(({ frame }) => frame())]);
+
+const reveal = (element: HTMLElement): void => {
+    element.focus({ preventScroll: true });
+    element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+};
+
+const textOf = (node: Node): string => {
+    const shown = Array.fromIterable(node.childNodes).filter((child) => !(child instanceof Element && child.ariaHidden === 'true'));
+    return node instanceof Text ? node.data : shown.map(textOf).join('');
+};
+
+const keepsKey = (field: HTMLElement, { key, shiftKey }: KeyboardEvent): boolean => {
+    const { selectionStart, selectionEnd, value } = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : { selectionStart: null, selectionEnd: null, value: '' };
+    const back = getComputedStyle(field).direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft';
+    const outward = key === back || key === 'ArrowUp' ? 0 : value.length;
+    return field.matches(keepsArrows) && (shiftKey || !key.startsWith('Arrow') || selectionStart !== selectionEnd || selectionStart !== outward);
+};
+
+// --- [MOVEMENT]
+
+const laneOf = ({ node, row, args: { order } }: Press): Lane => {
+    const { groups = [], lanes = 1 } = order ?? {};
+    const start = node.getBoundingClientRect().left - node.scrollLeft;
+    const { left, right } = row.getBoundingClientRect();
+    const at = Array.findFirst(groups, (ids) => Array.findFirstIndex(ids, (id) => id === idOf(row)));
+    return { column: Option.getOrElse(at, () => 0) % lanes, left: left - start, right: right - start };
+};
+
+const lineOf = (node: HTMLElement, from: string, { key, ctrlKey }: KeyboardEvent, { order, wrap = false }: typeof Args.Type, column: number): Option.Option<HTMLElement | typeof Event.Type> => {
+    const { groups = [], lanes = 1 } = order ?? {};
+    const [total, spans] = Array.mapAccum(groups, 0, (first, ids) => [first + Math.ceil(ids.length / lanes), { ids, first }]);
+    const last = total - 1;
+    const idAt = (line: number, lane: number) => Array.findLast(spans, ({ ids, first }) => (first <= line ? Array.get(ids, Number.min((line - first) * lanes + lane, ids.length - 1)) : Option.none()));
+    const lineAt = (id: string) =>
+        Array.findFirst(spans, ({ ids, first }) =>
+            Option.map(
+                Array.findFirstIndex(ids, (held) => held === id),
+                (at) => first + Math.floor(at / lanes),
+            ),
+        );
+    return lineAt(from).pipe(
+        Option.flatMap((line) => {
+            const { top, bottom } = viewOf(node);
+            const seen = rowsOf(node).filter((row) => {
+                const box = row.getBoundingClientRect();
+                return Number.between((box.top + box.bottom) / 2, { minimum: top, maximum: bottom });
+            });
+            const page = Number.max(1, new Set(seen.map((row) => Option.getOrUndefined(lineAt(idOf(row))))).size);
+            const goals: Record.ReadonlyRecord<string, readonly [line: number, lane: number]> = {
+                ArrowUp: [line - 1, column],
+                ArrowDown: [line + 1, column],
+                PageUp: [Number.max(0, line - page), column],
+                PageDown: [Number.min(last, line + page), column],
+                ...((ctrlKey || lanes === 1) && { Home: [0, 0], End: [last, lanes - 1] }),
+            };
+            return Record.get(goals, key);
+        }),
+        Option.flatMap(([line, lane]) => idAt(wrap ? (line + total) % total : Number.clamp(line, { minimum: 0, maximum: last }), lane)),
+        Option.filter((id) => id !== from),
         Option.map((id) =>
-            Option.match(
-                Array.findFirst(drawn, (row) => row.getAttribute(item) === id),
-                { onNone: () => ({ state: { ...state, sought: id, keys }, emit: [Event.Sought({ id })], take: true }), onSome: (row) => ({ state: { ...state, to: holder(row), sought: undefined, keys }, emit: Array.empty<typeof Event.Type>(), take: true }) },
+            UndefinedOr.match(
+                rowsOf(node).find((row) => idOf(row) === id),
+                { onUndefined: () => Event.RequestedScroll({ id }), onDefined: focusTargetOf },
             ),
         ),
     );
 };
 
-const press = (node: HTMLElement, state: Held, event: KeyboardEvent, args: typeof Args.Type) =>
-    Option.gen(function* () {
-        const { wrap = false, typeahead = false } = args;
-        const { target, key, shiftKey, altKey, ctrlKey } = event;
-        const focused = yield* Option.liftPredicate(target, (hit): hit is HTMLElement => hit instanceof HTMLElement && !event.isComposing && !event.metaKey);
-        const row = yield* Option.fromNullOr(focused.closest<HTMLElement>(`[${item}]`)).pipe(Option.filter((element) => marked(node, item).includes(element)));
-        const id = row.getAttribute(item) ?? '';
-        const holds = focused === holder(row);
-        const keys = { shift: shiftKey, keep: altKey || ctrlKey };
-        const goes = (to: HTMLElement) => ({ state: { ...state, to, keys, sought: undefined }, take: true });
-        const reports = (report: typeof Event.Type) => ({ state, emit: [report], take: true });
-        const leaves = () => Option.map(Array.head(row.querySelector('[aria-expanded="true"]') === null ? [row] : []), goes);
-        const own: Record.ReadonlyRecord<string, () => Option.Option<ReturnType<typeof goes> | ReturnType<typeof reports>>> = holds
-            ? {
-                  Enter: () =>
-                      Array.head(outer(row)).pipe(
-                          Option.map(goes),
-                          Option.orElseSome(() => reports(Event.Activated({ id }))),
-                      ),
-                  F2: () => Option.map(Array.head(widgets(row)), goes),
-                  ' ': () => Option.some(reports(Event.Toggled({ id, shift: shiftKey }))),
-              }
-            : { Escape: leaves, F2: leaves };
-        const typing = typeahead && holds && !altKey && !ctrlKey && (key === ' ' ? Typeahead.isTyping(state.typed) : key.length === 1);
-        const goesOn = () => Option.orElse(stride(node, state, event, args, state.sought ?? id), () => Option.map(move(node, row, event, wrap), goes));
-        const acts = () =>
-            (holds && focused.matches('button, summary, a[href], input') && key !== 'F2' ? Option.none() : Record.get(own, key)).pipe(
-                Option.flatMap((act) => act()),
-                Option.orElse(() => (holds ? goesOn() : Option.none())),
-            );
-        return typing ? { state: { ...state, ...type(node, row, key, state.typed), keys: { shift: false, keep: false } }, take: true, after: '750 millis' as const } : yield* acts();
-    });
+const beside = ({ node, row, event: { ctrlKey }, key, args: { wrap = false } }: Press, lane: Lane): Option.Option<HTMLElement> =>
+    Option.orElse(ctrlKey ? Record.get(steps, `Control+${key}`) : Option.none(), () => Record.get(steps, key)).pipe(
+        Option.flatMap((step) => {
+            const rows = rowsOf(node);
+            const { left } = node.getBoundingClientRect();
+            const { top, bottom } = row.getBoundingClientRect();
+            const start = left - node.scrollLeft;
+            const reached = step({ boxes: rows.map((element) => element.getBoundingClientRect()), origin: { top, bottom, left: lane.left + start, right: lane.right + start }, view: viewOf(node), rtl: getComputedStyle(node).direction === 'rtl', wrap });
+            return Option.flatMap(reached, (index) => Array.get(rows, index));
+        }),
+        Option.filter((reached) => reached !== row),
+        Option.map(focusTargetOf),
+    );
 
-const rested = (state: Held): Held => Struct.pick(state, ['typed', 'request', 'current', 'stop']);
+// --- [KEYS]
 
-const recover = (node: HTMLElement, state: Held, { current, seek }: typeof Args.Type) => {
-    const rows = rowsOf(node);
-    const placed = current === state.current ? state : { ...state, current, stop: current };
-    const asked = seek === undefined || seek.request === state.request ? placed : { ...placed, sought: seek.id, request: seek.request };
-    const found = rows.find((row) => row.getAttribute(item) === asked.sought);
-    const lost = state.at !== undefined && !state.at.row.isConnected && node.ownerDocument.activeElement === node.ownerDocument.body ? rows[Number.min(state.at.index, rows.length - 1)] : undefined;
-    const to = UndefinedOr.map(found ?? lost, holder);
-    return to === undefined && asked === state ? undefined : { state: { ...asked, to, sought: found === undefined ? asked.sought : undefined, at: lost === undefined ? state.at : undefined } };
+const printable = /^(?:\P{C}|\P{ASCII}+)$/v;
+
+const native = 'button, summary, a[href], input';
+
+const acts: Record.ReadonlyRecord<string, (press: Press) => Option.Option<HTMLElement | typeof Event.Type>> = {
+    Enter: ({ row, focused }) => (focused.matches(native) ? Option.none() : Option.orElseSome(Array.head(rowWidgets(row)), () => Event.Picked({ id: idOf(row) }))),
+    F2: ({ row }) => Array.head(widgets(row)),
+    ' ': ({ row, focused, event }) => (focused.matches(native) ? Option.none() : Option.some(Event.Toggled({ id: idOf(row), shift: event.shiftKey }))),
 };
 
-const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> =>
-    track<typeof Args.Type, Held, typeof Event.Type>(
+const pressOf = (node: HTMLElement, { stop }: State, event: KeyboardEvent, args: typeof Args.Type): Option.Option<Press> =>
+    Option.gen(function* () {
+        const { target, altKey, code, isComposing, metaKey } = event;
+        const key = code === 'Space' ? ' ' : event.key;
+        const leavesPage = altKey && (key === 'ArrowLeft' || key === 'ArrowRight');
+        const focused = yield* Option.liftPredicate(target, (hit): hit is HTMLElement => hit instanceof HTMLElement && !(isComposing || metaKey || leavesPage));
+        const held = Option.fromNullishOr(focused === node ? stopOf(node, stop ?? args.current) : focused.closest<HTMLElement>(`[${item}]`));
+        const row = yield* Option.filter(held, ({ parentElement }) => parentElement?.closest(`[${area}]`) === node);
+        return { node, row, focused, event, key, args };
+    });
+
+const outcomeOf = (press: Press, { sought }: State, lane: Lane): Option.Option<HTMLElement | typeof Event.Type> => {
+    const { node, row, focused, event, key, args } = press;
+    const holds = focused === focusTargetOf(row) && !keepsKey(focused, event);
+    const moves = () => Option.orElse(lineOf(node, sought ?? idOf(row), event, args, lane.column), () => (sought === undefined ? beside(press, lane) : Option.none()));
+    const own = () =>
+        Option.orElse(
+            Option.flatMap(Record.get(acts, key), (act) => act(press)),
+            moves,
+        );
+    const returns = holds || focused === node ? key in steps : (key === 'Escape' || key === 'F2') && row.querySelector('[aria-expanded="true"]') === null;
+    const back = returns ? Option.some(focused === node ? focusTargetOf(row) : row) : Option.none();
+    return holds ? own() : back;
+};
+
+const moveTo = (state: State, outcome: Option.Option<HTMLElement | typeof Event.Type>, repeat: boolean) => {
+    const reports = (event: typeof Event.Type) => ({ state: Event.guards.RequestedScroll(event) ? { ...state, sought: event.id } : { ...state, sent: undefined }, emit: repeat && !Event.guards.RequestedScroll(event) ? [] : [event], consume: true });
+    return Option.match(outcome, { onNone: () => ({ state: { ...state, sent: undefined } }), onSome: (reached) => (reached instanceof HTMLElement ? { state: { ...state, sought: undefined }, consume: true, act: () => reveal(reached) } : reports(reached)) });
+};
+
+const matchTypeahead = (press: Press, { typed: before, ...state }: State, typeahead: true | Duration.Duration) => {
+    const { node, row, focused, key } = press;
+    const rows = rowsOf(node);
+    const labels = rows.map((element) => ({ label: (element.ariaLabel ?? textOf(element)).trim() }));
+    const { state: typed, index } = Typeahead.step(before, key, labels, focused === node ? -1 : rows.indexOf(row));
+    const reached = Option.some(focusTargetOf(rows[index] ?? row));
+    return { ...moveTo({ ...state, typed, lane: undefined, sent: { shift: false, keepSelection: false } }, reached, false), after: typeahead === true ? ('750 millis' as const) : typeahead };
+};
+
+const answer = (node: HTMLElement, state: State, event: KeyboardEvent, args: typeof Args.Type) =>
+    Option.map(pressOf(node, state, event, args), (press) => {
+        const { row, focused, key } = press;
+        const { typeahead = false } = args;
+        const { altKey, ctrlKey, shiftKey, repeat } = event;
+        const types = !(altKey || ctrlKey) && (focused === node || (focused === focusTargetOf(row) && !keepsKey(focused, event))) && (key === ' ' ? Typeahead.isTyping(state.typed) : printable.test(key));
+        const own = laneOf(press);
+        const lane = vertical.has(key) ? (state.lane ?? own) : undefined;
+        return types && typeahead !== false ? matchTypeahead(press, state, typeahead) : moveTo({ ...state, lane, sent: { shift: shiftKey, keepSelection: altKey || ctrlKey } }, outcomeOf(press, state, lane ?? own), repeat);
+    });
+
+// --- [FOCUS]
+
+const settle = (state: State) => ({ state: { ...state, pressed: false, sent: undefined } });
+
+const enter = (node: HTMLElement, state: State, { target, relatedTarget }: FocusEvent, { current }: typeof Args.Type) => {
+    const focused = target instanceof HTMLElement ? target : node;
+    const rows = elementsWith(node, item);
+    const index = rows.findIndex((row) => row.contains(focused));
+    const row = rows[index];
+    const id = UndefinedOr.match(row, { onUndefined: () => state.id, onDefined: idOf });
+    const { shift, keepSelection } = state.sent ?? { shift: false, keepSelection: !focused.matches(':focus-visible') };
+    const arrives = focused === node && (state.sent !== undefined || !(relatedTarget instanceof Node && node.contains(relatedTarget)));
+    const stop = arrives ? stopOf(node, state.stop ?? current) : undefined;
+    return stop === undefined
+        ? { state: { ...state, id, stop: id, at: row && { focused, index }, lane: state.sent && state.lane, sent: undefined, sought: undefined }, emit: id === undefined || id === state.id ? [] : [Event.Moved({ id, shift, keepSelection })] }
+        : { state, act: () => focusTargetOf(stop).focus({ preventScroll: true }) };
+};
+
+const restoreFocus = (node: HTMLElement, state: State, { current, focus }: typeof Args.Type) => {
+    const { at, id } = state;
+    const { activeElement, body } = node.ownerDocument;
+    const sought = focus === undefined || focus.request === state.request ? state.sought : focus.id;
+    const lost = at !== undefined && (activeElement === body || at.focused.matches(':focus')) && !reachable(at.focused) ? at : undefined;
+    const rows = sought === undefined && lost === undefined ? [] : rowsOf(node);
+    const found = rows.find((row) => idOf(row) === sought);
+    const heir = lost && (rows.find((row) => idOf(row) === id) ?? rows[Number.min(lost.index, rows.length - 1)]);
+    const next = { ...state, current, stop: current === state.current ? state.stop : current, request: focus?.request ?? state.request, sought: found === undefined ? sought : undefined };
+    return { state: next, act: () => UndefinedOr.map(found ?? heir, (row) => reveal(focusTargetOf(row))) };
+};
+
+const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<typeof Event.Type> =>
+    track<typeof Args.Type, State, typeof Event.Type>(
         {
             initial: { typed: Typeahead.initial },
             listeners: [
-                [node.ownerDocument, { keydown: (state, event, now) => (state.sought !== undefined && event.target === node.ownerDocument.body ? Option.getOrUndefined(stride(node, state, event, now, state.sought)) : undefined) }, { capture: true }],
-                [node, { keydown: (state, event, now) => Option.getOrUndefined(press(node, state, event, now)), pointerdown: (state) => ({ state: { ...state, keys: { shift: false, keep: true } } }) }, { capture: true }],
+                [
+                    node.ownerDocument,
+                    {
+                        pointerdown: (state) => ({ state: { ...state, pressed: true, lane: undefined, sent: undefined } }),
+                        pointercancel: settle,
+                        mouseup: settle,
+                        keydown: (state, event, now) => (state.sought !== undefined && event.target === node.ownerDocument.body ? moveTo(state, lineOf(node, state.sought, event, now, state.lane?.column ?? 0), event.repeat) : undefined),
+                    },
+                    { capture: true },
+                ],
+                [node, { pointerdown: (state) => ({ state: { ...state, sent: { shift: false, keepSelection: true } } }), keydown: (state, event, now) => Option.getOrUndefined(answer(node, state, event, now)) }, { capture: true }],
                 [
                     node,
                     {
-                        focusin: (state, { target }) => {
-                            const focused = target instanceof HTMLElement ? target : node;
-                            const rows = marked(node, item);
-                            const index = rows.findIndex((row) => row.contains(focused));
-                            const row = rows[index];
-                            const id = row?.getAttribute(item) ?? state.id;
-                            const keys = state.keys ?? { shift: false, keep: !focused.matches(':focus-visible') };
-                            return { state: { ...rested(state), id, stop: id, at: row && { row, index } }, emit: id === undefined || id === state.id ? [] : [Event.Moved({ id, ...keys })] };
+                        focusin: (state, event, now) => enter(node, state, event, now),
+                        focusout: (state, { relatedTarget }) => {
+                            const left = relatedTarget instanceof Node ? !node.contains(relatedTarget) : state.pressed === true;
+                            return left ? { state: { ...state, at: undefined, lane: undefined, sent: undefined, sought: undefined } } : undefined;
                         },
-                        focusout: (state, { relatedTarget }) => (relatedTarget instanceof Node && !node.contains(relatedTarget) ? { state: rested(state) } : undefined),
                     },
                 ],
             ],
-            elapsed: (state) => ({ state: { ...state, typed: Typeahead.reset(state.typed) } }),
-            flushed: (state, now) => recover(node, state, now),
-            draw: ({ to, stop }, before, { current }) => {
-                const target = to === before.to ? undefined : to;
+            onElapsed: (state) => ({ state: { ...state, typed: Typeahead.reset(state.typed) } }),
+            onFlush: (state, now) => restoreFocus(node, state, now),
+            draw: (state, before, { current }) => {
                 node.setAttribute(area, '');
-                target?.focus({ preventScroll: true });
-                target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                place(node, stop ?? current);
+                (node.hasAttribute('tabindex') ? undefined : node)?.setAttribute('tabindex', '-1');
+                Array.fromNullishOr(state === before || state.stop !== before.stop || state.at !== before.at ? node : undefined).forEach((region) => updateTabStops(region, state.stop ?? current));
             },
         },
         args,
-        changes,
+        Stream.zipLatestWith(changes, Stream.prepend(HtmlMount.size(node), [undefined]), (now) => now),
     );
 
 const RovingFocus = Object.assign(Mount.makeStream('RovingFocus', { args: Args }, stream), { Args, Event, stream, item, widget });

@@ -1,6 +1,6 @@
 import { platform } from 'node:process';
 import { executor } from '@rasm/nx/executor';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Cause, Config, Console, Effect, FileSystem, Option, Path, Schema } from 'effect';
 
 import { restore } from '#/executors/restore/executor';
@@ -34,7 +34,7 @@ const runTests = executor(
             Effect.andThen(fs.glob('**/*.dmp', { root: reports })),
             Effect.tap((dumps) => Effect.forEach(dumps, (dump) => Console.log(`dump: ${path.join(resultsDirectory, dump)}`), { discard: true })),
         );
-        yield* run(['dotnet', 'test', '--project', projectFile, '--no-build', '--configuration', configuration, '--results-directory', written, '--results-directory-layout', 'per-module', ...__unparsed__], {
+        yield* runProcess(['dotnet', 'test', '--project', projectFile, '--no-build', '--configuration', configuration, '--results-directory', written, '--results-directory-layout', 'per-module', ...__unparsed__], {
             cwd: path.dirname(projectFile),
             env: { TESTINGPLATFORM_PIPE_DIRECTORY: sockets },
             stdout: 'inherit',

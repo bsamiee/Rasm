@@ -5,9 +5,11 @@ import { Acl, DeviceKey, DnsConfiguration, getDevices, getUsers, Service, Tailne
 import { Cause, Effect, Record, Struct } from 'effect';
 import type { Inventory } from '#/inventory';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tailscaleServices, repository, webhookUrl }: Pick<Inventory, 'serverTags' | 'tailscaleServices'> & Readonly<Record<'repository' | 'webhookUrl', string>>) {
+const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tailscaleServices, repository, webhooks }: Pick<Inventory, 'serverTags' | 'tailscaleServices'> & { readonly repository: string; readonly webhooks: Record.ReadonlyRecord<string, URL> }) {
     const sources = ['autogroup:member', ...serverTags];
     const [{ devices = [] }, { users = [] }] = yield* Effect.all(
         [Effect.tryPromise({ try: () => getDevices(), catch: (cause) => new Cause.UnknownError(cause, 'Tailnet devices are unreadable') }), Effect.tryPromise({ try: () => getUsers({ role: 'owner' }), catch: (cause) => new Cause.UnknownError(cause, 'Tailnet owners are unreadable') })],
@@ -47,7 +49,10 @@ const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tailscaleSer
         }),
         dns: new DnsConfiguration('tailnet', {}, { retainOnDelete: true }),
         deviceKeys: devices.filter(({ isExternal, user, tags }) => !isExternal && (tags.length > 0 || logins.has(user))).map(({ nodeId }) => new DeviceKey(nodeId, { deviceId: nodeId, keyExpiryDisabled: true })),
-        webhook: new Webhook('tailnet', { endpointUrl: webhookUrl, subscriptions: ['categoryTailnetManagement', 'categoryDeviceMisconfigurations'] }),
+        webhookSecrets: Record.map(
+            Record.filter(webhooks, (_, variable) => variable === 'TAILSCALE_WEBHOOK_SECRET'),
+            ({ href }) => new Webhook('tailnet', { endpointUrl: href, subscriptions: ['categoryTailnetManagement', 'categoryDeviceMisconfigurations'] }).secret,
+        ),
     };
 });
 

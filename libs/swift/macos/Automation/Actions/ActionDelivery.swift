@@ -3,7 +3,10 @@ internal import AppKit
 internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Concurrency
 internal import CoreGraphics
+internal import Encoding
+internal import IdentifiedCollections
 internal import Keyboard
 internal import OrderedCollections
 internal import Processes
@@ -20,15 +23,15 @@ extension ActionStep {
         let target: ApplicationSession.ActionTarget
         let pictured: Int?
         let foreign: Bool
-        let windowRecords: [WindowRecord]
+        let windowRecords: IdentifiedArrayOf<WindowRecord>
         let environment: InputEnvironment<Timing>
 
         func outcome(of prepared: ReadyStep, amid changes: AsyncStream<ApplicationSession.Message>) async throws(AutomationError) -> StepOutcome {
             let confirmed: StepOutcome =
                 switch prepared.planned.plan {
                 case .posting(let entry, let inputs, let readBack): try await deliver(inputs, along: entry, readBack, prepared)
-                case .pressing(let handle, let action, let readBack, let expectation):
-                    try await press(handle.element, action: action, readBack: readBack, expectation: expectation, prepared: prepared, amid: changes)
+                case .pressing(let element, let action, let readBack, let expectation):
+                    try await press(element, action: action, readBack: readBack, expectation: expectation, prepared: prepared, amid: changes)
                 case .proven(.accepted): await acceptedOutcome(activation: prepared.activation, amid: changes)
                 case .proven(let proof): StepOutcome(proof: proof)
                 case .answered(let readBack): await confirmAccessibility(readBack, seeing: changes)
@@ -45,13 +48,13 @@ extension ActionStep {
             return StepOutcome(
                 proof: confirmed.proof, frame: prepared.planned.frame, route: confirmed.route, inputDelivery: confirmed.inputDelivery, tried: prepared.planned.tried + confirmed.tried + attempts,
                 activation: confirmed.activation ?? prepared.activation, scrolled: scrolled ?? prepared.revealed, resolved: prepared.resolution, evidence: confirmed.evidence,
-                openedContainer: prepared.openedContainer, restored: AutomationError.joined([prepared.planned.restored, confirmed.restored, prepared.unrestored]))
+                openedContainer: prepared.openedContainer, restored: AutomationError([prepared.planned.restored, confirmed.restored, prepared.unrestored]))
         }
 
         private func isUnrelated(window number: CGWindowID?) -> Bool {
             let process = session.instance.process.pid
-            let owner = number.flatMap { number in windowRecords.first { row in row.id == number }?.ownerPID ?? session.connection.window(id: number, reading: [])?.ownerPID }
-            return owner.map { owner in owner != process && Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: owner) }) != .success(process) } ?? foreign
+            let owner = number.flatMap { number in windowRecords[id: number]?.ownerPID ?? (try? session.connection.window(id: number, reading: []))?.ownerPID }
+            return owner.map { owner in owner != process && Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: owner) }) != .success(process) } ?? foreign
         }
 
         private func press(
@@ -75,35 +78,36 @@ extension ActionStep {
                     case .success:
                         switch readBack {
                         case let readBack?: return await confirmAccessibility(readBack, seeing: changes)
-                        case nil where element.changed(by: action, expectation: expectation): return StepOutcome(proof: .value)
-                        case nil: return await acceptedOutcome(activation: prepared.activation, amid: changes)
+                        case nil:
+                            return try await session.accessibility.ask(element) { element in element.changed(by: action, expectation: expectation) }
+                                ? StepOutcome(proof: .value) : await acceptedOutcome(activation: prepared.activation, amid: changes)
                         }
                     default:
                         let failure = AutomationError(answer, process: element.process, call: .action)
-                        switch failure.reason {
+                        switch failure {
                         case .unansweredMayHaveRun:
                             return await confirmAccessibility(.change, seeing: changes).with { outcome in outcome.tried.insert(StepOutcome.Attempt(route: .accessibility, failure: failure), at: 0) }
                         default: throw failure
                         }
                     }
                 })
-            let restored = AutomationError.joined([activated.promoted, activated.closed])
+            let restored = AutomationError([activated.promoted, activated.closed])
             return switch activated.value {
-            case .success(let outcome): outcome.with { updated in updated.restored = AutomationError.joined([updated.restored, restored]) }
-            case .failure(let failure): throw AutomationError.joined([failure, restored]) ?? failure
+            case .success(let outcome): outcome.with { updated in updated.restored = AutomationError([updated.restored, restored]) }
+            case .failure(let failure): throw failure.adding([restored])
             }
         }
 
-        private func deliver(_ inputs: [Input], along entry: InputRoute, _ readBack: ReadBack, _ prepared: ReadyStep) async throws(AutomationError) -> StepOutcome {
+        private func deliver(_ inputs: [Input<Sample>], along entry: InputRoute, _ readBack: ReadBack, _ prepared: ReadyStep) async throws(AutomationError) -> StepOutcome {
             let lifted = try environment.held.withLock { contacts throws(AutomationError) -> HeldContact? in
-                let overlap = inputs.first { input in input.edges.contains(.down) && contacts[input.contact] != nil }
+                let overlap = inputs.first { input in input.pacing.edge != .up && contacts[input.contact] != nil }
                 return switch overlap {
-                case .some: throw .init(.refused)
-                case nil: inputs.count == 1 && inputs[0].edges == [.up] ? contacts[inputs[0].contact] : nil
+                case .some: throw .refused
+                case nil: inputs.count == 1 && inputs[0].pacing.edge == .up ? contacts[inputs[0].contact] : nil
                 }
             }
             let allowed = InputRoute.Kind.allowed(from: step.from, through: environment.policy.through)
-            let barred = foreign && InstanceState.Window.listed(in: session.connection, where: \.statusBar).contains { bar in bar.number == prepared.planned.window }
+            let barred = try foreign ? InstanceState.Window.listed(in: session.connection, where: \.statusBar).contains { bar in bar.number == prepared.planned.window } : false
             let target = prepared.planned.window ?? entry.number
             let process = session.instance.process.pid
             let front = try ProcessSerial.frontPID
@@ -112,9 +116,9 @@ extension ActionStep {
                 !unrelated && allowed.contains(.focused)
                 && (step.from == .focused
                     || (step.from ?? .accessibility) == .accessibility && front != process
-                        && inputs.contains { input in input.contact.is(\.key) || input.contact.is(\.text) || input.contact.is(\.button) })
-                && ((windowRecords.first { row in row.id == entry.number } ?? session.connection.window(id: entry.number, reading: []))?.isTransientSurface != true)
-                && ((windowRecords.first { row in row.id == target } ?? session.connection.window(id: target, reading: []))?.isTransientSurface != true)
+                        && inputs.contains { input in input.contact.key != nil || input.contact.text != nil || input.contact.button != nil })
+                && ((windowRecords[id: entry.number] ?? (try? session.connection.window(id: entry.number, reading: [])))?.isTransientSurface != true)
+                && ((windowRecords[id: target] ?? (try? session.connection.window(id: target, reading: [])))?.isTransientSurface != true)
             let route: InputRoute =
                 switch (lifted, entry) {
                 case (let lifted?, _): lifted.route
@@ -125,54 +129,58 @@ extension ActionStep {
             let receiving = !unrelatedReceiver || (barred && route.kind == .window && route.number == target)
             return switch allowed.contains(route.kind) && receiving {
             case true: try await attempt(route, inputs, readBack, prepared, lifted: lifted, barred: barred)
-            case false: throw .init(.undelivered(routes: [StepOutcome.Attempt(route: route.kind, failure: .init(.refused))]))
+            case false: throw .undelivered(routes: [StepOutcome.Attempt(route: route.kind, failure: .refused)])
             }
         }
 
-        private func attempt(_ route: InputRoute, _ inputs: [Input], _ readBack: ReadBack, _ prepared: ReadyStep, lifted: HeldContact?, barred: Bool) async throws(AutomationError) -> StepOutcome {
+        private func attempt(
+            _ route: InputRoute, _ inputs: [Input<Sample>], _ readBack: ReadBack, _ prepared: ReadyStep, lifted: HeldContact?, barred: Bool
+        ) async throws(AutomationError) -> StepOutcome {
             let process = session.instance.process.pid
-            let pressing = inputs.contains { input in input.contact.is(\.button) }
+            let pressing = inputs.contains { input in input.contact.button != nil }
             let pointed = pressing ? inputs.first?.path.first : nil
-            let under = try pointed.flatMap { pointed throws(AutomationError) in
-                try ActionStep.window(
-                    holding: pointed, of: process, among: prepared.landing.map { landing in [landing.number] } ?? [], windowRecords: windowRecords, connection: session.connection,
-                    policy: environment.policy)
-            }
+            let under: (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect)? =
+                switch pointed {
+                case nil: nil
+                case let pointed?:
+                    try await ActionStep.window(
+                        holding: pointed, of: process, among: prepared.landing.map { landing in [landing.number] } ?? [], windowRecords: windowRecords, on: session, policy: environment.policy)
+                }
             let pressed: PressSurface? =
-                switch (inputs.contains(where: { input in input.contact.is(\.button) && input.edges.contains(.down) }) ? under : nil, pointed) {
+                switch (inputs.contains(where: { input in input.contact.button != nil && input.pacing.edge != .up }) ? under : nil, pointed) {
                 case (let under?, let pointed?):
                     try await PressSurface.inspect(windows: Set([under.number, under.host].compactMap(\.self)), under: under.element, at: CGPoint(x: pointed.at.x, y: pointed.at.y), in: session)
                 case (nil, _), (_, nil): nil
                 }
             switch pressed {
-            case let surface? where surface.startsWindowSession(within: environment.policy.resizeMargin): throw AutomationError(.startsWindowDrag)
+            case let surface? where surface.startsWindowSession(within: environment.policy.resizeMargin): throw AutomationError.startsWindowDrag
             case .some, nil: ()
             }
             let corners = { (frame: CGRect) -> [Double] in [frame.minX, frame.minY, frame.maxX, frame.maxY] }
             let resolved = inputs.map { input in
                 lifted.map { lifted in
                     Input(
-                        contact: input.contact.key.flatMap { _ in lifted.release.keyCode }.map { code in Input.Contact.key(.code(code)) } ?? input.contact, path: input.path, hold: input.hold,
-                        modifiers: lifted.release.modifiers, schedule: input.schedule, edges: input.edges)
+                        input.contact.key.flatMap { _ in lifted.release.keyCode }.map { code in InputContact.key(.code(code)) } ?? input.contact, along: input.path,
+                        modifiers: lifted.release.modifiers, pacing: input.pacing)
                 } ?? input
             }
             switch (pointed, prepared.landing, under) {
-            case (_?, _?, nil): throw AutomationError(.notOpen(nearest: nil))
+            case (_?, _?, nil): throw AutomationError.notOpen(nearest: nil)
             case (_?, let landing?, let under?)
             where under.number != landing.number || !corners(landing.frame).elementsEqual(corners(under.frame), by: { start, end in abs(start - end) <= environment.policy.landingTolerance }):
-                throw AutomationError(.notOpen(nearest: nil))
+                throw AutomationError.notOpen(nearest: nil)
             case (nil, _, _), (_, nil, _), (_?, _?, _?): ()
             }
             let hosted = { () throws(AutomationError) -> Set<CGWindowID> in
-                let rows = InstanceState.Window.listed(in: session.connection, where: \.onScreen)
+                let rows = try InstanceState.Window.listed(in: session.connection, where: \.onScreen)
                 let served = try InstanceState.Window.servers(among: rows, for: process)
                 return Set(rows.lazy.filter { row in served.contains(row.owner) }.map(\.number))
             }
             let observing = environment.policy.observations
             let drawing: Capture.Source? =
-                (readBack.is(\.change) || readBack.is(\.pixels)) && !barred && observing.contains(.pixels)
+                (readBack.change != nil || readBack.pixels != nil) && !barred && observing.contains(.pixels)
                 ? pictured.map(Capture.Source.element(ref:)) ?? target.window.map { number in .windows(numbers: [number]) } : nil
-            let summoning = try readBack.is(\.change) && barred ? environment.policy.foreground.map { consent throws(AutomationError) in (listed: try hosted(), consent: consent) } : nil
+            let summoning = try readBack.change != nil && barred ? environment.policy.foreground.map { consent throws(AutomationError) in (listed: try hosted(), consent: consent) } : nil
             let posting = { () async throws(AutomationError) -> StepOutcome in
                 let delivery = try await environment.timeline(for: resolved, clickState: lifted?.clickState ?? 1, using: lifted?.release.stateID)
                 let partials = delivery.partials
@@ -185,8 +193,8 @@ extension ActionStep {
                         }
                     case nil: (nil, [])
                     }
-                let typing = inputs.contains { input in input.contact.is(\.key) || input.contact.is(\.text) }
-                let readText: (@Sendable () async -> TextState?)? = readBack.is(\.change) && typing ? { @Sendable in await textState() } : nil
+                let typing = inputs.contains { input in input.contact.key != nil || input.contact.text != nil }
+                let readText: (@Sendable () async -> TextState?)? = readBack.change != nil && typing ? { @Sendable in await textState() } : nil
                 let beforeText: TextState? = await readText?()
                 let textCheck: (before: TextState, read: @Sendable () async -> TextState?)? = readText.flatMap { read in beforeText.map { before in (before, read) } }
                 let seen = await session.messages()
@@ -197,31 +205,35 @@ extension ActionStep {
                     case .position: session.notices(of: .valueChanged)
                     case .posting, .change, .pixels, .value: nil
                     }
-                let focusRef = lifted == nil ? prepared.planned.focusRef : nil
+                let focus = lifted == nil ? prepared.planned.focus : nil
                 let focusEvents: AsyncStream<ApplicationSession.Message>? =
-                    switch focusRef {
+                    switch focus {
                     case .some: await session.messages()
                     case nil: nil
                     }
-                let focusNotices = focusRef.map { _ in merge(session.notices(of: .focusedUIElementChanged), session.notices(of: .selectedTextChanged)) }
-                let focusWindowNotices = focusRef.map { _ in merge(session.notices(of: .focusedWindowChanged), session.notices(of: .mainWindowChanged)) }
+                let focusNotices = focus.map { _ in merge(session.notices(of: .focusedUIElementChanged), session.notices(of: .selectedTextChanged)) }
+                let focusWindowNotices = focus.map { _ in merge(session.notices(of: .focusedWindowChanged), session.notices(of: .mainWindowChanged)) }
+                let dropping = inputs.contains { input in input.contact.button != nil && input.pacing.edge != .down && (input.path.count > 1 || lifted != nil) }
+                let notices = dropping ? session.dragNotices.stream() : nil
                 let received = Atomic<Bool>(false)
                 let posted = try await route.post(
                     consume delivery, for: process, connection: session.connection, clock: environment.clock,
                     landing: prepared.landing.flatMap { $0.number == route.number ? ($0.owner, $0.frame, environment.policy.landingTolerance) : nil },
                     onActivated: { activation, opened async throws(AutomationError) in try await activateAndPromote(activation, opened: opened, seeing: windowChanged) },
                     beforeKeyboard: { () async throws(AutomationError) in
-                        switch (focusRef, focusEvents, focusNotices, focusWindowNotices) {
-                        case (let ref?, let events?, let focusNotices?, let windowNotices?):
+                        switch (focus, focusEvents, focusNotices, focusWindowNotices) {
+                        case (let focus?, let events?, let focusNotices?, let windowNotices?):
                             try await requireKeyboardFocus(
-                                ref, seeing: events, focusNotices: focusNotices, windowNotices: windowNotices,
-                                retryFocus: route.kind == .focused && !inputs.contains { input in input.contact.is(\.button) })
+                                focus, seeing: events, focusNotices: focusNotices, windowNotices: windowNotices,
+                                retryFocus: route.kind == .focused && !inputs.contains { input in input.contact.button != nil })
                         default: ()
                         }
                     },
                     matching: { proving async throws(AutomationError) in
-                        try await confirm(readBack, through: route.kind, seeing: seen, valued: valued, receipts: receipts, shot: shot, textCheck: textCheck, proving: proving) { delivered in
-                            received.store(delivered, ordering: .relaxed)
+                        try await answered(by: notices) { () async throws(AutomationError) in
+                            try await confirm(readBack, through: route.kind, seeing: seen, valued: valued, receipts: receipts, shot: shot, textCheck: textCheck, proving: proving) { delivered in
+                                received.store(delivered, ordering: .relaxed)
+                            }
                         }
                     }, onReleased: { control in lifted?.release.discard(control) },
                     onPosted: { recovering in
@@ -240,7 +252,7 @@ extension ActionStep {
                     case (nil, _), (_, .failure): []
                     }
                 let failures = [posted.restored] + released.map { Optional.some($0) }
-                let restored = AutomationError.joined(failures)
+                let restored = AutomationError(failures)
                 let receipt = StepOutcome.InputDelivery(posted: posted.posted, processReceipt: received.load(ordering: .relaxed))
                 return switch posted.proof {
                 case .success(let confirmed):
@@ -258,9 +270,9 @@ extension ActionStep {
                     switch await Result(catching: { () async throws(AutomationError) -> ApplicationSession.ActivationState? in
                         let shown = try hosted()
                         let receded: Bool? =
-                            switch shown.isStrictSubset(of: listed) ? fronts : nil {
-                            case let fronts?: try await session.next({ change in change[case: \.frontmost] == false ? true : nil }, in: fronts, clock: environment.clock)
-                            case nil: nil
+                            switch (shown.isStrictSubset(of: listed), fronts) {
+                            case (true, let fronts?): try await session.next({ message in message.signal?.frontmost == false ? true : nil }, in: fronts, clock: environment.clock)
+                            default: nil
                             }
                         return switch receded {
                         case .some: .restored(back: true)

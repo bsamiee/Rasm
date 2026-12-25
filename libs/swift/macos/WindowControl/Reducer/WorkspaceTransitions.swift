@@ -1,9 +1,11 @@
-internal import CasePathsCore
+public import CasePaths
 public import CoreGraphics
 public import Desktop
 internal import Encoding
 internal import Files
 public import Foundation
+internal import IdentifiedCollections
+internal import MemberwiseInit
 internal import OrderedCollections
 internal import Processes
 internal import System
@@ -14,11 +16,9 @@ internal import WindowServer
 
 // --- [LOGICAL_WORKSPACES]
 
-public struct LogicalWorkspaceKey: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct LogicalWorkspaceKey: Hashable, Codable, Sendable {
     public let surface: ZoneSurfaceKey
     public let slot: Tagged<VirtualWorkspace, Int>
-
-    public init(surface: ZoneSurfaceKey, slot: Tagged<VirtualWorkspace, Int>) { (self.surface, self.slot) = (surface, slot) }
 }
 
 public struct WorkspaceSnapshot: Identifiable, Equatable, Codable, Sendable {
@@ -56,8 +56,8 @@ struct LogicalWorkspace: Equatable, Sendable {
     var motionRevision: UInt64 = 0
 
     init(policy: DesktopPolicy) {
-        tiling = TilingWorkspace(maxLeafMembers: policy.maximumTileStack)
-        strip = StripWorkspace(policy: policy.stripLayout)
+        tiling = TilingWorkspace(stackLimit: policy.maximumTileStack)
+        strip = StripWorkspace(in: .zero, policy: policy.strip)
     }
 
     var layout: Layout {
@@ -68,7 +68,7 @@ struct LogicalWorkspace: Equatable, Sendable {
     func recording(before previous: Layout, depth: Int) -> Self {
         let changed = previous != layout
         var next = self
-        next.undo = changed ? Array((undo + [previous]).suffix(depth)) : undo
+        next.undo = changed ? Array((undo + [previous]).suffix(max(0, depth))) : undo
         next.redo = changed ? [] : redo
         return next
     }
@@ -102,7 +102,7 @@ struct LogicalWorkspace: Equatable, Sendable {
 }
 
 struct WorkspaceProjection {
-    let display: DisplayFrame
+    let display: Display
     let bounds: CGRect
     let tree: TilingNode<WindowSnapshot.ID>?
     let strip: StripWorkspace<WindowSnapshot.ID>?
@@ -114,8 +114,6 @@ struct WorkspaceProjection {
     let offscreen: Set<WindowSnapshot.ID>
 
     var temporarilyParked: Set<WindowSnapshot.ID> { offscreen.union(backgroundTabs.keys) }
-    var primaryAxis: LayoutAxis { LayoutAxis(splitting: bounds) }
-    var viewportLength: Double { bounds.size[keyPath: primaryAxis.lanes.length] }
 }
 
 private struct NativeTabGroup: Hashable {
@@ -125,14 +123,14 @@ private struct NativeTabGroup: Hashable {
 
 // --- [LAYOUTS]
 
-@TaggedCodable public enum WorkspaceLaunchTarget: Hashable, Sendable {
+@CasePathable @dynamicMemberLookup @TaggedCodable public enum WorkspaceLaunchTarget: Hashable, Sendable {
     case appBundle(bundleID: String)
     case file(url: URL)
     case url(url: URL)
     case executable(url: URL, arguments: [String])
 }
 
-public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
     fileprivate enum Evidence: Comparable {
         case bundle
         case title
@@ -143,15 +141,22 @@ public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
     public let bundleID: String
     public let displayUUID: UUID
     public let normalizedFrame: CGRect
-    public let zoneIndices: [Int]
-    public let launchTarget: WorkspaceLaunchTarget?
-    public let windowTitle: String?
-    public let documentURL: URL?
+    public var zoneIndices: [Int] = []
+    public var launchTarget: WorkspaceLaunchTarget? = nil
+    public var windowTitle: String? = nil
+    public var documentURL: URL? = nil
 
-    public init(bundleID: String, displayUUID: UUID, normalizedFrame: CGRect, zoneIndices: [Int] = [], launchTarget: WorkspaceLaunchTarget? = nil, windowTitle: String? = nil, documentURL: URL? = nil)
-    {
-        (self.bundleID, self.displayUUID, self.normalizedFrame) = (bundleID, displayUUID, normalizedFrame)
-        (self.zoneIndices, self.launchTarget, self.windowTitle, self.documentURL) = (zoneIndices, launchTarget, windowTitle, documentURL)
+    fileprivate var files: [URL] { [documentURL, launchTarget?.file].compactMap(\.self).filter(\.isFileURL) }
+
+    fileprivate func replacingFiles(with current: (URL) -> URL) -> Self {
+        var app = self
+        app.documentURL = documentURL.map { url in url.isFileURL ? current(url) : url }
+        app.launchTarget =
+            switch launchTarget {
+            case .file(let url): .file(url: current(url))
+            case .appBundle, .url, .executable, nil: launchTarget
+            }
+        return app
     }
 
     fileprivate func evidence(for window: WindowSnapshot) -> Evidence? {
@@ -164,32 +169,67 @@ public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
     }
 }
 
-public struct WorkspaceLayoutSnapshot: Identifiable, Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct WorkspaceLayoutSnapshot: Identifiable, Hashable, Codable, Sendable {
     public let id: Tagged<Self, UUID>
     public let name: String
-    public let displays: [DisplayFrame]
+    public let displays: [Display]
     public let apps: [WorkspaceAppSnapshot]
+}
 
-    public init(id: ID, name: String, displays: [DisplayFrame], apps: [WorkspaceAppSnapshot]) { (self.id, self.name, self.displays, self.apps) = (id, name, displays, apps) }
+private struct StoredLayout: Codable {
+    private enum CodingKeys: String, CodingKey { case bookmarks }
+
+    let layout: WorkspaceLayoutSnapshot
+    private let bookmarks: [String: Data]
+
+    init(_ layout: WorkspaceLayoutSnapshot) {
+        self.layout = layout
+        let documents = Set(layout.apps.flatMap(\.files))
+        bookmarks = Dictionary(uniqueKeysWithValues: documents.compactMap { url in Result { try url.bookmarkData() }[case: \.success].map { bookmark in (url.absoluteString, bookmark) } })
+    }
+
+    init(from decoder: any Decoder) throws(any Error) {
+        layout = try WorkspaceLayoutSnapshot(from: decoder)
+        bookmarks = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent([String: Data].self, forKey: .bookmarks) ?? [:]
+    }
+
+    func encode(to encoder: any Encoder) throws(any Error) {
+        try layout.encode(to: encoder)
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(bookmarks, forKey: .bookmarks)
+    }
+
+    var located: WorkspaceLayoutSnapshot { WorkspaceLayoutSnapshot(id: layout.id, name: layout.name, displays: layout.displays, apps: layout.apps.map { app in app.replacingFiles(with: current) }) }
+
+    private func current(_ url: URL) -> URL {
+        switch (FileManager.default.fileExists(atPath: url.path(percentEncoded: false)), bookmarks[url.absoluteString]) {
+        case (false, let bookmark?):
+            var isStale = false
+            return Result { try URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &isStale) }[case: \.success] ?? url
+        case (true, _), (false, nil): return url
+        }
+    }
 }
 
 struct LayoutPersistence: Sendable {
     let loadAll: @Sendable () async throws(WindowControlError) -> [WorkspaceLayoutSnapshot]
     let save: @Sendable (WorkspaceLayoutSnapshot) async throws(WindowControlError) -> Void
     let delete: @Sendable (WorkspaceLayoutSnapshot.ID) async throws(WindowControlError) -> Void
+    var located: @Sendable (WorkspaceLayoutSnapshot) async -> WorkspaceLayoutSnapshot = { layout in layout }
 
     static func file(directory: FilePath, onFailure: @escaping @Sendable (WindowControlError) -> Void = { _ in }) -> Self {
         let path: @Sendable (WorkspaceLayoutSnapshot.ID) -> FilePath = { id in directory.appending("\(id.rawValue.uuidString).json") }
+        let stored: @Sendable (FilePath) throws(WindowControlError) -> StoredLayout = { file throws(WindowControlError) in
+            try persisting(file) { url in try JSONDecoder(dateDecodingStrategy: .iso8601).decode(StoredLayout.self, from: Data(contentsOf: url)) }
+        }
         return Self(
             loadAll: { () throws(WindowControlError) in
                 let files = try persisting(directory) { url in
                     try url.ifPresent { try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) } ?? []
                 }
                 return files.filter { file in file.pathExtension == "json" }.sorted { lhs, rhs in lhs.lastPathComponent < rhs.lastPathComponent }.compactMap { file in
-                    switch Result(catching: { () throws(WindowControlError) -> WorkspaceLayoutSnapshot in
-                        try persisting(file.filePath) { url in try JSONLines.decode(WorkspaceLayoutSnapshot.self, from: Data(contentsOf: url)) }
-                    }) {
-                    case .success(let layout): return layout
+                    switch Result(catching: { () throws(WindowControlError) in try stored(file.filePath) }) {
+                    case .success(let layout): return layout.located
                     case .failure(let failure):
                         onFailure(failure)
                         return nil
@@ -197,42 +237,27 @@ struct LayoutPersistence: Sendable {
                 }
             },
             save: { layout throws(WindowControlError) in
-                try persisting(path(layout.id)) { url in try url.writeAtomically(JSONLines.encode(layout, using: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))) }
-            }, delete: { id throws(WindowControlError) in _ = try persisting(path(id)) { url in try url.ifPresent { try FileManager.default.removeItem(at: url) } } })
+                try persisting(path(layout.id)) { url in try url.writeAtomically(JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(StoredLayout(layout))) }
+            }, delete: { id throws(WindowControlError) in _ = try persisting(path(id)) { url in try url.ifPresent { try FileManager.default.removeItem(at: url) } } },
+            located: { layout in Result { () throws(WindowControlError) in try stored(path(layout.id)) }[case: \.success]?.located ?? layout })
     }
 
     private static func persisting<Value>(_ path: FilePath, _ body: (URL) throws(any Error) -> Value) throws(WindowControlError) -> Value {
-        try WindowControlError.catching(as: { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }, { try body(path.url) })
+        try WindowControlError.catching(body(path.url)) { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }
     }
 }
 
 // --- [PLACEMENT]
 
-public struct WorkspacePlacementProgress: Codable, Equatable, Sendable {
-    private enum CodingKeys: String, CodingKey {
-        case revision
-        case layoutID
-        case total
-        case placed
-        case failed
-        case supersededBy
-        case expiredCount = "expired"
-    }
-
+@MemberwiseInit(.fileprivate) public struct WorkspacePlacementProgress: Codable, Equatable, Sendable {
     public let revision: UInt64
     public let layoutID: WorkspaceLayoutSnapshot.ID
     public let total: Int
     public let placed: Int
     public let failed: Int
+    public let expired: Int
     public let supersededBy: UInt64?
-    private let expiredCount: Int?
 
-    fileprivate init(revision: UInt64, layoutID: WorkspaceLayoutSnapshot.ID, total: Int, placed: Int, failed: Int, expired: Int, supersededBy: UInt64?) {
-        (self.revision, self.layoutID, self.total, self.placed, self.failed, self.supersededBy) = (revision, layoutID, total, placed, failed, supersededBy)
-        expiredCount = expired == 0 ? nil : expired
-    }
-
-    public var expired: Int { expiredCount ?? 0 }
     public var superseded: Int { supersededBy == nil ? 0 : total - placed - failed }
     public var pending: Int { total - placed - failed - superseded }
 }
@@ -282,6 +307,12 @@ struct WorkspacePlacementPlan: Equatable, Sendable {
     var hasPending: Bool { phases.contains(where: \.pending) }
 
     var progress: WorkspacePlacementProgress { summarize(supersededBy: nil) }
+
+    var expired: Self {
+        var next = self
+        next.phases = phases.map { phase in phase.pending ? .expired : phase }
+        return next
+    }
 
     fileprivate func summarize(supersededBy revision: UInt64?) -> WorkspacePlacementProgress {
         let initial = (placed: 0, failed: 0, expired: 0)
@@ -383,7 +414,7 @@ extension DesktopState {
 
     var workspaceKeys: Set<LogicalWorkspaceKey> {
         let current = activeSpaceByDisplay.map { display, space in ZoneSurfaceKey(displayUUID: display, spaceID: space) }
-        return Set(layoutWorkspaces.keys).union(windowMembership.values).union(managedSurfaces.union(current).map(workspaceKey(on:)))
+        return Set(layoutWorkspaces.keys).union(managed.values.compactMap(\.home)).union(managedSurfaces.union(current).map(workspaceKey(on:)))
     }
 
     func workspaceKey(for target: WorkspaceTarget) -> LogicalWorkspaceKey? {
@@ -396,7 +427,7 @@ extension DesktopState {
 
     func workspaceKey(on surface: ZoneSurfaceKey) -> LogicalWorkspaceKey { LogicalWorkspaceKey(surface: surface, slot: activeWorkspaceSlots[surface] ?? 1) }
 
-    func workspaceKey(for spaceID: Tagged<Space, UInt64>?, on preferred: DisplayFrame? = nil, slot: Tagged<VirtualWorkspace, Int>? = nil) -> LogicalWorkspaceKey? {
+    func workspaceKey(for spaceID: Tagged<Space, UInt64>?, on preferred: Display? = nil, slot: Tagged<VirtualWorkspace, Int>? = nil) -> LogicalWorkspaceKey? {
         spaceID.flatMap { id in
             let screen =
                 [preferred, activeDisplay].compactMap(\.self).first { display in activeSpaceByDisplay[display.uuid] == id } ?? displays.first { display in activeSpaceByDisplay[display.uuid] == id }
@@ -413,11 +444,11 @@ extension DesktopState {
     }
 
     func workspaceKey(for window: WindowSnapshot) -> LogicalWorkspaceKey? {
-        let home = windowMembership[window.id]
+        let home = managed[window.id]?.home
         let surface = workspaceSurface(for: window)
         return switch (home, surface) {
         case _ where !window.nativeMembershipConfirmed: nil
-        case (let key?, _) where layoutParkedWindows.contains(window.id) || stash.entries[window.id] != nil: key
+        case (let key?, _) where managed[window.id]?.isParked == true || stash[id: window.id] != nil: key
         case (let key?, let observed?) where key.surface == observed: key
         case (_, let observed?): workspaceKey(on: observed)
         case (let key?, nil): key
@@ -441,8 +472,7 @@ extension DesktopState {
 
     func workspaceMembershipSource(for window: WindowSnapshot) -> LogicalWorkspaceKey? {
         let sharesNativeTab = window.tabGroupID.map { group in windows.values.contains { other in other.id != window.id && other.pid == window.pid && other.tabGroupID == group } } ?? false
-        return window.isVisible && !window.isFullscreen && !window.isSticky && stash.entries[window.id] == nil && !scratchpads.values.contains(window.id) && !sharesNativeTab
-            ? workspaceKey(for: window) : nil
+        return window.isVisible && !window.isFullscreen && !window.isSticky && stash[id: window.id] == nil && !isScratchpad(window.id) && !sharesNativeTab ? workspaceKey(for: window) : nil
     }
 
     mutating func moveWorkspaceWindow(_ window: WindowSnapshot, to destination: LogicalWorkspaceKey) -> [DesktopEffect] {
@@ -455,15 +485,14 @@ extension DesktopState {
                 switch sourceDisplay {
                 case _ where !relocating: window.frame
                 case let original?:
-                    WindowPlacement.resolve(
-                        .proportional(from: original.usableBounds, to: target.usableBounds), in: target.usableBounds, currentFrame: window.frame, minimumSize: policy.minimumWindowSize)?.frame
-                        ?? DisplayFrame.clampedRect(window.frame, to: target.usableBounds, minSize: policy.minimumWindowSize)
-                case nil: DisplayFrame.clampedRect(window.frame, to: target.usableBounds, minSize: policy.minimumWindowSize)
+                    WindowPlacement(.proportional(from: original.usableBounds), in: target.usableBounds, current: window.frame, minimumSize: policy.minimumWindowSize)?.frame
+                        ?? window.frame.clamped(to: target.usableBounds, minSize: policy.minimumWindowSize)
+                case nil: window.frame.clamped(to: target.usableBounds, minSize: policy.minimumWindowSize)
                 }
             let existingFocus = focusedWindowID
-            let parked = layoutParkedWindows.contains(id)
+            let parked = managed[id]?.isParked == true
             pendingActivation = nil
-            windowMembership[id] = windowMembership[id] ?? source
+            managed[id, default: ManagedWindow()].home = managed[id]?.home ?? source
             rehome(id, to: destination)
             let arrival = window.with { current in (current.displayID, current.spaceID, current.frame) = (target.id, destination.surface.spaceID, frame) }
             windows[id] = arrival
@@ -503,33 +532,28 @@ extension DesktopState {
             let workspace = replacement ?? layoutWorkspaces[key]
             let bounds = display.paddedBounds(using: policy.padding)
             let gap = policy.padding.windowGap
-            let members = (members ?? workspaceMembers(key)).filter { window in window.isVisible && !window.isFullscreen && stash.entries[window.id] == nil }
+            let members = (members ?? workspaceMembers(key)).filter { window in window.isVisible && !window.isFullscreen && stash[id: window.id] == nil }
             let nativeGroups = Dictionary(
                 grouping: members.compactMap { window in window.tabGroupID.map { group in (window, group) } }, by: { entry in NativeTabGroup(pid: entry.0.pid, group: entry.1) })
             let nativeTabs = Set(
                 nativeGroups.values.flatMap { entries -> [WindowSnapshot.ID] in
                     let ids = entries.map(\.0.id)
-                    let selected = focusedWindowID.flatMap { id in ids.contains(id) ? id : nil } ?? workspace?.focused.flatMap { id in ids.contains(id) ? id : nil } ?? ids.first
+                    let selected = [focusedWindowID, workspace?.focused].compactMap(\.self).first(where: ids.contains) ?? ids.first
                     return ids.filter { id in id != selected }
                 })
-            let scratch = Set(scratchpads.values)
-            let candidates = Set(members.filter { window in !window.isSticky && !scratch.contains(window.id) }.map(\.id)).subtracting(nativeTabs)
+            let candidates = Set(members.filter { window in !window.isSticky && !isScratchpad(window.id) }.map(\.id)).subtracting(nativeTabs)
             let mode = workspace?.mode ?? policy.defaultLayoutMode
             let tree: TilingNode<WindowSnapshot.ID>? =
                 switch mode {
-                case .bsp, .dwindle, .containers: workspace?.tiling.inhabited(by: candidates.contains)
+                case .bsp, .dwindle, .containers: workspace?.tiling.tiled(where: candidates.contains)
                 case .float, .strip: nil
                 }
-            let axis = LayoutAxis(splitting: bounds)
-            let viewport = bounds.size[keyPath: axis.lanes.length]
             let strip =
-                mode == .strip
-                ? workspace?.strip.oriented(on: axis, viewportLength: viewport, gap: gap).retaining(
-                    { id in candidates.contains(id) && workspace?.tiling.isFloating(id) != true }, viewportWidth: viewport, gap: gap) : nil
+                mode == .strip ? workspace.map { workspace in fitted(workspace.strip, to: bounds).retaining { id in candidates.contains(id) && workspace.tiling.states[id] != .floating } } : nil
             let swipe = interactionMode[case: \.swiping].flatMap { swipe in swipe.workspace == key ? swipe.geometry : nil }
-            let geometry = strip.map { strip in strip.geometry(in: bounds, gap: gap, columnGap: gap, reusing: workspace?.stripMotion?.geometry ?? swipe) }
+            let geometry = strip.map { strip in strip.geometry(reusing: workspace?.stripMotion?.geometry ?? swipe) }
             let frames =
-                geometry.flatMap { solved in strip.map { strip in solved.frames(in: bounds, at: strip.viewport.viewOffset) } } ?? tree?.resolveFrames(
+                geometry.flatMap { solved in strip.map { strip in solved.frames(from: bounds.origin, at: strip.viewport.offset) } } ?? tree?.frames(
                     in: bounds, gap: gap, minimumSize: policy.minimumWindowSize) ?? [:]
             let tabs = strip?.backgroundTabs ?? tree?.backgroundTabs ?? [:]
             let neighbors = displays.filter { other in other.uuid != display.uuid }.map(\.bounds)
@@ -539,7 +563,7 @@ extension DesktopState {
             let visibleFrames = frames.filter { id, _ in tabs[id] == nil && !offscreen.contains(id) }
             let floatingFrames = Dictionary(
                 uniqueKeysWithValues: members.filter { window in
-                    !nativeTabs.contains(window.id) && (mode == .float || workspace?.tiling.isFloating(window.id) == true || window.isSticky || scratch.contains(window.id))
+                    !nativeTabs.contains(window.id) && (mode == .float || workspace?.tiling.states[window.id] == .floating || window.isSticky || isScratchpad(window.id))
                 }.map { window in (window.id, window.frame) })
             return WorkspaceProjection(
                 display: display, bounds: bounds, tree: tree, strip: strip, stripGeometry: geometry, frames: visibleFrames, floatingFrames: floatingFrames, backgroundTabs: tabs,
@@ -570,7 +594,7 @@ extension DesktopState {
     func isProjectedVisible(_ window: WindowSnapshot, in key: LogicalWorkspaceKey?, using projection: @autoclosure () -> WorkspaceProjection?) -> Bool {
         switch (window.isVisible && window.nativeMembershipConfirmed, window.isSticky, key) {
         case (false, _, _): return false
-        case (true, _, _) where window.isSticky || scratchpads.values.contains(window.id): return true
+        case (true, _, _) where window.isSticky || isScratchpad(window.id): return true
         case (true, false, let key?) where isWorkspaceVisible(key):
             let projected = projection()
             return projected?.offscreen.contains(window.id) != true && projected?.backgroundTabs[window.id] == nil && projected?.nativeTabs.contains(window.id) != true
@@ -584,7 +608,7 @@ extension DesktopState {
 
     mutating func requestSpace(for destination: LogicalWorkspaceKey, selecting target: SwitcherCandidate.Target? = nil) -> [DesktopEffect] {
         pendingActivation = WorkspaceActivation(destination: destination, target: target)
-        return [.switchNativeSpace(.spaceID(destination.surface.spaceID.rawValue))]
+        return [.switchNativeSpace(.spaceID(destination.surface.spaceID))]
     }
 
     mutating func activateWorkspace(_ destination: LogicalWorkspaceKey, selecting preferred: WindowSnapshot.ID? = nil) -> [DesktopEffect] {
@@ -596,8 +620,8 @@ extension DesktopState {
             let destinationDisplay = (switching || preferred != nil) && destination.slot > 0 ? display(uuid: destination.surface.displayUUID) : nil
             return destinationDisplay.map { display in
                 let leavesFocus = switching && focusedWindowID.flatMap { windows[$0] }.flatMap { workspaceKey(for: $0) } == source
-                let departures = switching ? workspaceMembers(source).filter { window in windowMembership[window.id] == nil } : []
-                departures.forEach { window in windowMembership[window.id] = source }
+                let departures = switching ? workspaceMembers(source).filter { window in managed[window.id]?.home == nil } : []
+                departures.forEach { window in managed[window.id, default: ManagedWindow()].home = source }
                 let cancelled = cancelStripSwipe()
                 layoutWorkspaces[source]?.stripMotion = nil
                 activeWorkspaceSlots[source.surface] = destination.slot
@@ -610,7 +634,7 @@ extension DesktopState {
                 let focusID =
                     preferred ?? layoutWorkspaces[destination]?.focused.flatMap { id in windows[id].map({ isProjectedVisible($0) }) == true ? id : nil }
                     ?? arrivals.first { isProjectedVisible($0) }?.id
-                let toast = DesktopEffect.flashToast(title: String(localized: "Workspace \(destination.slot.rawValue)"), subtitle: nil, displayID: display.id)
+                let toast = DesktopEffect.flashToast(title: String(localized: "Workspace \(destination.slot.rawValue)", bundle: .module), subtitle: nil, displayID: display.id)
                 return cancelled + reconcile(destination, focusing: focusID, explicitly: preferred != nil) + (leavesFocus && focusID == nil ? observeFocus(nil) : []) + (switching ? [toast] : [])
             } ?? []
         default: return accepts(destination) ? requestSpace(for: destination) : []
@@ -618,7 +642,7 @@ extension DesktopState {
     }
 
     mutating func toggleScratchpad(named name: String) -> [DesktopEffect] {
-        switch scratchpads[name].flatMap({ id in windows[id] }) {
+        switch scratchpad(named: name) {
         case let window? where !window.isHidden && window.id == focusedWindowID:
             windows[window.id]?.isHidden = true
             return [parking(window)] + observeFocus(nil)
@@ -641,12 +665,13 @@ extension DesktopState {
 
     mutating func saveWorkspaceLayout(_ layout: WorkspaceLayoutSnapshot) -> [DesktopEffect] {
         workspaceLayouts[layout.id] = layout
-        return [.persistWorkspaceLayout(layout)] + (interactionMode[case: \.capturingWorkspace]?.snapshotID == layout.id ? cancelWorkspaceCapture() : [])
+        interactionMode = interactionMode[case: \.capturingWorkspace]?.snapshotID == layout.id ? .idle : interactionMode
+        return [.persistWorkspaceLayout(layout)]
     }
 
     mutating func captureWorkspaceLayout(named name: String, id: WorkspaceLayoutSnapshot.ID) -> [DesktopEffect] {
         let snapshot = captureModel(named: name, id: id).snapshot
-        let toast: DesktopEffect = .flashToast(title: name, subtitle: String(localized: "Captured \(snapshot.apps.count) windows"), displayID: activeDisplayID)
+        let toast: DesktopEffect = .flashToast(title: name, subtitle: String(localized: "Captured \(snapshot.apps.count) windows", bundle: .module), displayID: activeDisplayID)
         return saveWorkspaceLayout(snapshot) + [toast]
     }
 
@@ -654,21 +679,14 @@ extension DesktopState {
         let teardown = exitInteractionMode()
         let capture = captureModel(named: name, id: id)
         interactionMode = .capturingWorkspace(capture)
-        return teardown + [.presentWorkspaceCapture(capture)]
-    }
-
-    mutating func cancelWorkspaceCapture() -> [DesktopEffect] {
-        interactionMode[case: \.capturingWorkspace].map { _ in
-            interactionMode = .idle
-            return [.hideWorkspaceCapture]
-        } ?? []
+        return teardown
     }
 
     private func captureModel(named name: String, id: WorkspaceLayoutSnapshot.ID) -> DesktopCaptureEditorModel<WindowSnapshot.ID> {
         let windows: [DesktopCaptureCandidate<WindowSnapshot.ID>] = projectedWindows().compactMap { window in
             display(for: window).map { display in
                 DesktopCaptureCandidate(
-                    id: window.id, bundleID: window.bundleID, title: window.title, frame: window.frame, displayFrame: display,
+                    id: window.id, bundleID: window.bundleID, title: window.title, frame: window.frame, display: display,
                     launchTarget: window.documentURL.map { url in url.isFileURL ? .file(url: url) : .url(url: url) } ?? .appBundle(bundleID: window.bundleID),
                     zones: zoneIndices(covering: window, on: display), documentURL: window.documentURL)
             }
@@ -676,7 +694,7 @@ extension DesktopState {
         return DesktopCaptureEditorModel(name: name, displays: displays, windows: windows, snapshotID: id)
     }
 
-    private func zoneIndices(covering window: WindowSnapshot, on display: DisplayFrame) -> [Int] {
+    private func zoneIndices(covering window: WindowSnapshot, on display: Display) -> [Int] {
         let surface = ZoneSurfaceKey(displayUUID: display.uuid, spaceID: window.spaceID)
         return zones.layout(for: surface).flatMap { layout in
             let rects = layout.resolvedZoneRects(in: display.usableBounds)
@@ -698,9 +716,7 @@ extension DesktopState {
             let missing = plan.phases.indices.filter { index in plan.phases[index] == .resolving && !matchingSlots.contains(index) }
             missing.forEach { index in pendingWorkspacePlacement?.phases[index] = .launching }
             let launches = OrderedSet(missing.map(plan.launch(for:))).map { launch in DesktopEffect.launchTarget(target: launch.target, bundleID: launch.bundleID) }
-            let expires = plan.phases.contains(where: \.awaitsWindow)
-            let expiry = DesktopEffect.scheduleWorkspacePlacementExpiry(revision: plan.revision, delay: policy.windowReadinessTimeout)
-            return (expires ? [expiry] : []) + writes + launches
+            return writes + launches
         } ?? writes
     }
 
@@ -733,7 +749,7 @@ extension DesktopState {
     }
 
     private func workspacePlacementWindows(for plan: WorkspacePlacementPlan) -> [WindowSnapshot] {
-        projectedWindows { window in !window.isFullscreen && stash.entries[window.id] == nil && plan.expectsWindow(bundleID: window.bundleID, pid: window.pid) }
+        projectedWindows { window in !window.isFullscreen && stash[id: window.id] == nil && plan.expectsWindow(bundleID: window.bundleID, pid: window.pid) }
     }
 
     private mutating func placeWorkspaceWindow(_ window: WindowSnapshot, at index: Int) -> FrameWriteRequest? {
@@ -753,11 +769,11 @@ extension DesktopState {
         }
     }
 
-    private func workspaceFrame(for app: WorkspaceAppSnapshot, on display: DisplayFrame) -> CGRect {
+    private func workspaceFrame(for app: WorkspaceAppSnapshot, on display: Display) -> CGRect {
         zones.layout(for: surfaceKey(for: display)).flatMap { layout in
             let rects = layout.resolvedZoneRects(in: display.usableBounds)
             return app.zoneIndices.allSatisfy { index in rects.indices.contains(index) && !rects[index].isEmpty } ? layout.combinedZonesRect(app.zoneIndices, in: display.usableBounds) : nil
-        } ?? DisplayFrame.clampedRect(DisplayFrame.denormalizedRect(app.normalizedFrame, within: display.usableBounds), to: display.usableBounds, minSize: policy.minimumWindowSize)
+        } ?? app.normalizedFrame.denormalized(in: display.usableBounds).clamped(to: display.usableBounds, minSize: policy.minimumWindowSize)
     }
 
     mutating func settleWorkspacePlacement(_ request: FrameWriteRequest, accepted: Bool) {
@@ -776,7 +792,7 @@ extension DesktopState {
     private mutating func retainWorkspaceFrame(of id: WindowSnapshot.ID) {
         let observed = windows[id].flatMap(workspaceKey(for:))
         let mode = layoutMode(for: observed)
-        switch mode == .float ? nil : windowMembership[id] ?? observed {
+        switch mode == .float ? nil : managed[id]?.home ?? observed {
         case let key?:
             var workspace = layoutWorkspaces[key] ?? LogicalWorkspace(policy: policy)
             workspace.tiling = workspace.tiling.settingState(.floating, for: id)
@@ -788,7 +804,7 @@ extension DesktopState {
 
     mutating func expireWorkspacePlacement(revision: UInt64) -> [DesktopEffect] {
         switch pendingWorkspacePlacement {
-        case let plan? where plan.revision == revision: pendingWorkspacePlacement?.phases = plan.phases.map { phase in phase.pending ? .expired : phase }
+        case let plan? where plan.revision == revision: pendingWorkspacePlacement = plan.expired
         default: ()
         }
         return []
@@ -798,6 +814,7 @@ extension DesktopState {
         switch (previous.pendingWorkspacePlacement, pendingWorkspacePlacement) {
         case (let prior?, let current?) where prior.revision != current.revision && prior.hasPending: [prior.summarize(supersededBy: current.revision), current.progress]
         case (let prior, let current?) where prior?.progress != current.progress: [current.progress]
+        case (let prior?, nil) where prior.hasPending: [prior.expired.progress]
         default: []
         }
     }
@@ -806,8 +823,9 @@ extension DesktopState {
         pendingWorkspacePlacement.flatMap { plan in
             let progress = plan.progress
             return previous.pendingWorkspacePlacement?.progress != progress
-                ? .flashToast(title: plan.layout.name, subtitle: String(localized: "\(progress.placed) placed, \(progress.pending) pending, \(progress.failed) failed"), displayID: activeDisplayID)
-                : nil
+                ? .flashToast(
+                    title: plan.layout.name, subtitle: String(localized: "\(progress.placed) placed, \(progress.pending) pending, \(progress.failed) failed", bundle: .module),
+                    displayID: activeDisplayID) : nil
         }
     }
 }

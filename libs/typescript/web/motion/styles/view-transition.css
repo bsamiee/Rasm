@@ -1,6 +1,8 @@
 /* --- [MOTION] ----------------------------------------------------------------------- */
 
 @layer motion {
+    :root { view-transition-name: none; }
+
     ::view-transition { pointer-events: none; }
 
     ::view-transition-group(*) { animation-duration: var(--motion-spatial-duration); animation-timing-function: var(--motion-spatial-easing); }
@@ -9,7 +11,13 @@
 
     ::view-transition-group(.container-transform) { overflow: clip; animation-duration: var(--motion-spatial-slow-duration); animation-timing-function: var(--motion-spatial-slow-easing); }
 
-    ::view-transition-old(.container-transform), ::view-transition-new(.container-transform) { inline-size: 100%; block-size: 100%; object-fit: cover; }
+    ::view-transition-old(.container-transform), ::view-transition-new(.container-transform) {
+        inline-size: 100%;
+        block-size: 100%;
+        object-fit: cover;
+        animation-duration: calc(var(--motion-spatial-slow-duration) * var(--container-transform-overlap, 0.65));
+        animation-delay: calc(var(--motion-spatial-slow-duration) * (1 - var(--container-transform-overlap, 0.65)) / 2);
+    }
 
     :root:active-view-transition-type(backward) { --transition-direction: -1; }
 

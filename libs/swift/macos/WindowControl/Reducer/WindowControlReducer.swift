@@ -2,6 +2,7 @@ internal import CasePathsCore
 internal import Desktop
 internal import Foundation
 internal import Keyboard
+internal import Pointer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -10,29 +11,35 @@ extension DesktopState {
     // --- [EVENTS]
 
     mutating func reduce(_ event: DesktopEvent) -> [DesktopEffect] {
+        let effects = transition(on: event)
+        switch event {
+        case .input, .stripMotionTick, .execute: ()
+        default: refreshSwitcher()
+        }
+        return effects
+    }
+
+    private mutating func transition(on event: DesktopEvent) -> [DesktopEffect] {
         switch event {
         case .execute(let command, let target, let shiftHeld): cancelStripSwipe() + execute(command, on: target, shiftHeld: shiftHeld)
         case .input(let input): reduce(input)
-        case .windowServer(let serverEvent): observe(serverEvent) + reconcileWorkspacePlacement() + refreshSwitcher()
-        case .windowObserved(let snapshot): observe(snapshot) + refreshSwitcher()
-        case .windowsObserved(let snapshots): observe(snapshots) + refreshSwitcher()
-        case .applicationsObserved(let applications): (exchange(&self.applications, with: applications) == applications ? [] : refreshSwitcher())
+        case .windowServer(let serverEvent): observe(serverEvent) + reconcileWorkspacePlacement()
+        case .windowObserved(let snapshot): observe(snapshot)
+        case .windowsObserved(let snapshots): observe(snapshots)
+        case .windowsReordered(let front): restack(front)
+        case .applicationsObserved(let applications): observe(applications)
         case .settingsChanged(let settings): reconfigure(settings)
         case .keyboardLayoutChanged: (interactionMode[case: \.switcher]?.input.hold == nil ? [] : cancelSwitcher()) + [.reconcileHotKeys]
         case .frontmostChanged(let pid): observeFrontmost(pid)
-        case .focusObserved(let windowID): observeFocus(windowID) + refreshSwitcher()
+        case .focusObserved(let windowID): observeFocus(windowID)
         case .displaysChanged(let displays, let activeDisplayID, let spacesByDisplay, let managed):
-            cancelStripSwipe() + updateDisplays(displays, active: activeDisplayID, spaces: spacesByDisplay, managed: managed) + reconcileWorkspacePlacement() + refreshSwitcher()
-        case .cooperativeResize(let windowID, let proposedFrame): cooperativeResize(windowID, to: proposedFrame)
-        case .switcherInteraction(let session, let action): switcherInteraction(action, in: session)
+            cancelStripSwipe() + updateDisplays(displays, active: activeDisplayID, spaces: spacesByDisplay, managed: managed) + reconcileWorkspacePlacement()
         case .stripMotionTick(let key, let motion, let elapsed): advanceStripMotion(for: key, expected: motion, elapsed: elapsed)
         case .stripCentered(let key, let columnID): isWorkspaceVisible(key) ? cancelStripSwipe() + centerStripColumn(columnID, in: key) : []
         case .tabSelected(let key, let member): selectTab(member, in: key)
-        case .zoneEditUpdate(let layout, let selectedIndices): updateZoneEditing(layout: layout, selectedIndices: selectedIndices)
-        case .zoneEditCommit: commitZoneEditing()
-        case .zoneEditCancel: cancelZoneEditing()
-        case .workspaceCaptureCancel: cancelWorkspaceCapture()
+        case .interactionCancelled: exitInteractionMode()
         case .stashRevealDue(let windowID): revealDueStash(windowID)
+        case .hoverFocusDue(let windowID, let isReachable): focusHovered(windowID, isReachable: isReachable)
         case .workspacePlacementExpired(let revision): expireWorkspacePlacement(revision: revision)
         case .shutdown: shutdown()
         }
@@ -48,23 +55,11 @@ extension DesktopState {
         let steering = layoutChanged ? cancelStripSwipe() : []
         (layoutChanged ? Array(layoutWorkspaces.keys) : []).forEach { key in
             layoutWorkspaces[key] = layoutWorkspaces[key].map { workspace in
-                let width = display(uuid: key.surface.displayUUID).map { $0.paddedBounds(using: policy.padding) }
+                let bounds = display(uuid: key.surface.displayUUID).map { display in display.paddedBounds(using: policy.padding) }
                 let refresh = { (layout: LogicalWorkspace.Layout) -> LogicalWorkspace.Layout in
-                    let tiling = layout.tiling
-                    let rebuilt =
-                        tiling.maxLeafMembers == policy.maximumTileStack
-                        ? tiling : TilingWorkspace(root: tiling.root, maxLeafMembers: policy.maximumTileStack, states: tiling.states, frozenFocus: tiling.frozenFocus)
-                    let strip = layout.strip
-                    let updated = StripWorkspace(columns: strip.columns, viewport: strip.viewport, policy: policy.stripLayout, axis: strip.axis)
-                    let shift =
-                        width.map { bounds in
-                            let length = bounds.size[keyPath: strip.axis.lanes.length]
-                            let index = strip.viewport.activeColumnIndex
-                            let original = strip.columnTracks(viewportWidth: length, gap: prior.padding.windowGap).dropFirst(index).first?.start ?? 0
-                            let current = updated.columnTracks(viewportWidth: length, gap: policy.padding.windowGap).dropFirst(index).first?.start ?? 0
-                            return current - original
-                        } ?? 0
-                    return LogicalWorkspace.Layout(mode: layout.mode, tiling: rebuilt, strip: updated.scrolling(to: strip.viewport.rebased(by: shift)))
+                    LogicalWorkspace.Layout(
+                        mode: layout.mode, tiling: TilingWorkspace(root: layout.tiling.root, states: layout.tiling.states, stackLimit: policy.maximumTileStack),
+                        strip: bounds.map { bounds in layout.strip.fitted(to: bounds.size, policy: policy.strip) } ?? layout.strip)
                 }
                 var updated = workspace
                 updated.stripMotion = nil
@@ -76,27 +71,27 @@ extension DesktopState {
             seed(workspaceMembers(key), in: key)
         }
         let layout = layoutChanged ? reconcileVisibleWorkspaces() : []
-        let accentChanged = previous.overlays.accent != next.overlays.accent
-        let navigation =
-            !layoutChanged && (accentChanged || previous.overlays.navigation != next.overlays.navigation)
-            ? displays.map { display in DesktopEffect.refreshWorkspaceNavigation(workspaceKey(on: surfaceKey(for: display))) } : []
-        let border = accentChanged || previous.overlays.focusBorder != next.overlays.focusBorder ? [focusBorder] : []
-        let preview = interactionMode[case: \.radial].map { showRadial($0) } ?? []
-        let switcher = previous.policy == next.policy ? [] : refreshSwitcher(force: true)
-        return steering + layout + navigation + border + preview + switcher
+        return steering + layout
+    }
+
+    private mutating func observe(_ applications: [SwitcherApplication]) -> [DesktopEffect] {
+        self.applications = applications
+        return []
     }
 
     private mutating func observeFrontmost(_ pid: pid_t?) -> [DesktopEffect] {
-        let previous = exchange(&frontmostPID, with: pid)
-        let clear = focusedWindowID.flatMap { windows[$0]?.pid } == pid ? [] : observeFocus(nil)
-        return clear + (previous == pid ? [] : refreshSwitcher())
+        frontmostPID = pid
+        return focusedWindowID.flatMap { windows[$0]?.pid } == pid ? [] : observeFocus(nil)
     }
 
     private mutating func shutdown() -> [DesktopEffect] {
         pendingWorkspacePlacement = nil
         activeGesture = nil
         pendingActivation = nil
-        return exitInteractionMode() + restoreStashOnShutdown() + [.hideFocusBorder, .hideWorkspaceNavigation]
+        hover = HoveredWindow()
+        let restored = exitInteractionMode() + restoreStashOnShutdown()
+        layoutWorkspaces.keys.forEach { key in layoutWorkspaces[key]?.stripMotion = nil }
+        return restored
     }
 
     // --- [INPUT]
@@ -106,20 +101,21 @@ extension DesktopState {
         case (.hotKey(let id, let shortcut, .pressed), _):
             bindings.link(for: shortcut).flatMap { link in link.id == id ? link : nil }.map { link in
                 switch link.command {
-                case .switcherMove where interactionMode[case: \.switcher]?.input.hold != nil, .switcherAction where interactionMode[case: \.switcher]?.input.hold != nil: []
+                case .switcher(.move) where interactionMode[case: \.switcher]?.input.hold != nil, .switcher(.perform) where interactionMode[case: \.switcher]?.input.hold != nil: []
                 default: executeKey(link)
                 }
             } ?? []
         case (.hotKey(let id, let shortcut, .cancelled), .switcher(let current)): current.input.hold?.bindingID == id && current.input.hold?.shortcut == shortcut ? cancelSwitcher() : []
-        case (.hotKey, _), (.hotKeyAvailabilityChanged, _): []
-        case (.keyChord(let shortcut), _): bindings.link(for: shortcut).map { link in executeKey(link) } ?? []
-        case (.switcherKey(let event), _): switcherKey(event)
+        case (.hotKey, _), (.hotKeyAvailabilityChanged, _), (.eventTapCutOff, _), (.eventTapRestored, _): []
+        case (.keyChord(let shortcut), _): bindings.link(matching: shortcut).map { link in executeKey(link) } ?? []
+        case (.switcher(let event), _): steerSwitcher(event)
         case (.modifierTrigger(let trigger), _): steerRadial(trigger.phase, at: trigger.cursorLocation, movement: nil, modifiers: trigger.activeModifiers)
         case (.radialCycleAdvance, _): advanceRadial()
         case (.mouseTrigger(let mouse), _): steerRadial(mouse.phase, at: mouse.location, movement: mouse.delta, modifiers: mouse.modifiers)
         case (.trackpadGesture(let gesture), _): steer(gesture)
         case (.pointerMoved(let location, _), .radial): moveRadial(to: location)
-        case (.pointerMoved(let location, let timestamp), .idle), (.pointerMoved(let location, let timestamp), .swiping): hoverStash(at: location, time: timestamp)
+        case (.pointerMoved(let location, let timestamp), .idle): hoverStash(at: location, time: timestamp) + hoverWindow(at: location)
+        case (.pointerMoved(let location, let timestamp), .swiping): hoverStash(at: location, time: timestamp)
         case (.pointerMoved, .dragging), (.pointerMoved, .switcher), (.pointerMoved, .zoneEditing), (.pointerMoved, .capturingWorkspace): []
         case (.dragHover(let hover), _): dragHover(hover)
         }

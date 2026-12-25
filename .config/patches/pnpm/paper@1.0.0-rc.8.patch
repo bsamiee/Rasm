@@ -1,3 +1,33 @@
+diff --git a/dist/esm/offset/round.js b/dist/esm/offset/round.js
+index bcb9762..e64cf7b 100644
+--- a/dist/esm/offset/round.js
++++ b/dist/esm/offset/round.js
+@@ -18,7 +18,7 @@ import { Size } from "../basic/Size.js";
+ import { createArcThrough, createEllipse, createRegion, getCurvature, getCurveLength, getCurvePart, getCurveTangent } from "../values/index.js";
+ import { getCuspTimes, getEvolute, getOffsetSegments, getTurn, isThin, joinSides } from "./curves.js";
+ import { Sweep } from "./sweep.js";
+-const { abs, cos, max, PI } = Math;
++const { abs, cos, max, min, PI } = Math;
+ export class RoundSweep extends Sweep {
+     // Makes segments smooth that are so within the tolerance, which moves the
+     // curves less than it, as their joins would only add slivers, and their
+@@ -178,7 +178,15 @@ export class RoundSweep extends Sweep {
+             : new Point(curve[0], curve[1]);
+         const normal = new Point(-tangent.y, tangent.x).multiply(radius);
+         if (cap === 'round') {
+-            this.#addSector(point, normal, normal.negate(), tangent);
++            // Widen the cap into the part, as joins are, so that it overlaps the
++            // part rather than sharing an edge that the union can lose it by.
++            // The caps of a short part stay clear of each other or cross, as
++            // they would cancel where they end at the same points:
++            const { tolerance } = this.stroke;
++            const length = getCurveLength(curve);
++            const reach = length < tolerance ? tolerance : min(tolerance, length / 4);
++            const widening = (reach / radius * 180) / PI;
++            this.#addSector(point, normal.rotate(widening), normal.negate().rotate(-widening), tangent);
+         }
+         else if (cap === 'square') {
+             const ahead = tangent.multiply(radius);
 diff --git a/dist/esm/values/arcs.js b/dist/esm/values/arcs.js
 index 64d608f..433b3ab 100644
 --- a/dist/esm/values/arcs.js

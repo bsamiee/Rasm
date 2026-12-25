@@ -1,10 +1,15 @@
 public import CasePaths
 public import CoreGraphics
 public import Encoding
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@ErrorStorage(CGError.self, value: \.rawValue) public struct GraphicsStatus: StatusCode {
+@MemberwiseInit(.public) public struct GraphicsStatus: StatusCode {
+    public static let errorDomain = "CGError"
+
+    @Init(label: "_") public let code: CGError
+
     public var name: String {
         switch code {
         case .success: "kCGErrorSuccess"
@@ -23,17 +28,21 @@ public import Encoding
     }
 }
 
-@ErrorStorage public struct DesktopError: DomainError, Hashable {
+@CasePathable @DomainError public enum DesktopError: Hashable {
+    case graphics(Call, GraphicsStatus)
+    case size(Call, expected: Int, read: Int)
+    case unsupported(Display.Mode, on: Display.ID)
+
     public enum Call: String, Equatable, Sendable {
         case activeDisplays = "CGGetActiveDisplayList"
         case onlineDisplays = "CGGetOnlineDisplayList"
         case displaysAtPoint = "CGGetDisplaysWithPoint"
         case displaysInRect = "CGGetDisplaysWithRect"
         case reconfigurationCallback = "CGDisplayRegisterReconfigurationCallback"
-    }
-
-    @CasePathable @ErrorReason public enum Reason: Equatable, Hashable {
-        case graphics(Call, GraphicsStatus)
-        case size(Call, expected: Int, read: Int)
+        case beginConfiguration = "CGBeginDisplayConfiguration"
+        case configureMode = "CGConfigureDisplayWithDisplayMode"
+        case configureOrigin = "CGConfigureDisplayOrigin"
+        case configureMirror = "CGConfigureDisplayMirrorOfDisplay"
+        case completeConfiguration = "CGCompleteDisplayConfiguration"
     }
 }

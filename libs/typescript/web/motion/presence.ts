@@ -1,10 +1,10 @@
-import { Array, Record, Schema, SchemaGetter } from 'effect';
-import { Command, Renderer, UiSchema } from 'effect/ui';
+import { Array, Effect, Record, Schema, SchemaGetter } from 'effect';
+import { Command, Component, Mount, Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Offset = Schema.Struct({ opacity: Schema.optionalKey(Schema.Finite), x: Schema.optionalKey(Schema.String), y: Schema.optionalKey(Schema.String), scale: Schema.optionalKey(Schema.Finite), rotate: Schema.optionalKey(Schema.String), filter: Schema.optionalKey(Schema.String) });
+const Keyframe = Schema.Struct({ opacity: Schema.optionalKey(Schema.Finite), x: Schema.optionalKey(Schema.String), y: Schema.optionalKey(Schema.String), scale: Schema.optionalKey(Schema.Finite), rotate: Schema.optionalKey(Schema.String), filter: Schema.optionalKey(Schema.String) });
 
 const Events = UiSchema.TaggedEnum({ Settled: {} });
 
@@ -12,19 +12,30 @@ const Events = UiSchema.TaggedEnum({ Settled: {} });
 
 const Item = Renderer.ref('PresenceItem');
 
-const properties = (side: 'enter' | 'exit', offset: typeof Offset.Type) => Record.fromEntries(Object.entries(offset).map(([property, value]) => [`--${side}-${property}`, `${value}`] as const));
+const Stagger = Mount.make('PresenceStagger', { args: { index: Schema.Int, count: Schema.Int }, beforeCommit: true }, (node, { index, count }) =>
+    Effect.sync(() => {
+        const style = node instanceof HTMLElement || node instanceof SVGElement ? node.style : undefined;
+        style?.setProperty('--stagger-index', `${index}`);
+        style?.setProperty('--stagger-count', `${count}`);
+        return Component.noop;
+    }),
+);
+
+const properties = (side: 'enter' | 'exit', keyframe: typeof Keyframe.Type) => Record.fromEntries(Object.entries(keyframe).map(([property, value]) => [`--${side}-${property}`, `${value}`] as const));
 
 const Presence = {
-    Offset,
-    style: ({ enter = {}, exit = {} }: { readonly enter?: typeof Offset.Type; readonly exit?: typeof Offset.Type }): Html.Style => ({ ...properties('enter', enter), ...properties('exit', exit) }),
+    Keyframe,
+    style: ({ enter = {}, exit = {} }: { readonly enter?: typeof Keyframe.Type; readonly exit?: typeof Keyframe.Type }): Html.Style => ({ ...properties('enter', enter), ...properties('exit', exit) }),
     of: <A, I>({ item, key }: { readonly item: Schema.Codec<A, I>; readonly key: (item: A) => string }) => {
         const Items = Schema.Array(item);
         const Leaving = Schema.Struct({ key: Schema.String, item, after: Schema.NullOr(Schema.String) });
         const Message = UiSchema.TaggedEnum({ Changed: { previous: Items }, Left: { key: Schema.String } });
-        const arrange = (items: readonly A[], held: readonly (typeof Leaving.Type)[]) => {
+        const draw = (items: readonly A[], held: readonly (typeof Leaving.Type)[], waits: boolean) => {
             const followers = Map.groupBy(held, ({ after }) => after);
             const behind = (anchor: string | null) => (followers.get(anchor) ?? []).map((entry) => ({ key: entry.key, item: entry.item, leaving: true }));
-            return [...behind(null), ...items.flatMap((each) => [{ key: key(each), item: each, leaving: false }, ...behind(key(each))])];
+            const staying = items.map((each) => ({ key: key(each), item: each, leaving: false }));
+            const shown = [...behind(null), ...staying.flatMap((entry) => [entry, ...behind(entry.key)])];
+            return waits && held.length > 0 ? shown.filter((entry) => entry.leaving) : shown;
         };
         return Html.component({
             name: 'Presence',
@@ -37,13 +48,15 @@ const Presence = {
             onPropsChange: (_, { items }) => Message.Changed({ previous: items }),
             update: {
                 Changed: ($, { previous }) => {
-                    const present = new Set($.props.items.map(key));
-                    const held = new Set(previous.map(key));
+                    const { items, wait = false } = $.props;
+                    const present = new Set(items.map(key));
                     const known = new Set($.model.leaving.map((entry) => entry.key));
-                    const shown = arrange(previous, $.model.leaving);
+                    const shown = draw(previous, $.model.leaving, wait);
                     const anchors = Array.scan<(typeof shown)[number], string | null>(shown, null, (anchor, entry) => (present.has(entry.key) ? entry.key : anchor));
                     const leaving = Array.zip(shown, anchors).flatMap(([entry, after]) => (present.has(entry.key) ? [] : [{ key: entry.key, item: entry.item, after }]));
-                    return $.set({ entered: $.props.items.map(key).filter((each) => !held.has(each)), leaving }).run(...leaving.flatMap((entry) => (known.has(entry.key) ? [] : [Command.map(HtmlCommand.WaitForAnimations.make({ ref: Item.at(entry.key) }), () => Message.Left({ key: entry.key }))])));
+                    const kept = new Set(wait && leaving.length > 0 ? [] : shown.map((entry) => entry.key));
+                    const exits = leaving.filter((entry) => !known.has(entry.key)).map((entry) => Command.map(HtmlCommand.WaitForAnimations.make({ ref: Item.at(entry.key) }), () => Message.Left({ key: entry.key })));
+                    return $.set({ entered: [...present].filter((each) => !kept.has(each)), leaving }).run(...exits);
                 },
                 Left: ($, { key: left }) => {
                     const leaving = $.model.leaving.filter((entry) => entry.key !== left);
@@ -52,13 +65,14 @@ const Presence = {
             },
             parts: (p, { entered, leaving }) => {
                 const { items, wait = false } = p.props;
-                const shown = arrange(items, leaving);
-                const added = new Set(entered);
+                const order = new Map(entered.map((each, index) => [each, index]));
                 return {
-                    items: wait && leaving.length > 0 ? shown.filter((entry) => entry.leaving) : shown,
-                    item: p.part((b, entry: Omit<(typeof shown)[number], 'item'>) => {
+                    items: draw(items, leaving, wait),
+                    item: p.part((b, entry: Omit<ReturnType<typeof draw>[number], 'item'>) => {
+                        const index = order.get(entry.key);
                         const exiting = entry.leaving ? '' : undefined;
-                        return b.ref(Item.at(entry.key)).attrs({ 'data-presence': added.has(entry.key) ? 'added' : 'initial', 'data-ending-style': exiting, inert: exiting });
+                        const own = b.ref(Item.at(entry.key)).attrs({ 'data-presence': index === undefined ? 'initial' : 'added', 'data-ending-style': exiting, inert: exiting });
+                        return index === undefined || entered.length === items.length ? own : own.onMount(Stagger({ index, count: entered.length }));
                     }),
                 };
             },

@@ -1,0 +1,9 @@
+id: no-empty-literal-comparison
+valid:
+    - '@Test func reads() { #expect(rows == []) }'
+    - 'func isIdle() -> Bool { rows.isEmpty }'
+    - 'func isIdle() -> Bool { session?.rows == [] }'
+    - 'func isIdle() -> Bool { rows == [first] }'
+invalid:
+    - 'func isIdle() -> Bool { rows == [] }'
+    - 'func isIdle() -> Bool { rows.names != [:] }'

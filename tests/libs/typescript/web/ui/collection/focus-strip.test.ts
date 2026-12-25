@@ -1,4 +1,5 @@
 import { assert, it } from '@effect/vitest';
+import { Hover } from '@rasm/web-interaction/pointer/hover';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Option, Schema } from 'effect';
 import { Html } from 'effect/ui/html';
@@ -85,6 +86,7 @@ it('renders windowed focus strip items with overflow counts and emits selection 
                 p.overflowEnd(h.button).children(`${p.window.afterCount}`),
             ),
     });
+    scene.expectMount(Hover({ item: 'data-focus-strip-item', current: 'A' }));
     scene.expect(Locator.attr('data-focus-strip')).toHaveAttribute('data-overflow-end', '2');
     scene.expect(Locator.attr('data-focus-strip-overflow', 'start')).toBeDisabled();
     scene.expect(Locator.attr('data-focus-strip-overflow', 'end')).toBeDisabled(false);
@@ -96,36 +98,11 @@ it('renders windowed focus strip items with overflow counts and emits selection 
     scene.keydown(listbox, 'Enter').emitted({ _tag: 'Activated', id: 'A', value: 'A', index: 0 });
 });
 
-it('arms focus strip pointer selection only after genuine movement and locks on keyboard step', () => {
-    const scene = HtmlScene.start(Strip, strip, { elements: Html.vocabulary, view: (p, h) => p.root(h.div).children(p.items.map((entry) => p.item(h.div.key(entry.id), entry).children(entry.label))) });
-    const listbox = HtmlLocator.role('listbox', { name: 'Open tabs' });
-    const tabB = HtmlLocator.role('option', { name: 'Tab B' });
-    const tabC = HtmlLocator.role('option', { name: 'Tab C' });
-    scene.fire(tabB, 'pointerenter');
-    assert.deepStrictEqual(scene.current.emitted, []);
-    scene.fire(listbox, 'pointermove', { x: 10, y: 20 });
-    scene.fire(listbox, 'pointermove', { x: 10, y: 20 });
-    scene.fire(tabB, 'pointerenter');
-    assert.deepStrictEqual(scene.current.emitted, []);
-    scene.fire(listbox, 'pointermove', { x: 10, y: 28 });
-    scene.fire(tabB, 'pointerenter').emitted({ _tag: 'SelectionChanged', selection: Option.some({ id: 'B', index: 1 }) });
-    scene.keydown(listbox, 'ArrowLeft').emitted({ _tag: 'SelectionChanged', selection: Option.some({ id: 'A', index: 0 }) });
-    scene.fire(tabC, 'pointerenter');
-    assert.deepStrictEqual(scene.current.emitted, []);
-});
-
 it.effect('checks FocusStrip invariants across generated stories with Story.check', () =>
     Story.check(Strip, strip, {
         seed: 2030,
         runs: 40,
-        messages: Schema.TaggedUnion({
-            Stepped: { delta: Schema.Literals([-1, 1]) },
-            Paged: { direction: Schema.Literals([-1, 1]) },
-            JumpedEdge: { edge: Schema.Literals(['start', 'end']) },
-            PointerMoved: { x: Schema.Literals([10, 20]), y: Schema.Literal(10) },
-            Selected: { id: Schema.Literals(rows), source: Schema.Literals(['keyboard', 'pointer']) },
-            ActivatedCurrent: {},
-        }),
+        messages: Schema.TaggedUnion({ Stepped: { delta: Schema.Literals([-1, 1]) }, Paged: { direction: Schema.Literals([-1, 1]) }, JumpedEdge: { edge: Schema.Literals(['start', 'end']) }, Selected: { id: Schema.Literals(rows) }, ActivatedCurrent: {} }),
         invariant: ({ model }) => {
             const activeIndex = Option.match(model.activeId, { onNone: () => -1, onSome: (id) => strip.items.findIndex((entry) => entry.id === id) });
             assert.strictEqual(model.window.beforeCount, model.window.start);

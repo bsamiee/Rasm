@@ -10,7 +10,7 @@ const HOSTS = ['darwin', 'win32'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Marker = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ manifestVersion: Schema.Unknown, host: Schema.Unknown, addon: Schema.optionalKey(Schema.Unknown) })));
+const decodeMarker = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ manifestVersion: Schema.Unknown, host: Schema.Unknown, addon: Schema.optionalKey(Schema.Unknown) })));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ const plugin = Plugin({
         (file) =>
             FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, file))).pipe(
                 Effect.flatMap((text) =>
-                    Option.match(Marker(text), {
+                    Option.match(decodeMarker(text), {
                         onNone: () => Effect.succeed({}),
                         onSome: ({ addon }) =>
                             NxWorkspace.decode(

@@ -1,0 +1,199 @@
+private import AVFAudio
+internal import Concurrency
+internal import Containers
+internal import Encoding
+public import Foundation
+public import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@CaseDescription public enum SoundSource: Hashable, Sendable {
+    case file(URL)
+    case pcm(SoundSamples)
+    case synthesized(SoundSynthesis)
+}
+
+public struct SoundSamples: Hashable, Sendable {
+    public let samples: [Float]
+    public let sampleRate: Double
+
+    public init?(samples: [Float], sampleRate: Double) {
+        switch sampleRate {
+        case 0... where sampleRate > 0 && sampleRate.isFinite && !samples.isEmpty && samples.allSatisfy(\.isFinite):
+            self.samples = samples
+            self.sampleRate = sampleRate
+        default: return nil
+        }
+    }
+}
+
+public actor SoundEffectPlayer {
+    private struct Voice {
+        struct Playback {
+            let id: UInt64
+            let completion: AsyncStream<Void>.Continuation
+        }
+
+        let node: AVAudioPlayerNode
+        var format: AVAudioFormat?
+        var playback: Playback?
+
+        mutating func stop() {
+            let active = playback.take()
+            node.stop()
+            active?.completion.finish()
+        }
+    }
+
+    public static let shared = SoundEffectPlayer()
+
+    private let engine: AVAudioEngine
+    private let poolCapacity: Int
+    private let maximumDuration: Duration
+    private let playsInterfaceSounds: @Sendable () -> Bool
+    private var voices: [Voice] = []
+    private var playbackSequence: UInt64 = 0
+    private var buffers: BoundedCache<SoundSource, AVReadOnlyAudioPCMBuffer>?
+
+    public init(
+        poolSize: Int = 8, maximumDuration: Duration = .seconds(10), maximumCacheCount: Int = 32,
+        playsInterfaceSounds: @escaping @Sendable () -> Bool = { UserDefaults.standard.object(forKey: "com.apple.sound.uiaudio.enabled") as? Bool ?? true }
+    ) {
+        let engine = AVAudioEngine()
+        engine.isAutoShutdownEnabled = true
+        self.engine = engine
+        poolCapacity = max(1, poolSize)
+        self.maximumDuration = max(.zero, maximumDuration)
+        self.playsInterfaceSounds = playsInterfaceSounds
+        buffers = maximumCacheCount > 0 ? BoundedCache(capacity: maximumCacheCount) : nil
+    }
+
+    isolated deinit { stopAll() }
+
+    public func preload(_ source: SoundSource) throws(InterfaceError) { _ = try loadBuffer(for: source) }
+
+    public func play(_ source: SoundSource, volume: Float = 1.0, pan: Float = 0.0, policy: Motion.Policy = .system, isContent: Bool = false) async throws(InterfaceError) {
+        switch policy != .disabled && (isContent || playsInterfaceSounds()) {
+        case true: try await performPlay(source, volume: volume, pan: pan)
+        case false: ()
+        }
+    }
+
+    private func performPlay(_ source: SoundSource, volume: Float, pan: Float) async throws(InterfaceError) {
+        try InterfaceError.checkCancellation()
+        let buffer = try loadBuffer(for: source)
+        let index = try acquireVoice(for: buffer.format)
+        let node = voices[index].node
+        try Self.driving { try (engine.isRunning ? nil : engine)?.start() }
+        try InterfaceError.checkCancellation()
+        playbackSequence &+= 1
+        let id = playbackSequence
+        let (completion, continuation) = AsyncStream.makeStream(of: Void.self)
+        voices[index].playback = Voice.Playback(id: id, completion: continuation)
+        defer {
+            switch voices[index].playback {
+            case let active? where active.id == id: voices[index].stop()
+            default: ()
+            }
+        }
+
+        node.volume = volume.isFinite ? min(max(volume, 0), 1) : 1
+        node.pan = pan.isFinite ? min(max(pan, -1), 1) : 0
+        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { continuation.finish() }
+        try Self.driving { try node.playAudio() }
+        var iterator = completion.makeAsyncIterator()
+        _ = await iterator.next(isolation: self)
+        try InterfaceError.checkCancellation()
+    }
+
+    private func loadBuffer(for source: SoundSource) throws(InterfaceError) -> AVReadOnlyAudioPCMBuffer {
+        switch buffers?[source] {
+        case let buffer?: return buffer
+        case nil:
+            let buffer = try readBuffer(for: source)
+            buffers?[source] = buffer
+            return buffer
+        }
+    }
+
+    private func readBuffer(for source: SoundSource) throws(InterfaceError) -> AVReadOnlyAudioPCMBuffer {
+        let admits = { [maximumDuration] (frames: Int64, sampleRate: Double) in Double(frames) <= (maximumDuration / .seconds(1) * sampleRate).rounded(.up) }
+        switch source {
+        case .file(let url):
+            let file = try InterfaceError.catching(AVAudioFile(forReading: url)) { (failure: any Error) in .soundFile(url, failure as NSError) }
+            return switch AVAudioFrameCount(exactly: file.length) {
+            case let frameCount? where admits(file.length, file.processingFormat.sampleRate):
+                try InterfaceError.catching(file.read(frameCount: frameCount)) { (failure: any Error) in .soundFile(url, failure as NSError) }
+            default: throw InterfaceError.soundDuration(source, limit: maximumDuration)
+            }
+        case .pcm(let clip):
+            switch AVAudioFrameCount(exactly: clip.samples.count) {
+            case let frameCount? where admits(Int64(clip.samples.count), clip.sampleRate):
+                let audio = AVAudioFormat(standardFormatWithSampleRate: clip.sampleRate, channels: 1).flatMap { format in AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) }
+                switch audio {
+                case let audio?:
+                    audio.frameLength = frameCount
+                    switch unsafe audio.mutableChannelData(0) {
+                    case .float(var channel): _ = channel.withUnsafeMutableBufferPointer { storage in unsafe storage.update(fromContentsOf: clip.samples) }
+                    default: throw InterfaceError.soundBuffer(clip)
+                    }
+                    return unsafe AVReadOnlyAudioPCMBuffer(unsafeRetaining: audio)
+                case nil: throw InterfaceError.soundBuffer(clip)
+                }
+            default: throw InterfaceError.soundDuration(source, limit: maximumDuration)
+            }
+        case .synthesized(let recipe):
+            switch recipe.duration <= maximumDuration ? recipe.samples() : nil {
+            case let clip?: return try readBuffer(for: .pcm(clip))
+            case nil: throw InterfaceError.soundDuration(source, limit: maximumDuration)
+            }
+        }
+    }
+
+    private func acquireVoice(for format: AVAudioFormat) throws(InterfaceError) -> Int {
+        let index =
+            switch (voices.firstIndex { voice in voice.playback == nil }, voices.count < poolCapacity) {
+            case (let available?, _): available
+            case (nil, true): attachVoice()
+            case (nil, false): evictVoice()
+            }
+        switch voices[index].format {
+        case format: ()
+        default:
+            voices[index].format = nil
+            try Self.driving { try engine.connectNode(voices[index].node, to: engine.mainMixerNode, format: format) }
+            voices[index].format = format
+        }
+        return index
+    }
+
+    private func attachVoice() -> Int {
+        let node = AVAudioPlayerNode()
+        engine.attach(node)
+        voices.append(Voice(node: node))
+        return voices.count - 1
+    }
+
+    private func evictVoice() -> Int {
+        let index = voices.indices.min { lhs, rhs in (voices[lhs].playback?.id ?? 0) < (voices[rhs].playback?.id ?? 0) } ?? 0
+        voices[index].stop()
+        return index
+    }
+
+    private static func driving<Value>(_ body: () throws(any Error) -> Value) throws(InterfaceError) -> Value {
+        try InterfaceError.catching(body()) { (failure: any Error) in .audioEngine(failure as NSError) }
+    }
+
+    public func stopAll() {
+        voices.indices.forEach { voices[$0].stop() }
+        engine.stop()
+    }
+
+    public func clearCache() { buffers?.removeAll() }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var soundEffectPlayer = SoundEffectPlayer.shared }
+
+extension View { public func soundEffectPlayer(_ player: SoundEffectPlayer) -> some View { environment(\.soundEffectPlayer, player) } }

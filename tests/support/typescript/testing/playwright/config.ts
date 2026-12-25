@@ -4,31 +4,29 @@ import { defineConfig, type PlaywrightTestConfig, type Project } from '@playwrig
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const playwrightConfig = (overrides: PlaywrightTestConfig, media?: Project['use']) =>
-    defineConfig(
+const playwrightConfig = ({ engines = [], media, ...overrides }: PlaywrightTestConfig & { readonly engines?: readonly ('firefox' | 'webkit')[]; readonly media?: Project['use'] }) => {
+    process.env['PW_CHROMIUM_ATTACH_TO_OTHER'] = '1';
+    return defineConfig(
         {
-            reporter: [['html', { open: 'never' }], ...(process.env['GITHUB_ACTIONS'] === 'true' ? [['list'] as const, ['github'] as const] : [])],
-            timeout: 60_000,
-            forbidOnly: true,
+            expect: { timeout: 30_000 },
             failOnFlakyTests: true,
-            updateSnapshots: 'none',
-            use: { trace: 'retain-on-failure', screenshot: 'only-on-failure' },
+            forbidOnly: true,
+            fullyParallel: true,
             projects: [
-                { name: 'test', testMatch: '**/*.spec.ts' },
+                { name: 'chromium', testMatch: '**/*.spec.ts' },
+                ...engines.map((browserName) => ({ name: browserName, testMatch: '**/*.spec.ts', grep: /@engines/v, use: { browserName } })),
                 ...(media === undefined
                     ? []
-                    : [
-                          {
-                              name: 'media',
-                              testMatch: '**/*.media.ts',
-                              ...(process.env['PLAYWRIGHT_OUTPUT_DIR'] !== undefined && { outputDir: join(process.env['PLAYWRIGHT_OUTPUT_DIR'], 'media') }),
-                              use: { colorScheme: 'light' as const, locale: 'en-US', timezoneId: 'UTC', trace: 'off' as const, screenshot: 'off' as const, ...media },
-                          },
-                      ]),
+                    : [{ name: 'media', testMatch: '**/*.media.ts', ...(process.env['PLAYWRIGHT_OUTPUT_DIR'] !== undefined && { outputDir: join(process.env['PLAYWRIGHT_OUTPUT_DIR'], 'media') }), use: { colorScheme: 'light' as const, locale: 'en-US', timezoneId: 'UTC', screenshot: 'off' as const, ...media } }]),
             ],
+            reporter: [['failures'], ['html', { open: 'never', onlyFailures: true }]],
+            timeout: 120_000,
+            updateSnapshots: 'none',
+            use: { screenshot: 'only-on-failure' },
         },
         overrides,
     );
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

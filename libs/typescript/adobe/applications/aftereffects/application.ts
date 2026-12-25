@@ -4,19 +4,24 @@ import { HostObject } from '@rasm/object-model/host-object';
 import { preserve } from '@rasm/object-model/preserve';
 import type { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
+import { lookup } from '@rasm/search/lookup';
 import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
-import { Context, Effect, Layer, Option, Predicate, Record, Schema } from 'effect';
+import { Context, Deferred, Effect, Exit, flow, Layer, Option, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Class = HostObject({ name: Schema.NonEmptyString }, (value): value is abstract new () => object => Predicate.isFunction(value));
-const Identified = Schema.Struct({ id: Schema.Int });
+const HostClass = HostObject({ name: Schema.NonEmptyString }, (value): value is abstract new () => object => Predicate.isFunction(value));
+const IdKey = Schema.Struct({ id: Schema.Int });
 const Project = HostObject({ items: HostObject.Collection, itemByID: HostObject.Callable, layerByID: HostObject.Callable, toolType: Schema.mutableKey(Schema.Finite) });
-const Composition = HostObject({ ...Identified.fields, layers: HostObject.Collection, time: Schema.Finite, resolutionFactor: Schema.Tuple([Schema.Int, Schema.Int]), saveFrameToPng: HostObject.Callable });
+const Composition = HostObject({ ...IdKey.fields, layers: HostObject.Collection, time: Schema.Finite, resolutionFactor: Schema.Tuple([Schema.Int, Schema.Int]), saveFrameToPng: HostObject.Callable });
 const Application = HostObject({ project: Project, beginSuppressDialogs: HostObject.Callable, endSuppressDialogs: HostObject.Callable, beginUndoGroup: HostObject.Callable, endUndoGroup: HostObject.Callable });
-const Module = Schema.Struct({ app: Application, CompItem: Class, FolderItem: Class, FootageItem: Class, ToolType: Schema.Record(Schema.String, Schema.Finite) });
+const Templated = { templates: Schema.Array(Schema.String), applyTemplate: HostObject.Callable };
+const RenderQueueItem = HostObject({ ...Templated, ...Struct.Record(['skipFrames', 'status', 'timeSpanDuration', 'timeSpanStart'], Schema.Finite), ...Struct.Record(['onStatus', 'outputModule', 'remove'], HostObject.Callable), render: Schema.Boolean });
+const RenderQueue = HostObject({ ...Struct.Record(['item', 'queueInAME', 'renderAsync', 'stopRendering'], HostObject.Callable), items: HostObject({ add: HostObject.Callable }), numItems: Schema.Int, rendering: Schema.Boolean, lastError: Schema.String });
+const RenderModule = HostObject({ app: HostObject({ project: HostObject({ renderQueue: RenderQueue }) }), RQItemStatus: HostObject(Struct.Record(['DONE', 'ERR_STOPPED', 'USER_STOPPED'], Schema.Finite)) });
+const Module = Schema.Struct({ app: Application, CompItem: HostClass, FolderItem: HostClass, FootageItem: HostClass, ToolType: Schema.Record(Schema.String, Schema.Finite) });
 
 class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/application/AfterEffects', {
     make: Effect.map(UxpHost.require('aftereffects', Module), (module) => {
@@ -28,17 +33,17 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
                 item: Containment.kind({
                     items: ({ items }: typeof Project.Type) => items,
                     base: 1,
-                    key: Identified,
+                    key: { id: Struct.get('id') },
                     by: { id: (project, id) => project.itemByID(id) },
-                    is: Schema.is(HostObject(Identified.fields, (item): item is object => item instanceof CompItem || item instanceof FolderItem || item instanceof FootageItem))<object>,
+                    is: Schema.is(HostObject(IdKey.fields, (item): item is object => item instanceof CompItem || item instanceof FolderItem || item instanceof FootageItem))<object>,
                     owner: () => app.project,
                 }),
                 layer: Containment.kind({
                     items: ({ layers }: typeof Composition.Type) => layers,
                     base: 1,
-                    key: Identified,
-                    by: { id: (composition, id) => Option.getOrUndefined(Option.liftPredicate(app.project.layerByID(id), (layer) => isPlaced(layer) && layer.containingComp.id === composition.id)) },
-                    is: Schema.is(Schema.Struct({ ...Identified.fields, containingComp: Schema.instanceOf(CompItem) }))<object>,
+                    key: { id: Struct.get('id') },
+                    by: { id: (composition, id) => Option.getOrUndefined(Option.liftPredicate(app.project.layerByID(id), (layer) => isLayer(layer) && layer.containingComp.id === composition.id)) },
+                    is: isLayer<object>,
                     owner: ({ containingComp }) => containingComp,
                 }),
             }),
@@ -67,14 +72,70 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
             ),
         );
     static readonly execute = (code: string, label: string) => AfterEffects.use(({ containment }) => containment.evaluate(code, { step: (call) => AfterEffects.commit(label, call) }));
-    static readonly render = Effect.fnUntraced(function* (target: Specifier, { nativePath }: Pick<File, 'nativePath'>, { time, resolutionFactor = [1, 1] }: Partial<Pick<typeof Composition.Type, 'time' | 'resolutionFactor'>> = {}) {
+    static readonly resolveComposition = Effect.fnUntraced(function* (target: Specifier) {
         const { containment, CompItem } = yield* AfterEffects;
-        const composition = yield* Effect.flatMap(containment.resolve(target), (found) => Effect.mapError(decodeComposition(found), SearchError.from({ _tag: 'Missing' }, CompItem.name, { query: target.path })));
+        return yield* Effect.mapError(decodeComposition(yield* containment.resolve(target)), SearchError.from({ _tag: 'Missing' }, CompItem.name, { query: target.path }));
+    });
+    static readonly render = Effect.fnUntraced(function* (target: Specifier, { nativePath }: Pick<File, 'nativePath'>, { time, resolutionFactor = [1, 1] }: Partial<Pick<typeof Composition.Type, 'time' | 'resolutionFactor'>> = {}) {
+        const composition = yield* AfterEffects.resolveComposition(target);
         const refused = ObjectModelError.refused(`saveFrameToPng to ${nativePath}`);
         yield* preserve(composition, { resolutionFactor });
         const deferred = yield* Effect.try({ try: (): unknown => composition.saveFrameToPng(time ?? composition.time, nativePath), catch: refused }).pipe(Effect.flatMap((value) => Effect.mapError(decodeDeferred(value), refused)));
         yield* Effect.try({ try: () => deferred.wait(), catch: refused });
     }, Effect.scoped);
+    static readonly exportComposition = Effect.fnUntraced(
+        function* (
+            target: Specifier,
+            { nativePath }: Pick<File, 'nativePath'>,
+            {
+                renderSettings,
+                outputModule,
+                queueInAME,
+                ...frames
+            }: Partial<Pick<typeof RenderQueueItem.Type, 'skipFrames' | 'timeSpanDuration' | 'timeSpanStart'>> & { readonly renderSettings?: string | undefined; readonly outputModule?: string | undefined; readonly queueInAME?: { readonly start: boolean } | undefined } = {},
+        ) {
+            const composition = yield* AfterEffects.resolveComposition(target);
+            const { app, RQItemStatus } = yield* UxpHost.require('aftereffects', RenderModule);
+            const { renderQueue } = app.project;
+            const subject = `export of ${target.path} to ${nativePath}`;
+            const refused = ObjectModelError.refused(subject);
+            const call = <A>(member: () => A) =>
+                Effect.try({ try: member, catch: refused }).pipe(
+                    Effect.filterOrFail(
+                        (answer) => answer !== false,
+                        () => refused(),
+                    ),
+                );
+            yield* renderQueue.rendering ? ObjectModelError.unavailable('render queue, while it renders')() : Effect.void;
+            const queued = yield* call(() => Array.from({ length: renderQueue.numItems }, (_, index) => renderQueue.item(index + 1))).pipe(Effect.flatMap(decodeQueueItems));
+            yield* Effect.forEach(
+                queued.filter(({ render }) => render),
+                (other) => preserve(other, { render: false }),
+            );
+            const item = yield* Effect.acquireRelease(call(() => renderQueue.items.add(composition)).pipe(Effect.flatMap(decodeQueueItem)), (added) => Effect.orDie(call(() => added.remove())));
+            const output = yield* call(() => item.outputModule(1)).pipe(Effect.flatMap(decodeOutputModule));
+            const templates = [
+                { owner: item, kind: 'render settings template', name: renderSettings },
+                { owner: output, kind: 'output module template', name: outputModule },
+            ];
+            yield* Effect.forEach(templates, ({ owner, kind, name }) => (name === undefined ? Effect.void : lookup(owner.templates, { subject: kind, name, names: (template) => [template] }).pipe(Effect.flatMap((template) => call(() => owner.applyTemplate(template))))));
+            yield* call(() => [Object.assign(item, frames), Object.assign(output, { file: nativePath })]);
+            const ended = yield* Deferred.make<void, ObjectModelError>();
+            const outcomes: Record.ReadonlyRecord<string, Effect.Effect<void, ObjectModelError>> = { [RQItemStatus.DONE]: Effect.void, [RQItemStatus.ERR_STOPPED]: Effect.failSync(() => refused(renderQueue.lastError)), [RQItemStatus.USER_STOPPED]: Effect.failSync(ObjectModelError.from({ _tag: 'Cancelled' }, subject)) };
+            const render = call(() => {
+                item.onStatus(() => Option.map(Record.get(outcomes, `${item.status}`), (outcome) => Deferred.doneUnsafe(ended, outcome)));
+                return renderQueue.renderAsync(false);
+            });
+            const stopped = Effect.repeat(Effect.yieldNow, { while: () => renderQueue.rendering });
+            yield* queueInAME === undefined
+                ? Effect.acquireRelease(render, (_, exit) => (Exit.hasInterrupts(exit) && renderQueue.rendering ? Effect.orDie(call(() => renderQueue.stopRendering())) : Effect.void).pipe(Effect.andThen(stopped))).pipe(Effect.andThen(Deferred.await(ended)))
+                : call(() => renderQueue.queueInAME(queueInAME.start));
+        },
+        flow(
+            Effect.catchTag('SchemaError', (cause) => ObjectModelError.refused('render queue')(cause)),
+            Effect.scoped,
+        ),
+    );
 
     // --- [TOOLS]
 
@@ -87,11 +148,8 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
     static readonly tools = AfterEffects.useSync(({ ToolType }) => Record.collect(ToolType, (id) => ({ id, label: id })));
     static readonly selectTool = (id: string) =>
         AfterEffects.use(({ app: { project }, ToolType }) =>
-            Effect.fromOption(Record.get(ToolType, id), SearchError.from({ _tag: 'Missing' }, 'tool type', { query: id, candidates: Record.keys(ToolType) })).pipe(
-                Effect.flatMap((toolType) => Effect.try({ try: () => Object.assign(project, { toolType } satisfies Partial<typeof project>), catch: ObjectModelError.refused(`tool type ${id}`) })),
-                Effect.asVoid,
-            ),
-        );
+            Effect.flatMap(lookup(Record.toEntries(ToolType), { subject: 'tool type', name: id, names: ([name]) => [name] }), ([name, toolType]) => Effect.try({ try: () => Object.assign(project, { toolType } satisfies Partial<typeof project>), catch: ObjectModelError.refused(`tool type ${name}`) })),
+        ).pipe(Effect.asVoid);
 
     // --- [LAYER]
 
@@ -102,7 +160,10 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
 
 const decodeComposition = Schema.decodeUnknownEffect(Composition);
 const decodeDeferred = Schema.decodeUnknownEffect(HostObject({ wait: HostObject.Callable }));
-const isPlaced = Schema.is(Schema.Struct({ containingComp: Identified }));
+const decodeOutputModule = Schema.decodeUnknownEffect(HostObject(Templated));
+const decodeQueueItem = Schema.decodeUnknownEffect(RenderQueueItem);
+const decodeQueueItems = Schema.decodeUnknownEffect(Schema.Array(RenderQueueItem));
+const isLayer = Schema.is(Schema.Struct({ ...IdKey.fields, containingComp: IdKey }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

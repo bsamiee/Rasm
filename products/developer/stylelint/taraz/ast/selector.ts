@@ -1,6 +1,6 @@
 import { isTokenWhitespace, tokenize } from '@csstools/css-tokenizer';
 import { resolveNestedSelector } from '@csstools/selector-resolve-nested';
-import { Array, Option, Result, Schema } from 'effect';
+import { Array, Function, Result } from 'effect';
 import type { Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { NodeText } from '#/ast/node-text';
@@ -13,33 +13,33 @@ const parser = selectorParser();
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Selector extends NodeText<Rule> {
-    static readonly #read = (rule: Rule): string => NodeText.verbatim(rule.selector, rule.raws.selector);
-    static readonly of = NodeText.cached(Selector.#read, (fields): Selector => new Selector(fields));
+    static readonly of = NodeText.cached(
+        (rule: Rule) => NodeText.verbatim(rule.selector, rule.raws.selector),
+        (fields): Selector => new Selector(fields),
+    );
 
-    readonly ast = Result.getSuccess(Result.try(() => parser.astSync(this.text)));
     readonly offset = 0;
-    #resolution?: { readonly parent: Option.Option<selectorParser.Root> | undefined; readonly ast: Option.Option<selectorParser.Root> };
+    readonly #parsed = Result.try(() => parser.astSync(this.text));
+    readonly #nested = Function.memoize((parent: selectorParser.Root) => Result.flatMap(this.#parsed, (own) => Result.try(() => resolveNestedSelector(own, parent))));
+    readonly ast = Result.getOrUndefined(this.#parsed);
+
+    get #resolution(): Result.Result<selectorParser.Root, unknown> {
+        const [owner] = Nodes.rules(this.node);
+        return owner === undefined ? this.#parsed : Result.flatMap(Selector.of(owner).#resolution, this.#nested);
+    }
+
+    get resolved(): selectorParser.Root | undefined {
+        return Result.getOrUndefined(this.#resolution);
+    }
 
     protected write(text: string): void {
         this.node.assign({ selector: text });
     }
 
-    static #nest(own: Option.Option<selectorParser.Root>, parent: Option.Option<selectorParser.Root>): Option.Option<selectorParser.Root> {
-        return Option.flatMap(Option.all([own, parent]), ([inner, outer]) => Result.getSuccess(Result.try(() => resolveNestedSelector(inner, outer))));
-    }
-
-    get resolved(): Option.Option<selectorParser.Root> {
-        const parent = Option.map(Nodes.owner(this.node), (ancestor) => Selector.of(ancestor).resolved).pipe(Option.getOrUndefined);
-        const held = this.#resolution;
-        const current = held !== undefined && held.parent === parent ? held : { parent, ast: parent === undefined ? this.ast : Selector.#nest(this.ast, parent) };
-        this.#resolution = current;
-        return current.ast;
-    }
-
     // --- [NODES]
 
-    static nodes(container: selectorParser.Root | selectorParser.Selector | selectorParser.Pseudo): readonly selectorParser.Node[] {
-        return container.nodes.flatMap((node) => (selectorParser.isContainer(node) ? [node, ...Selector.nodes(node)] : [node]));
+    static nodes(container: selectorParser.Root | selectorParser.Selector | selectorParser.Pseudo | undefined): readonly selectorParser.Node[] {
+        return (container?.nodes ?? []).flatMap((node) => (selectorParser.isContainer(node) ? [node, ...Selector.nodes(node)] : [node]));
     }
 
     static pseudoName({ value }: selectorParser.Pseudo): string {
@@ -57,42 +57,24 @@ class Selector extends NodeText<Rule> {
     }
 
     has(...pseudos: readonly string[]): boolean {
-        return Option.exists(this.ast, (ast) => Selector.nodes(ast).some(Selector.isPseudo(...pseudos)));
+        return Selector.nodes(this.ast).some(Selector.isPseudo(...pseudos));
     }
 
     // --- [IDENTITY]
 
     get canonical(): string {
-        return this.resolved.pipe(Option.match({ onNone: () => this.node.selector, onSome: String }), normalize);
+        return normalize(String(this.resolved ?? this.node.selector));
     }
 
-    descendsFrom(ancestor: Selector): boolean {
-        return Option.exists(Option.all([this.resolved, ancestor.resolved]), ([inner, outer]) => {
-            const enclosing = [...outer.nodes, ...(outer.nodes.length > 1 ? parser.astSync(`:is(${outer.map((selector) => selector.toString().trim()).join(',')})`).nodes : [])].map((selector) => ({ text: normalize(selector.toString()), size: selector.nodes.length }));
-            return inner.nodes.every(({ nodes }) =>
-                nodes.some(
-                    (part, index) =>
-                        selectorParser.isCombinator(part) &&
-                        (part.value === ' ' || part.value === '>') &&
-                        !nodes.slice(index).some((later) => selectorParser.isCombinator(later) && later.value === '||') &&
-                        enclosing.some(({ text, size }) => {
-                            const first = Math.max(0, nodes.slice(0, index).findLastIndex(selectorParser.isCombinator) + 2 - size);
-                            return nodes.slice(first, index).some((_, shift) => first + shift + size <= index && normalize(nodes.slice(first + shift, first + shift + size).join('')) === text);
-                        }),
-                ),
-            );
-        });
-    }
-
-    families<V extends string | number>(pick: (node: selectorParser.Node) => Option.Option<{ readonly wildcard: string; readonly variant: V }>) {
-        return Array.fromOption(this.resolved)
+    families(pick: (node: selectorParser.Node) => { readonly wildcard: string; readonly variant: string | number } | undefined) {
+        return Array.fromNullishOr(this.resolved)
             .filter(({ length }) => length === 1)
             .flatMap((ast) =>
                 Selector.nodes(ast).flatMap((node, index) =>
-                    Array.fromOption(pick(node)).map(({ wildcard, variant }) => {
+                    Array.fromNullishOr(pick(node)).map(({ wildcard, variant }) => {
                         const copy = ast.clone();
                         Selector.nodes(copy)[index]?.replaceWith(selectorParser.tag({ value: wildcard, spaces: node.spaces }));
-                        return { family: normalize(copy.toString()), rule: this.node, variant, node, ast };
+                        return { family: normalize(String(copy)), rule: this.node, variant, node, ast };
                     }),
                 ),
             );
@@ -100,29 +82,20 @@ class Selector extends NodeText<Rule> {
 
     // --- [ELEMENTS]
 
+    static holds(selector: string, element: string): boolean {
+        const isListed = ({ nodes }: selectorParser.Root | selectorParser.Pseudo): boolean => nodes.some(({ nodes: [only, ...rest] }) => rest.length === 0 && ((Selector.isPseudo(element)(only) && only.length === 0) || (Selector.isPseudo(':is', ':where')(only) && isListed(only))));
+        return isListed(parser.astSync(selector));
+    }
+
     static #types(node: selectorParser.Node, scope?: ReadonlySet<string>): ReadonlySet<string> | undefined {
         const outer = selectorParser.isNesting(node) ? scope : undefined;
-        const matched = Selector.isPseudo(':is', ':where')(node) ? Selector.#subjects(node.nodes, scope) : outer;
-        return selectorParser.isTag(node) ? new Set([node.value.toLowerCase()]) : matched;
+        const listed = Selector.isPseudo(':is', ':where')(node) ? Selector.#subjects(node.nodes, scope) : outer;
+        return selectorParser.isTag(node) ? new Set([node.value.toLowerCase()]) : listed;
     }
 
     static #subjects(list: readonly selectorParser.Selector[], scope?: ReadonlySet<string>): ReadonlySet<string> | undefined {
-        const subjects = list.map(({ nodes }) =>
-            common(
-                nodes
-                    .slice(-1)
-                    .flatMap(Selector.compound)
-                    .map((node) => Selector.#types(node, scope)),
-            ),
-        );
+        const subjects = list.map(({ nodes }) => common(nodes.slice(-1).flatMap((last) => Selector.compound(last).map((node) => Selector.#types(node, scope)))));
         return subjects.length > 0 && subjects.every((types) => types !== undefined) ? new Set(subjects.flatMap((types) => [...types])) : undefined;
-    }
-
-    get subjects(): ReadonlySet<string> | undefined {
-        return this.resolved.pipe(
-            Option.map(({ nodes }) => Selector.#subjects(nodes)),
-            Option.getOrUndefined,
-        );
     }
 
     static elements(node: selectorParser.Node, scope?: ReadonlySet<string>): ReadonlySet<string> | undefined {
@@ -132,22 +105,46 @@ class Selector extends NodeText<Rule> {
         return common([...compound.map((part) => Selector.#types(part, scope)), isSubject && Selector.isPseudo(':is', ':not', ':where')(outer) ? Selector.elements(outer, scope) : undefined]);
     }
 
+    get subjects(): ReadonlySet<string> | undefined {
+        return this.resolved && Selector.#subjects(this.resolved.nodes);
+    }
+
     // --- [CONTEXT]
 
     get refines(): boolean {
-        return Option.exists(this.ast, (ast) => ast.every((selector) => selector.some(selectorParser.isNesting) && !selector.some((node) => selectorParser.isCombinator(node) || selectorParser.isPseudoElement(node))));
+        return this.ast?.every((selector) => selector.some(selectorParser.isNesting) && !selector.some((node) => selectorParser.isCombinator(node) || selectorParser.isPseudoElement(node))) === true;
     }
 
-    get direction() {
-        const directions = Array.fromOption(this.resolved).flatMap((ast) => ast.map(({ nodes }) => Array.findFirst(nodes.slice(-1).flatMap(Selector.compound), (node) => (Selector.isPseudo(':dir')(node) ? Option.liftPredicate(node.nodes.toString().trim().toLowerCase(), isDirection) : Option.none()))));
-        return Option.flatMap(Option.all(directions), (found) => Option.filter(Array.head(found), (first) => found.every((direction) => direction === first)));
+    get isDirected(): boolean {
+        const [direction, ...others] =
+            this.resolved?.map(({ nodes }) =>
+                String(nodes.slice(-1).flatMap(Selector.compound).find(Selector.isPseudo(':dir'))?.nodes)
+                    .trim()
+                    .toLowerCase(),
+            ) ?? [];
+        return (direction === 'ltr' || direction === 'rtl') && others.every((other) => other === direction);
+    }
+
+    descendsFrom(ancestor: Selector): boolean {
+        const outer = ancestor.resolved?.nodes ?? [];
+        const listed = outer.length > 1 ? parser.astSync(`:is(${outer.map((selector) => String(selector).trim()).join(',')})`).nodes : [];
+        const enclosing = [...outer, ...listed].map((selector) => ({ text: normalize(String(selector)), size: selector.length }));
+        return (
+            this.resolved?.every(({ nodes }) => {
+                const column = nodes.findLastIndex((node) => selectorParser.isCombinator(node) && node.value === '||');
+                const ends = nodes.flatMap((node, index) => {
+                    const cut = nodes.findIndex((later, position) => position > index && selectorParser.isCombinator(later));
+                    return !selectorParser.isCombinator(node) && cut > column && (nodes[cut]?.value === ' ' || nodes[cut]?.value === '>') ? [index + 1] : [];
+                });
+                return ends.some((end) => enclosing.some(({ text, size }) => normalize(nodes.slice(Math.max(0, end - size), end).join('')) === text));
+            }) === true
+        );
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isDirection = Schema.is(Schema.Literals(['ltr', 'rtl']));
-const common = (types: readonly (ReadonlySet<string> | undefined)[]): ReadonlySet<string> | undefined => types.filter((held) => held !== undefined).reduce<ReadonlySet<string> | undefined>((held, next) => held?.intersection(next) ?? next, undefined);
+const common = (types: readonly (ReadonlySet<string> | undefined)[]): ReadonlySet<string> | undefined => types.filter((names) => names !== undefined).reduce<ReadonlySet<string> | undefined>((shared, names) => shared?.intersection(names) ?? names, undefined);
 
 const normalize = (text: string): string =>
     tokenize({ css: text })

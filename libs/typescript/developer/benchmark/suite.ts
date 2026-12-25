@@ -1,4 +1,4 @@
-import { Array, Option, Record, Schema, String, Struct } from 'effect';
+import { Array, Option, Record, Schema, SchemaGetter, String, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -24,57 +24,52 @@ const Series = Schema.Struct({
     polarity: Schema.Literals(['lower', 'higher']),
     budget: Schema.Literals(['latency', 'zero-tolerance', 'ceiling', 'instructions', 'residency']),
 });
-const traits = Struct.map(Struct.omit(Series.fields, ['rounds', 'unit']), Schema.optionalKey);
-const Reading = Schema.Union([Schema.Struct({ ...Struct.pick(Series.fields, ['rounds', 'unit']), ...traits }), Schema.Struct({ samples: Values, ...Struct.pick(Series.fields, ['unit']), ...traits })]);
-const Entry = Schema.Struct({ name: Schema.NonEmptyString, metrics: Schema.Record(Schema.String, Series), ...Struct.Record(['digest', 'error'] as const, Schema.optionalKey(Schema.String)), notes: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
+const stated = Struct.map(Struct.omit(Series.fields, ['rounds', 'unit']), Schema.optionalKey);
+const Reading = Schema.Union([Schema.Struct({ ...Series.fields, ...stated }), Schema.Struct({ samples: Values, unit: Series.fields.unit, ...stated })]);
 
-class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suite')({ ...Struct.Record(['ecosystem', 'suite'] as const, Schema.NonEmptyString), host: Host, benchmarks: Schema.Array(Entry) }) {
-    static readonly Case = Entry.mapFields(Struct.assign({ metrics: Schema.Record(Schema.String, Reading) }));
-    static readonly Measurement = Schema.Struct({
-        benchmarks: Schema.Array(Suite.Case).check(Schema.makeFilter((entries) => Array.match(Record.keys(Record.filter(Array.groupBy(entries, Struct.get('name')), ({ length }) => length > 1)), { onEmpty: () => true, onNonEmpty: (repeated) => `Benchmark names repeat: ${repeated.join(', ')}` }))),
-        host: Schema.optionalKey(Host.mapFields(Struct.map(Schema.optionalKey))),
-    });
+const inferPolarity = (metric: string): typeof Series.fields.polarity.Type => {
+    const tokens = String.noCase(metric).split(' ');
+    return !tokens.some((token) => FAULT_TOKENS.has(token)) && (tokens.some((token) => HIGHER_TOKENS.has(token)) || Array.window(tokens, 2).some(([left, right]) => HIGHER_TOKENS.has(`${left}${right}`) || (left === 'per' && (right === 'second' || right === 'sec')))) ? 'higher' : 'lower';
+};
 
-    static readonly inferPolarity = (metric: string): typeof Series.fields.polarity.Type => {
-        const tokens = String.noCase(metric).split(' ');
-        return !tokens.some((token) => FAULT_TOKENS.has(token)) && (tokens.some((token) => HIGHER_TOKENS.has(token)) || Array.window(tokens, 2).some(([left, right]) => HIGHER_TOKENS.has(`${left}${right}`) || (left === 'per' && (right === 'second' || right === 'sec')))) ? 'higher' : 'lower';
-    };
+const complete = (reading: typeof Reading.Type, metric: string): typeof Series.Type => {
+    const { unit, polarity = inferPolarity(metric), budget = 'latency', sampling = 'sampled' } = reading;
+    const rounds = 'rounds' in reading ? reading.rounds : Array.of(reading.samples);
+    const scale = unit === undefined ? undefined : TIME_UNIT_NS[unit];
+    const traits = { polarity, budget, sampling };
+    return scale === undefined
+        ? { ...traits, rounds, ...(unit !== undefined && { unit }) }
+        : {
+              ...traits,
+              unit: 'ns',
+              rounds: Array.map(
+                  rounds,
+                  Array.map((value) => value * scale),
+              ),
+          };
+};
+
+const Case = Schema.Struct({
+    name: Schema.NonEmptyString,
+    metrics: Schema.Record(Schema.String, Reading).pipe(Schema.decodeTo(Schema.Record(Schema.String, Series), { decode: SchemaGetter.transform(Record.map(complete)), encode: SchemaGetter.passthrough({ strict: false }) })),
+    ...Struct.Record(['digest', 'error'] as const, Schema.optionalKey(Schema.String)),
+    notes: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+});
+
+class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suite')({
+    ...Struct.Record(['ecosystem', 'suite'] as const, Schema.NonEmptyString),
+    host: Host,
+    benchmarks: Schema.Array(Case).check(Schema.makeFilter((entries) => Array.match(Record.keys(Record.filter(Array.groupBy(entries, Struct.get('name')), ({ length }) => length > 1)), { onEmpty: () => true, onNonEmpty: (repeated) => `Benchmark names repeat: ${repeated.join(', ')}` }))),
+}) {
+    static readonly Case = Case;
+    static readonly Measurement = Schema.Struct({ benchmarks: Suite.fields.benchmarks, host: Schema.optionalKey(Host.mapFields(Struct.map(Schema.optionalKey))) });
+
     static readonly isTiming = (metric: string, { unit = '' }: { readonly unit?: string }): boolean => unit in TIME_UNIT_NS || /(?:^|_)(?:cycles|energy_nj|ns)$/v.test(metric);
 
-    static readonly of = ({ benchmarks, host }: typeof Suite.Measurement.Type, stated: Pick<Suite, 'ecosystem' | 'suite' | 'host'>): Suite =>
-        new Suite({
-            ...stated,
-            host: { ...stated.host, ...host },
-            benchmarks: benchmarks.map((entry) => ({
-                ...(Record.isEmptyReadonlyRecord(entry.metrics) && { error: 'benchmark recorded no metrics' }),
-                ...entry,
-                metrics: Record.map(entry.metrics, ({ unit, ...reading }, metric) => {
-                    const scale = Option.fromUndefinedOr(unit).pipe(Option.flatMap((name) => Record.get(TIME_UNIT_NS, name)));
-                    const rounds = 'rounds' in reading ? reading.rounds : Array.of(reading.samples);
-                    return {
-                        polarity: Suite.inferPolarity(metric),
-                        budget: 'latency' as const,
-                        sampling: 'sampled' as const,
-                        ...Struct.pick(reading, ['polarity', 'budget', 'sampling']),
-                        rounds: Option.match(scale, {
-                            onNone: () => rounds,
-                            onSome: (factor) =>
-                                Array.map(
-                                    rounds,
-                                    Array.map((value) => value * factor),
-                                ),
-                        }),
-                        ...(unit !== undefined && { unit: Option.match(scale, { onNone: () => unit, onSome: () => 'ns' }) }),
-                    };
-                }),
-            })),
-        });
-
-    static readonly regime = (metric: string, series: typeof Series.Type): 'residency' | 'context' | 'timing' | 'zero-tolerance' | 'exact' | 'sampled' =>
+    static readonly regime = (metric: string, series: typeof Series.Type): 'context' | 'timing' | 'zero-tolerance' | 'exact' | 'sampled' =>
         Array.findFirst(
             [
-                ['residency', series.budget === 'residency'],
-                ['context', series.sampling === 'context' || /(?:^|_)(?:(?:per_)?second|per_sec|ratio|throughput)$/v.test(metric) || /\/(?:s|sec|second)$/v.test(series.unit ?? '')],
+                ['context', series.budget === 'residency' || series.sampling === 'context' || /(?:^|_)(?:(?:per_)?second|per_sec|ratio|throughput)$/v.test(metric) || /\/(?:s|sec|second)$/v.test(series.unit ?? '')],
                 ['timing', Suite.isTiming(metric, series)],
                 ['zero-tolerance', series.budget === 'zero-tolerance'],
                 ['exact', series.sampling === 'exact'],

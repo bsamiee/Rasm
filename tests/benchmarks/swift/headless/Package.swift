@@ -7,10 +7,10 @@ import PackageDescription
 let workspace = URL(filePath: "../../../..", directoryHint: .isDirectory, relativeTo: URL(filePath: Context.packageDirectory, directoryHint: .isDirectory)).standardizedFileURL
 let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPathExtension() : workspace).lastPathComponent
 
-let suites: KeyValuePairs<String, KeyValuePairs<String, [String]>> = [
-    "AppearanceBenchmarks": [workspaceIdentity: ["Color", "Encoding"]], "ConcurrencyRPCBenchmarks": [workspaceIdentity: ["Concurrency", "Encoding", "JSONRPC"]],
-    "DataBenchmarks": [workspaceIdentity: ["Encoding", "Search"]], "InterfaceBenchmarks": [workspaceIdentity: ["Interface"]],
-    "WindowLayoutBenchmarks": [workspaceIdentity: ["Desktop", "Interface"], "swift-tagged": ["Tagged"]]
+let suites: [(name: String, products: [String], resources: [Resource], exclude: [String])] = [
+    ("AppearanceBenchmarks", ["Color"], [], []), ("ConcurrencyRPCBenchmarks", ["Concurrency", "JSONRPC"], [], []),
+    ("DataBenchmarks", ["Containers", "Encoding", "Search"], [.copy("Fixtures/session.jsonl")], ["Fixtures/record-session.sh"]), ("InterfaceBenchmarks", ["Canvas", "Interface"], [], []),
+    ("WindowLayoutBenchmarks", ["Desktop"], [], [])
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -25,14 +25,13 @@ let package = Package(
     ], traits: [.trait(name: "AllocationCounting")],
     dependencies: [
         .package(path: workspace.path(percentEncoded: false)), .package(path: "../../../support/swift/BenchmarkSupport"),
-        .package(url: "https://github.com/ordo-one/benchmark", from: "1.44.1", traits: [.trait(name: "MallocInterposer", condition: .when(traits: ["AllocationCounting"]))]),
-        .package(url: "https://github.com/pointfreeco/swift-tagged", from: "0.10.0")
+        .package(url: "https://github.com/ordo-one/benchmark", from: "1.44.1", traits: [.trait(name: "MallocInterposer", condition: .when(traits: ["AllocationCounting"]))])
     ],
-    targets: suites.map { suite, packages in
+    targets: suites.map { suite in
         .executableTarget(
-            name: suite,
+            name: suite.name,
             dependencies: [.product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport")]
-                + packages.flatMap { package, names in names.map { name in Target.Dependency.product(name: name, package: package) } }, path: "Benchmarks/\(suite)",
-            swiftSettings: [.defaults, .unsafeFlags(["-Xcc", "-std=c2y", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])],
+                + suite.products.map { .product(name: $0, package: workspaceIdentity) }, path: "Benchmarks/\(suite.name)", exclude: suite.exclude, resources: suite.resources,
+            swiftSettings: [.defaults, .unsafeFlags(["-Xcc", "-std=c2y", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-fatal_warnings"])], plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
     })

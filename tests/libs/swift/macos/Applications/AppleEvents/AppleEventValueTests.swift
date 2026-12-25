@@ -1,4 +1,5 @@
 import Carbon.OpenScripting
+import CasePathsCore
 import CoreServices.AE
 import CustomDump
 internal import Encoding
@@ -40,6 +41,8 @@ private let ordinals: [(AppleEventValue.KeyForm, String, DescType, FourCharCode)
 
 private let texts: [(String, DescType)] = [("javascript", DescType(typeEnumerated)), ("Fjvs", DescType(typeEnumerated)), ("Fred", DescType(typeUnicodeText))]
 
+private let numbers: [(Double, DescType)] = [(7, DescType(typeSInt32)), (0x1p32, DescType(typeSInt64)), (-0x1p53, DescType(typeSInt64)), (2.5, DescType(typeIEEE64BitFloatingPoint))]
+
 private let integers: [(DescType, [UInt8], Double?)] = [
     (DescType(typeSInt64), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00], 0x1p53), (DescType(typeSInt64), [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00], nil),
     (DescType(typeSInt64), [0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00], 0x1p53 + 2), (DescType(typeSInt64), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80], -0x1p63),
@@ -48,7 +51,7 @@ private let integers: [(DescType, [UInt8], Double?)] = [
 ]
 
 private func makeProofFile() throws -> URL {
-    let created = try #require(TemporaryDirectory.current).appending(component: "proof.pdf")
+    let created = try TemporaryFolder.current.url.appending(component: "proof.pdf")
     try Data("A4".utf8).write(to: created)
     return URL(filePath: try #require(created.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath))
 }
@@ -109,11 +112,24 @@ struct AppleEventValueTests {
         }
     }
 
+    @Test(arguments: numbers) func sendsAnIdentifierAsTheWholeNumberItIs(number: Double, type: DescType) throws {
+        let specifier = try AppleEventValue.specifier(class: "cpar", form: .id, key: .number(number), container: .null).descriptor(as: [], in: dictionary.get())
+        let key = try #require(specifier.forKeyword(AEKeyword(keyAEKeyData)))
+        expectNoDifference(key.descriptorType, type)
+        expectNoDifference(try json(AppleEventValue(key, in: dictionary.get())), try json(.number(number)))
+    }
+
+    @Test func endsAReplyThatNestsWithoutEnd() throws {
+        let nested = (0..<512).reduce(NSAppleEventDescriptor.null()) { inner, _ in NSAppleEventDescriptor.list([inner]) }
+        let depth = sequence(first: AppleEventValue(nested, in: try dictionary.get())) { value in value.list?.first }.reduce(0) { count, _ in count + 1 }
+        #expect(depth < 256)
+    }
+
     @Test(arguments: texts) func sendsTextAsAnEnumeratorOnlyWhenItsParameterTypeDeclaresIt(text: String, type: DescType) throws {
         expectNoDifference(try AppleEventValue.text(text).descriptor(as: ["script language", "text"], in: dictionary.get()).descriptorType, type)
     }
 
-    @Test(.temporaryDirectory) func sendsAFileToAnAliasParameterAsAnAliasReadBackAsThatFile() throws {
+    @Test(.temporaryFolder) func sendsAFileToAnAliasParameterAsAnAliasReadBackAsThatFile() throws {
         let file = try makeProofFile()
         let sent = try AppleEventValue.file(file).descriptor(as: ["alias"], in: dictionary.get())
         expectNoDifference(sent.descriptorType, DescType(typeAlias))
@@ -129,7 +145,7 @@ struct AppleEventValueTests {
         expectNoDifference(try json(AppleEventValue(sent, in: dictionary.get())), try json(record))
     }
 
-    @Test(.temporaryDirectory) func readsKeywordAndBookmarkDescriptorsAsTheTypeAndFileTheyHold() throws {
+    @Test(.temporaryFolder) func readsKeywordAndBookmarkDescriptorsAsTheTypeAndFileTheyHold() throws {
         let file = try makeProofFile()
         let keyword = try #require(NSAppleEventDescriptor(descriptorType: DescType(typeKeyword), data: NSAppleEventDescriptor(typeCode: AEKeyword(pName)).data))
         let bookmark = try #require(NSAppleEventDescriptor(descriptorType: DescType(typeBookmarkData), data: file.bookmarkData()))

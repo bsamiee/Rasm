@@ -41,8 +41,8 @@ const ScatterCases = Case.make(Field, {
         },
     },
     orbit: { props: { ...dot, marks: Scatter.make({ count: 8, size: 16, heading: { first: 0, last: 360 }, radius: 90, sweep: 360, phase: 'infinite' }) } },
-    burst: { props: { ...dot, radius: 0, marks: Scatter.make({ count: 60, y: 0.9, size: { least: 5, most: 10 }, heading: { least: -130, most: -50 }, travel: { least: 200, most: 620 }, drag: 2.5, gravity: 120, spin: { least: -720, most: 720 }, fade: 0.4, phase: 'once' }) } },
-    glints: { props: { ...dot, mask: [star], radius: 0, marks: Scatter.make({ count: 12, x: { least: 0, most: 1 }, y: { least: 0, most: 1 }, size: 24, shrink: { least: 0, most: 0.6 }, offset: { least: 0, most: 1 }, spin: 75, appear: 0.4, fade: 0.4, phase: 'infinite' }) } },
+    burst: { props: { ...dot, radius: 0, marks: Scatter.make({ count: 60, y: 0.9, size: { least: 5, most: 10 }, heading: { least: -130, most: -50 }, travel: { least: 1200, most: 3600 }, drag: 6, gravity: 900, spin: { least: -360, most: 360 }, tumble: { least: 570, most: 1260 }, fade: 0.6, phase: 'once' }) } },
+    glints: { props: { ...dot, mask: [star], radius: 0, marks: Scatter.make({ count: 12, x: { least: 0, most: 1 }, y: { least: 0, most: 1 }, size: 24, shrink: { least: 0, most: 0.6 }, offset: { least: 0, most: 1 }, hop: 0.618, sway: 30, appear: 0.4, fade: 0.4, phase: 'infinite' }) } },
     towardPointer: { props: { ...dot, marks: Scatter.make({ count: 40, x: { least: 0, most: 1 }, y: { least: 0, most: 1 }, size: { least: 3, most: 8 }, pull: { least: 1, most: 40 } }) } },
 });
 

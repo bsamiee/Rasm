@@ -1,6 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, posix } from 'node:path';
-import type { ProjectGraph } from '@nx/devkit';
 import type { PlaywrightTestConfig } from '@playwright/test';
 import plugin from '@rasm/nx-playwright';
 import { clean } from '@rasm/nx/executors/clean/executor';
@@ -12,11 +11,8 @@ import { test } from '#/playwright-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const waits = ({ nodes }: ProjectGraph) =>
-    Record.map(
-        Record.filter(nodes, ({ data }) => 'test' in (data.targets ?? {})),
-        ({ data }) => (data.targets?.['test']?.dependsOn ?? []).flatMap((on) => (Predicate.isString(on) ? [] : Array.ensure(on.projects ?? []).map((project) => `${project}:${on.target}:${on.waitFor ?? 'started'}`))).toSorted(Order.String),
-    );
+const run = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) => workspace.execute(runCommands, task);
+const contents = (workspace: Workspace, files: Iterable<string>) => [...files].toSorted(Order.String).map((file) => [file, readFileSync(join(workspace.root, file), 'utf-8')] as const);
 const pngs = (files: Iterable<string>) => [...files].filter((file) => file.endsWith('.png'));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -32,12 +28,10 @@ const suites = (outputDir = suiteOutput('media'), config: PlaywrightTestConfig =
     'apps/e2e/store.media.js': drawing('tile'),
     'apps/e2e/playwright.config.js': `module.exports = ${Formatter.formatJson({ reporter: [['list']], projects: [{ name: 'suite' }, { name: 'media', testMatch: '**/*.media.js', outputDir }], ...config })};\n`,
 });
-const run = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) => workspace.execute(runCommands, task);
-const servers = (rows: Record.ReadonlyRecord<string, string>) => Record.fromEntries(Record.collect(rows, (name, server) => [[`apps/${name}/project.json`, Formatter.formatJson({ name })] as const, [`apps/${name}/playwright.config.js`, `module.exports = { webServer: ${server} };\n`] as const]).flat());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-test('runs test after the build of each project the suite depends on, and after no storybook build', async ({ workspace }) => {
+test.concurrent('runs test after the build of each project the suite depends on, and after no storybook build', async ({ workspace }) => {
     const graph = await workspace
         .write({
             'apps/e2e/package.json': '{ "name": "e2e", "nx": { "implicitDependencies": ["extension", "lib"] } }',
@@ -56,122 +50,91 @@ test('runs test after the build of each project the suite depends on, and after 
     ).toStrictEqual(['extension:build', 'lib:build']);
 });
 
-test.for([
-    { declared: 'test.only', outcome: 'fails over a focused test', settled: { status: 'rejected', reason: { errors: [{ reason: { _tag: 'Exited', code: 1 } }] } } },
-    { declared: 'test', outcome: 'passes over the same test unfocused', settled: { status: 'fulfilled', value: { success: true } } },
-])('$outcome where the config states forbidOnly false', async ({ declared, settled }, { workspace }) => {
-    const graph = await workspace.write({ 'apps/e2e/package.json': '{ "name": "e2e" }', 'apps/e2e/playwright.config.js': "module.exports = { forbidOnly: false, reporter: [['list']] };\n", 'apps/e2e/focused.spec.js': `const { test } = require('@playwright/test');\n\n${declared}('passes', () => {});\n` }).graph(plugin);
+test.concurrent('fails over a focused test where the config states forbidOnly false', async ({ workspace }) => {
+    const graph = await workspace.write({ ...suites('media', { forbidOnly: false }), 'apps/e2e/focused.spec.js': "const { test } = require('@playwright/test');\n\ntest.only('focused', () => {});\n" }).graph(plugin);
 
-    const [result] = await Promise.allSettled([run(workspace, { graph, project: 'e2e', target: 'test' })]);
-
-    expect(result).toMatchObject(settled);
+    await expect(run(workspace, { graph, project: 'e2e', target: 'test' })).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 1 } }] });
+    expect(workspace.printed).toContain("item focused with '.only' is not allowed");
 });
 
-test('waits until ready for the Nx task each reused webServer row runs, however a package manager spells it, and leaves Playwright the rows it launches', async ({ workspace }) => {
-    const graph = await workspace
-        .write(
-            servers({
-                npx: "{ command: 'npx nx run app1:serve', reuseExistingServer: true }",
-                bare: "{ command: 'nx run api:dev', reuseExistingServer: true }",
-                pnpm: "{ command: 'pnpm exec nx run app1:serve', reuseExistingServer: true }",
-                bunx: "{ command: 'bunx nx serve app1', reuseExistingServer: true }",
-                bun: "{ command: 'bun x nx serve app1', reuseExistingServer: true }",
-                yarn: "{ command: 'yarn nx dev api', reuseExistingServer: true }",
-                emptyEnv: "{ command: 'nx run app1:serve', reuseExistingServer: true, env: {} }",
-                emptyWait: "{ command: 'nx run app1:serve', reuseExistingServer: true, wait: {} }",
-                listed: "[{ command: 'nx run app1:serve', reuseExistingServer: true }, { command: 'nx run api1:serve', reuseExistingServer: true }, { command: 'nx run api2:dev', reuseExistingServer: true }, { command: 'nx run app1:serve', reuseExistingServer: true }, { command: 'nx run api3:serve', reuseExistingServer: false }]",
-                launched: "{ command: 'nx run app1:serve', reuseExistingServer: false }",
-                unstated: "{ command: 'nx run app1:serve' }",
-                stdout: "{ command: 'nx run app1:serve', reuseExistingServer: true, wait: { stdout: /ready/ } }",
-                stderr: "{ command: 'nx run app1:serve', reuseExistingServer: true, wait: { stderr: /ready/ } }",
-                env: "{ command: 'nx run app1:serve', reuseExistingServer: true, env: { PORT: '4300' } }",
-                commandless: "{ url: 'http://localhost:4300', reuseExistingServer: true }",
-                foreign: "{ command: 'npm run start', reuseExistingServer: true }",
-            }),
-        )
-        .graph(plugin);
-
-    expect(waits(graph)).toStrictEqual({
-        npx: ['app1:serve:ready'],
-        bare: ['api:dev:ready'],
-        pnpm: ['app1:serve:ready'],
-        bunx: ['app1:serve:ready'],
-        bun: ['app1:serve:ready'],
-        yarn: ['api:dev:ready'],
-        emptyEnv: ['app1:serve:ready'],
-        emptyWait: ['app1:serve:ready'],
-        listed: ['api1:serve:ready', 'api2:dev:ready', 'app1:serve:ready'],
-        launched: [],
-        unstated: [],
-        stdout: [],
-        stderr: [],
-        env: [],
-        commandless: [],
-        foreign: [],
-    });
-});
-
-test('warns, naming the command and config, about a reused row whose nx command names no task or a configuration dependsOn cannot state', async ({ workspace }) => {
+test('waits until ready for the Nx task each reused webServer row runs, however a package manager spells it, leaves Playwright the rows it launches, and names each reused row whose nx command states no task dependsOn can name', async ({ workspace }) => {
     const warn = vi.spyOn(console, 'warn').mockReturnValue(undefined);
-    const graph = await workspace
-        .write(
-            servers({
-                flagged: "{ command: 'npx nx run app1:serve --port=4200', reuseExistingServer: true }",
-                versioned: "{ command: 'npx nx@latest serve app1', reuseExistingServer: true }",
-                configured: "{ command: 'npx nx run app1:serve:production', reuseExistingServer: true }",
-                foreign: "{ command: 'npm run start', reuseExistingServer: true }",
-            }),
-        )
-        .graph(plugin);
-    const warned = warn.mock.calls.flat().toSorted(Order.String);
+    const webServer = [
+        "{ command: 'npx nx run npx:serve', reuseExistingServer: true }",
+        "{ command: 'nx run bare:dev', reuseExistingServer: true }",
+        "{ command: 'pnpm exec nx run pnpm:serve', reuseExistingServer: true }",
+        "{ command: 'bunx nx serve bunx', reuseExistingServer: true }",
+        "{ command: 'bun x nx serve bun', reuseExistingServer: true }",
+        "{ command: 'yarn nx dev yarn', reuseExistingServer: true }",
+        "{ command: 'nx run no-env:serve', reuseExistingServer: true, env: {} }",
+        "{ command: 'nx run no-wait:serve', reuseExistingServer: true, wait: {} }",
+        "{ command: 'nx run twice:serve', reuseExistingServer: true }",
+        "{ command: 'nx run twice:serve', reuseExistingServer: true }",
+        "{ command: 'nx run launched:serve', reuseExistingServer: false }",
+        "{ command: 'nx run unstated:serve' }",
+        "{ command: 'nx run stdout:serve', reuseExistingServer: true, wait: { stdout: /ready/ } }",
+        "{ command: 'nx run stderr:serve', reuseExistingServer: true, wait: { stderr: /ready/ } }",
+        "{ command: 'nx run env:serve', reuseExistingServer: true, env: { PORT: '4300' } }",
+        "{ url: 'http://localhost:4300', reuseExistingServer: true }",
+        "{ command: 'npm run start', reuseExistingServer: true }",
+        "{ command: 'npx nx run flagged:serve --port=4200', reuseExistingServer: true }",
+        "{ command: 'npx nx@latest serve versioned', reuseExistingServer: true }",
+        "{ command: 'npx nx run configured:serve:production', reuseExistingServer: true }",
+    ];
+    const graph = await workspace.write({ 'apps/e2e/package.json': '{ "name": "e2e" }', 'apps/e2e/playwright.config.js': `module.exports = { webServer: [${webServer.join()}] };\n` }).graph(plugin);
 
-    expect([waits(graph), warned.map((line) => /^(?<file>\S+): webServer command "(?<command>[^"]+)"/v.exec(String(line))?.slice(1))]).toStrictEqual([
-        { flagged: [], versioned: [], configured: [], foreign: [] },
-        [
-            ['apps/configured/playwright.config.js', 'npx nx run app1:serve:production'],
-            ['apps/flagged/playwright.config.js', 'npx nx run app1:serve --port=4200'],
-            ['apps/versioned/playwright.config.js', 'npx nx@latest serve app1'],
-        ],
+    expect(graph.nodes['e2e']?.data.targets?.['test']?.dependsOn?.filter(Predicate.isObject)).toStrictEqual([
+        { projects: ['bun', 'bunx', 'no-env', 'no-wait', 'npx', 'pnpm', 'twice'], target: 'serve', waitFor: 'ready' },
+        { projects: ['bare', 'yarn'], target: 'dev', waitFor: 'ready' },
     ]);
+    expect(warn.mock.calls.flat().map((line) => /^(?<file>\S+): webServer command "(?<command>[^"]+)"/v.exec(String(line))?.slice(1))).toStrictEqual(
+        ['npx nx run flagged:serve --port=4200', 'npx nx@latest serve versioned', 'npx nx run configured:serve:production'].map((command) => ['apps/e2e/playwright.config.js', command]),
+    );
 });
 
-test('keeps pack waiting on the reused server after test, as Nx stops a continuous task no remaining task names', async ({ workspace }) => {
+test.concurrent('keeps pack waiting on the reused server after test, as Nx stops a continuous task no remaining task names', async ({ workspace }) => {
     const graph = await workspace.write(suites(undefined, { webServer: { command: 'nx run app1:serve', reuseExistingServer: true } })).graph(plugin, OUTPUT);
 
     expect(graph.nodes['e2e']?.data.targets?.['pack']?.dependsOn?.filter(Predicate.isObject)).toStrictEqual([{ projects: ['app1'], target: 'serve', waitFor: 'ready' }]);
 });
 
-test.for([
+test.concurrent.for([
     {
-        place: 'in the folders the config states, one outside the project',
+        place: 'in the folders and files the config states, one outside the project',
         options: {},
-        files: suites('media', {
-            reporter: [
-                ['html', { open: 'never', outputFolder: 'reports/html' }],
-                ['blob', { outputDir: '../../reports/blob' }],
-                ['junit', { outputFile: 'reports/junit.xml' }],
-            ],
-        }),
-        writes: 'junit.xml',
+        reporter: [
+            ['html', { open: 'never', outputFolder: 'reports/html' }],
+            ['blob', { outputDir: '../../reports/blob' }],
+            ['junit', { outputFile: 'reports/junit.xml' }],
+        ] as const,
+        writes: ['index.html', 'junit.xml'],
     },
-    { place: 'in the default folders of the html and blob reporters', options: {}, files: suites('media', { reporter: [['html', { open: 'never' }], ['blob']] }), writes: 'index.html' },
-    { place: 'under outputPath, whatever folders the config states', options: OUTPUT, files: suites('media', { reporter: [['html', { open: 'never', outputFolder: 'reports/html' }], ['blob']] }), writes: 'index.html' },
-    { place: 'under outputPath and in the file a reporter states', options: OUTPUT, files: suites('media', { reporter: [['junit', { outputFile: 'reports/junit.xml' }]] }), writes: 'junit.xml' },
-    { place: 'in the default file of the perfetto reporter', options: {}, files: suites('media', { reporter: [['perfetto']] }), writes: 'perfetto.json' },
-    { place: 'under outputPath for the perfetto reporter', options: OUTPUT, files: suites('media', { reporter: [['perfetto']] }), writes: 'perfetto.json' },
-])('caches every file a passing test run writes $place', async ({ options, files, writes }, { workspace }) => {
-    const graph = await workspace.write(files).graph(plugin, options);
+    { place: 'in the default folder of each reporter', options: {}, reporter: [['html', { open: 'never' }], ['blob'], ['perfetto']] as const, writes: ['index.html', 'perfetto.json'] },
+    {
+        place: 'under outputPath, whatever folders the config states, and in the file a reporter states',
+        options: OUTPUT,
+        reporter: [['html', { open: 'never', outputFolder: 'reports/html' }], ['blob'], ['junit', { outputFile: 'reports/junit.xml' }], ['perfetto']] as const,
+        writes: ['index.html', 'junit.xml', 'perfetto.json'],
+    },
+])('caches every file a passing test run writes $place', async ({ options, reporter, writes }, { workspace }) => {
+    const graph = await workspace.write(suites('media', { reporter: [...reporter] })).graph(plugin, options);
     const task = { graph, project: 'e2e', target: 'test' };
-    const before = workspace.files('node_modules', 'tmp');
+    const before = workspace.files('node_modules');
 
     await expect(run(workspace, task)).resolves.toMatchObject({ success: true });
 
-    const written = workspace.files('node_modules', 'tmp').difference(before);
+    const written = workspace.files('node_modules').difference(before);
 
-    expect([[...written].some((file) => basename(file) === writes), [...written.difference(workspace.cached(task))]]).toStrictEqual([true, []]);
+    expect([
+        Array.intersection(
+            writes,
+            [...written].map((file) => basename(file)),
+        ),
+        [...written.difference(workspace.cached(task))],
+    ]).toStrictEqual([writes, []]);
 });
 
-test('routes no folder under outputPath to the json and junit reporters, which print to stdout when no file name reaches them', async ({ workspace }) => {
+test.concurrent('routes no folder under outputPath to the json and junit reporters, which print to stdout when no file name reaches them', async ({ workspace }) => {
     const graph = await workspace.write(suites('media', { reporter: [['html', { open: 'never' }], ['json'], ['junit']] })).graph(plugin, OUTPUT);
 
     expect(graph.nodes['e2e']?.data.targets?.['test']).toMatchObject({
@@ -180,7 +143,7 @@ test('routes no folder under outputPath to the json and junit reporters, which p
     });
 });
 
-test('keeps the transform cache a passing run wrote under a plain clean and empties it under clean -c cache', async ({ workspace, scratch }) => {
+test.concurrent('keeps the transform cache a passing run wrote under a plain clean and empties it under clean -c cache', async ({ workspace, scratch }) => {
     const cache = scratch('playwright-transform-');
     vi.stubEnv('PLAYWRIGHT_TRANSFORM_CACHE_DIR', cache);
     vi.stubEnv('PATH', workspace.environment().PATH);
@@ -196,48 +159,25 @@ test('keeps the transform cache a passing run wrote under a plain clean and empt
     expect([written > 0, kept === written, cached()]).toStrictEqual([true, true, 0]);
 });
 
-test('packs the images of the projects whose outputDir sits under outputPath alone, which test neither runs nor caches', async ({ workspace }) => {
-    const graph = await workspace.write(suites()).graph(plugin, OUTPUT);
+test.concurrent('packs the images of the projects whose outputDir sits under outputPath alone, which test neither runs nor caches, and leaves the files test wrote as they were', async ({ workspace }) => {
+    const graph = await workspace.write(suites(undefined, { reporter: [['html', { open: 'never' }]] })).graph(plugin, OUTPUT);
+    const cached = (target: string) => contents(workspace, workspace.cached({ graph, project: 'e2e', target }));
+    const images = (files: ReturnType<typeof cached>) => files.filter(([file]) => file.endsWith('.png')).map(([file, text]) => [dirname(dirname(file)), basename(file), text]);
+    const before = workspace.files('node_modules');
 
     await expect(run(workspace, { graph, project: 'e2e', target: 'test' })).resolves.toMatchObject({ success: true });
 
-    const tested = workspace.files('node_modules', 'tmp');
+    const tested = cached('test');
 
     await expect(run(workspace, { graph, project: 'e2e', target: 'pack' })).resolves.toMatchObject({ success: true });
 
-    const packed = pngs(workspace.files('node_modules', 'tmp').difference(tested));
+    const packed = cached('pack');
 
-    const images = (files: readonly string[]) => files.map((file) => [dirname(dirname(file)), basename(file), readFileSync(join(workspace.root, file), 'utf-8')]);
-
-    expect([images(pngs(tested)), images(packed), pngs(workspace.cached({ graph, project: 'e2e', target: 'pack' })), pngs(workspace.cached({ graph, project: 'e2e', target: 'test' })).filter((file) => file.endsWith('tile.png'))]).toStrictEqual([
-        [['.artifacts/playwright/e2e/test-results', 'home.png', 'home']],
-        [['.artifacts/playwright/e2e/media', 'tile.png', 'tile']],
-        packed,
-        [],
-    ]);
+    expect([images(tested), images(packed)]).toStrictEqual([[['.artifacts/playwright/e2e/test-results', 'home.png', 'home']], [['.artifacts/playwright/e2e/media', 'tile.png', 'tile']]]);
+    expect(contents(workspace, workspace.files('node_modules').difference(before))).toStrictEqual([...tested, ...packed].toSorted(Order.mapInput(Order.String, ([file]) => file)));
 });
 
-test('caches for pack every file its run writes apart from test, leaving the files test wrote as they were', async ({ workspace }) => {
-    const graph = await workspace.write(suites(undefined, { reporter: [['html', { open: 'never' }]] })).graph(plugin, OUTPUT);
-    await run(workspace, { graph, project: 'e2e', target: 'test' });
-    const tested = workspace.cached({ graph, project: 'e2e', target: 'test' });
-    const texts = new Map([...tested].map((file) => [file, readFileSync(join(workspace.root, file), 'utf-8')]));
-    const before = workspace.files('node_modules', 'tmp');
-
-    await expect(run(workspace, { graph, project: 'e2e', target: 'pack' })).resolves.toMatchObject({ success: true });
-
-    const packed = workspace.cached({ graph, project: 'e2e', target: 'pack' });
-
-    expect([tested.size > 0, packed.size > 0, [...packed.intersection(tested)], [...workspace.files('node_modules', 'tmp').difference(before).difference(packed)], [...texts].filter(([file, text]) => !existsSync(join(workspace.root, file)) || readFileSync(join(workspace.root, file), 'utf-8') !== text)]).toStrictEqual([
-        true,
-        true,
-        [],
-        [],
-        [],
-    ]);
-});
-
-test.for([
+test.concurrent.for([
     { setup: 'used by the pack projects alone', dependencies: [], tested: '' },
     { setup: 'shared with ordinary tests', dependencies: ['setup'], tested: 'setup\nteardown\n' },
 ])('runs a setup project $setup and its teardown once per run', async ({ dependencies, tested }, { workspace }) => {
@@ -277,7 +217,7 @@ test.for([
     ]).toStrictEqual([tested, `${tested}setup\nteardown\n`, ['.artifacts/playwright-support/setup', '.artifacts/playwright-support/teardown', '.artifacts/playwright/e2e/media', '.artifacts/playwright/e2e/preview']]);
 });
 
-test('tests a project inheriting the config outputDir test routes its results to, and never packs it', async ({ workspace }) => {
+test.concurrent('tests a project inheriting the config outputDir test routes its results to, and never packs it', async ({ workspace }) => {
     const graph = await workspace.write(suites(undefined, { outputDir: suiteOutput('test-results') })).graph(plugin, OUTPUT);
     const tested: unknown = expect.arrayContaining(['--project=suite']);
     const packed: unknown = expect.not.arrayContaining(['--project=suite']);
@@ -285,7 +225,7 @@ test('tests a project inheriting the config outputDir test routes its results to
     expect(graph.nodes['e2e']?.data.targets).toMatchObject({ test: { options: { commands: [tested] } }, pack: { options: { commands: [packed] } } });
 });
 
-test.for([
+test.concurrent.for([
     { layout: 'no file matches the testMatch of the project under outputPath', files: Struct.omit(suites(), ['apps/e2e/store.media.js']), target: 'test', tile: [] },
     { layout: 'every outputDir sits outside outputPath', files: suites('media'), target: 'test', tile: ['.artifacts/playwright/e2e/test-results'] },
     { layout: 'every project writes under outputPath', files: Struct.omit(suites(undefined, { projects: [{ name: 'media', testMatch: '**/*.media.js', outputDir: suiteOutput('media') }] }), ['apps/e2e/home.spec.js']), target: 'pack', tile: ['.artifacts/playwright/e2e/media'] },
@@ -295,7 +235,7 @@ test.for([
     await expect(run(workspace, { graph, project: 'e2e', target })).resolves.toMatchObject({ success: true });
     expect([
         Record.keys(graph.nodes['e2e']?.data.targets ?? {}).filter((name) => /^(?:pack|test)$/v.test(name)),
-        pngs(workspace.files('node_modules', 'tmp'))
+        pngs(workspace.files('node_modules'))
             .filter((file) => file.endsWith('tile.png'))
             .map((file) => file.split('/').slice(0, 4).join('/')),
     ]).toStrictEqual([[target], tile]);

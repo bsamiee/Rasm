@@ -5,7 +5,7 @@ import { detectPackageManager, normalizePath, readJsonFile, writeJsonFile } from
 import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Boolean, Cause, Effect, FileSystem, Match, PathFilter, Predicate, Record, Schema } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -82,7 +82,7 @@ const pack = executor(
         const staging = yield* fs.makeTempDirectoryScoped();
         const manager = detectPackageManager(root);
         const command = { npm: ['pack', '--pack-destination', staging], pnpm: ['pack', '--pack-destination', staging], bun: ['pm', 'pack', '--destination', staging], yarn: ['pack', '--out', join(staging, 'package.tgz')] }[manager];
-        yield* run([manager, ...command, ...__unparsed__], { cwd, stdout: 'inherit', stderr: 'inherit' });
+        yield* runProcess([manager, ...command, ...__unparsed__], { cwd, stdout: 'inherit', stderr: 'inherit' });
         const packed = yield* Effect.flatMap(fs.readDirectory(staging), ([name]) => Effect.fromNullishOr(name)).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${manager} ${command[0]} wrote no tarball of ${project.name}`)));
         yield* install([[join(staging, packed), resolve(root, outputPath)]]);
     },

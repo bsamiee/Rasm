@@ -6,7 +6,7 @@ import { getNamedInputs, mergeTargetConfigurations } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, Option, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { CargoConfig } from '#/cargo-config';
@@ -171,14 +171,14 @@ const plugin = Plugin({
             );
             const sheared = metadata?.['cargo-shear'] !== undefined || crates.some(Struct.get('sheared'));
             const artifacts = [targetDir].filter(NxWorkspace.isContained);
-            const identified = resolved ? { dependsOn: [{ projects: [NxWorkspace.projectAt(cwd)], target: context.targetName('resolve') }] } : {};
+            const dependsOnDigest = resolved ? { dependsOn: [{ projects: [NxWorkspace.projectAt(cwd)], target: context.targetName('resolve') }] } : {};
             const cargoTarget = (help: string, stated: (typeof runCargo)['options']['Encoded'], extra: Partial<TargetConfiguration> = {}): TargetConfiguration => ({
                 executor: executor('cargo'),
                 weight: context.cores,
                 options: stated,
                 inputs: SOURCES,
                 metadata: { help: Plugin.help(`cargo ${help} --help`, '--verbose') },
-                ...identified,
+                ...dependsOnDigest,
                 ...extra,
             });
             const compiler = [{ runtime: 'rustc -vV' }, ...config.overrides('compile')];
@@ -248,9 +248,9 @@ const plugin = Plugin({
                 const mutationOutput = mutation?.output === undefined ? [] : [posix.join(mutation.output, projectName)];
                 const packable = versioned && crate.normalizable && linked.every((other) => other.normalizable && other.publish?.length !== 0);
                 const selection = [...lintTargets, ...FEATURES, ...COMPILER_FLAGS];
-                const developed = [...SOURCES, ...(kinds('lib', 'bin').length > 0 ? identity(root, 'development') : [])];
-                const lintSources = testFlags.length + benchFlags.length > 0 ? developed : SOURCES;
-                const benchInputs = [...developed, ...config.overrides('run')];
+                const allTargetInputs = [...SOURCES, ...(kinds('lib', 'bin').length > 0 ? identity(root, 'development') : [])];
+                const lintSources = testFlags.length + benchFlags.length > 0 ? allTargetInputs : SOURCES;
+                const benchInputs = [...allTargetInputs, ...config.overrides('run')];
                 const suiteInputs = [
                     ...benchInputs,
                     ...(crate.dependencies.has('insta') ? [...filesets(rooted(CONFIGS.insta)), ...['INSTA_UPDATE', 'INSTA_FORCE_UPDATE', 'INSTA_FORCE_PASS', 'INSTA_REQUIRE_FULL_MATCH', 'INSTA_GLOB_FILTER', 'INSTA_WORKSPACE_ROOT'].map((env) => ({ env }))] : []),
@@ -315,8 +315,8 @@ const plugin = Plugin({
                                   ? Plugin.bench(context, {
                                         weight: context.cores,
                                         inputs: benchInputs,
-                                        ...identified,
-                                        options: { cwd, package: name, targets: benchmarks, outputDir: context.resolveOutput(options.benchOutputPath ?? posix.join(targetDir, 'bench', '{projectName}'), root, projectName) },
+                                        ...dependsOnDigest,
+                                        options: { cwd, package: name, targets: benchmarks, outputPath: context.resolveOutput(options.benchOutputPath ?? posix.join(targetDir, 'bench', '{projectName}'), root, projectName) },
                                         configurations: Record.fromIterableWith(benchmarks, ({ profile: mode }) => [mode, { profile: mode }]),
                                     })
                                   : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { parallelism: false, inputs: benchInputs }) },
@@ -412,7 +412,7 @@ const plugin = Plugin({
             (held, file) =>
                 held.has(file)
                     ? Effect.succeed(held)
-                    : run(['cargo', 'metadata', '--no-deps', '--format-version', '1'], { cwd: join(workspaceRoot, posix.dirname(file)) }).pipe(
+                    : runProcess(['cargo', 'metadata', '--no-deps', '--format-version', '1'], { cwd: join(workspaceRoot, posix.dirname(file)) }).pipe(
                           Effect.asSome,
                           Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
                           Effect.flatMap((described) =>

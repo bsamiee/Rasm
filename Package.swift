@@ -24,18 +24,18 @@ let languageSwiftSettings: [SwiftSetting] = [
     // --- [DIAGNOSTICS]
 
     .strictMemorySafety(), .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error), .treatWarning("NoUseUnstructuredThrowingTask", as: .error),
-    .treatWarning("StrictLanguageFeatures", as: .error), .unsafeFlags(["-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]),
+    .treatWarning("StrictLanguageFeatures", as: .error),
 
     // --- [CLANG_IMPORTER]
 
     .unsafeFlags(["-Xcc", cDialect, "-Xcc", "--system-header-prefix=Sparkle/"])
 ]
 let softDeprecations = SwiftSetting.unsafeFlags(["-warn-soft-deprecated"])
-let resourceSwiftSettings = languageSwiftSettings + [.treatWarning("UntypedThrows", as: .error)]
-let suiteSwiftSettings = languageSwiftSettings + [softDeprecations]
+let resourceSwiftSettings = languageSwiftSettings + [expressionScopes(1_000), .treatWarning("UntypedThrows", as: .error)]
+let suiteSwiftSettings = languageSwiftSettings + [expressionScopes(10_000)]
 let swiftSettings = resourceSwiftSettings + [softDeprecations]
 
-let suiteDependencies = ["TestSupport", "CustomDump", "IssueReportingTestSupport"]
+let suiteDependencies = ["Fixtures", "TestSupport", "CustomDump", "IssueReportingTestSupport"]
 let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
     // --- [ALGORITHMS]
@@ -51,7 +51,7 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
     (
         .package(url: "https://github.com/swiftlang/swift-syntax", from: "604.0.0"),
-        ["SwiftBasicFormat", "SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"]
+        ["SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacroExpansion", "SwiftSyntaxMacros"]
     ),
 
     // --- [CONFIGURATION]
@@ -69,13 +69,17 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
     (.package(url: "https://github.com/gohanlon/swift-memberwise-init-macro", from: "1.0.0"), ["MemberwiseInit"]),
     (.package(url: "https://github.com/pointfreeco/swift-tagged", from: "0.10.0"), ["Tagged"]),
 
+    // --- [NETWORK]
+
+    (.package(url: "https://github.com/apple/swift-nio", from: "2.106.1"), ["NIOCore", "NIOFoundationCompat", "NIOPosix", "NIOTestUtils"]),
+
     // --- [OBSERVABILITY]
 
     (.package(url: "https://github.com/apple/swift-distributed-tracing", from: "1.8.0"), ["InMemoryTracing", "Instrumentation", "Tracing"]),
-    (.package(url: "https://github.com/apple/swift-log", from: "1.18.0"), ["InMemoryLogging", "Logging"]), (.package(url: "https://github.com/apple/swift-metrics", from: "2.13.1"), ["CoreMetrics"]),
+    (.package(url: "https://github.com/apple/swift-log", from: "1.18.0"), ["InMemoryLogging", "Logging"]),
+    (.package(url: "https://github.com/apple/swift-metrics", from: "2.13.1"), ["CoreMetrics", "Metrics"]),
     (.package(url: "https://github.com/swift-otel/swift-otel", from: "1.6.1", traits: ["OTLPHTTP"]), ["OTel"]),
     (.package(url: "https://github.com/swift-otel/swift-otel-semantic-conventions", .upToNextMinor(from: "1.44.0"), traits: [.defaults, "Experimental"]), ["OTelSemanticConventions"]),
-    (.package(url: "https://github.com/swift-otel/swift-w3c-trace-context", from: "1.0.0"), ["W3CTraceContext"]),
 
     // --- [PROCESS_LIFECYCLE]
 
@@ -99,8 +103,9 @@ let packageOf = Dictionary(uniqueKeysWithValues: catalog.flatMap { dependency, p
 struct Suite: ExpressibleByArrayLiteral {
     let dependencies: [String]
     let metal: [String]?
+    let resources: [Resource]
 
-    init(_ dependencies: [String], metal: [String]? = nil) { (self.dependencies, self.metal) = (dependencies, metal) }
+    init(_ dependencies: [String], metal: [String]? = nil, resources: [Resource] = []) { (self.dependencies, self.metal, self.resources) = (dependencies, metal, resources) }
 
     init(arrayLiteral elements: String...) { self.init(elements) }
 }
@@ -117,24 +122,28 @@ extension Package.Dependency {
     }
 }
 
+func expressionScopes(_ limit: Int) -> SwiftSetting { .unsafeFlags(["-warn-long-expression-type-checking-scopes", "\(limit)"].flatMap { ["-Xfrontend", $0] }) }
+
 func dependency(_ name: String) -> Target.Dependency { packageOf[name].map { package in .product(name: name, package: package) } ?? .target(name: name) }
 
 func library(
-    _ name: String, _ path: String, _ dependencies: [String], exclude: [String] = [], packageAccess: Bool = true, swift: [SwiftSetting] = swiftSettings, linker: [LinkerSetting]? = nil,
-    plugins: [Target.PluginUsage]? = nil
+    _ name: String, _ path: String, _ dependencies: [String], exclude: [String] = [], resources: [Resource]? = nil, packageAccess: Bool = true, swift: [SwiftSetting] = swiftSettings,
+    linker: [LinkerSetting]? = nil, plugins: [Target.PluginUsage]? = nil
 ) -> Target {
-    .target(name: name, dependencies: dependencies.map(dependency), path: path, exclude: exclude, packageAccess: packageAccess, swiftSettings: swift, linkerSettings: linker, plugins: plugins)
+    .target(
+        name: name, dependencies: dependencies.map(dependency), path: path, exclude: exclude, resources: resources, packageAccess: packageAccess, swiftSettings: swift, linkerSettings: linker,
+        plugins: plugins)
 }
 
-func suites(of subject: Target, _ suite: Suite) -> [Target] {
-    let path = subject.path.map { "tests/\($0)" }
-    func target(_ name: String, at path: String?, _ dependencies: [String], exclude: [String] = [], linker: [LinkerSetting] = []) -> Target {
+func suites(of subject: Target, at folder: String? = nil, _ suite: Suite) -> [Target] {
+    let path = folder ?? subject.path.map { "tests/\($0)" }
+    func target(_ name: String, at path: String?, _ dependencies: [String], exclude: [String] = [], resources: [Resource] = [], linker: [LinkerSetting] = []) -> Target {
         .testTarget(
-            name: name, dependencies: ([subject.name] + suiteDependencies + dependencies).map(dependency), path: path, exclude: exclude, swiftSettings: suiteSwiftSettings,
-            linkerSettings: linkerSettings + linker)
+            name: name, dependencies: ([subject.name] + suiteDependencies.filter { $0 != subject.name } + dependencies).map(dependency), path: path, exclude: exclude, resources: resources,
+            swiftSettings: suiteSwiftSettings + (resources.isEmpty ? [softDeprecations] : []), linkerSettings: linkerSettings + linker)
     }
     let metal = suite.metal.map { target("\(subject.name)MetalTests", at: path.map { "\($0)/Metal" }, $0, linker: [.linkedFramework("Metal")]) }
-    return [target("\(subject.name)Tests", at: path, suite.dependencies, exclude: metal.map { _ in ["Metal"] } ?? [])] + [metal].compactMap(\.self)
+    return [target("\(subject.name)Tests", at: path, suite.dependencies, exclude: metal.map { _ in ["Metal"] } ?? [], resources: suite.resources)] + [metal].compactMap(\.self)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -149,19 +158,23 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Relay", "products/macos/relay",
             [
-                "Applications", "Concurrency", "Encoding", "Files", "Hosting", "Interface", "JSONRPC", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
-                "IdentifiedCollections", "Logging", "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tracing"
-            ], exclude: ["AGENTS.md", "CLAUDE.md", "icons", "RelayMain.swift"], packageAccess: false, swift: resourceSwiftSettings + [.defaultIsolation(MainActor.self)]),
-        ["Hosting", "Interface", "CasePathsCore", "IdentifiedCollections", "OrderedCollections"]
+                "Applications", "Color", "Concurrency", "Encoding", "Files", "Host", "Hosting", "Interface", "JSONRPC", "Processes", "RelayWidget", "Algorithms", "AsyncAlgorithms", "CasePaths",
+                "CasePathsCore", "IdentifiedCollections", "Instrumentation", "Logging", "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tracing"
+            ], exclude: ["AGENTS.md", "CLAUDE.md", "icons", "Relay.entitlements", "RelayMain.swift", "Widget"], packageAccess: false, swift: resourceSwiftSettings + [.defaultIsolation(MainActor.self)]),
+        ["Concurrency", "Encoding", "Interface", "AsyncAlgorithms", "CasePathsCore", "IdentifiedCollections", "InMemoryTracing", "OrderedCollections", "Subprocess", "Tracing"]
     ),
+    (library("RelayWidget", "products/macos/relay/Widget", ["MemberwiseInit"], exclude: ["Info.plist", "RelayWidgetMain.swift"], packageAccess: false, swift: resourceSwiftSettings), nil),
 
     // --- [DATA]
 
-    (library("Containers", "libs/swift/data/Containers", ["Encoding", "CasePaths", "OrderedCollections"]), nil),
+    (library("Containers", "libs/swift/data/Containers", ["Encoding", "CasePaths"]), ["CasePathsCore", "PropertyBased"]),
 
     // --- [GRAPHICS]
 
-    (library("Color", "libs/swift/graphics/Color", ["Encoding", "Algorithms", "CasePaths", "OrderedCollections"]), []),
+    (
+        library("Color", "libs/swift/graphics/Color", ["Encoding", "Algorithms", "CasePaths", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections"]),
+        ["Algorithms", "IdentifiedCollections", "OrderedCollections"]
+    ),
     (
         library(
             "Materials", "libs/swift/graphics/Materials", ["ImagingLayout", "MaterialsLayout", "Rendering", "SchedulingLayout", "ShadingLayout"], swift: resourceSwiftSettings,
@@ -172,15 +185,18 @@ let exported: [(target: Target, suite: Suite?)] = [
             "Rendering", "libs/swift/graphics/Rendering",
             [
                 "Color", "Concurrency", "Containers", "Denoising", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule",
-                "OrderedCollections", "Tagged"
+                "HashTreeCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]),
-        Suite(["VectorLayout"], metal: ["Encoding", "ImagingLayout", "ShadingLayout", "VectorLayout", "CasePaths"])
+        Suite(
+            ["Concurrency", "Host", "ImagingLayout", "VectorLayout", "PropertyBased", "Tagged"],
+            metal: ["Concurrency", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "AsyncAlgorithms", "Tagged"])
     ),
 
     // --- [HID]
 
-    (library("Keyboard", "libs/swift/hid/Keyboard", ["Containers", "Encoding", "Host", "Algorithms", "CasePaths"]), ["CasePathsCore"]),
-    (library("Pointer", "libs/swift/hid/Pointer", ["MemberwiseInit"]), nil), (library("Trackpad", "libs/swift/hid/Trackpad", ["Concurrency", "Encoding", "MacOSSPI", "CasePaths"]), nil),
+    (library("Keyboard", "libs/swift/hid/Keyboard", ["Concurrency", "Containers", "Encoding", "Host", "Algorithms", "AsyncAlgorithms", "CasePaths", "MemberwiseInit"]), ["CasePathsCore"]),
+    (library("Pointer", "libs/swift/hid/Pointer", ["MemberwiseInit"]), []),
+    (library("Trackpad", "libs/swift/hid/Trackpad", ["Concurrency", "Encoding", "MacOSSPI", "Pointer", "CasePaths", "MemberwiseInit"]), ["Pointer", "CasePathsCore"]),
 
     // --- [MACOS]
 
@@ -189,55 +205,71 @@ let exported: [(target: Target, suite: Suite?)] = [
             "Applications", "libs/swift/macos/Applications",
             [
                 "CDarwin", "Concurrency", "Containers", "Encoding", "Files", "Privacy", "Processes", "Search", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Logging",
-                "OrderedCollections"
-            ]), ["Encoding", "Search", "CasePathsCore", "PropertyBased"]
+                "MemberwiseInit", "OrderedCollections"
+            ]), ["Concurrency", "Encoding", "Processes", "Search", "CasePathsCore", "PropertyBased", "Subprocess"]
     ),
     (
         library(
             "Automation", "libs/swift/macos/Automation",
             [
-                "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Pointer", "Privacy", "Processes", "Rendering", "Search", "WindowServer",
-                "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "Logging", "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tagged", "VisionRecognition"
+                "Applications", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Pointer", "Privacy", "Processes", "Rendering", "Search",
+                "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "DequeModule", "IdentifiedCollections", "Logging", "MemberwiseInit",
+                "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tagged", "VisionRecognition"
             ]),
-        [
-            "Applications", "Desktop", "Encoding", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore", "OrderedCollections",
-            "PropertyBased", "Subprocess", "Tagged"
-        ]
+        Suite(
+            [
+                "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore",
+                "IdentifiedCollections", "Clocks", "OrderedCollections", "PropertyBased", "Subprocess", "Tagged"
+            ], resources: [.copy("server-messages.json")])
     ),
     (
-        library("Desktop", "libs/swift/macos/Desktop", ["Concurrency", "Encoding", "Host", "Keyboard", "Algorithms", "AsyncAlgorithms", "CasePaths", "OrderedCollections", "Tagged"]),
-        ["PropertyBased", "Tagged"]
+        library(
+            "Desktop", "libs/swift/macos/Desktop",
+            ["Concurrency", "Encoding", "Host", "Keyboard", "Algorithms", "AsyncAlgorithms", "CasePaths", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "Tagged"]),
+        ["IdentifiedCollections", "PropertyBased", "Tagged"]
     ),
     (
         library(
             "Hosting", "libs/swift/macos/Hosting",
             [
-                "Applications", "Concurrency", "Containers", "Encoding", "Files", "Host", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Configuration", "CoreMetrics",
-                "Instrumentation", "Logging", "OrderedCollections", "OTel", "OTelSemanticConventions", "ServiceLifecycle", "Sparkle", "Subprocess", "Tracing", "UnixSignals"
-            ]), ["Encoding", "Files", "Processes", "CasePathsCore", "Configuration", "InMemoryLogging", "InMemoryTracing", "Instrumentation", "Logging", "OTel", "ServiceLifecycle", "Tracing"]
-    ), (library("Privacy", "libs/swift/macos/Privacy", ["Concurrency", "Encoding", "Host", "MacOSSPI", "Processes", "AsyncAlgorithms", "CasePaths"]), nil),
-    (library("VisionRecognition", "libs/swift/macos/VisionRecognition", []), []),
+                "Applications", "CDarwin", "Concurrency", "Containers", "Encoding", "Files", "Host", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Configuration",
+                "CoreMetrics", "Instrumentation", "Logging", "MemberwiseInit", "OrderedCollections", "OTel", "OTelSemanticConventions", "ServiceLifecycle", "Sparkle", "Subprocess", "Tracing",
+                "UnixSignals"
+            ]),
+        ["Encoding", "Files", "Processes", "CasePathsCore", "Clocks", "Configuration", "InMemoryLogging", "InMemoryTracing", "Instrumentation", "Logging", "OTel", "ServiceLifecycle", "Tracing"]
+    ),
+    (
+        library("NowPlaying", "libs/swift/macos/NowPlaying", ["Concurrency", "Encoding", "Processes", "AsyncAlgorithms", "MemberwiseInit", "Subprocess"]),
+        ["Concurrency", "Processes", "CasePathsCore", "Subprocess"]
+    ),
+    (
+        library(
+            "Privacy", "libs/swift/macos/Privacy", ["Concurrency", "Encoding", "Host", "MacOSSPI", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Subprocess"],
+            swift: resourceSwiftSettings), ["Processes", "CasePathsCore"]
+    ), (library("PrivacyUI", "libs/swift/macos/PrivacyUI", ["Concurrency", "Interface", "Privacy", "MemberwiseInit"], swift: resourceSwiftSettings), ["Privacy"]),
+    (library("VisionRecognition", "libs/swift/macos/VisionRecognition", ["Encoding", "CasePaths"]), []),
     (
         library(
             "WindowControl", "libs/swift/macos/WindowControl",
             [
-                "Applications", "Color", "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Privacy", "Processes", "Rendering",
-                "Search", "ShadingLayout", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections", "Logging", "OrderedCollections",
-                "ServiceLifecycle", "Tagged"
+                "Applications", "Color", "Concurrency", "Containers", "Desktop", "Effects", "Encoding", "Files", "Host", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Privacy",
+                "Processes", "Rendering", "Search", "ShadingLayout", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections", "Logging",
+                "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
             [
-                "Concurrency", "Desktop", "Effects", "Encoding", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms",
-                "CasePaths", "CasePathsCore", "Tagged"
+                "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms",
+                "CasePaths", "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
             ], metal: ["Color", "Desktop", "Effects", "OverlayLayout", "Rendering", "AsyncAlgorithms"])
     ),
     (
         library(
             "WindowServer", "libs/swift/macos/WindowServer",
             [
-                "Concurrency", "Containers", "Desktop", "Encoding", "Files", "MacOSSPI", "Privacy", "Processes", "Rendering", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections",
-                "OrderedCollections", "Tagged"
-            ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]), Suite(["Desktop", "AsyncAlgorithms", "Tagged"], metal: ["Rendering"])
+                "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "MacOSSPI", "Privacy", "Processes", "Rendering", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
+                "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
+            ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]),
+        Suite(["Concurrency", "Desktop", "Encoding", "MacOSSPI", "AsyncAlgorithms", "CasePathsCore", "IdentifiedCollections", "Tagged"], metal: ["Encoding", "Rendering"])
     ),
 
     // --- [NETWORK]
@@ -245,53 +277,80 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "JSONRPC", "libs/swift/network/JSONRPC",
-            ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Clocks", "OTelSemanticConventions", "ServiceLifecycle", "Subprocess", "Tracing", "W3CTraceContext"]),
-        ["Encoding", "Files", "Search", "AsyncAlgorithms", "CasePathsCore"]
+            [
+                "Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "Metrics", "NIOCore", "NIOFoundationCompat", "NIOPosix",
+                "OTelSemanticConventions", "ServiceLifecycle", "Subprocess", "Tracing"
+            ]), ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePathsCore", "Clocks", "NIOCore", "NIOPosix", "NIOTestUtils", "Subprocess"]
     ),
 
     // --- [SERIALIZATION]
 
-    (library("Encoding", "libs/swift/serialization/Encoding", ["EncodingMacros", "CasePaths"]), ["Processes", "Search", "AsyncAlgorithms", "CasePathsCore", "PropertyBased"]),
+    (
+        library("Encoding", "libs/swift/serialization/Encoding", ["EncodingMacros", "CasePaths", "MemberwiseInit"]),
+        [
+            "EncodingMacros", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "PropertyBased", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxMacroExpansion",
+            "SwiftSyntaxMacros"
+        ]
+    ),
 
     // --- [SYSTEM]
 
-    (library("Concurrency", "libs/swift/system/Concurrency", ["DequeModule"]), ["Clocks"]),
-    (library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit"]), ["Encoding", "Clocks"]),
+    (library("Concurrency", "libs/swift/system/Concurrency", ["MemberwiseInit", "OrderedCollections"]), ["AsyncAlgorithms", "Clocks", "MemberwiseInit"]),
+    (
+        library("Disks", "libs/swift/system/Disks", ["CDarwin", "Concurrency", "Encoding", "Files", "Processes", "CasePaths", "IdentifiedCollections", "MemberwiseInit"]),
+        ["Concurrency", "Files", "Processes"]
+    ),
+    (
+        library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit"]),
+        ["Concurrency", "Encoding", "CasePathsCore", "Clocks"]
+    ),
+    (
+        library("Host", "libs/swift/system/Host", ["CDarwin", "Concurrency", "Encoding", "Files", "Processes", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit"]),
+        ["Processes", "AsyncAlgorithms"]
+    ),
     (
         library(
-            "Host", "libs/swift/system/Host", ["CDarwin", "Concurrency", "Encoding", "Files", "Processes", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "OrderedCollections"]),
-        ["CDarwin", "Processes"]
+            "Processes", "libs/swift/system/Processes", ["CDarwin", "Concurrency", "Encoding", "Files", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "Subprocess"],
+            linker: [.linkedLibrary("bsm")]), ["Concurrency", "Encoding", "Files", "CasePathsCore", "Clocks", "Subprocess"]
     ),
-    (
-        library("Processes", "libs/swift/system/Processes", ["CDarwin", "Concurrency", "Encoding", "Files", "CasePaths", "CasePathsCore", "Subprocess"], linker: [.linkedLibrary("bsm")]),
-        ["Encoding", "CasePathsCore", "Subprocess"]
-    ),
+
+    // --- [TEST_SUPPORT]
+
+    (library("Fixtures", "tests/support/swift/Fixtures", ["MemberwiseInit"]), nil),
 
     // --- [TEXT]
 
-    (library("Search", "libs/swift/text/Search", ["Encoding", "Algorithms", "CasePaths", "HeapModule"]), []),
+    (library("Search", "libs/swift/text/Search", ["Encoding", "Algorithms", "CasePaths", "MemberwiseInit"]), ["Encoding", "PropertyBased"]),
 
     // --- [UI]
 
     (
-        library("Canvas", "libs/swift/ui/Canvas", ["Color", "Desktop", "Effects", "Interface", "Pointer", "Rendering", "Algorithms", "HeapModule", "OrderedCollections"], swift: resourceSwiftSettings),
-        Suite(["Pointer"], metal: [])
+        library(
+            "Canvas", "libs/swift/ui/Canvas",
+            [
+                "Color", "Concurrency", "Containers", "Desktop", "Effects", "Host", "Interface", "Pointer", "Rendering", "Algorithms", "CasePaths", "HeapModule", "MemberwiseInit",
+                "OrderedCollections", "Tagged"
+            ], swift: resourceSwiftSettings), Suite(["Effects", "Interface", "Pointer", "Algorithms", "OrderedCollections"], metal: [])
     ),
     (
         library(
-            "Effects", "libs/swift/ui/Effects", ["Color", "Concurrency", "EffectsLayout", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "Algorithms", "ConcurrencyExtras"],
-            exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), Suite(["Interface", "Rendering"], metal: ["EffectsLayout", "Rendering", "ShadingLayout"])
+            "Effects", "libs/swift/ui/Effects",
+            [
+                "Color", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "Algorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras",
+                "MemberwiseInit"
+            ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
+        Suite(["EffectsLayout", "ImagingLayout", "Interface", "Rendering", "Tagged"], metal: ["EffectsLayout", "Rendering"])
     ),
     (
         library(
             "Interface", "libs/swift/ui/Interface",
             [
-                "Color", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "Keyboard", "Pointer", "Search", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
-                "ConcurrencyExtras", "HashTreeCollections", "IdentifiedCollections", "Logging", "OrderedCollections", "_RopeModule"
-            ], swift: resourceSwiftSettings),
+                "Color", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Clocks",
+                "ConcurrencyExtras", "HashTreeCollections", "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "Tagged", "_RopeModule"
+            ], resources: [.copy("Input/Editors/highlightjs")], swift: resourceSwiftSettings),
         [
-            "Color", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "AsyncAlgorithms", "CasePathsCore", "Clocks", "IdentifiedCollections",
-            "OrderedCollections"
+            "Color", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "Algorithms", "AsyncAlgorithms", "CasePathsCore", "Clocks", "IdentifiedCollections",
+            "OrderedCollections", "PropertyBased", "Tagged"
         ]
     )
 ]
@@ -309,13 +368,14 @@ let plugins: [Target] = [
     .plugin(name: "MetalShaderPlugin", capability: .buildTool(), dependencies: [dependency("MetalCompiler")], path: "libs/swift/graphics/MetalShaderPlugin")
 ]
 
+let testSupport = library("TestSupport", "tests/support/swift/TestSupport", ["Concurrency", "Fixtures", "Files", "MemberwiseInit"], swift: suiteSwiftSettings)
+
 let internalTargets: [Target] = [
 
     // --- [BUILD_TOOLS]
 
     .macro(
-        name: "EncodingMacros",
-        dependencies: ["SwiftBasicFormat", "SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"].map(dependency),
+        name: "EncodingMacros", dependencies: ["SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"].map(dependency),
         path: "libs/swift/serialization/EncodingMacros", swiftSettings: swiftSettings, linkerSettings: linkerSettings),
     .executableTarget(
         name: "MetalCompiler", dependencies: ["Concurrency", "Files", "Subprocess"].map(dependency), path: "libs/swift/graphics/MetalCompiler", swiftSettings: swiftSettings,
@@ -329,16 +389,19 @@ let internalTargets: [Target] = [
         linkerSettings: [
             .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("CoreServices"), .linkedFramework("IOKit"), .linkedFramework("QuartzCore"),
             .linkedFramework("CoreGraphics"),
-            .unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"] + ["SkyLight", "TCC", "MultitouchSupport", "WindowManagement"].flatMap { ["-Xlinker", "-weak_framework", "-Xlinker", $0] })
+            .unsafeFlags(
+                ["-Xlinker", "-F/System/Library/PrivateFrameworks"]
+                    + ["SkyLight", "TCC", "MultitouchSupport", "WindowManagement", "DisplayServices", "CoreBrightness"].flatMap { ["-Xlinker", "-weak_framework", "-Xlinker", $0] })
         ]), .systemLibrary(name: "OverlayLayout", path: "libs/swift/macos/OverlayLayout"),
 
     // --- [TEST_SUPPORT]
 
-    library("TestSupport", "tests/support/swift/TestSupport", ["ImagingLayout", "Algorithms", "Files"], swift: suiteSwiftSettings)
+    testSupport
 ]
 
 let package = Package(
     name: "Rasm", defaultLocalization: "en", platforms: [.macOS(.v27)],
     products: (exported.map(\.target) + layouts).map { .library(name: $0.name, targets: [$0.name]) } + plugins.map { .plugin(name: $0.name, targets: [$0.name]) },
     dependencies: catalog.map(\.dependency),
-    targets: exported.map(\.target) + layouts + plugins + internalTargets + exported.flatMap { module in module.suite.map { suites(of: module.target, $0) } ?? [] }, cLanguageStandard: .c2x)
+    targets: exported.map(\.target) + layouts + plugins + internalTargets + suites(of: testSupport, at: "tests/support/swift/TestSupportTests", Suite([], metal: []))
+        + exported.flatMap { module in module.suite.map { suites(of: module.target, $0) } ?? [] }, cLanguageStandard: .c2x)

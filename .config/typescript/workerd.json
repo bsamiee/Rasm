@@ -1,23 +1,7 @@
 {
     "extends": "./base.json",
     "compilerOptions": { "customConditions": ["workerd"], "types": ["@cloudflare/vitest-plugin/types", "@cloudflare/workers-types", "vite/client"] },
-    "include": [
-        "../../libs/typescript/data/database/dialects/sqlite/d1.ts",
-        "../../libs/typescript/data/database/dialects/sqlite/durable-object.ts",
-        "../../libs/typescript/data/object-storage/providers/r2.ts",
-        "../../libs/typescript/web/hosting/cloudflare",
-        "../../libs/typescript/web/hosting/serve.worker.ts",
-        "../../products/web/*/server",
-        "../../tests/libs/typescript/data/database/cloudflare.config.ts",
-        "../../tests/libs/typescript/data/database/durable-object.worker.ts",
-        "../../tests/libs/typescript/data/database/relational-cases.ts",
-        "../../tests/libs/typescript/data/object-storage/cloudflare.config.ts",
-        "../../tests/libs/typescript/data/object-storage/storage-cases.ts",
-        "../../tests/libs/typescript/network/http/message/signature-cases.ts",
-        "../../tests/libs/typescript/web/hosting/drawing/server",
-        "../../tests/libs/typescript/web/hosting/drawing/hosting.ts",
-        "../../**/*.workers.test.ts"
-    ],
-    "exclude": ["../../**/*.node.ts", "../../**/codegen.ts"],
+    "include": ["../../libs/typescript/web/hosting/cloudflare", "../../products/web/*/server", "../../tests/libs/typescript/web/hosting/drawing", "../../tests/**/cloudflare.config.ts", "../../tests/libs/typescript/**/*-cases.ts", "../../**/*.workerd.*"],
+    "exclude": ["../../**/*.node.ts", "../../**/codegen.ts", "../../**/dist"],
     "references": [{ "path": "./browser.json" }, { "path": "./node.json" }, { "path": "./universal.json" }]
 }

@@ -1,51 +1,104 @@
+import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { assert, it } from '@effect/vitest';
 import { Telemetry } from '@rasm/telemetry/telemetry';
-import { ConfigProvider, Effect, Layer, Metric, Queue } from 'effect';
-import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
+import { Array, ConfigProvider, Effect, Layer, Logger, type LogLevel, Metric, Order, Queue, Struct } from 'effect';
+import { OtlpExporter } from 'effect/observability';
+import { collector } from '#/collector';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const deployed = (env: Readonly<Record<string, string>>) => Layer.provide([layerNodeHttp, ConfigProvider.layer(ConfigProvider.fromEnv({ env }))]);
+
+const sender = { loggers: [], resource: { serviceName: 'sender' } } as const;
+
+const work = Effect.logWarning('disk full').pipe(Effect.andThen(Metric.update(Metric.counter('jobs.completed'), 1)), Effect.withSpan('job'));
+
+const flush = OtlpExporter.Flusher.use((flusher) => flusher.flush);
+
+const separately = Effect.provideServiceEffect(
+    Metric.MetricRegistry,
+    Effect.sync(() => new Map()),
+);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
-    { when: 'an endpoint alone is stated', env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, expected: { '/v1/logs': 'application/x-protobuf', '/v1/metrics': 'application/x-protobuf', '/v1/traces': 'application/x-protobuf' } },
-    { when: 'the protocol is http/json', env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test', OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' }, expected: { '/v1/logs': 'application/json', '/v1/metrics': 'application/json', '/v1/traces': 'application/json' } },
-    { when: 'one signal is turned off', env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test', OTEL_METRICS_EXPORTER: 'none' }, expected: { '/v1/logs': 'application/x-protobuf', '/v1/traces': 'application/x-protobuf' } },
-    { when: 'no endpoint is stated', env: {}, expected: {} },
+    { when: 'an endpoint alone is stated', env: {}, signals: ['logs', 'metrics', 'traces'], type: 'application/x-protobuf' },
+    { when: 'the protocol is http/json', env: { OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' }, signals: ['logs', 'metrics', 'traces'], type: 'application/json' },
+    { when: 'the protocol is gRPC, which no request here speaks', env: { OTEL_EXPORTER_OTLP_PROTOCOL: 'grpc' }, signals: ['logs', 'metrics', 'traces'], type: 'application/x-protobuf' },
+    { when: 'one signal is turned off', env: { OTEL_METRICS_EXPORTER: 'none' }, signals: ['logs', 'traces'], type: 'application/x-protobuf' },
 ])(
-    'exports $expected when $when',
-    Effect.fnUntraced(function* ({ env, expected }) {
-        const requests = yield* Queue.unbounded<Request>();
-        const collector = HttpClient.make((request) =>
-            HttpClientRequest.toWeb(request).pipe(
-                Effect.orDie,
-                Effect.flatMap((sent) => Queue.offer(requests, sent)),
-                Effect.as(HttpClientResponse.fromWeb(request, new Response())),
-            ),
+    'sends 100 records of $signals in one request each as $type when $when',
+    Effect.fnUntraced(function* ({ env, signals, type }) {
+        const { address, requests } = yield* collector;
+        yield* Effect.replicateEffect(work, 100).pipe(Effect.provide(Telemetry.layer(sender).pipe(deployed({ OTEL_EXPORTER_OTLP_ENDPOINT: address, ...env }))));
+        const sent = (yield* Queue.clear(requests)).map(({ path, headers }) => ({ path, type: headers['content-type'] }));
+        assert.deepStrictEqual(
+            Array.sortWith(sent, Struct.get('path'), Order.String),
+            signals.map((signal) => ({ path: `/v1/${signal}`, type })),
         );
-        yield* Effect.logWarning('disk full').pipe(
-            Effect.andThen(Metric.update(Metric.counter('jobs.completed'), 1)),
-            Effect.withSpan('job'),
-            Effect.provide(Telemetry.layer({ loggers: [], resource: { serviceName: 'sender' } }).pipe(Layer.provide([Layer.succeed(HttpClient.HttpClient, collector), ConfigProvider.layer(ConfigProvider.fromEnv({ env }))]))),
-            Effect.provideService(Metric.MetricRegistry, new Map()),
-        );
+    }, separately),
+);
+
+it.effect.each([
+    { deployment: 'nothing', env: {}, encoding: 'gzip', tenant: 'north, west', spans: [] },
+    { deployment: 'its own', env: { OTEL_EXPORTER_OTLP_COMPRESSION: 'none', OTEL_TRACES_SAMPLER: 'always_on', OTEL_EXPORTER_OTLP_HEADERS: 'x-tenant=south' }, encoding: undefined, tenant: 'south', spans: ['/v1/traces'] },
+] as const)(
+    'exports as the program states where its deployment states $deployment',
+    Effect.fnUntraced(function* ({ env, encoding, tenant, spans }) {
+        const { address, requests } = yield* collector;
+        yield* Effect.replicateEffect(work, 100).pipe(Effect.provide(Telemetry.layer({ ...sender, baseUrl: address, headers: { 'X-Tenant': 'north, west' }, compression: 'gzip', tracerSampler: { ratio: 0 } }).pipe(deployed(env))));
         const sent = yield* Queue.clear(requests);
-        assert.deepStrictEqual<Readonly<Record<string, string | null>>>(Object.fromEntries(sent.map(({ url, headers }) => [new URL(url).pathname, headers.get('content-type')])), expected);
+        assert.sameMembers(sent.map(Struct.get('path')), ['/v1/logs', '/v1/metrics', ...spans]);
+        assert.strictEqual(sent.find(({ path }) => path === '/v1/logs')?.headers['content-encoding'], encoding);
+        assert.deepStrictEqual(Array.dedupe(sent.map(({ headers }) => headers['x-tenant'])), [tenant]);
+    }, separately),
+);
+
+it.effect(
+    'sends counts that add up over the instances of one service',
+    Effect.fnUntraced(function* () {
+        const { address, received } = yield* collector;
+        const instance = Effect.forEach([2, 3], (jobs) => Effect.andThen(Metric.update(Metric.counter('jobs.completed'), jobs), flush)).pipe(Effect.provide(Telemetry.layer(sender).pipe(deployed({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' })), { local: true }), separately);
+        yield* Effect.all([instance, instance], { concurrency: 'unbounded' });
+        const { metrics } = yield* received;
+        const counted = metrics.filter(({ name }) => name === 'jobs.completed').flatMap(({ sum }) => sum?.dataPoints ?? []);
+        assert.strictEqual(Math.sumPrecise(counted.map(Struct.get('asDouble'))), 2 * (2 + 3));
     }),
 );
 
 it.effect(
-    'counts the records a full queue refuses',
-    Effect.fnUntraced(
-        function* () {
-            const collector = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response())));
-            const environment = ConfigProvider.fromEnv({ env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test', OTEL_BLRP_MAX_QUEUE_SIZE: '2', OTEL_BSP_MAX_QUEUE_SIZE: '3' } });
-            yield* Effect.all([Effect.replicateEffect(Effect.logWarning('disk full'), 5), Effect.replicateEffect(Effect.withSpan(Effect.void, 'job'), 7)]).pipe(
-                Effect.provide(Telemetry.layer({ loggers: [], resource: { serviceName: 'sender' } }).pipe(Layer.provide([Layer.succeed(HttpClient.HttpClient, collector), ConfigProvider.layer(environment)]))),
-            );
-            assert.deepStrictEqual(
-                (yield* Metric.snapshot).filter(({ id }) => id === 'telemetry.dropped').map(({ state }) => state),
-                [{ count: 5 - 2 + 7 - 3, incremental: true }],
-            );
-        },
-        Effect.provideService(Metric.MetricRegistry, new Map()),
-    ),
+    'counts the logs and spans a full queue refuses, and tells the program of each',
+    Effect.fnUntraced(function* () {
+        const { address } = yield* collector;
+        const told = yield* Queue.unbounded<number>();
+        const onDrop = (count: number) => {
+            Queue.offerUnsafe(told, count);
+        };
+        yield* Effect.all([Effect.replicateEffect(Effect.logWarning('disk full'), 5), Effect.replicateEffect(Effect.withSpan(Effect.void, 'job'), 7)]).pipe(
+            Effect.provide(Telemetry.layer({ ...sender, onDrop }).pipe(deployed({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_BLRP_MAX_QUEUE_SIZE: '2', OTEL_BSP_MAX_QUEUE_SIZE: '3' }))),
+        );
+        assert.deepStrictEqual(
+            (yield* Metric.snapshot).filter(({ attributes }) => attributes?.['error.type'] === 'queue_full').map(({ id, state }) => [id, state]),
+            [
+                ['otel.sdk.processor.log.processed', { count: 5 - 2, incremental: true }],
+                ['otel.sdk.processor.span.processed', { count: 7 - 3, incremental: true }],
+            ],
+        );
+        assert.strictEqual(Math.sumPrecise(yield* Queue.clear(told)), 5 - 2 + 7 - 3);
+    }, separately),
+);
+
+it.effect.each([
+    { level: undefined, configured: 'warning', expected: ['Warn'] },
+    { level: 'Error', configured: 'info', expected: ['Info', 'Warn'] },
+    { level: undefined, configured: 'loud', expected: ['Warn', 'Info', 'Warn'] },
+] as const)(
+    'logs $expected where a program states the level $level and its deployment $configured',
+    Effect.fnUntraced(function* ({ level, configured, expected }) {
+        const levels = yield* Queue.unbounded<LogLevel.LogLevel>();
+        const options = Telemetry.environment({ ...sender, level, loggers: [Logger.make(({ logLevel }) => Queue.offerUnsafe(levels, logLevel))] });
+        yield* Effect.all([Effect.logInfo('started'), Effect.logWarning('slow')]).pipe(Effect.provide(Telemetry.layerConfig(options).pipe(Layer.provide([layerNodeHttp, ConfigProvider.layer(ConfigProvider.fromUnknown({ log: { level: configured } }))]))));
+        assert.deepStrictEqual(yield* Queue.clear(levels), [...expected]);
+    }),
 );

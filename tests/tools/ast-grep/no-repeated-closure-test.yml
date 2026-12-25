@@ -1,0 +1,7 @@
+id: no-repeated-closure
+valid:
+    - 'func bounds() { let (low, high) = (finite(lowest), finite(highest)) }'
+    - 'func watch() { first.onChange { [weak self] _ in self?.refresh() }; second.onChange { [weak self] _ in self?.refresh() } }'
+    - 'func bounds() { let low = lowest.map { value in value.isFinite ? value : 0 }; let high = highest.map { value in value.isFinite ? value : 1 } }'
+invalid:
+    - 'func bounds() { let low = lowest.flatMap { value in value.isFinite ? value : nil }; let high = highest.flatMap { value in value.isFinite ? value : nil } }'

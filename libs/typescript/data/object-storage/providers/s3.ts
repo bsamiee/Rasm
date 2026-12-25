@@ -1,25 +1,27 @@
-import { type _Object, AbortMultipartUploadCommand, CopyObjectCommand, DeleteObjectsCommand, GetObjectCommand, type GetObjectCommandOutput, HeadObjectCommand, type HeadObjectOutput, paginateListObjectsV2, S3Client, type S3ClientConfig, S3ServiceException } from '@aws-sdk/client-s3';
+import { type _Object, AbortMultipartUploadCommand, CopyObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, type GetObjectCommandOutput, HeadObjectCommand, type HeadObjectOutput, paginateListObjectsV2, S3Client, type S3ClientConfig, S3ServiceException } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
-import { Effect, Function, Predicate, Redacted, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Function, Predicate, Redacted, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { isSha256Base64, resolveServedRange } from 'partial-content';
-import { encodeKeyPath } from 'partial-content/http';
 import { ObjectStorageError } from '#/errors';
+import { ObjectInfo } from '#/object-info';
 import { SignatureV4 } from '#/signature-v4';
 import { ObjectStorage } from '#/storage';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MAX_KEYS = 1000;
-const parameters = { contentType: 'ContentType', contentEncoding: 'ContentEncoding', contentLanguage: 'ContentLanguage', contentDisposition: 'ContentDisposition', cacheControl: 'CacheControl', metadata: 'Metadata' } as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Parameters = ObjectInfo.Attributes.pipe(Schema.encodeKeys({ contentType: 'ContentType', contentEncoding: 'ContentEncoding', contentLanguage: 'ContentLanguage', contentDisposition: 'ContentDisposition', cacheControl: 'CacheControl', metadata: 'Metadata' }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fail = ObjectStorageError.classify(
+const classify = ObjectStorageError.classify(
     {
         NoSuchBucket: 'Unavailable',
         KeyTooLongError: 'InvalidKey',
         InvalidRange: 'RangeNotSatisfiable',
-        ObjectNotFoundError: 'InvalidKey',
         ...Struct.Record(['NotFound', 'NoSuchKey', 'NoSuchUpload'], 'NotFound' as const),
         ...Struct.Record(['PreconditionFailed', 'ConditionalRequestConflict'], 'PreconditionFailed' as const),
         ...Struct.Record(['AccessDenied', 'AccountProblem', 'AllAccessDisabled', 'ExpiredToken', 'InvalidAccessKeyId', 'SignatureDoesNotMatch'], 'AccessDenied' as const),
@@ -27,18 +29,15 @@ const fail = ObjectStorageError.classify(
     },
     (cause) => (Predicate.isError(cause) ? { code: cause.name, ...(cause instanceof S3ServiceException && { status: cause.$metadata.httpStatusCode, headers: cause.$response?.headers }) } : { code: Predicate.hasProperty(cause, 'Code') && Predicate.isString(cause.Code) ? cause.Code : undefined }),
 );
-const describe = (key: string, held: HeadObjectOutput & Pick<_Object, 'Size'>, size = held.ContentLength ?? held.Size ?? 0) => ({
+const encodeParameters = Schema.encodeSync(Parameters);
+const decodeParameters = Schema.decodeSync(Parameters);
+const describe = (key: string, properties: HeadObjectOutput & Pick<_Object, 'Size'>, size = properties.ContentLength ?? properties.Size ?? 0) => ({
+    ...decodeParameters(properties),
     key,
     size,
-    contentType: held.ContentType,
-    contentEncoding: held.ContentEncoding,
-    contentLanguage: held.ContentLanguage,
-    contentDisposition: held.ContentDisposition,
-    cacheControl: held.CacheControl,
-    etag: held.ETag,
-    digest: isSha256Base64(held.ChecksumSHA256) ? held.ChecksumSHA256 : undefined,
-    lastModified: held.LastModified,
-    metadata: held.Metadata,
+    etag: properties.ETag,
+    digest: isSha256Base64(properties.ChecksumSHA256) ? properties.ChecksumSHA256 : undefined,
+    lastModified: properties.LastModified,
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -71,14 +70,7 @@ const S3 = ObjectStorage.driver(
             ),
             (opened) => Effect.sync(() => opened.destroy()),
         );
-        client.middlewareStack.add(
-            (next) => (command) => {
-                encodeKeyPath(`${bucket}/${('Key' in command.input ? command.input.Key : undefined) ?? ''}`, { keys: 'verbatim' });
-                return next(command);
-            },
-            { step: 'initialize' },
-        );
-        const request = <A>(run: (options: { readonly abortSignal: AbortSignal }) => Promise<A>) => Effect.tryPromise({ try: (abortSignal) => run({ abortSignal }), catch: fail });
+        const request = <A>(run: (options: { readonly abortSignal: AbortSignal }) => Promise<A>) => Effect.tryPromise({ try: (abortSignal) => run({ abortSignal }), catch: classify });
         const signature = new SignatureV4({
             bucket,
             region,
@@ -95,39 +87,39 @@ const S3 = ObjectStorage.driver(
         const head = (Key: string) =>
             Effect.map(
                 request((options) => client.send(new HeadObjectCommand({ Bucket: bucket, Key, ChecksumMode: 'ENABLED' }), options)),
-                (held) => describe(Key, held),
+                (properties) => describe(Key, properties),
             );
         return {
             head,
             get: (Key, { range, ifMatch }) =>
                 Effect.map(
                     request((options) => client.send(new GetObjectCommand({ Bucket: bucket, Key, ChecksumMode: 'ENABLED', IfMatch: ifMatch, Range: UndefinedOr.map(range, ({ start, end = '' }) => `bytes=${start}-${end}`) }), options)),
-                    ({ Body, ...held }: Omit<GetObjectCommandOutput, 'Body'> & { readonly Body?: { readonly transformToWebStream: () => ReadableStream<Uint8Array> } }) => {
-                        const partial = UndefinedOr.map(held.ContentRange, resolveServedRange);
+                    ({ Body, ...properties }: Omit<GetObjectCommandOutput, 'Body'> & { readonly Body?: { readonly transformToWebStream: () => ReadableStream<Uint8Array> } }) => {
+                        const partial = UndefinedOr.map(properties.ContentRange, resolveServedRange);
                         return {
-                            info: describe(Key, { ...held, ChecksumSHA256: partial === undefined ? held.ChecksumSHA256 : undefined }, partial?.totalSize),
+                            info: describe(Key, { ...properties, ChecksumSHA256: partial === undefined ? properties.ChecksumSHA256 : undefined }, partial?.totalSize),
                             range: partial?.served,
-                            stream: UndefinedOr.match(Body, { onUndefined: () => Stream.empty, onDefined: (body) => Stream.fromReadableStream<Uint8Array, ReturnType<typeof fail>>({ evaluate: () => body.transformToWebStream(), onError: fail }) }),
+                            stream: UndefinedOr.match(Body, { onUndefined: () => Stream.empty, onDefined: (body) => Stream.fromReadableStream<Uint8Array, ReturnType<typeof classify>>({ evaluate: () => body.transformToWebStream(), onError: classify }) }),
                         };
                     },
                 ),
             list: {
                 entries: ({ prefix, delimiter }, pageSize) =>
-                    Effect.map(Effect.abortSignal, (abortSignal) => Stream.fromAsyncIterable(paginateListObjectsV2({ client, stopOnSameToken: true, pageSize: Math.min(pageSize, MAX_KEYS) }, { Bucket: bucket, Prefix: prefix, Delimiter: delimiter }, { abortSignal }), fail)).pipe(
+                    Effect.map(Effect.abortSignal, (abortSignal) => Stream.fromAsyncIterable(paginateListObjectsV2({ client, stopOnSameToken: true, pageSize: Math.min(pageSize, MAX_KEYS) }, { Bucket: bucket, Prefix: prefix, Delimiter: delimiter }, { abortSignal }), classify)).pipe(
                         Stream.unwrap,
-                        Stream.map(({ Contents = [], CommonPrefixes = [] }) => [...Contents.flatMap(({ Key, ...held }) => (Key === undefined ? [] : [describe(Key, held)])), ...CommonPrefixes.map(Struct.get('Prefix')).filter(Predicate.isNotUndefined)]),
+                        Stream.map(({ Contents = [], CommonPrefixes = [] }) => [...Contents.flatMap(({ Key, ...properties }) => (Key === undefined ? [] : [describe(Key, properties)])), ...CommonPrefixes.map(Struct.get('Prefix')).filter(Predicate.isNotUndefined)]),
                         Stream.flattenIterable,
                     ),
             },
             put: Effect.fnUntraced(function* (Key, stream, { attributes, size, partSize, concurrency, condition }) {
                 const context = yield* Effect.context<never>();
-                yield* request(({ abortSignal }) =>
+                const { ETag, ChecksumSHA256 } = yield* request(({ abortSignal }) =>
                     new Upload({
                         client,
                         partSize,
                         queueSize: concurrency,
                         params: {
-                            ...Struct.renameKeys(attributes, parameters),
+                            ...encodeParameters(attributes),
                             Bucket: bucket,
                             Key,
                             Body: Stream.toReadableStreamWith(stream, context, { signal: abortSignal }),
@@ -139,17 +131,24 @@ const S3 = ObjectStorage.driver(
                         abortController: { signal: abortSignal, abort: Function.constVoid },
                     }).done(),
                 );
-                return yield* head(Key);
+                return { ...attributes, etag: ETag, digest: isSha256Base64(ChecksumSHA256) ? ChecksumSHA256 : undefined };
             }),
-            copy: (sourceKey, Key, { attributes, condition }) =>
-                request((options) => client.send(new CopyObjectCommand({ ...(attributes !== undefined && { ...Struct.renameKeys(attributes, parameters), MetadataDirective: 'REPLACE' }), Bucket: bucket, Key, CopySource: `${bucket}/${encodeURIComponent(sourceKey)}`, IfNoneMatch: condition.ifNoneMatch }), options)),
+            copy: (source, Key, { attributes, replaces, condition }) =>
+                Effect.map(
+                    request((options) =>
+                        client.send(new CopyObjectCommand({ ...(replaces && { ...encodeParameters(attributes), MetadataDirective: 'REPLACE' }), Bucket: bucket, Key, CopySource: `${bucket}/${encodeURIComponent(source.key)}`, CopySourceIfMatch: source.etag, IfNoneMatch: condition.ifNoneMatch }), options),
+                    ),
+                    ({ CopyObjectResult }) => ({ ...attributes, etag: CopyObjectResult?.ETag, digest: isSha256Base64(CopyObjectResult?.ChecksumSHA256) ? CopyObjectResult.ChecksumSHA256 : undefined, lastModified: CopyObjectResult?.LastModified }),
+                ),
             delete: {
                 limit: MAX_KEYS,
                 run: (keys) =>
-                    Effect.flatMap(
-                        request((options) => client.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true } }), options)),
-                        ({ Errors = [] }) => Effect.forEach(Errors, (refused) => Effect.fail({ ...fail(refused), key: refused.Key }), { discard: true }),
-                    ),
+                    keys.length === 1
+                        ? request((options) => client.send(new DeleteObjectCommand({ Bucket: bucket, Key: Array.headNonEmpty(keys) }), options))
+                        : Effect.flatMap(
+                              request((options) => client.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true } }), options)),
+                              ({ Errors = [] }) => Effect.forEach(Errors, (refused) => Effect.fail({ ...classify(refused), key: refused.Key }), { discard: true }),
+                          ),
             },
             abortUpload: (Key, UploadId) => request((options) => client.send(new AbortMultipartUploadCommand({ Bucket: bucket, Key, UploadId }), options)),
             endpoint: signature.bucketUrl,

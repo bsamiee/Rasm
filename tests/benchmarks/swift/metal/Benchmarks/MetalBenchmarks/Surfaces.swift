@@ -16,7 +16,7 @@ internal struct Resolution: Sendable {
     internal let width: Int
     internal let height: Int
 
-    internal static let hdOnly: [Self] = [Self(width: 1_920, height: 1_080)]
+    internal static let fullHD = Self(width: 1_920, height: 1_080)
 
     internal var label: String { "\(width)x\(height)" }
 }
@@ -41,9 +41,8 @@ internal struct SharedSurfaces: Sendable {
     internal let naturalA: any MTLTexture
     internal let naturalB: any MTLTexture
     internal let output: any MTLTexture
-    internal let secondary: any MTLTexture
 
-    internal var allocations: [any MTLAllocation] { [naturalA, naturalB, output, secondary] }
+    internal var allocations: [any MTLAllocation] { [naturalA, naturalB, output] }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -59,7 +58,22 @@ internal func makeTexture(
     descriptor.storageMode = storageMode
     return switch device.makeTexture(descriptor: descriptor) {
     case let texture?: texture
-    case nil: throw RenderingError(.unavailable(.texture(width: width, height: height)))
+    case nil: throw RenderingError.unavailable(.texture(width: width, height: height))
+    }
+}
+
+internal func makeTexture3D(device: any MTLDevice, size: Int, pixelFormat: MTLPixelFormat = .rgba16Float, usage: MTLTextureUsage = .shaderRead) throws(RenderingError) -> any MTLTexture {
+    let descriptor = MTLTextureDescriptor()
+    descriptor.textureType = .type3D
+    descriptor.pixelFormat = pixelFormat
+    descriptor.width = size
+    descriptor.height = size
+    descriptor.depth = size
+    descriptor.usage = usage
+    descriptor.storageMode = .shared
+    return switch device.makeTexture(descriptor: descriptor) {
+    case let texture?: texture
+    case nil: throw RenderingError.unavailable(.texture(width: size, height: size))
     }
 }
 
@@ -68,7 +82,7 @@ internal func makeBuffer<Value: BitwiseCopyable>(_ values: [Value], device: any 
     }
     return switch made {
     case let buffer?: buffer
-    case nil: throw RenderingError(.unavailable(.buffer(bytes: values.count * MemoryLayout<Value>.stride)))
+    case nil: throw RenderingError.unavailable(.buffer(bytes: values.count * MemoryLayout<Value>.stride))
     }
 }
 
@@ -83,10 +97,8 @@ internal func upload<Value: BitwiseCopyable>(_ values: [Value], to texture: any 
 
 // --- [TEXTURES]
 
-internal func naturalTexture(
-    device: any MTLDevice, width: Int, height: Int, frame: UInt32, pixelFormat: MTLPixelFormat = .rgba16Float, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]
-) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: pixelFormat, usage: usage)
+internal func naturalTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32, pixelFormat: MTLPixelFormat = .rgba16Float) throws(RenderingError) -> any MTLTexture {
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: pixelFormat, usage: .shaderRead)
     let count = width * height
     var lcg = DeterministicLCG(seed: workloadSeed ^ (frame &* 0x9E37_79B9) ^ UInt32(width &* 31 &+ height))
     switch pixelFormat {
@@ -125,11 +137,11 @@ internal func sharedSurfaces(width: Int, height: Int, pixelFormat: MTLPixelForma
     return try SharedSurfaces(
         device: device, width: width, height: height, naturalA: naturalTexture(device: device, width: width, height: height, frame: 0, pixelFormat: pixelFormat),
         naturalB: naturalTexture(device: device, width: width, height: height, frame: 1, pixelFormat: pixelFormat),
-        output: makeTexture(device: device, width: width, height: height, pixelFormat: pixelFormat), secondary: makeTexture(device: device, width: width, height: height, pixelFormat: pixelFormat))
+        output: makeTexture(device: device, width: width, height: height, pixelFormat: pixelFormat))
 }
 
 internal func depthFloatTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .r32Float, usage: [.shaderRead, .shaderWrite])
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .r32Float, usage: .shaderRead)
     let bias: Float = frame == 0 ? 0.15 : 0.28
     let values = (0..<(width * height)).map { index -> Float in
         let col = Float(index % width) / Float(max(1, width))
@@ -140,44 +152,19 @@ internal func depthFloatTexture(device: any MTLDevice, width: Int, height: Int, 
     return texture
 }
 
-internal func nativeDepthTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
+internal func nativeDepthTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) async throws(RenderingError) -> any MTLTexture {
     let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .depth32Float, usage: [.shaderRead, .renderTarget], storageMode: .private)
-    let queue =
-        switch device.makeCommandQueue() {
-        case let made?: made
-        case nil: throw RenderingError(.unavailable(.commandBuffer(0)))
-        }
-    let command =
-        switch queue.makeCommandBuffer() {
-        case let made?: made
-        case nil: throw RenderingError(.unavailable(.commandBuffer(0)))
-        }
-    let descriptor = MTLRenderPassDescriptor()
-    descriptor.depthAttachment.texture = texture
-    descriptor.depthAttachment.loadAction = .clear
-    descriptor.depthAttachment.storeAction = .store
-    descriptor.depthAttachment.clearDepth = frame == 0 ? 0.42 : 0.64
-    let encoder =
-        switch command.makeRenderCommandEncoder(descriptor: descriptor) {
-        case let made?: made
-        case nil: throw RenderingError(.unavailable(.commandBuffer(0)))
-        }
-    encoder.endEncoding()
-    let cleared: any MTLSharedEvent =
-        switch device.makeSharedEvent() {
-        case let made?: made
-        case nil: throw RenderingError(.unavailable(.sharedEvent))
-        }
-    command.encodeSignalEvent(cleared, value: 1)
-    command.commit()
-    return switch cleared.wait(untilSignaledValue: 1, timeoutMS: 8_000) {
-    case true: texture
-    case false: throw RenderingError(.dependencyTimedOut(1))
-    }
+    let cleared = MTL4RenderPassDescriptor()
+    cleared.depthAttachment.texture = texture
+    cleared.depthAttachment.loadAction = .clear
+    cleared.depthAttachment.storeAction = .store
+    cleared.depthAttachment.clearDepth = frame == 0 ? 0.42 : 0.64
+    try await prepareOnGPU(on: device, label: "Depth") { graph throws(RenderingError) in try graph.renderPass(descriptor: cleared) { _ in } }
+    return texture
 }
 
 internal func worldPositionTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite])
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba32Float, usage: .shaderRead)
     let shift: Float = frame == 0 ? 0 : 0.35
     let values = (0..<(width * height)).map { index -> SIMD4<Float> in
         let across = (Float(index % width) / Float(max(1, width))) * 2 - 1
@@ -190,7 +177,7 @@ internal func worldPositionTexture(device: any MTLDevice, width: Int, height: In
 }
 
 internal func worldNormalTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite])
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba32Float, usage: .shaderRead)
     let shift: Float = frame == 0 ? 0 : 0.25
     let values = (0..<(width * height)).map { index -> SIMD4<Float> in
         let across = (Float(index % width) / Float(max(1, width))) * 2 - 1
@@ -211,7 +198,7 @@ internal func objectIDTexture(device: any MTLDevice, width: Int, height: Int, fr
 }
 
 internal func motionTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rg16Float, usage: [.shaderRead, .shaderWrite])
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rg16Float, usage: .shaderRead)
     let direction: Float = frame == 0 ? 1 : -1
     let values = (0..<(width * height)).map { index -> SIMD2<Float16> in
         let across = (Float(index % width) / Float(max(1, width)) - 0.5) * direction
@@ -223,7 +210,7 @@ internal func motionTexture(device: any MTLDevice, width: Int, height: Int, fram
 }
 
 internal func scalarR16Texture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .r16Float, usage: [.shaderRead, .shaderWrite])
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .r16Float, usage: .shaderRead)
     let phase: Float = frame == 0 ? 0.2 : 0.7
     let values = (0..<(width * height)).map { index -> Float16 in
         let col = Float(index % width) / Float(max(1, width))
@@ -235,7 +222,7 @@ internal func scalarR16Texture(device: any MTLDevice, width: Int, height: Int, f
 }
 
 internal func signedDistanceMaskTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba16Float, usage: [.shaderRead, .shaderWrite])
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba16Float, usage: .shaderRead)
     let radius = Float(min(width, height)) * (frame == 0 ? 0.3 : 0.36)
     let centerX = Float(width) * 0.5
     let centerY = Float(height) * 0.5
@@ -251,7 +238,7 @@ internal func signedDistanceMaskTexture(device: any MTLDevice, width: Int, heigh
 }
 
 internal func velocity2DTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rg16Float, usage: [.shaderRead, .shaderWrite])
+    let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rg16Float, usage: .shaderRead)
     let spin: Float = frame == 0 ? 1 : -1
     let values = (0..<(width * height)).map { index -> SIMD2<Float16> in
         let x = Float(index % width) / Float(max(1, width)) - 0.5
@@ -259,6 +246,27 @@ internal func velocity2DTexture(device: any MTLDevice, width: Int, height: Int, 
         return SIMD2(Float16(-y * spin), Float16(x * spin))
     }
     upload(values, to: texture, rowBytes: width * MemoryLayout<SIMD2<Float16>>.stride)
+    return texture
+}
+
+internal func velocity3DTexture(device: any MTLDevice, size: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
+    let texture = try makeTexture3D(device: device, size: size)
+    let spin: Float = frame == 0 ? 1 : -1
+    let values = (0..<(size * size * size)).map { index -> SIMD4<Float16> in
+        let x = Float(index % size) / Float(max(1, size)) - 0.5
+        let y = Float((index / size) % size) / Float(max(1, size)) - 0.5
+        let z = Float(index / (size * size)) / Float(max(1, size)) - 0.5
+        return SIMD4(Float16(-y * spin), Float16(x * spin), Float16(z * 0.2), 1)
+    }
+    values.withUnsafeBytes { bytes in
+        switch bytes.baseAddress {
+        case let base?:
+            unsafe texture.replace(
+                region: MTLRegionMake3D(0, 0, 0, size, size, size), mipmapLevel: 0, slice: 0, withBytes: base, bytesPerRow: size * MemoryLayout<SIMD4<Float16>>.stride,
+                bytesPerImage: size * size * MemoryLayout<SIMD4<Float16>>.stride)
+        case nil: ()
+        }
+    }
     return texture
 }
 
@@ -287,14 +295,14 @@ internal func defaultViewportCamera(width: Int, height: Int, shift: Float = 0) t
     let projection = simd_float4x4(columns: (SIMD4(focal / aspect, 0, 0, 0), SIMD4(0, focal, 0, 0), SIMD4(0, 0, far / (near - far), -1), SIMD4(shift, 0, (far * near) / (near - far), 0)))
     return switch ViewportCamera(clipFromWorld: projection) {
     case let camera?: camera
-    case nil: throw RenderingError(.unmet(.parameters))
+    case nil: throw RenderingError.unmet(.parameters)
     }
 }
 
 internal func defaultViewportPlane() throws(RenderingError) -> ViewportPlane {
     switch ViewportPlane(origin: SIMD3(0, 0, -4), normal: SIMD3(0, 1, 0), xAxis: SIMD3(1, 0, 0)) {
     case let plane?: plane
-    case nil: throw RenderingError(.unmet(.parameters))
+    case nil: throw RenderingError.unmet(.parameters)
     }
 }
 
@@ -349,14 +357,14 @@ internal func makeMeshVertices(triangles: Int, device: any MTLDevice) throws(Ren
 }
 
 internal func makeGaussians(
-    count: Int, degree: ViewportSplats.Harmonics, device: any MTLDevice
-) throws(RenderingError) -> (splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<ViewportGaussian.Harmonic>) {
+    count: Int, degree: ViewportGaussian.Harmonics.Degree, device: any MTLDevice
+) throws(RenderingError) -> (splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>) {
     var lcg = DeterministicLCG(seed: workloadSeed ^ 0x3333 ^ UInt32(count))
     let axes = simd_float3x3(columns: (SIMD3(0.08, 0, 0), SIMD3(0, 0.08, 0), SIMD3(0, 0, 0.08)))
     let splats = (0..<count).map { _ in ViewportGaussian(center: SIMD3(lcg.nextSigned() * 1.8, lcg.nextSigned() * 1.2, -3.5 - lcg.nextUnit() * 2), opacity: 0.75, covarianceAxes: axes) }
     let coeffCount = Int((degree.rawValue + 1) * (degree.rawValue + 1))
     let coefficients = (0..<(count * coeffCount)).map { index in
-        ViewportGaussian.Harmonic(index.isMultiple(of: coeffCount) ? SIMD3(0.5 + 0.4 * lcg.nextUnit(), 0.4 + 0.4 * lcg.nextUnit(), 0.3 + 0.5 * lcg.nextUnit()) : SIMD3(0.05, -0.04, 0.03))
+        index.isMultiple(of: coeffCount) ? SIMD4<Float>(0.5 + 0.4 * lcg.nextUnit(), 0.4 + 0.4 * lcg.nextUnit(), 0.3 + 0.5 * lcg.nextUnit(), 1) : SIMD4<Float>(0.05, -0.04, 0.03, 0)
     }
     return (try ViewportGeometryBuffer(splats, device: device), try ViewportGeometryBuffer(coefficients, device: device))
 }
@@ -373,7 +381,9 @@ internal func makeRampTexture(device: any MTLDevice, count: Int = 64) throws(Ren
     return texture
 }
 
-internal func defaultVisualizationRamp() -> VisualizationRamp { VisualizationRamp([SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)]) }
+internal func defaultVisualizationRamp() throws(RenderingError) -> VisualizationRamp {
+    try VisualizationRamp([SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)])
+}
 
 // --- [VECTOR_PATHS]
 

@@ -3,8 +3,7 @@ import { layerUndiciOptions } from '@effect/platform-node/NodeHttpClient';
 import { Array, Cause, type Config, Effect, Exit, Layer, Option, type Record } from 'effect';
 import type { HttpClient } from 'effect/http';
 import { Dns, NetAddress } from 'effect/net';
-import { HttpError } from '#/errors';
-import { Egress } from '#/policy/egress';
+import { EgressPolicy } from '#/policy/egress';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -12,22 +11,20 @@ const families: Record.ReadonlyRecord<string, NetAddress.IpFamily | undefined> =
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const NodeEgress = {
-    layer: (policy: ConstructorParameters<typeof Egress>[0]): Layer.Layer<HttpClient.HttpClient, never, Dns.Dns> =>
+const NodeEgressPolicy = {
+    layer: (policy: ConstructorParameters<typeof EgressPolicy>[0]): Layer.Layer<HttpClient.HttpClient, never, Dns.Dns> =>
         Effect.map(Effect.all([Dns.Dns, Effect.context<never>()]), ([dns, context]) => {
-            const egress = Egress.make(policy);
-            return Egress.layer(egress).pipe(
+            const egress = EgressPolicy.make(policy);
+            return EgressPolicy.layer(egress).pipe(
                 Layer.provide(
                     layerUndiciOptions({
                         connect: {
                             lookup: ((hostname, { family = 0, all = false }, callback) => {
-                                const admitted = Effect.flatMap(dns.lookup(hostname, { family: families[family] }), (addresses) =>
-                                    Array.match(
-                                        addresses.filter((address) => egress.allows(address)),
-                                        { onEmpty: () => HttpError.of({ _tag: 'Address', address: addresses.map(NetAddress.formatIp).join(' ') }, hostname), onNonEmpty: Effect.succeed },
-                                    ),
-                                ).pipe(Effect.map(Array.map((address) => ({ address: NetAddress.formatIp(address), family: NetAddress.match(address, { onIpv4: () => 4, onIpv6: () => 6 }) }))));
-                                Effect.runCallbackWith(context)(admitted, {
+                                const allowedAddresses = Effect.flatMap(dns.lookup(hostname, { family: families[family] }), (addresses) => {
+                                    const checked = Array.map(addresses, (address) => egress.checkAddress(address, hostname));
+                                    return Array.match(Array.getSuccesses(checked), { onEmpty: () => Effect.map(Effect.fromResult(Array.headNonEmpty(checked)), Array.of), onNonEmpty: Effect.succeed });
+                                }).pipe(Effect.map(Array.map((address) => ({ address: NetAddress.formatIp(address), family: NetAddress.match(address, { onIpv4: () => 4, onIpv6: () => 6 }) }))));
+                                Effect.runCallbackWith(context)(allowedAddresses, {
                                     onExit: Exit.match({
                                         onFailure: (cause) =>
                                             callback(
@@ -46,13 +43,13 @@ const NodeEgress = {
                 ),
             );
         }).pipe(Layer.unwrap),
-    layerConfig: (policy: Config.Config<Egress>): Layer.Layer<HttpClient.HttpClient, Config.ConfigError, Dns.Dns> =>
+    layerConfig: (policy: Config.Config<EgressPolicy>): Layer.Layer<HttpClient.HttpClient, Config.ConfigError, Dns.Dns> =>
         policy.pipe(
-            Effect.map((egress) => NodeEgress.layer(egress)),
+            Effect.map((egress) => NodeEgressPolicy.layer(egress)),
             Layer.unwrap,
         ),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { NodeEgress };
+export { NodeEgressPolicy };

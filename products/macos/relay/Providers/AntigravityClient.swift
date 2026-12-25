@@ -1,8 +1,12 @@
+internal import CasePathsCore
+internal import Concurrency
 internal import Encoding
 internal import Files
 internal import Foundation
 internal import Hosting
+internal import IdentifiedCollections
 internal import JSONRPC
+internal import MemberwiseInit
 internal import Processes
 internal import Subprocess
 internal import System
@@ -42,7 +46,7 @@ nonisolated struct AntigravityLogin: ProviderLogin {
         let encoded = String(decoding: password, as: UTF8.self)
         switch encoded.hasPrefix(Self.keyringPrefix) ? Data(base64Encoded: String(encoded.dropFirst(Self.keyringPrefix.count))) : nil {
         case let document?: try self.init(document)
-        case nil: throw AccountError(.keychainItemUnreadable(item))
+        case nil: throw AccountError.keychainItemUnreadable(item)
         }
     }
 
@@ -72,7 +76,7 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
             }
         }
 
-        let window: Lenient<Window>?
+        let window: String?
         let remainingFraction: Double?
         let resetTime: Date?
         let disabled: Bool?
@@ -88,30 +92,21 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
         let reported = command.data.groups.flatMap { group in
             group.buckets.compactMap { bucket in bucket.disabled == true ? nil : bucket.remainingFraction.map { remaining in (group: group.name, bucket: bucket, remaining: remaining) } }
         }
-        switch reported.first {
-        case nil: throw AccountError(.usageUnavailable(.antigravity))
-        case .some:
-            return try AccountUsage(windows: reported, ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: nil) { entry throws(AccountError) in
-                let window: AntigravityUsageReport.Bucket.Window? =
-                    switch entry.bucket.window {
-                    case .known(let window): window
-                    case .unknown, nil: nil
-                    }
-                return try RateLimitWindow(
-                    kind: .metered(id: entry.group, minutes: window?.minutes), percent: 100 - entry.remaining * 100,
-                    resetsAt: entry.bucket.resetTime.flatMap { time in time.timeIntervalSince1970 == 0 ? nil : time }, bucketName: entry.group.replacing(#/\s+models$/#.ignoresCase(), with: ""))
-            }
+        let windows = try reported.mapCollectingErrors { group, bucket, remaining throws(AccountError) in
+            try RateLimitWindow(
+                kind: RateLimitKind(.metered(group), minutes: bucket.window.flatMap(Bucket.Window.init(rawValue:))?.minutes), percent: 100 - remaining * 100,
+                resetsAt: bucket.resetTime.flatMap { time in time.timeIntervalSince1970 == 0 ? nil : time }, observedAt: observedAt, bucketName: group.replacing(#/\s+models$/#.ignoresCase(), with: "")
+            )
+        }
+        switch windows {
+        case []: throw AccountError.usageUnavailable(.antigravity)
+        default: return AccountUsage(windows: IdentifiedArray(tightest: windows), observedAt: observedAt)
         }
     }
 }
 
-actor AntigravityClient: ProviderClient {
-    private enum ACPMethod: String, Sendable {
-        case initialize
-        case authenticate
-    }
-
-    private struct ACPInitializeParams: Encodable, Sendable {
+@MemberwiseInit actor AntigravityClient: ProviderClient {
+    fileprivate struct ACPInitializeParams: Encodable, Sendable {
         struct ClientInfo: Encodable, Sendable {
             let name = AppIdentity.current.identifier
             let version: String
@@ -122,22 +117,21 @@ actor AntigravityClient: ProviderClient {
         let clientInfo = AppIdentity.current.version.map { ClientInfo(version: $0) }
     }
 
-    private struct ACPAuthenticateParams: Encodable, Sendable { let methodId = "oauth-personal" }
+    fileprivate struct ACPAuthenticateParams: Encodable, Sendable { let methodId = "oauth-personal" }
 
     nonisolated static let provider: Provider = .antigravity
     private static let usageLimit: Duration = .seconds(30)
     private static let signInLimit: Duration = .seconds(300)
     private static let activeItem = KeychainItem(service: "gemini", account: "antigravity")
-    private static let executable: Executable = .name("agy")
 
-    var remembered: AntigravityLogin?
-    private let locations: FileLocations
-    private let environment: [Subprocess.Environment.Key: String]
-
-    init(locations: FileLocations, environment: [Subprocess.Environment.Key: String]) { (self.locations, self.environment) = (locations, environment) }
+    @Init(.ignore) var remembered: AntigravityLogin? = nil
+    let locations: FileLocations
+    let environment: [Subprocess.Environment.Key: String]
 
     private static func dataDirectory(in home: URL) -> URL { home.appending(path: ".gemini/antigravity-cli", directoryHint: .isDirectory) }
     private static func loginFile(in home: URL) -> URL { dataDirectory(in: home).appending(path: "antigravity-oauth-token") }
+
+    private var tool: ProviderTool { ProviderTool(.antigravity, .name("agy"), environment: environment.merging(["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]) { _, disabled in disabled }) }
 
     private func home(of store: LoginStore) -> URL {
         switch store {
@@ -164,7 +158,7 @@ actor AntigravityClient: ProviderClient {
             case .active: try await Self.activeItem.write(login.password)
             case .saved: break
             }
-            try await login.document.write(to: file)
+            try await file.write(login.document)
         }
     }
 
@@ -179,25 +173,25 @@ actor AntigravityClient: ProviderClient {
 
     func authenticate(id: UUID, as _: AccountIdentity?) async throws(AccountError) {
         let home = locations.antigravityHome(id)
-        let executable = try await Result { () async throws(SubprocessError) in try await Self.executable.resolveExecutablePath(in: .custom(environment)) }.mapError { failure in
-            AccountError(.antigravity, child: ProcessError(.subprocess(failure)))
-        }.get()
-        let invocation = try invocation(["acp"], in: home, executable: .path(executable))
-        let response = try await Connection<ACPMethod, AccountError>.open(
-            to: .process(invocation), timeout: Self.signInLimit, handler: { _, _ throws(JSONRPCError) in throw JSONRPCError(.refused(.init(code: -32601, message: "Unsupported client method"))) },
-            failure: { failure in AccountError(AccountError.reason(classifying: failure)) },
-            { connection in
-                await Result { () async throws(AccountError) in
-                    try await connection.request(.initialize, params: ACPInitializeParams())
-                    try await connection.request(.authenticate, params: ACPAuthenticateParams())
+        var tool = tool
+        tool.executable = .path(try await tool.resolvedExecutable())
+        let connection = tool.connection(["acp"], try Self.isolation(in: home), in: home, options: .init(timeout: Self.signInLimit))
+        try await Task.race(
+            { () async throws(AccountError) in
+                try await connection.request(.initialize, ACPInitializeParams())
+                try await connection.request(.authenticate, ACPAuthenticateParams())
+            },
+            against: {
+                switch await Result(catching: { () async throws(AccountError) in try await connection.run() }) {
+                case .success: nil
+                case .failure(let failure): .failure(failure)
                 }
             })
-        try response.value.get()
     }
 
     func endLogin(of _: Account, in store: LoginStore) async throws(AccountError) {
         switch store {
-        case .active: _ = try await output(of: invocation(["logout"]), within: Self.usageLimit)
+        case .active: try await tool.run(["logout"], in: locations.home, within: Self.usageLimit, output: .discarded)
         case .saved: break
         }
     }
@@ -206,7 +200,7 @@ actor AntigravityClient: ProviderClient {
 
     func usage(of account: Account, in store: LoginStore) async throws(AccountError) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
         let (login, saved) = (try await read(store).login(of: account, in: store), LoginStore.saved(account.id))
-        switch store == .active ? try await read(saved).login?.refreshToken : login.refreshToken {
+        switch store == .active ? try await read(saved).held?.refreshToken : login.refreshToken {
         case login.refreshToken: break
         default: try await write(login, to: saved)
         }
@@ -215,28 +209,26 @@ actor AntigravityClient: ProviderClient {
 
     private func report(in home: URL) async throws(AccountError) -> AccountUsage {
         let directory = Self.dataDirectory(in: home)
-        try directory.appending(path: "log", directoryHint: .isDirectory).remove()
-        do throws(AccountError) { return try AntigravityUsageReport.decode(await output(of: invocation(["usage", "--json"], in: home), within: Self.usageLimit)).usage(observedAt: Date()) } catch {
+        _ = try AccountError.catching { try directory.appending(path: "log", directoryHint: .isDirectory).remove() }
+        do throws(AccountError) {
+            let printed = try await tool.run(["usage", "--json"], try Self.isolation(in: home), in: home, within: Self.usageLimit, output: .data(limit: Configuration.outputByteLimit))
+            return try AntigravityUsageReport.decode(printed).usage(observedAt: Date())
+        } catch {
             let log = try directory.appending(path: "cli.log").contents().map { data in String(decoding: data, as: UTF8.self) }
-            throw log?.contains("\"invalid_grant\"") == true && !error.isCancellation ? AccountError(.signInRequired(.antigravity, .ended)) : error
+            throw log?.contains("\"invalid_grant\"") == true && !error.isCancellation ? AccountError.signInRequired(.antigravity, .ended) : error
         }
     }
 
     // --- [PROCESSES]
 
-    private func invocation(_ arguments: Arguments, in home: URL? = nil, executable: Executable = AntigravityClient.executable) throws(AccountError) -> Configuration {
-        try home?.createDirectory(permissions: .ownerReadWriteExecute)
-        let isolation: [Subprocess.Environment.Key: String?] = home.map { home in ["HOME": home.filePath.string, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"] } ?? [:]
-        return Configuration(
-            executable: executable, arguments: arguments, environment: .custom(environment).updating(isolation.merging(["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]) { isolated, _ in isolated }),
-            workingDirectory: (home ?? locations.home).filePath, platformOptions: .session(shutDownWithin: .seconds(1)))
-    }
-
-    private func output(of invocation: Configuration, within limit: Duration) async throws(AccountError) -> Data {
-        do throws(ProcessError) {
-            return try await invocation.run(
-                input: .none, output: .data(limit: Configuration.outputByteLimit), error: .string(limit: Configuration.outputByteLimit), within: limit, clock: SuspendingClock()
-            ) { _ in }.standardOutput
-        } catch { throw AccountError(.antigravity, child: error) }
+    private static func isolation(in home: URL) throws(AccountError) -> [Subprocess.Environment.Key: String?] {
+        try home.createDirectory(permissions: .ownerReadWriteExecute)
+        return ["HOME": home.filePath.string, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"]
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+nonisolated extension RemoteMethod<AntigravityClient.ACPInitializeParams, JSONValue> { fileprivate static var initialize: Self { "initialize" } }
+
+nonisolated extension RemoteMethod<AntigravityClient.ACPAuthenticateParams, JSONValue> { fileprivate static var authenticate: Self { "authenticate" } }

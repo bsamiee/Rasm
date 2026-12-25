@@ -39,9 +39,14 @@
             color: inherit;
             background: transparent;
             border: 1px solid transparent;
-            border-radius: var(--radius);
+            border-radius: var(--radius-control);
 
-            &[aria-pressed='true'] { color: if(media(forced-colors: active): HighlightText; else: var(--color-neutral-on-fill)); background: if(media(forced-colors: active): Highlight; else: var(--color-neutral-fill)); }
+            &[aria-pressed='true'] {
+                color: var(--color-neutral-on-fill);
+                background: var(--color-neutral-fill);
+
+                @media (forced-colors: active) { color: HighlightText; background: Highlight; }
+            }
 
             @media (hover: hover) { &:hover:not([aria-pressed='true']) { background: var(--color-accent-tint); } }
         }
@@ -67,7 +72,7 @@
 
         > [data-pdf-reader-query] { flex: 1; }
 
-        > button { display: inline-flex; align-items: center; padding: var(--space-2xs); color: inherit; background: transparent; border: 1px solid var(--color-neutral-border); border-radius: var(--radius); }
+        > button { display: inline-flex; align-items: center; padding: var(--space-2xs); color: inherit; background: transparent; border: 1px solid var(--color-neutral-border); border-radius: var(--radius-control); }
     }
 
     [data-pdf-reader-matches] { flex-basis: 100%; color: var(--color-muted); }

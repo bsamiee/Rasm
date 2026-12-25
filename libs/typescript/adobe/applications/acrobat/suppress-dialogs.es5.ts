@@ -1,235 +1,260 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
-const DIALOG_ITEMS: Readonly<Record<string, true>> = { SaveAs: true, Open: true };
-const FRAME_LINE = /:(\d+)(?::\d+)?$/;
+const ORIGINAL = 'original of proxy';
+const FRAME = /(?:@|\(|at )([^(@]*?):(\d+)(?::\d+)?\)?$/;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Host = Record<PropertyKey, unknown>;
 type Call = (this: unknown, ...args: readonly unknown[]) => unknown;
-type Answer = { readonly value: unknown } | { readonly refused: string } | undefined;
-type Row = (args: readonly unknown[], owner: Host) => Answer;
-interface Seen<A> {
-    readonly from: unknown[];
-    readonly to: A[];
+type Answer = { readonly value: unknown } | undefined;
+type Rule = (args: readonly unknown[], owner: Host, member: string, root: Host) => Answer;
+type Rules = Readonly<Record<string, Rule>>;
+interface ObjectPairs {
+    readonly originals: unknown[];
+    readonly counterparts: unknown[];
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const define = <A extends object>(target: A, name: PropertyKey, value: unknown): A => Object.defineProperty(target, name, { value, writable: true, enumerable: true, configurable: true });
 const isObject = (value: unknown): value is Host => (typeof value === 'object' || typeof value === 'function') && value !== null;
-
-const at = (args: readonly unknown[], index: number, name: string): unknown => {
+const owns = (value: object, name: string): boolean => Object.prototype.hasOwnProperty.call(value, name);
+const define = (target: Host, name: PropertyKey, value: unknown): Host => Object.defineProperty(target, name, { value, writable: true, enumerable: true, configurable: true });
+const readArgument = (args: readonly unknown[], index: number, name: string): unknown => {
     const [first] = args;
-    return args.length === 1 && isObject(first) && !Array.isArray(first) ? first[name] : args[index];
+    return (args.length === 1 && isObject(first) && !Array.isArray(first) ? first[name] : args[index]) ?? undefined;
 };
+const readFrames = (error: unknown) =>
+    String(isObject(error) ? error['stack'] : '')
+        .split('\n')
+        .map((frame) => FRAME.exec(frame) ?? [])
+        .map(([, file, line]) => ({ file, line: Number(line) }))
+        .filter(({ line }) => isFinite(line));
+
+const [LIBRARY] = readFrames(new Error('first line of this library'));
+const readLines = (error: unknown): readonly number[] =>
+    readFrames(error)
+        .filter(({ file }) => file === LIBRARY?.file)
+        .map(({ line }) => line);
 
 // --- [DIALOG_RULES]
 
-const answer = (shown: boolean, value?: unknown): Answer => (shown ? { value } : undefined);
-const refusal = (shown: boolean, refused: string): Answer => (shown ? { refused } : undefined);
-const always =
-    (value: unknown): Row =>
+const cancelWhen = (shown: boolean, value?: unknown): Answer => (shown ? { value } : undefined);
+const refuseWhen = (shown: boolean, message: string): Answer => {
+    if (shown) {
+        throw { _tag: 'IllegalArgument', message };
+    }
+    return undefined;
+};
+const refuseUnsaved = (document: Host, member: string, discards = false) => refuseWhen(!discards && (document['dirty'] === true || document['requiresFullSave'] === true), `${member} prompts to save the changes of ${String(document['path'])}: save it first, or discard them with closeDoc(true)`);
+const answerWith =
+    (value: unknown): Rule =>
     () => ({ value });
-const refused =
-    (reason: string): Row =>
-    () => ({ refused: reason });
-const picked =
-    (index: number, name: string, value?: unknown): Row =>
+const refuseWith =
+    (reason: string): Rule =>
+    (_args, _owner, member) =>
+        refuseWhen(true, `${member} ${reason}`);
+const cancelWithout =
+    (index: number, name: string, value?: unknown): Rule =>
     (args) =>
-        answer(at(args, index, name) === undefined, value);
-const required =
-    (index: number, name: string): Row =>
-    (args) =>
-        refusal(at(args, index, name) === undefined, `opens a file picker without ${name}`);
-const flagged =
-    (index: number, name: string): Row =>
-    (args) =>
-        refusal(at(args, index, name) === true, `shows a dialog when ${name} is true`);
-const composed =
-    (...rows: readonly Row[]): Row =>
-    (args, owner) =>
-        rows.reduce<Answer>((found, row) => found ?? row(args, owner), undefined);
-const mail: Row = (args) => answer(at(args, 0, 'bUI') !== false);
+        cancelWhen(readArgument(args, index, name) === undefined, value);
+const refuseWithout =
+    (index: number, name: string): Rule =>
+    (args, _owner, member) =>
+        refuseWhen(readArgument(args, index, name) === undefined, `${member} opens a file picker without ${name}`);
+const refuseWhenTrue =
+    (index: number, name: string): Rule =>
+    (args, _owner, member) =>
+        refuseWhen(Boolean(readArgument(args, index, name)), `${member} shows a dialog when ${name} is true`);
+const cancelMailDialog: Rule = (args) => cancelWhen(Boolean(readArgument(args, 0, 'bUI') ?? true));
+const refuseWithoutCredentials: Rule = (args, _owner, member) => refuseWhen(![readArgument(args, 0, 'oAuthenticate')].concat(args).some((given) => isObject(given) && 'Username' in given), `${member} asks for a user name where the server wants one: pass oAuthenticate with Username and Password`);
 
-const APPLICATION: Readonly<Record<string, Row>> = {
+const MENU_DIALOGS = ['AcroSendMail:SendMail', 'AddFileAttachment', 'CropPages', 'DeletePages', 'ExtractPages', 'GeneralInfo', 'GeneralPrefs', 'GoToPage', 'InsertPages', 'Open', 'PageSetup', 'Print', 'ReplacePages', 'RotatePages', 'SaveAs', 'Scan', 'Spelling:Check', 'Web2PDF:OpenURL', 'ZoomTo'];
+const APPLICATION_RULES: Rules = {
     alert: (args) => {
-        [at(args, 5, 'oCheckbox')].filter(isObject).forEach((checkbox) => {
+        [readArgument(args, 5, 'oCheckbox')].filter(isObject).forEach((checkbox) => {
             define(checkbox, 'bAfterValue', checkbox['bInitialValue'] === true);
         });
-        return { value: [1, 2, 3, 2][Number(at(args, 2, 'nType') ?? 0)] ?? 1 };
+        return { value: [1, 2, 3, 2][Number(readArgument(args, 2, 'nType') ?? 0)] ?? 1 };
     },
-    response: always(null),
-    browseForDoc: always(undefined),
-    popUpMenu: always(null),
-    popUpMenuEx: always(null),
-    execDialog: always('cancel'),
-    mailGetAddrs: always(undefined),
-    mailMsg: mail,
-    execMenuItem: (args) => {
-        const item = String(at(args, 0, 'cMenuItem'));
-        return refusal(Object.prototype.hasOwnProperty.call(DIALOG_ITEMS, item), `${item} opens a dialog`);
+    response: answerWith(null),
+    browseForDoc: answerWith(undefined),
+    popUpMenu: answerWith(null),
+    popUpMenuEx: answerWith(null),
+    execDialog: answerWith('cancel'),
+    mailGetAddrs: answerWith(undefined),
+    mailMsg: cancelMailDialog,
+    execMenuItem: (args, _owner, member, root) => {
+        const item = String(readArgument(args, 0, 'cMenuItem'));
+        const document = readArgument(args, 1, 'oDoc');
+        return item === 'Close' ? refuseUnsaved(isObject(document) ? document : root, `${member} ${item}`) : refuseWhen(MENU_DIALOGS.indexOf(item) !== -1, `${member} ${item} opens a dialog`);
     },
 };
-const OBJECTS: Readonly<Record<string, Row>> = {
-    closeDoc: (args, owner) => refusal(at(args, 0, 'bNoSave') !== true && owner['dirty'] === true, `prompts to save the changes of ${String(owner['path'])}: save it first, or pass bNoSave true to discard them`),
-    exportAsFDF: picked(4, 'cPath'),
-    exportAsText: picked(2, 'cPath'),
-    exportAsXFDF: picked(3, 'cPath'),
-    exportXFAData: picked(0, 'cPath'),
-    exportDataObject: composed(flagged(2, 'bAllowAuth'), picked(1, 'cDIPath')),
-    importAnFDF: picked(0, 'cPath'),
-    importAnXFDF: picked(0, 'cPath'),
-    importXFAData: picked(0, 'cPath'),
-    importSound: picked(1, 'cDIPath'),
-    importIcon: picked(1, 'cDIPath', 1),
-    importTextData: composed(picked(0, 'cPath', -1), picked(1, 'nRow', -2)),
-    importDataObject: required(1, 'cDIPath'),
-    addEmbeddedFile: required(0, 'cDIPath'),
-    readFileIntoStream: required(0, 'cDIPath'),
-    addAnnot: (args) => refusal(at(args, 0, 'type') === 'FileAttachment' && at(args, 0, 'cAttachmentPath') === undefined, 'opens a file picker for a FileAttachment without cAttachmentPath'),
-    browseForFileToSubmit: (_args, owner) => answer(owner['fileSelect'] === true),
-    buttonImportIcon: (args) => answer(at(args, 0, 'cPath') === undefined && at(args, 1, 'nPage') === undefined, 1),
-    mailDoc: mail,
-    mailForm: mail,
-    mail,
+const OBJECT_RULES: Rules = {
+    closeDoc: (args, owner, member) => refuseUnsaved(owner, member, Boolean(readArgument(args, 0, 'bNoSave'))),
+    exportAsFDF: cancelWithout(4, 'cPath'),
+    exportAsText: cancelWithout(2, 'cPath'),
+    exportAsXFDF: cancelWithout(3, 'cPath'),
+    exportXFAData: cancelWithout(0, 'cPath'),
+    exportDataObject: (args, owner, member) => {
+        const launch = Number(readArgument(args, 3, 'nLaunch') ?? 0);
+        const attached = launch > 0 ? (owner['getDataObject'] as Call).call(owner, readArgument(args, 0, 'cName')) : undefined;
+        const file = isObject(attached) ? String(attached['path']) : '';
+        return (
+            refuseWhen(file !== '' && !/\.pdf$/i.test(file), `${member} warns before it launches ${file}, which is no PDF`) ??
+            refuseWhen(Boolean(readArgument(args, 2, 'bAllowAuth')), `${member} asks for authorization when bAllowAuth is true`) ??
+            cancelWhen(launch !== 2 && readArgument(args, 1, 'cDIPath') === undefined)
+        );
+    },
+    importAnFDF: cancelWithout(0, 'cPath'),
+    importAnXFDF: cancelWithout(0, 'cPath'),
+    importXFAData: cancelWithout(0, 'cPath'),
+    importSound: cancelWithout(1, 'cDIPath'),
+    importIcon: cancelWithout(1, 'cDIPath', 1),
+    importTextData: (args) => cancelWhen(readArgument(args, 0, 'cPath') === undefined, -1) ?? cancelWhen(readArgument(args, 1, 'nRow') === undefined, -2),
+    importDataObject: refuseWithout(1, 'cDIPath'),
+    addAnnot: (args, _owner, member) => refuseWhen(readArgument(args, 0, 'type') === 'FileAttachment' && readArgument(args, 0, 'cAttachmentPath') === undefined, `${member} opens a file picker for a FileAttachment without cAttachmentPath`),
+    mailDoc: cancelMailDialog,
+    mailForm: cancelMailDialog,
     print: (args) => {
-        const named = at(args, 8, 'printParams');
-        const params = named === undefined && args.length === 1 ? args[0] : named;
+        const params = readArgument(args, 8, 'printParams') ?? args[0];
         const constants = isObject(params) ? params['constants'] : undefined;
         const levels = isObject(constants) ? constants['interactionLevel'] : undefined;
-        return answer(at(args, 0, 'bUI') !== false && (isObject(levels) && isObject(params) ? params['interactive'] === levels['full'] : true));
+        return cancelWhen(isObject(params) && isObject(levels) ? params['interactive'] === levels['full'] && (params['fileName'] ?? '') === '' : Boolean(readArgument(args, 0, 'bUI') ?? true));
     },
-    applyRedactions: (args) => answer(at(args, 2, 'bShowConfirmation') === true, false),
-    signatureSign: (args) => answer(at(args, 3, 'bUI') === true || (typeof at(args, 2, 'nUI') === 'number' && at(args, 2, 'nUI') !== 0), false),
-    saveAs: flagged(4, 'bPromptToOverwrite'),
-    submitForm: flagged(12, 'cPassword'),
-    certifyInvisibleSign: flagged(3, 'bUI'),
-    timestampSign: flagged(2, 'bUI'),
-    encryptForRecipients: flagged(2, 'bUI'),
-    encryptUsingPolicy: flagged(3, 'bUI'),
-    embedDocAsDataObject: flagged(3, 'bUI'),
-    getDataObjectContents: flagged(1, 'bAllowAuth'),
-    signatureValidate: flagged(1, 'bUI'),
-    login: flagged(3, 'bUI'),
-    newUser: flagged(4, 'bUI'),
-    connect: flagged(1, 'bUI'),
-    search: flagged(3, 'bUI'),
-    getSecurityPolicies: flagged(0, 'bUI'),
-    importFromFile: flagged(2, 'bUI'),
-    importSettings: always(-1),
-    check: always(false),
-    checkText: refused('opens the spelling dialog'),
-    customDictionaryExport: refused('opens a folder picker'),
-    chooseRecipientsDialog: refused('opens the recipients dialog'),
-    chooseSecurityPolicy: refused('opens the security policy dialog'),
+    applyRedactions: (args) => cancelWhen(Boolean(readArgument(args, 2, 'bShowConfirmation')), false),
+    saveAs: refuseWhenTrue(4, 'bPromptToOverwrite'),
+    certifyInvisibleSign: refuseWhenTrue(3, 'bUI'),
+    timestampSign: refuseWhenTrue(2, 'bUI'),
+    encryptForRecipients: refuseWhenTrue(2, 'bUI'),
+    encryptUsingPolicy: (args) => cancelWhen(Boolean(readArgument(args, 3, 'bUI')), { errorCode: 2 }),
+    embedDocAsDataObject: refuseWhenTrue(3, 'bUI'),
+    getDataObjectContents: refuseWhenTrue(1, 'bAllowAuth'),
+    addEmbeddedFile: refuseWithout(0, 'cDIPath'),
+    alertFileNotFound: answerWith(false),
+    alertSelectFailed: answerWith(false),
+    browseForFileToSubmit: (_args, owner) => cancelWhen(owner['fileSelect'] === true),
+    buttonImportIcon: (args) => cancelWhen(readArgument(args, 0, 'cPath') === undefined && readArgument(args, 1, 'nPage') === undefined, 1),
+    check: answerWith(false),
+    checkText: refuseWith('opens the spelling dialog'),
+    chooseRecipientsDialog: refuseWith('opens the recipients dialog'),
+    chooseSecurityPolicy: answerWith(null),
+    connect: refuseWhenTrue(1, 'bUI'),
+    customDictionaryExport: refuseWith('opens a folder picker'),
+    getSecurityPolicies: refuseWhenTrue(0, 'bUI'),
+    importFromFile: refuseWhenTrue(2, 'bUI'),
+    importSettings: answerWith(-1),
+    login: refuseWhenTrue(3, 'bUI'),
+    mail: cancelMailDialog,
+    newUser: refuseWhenTrue(4, 'bUI'),
+    readFileIntoStream: refuseWithout(0, 'cDIPath'),
+    request: refuseWithoutCredentials,
+    response: refuseWithoutCredentials,
+    search: refuseWhenTrue(3, 'bUI'),
+    signatureSign: (args) => {
+        const dialog = readArgument(args, 2, 'nUI');
+        return cancelWhen(readArgument(args, 3, 'bUI') === true || (typeof dialog === 'number' && dialog !== 0), false);
+    },
+    signatureValidate: refuseWhenTrue(1, 'bUI'),
+    submitForm: (args, _owner, member) => refuseWhen(readArgument(args, 12, 'cPassword') === true, `${member} asks for a password when cPassword is true and none was entered`),
 };
+const NAMES = ['app', 'event', 'Net', 'Report', 'security', 'SOAP', 'spell', 'util', 'addField', 'extractPages', 'getField', 'openDataObject'].concat(Object.keys(OBJECT_RULES));
 
 // --- [MEMBRANE]
 
-const suppressDialogs = (root: Host) => {
-    const start = Number((new Error('suppressDialogs') as Error & { readonly lineNumber?: number }).lineNumber);
-    const crossed: Seen<unknown> = { from: [], to: [] };
-    const guarded = (run: () => unknown): unknown => {
+const OPEN_RECORDS = ['global', 'info'];
+const makePairs = (): ObjectPairs => ({ originals: [], counterparts: [] });
+const pair = <A>({ originals, counterparts }: ObjectPairs, original: unknown, counterpart: A): A => {
+    originals.push(original);
+    counterparts.push(counterpart);
+    return counterpart;
+};
+const isLiteral = (value: Host): boolean => Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype;
+const holdsProxy = (value: unknown, above: readonly unknown[]): value is Host =>
+    isObject(value) && above.indexOf(value) === -1 && (typeof value === 'function' || owns(value, ORIGINAL) || (isLiteral(value) && Object.keys(value).some((key) => holdsProxy(value[key], above.concat([value])))));
+
+const suppressDialogs = (root: Host, origin?: Error) => {
+    const application = root['app'];
+    const [firstLine = 0] = readLines(origin);
+    const proxies: ObjectPairs = { originals: [Object.prototype], counterparts: [Object.prototype] };
+    const rulesOf = (owner: unknown) => (owner === application ? APPLICATION_RULES : OBJECT_RULES);
+
+    const locate = (error: unknown): unknown => {
+        const [line] = readLines(error)
+            .concat(readLines(new Error('call of the program')))
+            .filter((at) => at > firstLine && at < (LIBRARY?.line ?? 0))
+            .map((at) => at - firstLine);
+        return isObject(error) && error['line'] === undefined && line !== undefined ? define(error, 'line', line) : error;
+    };
+    const attempt = (run: (given: readonly unknown[]) => unknown, args: readonly unknown[]): unknown => {
+        const copies = makePairs();
         try {
-            return run();
+            return run(args.map((arg) => unwrap(arg, copies)));
         } catch (error) {
-            const stack = isObject(error) ? error['stack'] : undefined;
-            const line = (typeof stack === 'string' ? stack.split('\n') : []).reduce<number | undefined>((found, frame) => {
-                const number = Number(FRAME_LINE.exec(frame)?.[1]);
-                return found ?? (number < start ? number : undefined);
-            }, undefined);
-            throw isObject(error) && line !== undefined && error['line'] === undefined ? define(error, 'line', line) : error;
+            throw locate(error);
         }
     };
-    const toHost = (value: unknown, seen: Seen<Host | unknown[]>): unknown => {
-        const held = crossed.to.indexOf(value);
-        const copied = seen.from.indexOf(value);
-        return held === -1 && copied === -1 && isObject(value)
-            ? typeof value === 'function'
-                ? toHost(
-                      paired(crossed, value, function bridge(this: unknown, ...args: readonly unknown[]): unknown {
-                          return toHost((value as Call).apply(wrap(this), args.map(wrap)), { from: [], to: [] });
-                      }),
-                      seen,
-                  )
-                : Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype
-                  ? Object.keys(value).reduce((made, key) => define(made, key, toHost(value[key], seen)), paired(seen, Array.isArray(value) ? [] : {}, value))
-                  : value
-            : held === -1
-              ? copied === -1
-                  ? value
-                  : seen.to[copied]
-              : crossed.from[held];
+
+    const unwrap = (value: unknown, copies = makePairs()): unknown =>
+        holdsProxy(value, []) ? (value[ORIGINAL] ?? proxies.originals[proxies.counterparts.indexOf(value)] ?? copies.counterparts[copies.originals.indexOf(value)] ?? convert(value, copies)) : value;
+    const convert = (value: Host, copies: ObjectPairs): unknown => (typeof value === 'function' ? bridge(value) : Object.keys(value).reduce((made, key) => define(made, key, unwrap(value[key], copies)), pair(copies, value, (Array.isArray(value) ? [] : {}) as Host)));
+    const bridge = (callback: Call): Call => {
+        const made: Call = function (this: unknown, ...args) {
+            return unwrap(callback.apply(wrap(this), args.map(wrap)));
+        };
+        pair(proxies, made, callback);
+        return made;
     };
-    const rowsOf = (owner: unknown) => (owner === root['app'] ? APPLICATION : OBJECTS);
-    const callable = (real: Call, owner: Host | undefined, member: string): Call => {
-        const table = rowsOf(owner);
-        const row = owner !== undefined && Object.prototype.hasOwnProperty.call(table, member) ? table[member] : undefined;
-        const made = function (this: unknown, ...args: readonly unknown[]): unknown {
-            const answered = row === undefined || owner === undefined ? undefined : row(args, owner);
-            return answered === undefined
-                ? (() => {
-                      const seen: Seen<Host> = { from: [], to: [] };
-                      const hosted = args.map((arg) => toHost(arg, seen));
-                      const receiver = owner ?? toHost(this, seen);
-                      return wrap(guarded(() => (this instanceof made ? new (Function.prototype.bind.apply(real, [undefined, ...hosted]) as new () => unknown)() : real.apply(receiver, hosted))));
-                  })()
-                : 'value' in answered
-                  ? answered.value
-                  : (() => {
-                        throw { _tag: 'IllegalArgument', message: `${member} ${answered.refused}` };
-                    })();
+
+    const wrap = (value: unknown): unknown => (isObject(value) ? (proxies.counterparts[proxies.originals.indexOf(value)] ?? expose(value)) : value);
+    const expose = (value: Host): unknown => (Array.isArray(value) ? value.map(wrap) : typeof value === 'function' ? pair(proxies, value, method(value as Call, '')) : mirror(value));
+    const method = (real: Call, member: string, owner?: Host): Call => {
+        const rules = rulesOf(owner);
+        const rule = owns(rules, member) ? rules[member] : undefined;
+        const made: Call = function (this: unknown, ...args) {
+            const receiver = owner ?? unwrap(this);
+            return (rule?.(args, receiver as Host, member, root) ?? { value: wrap(attempt((given) => (this instanceof made ? new (Function.prototype.bind.apply(real, [undefined, ...given]) as new () => unknown)() : real.call(receiver, ...given)), args)) }).value;
         };
         return made;
     };
-    const wrap = (value: unknown): unknown => {
-        const held = crossed.from.indexOf(value);
-        return held === -1 && isObject(value) && !Array.isArray(value)
-            ? typeof value === 'function'
-                ? paired(crossed, callable(value, undefined, ''), value)
-                : Object.keys(rowsOf(value))
-                      .filter((name) => name in value)
-                      .concat(...chain(value).map((level) => Object.getOwnPropertyNames(level)))
-                      .reduce<unknown>(
-                          (made, name) =>
-                              Object.defineProperty(made, name, {
-                                  enumerable: true,
-                                  configurable: true,
-                                  get: () => {
-                                      const read = guarded(() => value[name]);
-                                      return typeof read === 'function' ? callable(read as Call, value, name) : wrap(read);
-                                  },
-                                  set: (written: unknown) => {
-                                      guarded(() => {
-                                          value[name] = toHost(written, { from: [], to: [] });
-                                      });
-                                  },
-                              }),
-                          paired(crossed, {}, value),
-                      )
-            : held === -1
-              ? Array.isArray(value)
-                  ? value.map(wrap)
-                  : value
-              : crossed.to[held];
+    const mirror = (original: Host): Host => {
+        const made = pair(proxies, original, Object.create(wrap(Object.getPrototypeOf(original)) as object | null) as Host);
+        Object.defineProperty(made, ORIGINAL, { value: original });
+        Object.keys(rulesOf(original))
+            .filter((name) => name in original && !(name in made) && !owns(original, name))
+            .concat(Object.getOwnPropertyNames(original))
+            .forEach((name) => {
+                Object.defineProperty(made, name, {
+                    enumerable: Object.prototype.propertyIsEnumerable.call(original, name),
+                    configurable: true,
+                    get(this: Host) {
+                        const owner = this[ORIGINAL] as Host;
+                        const held = attempt(() => owner[name], []);
+                        return typeof held === 'function' ? method(held as Call, name, owner) : OPEN_RECORDS.indexOf(name) === -1 ? wrap(held) : held;
+                    },
+                    set(this: Host, value: unknown) {
+                        attempt(([given]) => {
+                            (this[ORIGINAL] as Host)[name] = given;
+                        }, [value]);
+                    },
+                });
+            });
+        return made;
     };
+
     return {
-        root: wrap(root),
-        wrap,
-        unwrap: (value: unknown): unknown => {
-            const held = crossed.to.indexOf(value);
-            return held === -1 ? value : crossed.from[held];
+        names: NAMES,
+        run: (program: Call, self: unknown): unknown => {
+            const front = wrap(root) as Host;
+            try {
+                return (program(...NAMES.map((name) => front[name])) as Call).call(wrap(self));
+            } catch (error) {
+                throw locate(error);
+            }
         },
+        wrap,
+        unwrap: (value: object): unknown => (value as Host)[ORIGINAL] ?? value,
     };
-};
-
-const chain = (level: unknown): readonly Host[] => (isObject(level) && level !== Object.prototype ? [level].concat(chain(Object.getPrototypeOf(level))) : []);
-
-const paired = <A>({ from, to }: Seen<A>, target: A, source: unknown): A => {
-    from.push(source);
-    to.push(target);
-    return target;
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

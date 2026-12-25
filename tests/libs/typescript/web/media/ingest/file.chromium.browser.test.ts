@@ -1,12 +1,12 @@
 import { assert, it } from '@effect/vitest';
 import { ingestFile } from '@rasm/web-media/ingest/file';
-import { Rendition } from '@rasm/web-media/rendition';
+import { Ladder } from '@rasm/web-media/ladder';
 import { Effect } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const IMAGE_HEADER_END = 33;
-const options = { ladder: Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 8, maximum: 8 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }) } as const;
+const options = { ladder: Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 8, maximum: 8 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }) } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -66,7 +66,7 @@ public struct GraphNode<ContextMenuContent: View>: View {
         interactiveCard.accessibilityAddTraits(state.isSelectedState ? .isSelected : []).accessibilityValue(label ?? Text(verbatim: ""), isEnabled: label != nil)
     }
 
-    @ViewBuilder private var interactiveCard: some View {
+    @ContentBuilder private var interactiveCard: some View {
         let pointerStyle: PointerStyle? =
             switch (isEnabled && !suppressesPointerHover, onDrag != nil, isDragging, action != nil) {
             case (true, true, true, _): .grabActive
@@ -96,9 +96,9 @@ public struct GraphNode<ContextMenuContent: View>: View {
         let (borderColor, stroke): (AdaptiveColor, StrokeStyle) =
             switch state {
             case .normal: (isHovered ? theme.colors.accent : theme.colors.border, StrokeStyle(lineWidth: nodeStyle.borderWidth))
-            case .current: (theme.colors.accent, StrokeStyle(lineWidth: nodeStyle.borderWidth, lineCap: .round, dash: nodeStyle.currentDashPattern))
+            case .current: (theme.colors.accent, StrokeStyle(lineWidth: nodeStyle.borderWidth, lineCap: .round, dash: nodeStyle.currentDashPattern.visible))
             case .selected: (theme.colors.accent, StrokeStyle(lineWidth: selectedBorderWidth))
-            case .inSelection: (theme.colors.accent, StrokeStyle(lineWidth: selectedBorderWidth, dash: nodeStyle.inSelectionDashPattern))
+            case .inSelection: (theme.colors.accent, StrokeStyle(lineWidth: selectedBorderWidth, dash: nodeStyle.inSelectionDashPattern.visible))
             }
         let outline = theme.colors.foreground(borderColor, on: surface, requirement: .ui)
         let primaryInk = theme.colors.foreground(theme.colors.primary, on: surface, requirement: .text)
@@ -109,7 +109,7 @@ public struct GraphNode<ContextMenuContent: View>: View {
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
                 symbol.map { Glyph($0, size: glyphSize).accessibilityHidden(true) }
-                title.font(theme.typography.caption.weight(.semibold)).lineLimit(1)
+                title.font(theme.typography.caption.weight(.semibold)).lineLimit(1).helpWhenTruncated(title)
                 switch badge {
                 case let badge?:
                     Spacer(minLength: theme.spacing.xs)
@@ -117,7 +117,7 @@ public struct GraphNode<ContextMenuContent: View>: View {
                 case nil: EmptyView()
                 }
             }
-            detail.map { text in text.font(theme.typography.caption.monospaced()).foregroundStyle(secondaryInk).lineLimit(1).truncationMode(.middle) }
+            detail.map { text in text.font(theme.typography.caption.monospaced()).foregroundStyle(secondaryInk).lineLimit(1).truncationMode(.middle).helpWhenTruncated(text) }
             (differentiateWithoutColor ? tag?.label : nil).map { text in text.font(theme.typography.caption2).foregroundStyle(secondaryInk).lineLimit(1) }
         }.foregroundStyle(primaryInk).padding(theme.spacing.sm).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).background(surface, in: shape).overlay(alignment: .leading) {
             tag.map { tag in

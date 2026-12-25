@@ -7,7 +7,7 @@ import { createTaskId, nxVersion } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-workspace';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Record, Schema, Struct } from 'effect';
+import { Array, Number, Record, Schema, Struct } from 'effect';
 import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';
 import { describe, expect, vi } from 'vitest';
 
@@ -36,14 +36,14 @@ const it = Workspace.it
             });
     })
     .extend('finish', ({ workspace }) => async (tasks: readonly TaskResult[], context: { readonly argv?: string[] } = {}, options = {}) => {
-        await plugin.postTasksExecution?.(options, { id: 'run-7f3a', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 1000, endTime: 61_000, taskResults: Record.fromIterableWith(tasks, (entry) => [entry.task.id, entry]), ...context });
+        await workspace.capture(async () => plugin.postTasksExecution?.(options, { id: 'run-7f3a', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 1000, endTime: 61_000, taskResults: Record.fromIterableWith(tasks, (entry) => [entry.task.id, entry]), ...context }));
     })
     .extend('collector', async ({}, { onCleanup }) => {
-        const requests = new Map<string | undefined, unknown>();
+        const requests = new Map<string | undefined, readonly unknown[]>();
         const server = createServer((request, response) => {
             json(request)
                 .then((body) => {
-                    requests.set(request.url, body);
+                    requests.set(request.url, [...(requests.get(request.url) ?? []), body]);
                     return response.end();
                 })
                 .catch(() => response.destroy());
@@ -84,8 +84,9 @@ describe('postTasksExecution', () => {
         expect(collector.size).toBe(0);
     });
 
-    it('exports delta metrics by outcome, one trace per run and a log inside the span of each failure', async ({ workspace, collector, finish }) => {
+    it('exports delta metrics by outcome, one trace per run and a log inside the span of each failure, which it leaves to Nx to print', async ({ workspace, collector, finish }) => {
         vi.stubEnv('OTEL_RESOURCE_ATTRIBUTES', 'deployment.environment.name=ci');
+        const printed = vi.spyOn(console, 'log');
         await finish(
             [
                 makeTask({ project: 'a', target: 'build' }, 'local-cache', { startTime: 1000, endTime: 1500 }),
@@ -102,23 +103,28 @@ describe('postTasksExecution', () => {
             ],
             { argv: ['node', 'nx', 'run-many', '-t', 'build,test'] },
         );
-        const [{ resource, scopeMetrics }] = Schema.decodeUnknownSync(Metrics)(collector.get('/v1/metrics')).resourceMetrics;
-        const metrics = Record.fromIterableWith(scopeMetrics[0].metrics, (metric) => [metric.name, metric]);
+        const sent = (path: string) => collector.get(path) ?? [];
+        const exports = Schema.decodeUnknownSync(Schema.NonEmptyArray(Metrics))(sent('/v1/metrics')).map(({ resourceMetrics: [held] }) => held);
+        const metrics = Array.groupBy(
+            exports.flatMap(({ scopeMetrics }) => scopeMetrics[0].metrics),
+            Struct.get('name'),
+        );
         const values = (name: string, ...keys: readonly string[]) => {
-            const { unit, sum, histogram } = metrics[name] ?? {};
-            const points = sum ?? histogram;
-            return { unit, temporality: points?.aggregationTemporality, points: Record.fromEntries((points?.dataPoints ?? []).map(({ attributes, asDouble, sum: total }) => [keys.map((key) => label(read(attributes)[key])).join(' '), asDouble ?? total] as const)) };
+            const deltas = (metrics[name] ?? []).flatMap(({ unit, sum, histogram }) => Array.fromNullishOr(sum ?? histogram).map((points) => ({ unit, ...points })));
+            const points = Array.groupBy(deltas.flatMap(Struct.get('dataPoints')), ({ attributes }) => keys.map((key) => label(read(attributes)[key])).join(' '));
+            return { unit: deltas[0]?.unit, temporality: deltas[0]?.aggregationTemporality, points: Record.map(points, (held) => Number.sumAll(held.map((point) => point.asDouble ?? point.sum ?? 0))) };
         };
 
-        expect(read(resource.attributes)).toMatchObject({ 'service.name': 'nx', 'service.version': label(nxVersion), 'deployment.environment.name': 'ci' });
+        expect(printed.mock.calls).toStrictEqual([]);
+        expect(read(exports[0]?.resource.attributes ?? [])).toMatchObject({ 'service.name': 'nx', 'service.version': label(nxVersion), 'deployment.environment.name': 'ci' });
         expect(values('nx.tasks', 'nx.task.outcome')).toStrictEqual({ unit: '{task}', temporality: 1, points: { local_hit: 1, local_kept: 1, remote_hit: 1, miss: 4, uncacheable: 1, failure: 1, skipped: 1, stopped: 1 } });
         expect(values('nx.task.duration', 'nx.task.target')).toStrictEqual({ unit: 's', temporality: 1, points: { build: 5, serve: 1.5, test: 2, check: 0 } });
         expect(values('nx.run.duration', 'nx.run.outcome')).toStrictEqual({ unit: 's', temporality: 1, points: { failure: 60 } });
 
-        const spans = Schema.decodeUnknownSync(Traces)(collector.get('/v1/traces')).resourceSpans[0].scopeSpans.flatMap(Struct.get('spans'));
+        const spans = sent('/v1/traces').flatMap((body) => Schema.decodeUnknownSync(Traces)(body).resourceSpans[0].scopeSpans.flatMap(Struct.get('spans')));
         const root = spans.find(({ name }) => name === 'nx build test');
         const children = spans.filter(({ spanId }) => spanId !== root?.spanId);
-        const records = Schema.decodeUnknownSync(Logs)(collector.get('/v1/logs')).resourceLogs[0].scopeLogs.flatMap(Struct.get('logRecords'));
+        const records = sent('/v1/logs').flatMap((body) => Schema.decodeUnknownSync(Logs)(body).resourceLogs[0].scopeLogs.flatMap(Struct.get('logRecords')));
 
         expect(read(root?.attributes ?? [])).toMatchObject({ 'nx.run.outcome': 'failure', 'process.working_directory': workspace.root });
         expect(children.map(({ name, parentSpanId }) => [name, parentSpanId])).toStrictEqual(['build', 'build', 'build', 'build', 'serve', 'test', 'check', 'build', 'build'].map((name) => [name, root?.spanId]));

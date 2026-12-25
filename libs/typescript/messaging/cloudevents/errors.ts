@@ -1,5 +1,5 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { problem } from '@rasm/http/message/problem';
+import { problemResponse } from '@rasm/http/message/problem-response';
 import { Effect, Schema } from 'effect';
 import { HttpServerRespondable, type HttpStatus } from 'effect/http';
 
@@ -13,7 +13,7 @@ class CloudEventError extends ReasonError.tagged<CloudEventError>()(
     static readonly #statuses = { Malformed: 'BadRequest', UnsupportedMediaType: 'UnsupportedMediaType', UnknownEventType: 'BadRequest', PayloadTooLarge: 'PayloadTooLarge' } as const satisfies Record<CloudEventError['reason']['_tag'], HttpStatus.Literal>;
 
     [HttpServerRespondable.symbol]() {
-        return Effect.succeed(problem(CloudEventError.#statuses[this.reason._tag], { detail: this.message }));
+        return Effect.succeed(problemResponse(CloudEventError.#statuses[this.reason._tag], { detail: this.message }));
     }
 }
 

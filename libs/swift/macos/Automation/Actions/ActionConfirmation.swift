@@ -15,7 +15,7 @@ internal import WindowServer
 
 extension ActionStep.Delivery {
     struct TextState: Equatable, Sendable {
-        let value: AttributeValue.Scalar?
+        let value: AttributeScalar?
         let characters: Int?
         let selection: Control.TextRange?
         let marked: String?
@@ -27,9 +27,9 @@ extension ActionStep.Delivery {
                 after: { true },
                 { limit async throws(AutomationError) in
                     try await session.next(
-                        { change in
-                            await session.evidence(of: change, target: target).map { evidence in
-                                ActionStep.StepOutcome(proof: .change, activation: activation ?? change[case: \.prompting].flatMap(\.activation), evidence: evidence)
+                        { message in
+                            await session.evidence(of: message, target: target).map { evidence in
+                                ActionStep.StepOutcome(proof: .change, activation: activation ?? message.event?.change.prompting?.activation, evidence: evidence)
                             }
                         }, in: changes, clock: environment.clock, within: limit)
                 })
@@ -47,7 +47,7 @@ extension ActionStep.Delivery {
     }
 
     private func accessibilityOutcome(_ failure: AutomationError, fallback: ActionStep.StepOutcome.Proof) -> ActionStep.StepOutcome {
-        ActionStep.StepOutcome(proof: failure.reason == .system(.noSuchProcess) ? .exit : fallback, tried: [.init(route: .accessibility, failure: failure)])
+        ActionStep.StepOutcome(proof: failure == .system(.noSuchProcess) ? .exit : fallback, tried: [.init(route: .accessibility, failure: failure)])
     }
 
     func confirm(
@@ -76,7 +76,7 @@ extension ActionStep.Delivery {
             return switch await arrived() {
             case .success(true): ActionStep.StepOutcome(proof: .delivered)
             case .success(false): ActionStep.StepOutcome(proof: local)
-            case .failure(let failure) where failure.reason == .unansweredMayHaveRun: ActionStep.StepOutcome(proof: local, tried: [ActionStep.StepOutcome.Attempt(route: kind, failure: failure)])
+            case .failure(let failure) where failure == .unansweredMayHaveRun: ActionStep.StepOutcome(proof: local, tried: [ActionStep.StepOutcome.Attempt(route: kind, failure: failure)])
             case .failure(let failure): throw failure
             }
         case .change, .pixels:
@@ -85,12 +85,13 @@ extension ActionStep.Delivery {
                 case .change:
                     try await settling(after: delivered) { limit async throws(AutomationError) in
                         try await session.next(
-                            { (change: InstanceEvent.Change) async -> ActionStep.StepOutcome.Evidence? in await session.evidence(of: change, target: target) }, in: events, clock: clock, within: limit)
+                            { (message: ApplicationSession.Message) async -> ActionStep.StepOutcome.Evidence? in await session.evidence(of: message, target: target) }, in: events, clock: clock,
+                            within: limit)
                     }
                 case .posting, .pixels, .value, .position: nil
                 }
             let arrival = await arrived()
-            let missing = ActionStep.StepOutcome(proof: .unanswered, tried: [ActionStep.StepOutcome.Attempt(route: kind, failure: arrival[case: \.failure] ?? .init(.noChangeSeen))])
+            let missing = ActionStep.StepOutcome(proof: .unanswered, tried: [ActionStep.StepOutcome.Attempt(route: kind, failure: arrival[case: \.failure] ?? .noChangeSeen)])
             let textChanged: Bool =
                 switch (found, textCheck) {
                 case (nil, let check?): (await check.read()).map { after in after != check.before } == true
@@ -98,10 +99,10 @@ extension ActionStep.Delivery {
                 }
             return switch (found, textChanged, shot) {
             case (let evidence?, _, _): ActionStep.StepOutcome(proof: .change, evidence: evidence)
-            case (nil, true, _): ActionStep.StepOutcome(proof: .change, evidence: ActionStep.StepOutcome.Evidence(ref: target.control, change: .value))
+            case (nil, true, _): ActionStep.StepOutcome(proof: .change, evidence: ActionStep.StepOutcome.Evidence(ref: await session.number(of: target.control), change: .value))
             case (nil, false, let shot?):
                 switch await Result(catching: { () async throws(AutomationError) in
-                    try await AutomationError.catching(as: { (_: any Error) in .cancelled }) { try await clock.sleep(for: readBack.is(\.pixels) ? environment.policy.inputTiming.settle : .zero) }
+                    try await AutomationError.catching { try await clock.sleep(for: readBack.pixels != nil ? environment.policy.inputTiming.settle : .zero) }
                     return try await drawn(shot)
                 }) {
                 case .success(let evidence?): ActionStep.StepOutcome(proof: .change, evidence: evidence)
@@ -111,23 +112,23 @@ extension ActionStep.Delivery {
             case (nil, false, nil): missing
             }
         case .value(let attribute, let before, let after, let masked):
-            let read = { @Sendable () async throws(AutomationError) -> AttributeValue.Scalar? in
+            let read = { @Sendable () async throws(AutomationError) -> AttributeScalar? in
                 try await session.perform(on: target.control) { element throws(AutomationError) in
                     let direct = try element?.value(attribute)?.scalar
                     return switch (attribute, masked, after, direct) {
-                    case (.value, false, .text, nil), (.value, false, .text, .text("")): try element?.textViaMarkers().map(AttributeValue.Scalar.text) ?? direct
+                    case (.value, false, .text, nil), (.value, false, .text, .text("")): try element?.textViaMarkers().map(AttributeScalar.text) ?? direct
                     default: direct
                     }
                 }
             }
             let first = try await read()
-            let awaited: Result<AttributeValue.Scalar?, AutomationError>? =
+            let awaited: Result<AttributeScalar?, AutomationError>? =
                 try await first.states(after, masked: masked, emptyAllowsNewline: true)
                 ? .success(first)
                 : settling(after: delivered) { limit async throws(AutomationError) in
                     try await session.next(
-                        { (change: InstanceEvent.Change) async -> Result<AttributeValue.Scalar?, AutomationError>? in
-                            switch await session.evidence(of: change, target: target) {
+                        { (message: ApplicationSession.Message) async -> Result<AttributeScalar?, AutomationError>? in
+                            switch await session.evidence(of: message, target: target) {
                             case .some:
                                 switch await Result(catching: read) {
                                 case .success(let value) where value.states(after, masked: masked, emptyAllowsNewline: true): .success(value)
@@ -138,7 +139,7 @@ extension ActionStep.Delivery {
                             }
                         }, in: events, clock: clock, within: limit)
                 }
-            let value: AttributeValue.Scalar? =
+            let value: AttributeScalar? =
                 switch awaited {
                 case let awaited?: try awaited.get()
                 case nil: try await read()
@@ -149,14 +150,14 @@ extension ActionStep.Delivery {
             return switch value {
             case _ where matches: ActionStep.StepOutcome(proof: .value)
             case before: ActionStep.StepOutcome(proof: .unanswered)
-            case let value: throw .init(.readBack(value))
+            case let value: throw .readBack(value)
             }
         case .position(let before):
             let position = { @Sendable () async throws(AutomationError) -> [Double] in
                 try await step.scrolled(.reading, on: session, windowRecords: windowRecords, policy: environment.policy)?.position ?? before
             }
             let reached: [Double]? = try await settling(after: delivered) { limit async throws(AutomationError) in
-                try await Task.withTimeout(limit, clock: clock) { () async throws(AutomationError) -> [Double] in
+                try await Task.withDeadline(in: limit, clock: clock) { () async throws(AutomationError) -> [Double] in
                     let values = valued ?? session.notices(of: .valueChanged)
                     let first = try await position()
                     return try await first == before ? values.map { _ in await Result(catching: position) }.first { moved in moved[case: \.success] != before }?.get() ?? before : first
@@ -180,23 +181,21 @@ extension ActionStep.Delivery {
         let settled = await session.quiescence()
         return try await Task.race(
             { () async throws(AutomationError) -> Value? in try await wait(limit + settle) },
-            until: { () async -> Result<Value?, AutomationError>? in
+            against: { () async -> Result<Value?, AutomationError>? in
                 switch await arrived() {
                 case true:
                     _ = await settled.debounce(for: settle, clock: clock).first(where: \.self)
                     return .success(nil)
                 case false:
-                    return await Result(catching: { () async throws(AutomationError) in
-                        try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(until: start.advanced(by: limit), tolerance: .zero) })
-                    }).map { _ -> Value? in nil }
+                    return await Result(catching: { () async throws(AutomationError) in try await AutomationError.catching { try await clock.sleep(until: start.advanced(by: limit), tolerance: .zero) }
+                        }).map { _ -> Value? in nil }
                 }
             })
     }
 
     private func drawn(_ shot: (source: Capture.Source, first: CGImage, second: CGImage)) async throws(AutomationError) -> ActionStep.StepOutcome.Evidence? {
         let image = try await session.still(shot.source)
-        return try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try image.drew(after: shot.first, shot.second) }
-            ? ActionStep.StepOutcome.Evidence(ref: shot.source[case: \.element], change: .drawn) : nil
+        return try await AutomationError.catching { try await image.drew(after: shot.first, shot.second) } ? ActionStep.StepOutcome.Evidence(ref: shot.source.element, change: .drawn) : nil
     }
 
     func textState() async -> TextState? {
@@ -208,9 +207,8 @@ extension ActionStep.Delivery {
                     case nil: try AXUIElementCreateApplication(session.instance.process.pid).elements(.focusedUIElement).first
                     }
                 return try aimed.map { element throws(AutomationError) in
-                    let batch = element.attributeBatch([.subrole, .value, .numberOfCharacters, .selectedTextRange])
-                    let values = try element.answered(batch.answer, batch.values) ?? [:]
-                    let secure = values[.subrole]?.text == NSAccessibility.Subrole.secureTextField.rawValue
+                    let read = element.attributes([.subrole, .containsProtectedContent, .value, .numberOfCharacters, .selectedTextRange])
+                    let (secure, values) = (try AutomationError.catching { try read.isProtected() }, read.values)
                     let value = secure ? nil : values[.value]?.scalar
                     let characters = values[.numberOfCharacters]?.index
                     let selection = values[.selectedTextRange]?.range.map { range in Control.TextRange(location: range.location, length: range.length) }

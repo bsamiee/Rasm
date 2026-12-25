@@ -1,0 +1,60 @@
+internal import CoreGraphics
+internal import CoreImage
+internal import CustomDump
+internal import Fixtures
+internal import Foundation
+internal import ImageIO
+internal import Rendering
+internal import TestSupport
+internal import Testing
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private let picture = Raster<SIMD4<UInt8>>(width: 3, height: 7) { x, y in x == 0 ? SIMD4<UInt8>(100, UInt8(15 * y), 20, 128) : SIMD4<UInt8>(UInt8(120 * x), UInt8(35 * y), 200, 255) }
+
+private func written(_ source: CGImageSource?, in space: CFString = CGColorSpace.sRGB) throws -> Raster<SIMD4<UInt8>> {
+    let image = try #require(source.flatMap { source in CGImageSourceCreateImageAtIndex(source, 0, nil) })
+    return try Raster(image, in: space)
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+@Suite(.temporaryFolder) struct ImageExportTests {
+    private let context = CIContext(options: [.useSoftwareRenderer: true])
+
+    @Test(arguments: [(1, .rgba8, "png", true), (2, .rgba8, "png", false), (3, .rgba16Float, "tiff", true), (100, .rgba8, "png", true)] as [(Int, StreamingPixelLayout, String, Bool)])
+    func aFileHoldsThePictureHoweverManyRowsAreWrittenAtOnce(rows: Int, layout: StreamingPixelLayout, type: String, premultiplies: Bool) async throws {
+        let url = try TemporaryFolder.current.url.appending(path: "picture.\(type)")
+        let context = CIContext(options: [.useSoftwareRenderer: true, .outputPremultiplied: premultiplies])
+        try await RasterRevision(picture.image()).export(to: url, layout: layout, context: context, maximumStripBytes: rows * picture.width * layout.bytesPerPixel)
+        try written(CGImageSourceCreateWithURL(url as CFURL, nil)).expect(matches: picture, within: 2)
+    }
+
+    @Test func aRegionIsMeasuredFromTheBottomLeftAndCutAtTheEdges() async throws {
+        let url = try TemporaryFolder.current.url.appending(path: "region.png")
+        try await RasterRevision(picture.image()).export(to: url, region: CGRect(x: 1, y: -2, width: 9, height: 5), context: context)
+        try written(CGImageSourceCreateWithURL(url as CFURL, nil)).expect(matches: Raster(width: 2, height: 3) { x, y in picture[x + 1, y + 4] }, within: 2)
+    }
+
+    @Test func aColorOutsideSRGBStaysWhereNobodyAsksForAConversion() async throws {
+        let red = Raster(width: 1, height: 1, values: [SIMD4<UInt8>(255, 0, 0, 255)])
+        let image = try red.image(in: CGColorSpace.displayP3)
+        let url = try TemporaryFolder.current.url.appending(path: "red.png")
+        try await RasterRevision(image).export(to: url, context: context)
+        try written(CGImageSourceCreateWithURL(url as CFURL, nil), in: CGColorSpace.displayP3).expect(matches: red, within: 1, "Exported")
+        try written(CGImageSourceCreateWithData(image.encoded() as CFData, nil), in: CGColorSpace.displayP3).expect(matches: red, "Encoded")
+    }
+
+    @Test(arguments: [("picture.txt", 84, .exportFailed(nil)), ("picture.png", 83, .unmet(.capacity(21, limit: 20))), ("picture.png", 84, .unmet(.gainRange))] as [(String, Int, RenderingError)])
+    func anExportThatFailsLeavesTheFileThatStoodThere(name: String, budget: Int, failure: RenderingError) async throws {
+        let folder = try TemporaryFolder.current.url
+        let url = folder.appending(path: name)
+        try Data("kept".utf8).write(to: url)
+        await #expect(throws: failure) {
+            let encoding = ImageEncoding(range: .sdr, auxiliaryData: [.hdrGainMap: [CFString: Any]() as CFDictionary])
+            try await RasterRevision(picture.image()).export(to: url, as: encoding, layout: .rgba8, context: context, within: PixelBudget(bytes: budget))
+        }
+        expectNoDifference(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).map(\.lastPathComponent), [name])
+        expectNoDifference(try Data(contentsOf: url), Data("kept".utf8))
+    }
+}

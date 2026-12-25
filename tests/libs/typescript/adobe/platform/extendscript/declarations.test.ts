@@ -84,6 +84,19 @@ describe('ExtendScriptDeclarations', () => {
     );
 
     it.effect(
+        'keeps a class whose dictionary holds a kind of group it does not know, the members of that group among its own',
+        Effect.fnUntraced(function* () {
+            const { declaration } = yield* ExtendScriptDeclarations.read('<dictionary><package><classdef name="Swatch"><elements type="instance"><property name="tint"/></elements><elements type="event"><property name="changed"/></elements></classdef></package></dictionary>', EMPTY);
+            const swatch = yield* declaration('Swatch');
+            assert(swatch._tag === 'Class');
+            assert.deepStrictEqual(swatch.fields.map(Struct.pick(['name', 'static'])), [
+                { name: 'tint', static: false },
+                { name: 'changed', static: false },
+            ]);
+        }),
+    );
+
+    it.effect(
         'loads the core classes ExtendScript offers beside JavaScript, ScriptUI and XMPScript among them',
         Effect.fnUntraced(function* () {
             const { load } = yield* TypeScriptDeclarations.make({ modules: join(import.meta.dirname, 'node_modules') });

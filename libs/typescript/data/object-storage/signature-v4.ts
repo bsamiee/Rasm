@@ -29,7 +29,7 @@ class SignatureV4 extends Data.Class<{
 
     readonly bucketUrl: NonNullable<Provider['endpoint']> = Effect.serviceOption(HttpServerRequest.HttpServerRequest).pipe(
         Effect.flatMap((request) => Effect.fromResult(Url.fromString(this.publicEndpoint ?? this.endpoint, request.pipe(Option.flatMap(HttpServerRequest.toURL), Option.getOrUndefined)))),
-        Effect.mapBoth({ onFailure: (cause) => ({ _tag: 'Unavailable' as const, cause }), onSuccess: (url) => (this.forcePathStyle === false ? Url.setHostname(url, `${this.bucket}.${url.hostname}`) : Url.setPathname(url, joined(url, encodeURIComponent(this.bucket)))) }),
+        Effect.mapBoth({ onFailure: (cause) => ({ _tag: 'Unavailable' as const, cause }), onSuccess: (url) => (this.forcePathStyle === false ? Url.setHostname(url, `${this.bucket}.${url.hostname}`) : Url.setPathname(url, joinPath(url, encodeURIComponent(this.bucket)))) }),
     );
 
     readonly sign: NonNullable<Provider['sign']> = {
@@ -38,21 +38,21 @@ class SignatureV4 extends Data.Class<{
             const [bucket, { accessKeyId, secretAccessKey, sessionToken }] = yield* Effect.all([this.bucketUrl, Effect.isEffect(this.credentials) ? this.credentials : Effect.succeed(this.credentials)]);
             const [, ...segments] = yield* Effect.try({ try: () => encodeKeyPath(`${this.bucket}/${target.key}`, { keys: 'verbatim' }).split('/'), catch: (cause) => ({ _tag: 'InvalidKey' as const, cause }) });
             const lifetime = signedAt.pipe(DateTime.distance(expiresAt), Duration.toSeconds, Math.floor);
-            const declared = ObjectInfo.headers(attributes, { attribute: '', metadata: 'x-amz-meta-' });
-            const created = { ...(!overwrite && { 'if-none-match': '*' }) };
+            const attributeHeaders = ObjectInfo.headers(attributes, { attribute: '', metadata: 'x-amz-meta-' });
+            const createOnlyHeader = { ...(!overwrite && { 'if-none-match': '*' }) };
             const { query, headers = {} }: { readonly query?: Record.ReadonlyRecord<string, UrlParams.Coercible>; readonly headers?: Record.ReadonlyRecord<string, string> } = PresignedUrl.Request.match(target, {
                 GetObject: () => ({ query: ObjectInfo.headers({ ...attributes, metadata: {} }, { attribute: 'response-', metadata: '' }) }),
                 DeleteObject: () => ({}),
-                PutObject: () => ({ headers: { ...declared, ...created } }),
-                CreateMultipartUpload: () => ({ query: { uploads: '' }, headers: declared }),
+                PutObject: () => ({ headers: { ...attributeHeaders, ...createOnlyHeader } }),
+                CreateMultipartUpload: () => ({ query: { uploads: '' }, headers: attributeHeaders }),
                 UploadPart: ({ uploadId, partNumber }) => ({ query: { uploadId, partNumber } }),
                 ListParts: ({ uploadId, partNumberMarker }) => ({ query: { uploadId, 'part-number-marker': partNumberMarker } }),
-                CompleteMultipartUpload: ({ uploadId }) => ({ query: { uploadId }, headers: created }),
+                CompleteMultipartUpload: ({ uploadId }) => ({ query: { uploadId }, headers: createOnlyHeader }),
                 AbortMultipartUpload: ({ uploadId }) => ({ query: { uploadId } }),
             });
             const signer = new AwsV4Signer({
                 method: PresignedUrl.methods[target._tag],
-                url: pipe(bucket, Url.setPathname(joined(bucket, segments.join('/'))), Url.setUrlParams({ ...query, 'X-Amz-Expires': lifetime })).href,
+                url: pipe(bucket, Url.setPathname(joinPath(bucket, segments.join('/'))), Url.setUrlParams({ ...query, 'X-Amz-Expires': lifetime })).href,
                 headers: { ...headers, ...(target._tag === 'PutObject' && size !== undefined && { 'content-length': `${size}` }) },
                 accessKeyId: Redacted.value(accessKeyId),
                 secretAccessKey: Redacted.value(secretAccessKey),
@@ -72,7 +72,7 @@ class SignatureV4 extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const joined = ({ pathname }: URL, path: string) => `${pathname.replace(/\/?$/v, '/')}${path}`.replaceAll(/[!'\(\)*]/gv, (char) => `%${Hex.encode(char).toUpperCase()}`);
+const joinPath = ({ pathname }: URL, path: string) => `${pathname.replace(/\/?$/v, '/')}${path}`.replaceAll(/[!'\(\)*]/gv, (char) => `%${Hex.encode(char).toUpperCase()}`);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

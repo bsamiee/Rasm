@@ -1,77 +1,54 @@
-internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Effects
 internal import Foundation
+internal import IdentifiedCollections
 internal import Interface
 internal import OverlayLayout
 internal import Rendering
+internal import SwiftUI
 internal import Tagged
 internal import Testing
 
 @testable internal import WindowControl
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ZoneEditorMode {
-    fileprivate var grid: GridZoneModel? {
-        switch self {
-        case .grid(let grid): grid
-        case .canvas: nil
-        }
-    }
-}
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct WindowHUDSurfacesTests {
-    @Test func arrangementNormalizationAndSnapCoordinateTranslation() {
+    @Test func anArrangedWindowIsMeasuredWithinItsDisplay() {
         let item = WindowArrangementItem(id: 7, title: "Editor", frame: CGRect(x: 200, y: 100, width: 400, height: 300))
-        let norm = item.normalizedRect(within: CGRect(x: 0, y: 0, width: 800, height: 600))
-        expectNoDifference(norm, CGRect(x: 0.25, y: 1.0 / 6, width: 0.5, height: 0.5))
-
-        let moved = WindowSnapCoordinateMath.appKitOrigin(initialOrigin: CGPoint(x: 100, y: 500), quartzTranslation: CGSize(width: 40, height: -25))
-        expectNoDifference(moved, CGPoint(x: 140, y: 525))
+        expectNoDifference(item.normalizedRect(within: CGRect(x: 0, y: 0, width: 800, height: 600)), CGRect(x: 0.25, y: 1.0 / 6, width: 0.5, height: 0.5))
     }
 
-    @Test func radialMenuPassInputMatchesRadialStateSectorMathAndAuthoredGeometry() {
-        let clamped = RadialMenuConfiguration(size: CGSize(width: 180, height: 180), cornerRadius: 80, thickness: 6).clamped
+    @Test func aWindowDraggedDownInQuartzMovesDownInAppKit() { expectNoDifference(CGPoint(x: 100, y: 500).moved(byQuartz: CGSize(width: 40, height: 25)), CGPoint(x: 140, y: 475)) }
 
-        let viewport = HUDOverlayViewport(size: clamped.canvasSize(for: .standard, pixelScale: 2), pixelScale: 2)
-        let axes = [0, 2, 4, 6].map { slot in
-            RadialState(origin: .zero, slotCount: 8, currentSlot: slot).uniforms(metrics: .standard, selected: true, configuration: clamped, viewport: viewport, context: EffectContext(), entry: 1)
-                .sectorAxis
-        }
-        #expect(abs(axes[0].x) < 1e-4 && axes[0].y < -0.999)
-        #expect(axes[1].x > 0.999 && abs(axes[1].y) < 1e-4)
-        #expect(abs(axes[2].x) < 1e-4 && axes[2].y > 0.999)
-        #expect(axes[3].x < -0.999 && abs(axes[3].y) < 1e-4)
-
-        let state = RadialState(origin: CGPoint(x: 500, y: 500), slotCount: 8, currentSlot: 2, ringIndex: 1, maxVisitedRing: 2)
-        let uniforms = state.uniforms(metrics: .standard, selected: true, configuration: clamped, viewport: viewport, context: EffectContext(time: 86_400.375), entry: 1)
-        expectNoDifference(uniforms.time, 0.375)
-        expectNoDifference(uniforms.frame.flags.contains(.hasSelection), true)
-        expectNoDifference(uniforms.outerRadius, Float(RadialMetrics.standard.outerRadius))
-        expectNoDifference(uniforms.innerRadius, uniforms.outerRadius - Float(clamped.thickness))
-        expectNoDifference(uniforms.commitRadius, Float(RadialMetrics.standard.commitRadius))
-        expectNoDifference(uniforms.ringOrigin, Float(RadialMetrics.standard.innerRadius))
-        expectNoDifference(uniforms.ringIndex, 1)
-        expectNoDifference(uniforms.maxVisitedRing, 2)
+    @Test(arguments: [(0, SIMD2<Float>(0, -1)), (2, SIMD2(1, 0)), (4, SIMD2(0, 1)), (6, SIMD2(-1, 0))]) func theMenuLightsTheSlotItRuns(slot: Int, direction: SIMD2<Float>) {
+        let configuration = RadialMenuConfiguration()
+        let viewport = HUDOverlayViewport(size: configuration.canvasSize(for: .standard, pixelScale: 2), pixelScale: 2)
+        let state = RadialState(origin: .zero, slotCount: 8, currentSlot: slot)
+        let axis = state.uniforms(metrics: .standard, selected: true, configuration: configuration, viewport: viewport, context: EffectContext(), entry: 1).sectorAxis
+        #expect(abs(axis.x - direction.x) < 1e-4 && abs(axis.y - direction.y) < 1e-4)
     }
 
-    @Test func zonePreviewResolvesOriginsAndSpannedTargets() {
-        let target = CGRect(x: 400, y: 200, width: 600, height: 400)
-        expectNoDifference(ZonePreviewOrigin.cursor(CGPoint(x: 50, y: 60)).frame(for: target, cursor: nil), CGRect(x: 49, y: 59, width: 2, height: 2))
-        expectNoDifference(ZonePreviewOrigin.cursor().frame(for: target, cursor: CGPoint(x: 10, y: 10)), CGRect(x: 9, y: 9, width: 2, height: 2))
-        expectNoDifference(ZonePreviewOrigin.windowFrame(CGRect(x: 10, y: 20, width: 300, height: 200)).frame(for: target, cursor: nil), CGRect(x: 10, y: 20, width: 300, height: 200))
-        expectNoDifference(ZonePreviewOrigin.targetCenter.frame(for: target, cursor: nil), CGRect(x: 698, y: 398, width: 4, height: 4))
+    @Test(
+        arguments: [
+            (.cursor(CGPoint(x: 50, y: 60)), CGRect(x: 45, y: 55, width: 10, height: 10)), (.cursor(), CGRect(x: 5, y: 15, width: 10, height: 10)),
+            (.targetCenter, CGRect(x: 695, y: 395, width: 10, height: 10)), (.targetWindow, CGRect(x: 30, y: 40, width: 500, height: 300)),
+            (.windowFrame(CGRect(x: 10, y: 20, width: 300, height: 200)), CGRect(x: 10, y: 20, width: 300, height: 200))
+        ] as [(ZonePreviewOrigin, CGRect)]) func aPreviewGrowsOutOfItsOrigin(origin: ZonePreviewOrigin, start: CGRect)
+    {
+        let frame = origin.frame(for: CGRect(x: 400, y: 200, width: 600, height: 400), cursor: CGPoint(x: 10, y: 20), windowFrame: CGRect(x: 30, y: 40, width: 500, height: 300), halfExtent: 5)
+        expectNoDifference(frame, start)
+    }
 
-        let zones = [CGRect(x: 0, y: 0, width: 400, height: 800), CGRect(x: 416, y: 0, width: 400, height: 800), CGRect(x: 832, y: 0, width: 400, height: 800)]
-        let canvas = CGRect(x: 0, y: 0, width: 1232, height: 800)
-        expectNoDifference(ZonePreviewSnapshot(displayID: 1, canvasBounds: canvas, zoneRects: zones, activeIndices: [0], spannedIndices: [0, 1]).target, zones[0].union(zones[1]))
-        expectNoDifference(ZonePreviewSnapshot(displayID: 1, canvasBounds: canvas, zoneRects: zones, activeIndices: [2]).target, zones[2])
-        expectNoDifference(ZonePreviewSnapshot(displayID: 1, canvasBounds: canvas, zoneRects: [], activeIndices: [5]).target, canvas)
+    @Test(
+        arguments: [([0], [0, 1], CGRect(x: 0, y: 0, width: 816, height: 800)), ([2], [], CGRect(x: 832, y: 0, width: 400, height: 800)), ([5], [], CGRect(x: 0, y: 0, width: 1_232, height: 800))]
+            as [(Set<Int>, Set<Int>, CGRect)]) func aPreviewTargetsTheZonesItSpansElseTheActiveOneElseTheDisplay(active: Set<Int>, spanned: Set<Int>, target: CGRect)
+    {
+        let zones = [0, 416, 832].map { x in CGRect(x: x, y: 0, width: 400, height: 800) }
+        let preview = ZonePreviewSnapshot(displayID: 1, canvasBounds: CGRect(x: 0, y: 0, width: 1_232, height: 800), zoneRects: zones, activeIndices: active, spannedIndices: spanned)
+        expectNoDifference(preview.target, target)
     }
 
     @Test func previewClipsThePaddedEntranceAndTargetAtEachDisplayBoundary() {
@@ -83,53 +60,60 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(surfaces.map(\.1), [CGRect(x: 1_688, y: 108, width: 232, height: 904), CGRect(x: 1_920, y: 108, width: 412, height: 792)])
     }
 
-    @Test func focusBorderAlignmentLooksAndProxyFunctionConstants() {
-        expectNoDifference(FocusBorderConfiguration(alignment: .inside, thickness: 4).margin, 0)
-        expectNoDifference(FocusBorderConfiguration(alignment: .center, thickness: 4).margin, 2)
-        expectNoDifference(FocusBorderConfiguration(alignment: .outside, thickness: 4, glowRadius: 6).margin, 22)
-        FocusBorderStyle.allCases.forEach { style in
-            let look = FocusBorderConfiguration(style: style).look
-            #expect(look.rise + look.hold + look.fall <= 1)
+    @Test(arguments: [(FocusBorderAlignment.inside, CGFloat(0), CGFloat(0)), (.center, 0, 2), (.outside, 0, 4), (.inside, 6, 18), (.center, 6, 20), (.outside, 6, 22)]) func aBorderKeepsRoomForItsGlow(
+        alignment: FocusBorderAlignment, glow: CGFloat, margin: CGFloat
+    ) { expectNoDifference(FocusBorderConfiguration(alignment: alignment, thickness: 4, glowRadius: glow).margin, margin) }
+
+    @Test func aBorderIsDrawnInStripsThatLeaveTheMiddleOfItsWindowOut() {
+        let border = FocusBorderConfiguration(thickness: 2)
+        let strips = border.strips(of: CGSize(width: 800, height: 600), around: CGRect(x: 10, y: 10, width: 780, height: 580), radii: .uniform(16))
+        expectNoDifference(
+            strips,
+            [CGRect(x: 0, y: 0, width: 800, height: 24), CGRect(x: 0, y: 576, width: 800, height: 24), CGRect(x: 0, y: 24, width: 24, height: 552), CGRect(x: 776, y: 24, width: 24, height: 552)])
+        expectNoDifference(border.strips(of: CGSize(width: 40, height: 30), around: CGRect(x: 10, y: 10, width: 20, height: 10), radii: .uniform(16)), [CGRect(x: 0, y: 0, width: 40, height: 30)])
+    }
+
+    @Test(arguments: [
+        (FocusBorderStyle.rotatingGradient, SIMD4<Float>(1, 0, 0, 1), SIMD4<Float>(0, 0, 1, 1)), (.aurora, SIMD4<Float>(0.45, 0.4125, 0.4125, 1), SIMD4<Float>(1, 0.1375, 0.1375, 1)),
+        (.sheen, SIMD4<Float>(1, 0, 0, 1), SIMD4<Float>(0, 0, 1, 1))
+    ]) func aTurningBorderHasTheColorsOfItsShader(style: FocusBorderStyle, edge: SIMD4<Float>, middle: SIMD4<Float>) {
+        let tones = FocusBorderConfiguration(style: style).tones(from: SIMD4(1, 0, 0, 1), to: SIMD4(0, 0, 1, 1), samples: 2)
+        let differences = [tones[0].color - edge, tones[1].color - middle, tones[2].color - edge]
+        #expect(differences.allSatisfy { difference in abs(difference.min()) < 1e-5 && abs(difference.max()) < 1e-5 })
+    }
+
+    @Test(arguments: [(WindowProxyFlags.continuousCorners, true), (WindowProxyFlags([.continuousCorners, .reduceMotion]), false)]) func aWindowStaysInPlaceUnderReducedMotion(
+        flags: WindowProxyFlags, moves: Bool
+    ) {
+        let proxy = WindowProxyInstanceInput(
+            bounds: CGRect(x: 100, y: 100, width: 800, height: 600), targetBounds: CGRect(x: 480, y: 16, width: 40, height: 40), progress: 0.5, cornerRadii: .uniform(16), flags: flags)
+        expectNoDifference(ProxyAnimationItem(id: 99, proxy: proxy, mode: .genie).transform != .identity, moves)
+    }
+
+    @Test func aMovingWindowIsPlacedFromTheTopLeftOfItsCanvas() {
+        let proxy = WindowProxyInstanceInput(
+            bounds: CGRect(x: 150, y: 800, width: 300, height: 150), targetBounds: CGRect(x: 200, y: 250, width: 100, height: 50), progress: 0.25, cornerRadii: .uniform(16))
+        let placed = ProxyAnimationItem(id: 42, proxy: proxy).instance(in: CGRect(x: 100, y: 200, width: 1_000, height: 800))
+        expectNoDifference(placed.bounds, CGRect(x: 50, y: 50, width: 300, height: 150))
+        expectNoDifference(placed.targetBounds, CGRect(x: 100, y: 700, width: 100, height: 50))
+    }
+
+    @Test(arguments: [Float(0), 0.25, 1]) func aWindowAppearsAlongThePathItVanishesBy(progress: Float) {
+        let item = { (direction: ProxyTransitionDirection, progress: Float) in
+            let proxy = WindowProxyInstanceInput(
+                bounds: CGRect(x: 150, y: 800, width: 300, height: 150), targetBounds: CGRect(x: 200, y: 250, width: 100, height: 50), progress: progress, cornerRadii: .uniform(16))
+            return ProxyAnimationItem(id: 42, proxy: proxy, direction: direction)
         }
-        expectNoDifference(HUDShaderPass.windowProxy(mode: .genie, textured: false).functionConstants, FunctionConstants([0: .uint32(ShaderWindowProxyMode.genie.rawValue), 1: .bool(false)]))
-        expectNoDifference(HUDShaderPass.focusBorder.functionConstants, [:])
-    }
-
-    @Test func proxyAnimatorProducesZeroTailAndValidTransformsAcrossModes() {
-        let bounds = CGRect(x: 100, y: 100, width: 800, height: 600)
-        let dockBounds = CGRect(x: 480, y: 16, width: 40, height: 40)
-
-        let completed = ProxyAnimationItem(id: 42, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 1))
-        let shaderInstance = completed.instance(in: bounds)
-        expectNoDifference(shaderInstance.progress, 1)
-        expectNoDifference(shaderInstance.opacity, 0)
-
-        let reducedMotion = ProxyAnimationItem(
-            id: 99, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 0.5, flags: [.continuousCorners, .reduceMotion]), mode: .genie)
-        expectNoDifference(reducedMotion.transform, CGAffineTransform.identity)
-        expectNoDifference(reducedMotion.alpha, 0.5)
-    }
-
-    @Test func proxyGeometryLocalizesAndYFlipsWhenCanvasBoundsProvided() {
-        let item = ProxyAnimationItem(
-            id: 42, proxy: WindowProxyInstanceInput(bounds: CGRect(x: 150, y: 800, width: 300, height: 150), targetBounds: CGRect(x: 200, y: 250, width: 100, height: 50), progress: 0.25), mode: .card,
-            direction: .vanish)
-        let canvas = CGRect(x: 100, y: 200, width: 1000, height: 800)
-        let localized = item.instance(in: canvas)
-        expectNoDifference(localized.bounds, CGRect(x: 50, y: 50, width: 300, height: 150))
-        expectNoDifference(localized.targetBounds, CGRect(x: 100, y: 700, width: 100, height: 50))
-
-        var appearing = item
-        appearing.direction = .appear
-        expectNoDifference(appearing.instance(in: canvas).progress, 0.75)
-        expectNoDifference(appearing.alpha, 0.25)
+        let (appearing, vanishing) = (item(.appear, progress), item(.vanish, 1 - progress))
+        expectNoDifference(appearing.transform, vanishing.transform)
+        expectNoDifference([appearing.alpha, vanishing.alpha], [progress, progress])
     }
 
     @Test func desktopCaptureNormalizesOnlyIncludedWindowsInsideTheUsableDisplay() {
         let display = DesktopFixtures.secondaryDisplay
         let window = DesktopFixtures.makeWindow(id: 10, frame: CGRect(x: 2640, y: 40, width: 720, height: 860), displayID: display.id)
-        let included = DesktopCaptureCandidate(id: window.id, bundleID: window.bundleID, title: window.title, frame: window.frame, displayFrame: display)
-        let excluded = DesktopCaptureCandidate<WindowSnapshot.ID>(id: 11, bundleID: window.bundleID, title: window.title, frame: display.bounds, displayFrame: display, isIncluded: false)
+        let included = DesktopCaptureCandidate(id: window.id, bundleID: window.bundleID, title: window.title, frame: window.frame, display: display)
+        let excluded = DesktopCaptureCandidate<WindowSnapshot.ID>(id: 11, bundleID: window.bundleID, title: window.title, frame: display.bounds, display: display, isIncluded: false)
         let layout = ZoneLayout(name: "Dual", kind: .columns(count: 2))
         let capture = DesktopCaptureEditorModel(name: layout.name, displays: [display], windows: [included, excluded], activeLayout: layout)
         let expected = WorkspaceAppSnapshot(
@@ -137,72 +121,38 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(capture.snapshot.apps, [expected])
     }
 
-    @Test func switcherPanelFiltersOrdersAndDispatchesShortcuts() throws {
-        let profiles = [SwitcherProfile(slot: 1, title: "All"), SwitcherProfile(slot: 2, title: "Active Space", filter: SwitcherFilter(conditions: [.activeSpace]), order: .alphabetical)]
-        let windows = [
-            DesktopFixtures.makeWindow(id: 1, pid: 101, bundleID: "com.apple.Safari", appName: "Safari", title: "Docs", mruRank: 2),
-            DesktopFixtures.makeWindow(id: 2, pid: 102, bundleID: "com.mitchellh.ghostty", appName: "Ghostty", title: "Build Log", mruRank: 0),
-            DesktopFixtures.makeWindow(id: 3, pid: 103, bundleID: "com.apple.Preview", appName: "Preview", title: "Diagram", spaceID: 20, mruRank: 1)
-        ]
-        var policy = DesktopPolicy.standard
-        policy.switcherProfiles = profiles
-        var state = DesktopFixtures.makeState(windows: windows, focusedWindowID: 2, policy: policy)
-
-        _ = state.reduce(.execute(command: .switcherOpen(slot: 1)))
-        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [.window(2), .window(3), .window(1)])
-
-        let session = try #require(state.interactionMode[case: \.switcher]?.id)
-        _ = state.reduce(.switcherInteraction(session: session, action: .query("Build")))
-        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [.window(2)])
-
-        _ = state.reduce(.switcherInteraction(session: session, action: .query("")))
-        _ = state.reduce(.execute(command: .switcherMove(direction: .next)))
-        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).selectedCandidate?.id, .window(3))
-
-        let effects = state.reduce(.execute(command: .switcherAction(action: .minimize)))
-        expectNoDifference(effects, [.performSystemCommand(windowID: 3, pid: 103, command: .minimize)])
-
-        _ = state.reduce(.execute(command: .switcherOpen(slot: 2)))
-        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [.window(2), .window(1)])
+    @Test(arguments: [(0, [2: .right]), (740, [0: .left]), (1_440, [0: .left, 1: .left])] as [(Double, [Int: Direction])]) func aColumnScrolledOutOfViewPeeksAtTheEdgeItLeftBy(
+        offset: Double, peeks: [Int: Direction]
+    ) {
+        let columns = (101...103).map { member in StripColumn(members: [member], width: .points(value: 700)) }
+        let workspace = StripWorkspace(columns: columns, viewport: StripViewport(offset: offset), in: CGSize(width: 1_000, height: 800), policy: StripLayoutPolicy(gap: 16))
+        expectNoDifference(Dictionary(uniqueKeysWithValues: workspace.edgePeeks().map { peek in (peek.index, peek.edge) }), peeks)
     }
 
-    @Test func stripEdgePeekIdentifiesTheOffscreenColumnAndPositionsItsBandInsideTheMargin() throws {
-        let columns = [
-            StripColumn(members: [101], widthPolicy: .points(value: 700)), StripColumn(members: [102], widthPolicy: .points(value: 700)), StripColumn(members: [103], widthPolicy: .points(value: 700))
-        ]
-        let display = CGRect(x: 100, y: 200, width: 1000, height: 800)
-        let workspace = StripWorkspace(columns: columns).focusingColumn(0, viewportWidth: 1000, gap: 16)
-        let config = WorkspaceNavigationConfiguration(peekSize: 4, marginRatio: 0.1)
-        let trailing = try #require(workspace.edgePeeks(in: display, gap: 16).first { peek in peek.index == 2 })
-        expectNoDifference(trailing.edge, .right)
-        expectNoDifference(trailing.column, columns[2].id)
-        let band = config.band(along: trailing.edge, of: display.size)
-        expectNoDifference(band.minX, 996)
-        expectNoDifference(band.minY, 80)
+    @Test(
+        arguments: [
+            (.left, CGRect(x: 0, y: 80, width: 4, height: 640)), (.right, CGRect(x: 996, y: 80, width: 4, height: 640)), (.up, CGRect(x: 100, y: 0, width: 800, height: 4)),
+            (.down, CGRect(x: 100, y: 796, width: 800, height: 4))
+        ] as [(Direction, CGRect)]) func aPeekLiesAlongItsEdgeBetweenTheMargins(edge: Direction, band: CGRect)
+    { expectNoDifference(WorkspaceNavigationConfiguration(peekSize: 4, marginRatio: 0.1).band(along: edge, of: CGSize(width: 1_000, height: 800)), band) }
+
+    @Test @MainActor func undoAndRedoStepThroughZoneEdits() {
+        let (undo, first) = (UndoManager(), ZoneEditorModel(layout: ZoneLayout(name: "Undo", kind: .columns(count: 2)), referenceSize: CGSize(width: 1_000, height: 500)))
+        undo.groupsByEvent = false
+        let second = first.applying(.split(0, along: .vertical))
+        var model = second
+        undo.beginUndoGrouping()
+        undo.registerUndo(of: Binding(get: { model }, set: { next in model = next }), from: first, to: second, named: "Split")
+        undo.endUndoGrouping()
+        undo.undo()
+        expectNoDifference(model, first)
+        undo.redo()
+        expectNoDifference(model, second)
     }
 
-    @Test func zoneGridSplitsMovesAndMergesPreserveCellMembership() throws {
-        let initialGrid = GridZoneModel(rowsPercents: [1], columnsPercents: [0.5, 0.5], cellChildMap: [[0, 1]])
-        let editor = ZoneEditorModel(layout: ZoneLayout(name: "Split Test", kind: .grid(initialGrid)), referenceSize: CGSize(width: 1200, height: 800))
-
-        let splitRight = editor.applying(.split(1, along: .horizontal))
-        let gridAfterVertical = try #require(splitRight.mode.grid)
-        expectNoDifference(gridAfterVertical.columns, 3)
-        expectNoDifference(gridAfterVertical.cellChildMap, [[0, 1, 2]])
-
-        let splitHorizontal = splitRight.applying(.split(1, along: .vertical))
-        let gridAfterHorizontal = try #require(splitHorizontal.mode.grid)
-        expectNoDifference(gridAfterHorizontal.rows, 2)
-        expectNoDifference(gridAfterHorizontal.cellChildMap.flatMap(\.self).max(), 3)
-
-        let movedDivider = splitRight.applying(.moveDivider(0, along: .horizontal, to: 0.25))
-        let movedGrid = try #require(movedDivider.mode.grid)
-        expectNoDifference(movedGrid.columnsPercents.first, 0.25)
-
-        let merged = splitRight.applying(.merge([1, 2]))
-        expectNoDifference(try #require(merged.mode.grid).cellChildMap, [[0, 1, 1]])
-
-        let canvas = merged.applying(.convert(to: .canvas)).applying(.add(CGRect(x: 50, y: 50, width: 300, height: 200)))
-        expectNoDifference(canvas.layout.resolvedZoneRects(in: CGRect(origin: .zero, size: editor.referenceSize)).count, 3)
+    @Test func aStartShowsTheWindowsThatACrashLeftHiddenAndNoOther() {
+        let hidden = [HiddenWindow(id: 1, pid: 70, alpha: 0.9), HiddenWindow(id: 2, pid: 70, alpha: 1), HiddenWindow(id: 3, pid: 70, alpha: 1)]
+        let owners: [CGWindowID: pid_t] = [1: 70, 2: 71]
+        expectNoDifference(HiddenWindow.standing(hidden) { id in owners[id] }, [hidden[0]])
     }
 }

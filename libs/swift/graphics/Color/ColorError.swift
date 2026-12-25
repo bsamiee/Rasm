@@ -3,15 +3,25 @@ public import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@ErrorStorage public struct ColorError: DomainError {
-    @CasePathable @ErrorReason public enum Reason {
-        case unverified(VerificationFinding)
+@CasePathable @DomainError public enum ColorError: Equatable {
+    case unverified([SolvedColorScheme.Finding])
+    case invalidHex(String)
 
-        public var recoverySuggestion: String? {
-            switch self {
-            case .unverified(.contrast), .unverified(.distinction): "Adjust the seed colors or viewing conditions to satisfy contrast and distinction requirements."
-            case .unverified(.gamut): "Adjust the seed colors or select a gamut that contains the generated colors."
+    public var errorDescription: String? {
+        switch self {
+        case .unverified(let findings): (["unverified"] + findings.prefix(1).map(\.description) + (findings.count > 1 ? ["and \(findings.count - 1) more"] : [])).joined(separator: " ")
+        case .invalidHex: reason.description
+        }
+    }
+
+    public var recoverySuggestion: String? {
+        switch self {
+        case .unverified(let findings):
+            switch findings.first?.shortfall {
+            case .contrast, .distinction, nil: "Adjust the seed colors or viewing conditions to satisfy contrast and distinction requirements."
+            case .gamut: "Adjust the seed colors or select a gamut that contains the generated colors."
             }
+        case .invalidHex: "Write a color as 3, 4, 6 or 8 hexadecimal digits."
         }
     }
 }

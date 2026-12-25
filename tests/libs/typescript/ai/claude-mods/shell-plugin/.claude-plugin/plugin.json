@@ -1,1 +1,1 @@
-{ "name": "shell", "description": "Runs shell operations of @rasm/claude-mods for its suites" }
+{ "name": "shell", "version": "0.0.0", "author": { "name": "Suite" }, "description": "Runs shell operations of @rasm/claude-mods for its suites" }

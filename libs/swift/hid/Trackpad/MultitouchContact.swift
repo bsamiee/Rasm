@@ -1,9 +1,11 @@
+public import CoreGraphics
 internal import MacOSSPI
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct MultitouchContact: Hashable, Sendable {
-    public struct State: RawRepresentable, Hashable, Codable, Sendable, CaseIterable {
+@MemberwiseInit(.public) public struct MultitouchContact: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct State: RawRepresentable, Hashable, Codable, Sendable, CaseIterable {
         public static let notTracking = Self(rawValue: 0)
         public static let startInRange = Self(rawValue: 1)
         public static let hoverInRange = Self(rawValue: 2)
@@ -13,36 +15,33 @@ public struct MultitouchContact: Hashable, Sendable {
         public static let lingerInRange = Self(rawValue: 6)
         public static let outOfRange = Self(rawValue: 7)
 
-        public static let allCases: [Self] = [.notTracking, .startInRange, .hoverInRange, .makeTouch, .touching, .breakTouch, .lingerInRange, .outOfRange]
+        public static let allCases: [Self] = (notTracking.rawValue...outOfRange.rawValue).map(Self.init(rawValue:))
 
         public let rawValue: UInt32
-
-        public init(rawValue: UInt32) { self.rawValue = rawValue }
 
         public var isTouching: Bool { self == .makeTouch || self == .touching }
     }
 
     public let pathID: Int32
     public let fingerID: Int32
+    @Init(default: Int32(0)) public let handID: Int32
     public let state: State
-    public let x: Double
-    public let y: Double
-    public let majorAxis: Double
-    public let minorAxis: Double
-    public let angle: Double
-    public let zTotal: Double
-    public let forceGrams: Double
-
-    public init(pathID: Int32, fingerID: Int32, state: State, x: Double, y: Double, majorAxis: Double = 0, minorAxis: Double = 0, angle: Double = 0, zTotal: Double = 0, forceGrams: Double = 0) {
-        (self.pathID, self.fingerID, self.state, self.x, self.y) = (pathID, fingerID, state, x, y)
-        (self.majorAxis, self.minorAxis, self.angle, self.zTotal, self.forceGrams) = (majorAxis, minorAxis, angle, zTotal, forceGrams)
-    }
+    public let position: CGPoint
+    @Init(default: CGVector.zero) public let velocity: CGVector
+    @Init(default: 0.0) public let majorAxis: Double
+    @Init(default: 0.0) public let minorAxis: Double
+    @Init(default: 0.0) public let angle: Double
+    @Init(default: 0.0) public let zTotal: Double
+    @Init(default: 0.0) public let zDensity: Double
+    @Init(default: 0.0) public let forceGrams: Double
 }
 
 extension MultitouchContact {
     init(_ touch: MTTouch) {
+        let (position, velocity) = (touch.normalized.position, touch.normalized.velocity)
         self.init(
-            pathID: touch.pathIndex, fingerID: touch.fingerID, state: State(rawValue: UInt32(bitPattern: touch.state)), x: Double(touch.normalized.position.x), y: Double(touch.normalized.position.y),
-            majorAxis: Double(touch.majorAxis), minorAxis: Double(touch.minorAxis), angle: Double(touch.angle), zTotal: Double(touch.zTotal), forceGrams: Double(touch.force))
+            pathID: touch.pathIndex, fingerID: touch.fingerID, handID: touch.handID, state: State(rawValue: UInt32(bitPattern: touch.state)),
+            position: CGPoint(x: Double(position.x), y: Double(position.y)), velocity: CGVector(dx: Double(velocity.x), dy: Double(velocity.y)), majorAxis: Double(touch.majorAxis),
+            minorAxis: Double(touch.minorAxis), angle: Double(touch.angle), zTotal: Double(touch.zTotal), zDensity: Double(touch.zDensity), forceGrams: Double(touch.force))
     }
 }

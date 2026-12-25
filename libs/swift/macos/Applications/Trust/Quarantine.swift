@@ -1,43 +1,26 @@
 internal import CDarwin.Quarantine
 internal import CoreServices.LaunchServices
-public import Encoding
 public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct Quarantine: Encodable, Hashable, Sendable {
-    public enum Kind: CaseIterable, Hashable, RawRepresentable, Sendable {
-        case webDownload
-        case otherDownload
-        case emailAttachment
-        case instantMessageAttachment
-        case calendarEventAttachment
-        case otherAttachment
+    public struct Kind: RawRepresentable, Encodable, Hashable, Sendable {
+        public static let webDownload = Self(rawValue: kLSQuarantineTypeWebDownload as String)
+        public static let otherDownload = Self(rawValue: kLSQuarantineTypeOtherDownload as String)
+        public static let emailAttachment = Self(rawValue: kLSQuarantineTypeEmailAttachment as String)
+        public static let instantMessageAttachment = Self(rawValue: kLSQuarantineTypeInstantMessageAttachment as String)
+        public static let calendarEventAttachment = Self(rawValue: kLSQuarantineTypeCalendarEventAttachment as String)
+        public static let otherAttachment = Self(rawValue: kLSQuarantineTypeOtherAttachment as String)
 
-        public init?(rawValue: String) {
-            switch Self.allCases.first(where: { kind in kind.rawValue == rawValue }) {
-            case let kind?: self = kind
-            case nil: return nil
-            }
-        }
+        public let rawValue: String
 
-        public var rawValue: String {
-            let constant: CFString =
-                switch self {
-                case .webDownload: kLSQuarantineTypeWebDownload
-                case .otherDownload: kLSQuarantineTypeOtherDownload
-                case .emailAttachment: kLSQuarantineTypeEmailAttachment
-                case .instantMessageAttachment: kLSQuarantineTypeInstantMessageAttachment
-                case .calendarEventAttachment: kLSQuarantineTypeCalendarEventAttachment
-                case .otherAttachment: kLSQuarantineTypeOtherAttachment
-                }
-            return constant as String
-        }
+        public init(rawValue: String) { self.rawValue = rawValue }
     }
 
     public static let extendedAttributeName: String = unsafe quarantineExtendedAttributeName().map { name in unsafe String(cString: name) } ?? "com.apple.quarantine"
 
-    public let type: Lenient<Kind>?
+    public let type: Kind?
     public let agentName: String?
     public let timeStamp: Date?
 }
@@ -45,7 +28,7 @@ public struct Quarantine: Encodable, Hashable, Sendable {
 extension Quarantine {
     init(_ properties: [String: Any]) {
         self.init(
-            type: (properties[kLSQuarantineTypeKey as String] as? String).map(Lenient.init(rawValue:)), agentName: properties[kLSQuarantineAgentNameKey as String] as? String,
+            type: (properties[kLSQuarantineTypeKey as String] as? String).map(Kind.init(rawValue:)), agentName: properties[kLSQuarantineAgentNameKey as String] as? String,
             timeStamp: properties[kLSQuarantineTimeStampKey as String] as? Date)
     }
 }

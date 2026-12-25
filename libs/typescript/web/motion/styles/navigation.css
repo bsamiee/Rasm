@@ -1,0 +1,5 @@
+/* --- [MOTION] ----------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; types: navigation; } }
+
+@layer motion { :root:active-view-transition-type(navigation) { view-transition-name: root; } }

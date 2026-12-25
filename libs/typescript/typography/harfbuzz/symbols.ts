@@ -17,6 +17,9 @@ const face = [
     'hb_ot_color_has_svg',
     'hb_ot_layout_feature_get_characters',
     'hb_ot_layout_get_extender_glyphs',
+    'hb_ot_layout_get_size_params',
+    'hb_ot_layout_has_glyph_classes',
+    'hb_ot_layout_language_get_required_feature',
     'hb_ot_layout_lookup_collect_glyphs',
     'hb_ot_layout_lookup_get_glyph_alternates',
     'hb_ot_layout_table_select_script',
@@ -36,13 +39,16 @@ const face = [
 ] as const;
 
 const font = [
+    'hb_buffer_get_segment_properties',
     'hb_font_create_sub_font',
     'hb_font_destroy',
+    'hb_font_get_var_coords_normalized',
     'hb_font_set_ptem',
     'hb_font_set_synthetic_bold',
     'hb_font_set_synthetic_slant',
     'hb_ot_layout_get_baseline2',
     'hb_ot_layout_get_baseline_with_fallback2',
+    'hb_ot_layout_get_font_extents2',
     'hb_ot_math_get_constant',
     'hb_ot_math_get_glyph_assembly',
     'hb_ot_math_get_glyph_italics_correction',
@@ -51,7 +57,10 @@ const font = [
     'hb_ot_math_get_glyph_top_accent_attachment',
     'hb_ot_math_get_glyph_variants',
     'hb_ot_math_get_min_connector_overlap',
+    'hb_ot_shape_plan_get_feature_tags',
     ...script,
+    'hb_shape_plan_create_cached2',
+    'hb_shape_plan_destroy',
     'hb_style_get_value',
 ] as const;
 
@@ -68,8 +77,10 @@ const subset = [
     'hb_set_is_inverted',
     'hb_subset_input_create_or_fail',
     'hb_subset_input_destroy',
+    'hb_subset_input_get_axis_range',
     'hb_subset_input_get_flags',
     'hb_subset_input_keep_everything',
+    'hb_subset_input_override_name_table',
     'hb_subset_input_pin_all_axes_to_default',
     'hb_subset_input_pin_axis_location',
     'hb_subset_input_pin_axis_to_default',
@@ -83,6 +94,7 @@ const subset = [
     'hb_subset_plan_new_to_old_glyph_mapping',
     'hb_subset_plan_old_to_new_glyph_mapping',
     'hb_subset_plan_unicode_to_old_glyph_mapping',
+    'hb_subset_preprocess',
 ] as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -9,8 +9,8 @@ import { TestClock } from 'effect/testing';
 
 const Catalog = RpcGroup.make(Rpc.make('read', { success: Schema.String }), Rpc.make('write', { success: Schema.String })).middleware(RateLimit);
 
-const oncePerTenSeconds = (options?: Pick<Parameters<typeof RateLimit.make>[0], 'key' | 'onExceeded'>, store: Layer.Layer<RateLimiter.RateLimiterStore> = RateLimiter.layerStoreMemory) =>
-    RpcTest.makeClient(Catalog).pipe(Effect.provide([Catalog.toLayer({ read: () => Effect.succeed('read'), write: () => Effect.succeed('written') }), Layer.effect(RateLimit, RateLimit.make({ limit: 1, window: Duration.seconds(10), ...options })).pipe(Layer.provide(RateLimiter.layer), Layer.provide(store))]));
+const oncePerTenSeconds = (options?: Pick<Parameters<typeof RateLimit.layer>[0], 'key' | 'onExceeded'>, store: Layer.Layer<RateLimiter.RateLimiterStore> = RateLimiter.layerStoreMemory) =>
+    RpcTest.makeClient(Catalog).pipe(Effect.provide([Catalog.toLayer({ read: () => Effect.succeed('read'), write: () => Effect.succeed('written') }), RateLimit.layer({ limit: 1, window: Duration.seconds(10), ...options }).pipe(Layer.provide(RateLimiter.layer), Layer.provide(store))]));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -31,11 +31,11 @@ it.effect(
     Effect.fnUntraced(function* () {
         const client = yield* oncePerTenSeconds({ onExceeded: 'delay' });
         yield* client.read();
-        const held = yield* Effect.forkChild(client.read());
+        const delayedRead = yield* Effect.forkChild(client.read());
         yield* TestClock.adjust('9999 millis');
-        assert.isUndefined(held.pollUnsafe());
+        assert.isUndefined(delayedRead.pollUnsafe());
         yield* TestClock.adjust('1 millis');
-        assert.strictEqual(yield* Fiber.join(held), 'read');
+        assert.strictEqual(yield* Fiber.join(delayedRead), 'read');
     }),
 );
 

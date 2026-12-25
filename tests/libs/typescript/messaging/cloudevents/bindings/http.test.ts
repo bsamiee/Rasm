@@ -6,7 +6,7 @@ import { CloudEvent } from '@rasm/cloudevents/event';
 import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { ProtobufFormat } from '@rasm/cloudevents/formats/protobuf';
 import { Array, ByteSize, DateTime, Effect, Layer, Option, Ref, Result, Schema, Stream, Struct } from 'effect';
-import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { HttpClient, HttpClientRequest, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,12 +27,6 @@ const signal = CloudEvent.make({ id: 'evt-18', source: '/stock', type: 'com.exam
 const serve = (...routes: readonly HttpRouter.Route<CloudEventError | HttpServerError.HttpServerError>[]) => HttpRouter.serve(HttpRouter.addAll(routes), { disableLogger: true, disableListenLog: true }).pipe(Layer.build);
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-it('writes an event without a format as content under its attribute headers', () => {
-    const request = Result.getOrThrow(binding.request(target, event));
-    assert.deepInclude(request.headers, binaryHeaders);
-    assert.deepStrictEqual(request.body, HttpBody.uint8Array(payload, 'application/json'));
-});
 
 it.effect(
     'writes a batch as ordered envelopes under no event header',

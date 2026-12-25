@@ -7,8 +7,8 @@ import { Storage, type StorageOptions } from '@google-cloud/storage';
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { Gcs } from '@rasm/object-storage/providers/gcs.node';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { ByteSize, Context, Duration, Effect, ErrorReporter, FileSystem, Formatter, Layer, Path } from 'effect';
-import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
+import { ByteSize, Context, Duration, Effect, ErrorReporter, FileSystem, Formatter, Layer, Number, Path, Record, Ref } from 'effect';
+import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { PassThroughClient } from 'google-auth-library';
 import { GenericContainer, Wait } from 'testcontainers';
 import manifest from '#/package.json' with { type: 'json' };
@@ -22,12 +22,15 @@ const PORT = 4443;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+class Server extends Context.Service<Server, Storage>()('@rasm/test-object-storage/providers/gcs.test/Server') {}
+
 const { GetObject, PutObject, UploadPart } = PresignedUrl.Request.cases;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const anonymous = (apiEndpoint: string): StorageOptions => ({ ...PROJECT, apiEndpoint, authClient: new PassThroughClient(), retryOptions: { autoRetry: false } });
-const gcs = Layer.unwrap(
+const emulator = Layer.effect(
+    Server,
     Effect.gen(function* () {
         const container = yield* Effect.acquireDisposable(
             Effect.promise(() =>
@@ -40,9 +43,10 @@ const gcs = Layer.unwrap(
         );
         const storage = new Storage(anonymous(`http://${container.getHost()}:${container.getMappedPort(PORT)}`));
         yield* Effect.promise(() => storage.createBucket(BUCKET));
-        return Gcs.layer({ bucket: BUCKET, storage, digestMetadataKey: 'sha256' });
+        return storage;
     }),
 );
+const gcs = Layer.unwrap(Server.useSync((storage) => Gcs.layer({ bucket: BUCKET, storage, digestMetadataKey: 'sha256' }))).pipe(Layer.provideMerge(emulator));
 const signer = Layer.unwrap(
     Effect.gen(function* () {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
@@ -54,10 +58,61 @@ const signer = Layer.unwrap(
     }),
 ).pipe(Layer.provide(layer));
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const observe = (prefix: string) =>
+    Server.use((storage) => Effect.promise(() => storage.bucket(BUCKET).getFiles({ prefix }))).pipe(
+        Effect.flatMap(([files]) =>
+            Effect.forEach(files, (file) =>
+                Effect.map(
+                    Effect.promise(() => file.download()),
+                    ([body]) => [file.name, { body: new Uint8Array(body), etag: file.metadata.etag }] as const,
+                ),
+            ),
+        ),
+        Effect.map(Record.fromEntries),
+    );
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(gcs, { excludeTestServices: true })('Google Cloud Storage', (suite) => {
-    storageCases(suite, { conditionalCopy: false });
+    storageCases(suite, { conditionalCopy: false, refused: ['', '.', '..'], apart: ['x/../a', 'x/./a'], observe });
+
+    suite.effect(
+        'reads the object that took the place of the one it described, whole, and refuses it to a reader of the old ETag',
+        Effect.fnUntraced(function* () {
+            const [server, storage, context] = yield* Effect.all([Server, ObjectStorage, Effect.context<never>()]);
+            const replacements = yield* Ref.make(0);
+            const replace = Effect.when(storage.put('replaced', 'second'), Effect.map(Ref.getAndUpdate(replacements, Number.decrement), Number.isGreaterThan(0)));
+            const bucket = server.bucket(BUCKET);
+            const open = bucket.file.bind(bucket);
+            const raced = Object.assign(server.bucket(BUCKET), {
+                file: (...target: Parameters<typeof open>) => {
+                    const file = open(...target);
+                    const describe = file.getMetadata.bind(file);
+                    return Object.assign(file, {
+                        getMetadata: async () => {
+                            const [metadata] = await describe();
+                            await Effect.runPromiseWith(context)(replace);
+                            return [metadata];
+                        },
+                    });
+                },
+            });
+            const racing = Gcs.layer({ bucket: BUCKET, storage: Object.assign(new Storage(anonymous(server.apiEndpoint)), { bucket: () => raced }) });
+            const outcomes = yield* Effect.gen(function* () {
+                const reader = yield* ObjectStorage;
+                const { etag } = yield* storage.put('replaced', 'first');
+                yield* Ref.set(replacements, 1);
+                const pinned = yield* Effect.flip(reader.get('replaced', { ifMatch: etag }));
+                yield* storage.put('replaced', 'first');
+                yield* Ref.set(replacements, 1);
+                const response = yield* Effect.provideService(reader.serve({ key: 'replaced' }), HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request('https://storage.test/replaced')));
+                return [pinned.reason._tag, response.status, yield* Effect.promise(() => HttpServerResponse.toWeb(response).text())];
+            }).pipe(Effect.provide(racing));
+            assert.deepStrictEqual(outcomes, ['PreconditionFailed', 200, 'second']);
+        }),
+    );
 
     suite.effect(
         'reads the digest of an object from the metadata key its layer names',
@@ -71,6 +126,7 @@ it.layer(gcs, { excludeTestServices: true })('Google Cloud Storage', (suite) => 
 });
 
 it.live.each([
+    { status: 401, headers: {}, expected: { key: 'k', reason: 'AccessDenied' } },
     { status: 403, headers: {}, expected: { key: 'k', reason: 'AccessDenied' } },
     { status: 429, headers: { 'retry-after': '17' }, expected: { key: 'k', reason: 'Throttled', retryAfter: '17' } },
 ] as const)(

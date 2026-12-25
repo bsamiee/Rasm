@@ -1,186 +1,90 @@
 internal import CoreGraphics
 internal import CustomDump
-internal import Interface
+internal import Foundation
+internal import PropertyBased
 internal import QuartzCore
 internal import SwiftUI
 internal import Testing
 
+@testable internal import Interface
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ScrollMotionTests {
-    @Test func rubberBandSatisfiesSymmetryBoundsAndRoundTrip() {
-        let band = RubberBand.standard
-        expectNoDifference(band.offset(for: 0, dimension: 400), 0)
-        expectNoDifference(band.offset(for: 120, dimension: 0), 0)
-        expectNoDifference(band.inverseOffset(for: 20, dimension: -10), 0)
-
-        let positive = band.offset(for: 120, dimension: 400)
-        let negative = band.offset(for: -120, dimension: 400)
-        #expect(positive > 0)
-        #expect(positive < 400)
-        expectNoDifference(negative, -positive)
-
-        #expect(band.offset(for: 1_000_000, dimension: 400) < 400)
-        let recoveredPositive = band.inverseOffset(for: positive, dimension: 400)
-        let recoveredNegative = band.inverseOffset(for: negative, dimension: 400)
-        #expect(abs(recoveredPositive - 120) < 1e-9)
-        #expect(abs(recoveredNegative + 120) < 1e-9)
-        #expect(band.inverseOffset(for: 400, dimension: 400).isFinite)
-
-        let canvasBand = RubberBand(resistance: 0.55)
-        let distance = 80.0
-        let epsilon = 1e-6
-        let numericalDerivative = (canvasBand.offset(for: distance + epsilon, dimension: 200) - canvasBand.offset(for: distance - epsilon, dimension: 200)) / (2 * epsilon)
-        #expect(abs(canvasBand.derivative(at: distance, dimension: 200) - numericalDerivative) < 1e-5)
-        expectNoDifference(canvasBand.derivative(at: -distance, dimension: 200), canvasBand.derivative(at: distance, dimension: 200))
-        expectNoDifference(canvasBand.derivative(at: 0, dimension: 200), 0.55)
+    @Test func momentumCoversTheDistanceItsVelocityStates() async {
+        await propertyCheck(
+            input: Gen.double(in: 1...6_000), Gen.bool, Gen.double(in: 0.001...0.999),
+            perform: { speed, isBackward, share in
+                let momentum = QuarticMomentum(initialVelocity: isBackward ? -speed : speed)
+                let (time, step) = (momentum.duration * share, momentum.duration * 1e-4)
+                let slope = (momentum.sample(at: time + step).offset - momentum.sample(at: time - step).offset) / (2 * step)
+                #expect(abs(slope - momentum.sample(at: time).velocity) < 1e-6 * speed)
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test func rubberBandClampsEachAxisUsingItsOwnExtent() {
-        let band = RubberBand(resistance: 1)
-        let limits = CGRect(x: 10, y: 20, width: 200, height: 80)
-        expectNoDifference(band.clampedPoint(CGPoint(x: 110, y: 60), within: limits), CGPoint(x: 110, y: 60))
-        expectNoDifference(band.clampedPoint(CGPoint(x: 410, y: -60), within: limits), CGPoint(x: 310, y: -20))
-        expectNoDifference(band.clampedPoint(CGPoint(x: -190, y: 180), within: limits), CGPoint(x: -90, y: 140))
+    @Test func momentumStartsAtItsVelocityAndRestsWhereItSaidItWould() {
+        let momentum = QuarticMomentum(initialVelocity: -800)
+        let (start, rest) = (QuarticMomentum.Sample(offset: 0, velocity: -800, isFinished: false), QuarticMomentum.Sample(offset: momentum.totalOffset, velocity: 0, isFinished: true))
+        expectNoDifference([-1, 0, momentum.duration, 60].map(momentum.sample), [start, start, rest, rest])
     }
 
-    @Test func quarticMomentumReachesExactStopWithinMaxDuration() {
-        let moderate = QuarticMomentum(initialVelocity: 800)
-        #expect(abs(moderate.duration - 0.8) < 1e-12)
-        #expect(abs(moderate.totalOffset - 160.0) < 1e-12)
-
-        let beforeStart = moderate.sample(at: -0.1)
-        let start = moderate.sample(at: 0)
-        expectNoDifference(start.offset, 0)
-        expectNoDifference(start.velocity, 800)
-        #expect(!start.isFinished)
-        expectNoDifference(beforeStart, start)
-
-        let mid = moderate.sample(at: 0.4)
-        #expect(abs(mid.velocity - 100.0) < 1e-9)
-        #expect(abs(mid.offset - 150.0) < 1e-9)
-
-        let end = moderate.sample(at: 0.8)
-        #expect(end.isFinished)
-        expectNoDifference(end.velocity, 0)
-        #expect(abs(end.offset - 160.0) < 1e-12)
-
-        let fast = QuarticMomentum(initialVelocity: -5_000)
-        expectNoDifference(fast.duration, 2.0)
-        expectNoDifference(fast.totalOffset, -2_500)
+    @Test(arguments: [(0, 0), (1_000, 2), (-1_000, 2), (1_500, 3), (9_000, 3)] as [(Double, TimeInterval)]) func aFasterThrowLastsLongerUpToItsLimit(velocity: Double, duration: TimeInterval) {
+        expectNoDifference(QuarticMomentum(initialVelocity: velocity, deceleration: 500, maxDuration: 3).duration, duration)
     }
 
-    @MainActor @Test func residualScrollCurveStartsAtDeltaAndReturnsToZero() throws {
-        let curve = ResidualScrollCurve(delta: 48, spring: .snappy)
-        expectNoDifference(curve.residual(at: 0), 48)
-        let mid = curve.residual(at: curve.restDuration * 0.25)
-        #expect(abs(mid) < 48)
-        expectNoDifference(curve.residual(at: curve.restDuration + 0.1), 0)
-
-        let keyframe = curve.makeAdditiveAnimation(sampleCount: 16)
-        let values = try #require(keyframe.values as? [Double])
-        #expect(keyframe.isAdditive)
-        expectNoDifference(values.first, 48)
-        expectNoDifference(values.last, 0)
+    @Test(arguments: [(48, 0), (-300, 900), (0, -2_000)] as [(Double, Double)]) func whatAScrollHasLeftComesToRestWithoutAJump(delta: Double, velocity: Double) {
+        let curve = ResidualScrollCurve(delta: delta, spring: .snappy, restEpsilon: 0.1, initialVelocity: velocity)
+        expectNoDifference(curve.residual(at: 0), delta)
+        #expect(abs(curve.residual(at: curve.restDuration.nextDown)) < 1)
+        expectNoDifference(curve.residual(at: curve.restDuration), 0)
     }
 
-    @MainActor @Test func pixelStepAccumulatorAndActionPreserveRemaindersAndResetOnReversal() throws {
-        expectNoDifference(PixelStepAccumulator(stepSize: 0), nil)
-        expectNoDifference(PixelStepAccumulator(stepSize: .nan), nil)
+    @Test(arguments: [0, -1, CGFloat.nan, .infinity]) func pixelStepsRefuseASizeThatCountsNothing(size: CGFloat) { expectNoDifference(PixelStepAccumulator(stepSize: size), nil) }
 
-        var accumulator = try #require(PixelStepAccumulator(stepSize: 10))
-        let steps = (0..<3).map { _ in accumulator.accumulate(4) }
-        expectNoDifference(steps, [0, 0, 1])
-        expectNoDifference(accumulator.remainder, 2)
-
-        expectNoDifference(accumulator.accumulate(25), 2)
-        #expect(abs(accumulator.remainder - 7) < 1e-9)
-
-        expectNoDifference(accumulator.accumulate(-6), 0)
-        #expect(abs(accumulator.remainder + 6) < 1e-9)
-
-        var emitted: [Int] = []
-        var action = try #require(PixelStepAction(stepSize: 10) { steps in emitted.append(steps) })
-        expectNoDifference(action.receive(5), 0)
-        #expect(emitted.isEmpty)
-        expectNoDifference(action.receive(15), 2)
-        expectNoDifference(emitted, [2])
+    @Test func pixelStepsAndRemainderAddUpToTheDistanceSinceTheLastTurn() async {
+        await propertyCheck(
+            input: Gen.double(in: -40...40).array(of: 1...30), Gen.double(in: 1...25),
+            perform: { deltas, size in
+                var accumulator = PixelStepAccumulator(stepSize: CGFloat(size))
+                _ = deltas.reduce((distance: CGFloat.zero, counted: CGFloat.zero)) { run, delta in
+                    let turned = delta * Double(run.distance - run.counted) < 0
+                    let steps = accumulator?.accumulate(CGFloat(delta)) ?? 0
+                    let start = turned ? (distance: 0, counted: 0) : run
+                    let next = (distance: start.distance + CGFloat(delta), counted: start.counted + CGFloat(steps) * CGFloat(size))
+                    #expect(abs(next.distance - next.counted - (accumulator?.remainder ?? .nan)) < 1e-6)
+                    return next
+                }
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test func framePacerUsesPolicyCadenceAndPreferredRangeOverride() throws {
+    @Test func aFrameLastsSinceTheOneBeforeItAndIsCountedOnce() {
         var state = FramePacerState()
-        expectNoDifference(state.frameRateRange, nil)
-
-        let firstTickFrame = state.recordFrame(timestamp: 10, targetTimestamp: 10.125)
-        let firstTick = try #require(firstTickFrame)
-        expectNoDifference(firstTick.timestamp, 10)
-        expectNoDifference(firstTick.targetTimestamp, 10.125)
-        expectNoDifference(firstTick.duration, 0.125)
-        expectNoDifference(firstTick.targetHz, 8)
-        expectNoDifference(state.frameRateRange, nil)
-
-        let customRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 96)
-        state.updatePreferredFrameRateRange(customRange)
-        expectNoDifference(state.frameRateRange, customRange)
-        let customTickFrame = state.recordFrame(timestamp: 10.125, targetTimestamp: 10.25)
-        let customTick = try #require(customTickFrame)
-        expectNoDifference(customTick.targetHz, 96)
-
-        state.updateActivity(.throttled(hz: 47))
-        let throttled = try #require(state.frameRateRange)
-        expectNoDifference(throttled, CAFrameRateRange(minimum: 47, maximum: 47, preferred: 47))
-        let throttledTickFrame = state.recordFrame(timestamp: 10.25, targetTimestamp: 10.375)
-        let throttledTick = try #require(throttledTickFrame)
-        expectNoDifference(throttledTick.targetHz, 47)
-
-        state.updateActivity(.paused)
-        expectNoDifference(state.frameRateRange, nil)
-        state.updateActivity(.active)
-        expectNoDifference(state.frameRateRange, customRange)
+        let ticks = [(16, 16.25), (16.75, 17), (16.75, 16.875)].map { shown, target in state.recordFrame(timestamp: shown, targetTimestamp: target) }
+        expectNoDifference(ticks.map { $0?.duration }, [0.25, 0.75, nil])
+        expectNoDifference(ticks.map { $0?.elapsed }, [0.25, 1, nil])
     }
 
-    @Test func framePacerTracksSkippedFramesAndExcludesPausedTime() throws {
+    @Test(arguments: [(RenderActivity.paused, false), (.active, true)]) func timeStandsStillWhileFramesRest(activity: RenderActivity, isPaused: Bool) {
         var state = FramePacerState()
-        let firstFrame = state.recordFrame(timestamp: 16, targetTimestamp: 16.015625)
-        let first = try #require(firstFrame)
-        expectNoDifference(first.timestamp, 16)
-        expectNoDifference(first.elapsed, 0.015625)
-        expectNoDifference(first.duration, 0.015625)
-        expectNoDifference(first.targetTimestamp, 16.015625)
-        expectNoDifference(first.targetHz, 64)
+        let shown = state.recordFrame(timestamp: 16, targetTimestamp: 16.25)
+        (state.activity, state.isPaused) = (activity, isPaused)
+        let held = state.recordFrame(timestamp: 20, targetTimestamp: 20.25)
+        (state.activity, state.isPaused) = (.active, false)
+        let resumed = state.recordFrame(timestamp: 32, targetTimestamp: 32.25)
+        expectNoDifference([shown, held, resumed].map { $0?.elapsed }, [0.25, nil, 0.5])
+    }
 
-        let skippedFrame = state.recordFrame(timestamp: 16.03125, targetTimestamp: 16.046875)
-        let skipped = try #require(skippedFrame)
-        expectNoDifference(skipped.elapsed, 0.046875)
-        expectNoDifference(skipped.duration, 0.03125)
+    @Test(arguments: [(.active, nil, 64), (.active, 96, 96), (.throttled(hz: 47), 96, 47)] as [(RenderActivity, Float?, Int)]) func aFrameRunsAtTheRateAskedForOrElseAtItsOwn(
+        activity: RenderActivity, preferred: Float?, hz: Int
+    ) {
+        var state = FramePacerState(activity: activity, preferredFrameRateRange: preferred.map { CAFrameRateRange(minimum: 80, maximum: 120, preferred: $0) })
+        expectNoDifference(state.recordFrame(timestamp: 16, targetTimestamp: 16.015625)?.targetHz, hz)
+    }
 
-        let reversed = state.recordFrame(timestamp: 16.03125, targetTimestamp: 16.04)
-        expectNoDifference(reversed, nil)
-        expectNoDifference(state.elapsed, skipped.elapsed)
-
-        state.setPaused(true)
-        #expect(state.isEffectivelyPaused)
-        expectNoDifference(state.activity, .active)
-        expectNoDifference(state.recordFrame(timestamp: 20, targetTimestamp: 20.015625), nil)
-        state.setPaused(false)
-        #expect(!state.isEffectivelyPaused)
-
-        state.updateActivity(.paused)
-        let paused = state.recordFrame(timestamp: 24, targetTimestamp: 24.015625)
-        expectNoDifference(paused, nil)
-        expectNoDifference(state.elapsed, skipped.elapsed)
-
-        state.updateActivity(.throttled(hz: 64))
-        let resumedFrame = state.recordFrame(timestamp: 32, targetTimestamp: 32.015625)
-        let resumed = try #require(resumedFrame)
-        expectNoDifference(resumed.elapsed, 0.0625)
-        expectNoDifference(resumed.duration, 0.015625)
-        expectNoDifference(resumed.targetHz, 64)
-
+    @Test func resetFramesCountFromZero() {
+        var state = FramePacerState()
+        _ = state.recordFrame(timestamp: 16, targetTimestamp: 16.25)
         state.reset()
-        let restartedFrame = state.recordFrame(timestamp: 40, targetTimestamp: 40.015625)
-        let restarted = try #require(restartedFrame)
-        expectNoDifference(restarted.elapsed, 0.015625)
-        expectNoDifference(state.activity, .throttled(hz: 64))
+        expectNoDifference(state.recordFrame(timestamp: 40, targetTimestamp: 40.25)?.elapsed, 0.25)
     }
 }

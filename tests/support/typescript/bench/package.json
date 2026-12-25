@@ -1,18 +1,20 @@
 {
     "name": "@rasm/bench",
     "private": true,
-    "description": "Benchmark harness for Vitest and hyperfine suites: workloads, providers, the sampler, command measurement, and the runner comparing suites with a merge base",
+    "description": "Benchmark harness for Vitest and hyperfine suites: workloads, providers, first imports, command measurement, and the comparison of suites with a merge base",
     "type": "module",
     "sideEffects": false,
     "imports": {
         "#/*": "./*.ts"
     },
     "exports": {
-        "./instructions": "./instructions.ts",
-        "./provider": "./provider.ts",
-        "./runner": "./runner.ts",
-        "./sampler": "./sampler.ts",
-        "./subprocess": "./subprocess.ts",
+        "./cold-import": "./cold-import.ts",
+        "./extract-corpus": "./extract-corpus.ts",
+        "./measure-commands": "./measure-commands.ts",
+        "./node-provider": "./node-provider.ts",
+        "./open-instructions": "./open-instructions.ts",
+        "./run-benchmarks": "./run-benchmarks.ts",
+        "./sample": "./sample.ts",
         "./vitest": "./vitest.ts",
         "./workload": "./workload.ts",
         "./package.json": "./package.json"
@@ -20,6 +22,7 @@
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/benchmark": "workspace:*",
+        "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/testing": "workspace:*"
     },

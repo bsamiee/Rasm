@@ -1,137 +1,111 @@
 internal import Algorithms
-internal import EffectsLayout
-internal import Foundation
+public import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct GroundCover: Sendable {
-    public struct Gusts: Equatable, Sendable {
-        public var wavelength: Float?
-        public var advection: SIMD2<Float>?
-        public var evolution: Float
-
-        public init(wavelength: Float? = nil, advection: SIMD2<Float>? = nil, evolution: Float = 0) {
-            self.wavelength = wavelength
-            self.advection = advection
-            self.evolution = evolution
-        }
+@MemberwiseInit(.public) public struct GroundCover: Sendable {
+    @MemberwiseInit(.public) public struct Gusts: Equatable, Sendable {
+        public var wavelength: Float? = nil
+        public var advection: SIMD2<Float>? = nil
+        public var evolution: Float = 0
     }
 
-    public struct Species: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Species: Equatable, Sendable {
         public let height: ClosedRange<Float>
         public let halfWidth: Float
         public let flexibility: Float
         public let color: SIMD3<Float>
-        public let weight: Float
-        public let ink: simd_float4x3
-        public let colorVariation: Float
-        public let lean: ClosedRange<Float>
-        public let droop: Float
-        public let mostDroop: Float
+        public var weight: Float = 1
+        public var rootColor: SIMD3<Float>? = nil
+        public var tipColor: SIMD3<Float>? = nil
+    }
 
-        public init(
-            height: ClosedRange<Float>, halfWidth: Float, flexibility: Float, color: SIMD3<Float>, weight: Float = 1, rootColor: SIMD3<Float>? = nil, tipColor: SIMD3<Float>? = nil,
-            shades: simd_float4x3 = simd_float4x3(SIMD3(0.32, 0.36, 0.28), SIMD3(0.64, 0.68, 0.58), SIMD3(0.94, 0.96, 0.84), SIMD3(1.18, 1.14, 0.78)), colorVariation: Float = 0.16,
-            lean: ClosedRange<Float> = 0.104...0.26, droop: Float = 0.32, mostDroop: Float = 0.28
-        ) {
-            self.height = height
-            self.halfWidth = halfWidth
-            self.flexibility = flexibility
-            self.color = color
-            self.weight = weight
-            let shaded = simd_float3x3(diagonal: color) * shades
-            ink = simd_float4x3(rootColor ?? shaded.columns.0, shaded.columns.1, shaded.columns.2, tipColor ?? shaded.columns.3)
-            self.colorVariation = colorVariation
-            self.lean = lean
-            self.droop = droop
-            self.mostDroop = mostDroop
-        }
+    public var species: [Species]
+    public var patches: SIMD2<UInt32>
+    public var worldBoundsXZ: SIMD4<Float>
+    public var lodDistance: Float
+    public var wind: SIMD3<Float> = .zero
+    public var gusts: Gusts = Gusts()
+    public var cover: Coverage = .whole
+    public var bladesPerPatch: Int = GroundCoverRecord.bladeCapacity
+    public var seed: UInt32 = 0
+    public var clumpSize: Float = 0.4
+    public var clustering: Float = 1
+    public var swayFloor: Float = 0.4
+    public var farThinning: Float = 0.875
+    public var distantWidth: Float = 2.2
+    public var terrainAlignment: Float = 0
+    public var taper: SIMD2<Float> = SIMD2(0.76, 0.4)
+    public var depthCompare: MTLCompareFunction = .lessEqual
 
-        fileprivate func reach(in wind: Float, distantWidth: Float) -> Float { height.upperBound * (1 + (1 + droop) * (abs(flexibility) * wind + lean.upperBound)) + halfWidth * max(1, distantWidth) }
+    public func pass(
+        terrain: any MTLTexture, density: any MTLTexture, clipFromWorld: simd_float4x4, camera: SIMD3<Float>, time: Double, into destination: any MTLTexture, depth: any MTLTexture
+    ) throws(RenderingError) -> Pass {
+        let descriptor = MTL4RenderPassDescriptor.color(destination, load: .load)
+        descriptor.depthAttachment.texture = depth
+        descriptor.depthAttachment.loadAction = .load
+        descriptor.depthAttachment.storeAction = .store
+        let growth = try growth(clipFromWorld: clipFromWorld, camera: camera, time: time)
+        let blades = Pass.RenderCommand.mesh(
+            .mesh("ground_cover", fragment: "ground_cover_ink", library: .bundle(EffectLibrary.bundle)), .threadgroups(MTLSize(width: Int(patches.x), height: Int(patches.y), depth: 1)),
+            meshThreads: MTLSize(width: bladesPerPatch, height: 1, depth: 1), meshBindings: Pass.bindings([terrain, density], buffers: [.value(growth.record), .array(growth.species)]),
+            state: RenderState(depthStencil: try depthState(on: destination.device)))
+        return .render(descriptor: descriptor, label: "Ground cover") { blades }
+    }
 
-        fileprivate var isValid: Bool {
-            let numbers = [height.upperBound, halfWidth, flexibility, weight, colorVariation, lean.upperBound, droop, mostDroop]
-            let colors = [color, ink.columns.0, ink.columns.1, ink.columns.2, ink.columns.3]
-            return (numbers + colors.flatMap { [$0.x, $0.y, $0.z] }).allSatisfy(\.isFinite) && [height.lowerBound, halfWidth].allSatisfy { $0 > 0 }
-                && [weight, lean.lowerBound, droop, mostDroop].allSatisfy { $0 >= 0 } && 0...1 ~= colorVariation
+    private func depthState(on device: any MTLDevice) throws(RenderingError) -> any MTLDepthStencilState {
+        let descriptor = MTLDepthStencilDescriptor()
+        descriptor.depthCompareFunction = depthCompare
+        descriptor.isDepthWriteEnabled = true
+        return switch device.makeDepthStencilState(descriptor: descriptor) {
+        case let state?: state
+        case nil: throw .unavailable(.depthStencilState)
         }
     }
 
-    private let pipeline: any MTLRenderPipelineState
-    private let depthState: any MTLDepthStencilState
-    private let pixelFormat: MTLPixelFormat
-    private let sampleCount: Int
-
-    public init(device: any MTLDevice, pixelFormat: MTLPixelFormat, sampleCount: Int = 1, depthCompare: MTLCompareFunction = .lessEqual) throws(RenderingError) {
-        try RenderingError.require(device.supportsFamily(.apple7), .deviceFamily(.apple7))
-        try RenderingError.require(pixelFormat != .invalid, .pixelFormat(pixelFormat))
-        try RenderingError.require(sampleCount > 0 && device.supportsTextureSampleCount(sampleCount), .sampleCount(sampleCount))
-        let library = try PipelineLibrary.loadEffectsLibrary(device: device, bundle: EffectLibrary.bundle)
-        func stage(_ name: String) -> MTL4LibraryFunctionDescriptor {
-            let function = MTL4LibraryFunctionDescriptor()
-            function.library = library
-            function.name = name
-            return function
-        }
-        let descriptor = MTL4MeshRenderPipelineDescriptor()
-        descriptor.options = MTL4PipelineOptions(reflection: PipelineLibrary.bindingReflection)
-        descriptor.objectFunctionDescriptor = stage("ground_cover_cull")
-        descriptor.meshFunctionDescriptor = stage("ground_cover")
-        descriptor.fragmentFunctionDescriptor = stage("ground_cover_ink")
-        descriptor.colorAttachments[0]?.pixelFormat = pixelFormat
-        descriptor.rasterSampleCount = sampleCount
-        self.pixelFormat = pixelFormat
-        self.sampleCount = sampleCount
-        depthState = try viewportDepthState(on: device, comparing: depthCompare, writes: true)
-        pipeline = try RenderingError.bridging(as: { error in .pipelineCompilationFailed("ground_cover", error) }) {
-            try device.makeCompiler(descriptor: MTL4CompilerDescriptor()).makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: nil)
-        }
-    }
-
-    public func encode(
-        terrain: any MTLTexture, density: any MTLTexture, destination: any MTLTexture, depth: any MTLTexture, species: [Species], patches: SIMD2<UInt32>, worldBoundsXZ: SIMD4<Float>,
-        clipFromWorld: simd_float4x4, camera: SIMD3<Float>, lodDistance: Float, wind: SIMD3<Float>, time: Float, into graph: inout PassGraph, bladesPerPatch: Int? = nil, seed: UInt32 = 0,
-        cover: Coverage = .whole, clumpSize: Float = 0.4, swayFloor: Float = 0.4, farThinning: Float = 0.875, gusts: Gusts = Gusts(), terrainAlignment: Float = 0, clustering: Float = 1,
-        taper: SIMD2<Float> = SIMD2(0.76, 0.4), distantWidth: Float = 2.2
-    ) throws(RenderingError) {
-        try RenderingError.require(destination.sampleCount == sampleCount, .sampleCount(destination.sampleCount))
-        try RenderingError.require(destination.pixelFormat == pixelFormat, .pixelFormat(destination.pixelFormat))
-        try RenderingError.require(destination.width == depth.width && destination.height == depth.height, .matchingExtent)
-        try RenderingError.require(!StorageIdentity.overlaps(destination, depth), .disjointStorage)
-        let threads = min(pipeline.meshThreadExecutionWidth, pipeline.maxTotalThreadsPerMeshThreadgroup, GroundCoverRecord.groupCapacity)
-        let blades = bladesPerPatch ?? threads
-        let batch = min(pipeline.objectThreadExecutionWidth, pipeline.maxTotalThreadsPerObjectThreadgroup, GroundCoverRecord.groupCapacity)
+    private func growth(clipFromWorld: simd_float4x4, camera: SIMD3<Float>, time: Double) throws(RenderingError) -> (record: GroundCoverRecord, species: [GroundCoverSpeciesRecord]) {
         let weighted = species.filter { $0.weight > 0 }
         let weights = Array(weighted.map { Double($0.weight) }.reductions(0, +).dropFirst())
-        let scalar = [worldBoundsXZ.x, worldBoundsXZ.y, worldBoundsXZ.z, worldBoundsXZ.w, camera.x, camera.y, camera.z, lodDistance, wind.x, wind.y, wind.z, time, clumpSize, swayFloor, farThinning]
         let wavelength = gusts.wavelength ?? max(clumpSize, species.lazy.map(\.height.upperBound).max() ?? 0)
-        let origin = (gusts.advection ?? SIMD2(wind.x, wind.z)) * time
-        let phase = gusts.evolution * time
-        let reach = weighted.lazy.map { $0.reach(in: simd_length(wind), distantWidth: distantWidth) }.max() ?? 0
-        try RenderingError.require(
-            UInt32(exactly: species.count) != nil && species.allSatisfy { $0.isValid && $0.halfWidth <= max(worldBoundsXZ.z / Float(patches.x), worldBoundsXZ.w / Float(patches.y)) }
-                && !weighted.isEmpty && patches.x > 0 && patches.y > 0 && UInt64(patches.x) * UInt64(patches.y) <= UInt64(GroundCoverRecord.mostPatches) && blades > 0 && blades <= threads
-                && scalar.allSatisfy(\.isFinite) && worldBoundsXZ.z > 0 && worldBoundsXZ.w > 0 && lodDistance > 0 && clumpSize >= 0 && 0...1 ~= swayFloor && 0...1 ~= farThinning
-                && cover.picture == nil && wavelength.isFinite && wavelength > 0 && origin.x.isFinite && origin.y.isFinite && phase.isFinite && 0...1 ~= terrainAlignment && 0...1 ~= clustering
-                && 0...1 ~= taper.x && 0...taper.x ~= taper.y && distantWidth.isFinite && distantWidth > 0 && reach.isFinite, .parameters)
+        let moment = time.truncatingRemainder(dividingBy: 1_024)
+        let origin = (gusts.advection ?? SIMD2(wind.x, wind.z)) * Float(moment)
+        let phase = gusts.evolution * Float(moment)
+        let finite = [
+            worldBoundsXZ.x, worldBoundsXZ.y, worldBoundsXZ.z, worldBoundsXZ.w, camera.x, camera.y, camera.z, lodDistance, wind.x, wind.y, wind.z, Float(moment), clumpSize, wavelength, origin.x,
+            origin.y, phase, distantWidth
+        ].allSatisfy(\.isFinite)
+        let positive = [worldBoundsXZ.z, worldBoundsXZ.w, lodDistance, wavelength, distantWidth].allSatisfy { $0 > 0 } && clumpSize >= 0
+        let shares = [swayFloor, farThinning, terrainAlignment, clustering, taper.x].allSatisfy { 0...1 ~= $0 } && 0...taper.x ~= taper.y
+        let isPlanted = !weighted.isEmpty && species.allSatisfy(\.isValid) && patches.x > 0 && patches.y > 0 && 1...GroundCoverRecord.bladeCapacity ~= bladesPerPatch && !cover.readsPicture
+        try RenderingError.require(finite && positive && shares && isPlanted, .parameters)
         let total = weights.last ?? 1
-        let traits = zip(weighted, weights).map { item, cumulative in
-            GroundCoverSpeciesRecord(
-                tint: SIMD4(item.color, 1), ink: item.ink, height: SIMD2(item.height.lowerBound, item.height.upperBound), lean: SIMD2(item.lean.lowerBound, item.lean.upperBound), droop: item.droop,
-                mostDroop: item.mostDroop, halfWidth: item.halfWidth, flexibility: item.flexibility, tintSpread: item.colorVariation, cumulativeWeight: Float(cumulative / total))
-        }
+        let traits = zip(weighted, weights).map { item, cumulative in item.record(cumulativeWeight: Float(cumulative / total)) }
         let aspect = Double(worldBoundsXZ.w) * Double(patches.x) / (Double(worldBoundsXZ.z) * Double(patches.y))
-        let rows = Int(min(Double(blades), max(1, (Double(blades) * aspect).squareRoot().rounded())))
+        let rows = Int(min(Double(bladesPerPatch), max(1, (Double(bladesPerPatch) * aspect).squareRoot().rounded())))
         let record = GroundCoverRecord(
-            cover: cover.record(at: Double(time)), clip: clipFromWorld, bounds: worldBoundsXZ, viewer: SIMD4(camera, lodDistance), wind: wind, gustOrigin: origin, patches: patches,
-            blades: UInt32(blades), species: UInt32(traits.count), rows: UInt32(rows), seed: seed, clump: clumpSize, sway: swayFloor, thinning: farThinning, gustWavelength: wavelength,
-            gustPhase: phase, terrainAlignment: terrainAlignment, taper: taper, clustering: clustering, distantWidth: distantWidth, reach: reach)
-        let draw = Pass.RenderCommand.mesh(
-            pipeline, .threads(MTLSize(width: Int(patches.x), height: Int(patches.y), depth: 1)), meshThreads: MTLSize(width: blades, height: 1, depth: 1),
-            objectThreads: MTLSize(width: batch / 4, height: 4, depth: 1), sharedBindings: Pass.bindings([terrain, density], buffers: [.value(record), .array(traits)]), depthStencil: depthState)
-        try EffectLibrary.encode([.render(descriptor: viewportPass(to: destination, load: .load, behind: depth), label: "Ground cover", [draw])], into: &graph)
+            cover: cover.record(at: moment), clip: clipFromWorld, bounds: worldBoundsXZ, viewer: SIMD4(camera, lodDistance), wind: wind, gustOrigin: origin, patches: patches,
+            blades: UInt32(bladesPerPatch), species: UInt32(traits.count), rows: UInt32(rows), seed: seed, clump: clumpSize, sway: swayFloor, thinning: farThinning, gustWavelength: wavelength,
+            gustPhase: phase, terrainAlignment: terrainAlignment, taper: taper, clustering: clustering, distantWidth: distantWidth)
+        return (record, traits)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension GroundCover.Species {
+    fileprivate var isValid: Bool {
+        let scalars = [height.lowerBound, height.upperBound, halfWidth, flexibility, weight]
+        let colors = [color, rootColor ?? color, tipColor ?? color]
+        return scalars.allSatisfy(\.isFinite) && height.lowerBound > 0 && halfWidth > 0 && weight >= 0 && colors.allSatisfy { color in color.x.isFinite && color.y.isFinite && color.z.isFinite }
+    }
+
+    fileprivate func record(cumulativeWeight: Float) -> GroundCoverSpeciesRecord {
+        GroundCoverSpeciesRecord(
+            height: SIMD2(height.lowerBound, height.upperBound), halfWidth: halfWidth, flexibility: flexibility, tint: SIMD4(color, 1), root: rootColor.map { SIMD4($0, 1) } ?? .zero,
+            tip: tipColor.map { SIMD4($0, 1) } ?? .zero, cumulativeWeight: cumulativeWeight)
     }
 }

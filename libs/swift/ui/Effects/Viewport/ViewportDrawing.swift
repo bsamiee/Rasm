@@ -1,269 +1,165 @@
-internal import Concurrency
-internal import EffectsLayout
+public import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [LINES] ---------------------------------------------------------------------------
 
-public struct ViewportDrawing: Sendable {
-    public enum Cap: Sendable {
-        case round
-        case butt
-        case square
-    }
-
-    public struct Stroke: Sendable {
+extension ViewportLineSegment {
+    @MemberwiseInit(.public) public struct Stroke: Sendable {
         public let width: Float
         public let color: SIMD4<Float>
-        public let dash: [Float]
-        public let phase: Float
-        public let cap: Cap
-
-        public init(width: Float, color: SIMD4<Float>, dash: [Float] = [], phase: Float = 0, cap: Cap = .round) {
-            self.width = width
-            self.color = color
-            self.dash = dash
-            self.phase = phase
-            self.cap = cap
-        }
+        public var dash: [Float] = []
+        public var phase: Float = 0
+        public var cap: DraftCap = .round
 
         fileprivate var uniforms: DraftStrokeRecord {
             let pattern = Array(dash.prefix(8)).map { length in length.isFinite ? max(0, length) : 0 }
             let lengths = pattern + Array(repeating: 0, count: 8 - pattern.count)
             let first = SIMD4(lengths[0], lengths[1], lengths[2], lengths[3])
             let second = SIMD4(lengths[4], lengths[5], lengths[6], lengths[7])
-            let (reach, rounding): (Float, Float) =
-                switch cap {
-                case .round: (1, 1)
-                case .butt: (0, 0)
-                case .square: (1, 0)
-                }
-            return DraftStrokeRecord(color: color, first: first, second: second, width: max(0, width), phase: phase, reach: reach, rounding: rounding)
+            return DraftStrokeRecord(color: color, first: first, second: second, width: max(0, width), phase: phase, cap: cap)
         }
     }
 
-    public struct HiddenStroke: Sendable {
-        public let depth: any MTLTexture
+    @MemberwiseInit(.public) public struct HiddenStroke: Sendable {
+        public let positions: any MTLTexture
         public let stroke: Stroke
-        public let depthBias: Float
-        public let fade: Float
-        public let fadeDepth: Float
-
-        public init(depth: any MTLTexture, stroke: Stroke, depthBias: Float, fade: Float, fadeDepth: Float) {
-            self.depth = depth
-            self.stroke = stroke
-            self.depthBias = depthBias
-            self.fade = fade
-            self.fadeDepth = fadeDepth
-        }
+        public var depthBias: Float = 0
+        public var fade: Float = 0
+        public var fadeDepth: Float = 1
     }
 
-    public struct Pencil: Sendable {
-        public let passes: Int
-        public let overshoot: Float
-        public let wobble: Float
-        public let wobbleWavelength: Float
-        public let pressure: Float
-        public let endPressure: Float
-        public let pressureExponent: Float
-        public let paperGrain: Float
-        public let seed: UInt32
+    @MemberwiseInit(.public) public struct Pencil: Sendable {
+        public var passes: Int = 2
+        public var overshoot: Float = 4
+        public var wobble: Float = 1.2
+        public var wobbleWavelength: Float = 1
+        public var pressure: Float = 0.75
+        public var endPressure: Float = 0.5
+        public var pressureExponent: Float = 1
+        public var paperGrain: Float = 0.2
+        public var seed: UInt32 = 83
 
-        public init(
-            passes: Int, overshoot: Float, wobble: Float, pressure: Float, paperGrain: Float, wobbleWavelength: Float = 1, endPressure: Float = 0.5, pressureExponent: Float = 1, seed: UInt32 = 83
-        ) {
-            self.passes = min(max(1, passes), 3)
-            self.overshoot = overshoot
-            self.wobble = wobble
-            self.wobbleWavelength = wobbleWavelength
-            self.pressure = pressure
-            self.endPressure = endPressure
-            self.pressureExponent = pressureExponent
-            self.paperGrain = paperGrain
-            self.seed = seed
-        }
+        fileprivate var strokes: Int { min(max(1, passes), 3) }
+        fileprivate var variation: SIMD4<Float> { SIMD4(max(0, overshoot), max(0, wobble), min(max(0, pressure), 1), min(max(0, paperGrain), 1)) }
+        fileprivate var graphite: SIMD4<Float> { SIMD4(1 / max(1e-6, wobbleWavelength), min(max(0, endPressure), 1), max(1e-4, pressureExponent), Float(bitPattern: seed)) }
     }
+}
 
-    public struct SectionMaterial: Sendable {
+extension ViewportGeometryBuffer where Element == ViewportLineSegment {
+    public func drafted(
+        with stroke: ViewportLineSegment.Stroke, hidden: ViewportLineSegment.HiddenStroke? = nil, pencil: ViewportLineSegment.Pencil? = nil, camera: ViewportCamera, into target: any MTLTexture,
+        load: MTLLoadAction = .load
+    ) throws(RenderingError) -> Pass {
+        let positions = hidden?.positions
+        try target.requireExtent(of: [positions].compactMap(\.self))
+        let strokes = pencil?.strokes ?? 1
+        let settings = DraftLinesRecord(
+            camera: camera.uniforms, options: SIMD4(Float(target.width), Float(target.height), Float(strokes), 0), visible: stroke.uniforms, hidden: (hidden?.stroke ?? stroke).uniforms,
+            pencil: pencil?.variation ?? .zero, graphite: pencil?.graphite ?? .zero,
+            visibility: SIMD4(max(0, hidden?.depthBias ?? 0), min(max(0, hidden?.fade ?? 0), 1), max(1e-7, hidden?.fadeDepth ?? 0), 0))
+        let lines = Pass.RenderCommand.draw(
+            .viewport("viewport_draft_vertex", "viewport_draft_fragment", constants: [0: .bool(positions != nil), 1: .bool(pencil != nil)]),
+            .primitives(.triangleStrip, vertexCount: 4, instances: count * strokes), vertexBindings: [.buffer(1): .buffer(buffer)],
+            fragmentBindings: positions.map { [.texture(0): .texture($0)] } ?? [:], sharedBindings: [.buffer(0): .value(settings)])
+        return .render(into: target, load: load, label: "Viewport.Drafting") { lines }
+    }
+}
+
+// --- [MESHES] --------------------------------------------------------------------------
+
+extension ViewportMeshVertex {
+    @MemberwiseInit(.public) public struct SectionMaterial: Sendable {
         public let color: SIMD4<Float>
         public let ink: SIMD4<Float>
-        public let spacing: Float
-        public let angle: Float
-        public let hatchWidth: Float
-        public let cutWidth: Int
-
-        public init(color: SIMD4<Float>, ink: SIMD4<Float>, spacing: Float, angle: Float, hatchWidth: Float, cutWidth: Int) {
-            self.color = color
-            self.ink = ink
-            self.spacing = spacing
-            self.angle = angle
-            self.hatchWidth = hatchWidth
-            self.cutWidth = cutWidth
-        }
+        public var spacing: Float = 8
+        public var angle: Float = .pi / 4
+        public var hatchWidth: Float = 1
+        public var cutWidth: Int = 2
     }
+}
 
-    private let format: MTLPixelFormat
-    private let depthTest: any MTLDepthStencilState
-    private let drafting: [any MTLRenderPipelineState]
-    private let sectionWinding: any MTLRenderPipelineState
-    private let sectionFill: any MTLRenderPipelineState
-    private let xrayAccumulate: any MTLRenderPipelineState
-    private let xrayResolve: any MTLRenderPipelineState
-    private let glassInitialize: any MTLRenderPipelineState
-    private let glassAccumulate: any MTLRenderPipelineState
-    private let glassResolve: any MTLRenderPipelineState
-
-    public static func prepare(using library: PipelineLibrary, format: MTLPixelFormat) async throws(RenderingError) -> Self {
-        let drafting = try await (0..<4).concurrentMap { variant async throws(RenderingError) in
-            try await library.renderPipeline(
-                vertexFunction: "viewport_draft_vertex", fragmentFunction: "viewport_draft_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha],
-                functionConstants: [0: .bool(variant & 1 != 0), 1: .bool(variant & 2 != 0)])
-        }
-        return try await Self(
-            format: format, depthTest: viewportDepthState(on: library.device), drafting: drafting,
-            sectionWinding: library.renderPipeline(vertexFunction: "viewport_mesh_vertex", fragmentFunction: "viewport_section_winding", colorPixelFormats: [.r32Float], blendModes: [.additive]),
-            sectionFill: library.renderPipeline(vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_section_cap", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
-            xrayAccumulate: library.renderPipeline(
-                vertexFunction: "viewport_xray_vertex", fragmentFunction: "viewport_xray_accumulate", colorPixelFormats: [format, .rgba32Float], blendModes: [.additive, .additive],
-                writeMasks: [[], .all]),
-            xrayResolve: library.renderPipeline(
-                vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_xray_resolve", colorPixelFormats: [format, .rgba32Float], blendModes: [.premultipliedAlpha, .additive],
-                writeMasks: [.all, []]),
-            glassInitialize: library.renderPipeline(vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_glass_initialize", colorPixelFormats: [format], writeMasks: [[]]),
-            glassAccumulate: library.renderPipeline(vertexFunction: "viewport_glass_vertex", fragmentFunction: "viewport_glass_accumulate", colorPixelFormats: [format], writeMasks: [[]]),
-            glassResolve: library.renderPipeline(
-                vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_glass_resolve", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]))
-    }
-
-    public func draftingLines(
-        _ segments: ViewportGeometryBuffer<ViewportLineSegment>, camera: ViewportCamera, stroke: Stroke, to target: any MTLTexture, into graph: inout PassGraph, hiddenStyle: HiddenStroke? = nil,
-        pencilStyle: Pencil? = nil, load: MTLLoadAction = .load
-    ) throws(RenderingError) {
-        let scene = hiddenStyle?.depth
-        let pipeline = drafting[(scene == nil ? 0 : 1) + (pencilStyle == nil ? 0 : 2)]
-        try validateViewportRender(target, inputs: [scene].compactMap(\.self), device: graph.commandQueue.device, pipelineDevice: pipeline.device, buffers: [segments.buffer], format: format)
-        let passes = pencilStyle?.passes ?? 1
-        let settings = DraftLinesRecord(
-            camera: camera.uniforms, visible: stroke.uniforms, hidden: (hiddenStyle?.stroke ?? stroke).uniforms, extent: SIMD2(Float(target.width), Float(target.height)), passes: UInt32(passes),
-            overshoot: max(0, pencilStyle?.overshoot ?? 0), wobble: max(0, pencilStyle?.wobble ?? 0), pressure: min(max(0, pencilStyle?.pressure ?? 0), 1),
-            grain: min(max(0, pencilStyle?.paperGrain ?? 0), 1), frequency: 1 / max(1e-6, pencilStyle?.wobbleWavelength ?? 1), endPressure: min(max(0, pencilStyle?.endPressure ?? 1), 1),
-            pressureExponent: max(1e-4, pencilStyle?.pressureExponent ?? 1), seed: pencilStyle?.seed ?? 0, bias: max(0, hiddenStyle?.depthBias ?? 0), fade: min(max(0, hiddenStyle?.fade ?? 0), 1),
-            fadeDepth: max(1e-7, hiddenStyle?.fadeDepth ?? 0))
-        let arguments = try renderArguments(settings, into: &graph, geometry: segments.buffer, inputs: [scene])
-        try graph.renderPass(descriptor: .color(target, load: load), label: "Viewport.Drafting", usages: arguments.usages) { scope in
-            scope.setRenderPipelineState(pipeline)
-            scope.setArgumentTable(arguments.table, atStages: [.vertex, .fragment])
-            scope.encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: segments.count * passes)
-        }
-    }
-
+extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
     public func sectionCap(
-        closedMesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, plane: ViewportPlane, positions: any MTLTexture, material: SectionMaterial, surfaceBias: Float,
-        to target: any MTLTexture, into graph: inout PassGraph, load: MTLLoadAction = .load
-    ) throws(RenderingError) {
-        try validate(target, inputs: [positions], device: graph.commandQueue.device, geometry: closedMesh)
-        let winding = try viewportRenderTexture(target, format: .r32Float)
-        let settings = SectionCutRecord(
-            camera: camera.uniforms, plane: plane.uniforms, color: material.color, ink: material.ink, extent: SIMD2(Float(target.width), Float(target.height)), bias: max(0, surfaceBias),
-            spacing: max(0, material.spacing), angle: material.angle, hatchWidth: max(0, material.hatchWidth), border: UInt32(min(max(0, material.cutWidth), 64)))
-        let mesh = try renderArguments(settings, into: &graph, geometry: closedMesh.buffer)
-        let fill = try renderArguments(settings, into: &graph, inputs: [winding, positions], uniformStages: .fragment)
-        try graph.renderPass(descriptor: .color(winding, load: .clear), label: "Viewport.Section.Winding", usages: mesh.usages) { scope in
-            scope.setRenderPipelineState(sectionWinding)
-            scope.setArgumentTable(mesh.table, atStages: [.vertex, .fragment])
-            scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: closedMesh.count)
-        }
-        try graph.renderPass(descriptor: .color(target, load: load), label: "Viewport.Section.Fill", usages: fill.usages) { scope in
-            scope.setRenderPipelineState(sectionFill)
-            scope.setArgumentTable(fill.table, atStages: .fragment)
-            scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
-        }
+        cutBy plane: ViewportPlane, material: ViewportMeshVertex.SectionMaterial, surfaceBias: Float = 0, over positions: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture,
+        load: MTLLoadAction = .load, in graph: inout PassGraph
+    ) throws(RenderingError) -> [Pass] {
+        try validate(over: positions, into: target)
+        let winding = try graph.texture(.viewportPlane(like: target, format: .r32Float, usage: [.renderTarget, .shaderRead], storage: .private), label: "Viewport.Winding")
+        let bounds = SIMD4(Float(target.width), Float(target.height), max(0, surfaceBias), 0)
+        let pattern = SIMD4(max(0, material.spacing), material.angle, max(0, material.hatchWidth), Float(min(max(0, material.cutWidth), 64)))
+        let settings = Pass.Argument.value(SectionCutRecord(camera: camera.uniforms, plane: plane.uniforms, bounds: bounds, pattern: pattern, color: material.color, ink: material.ink))
+        let crossings = Pass.RenderCommand.draw(
+            .viewport("viewport_mesh_vertex", "viewport_section_winding", blends: [.additive]), .primitives(.triangle, vertexCount: count), vertexBindings: [.buffer(1): .buffer(buffer)],
+            sharedBindings: [.buffer(0): settings])
+        let fill = Pass.RenderCommand.draw(
+            .viewport("viewport_fullscreen_vertex", "viewport_section_cap"), .primitives(.triangle, vertexCount: 3),
+            fragmentBindings: [.buffer(0): settings, .texture(0): .texture(winding), .texture(1): .texture(positions)])
+        return [.render(into: winding, label: "Viewport.Section.Winding") { crossings }, .render(into: target, load: load, label: "Viewport.Section.Fill") { fill }]
     }
 
     public func xray(
-        _ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, depth: any MTLTexture, density: Float, rimExponent: Float, minimumDensity: Float, depthBias: Float,
-        to target: any MTLTexture, into graph: inout PassGraph, focusedObject: UInt32? = nil, otherObjectDensity: Float = 1, load: MTLLoadAction = .load
-    ) throws(RenderingError) {
-        try validate(target, inputs: [depth], device: graph.commandQueue.device, geometry: mesh)
-        let descriptor = try viewportPass(to: target, load: load, behind: depth)
-        descriptor.colorAttachments[1].texture = try viewportRenderTexture(target, format: .rgba32Float, storage: .memoryless)
+        density: Float, rimExponent: Float = 2, minimumDensity: Float = 0, depthBias: Float = 0, focus: (object: UInt32, othersDensity: Float)? = nil, over positions: any MTLTexture,
+        camera: ViewportCamera, into target: any MTLTexture, load: MTLLoadAction = .load
+    ) throws(RenderingError) -> Pass {
+        try validate(over: positions, into: target)
+        let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
+        descriptor.colorAttachments[1].texture = try target.device.texture(.viewportPlane(like: target, format: .rgba32Float, usage: .renderTarget, storage: .memoryless), label: "Viewport.Density")
         descriptor.colorAttachments[1].loadAction = .clear
-        descriptor.colorAttachments[1].clearColor = MTLClearColorMake(0, 0, 0, 0)
         descriptor.colorAttachments[1].storeAction = .dontCare
-        let settings = XrayRecord(
-            camera: camera.uniforms, extent: SIMD2(Float(target.width), Float(target.height)), density: max(0, density), rimExponent: max(0.01, rimExponent), facing: min(max(0, minimumDensity), 1),
-            others: focusedObject == nil ? 1 : min(max(0, otherObjectDensity), 1), focus: focusedObject ?? .max, bias: max(0, depthBias))
-        let geometry = try renderArguments(settings, into: &graph, geometry: mesh.buffer)
-        try graph.renderPass(descriptor: descriptor, label: "Viewport.Xray", usages: geometry.usages) { scope in
-            scope.setDepthStencilState(depthTest)
-            scope.encoder.setDepthClipMode(.clamp)
-            scope.setRenderPipelineState(xrayAccumulate)
-            scope.setArgumentTable(geometry.table, atStages: [.vertex, .fragment])
-            scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: mesh.count)
-            scope.setRenderPipelineState(xrayResolve)
-            scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
+        let style = SIMD4(max(0, density), max(0.01, rimExponent), min(max(0, minimumDensity), 1), min(max(0, focus?.othersDensity ?? 1), 1))
+        let settings = XrayRecord(camera: camera.uniforms, style: style, selection: SIMD4(Float(bitPattern: focus?.object ?? .max), max(0, depthBias), 0, 0))
+        let accumulate = Pass.RenderCommand.draw(
+            .viewport("viewport_xray_vertex", "viewport_xray_accumulate", blends: [.additive, .additive], masks: [[], .all]), .primitives(.triangle, vertexCount: count),
+            vertexBindings: [.buffer(1): .buffer(buffer)], fragmentBindings: [.texture(0): .texture(positions)], sharedBindings: [.buffer(0): .value(settings)])
+        let resolve = Pass.RenderCommand.draw(
+            .viewport("viewport_fullscreen_vertex", "viewport_xray_resolve", blends: [.premultipliedAlpha, .additive], masks: [.all, []]), .primitives(.triangle, vertexCount: 3))
+        return .render(descriptor: descriptor, label: "Viewport.Xray") {
+            accumulate
+            resolve
         }
     }
 
     public func layeredTransparency(
-        _ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, depth: any MTLTexture, tint: SIMD4<Float>, depthBias: Float, to target: any MTLTexture,
-        into graph: inout PassGraph, tailDepthFalloff: Float = 4, tailOpacity: Float = 1, load: MTLLoadAction = .load
-    ) throws(RenderingError) {
-        try validate(target, inputs: [depth], device: graph.commandQueue.device, geometry: mesh)
-        let settings = GlassLayersRecord(
-            camera: camera.uniforms, tint: tint, depthBias: max(0, depthBias), tailDepthFalloff: min(max(0, tailDepthFalloff), .greatestFiniteMagnitude), tailOpacity: min(max(0, tailOpacity), 1),
-            reserved: 0)
-        let arguments = try renderArguments(settings, into: &graph, geometry: mesh.buffer)
-        let descriptor = try viewportPass(to: target, load: load, behind: depth)
-        descriptor.imageblockSampleLength = max(glassInitialize.imageblockSampleLength, glassAccumulate.imageblockSampleLength, glassResolve.imageblockSampleLength)
-        try graph.renderPass(descriptor: descriptor, label: "Viewport.Transparency", usages: arguments.usages) { scope in
-            scope.setDepthStencilState(depthTest)
-            scope.encoder.setDepthClipMode(.clamp)
-            scope.setRenderPipelineState(glassInitialize)
-            scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
-            scope.setRenderPipelineState(glassAccumulate)
-            scope.setArgumentTable(arguments.table, atStages: [.vertex, .fragment])
-            scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: mesh.count)
-            scope.setRenderPipelineState(glassResolve)
-            scope.setArgumentTable(arguments.table, atStages: .fragment)
-            scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
-        }
+        tint: SIMD4<Float> = .one, depthBias: Float = 0, tailDepthFalloff: Float = 4, tailOpacity: Float = 1, over positions: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture,
+        load: MTLLoadAction = .load
+    ) throws(RenderingError) -> Pass {
+        try validate(over: positions, into: target)
+        let settings = Pass.Argument.value(
+            GlassLayersRecord(
+                camera: camera.uniforms, tint: tint, depthBias: max(0, depthBias), tailDepthFalloff: min(max(0, tailDepthFalloff), .greatestFiniteMagnitude), tailOpacity: min(max(0, tailOpacity), 1),
+                reserved: 0))
+        let fullscreen = Pass.Draw.primitives(.triangle, vertexCount: 3)
+        let layers: [Pass.RenderCommand] = [
+            .draw(.viewport("viewport_fullscreen_vertex", "viewport_glass_initialize", blends: [.disabled], masks: [[]]), fullscreen),
+            .draw(
+                .viewport("viewport_glass_vertex", "viewport_glass_accumulate", blends: [.disabled], masks: [[]]), .primitives(.triangle, vertexCount: count),
+                vertexBindings: [.buffer(1): .buffer(buffer)], fragmentBindings: [.texture(0): .texture(positions)], sharedBindings: [.buffer(0): settings]),
+            .draw(.viewport("viewport_fullscreen_vertex", "viewport_glass_resolve"), fullscreen, fragmentBindings: [.buffer(0): settings])
+        ]
+        return .render(into: target, load: load, label: "Viewport.Transparency") { layers }
     }
 
-    private func validate(_ target: any MTLTexture, inputs: [any MTLTexture], device: any MTLDevice, geometry: ViewportGeometryBuffer<ViewportMeshVertex>) throws(RenderingError) {
-        try validateViewportRender(target, inputs: inputs, device: device, pipelineDevice: sectionWinding.device, buffers: [geometry.buffer], format: format)
-        try RenderingError.require(geometry.count.isMultiple(of: 3), .parameters)
+    private func validate(over positions: any MTLTexture, into target: any MTLTexture) throws(RenderingError) {
+        try target.requireExtent(of: [positions])
+        try RenderingError.require(count.isMultiple(of: 3), .parameters)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-func validateViewportRender(
-    _ target: any MTLTexture, inputs: [any MTLTexture], device: any MTLDevice, pipelineDevice: any MTLDevice, buffers: [any MTLBuffer], format: MTLPixelFormat
-) throws(RenderingError) {
-    try target.validateWrite(inputs: inputs, device: device, usage: .renderTarget)
-    try RenderingError.require(device === pipelineDevice && buffers.allSatisfy { buffer in buffer.device === device }, .sameDevice)
-    try RenderingError.require(target.pixelFormat == format, .pixelFormat(target.pixelFormat))
+extension Pass.RenderShader {
+    static func viewport(_ vertex: String, _ fragment: String, constants: FunctionConstants = [:], blends: [PipelineBlendMode] = [.premultipliedAlpha], masks: [MTLColorWriteMask] = []) -> Self {
+        .functions(vertex: vertex, fragment: fragment, library: .bundle(EffectLibrary.bundle), constants: constants, blendModes: blends, writeMasks: masks)
+    }
 }
 
-func renderReads(_ textures: [any MTLTexture], vertexBuffers: [any MTLBuffer] = []) -> [PassResourceUsage] {
-    textures.map { PassResourceUsage(resource: $0, access: .read(stages: .fragment)) } + vertexBuffers.map { PassResourceUsage(resource: $0, access: .read(stages: .vertex)) }
-}
-
-private func renderArguments(
-    _ uniforms: borrowing some BitwiseCopyable, into graph: inout PassGraph, geometry: (any MTLBuffer)? = nil, inputs: [(any MTLTexture)?] = [], uniformStages: MTLStages = [.vertex, .fragment]
-) throws(RenderingError) -> (table: any MTL4ArgumentTable, usages: [PassResourceUsage]) {
-    let constants = try graph.scratch.allocate(uniforms)
-    let vertices = [geometry].compactMap(\.self)
-    let buffers: [BufferBinding] = [.buffer(constants.buffer, offset: constants.offset)] + vertices.map { .buffer($0) }
-    let table = try graph.argumentTable(buffers: buffers, textures: inputs)
-    let usages = renderReads(inputs.compactMap(\.self), vertexBuffers: vertices) + [PassResourceUsage(resource: constants.buffer, access: .read(stages: uniformStages))]
-    return (table, usages)
-}
-
-func viewportRenderTexture(_ target: any MTLTexture, format: MTLPixelFormat, storage: MTLStorageMode = .private) throws(RenderingError) -> any MTLTexture {
-    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: target.width, height: target.height, mipmapped: false)
-    descriptor.storageMode = storage
-    descriptor.usage = storage == .memoryless ? .renderTarget : [.renderTarget, .shaderRead]
-    return try target.device.texture(descriptor)
+extension MTLTextureDescriptor {
+    fileprivate static func viewportPlane(like target: any MTLTexture, format: MTLPixelFormat, usage: MTLTextureUsage, storage: MTLStorageMode) -> MTLTextureDescriptor {
+        let descriptor = texture2DDescriptor(pixelFormat: format, width: target.width, height: target.height, mipmapped: false)
+        descriptor.usage = usage
+        descriptor.storageMode = storage
+        return descriptor
+    }
 }

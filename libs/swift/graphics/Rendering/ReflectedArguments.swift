@@ -11,13 +11,6 @@ struct ReflectedArguments: Sendable {
         let usages: [PassResourceUsage]
     }
 
-    private struct IndirectReferences: OptionSet, Sendable {
-        let rawValue: UInt8
-        static let allocations = Self(rawValue: 1 << 0)
-        static let samplers = Self(rawValue: 1 << 1)
-        static let unreflected = Self(rawValue: 1 << 2)
-    }
-
     let buffers: Int
     let textures: Int
     let samplers: Int
@@ -44,7 +37,7 @@ struct ReflectedArguments: Sendable {
         bindings = try active.map { binding throws(RenderingError) in
             switch arguments[binding] ?? shared[binding] ?? Self.implied(by: binding) {
             case let argument?: try Self.bind(argument, to: binding, stages: stages, device: device)
-            case nil: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
+            case nil: throw .unmet(.binding(name: binding.name, index: binding.index))
             }
         }
     }
@@ -70,15 +63,15 @@ struct ReflectedArguments: Sendable {
             _ = try bindings.map { binding throws(RenderingError) in
                 let index = binding.index
                 switch binding.value {
-                case .buffer(let buffer, let offset, _, _): bufferValues[index] = .buffer(buffer, offset: offset)
+                case .buffer(let buffer, let offset, _, _, _): bufferValues[index] = .buffer(buffer, offset: offset)
                 case .tensor(let tensor): bufferValues[index] = .resource(tensor.gpuResourceID)
                 case .accelerationStructure(let structure, _): bufferValues[index] = .resource(structure.gpuResourceID)
                 case .visibleFunctionTable(let table): bufferValues[index] = .resource(table.gpuResourceID)
                 case .intersectionFunctionTable(let table, _, _): bufferValues[index] = .resource(table.gpuResourceID)
-                case .bytes(let bytes, _, _): bufferValues[index] = try graph.scratch.allocate(bytes.span, alignment: binding.alignment).binding
+                case .bytes(let bytes, _, _, _): bufferValues[index] = try graph.scratch.allocate(bytes.span, alignment: binding.alignment).binding
                 case .textures(let textures): textureValues.replaceSubrange(index..<(index + textures.count), with: textures)
                 case .sampler(let sampler): samplerValues[index] = sampler
-                case .threadgroupMemory: ()
+                case .threadgroupMemory, .transient: ()
                 }
                 binding.value.references.samplers.forEach { graph.residency.retain(sampler: $0) }
             }
@@ -109,10 +102,10 @@ struct ReflectedArguments: Sendable {
                     textures.allSatisfy { texture in texture.map { $0.textureType == reflection.textureType && $0.device === device && Self.canBind($0, for: access.textureUsage) } ?? true }
                 default: false
                 }
-            case (.buffer, .buffer(let buffer, let offset, _, _)):
+            case (.buffer, .buffer(let buffer, let offset, _, _, _)):
                 buffer.device === device && requiredBytes <= buffer.length && 0..<buffer.length ~= offset && offset <= buffer.length - requiredBytes
                     && (buffer.gpuAddress + UInt64(offset)).isMultiple(of: UInt64(alignment))
-            case (.buffer, .bytes(let bytes, _, _)): binding.access == .readOnly && requiredBytes > 0 && bytes.count >= requiredBytes
+            case (.buffer, .bytes): binding.access == .readOnly && requiredBytes > 0
             case (.sampler, .sampler(let sampler)): sampler.device === device
             case (.tensor, .tensor(let tensor)): tensor.device === device && Self.matches(tensor, binding: binding as? any MTLTensorBinding, stages: stages)
             case (.primitiveAccelerationStructure, .accelerationStructure(let structure, _)), (.instanceAccelerationStructure, .accelerationStructure(let structure, _)): structure.device === device
@@ -124,25 +117,20 @@ struct ReflectedArguments: Sendable {
             }
         try RenderingError.require(valid, .binding(name: binding.name, index: binding.index))
         let references = argument.references
-        let inlineBytes: [UInt8]? =
-            switch argument {
-            case .bytes(let bytes, _, _): bytes
-            default: nil
-            }
-        let layout = binding.type == .buffer ? Self.references(in: bufferBinding, bytes: inlineBytes) : []
-        switch layout {
-        case _ where layout.contains(.allocations) && references.accesses?.isEmpty != false: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
-        case _ where layout.contains(.samplers) && references.samplers.isEmpty: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
-        case _ where layout.contains(.unreflected) && references.accesses == nil && references.samplers.isEmpty: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
-        case _ where binding.type == .instanceAccelerationStructure && references.accesses == nil: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
-        case _ where references.samplers.contains(where: { $0.device !== device }): throw .init(.unmet(.sameDevice))
+        let indirect = try bufferBinding.map { buffer throws(RenderingError) in try Self.references(argument, in: buffer) } ?? []
+        switch indirect {
+        case _ where indirect.contains(.allocation) && references.accesses?.isEmpty != false: throw .unmet(.binding(name: binding.name, index: binding.index))
+        case _ where indirect.contains(.sampler) && references.samplers.isEmpty: throw .unmet(.binding(name: binding.name, index: binding.index))
+        case _ where indirect.contains(.unreflected) && references.accesses == nil && references.samplers.isEmpty: throw .unmet(.binding(name: binding.name, index: binding.index))
+        case _ where binding.type == .instanceAccelerationStructure && references.accesses == nil: throw .unmet(.binding(name: binding.name, index: binding.index))
+        case _ where references.samplers.contains(where: { $0.device !== device }): throw .unmet(.sameDevice)
         default: ()
         }
         let referenced = try (references.accesses ?? []).map { entry throws(RenderingError) in
             try RenderingError.require(entry.resource.owningDevice === device, .sameDevice)
             let usage = entry.staged(in: stages)
             switch usage.resource as? any MTLTexture {
-            case let texture? where !Self.canBind(texture, for: usage.access.textureUsage): throw .init(.unmet(.textureUsage(usage.access.textureUsage)))
+            case let texture? where !Self.canBind(texture, for: usage.access.textureUsage): throw .unmet(.textureUsage(usage.access.textureUsage))
             default: return usage
             }
         }
@@ -185,47 +173,18 @@ struct ReflectedArguments: Sendable {
         }
     }
 
-    private static func references(in binding: (any MTLBufferBinding)?, bytes: [UInt8]?) -> IndirectReferences {
-        switch binding {
-        case let binding?:
-            let pointer = binding.bufferPointerType
-            let type = binding.bufferDataType == .none ? pointer?.elementType ?? .none : binding.bufferDataType
-            let reflected = references(in: type, structure: { binding.bufferStructType ?? pointer?.elementStructType() }, array: { pointer?.elementArrayType() }, bytes: bytes, offset: 0)
-            return pointer?.elementIsArgumentBuffer == true && reflected.isEmpty && type != .struct && type != .array ? .unreflected : reflected
-        case nil: return .unreflected
-        }
-    }
-
-    private static func references(in type: MTLDataType, structure: () -> MTLStructType?, array: () -> MTLArrayType?, bytes: [UInt8]?, offset: Int) -> IndirectReferences {
-        switch type {
-        case .struct:
-            structure().map { layout in
-                layout.members.reduce(IndirectReferences()) { references, member in
-                    references.union(Self.references(in: member.dataType, structure: member.structType, array: member.arrayType, bytes: bytes, offset: offset + member.offset))
-                }
-            } ?? .unreflected
-        case .array:
-            array().map { layout in
-                let count = bytes == nil ? min(layout.arrayLength, 1) : layout.arrayLength
-                return (0..<count).reduce(IndirectReferences()) { references, index in
-                    references.union(Self.references(in: layout.elementType, structure: layout.elementStructType, array: layout.element, bytes: bytes, offset: offset + index * layout.stride))
-                }
-            } ?? .unreflected
-        case .sampler: isNullReference(bytes, offset: offset, width: MemoryLayout<MTLResourceID>.size) ? [] : .samplers
-        case .pointer: isNullReference(bytes, offset: offset, width: MemoryLayout<MTLGPUAddress>.size) ? [] : .allocations
-        case .texture, .visibleFunctionTable, .intersectionFunctionTable, .primitiveAccelerationStructure, .instanceAccelerationStructure, .tensor, .indirectCommandBuffer, .renderPipeline,
-            .computePipeline:
-            isNullReference(bytes, offset: offset, width: MemoryLayout<MTLResourceID>.size) ? [] : .allocations
-        case .none: .unreflected
-        default: []
-        }
-    }
-
-    private static func isNullReference(_ bytes: [UInt8]?, offset: Int, width: Int) -> Bool {
-        switch bytes {
-        case let bytes? where offset >= 0 && offset <= bytes.count - width: bytes[offset..<(offset + width)].allSatisfy { $0 == 0 }
-        default: false
-        }
+    private static func references(_ argument: Pass.Argument, in binding: any MTLBufferBinding) throws(RenderingError) -> [RecordLayout.Scalar] {
+        let (bytes, host): ([UInt8]?, RecordLayout?) =
+            switch argument {
+            case .bytes(let bytes, let layout, _, _): (bytes, layout)
+            case .buffer(_, _, let layout, _, _): (nil, layout)
+            default: (nil, nil)
+            }
+        let shader = try ReflectedRecords.shared.layout(of: binding, holding: host, bytes: bytes?.count)
+        let length = bytes?.count ?? binding.bufferDataSize
+        let isWhole = shader.stride == 0 || length == host?.stride || length.isMultiple(of: shader.stride)
+        try RenderingError.require(length >= binding.bufferDataSize && isWhole, .recordSize(binding: binding.name, host: length, shader: binding.bufferDataSize))
+        return shader.references(in: bytes)
     }
 }
 
@@ -245,7 +204,7 @@ extension Dictionary where Key == Pass.Binding, Value == Pass.Argument {
             }
         }
         switch invalid {
-        case let key?: throw .init(.unmet(.argument(key)))
+        case let key?: throw .unmet(.argument(key))
         case nil: ()
         }
     }

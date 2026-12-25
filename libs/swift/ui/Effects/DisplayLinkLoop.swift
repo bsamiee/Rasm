@@ -47,12 +47,19 @@ final class DisplayLinkLoop: Thread {
         }
     }
 
+    @MainActor static let interface = DisplayLinkLoop(on: CFRunLoopGetMain())
     @MainActor static let shared = DisplayLinkLoop(stackSize: MetalSurfaceExecutionPolicy.defaultStackSize, scheduler: SharedTickScheduler())
     let scheduler: SharedTickScheduler?
     private let mailbox = Mailbox()
     private let registration = Mutex(())
     private var pending: [UUID: CAMetalDisplayLink] = [:]
     private var links: [UUID: (link: CAMetalDisplayLink, isEligible: @Sendable () -> Bool)] = [:]
+
+    private init(on runLoop: CFRunLoop) {
+        scheduler = nil
+        super.init()
+        _ = install(on: runLoop)
+    }
 
     init(stackSize: Int, scheduler: SharedTickScheduler? = nil) {
         self.scheduler = scheduler
@@ -78,6 +85,17 @@ final class DisplayLinkLoop: Thread {
     func unregister(id: UUID) { mailbox.enqueue(.unregister(id)) }
 
     override func main() {
+        switch install(on: CFRunLoopGetCurrent()) {
+        case let source?:
+            CFRunLoopRun()
+            mailbox.setWakeup(nil)
+            links.values.forEach { $0.link.invalidate() }
+            CFRunLoopSourceInvalidate(source)
+        case nil: break
+        }
+    }
+
+    private func install(on runLoop: CFRunLoop) -> CFRunLoopSource? {
         var context = unsafe CFRunLoopSourceContext()
         unsafe context.info = Unmanaged.passUnretained(self).toOpaque()
         unsafe context.perform = { info in
@@ -86,17 +104,13 @@ final class DisplayLinkLoop: Thread {
             case nil: break
             }
         }
-        switch (CFRunLoopGetCurrent(), unsafe CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context)) {
-        case (let loop?, let source?):
-            CFRunLoopAddSource(loop, source, CFRunLoopMode.commonModes)
-            mailbox.setWakeup((loop, source))
+        let source = unsafe CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context)
+        source.map { source in
+            CFRunLoopAddSource(runLoop, source, CFRunLoopMode.commonModes)
+            mailbox.setWakeup((runLoop, source))
             CFRunLoopSourceSignal(source)
-            CFRunLoopRun()
-            mailbox.setWakeup(nil)
-            links.values.forEach { $0.link.invalidate() }
-            CFRunLoopSourceInvalidate(source)
-        default: break
         }
+        return source
     }
 
     private func drain() {
@@ -116,7 +130,8 @@ final class DisplayLinkLoop: Thread {
                 links.removeValue(forKey: id)?.link.invalidate()
                 switch scheduler {
                 case let shared?: shared.unregister(id: id)
-                case nil: CFRunLoopStop(CFRunLoopGetCurrent())
+                case nil where Thread.current === self: CFRunLoopStop(CFRunLoopGetCurrent())
+                case nil: ()
                 }
             }
         }

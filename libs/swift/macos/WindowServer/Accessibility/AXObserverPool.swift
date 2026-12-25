@@ -10,6 +10,7 @@ internal import Foundation
 internal import OrderedCollections
 internal import Processes
 internal import Synchronization
+internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -50,9 +51,6 @@ package final class AXObserverSession: Sendable {
         }
 
         let state = Mutex(State())
-        let application: AXUIElement
-
-        init(pid: pid_t) { application = AXUIElementCreateApplication(pid) }
 
         func emit(for target: Target, generation: UUID, _ element: AXUIElement, _ name: NSAccessibility.Notification, _ fields: [NSAccessibility.NotificationUserInfoKey: Any]) {
             let recipients = state.withLock { current in current.targets[target].flatMap { held in held.generation == generation ? held.subscribers : nil } ?? [] }
@@ -83,7 +81,7 @@ package final class AXObserverSession: Sendable {
                 case (.success, let observer?): observer
                 case (let status, _): throw WindowServerError(status)
                 }
-            let loop = runLoop ?? RunLoopPool.accessibilityObservers.runLoop
+            let loop = runLoop ?? DedicatedRunLoopThread.accessibilityObservers.runLoop
             registrations = Registrations(observer: observer, process: process)
             source = RunLoopSource(source: AXObserverGetRunLoopSource(observer), runLoop: loop)
         }
@@ -104,7 +102,7 @@ package final class AXObserverSession: Sendable {
             self.observer = observer
             self.process = process
             queue = DispatchQueue(label: "Accessibility.registration.\(process.pid)", qos: .userInitiated)
-            delivery = Delivery(pid: process.pid)
+            delivery = Delivery()
         }
 
         func add(_ target: Target, for id: UUID) -> AXError { queue.sync { install(target, for: id) } }
@@ -114,22 +112,21 @@ package final class AXObserverSession: Sendable {
         }
 
         func apply(_ change: NotificationChange, to targets: [Target], for id: UUID) async -> [NSAccessibility.Notification: AXError] {
-            let slot = ContinuationSlot<[NSAccessibility.Notification: AXError], Never>()
-            return await withTaskCancellationHandler {
-                await slot.wait {
-                    queue.async { [self] in
-                        let operation: (Target, UUID) -> AXError =
-                            switch change {
-                            case .add: install(_:for:)
-                            case .remove: uninstall(_:for:)
-                            }
-                        let answers = Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, slot.isWaiting ? operation(target, id) : .cannotComplete) })
-                        slot.resolve(.success(answers))
-                    }
+            let answers = Deferred<[NSAccessibility.Notification: AXError], Never>()
+            let answered = await withTaskCancellationHandler {
+                queue.async { [self] in
+                    let operation: (Target, UUID) -> AXError =
+                        switch change {
+                        case .add: install(_:for:)
+                        case .remove: uninstall(_:for:)
+                        }
+                    answers.resolve(Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, answers.isResolved ? .cannotComplete : operation(target, id)) }))
                 }
+                return await answers.outcome()
             } onCancel: {
-                slot.resolve(.success(Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, .cannotComplete) })))
+                answers.resolve([:])
             }
+            return answered?.get() ?? Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, .cannotComplete) })
         }
 
         private func install(_ target: Target, for id: UUID) -> AXError {
@@ -238,8 +235,8 @@ package final class AXObserverSession: Sendable {
     package init(
         pid: pid_t, runLoop: CFRunLoop? = nil, handler: @escaping @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
     ) throws(WindowServerError) {
-        let process = try WindowServerError.catching(as: { _ in .noSuchProcess }, { try ProcessInstance(of: pid) })
-        let observer = try process.read(exited: WindowServerError(.noSuchProcess)) { () throws(WindowServerError) in
+        let process = try WindowServerError.catching(ProcessInstance(of: pid)) { (_: Errno) in .noSuchProcess }
+        let observer = try process.read(exited: WindowServerError.noSuchProcess) { () throws(WindowServerError) in
             switch runLoop {
             case let runLoop?: try Shared(process: process, runLoop: runLoop)
             case nil: try Self.pooledObserver(for: process)
@@ -286,11 +283,9 @@ package final class AXObserverSession: Sendable {
         shared.withLock { $0?.registrations }?.retire(Target(element: element, name: notification), for: id)
     }
 
-    func register(_ notifications: [NSAccessibility.Notification]) throws(WindowServerError) -> @Sendable () -> Void {
-        let unique = OrderedSet(notifications)
-        let answer: AXError =
-            shared.withLock { $0?.registrations }.map { registrations in registrations.addAll(unique.map { name in Target(element: registrations.delivery.application, name: name) }, for: id) }
-            ?? .invalidUIElementObserver
+    func register(_ notifications: [NSAccessibility.Notification], on element: AXUIElement) throws(WindowServerError) -> @Sendable () -> Void {
+        let targets = OrderedSet(notifications).map { name in Target(element: element, name: name) }
+        let answer = shared.withLock { $0?.registrations }?.addAll(targets, for: id) ?? .invalidUIElementObserver
         switch answer {
         case .success, .notificationAlreadyRegistered: return invalidate
         case let failed:
@@ -329,14 +324,14 @@ final class AXWindowIdentityCache: Sendable {
     private let pid: pid_t
     private let state: Mutex<State?>
 
-    init(pid: pid_t, policy: AXWorkerPolicy) {
+    init(pid: pid_t, policy: AccessibilityService.Policy) {
         self.pid = pid
         state = Mutex(State(windows: BoundedCache(capacity: policy.windowCacheCapacity), destroyed: BoundedCache(capacity: policy.windowCacheCapacity)))
     }
 
     deinit { invalidate() }
 
-    func element(for id: CGWindowID) -> AXUIElement? { state.withLock { current in current?.windows.touch(id) } }
+    func element(for id: CGWindowID) -> AXUIElement? { state.withLock { current in current?.windows[id] } }
 
     func id(of element: AXUIElement) -> CGWindowID? { state.withLock { $0?.ids[element] } }
 

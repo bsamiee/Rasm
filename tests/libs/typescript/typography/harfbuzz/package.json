@@ -5,10 +5,10 @@
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
+        "@rasm/harfbuzz": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "harfbuzzjs": "catalog:",
         "vitest": "catalog:"
     }
 }

@@ -1,20 +1,26 @@
 {
     "name": "@rasm/mediaencoder",
     "private": true,
-    "description": "Media Encoder object model for UXP plugins: render queue, progress, and presets, script evaluation, queue and watch folder events, and declarations",
+    "description": "Media Encoder object model for UXP plugins: encodes of files and project items with their progress, presets, script evaluation, queue and watch folder events, and declarations",
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
         "./application": "./application.ts",
         "./declarations.node": "./declarations.node.ts",
+        "./product.node": "./product.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
         "@rasm/object-model": "workspace:*",
+        "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@rasm/adobe-installation": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },

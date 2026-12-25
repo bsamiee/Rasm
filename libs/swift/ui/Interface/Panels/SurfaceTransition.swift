@@ -15,9 +15,9 @@ package struct SurfaceTransitionSample: Equatable, Sendable {
 }
 
 public struct SurfaceTransitionConfiguration: Equatable, Sendable {
-    public static var defaultClosedScale: CGFloat { MotionScale.defaultScaleFadeFactor }
-    private static var defaultOpenDuration: TimeInterval { MotionScale.defaultPanelOpenDuration }
-    private static var defaultCloseDuration: TimeInterval { MotionScale.defaultPanelCloseDuration }
+    public static var defaultClosedScale: CGFloat { Motion().scaleFadeFactor }
+    private static var defaultOpenDuration: TimeInterval { Motion().panelOpenDuration }
+    private static var defaultCloseDuration: TimeInterval { Motion().panelCloseDuration }
 
     public static let standard = Self(openDuration: defaultOpenDuration, closeDuration: defaultCloseDuration, closedScale: defaultClosedScale, curve: .easeOut)
 
@@ -30,14 +30,14 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
     public let closedScale: CGFloat
     public let curve: UnitCurve
 
-    public init(openDuration: TimeInterval, closeDuration: TimeInterval, closedScale: CGFloat = MotionScale.defaultScaleFadeFactor, curve: UnitCurve = .easeOut) {
+    public init(openDuration: TimeInterval, closeDuration: TimeInterval, closedScale: CGFloat = Motion().scaleFadeFactor, curve: UnitCurve = .easeOut) {
         self.openDuration = openDuration.isFinite ? max(0, openDuration) : 0
         self.closeDuration = closeDuration.isFinite ? max(0, closeDuration) : 0
-        self.closedScale = closedScale.isFinite && closedScale > 0 ? closedScale : Self.defaultClosedScale
+        self.closedScale = closedScale.positiveFinite ?? Self.defaultClosedScale
         self.curve = curve
     }
 
-    package static func resolved(for policy: MotionPolicy, scale: MotionScale = .standard, configuration: Self? = nil) -> Self {
+    package static func resolved(for policy: Motion.Policy, scale: Motion = Motion(), configuration: Self? = nil) -> Self {
         switch policy {
         case .system: configuration ?? Self(openDuration: scale.panelOpenDuration, closeDuration: scale.panelCloseDuration, closedScale: scale.scaleFadeFactor, curve: scale.decelerateCurve)
         case .reduced:
@@ -108,8 +108,7 @@ extension SurfaceTransitionConfiguration {
             let target = AnimatablePair(final.opacity, Double(final.scale))
             let initialPosition = AnimatablePair(initialSample.opacity, Double(initialSample.scale))
             let initialVelocity = interruption?.velocity ?? .zero
-            let parameters = SecondOrderDynamicsParameters(frequency: max(1.0, 0.9 / duration), damping: 1.0, response: 0) ?? .snappy
-            let dynamics = SecondOrderDynamics(parameters: parameters)
+            let dynamics = SecondOrderDynamics(frequency: max(1, 0.9 / duration), damping: 1) ?? .snappy
             let initialState = SecondOrderDynamics.State(position: initialPosition, velocity: initialVelocity, at: start, target: target)
             let id = UUID()
             let content = window.contentView
@@ -137,7 +136,7 @@ extension SurfaceTransitionConfiguration {
                 default: break
                 }
             }
-            pacer.updateActivity(activity)
+            pacer.activity = activity
             active = Transition(
                 id: id, window: window, layer: layer, transform: transform, pacer: pacer, anchorAtTop: anchorAtTop, final: final, onComplete: onComplete, dynamicsState: initialState,
                 scale: initialSample.scale)
@@ -185,7 +184,7 @@ extension SurfaceTransitionConfiguration {
             cancel()
             window?.alphaValue = min(max(final.opacity, 0), 1)
             completion?()
-        case (let transition?, _): transition.pacer.updateActivity(activity)
+        case (let transition?, _): transition.pacer.activity = activity
         case (nil, _): break
         }
     }

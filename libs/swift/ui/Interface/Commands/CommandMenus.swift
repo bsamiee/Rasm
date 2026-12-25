@@ -1,0 +1,183 @@
+internal import Algorithms
+internal import Foundation
+internal import Logging
+internal import OrderedCollections
+public import SwiftUI
+public import Tagged
+
+// --- [MENUS] ---------------------------------------------------------------------------
+
+public struct CommandMenus: Commands {
+    struct Entry: Identifiable {
+        let command: Command
+        let center: CommandCenter?
+        let shortcut: KeyboardShortcut?
+
+        var id: Command.ID { command.id }
+    }
+
+    struct Menu {
+        let title: LocalizedStringResource
+        let placement: CommandPlacement
+        let entries: [Entry]
+    }
+
+    private struct Menus: Commands {
+        let menus: ArraySlice<Menu>
+
+        var body: some Commands {
+            switch menus.first {
+            case let first?:
+                switch first.placement {
+                case .menu: CommandMenu(first.title) { MenuContent(entries: first.entries) }
+                case .before(let group): CommandGroup(before: group) { MenuContent(entries: first.entries) }
+                case .after(let group): CommandGroup(after: group) { MenuContent(entries: first.entries) }
+                case .replacing(let group): CommandGroup(replacing: group) { MenuContent(entries: first.entries) }
+                }
+                Self(menus: menus.dropFirst())
+            case nil: EmptyCommands()
+            }
+        }
+    }
+
+    private let catalog: [CommandSection]
+    private let shortcuts: [Command.ID: [CommandShortcut]]
+
+    public init(_ catalog: [CommandSection] = [], shortcuts: [Command.ID: [CommandShortcut]] = [:]) { (self.catalog, self.shortcuts) = (catalog, shortcuts) }
+
+    public var body: some Commands {
+        let menus = Self.menus(of: catalog, shortcuts: shortcuts, in: .shared)
+        Menus(menus: menus[...])
+    }
+
+    static func menus(of catalog: [CommandSection], shortcuts: [Command.ID: [CommandShortcut]] = [:], in routing: KeyWindowCommands) -> [Menu] {
+        let offered = routing.centers.flatMap { center in
+            center.groups.map { group in
+                let commands = group.ids.compactMap { id in routing.owner(of: id) === center ? center.inventory[id] : nil }
+                let entries = commands.map { command in Entry(command: command, center: center, shortcut: routing.shortcut(for: command, in: center)) }
+                return Menu(title: group.title, placement: group.placement, entries: entries)
+            }
+        }
+        let live = Dictionary(offered.flatMap(\.entries).map { entry in (entry.id, entry) }, uniquingKeysWith: { first, _ in first })
+        let declared = CommandInventory(catalog.flatMap(\.commands), shortcuts: shortcuts)
+        let standing = catalog.map { section in
+            let entries = section.commands.map { command in
+                live[command.id] ?? Entry(command: command, center: nil, shortcut: declared.shortcut(for: command).flatMap { routing.isTaken($0) ? nil : $0 })
+            }
+            return Menu(title: section.title, placement: section.placement, entries: entries)
+        }
+        let searched = Set(routing.centers.flatMap(\.groups).filter { group in !group.scope.listsAtRest }.flatMap(\.ids))
+        let further = offered.map { section in
+            Menu(title: section.title, placement: section.placement, entries: section.entries.filter { entry in declared[entry.id] == nil && !searched.contains(entry.id) })
+        }
+        let all = standing + further
+        let titles = all.map(\.title)
+        let grouped = OrderedDictionary(grouping: all.enumerated()) { entry in titles.firstIndex(of: entry.element.title) ?? entry.offset }
+        return grouped.values.compactMap { sections in
+            let entries = sections.flatMap(\.element.entries).uniqued(on: \.id)
+            return entries.isEmpty ? nil : sections.first.map { first in Menu(title: first.element.title, placement: first.element.placement, entries: entries) }
+        }
+    }
+}
+
+private struct MenuContent: View {
+    let entries: [CommandMenus.Entry]
+
+    var body: some View {
+        let leading = Set(entries.lazy.filter { entry in entry.command.alternate == nil }.map(\.id))
+        let grouped = Dictionary(grouping: entries) { entry in entry.command.alternate.flatMap { alternate in leading.contains(alternate.command) ? alternate.command : nil } }
+        ForEach(grouped[nil] ?? []) { entry in
+            MenuItem(entry: entry, alternates: (grouped[entry.id] ?? []).compactMap { other in other.command.alternate.map { alternate in (holding: alternate.modifiers, entry: other) } }[...])
+        }
+    }
+}
+
+private struct MenuItem: View {
+    let entry: CommandMenus.Entry
+    let alternates: ArraySlice<(holding: EventModifiers, entry: CommandMenus.Entry)>
+
+    var body: some View {
+        switch alternates.last {
+        case let alternate?: Self(entry: entry, alternates: alternates.dropLast()).modifierKeyAlternate(alternate.holding) { MenuItem(entry: alternate.entry, alternates: []) }
+        case nil: item.keyboardShortcut(entry.shortcut)
+        }
+    }
+
+    @ContentBuilder private var item: some View {
+        switch entry.center {
+        case let center?: CommandControl(command: entry.command, center: center, isMenu: true)
+        case nil:
+            let command = entry.command
+            Button(role: command.role) {
+                Task { do { try await command.perform() } catch { commandLogger.error("\(String(localized: command.title)) failed: \(error.localizedDescription)") } }
+            } label: {
+                CommandLabel(command: command)
+            }.disabled(!command.canPerform)
+        }
+    }
+}
+
+// --- [BUTTONS] -------------------------------------------------------------------------
+
+struct CommandLabel: View {
+    let command: Command
+
+    var body: some View {
+        switch command.systemImage {
+        case let symbol?:
+            Label {
+                Text(command.title)
+            } icon: {
+                SystemSymbol(symbol).resolved
+            }
+        case nil: Text(command.title)
+        }
+    }
+}
+
+public struct CommandButton: View {
+    @Environment(\.commandCenter) private var center
+    @Environment(\.commandScopeDepth) private var scopeDepth
+    private let id: Command.ID
+
+    public init(_ id: Command.ID) { self.id = id }
+
+    public var body: some View {
+        switch (center, center?.inventory[id]) {
+        case (let center?, let command?):
+            let shortcut = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.format($0) }
+            CommandControl(command: command, center: center).disabled(scopeDepth == nil && (center.routes[id]?.scopeDepth ?? 0) > 0).help(
+                shortcut.map { Text("\(Text(command.title)) (\(Text(verbatim: $0)))", bundle: .module) } ?? Text(command.title)
+            ).shortcutHint(id)
+        case (let center?, nil) where center.inventory.commands.isEmpty: EmptyView()
+        default: Button(id.rawValue) {}.disabled(true).onAppear { commandLogger.warning("\(center == nil ? "No WindowRoot stands above the button of" : "No view offers") the command \(id.rawValue)") }
+        }
+    }
+}
+
+private struct CommandControl: View {
+    let command: Command
+    let center: CommandCenter
+    var isMenu = false
+
+    var body: some View {
+        let presentation = command.presentation
+        let id = command.id
+        let route = center.routes[id]
+        let canSubmit = center.canSubmit(id) && center.allowsWindowRoute(id)
+        let execution = center.execution(for: id)
+        let value: Text? =
+            switch execution {
+            case .running: Text(.inProgress)
+            case .idle, .succeeded, .failed: nil
+            }
+        let shortcut = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.format($0) }
+        return Button(role: presentation.role) {
+            let current = center.routes[id] == route && (!isMenu || KeyWindowCommands.shared.owner(of: id) === center) ? center : nil
+            current?.run(id)
+        } label: {
+            CommandLabel(command: command)
+        }.disabled(!canSubmit).environment(\.actionExecution, execution).accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).accessibilityHint(
+            shortcut.map { Text(verbatim: $0) } ?? Text(verbatim: ""), isEnabled: shortcut != nil)
+    }
+}

@@ -1,10 +1,10 @@
 import 'virtual:@rasm/web-ui/theme.css';
-import '@rasm/web-ui/styles/index.css';
+import '@rasm/web-ui/styles/ui.css';
 import { expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
-import { Messages } from '@rasm/web-ui/messages';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Effect, Schema } from 'effect';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { page, userEvent } from 'vitest/browser';
@@ -20,7 +20,7 @@ const OpenTabs = Html.component({ name: 'OpenTabs', props: Schema.Struct({ local
     init: () => null,
     update: ($) => $.model,
     view: (h) =>
-        Messages.Locale(h, {
+        LocaleProvider(h, {
             props: { locale: new Intl.Locale(h.props.locale) },
             view: (locale) =>
                 h.div
@@ -77,5 +77,26 @@ it.effect(
         yield* Effect.promise(() => expect.element(tab('D')).toBeVisible());
         yield* Effect.promise(() => expect.element(tab('A')).not.toBeInTheDocument());
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Previous items' })).toBeEnabled());
+    }),
+);
+
+it.effect(
+    'selects the tab under a pointer that travels, and none that a key slides under one at rest',
+    Effect.fnUntraced(function* () {
+        yield* Effect.promise(() => page.viewport(1024, 720));
+        const container = yield* attachElement('main');
+        yield* BrowserHost.mountEffect(OpenTabs, { locale: 'en', orientation: 'horizontal' }, container, { head: false });
+        const chosen = (id: string) => Effect.promise(() => expect.element(tab(id)).toHaveAttribute('aria-selected', 'true'));
+        yield* Effect.promise(() => userEvent.click(tab('A')));
+        yield* chosen('A');
+        const { left, top } = tab('C').element().getBoundingClientRect();
+        yield* Effect.promise(() => userEvent.pointer([{ coords: { x: left + 20, y: top + 10 } }, { coords: { x: left + 24, y: top + 10 } }]));
+        yield* chosen('C');
+        yield* Effect.promise(() => userEvent.keyboard('{Home}{ArrowRight}'));
+        yield* chosen('B');
+        yield* Effect.promise(() => userEvent.pointer({ coords: { x: left + 25, y: top + 10 } }));
+        yield* chosen('B');
+        yield* Effect.promise(() => userEvent.pointer({ coords: { x: left + 40, y: top + 10 } }));
+        yield* chosen('C');
     }),
 );

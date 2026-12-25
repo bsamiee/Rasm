@@ -2,10 +2,10 @@ import { createRequire, findPackageJSON } from 'node:module';
 import { availableParallelism, homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path';
 import process, { platform } from 'node:process';
-import { escapeGlob, normalizePath } from '@nx/devkit';
+import { escapeGlob, type NxJsonConfiguration, normalizePath, workspaceRoot } from '@nx/devkit';
 import type { PackageJsonDependencySection } from '@nx/devkit/internal';
 import detectIndent from 'detect-indent';
-import { Array, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
+import { Array, Context, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { applyEdits, type JSONPath, type ModificationOptions, modify } from 'jsonc-parser';
 import { readParallelFromArgsAndEnv } from 'nx/src/command-line/yargs-utils/shared-options';
@@ -60,6 +60,7 @@ const UNPLACED = Schema.decodeSync(Placement)({});
 const decodePackageManifest = Schema.decodeUnknownResult(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.optionalKey(Schema.String) }));
 const decodePlatform = Schema.decodeUnknownOption(Platform);
 const decodePlacement = Schema.decodeUnknownOption(Placement);
+const decodeSettings = Schema.decodeUnknownSync(Schema.Struct({ cacheDirectory: Schema.optionalKey(Schema.NonEmptyString) }));
 const calling = () => Option.all({ system: decodePlatform(process.env['CALLER_PLATFORM']), remote: Option.some(Array.getSomes((process.env['REMOTE_PLATFORMS'] ?? '').split(' ').map((name) => decodePlatform(name)))), commands: Option.fromUndefinedOr(process.env['BOATPARTY_HAND_BACK']) });
 
 Reflect.deleteProperty(process.env, 'BOATPARTY_ROUTE');
@@ -90,6 +91,7 @@ const readPackageManifest = (moduleUrl: string) =>
     );
 
 const NxWorkspace = {
+    Current: Context.Reference('@rasm/nx/workspace/Current', { defaultValue: () => workspaceRoot }),
     MANIFESTS: ['package.json', 'pnpm-workspace.yaml', 'lerna.json'] as const,
     library: readPackageManifest(import.meta.url),
     listOf: <S extends Schema.Constraint>(item: S) => Schema.Array(item).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
@@ -102,10 +104,10 @@ const NxWorkspace = {
     isStorePath: (path: string): boolean => STORE_PATH.test(path),
     normalizeRoot,
     ancestors,
-    relativize: (workspaceRoot: string, absolutePath: string): string => normalizePath(relative(workspaceRoot, absolutePath)) || '.',
+    relativize: (root: string, absolutePath: string): string => normalizePath(relative(root, absolutePath)) || '.',
     readPackageManifest,
     decode,
-    dataDirectory: (workspaceRoot: string, ...segments: readonly string[]): string => join(workspaceDataDirectoryForWorkspace(workspaceRoot), ...segments),
+    dataDirectory: (root: string, ...segments: readonly string[]): string => join(workspaceDataDirectoryForWorkspace(root), ...segments),
     isolatedDirectories: (root: string) => ({ NX_WORKSPACE_DATA_DIRECTORY: join(root, 'workspace-data'), NX_CACHE_DIRECTORY: join(root, 'cache') }),
     ancestorsOrSelf: (at: string): readonly string[] => [at, ...ancestors(at)],
     fileset: (path: string, ...globs: readonly string[]): string => posix.join('{workspaceRoot}', escapeGlob(path), ...globs),
@@ -114,7 +116,7 @@ const NxWorkspace = {
         return `!${isContained(within) ? posix.join('{projectRoot}', within) : posix.join('{workspaceRoot}', glob)}`;
     },
     filesIn: (folder: string): readonly [files: string, markdown: string] => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`],
-    cacheRoot: (workspaceRoot: string): string => NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, process.env['CACHE_DIR'] ?? '.cache')),
+    cacheRoot: (root: string, { pluginsConfig }: Pick<NxJsonConfiguration, 'pluginsConfig'>): string => NxWorkspace.relativize(root, resolve(root, decodeSettings(pluginsConfig?.[NxWorkspace.library.name] ?? {}).cacheDirectory ?? process.env['CACHE_DIR'] ?? '.cache')),
     parallel: (): number => readParallelFromArgsAndEnv({}) ?? availableParallelism(),
     projectAt: (root: string): string => `directory:${escapeGlob(root)}`,
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),

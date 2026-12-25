@@ -15,13 +15,13 @@ public struct DesktopSnapshot: Codable, Equatable, Sendable {
         case swiping
     }
 
-    public let displays: [DisplayFrame]
-    public let activeDisplayID: DisplayFrame.ID?
+    public let displays: [Display]
+    public let activeDisplayID: Display.ID?
     public let activeSpaceID: Tagged<Space, UInt64>?
     public let windows: [WindowSnapshot]
     public let focusedWindowID: WindowSnapshot.ID?
     public let zones: ZoneStore
-    public let stashed: [StashEntry<WindowSnapshot.ID>]
+    public let stashed: [StashedWindow<WindowSnapshot.ID>]
     public let workspaces: [WorkspaceSnapshot]
     public let workspaceLayouts: [WorkspaceLayoutSnapshot]
     public let activeWorkspace: LogicalWorkspaceKey?
@@ -51,7 +51,7 @@ extension DesktopSnapshot {
         }.map { key in WorkspaceSnapshot(id: key, mode: state.layoutMode(for: key), windowIDs: members[key, default: []].map(\.id), isVisible: state.isWorkspaceVisible(key)) }
         self.init(
             displays: state.displays, activeDisplayID: state.activeDisplayID, activeSpaceID: state.activeSpaceID, windows: windows, focusedWindowID: state.focusedWindowID, zones: state.zones,
-            stashed: state.stash.entries.values.sorted { lhs, rhs in lhs.windowID < rhs.windowID }, workspaces: workspaces,
+            stashed: state.stash.sorted { lhs, rhs in lhs.id < rhs.id }, workspaces: workspaces,
             workspaceLayouts: state.workspaceLayouts.values.sorted { lhs, rhs in (lhs.name, lhs.id) < (rhs.name, rhs.id) }, activeWorkspace: state.activeWorkspace,
             placement: state.pendingWorkspacePlacement?.progress, projectedWindowIDs: state.projectedWindowIDs(in: members), mode: mode)
     }

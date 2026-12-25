@@ -518,7 +518,7 @@
         <PackageVersion Include="TorchAudio"                                              Version="0.107.0" />                           <!-- Audio transforms over TorchSharp tensors -->
         <PackageVersion Include="TorchVision"                                             Version="0.107.0" />                           <!-- Vision transforms and models over TorchSharp tensors -->
         <PackageVersion Include="Whisper.net"                                             Version="1.9.6" />                             <!-- Local speech recognition through whisper.cpp -->
-        <PackageVersion Include="Whisper.net.Runtime"                                     Version="1.9.6" />                             <!-- whisper.cpp CPU libraries for every platform -->
+        <PackageVersion Include="Whisper.net.Runtime"                                     Version="1.9.6" />                             <!-- whisper.cpp for every platform, for a child process as its Metal library turns off the GPU time limit of the process it loads in -->
     </ItemGroup>
 
     <ItemGroup Label="Map Visualization">

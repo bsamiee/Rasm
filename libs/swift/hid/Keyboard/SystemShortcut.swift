@@ -1,0 +1,104 @@
+public import AppKit
+internal import Carbon.HIToolbox
+public import CoreGraphics
+internal import MemberwiseInit
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.private) public struct SystemShortcut: Codable, Hashable, Sendable {
+    private enum CodingKeys: CodingKey {
+        case keyCode
+        case modifiers
+        case capsLock
+    }
+
+    @safe @MainActor public final class Suspension {
+        private let token: UnsafeMutableRawPointer?
+
+        public init(includesAccessibility: Bool = false) {
+            unsafe token = PushSymbolicHotKeyMode(OptionBits(includesAccessibility ? kHIHotKeyModeAllDisabled : kHIHotKeyModeAllDisabledExceptUniversalAccess))
+        }
+
+        isolated deinit { unsafe PopSymbolicHotKeyMode(token) }
+    }
+
+    private static let supported = CGEventFlags(Set(Modifier.allCases)).union(.maskAlphaShift)
+
+    public let keyCode: CGKeyCode
+    private let mask: CGEventFlags.RawValue
+
+    public init(keyCode: CGKeyCode, modifiers: Set<Modifier> = [], capsLock: Bool = false) {
+        self.init(keyCode: keyCode, mask: CGEventFlags(modifiers).union(capsLock ? .maskAlphaShift : []).rawValue)
+    }
+
+    public init(keyCode: CGKeyCode, flags: CGEventFlags, functionHeld: Bool = false) {
+        let synthesized = !functionHeld && Key.Special.byCode[keyCode]?.synthesizesFunctionModifier == true
+        self.init(keyCode: keyCode, mask: flags.intersection(Self.supported).subtracting(synthesized ? .maskSecondaryFn : []).rawValue)
+    }
+
+    public init?(event: CGEvent, functionHeld: Bool = false) {
+        switch [.keyDown, .keyUp].contains(event.type) ? CGKeyCode(exactly: event.getIntegerValueField(.keyboardEventKeycode)) : nil {
+        case let code? where code != Key.unmappedCode: self.init(keyCode: code, flags: event.flags, functionHeld: functionHeld)
+        default: return nil
+        }
+    }
+
+    public init?(event: NSEvent, functionHeld: Bool = false) {
+        switch event.type {
+        case .keyDown, .keyUp: self.init(keyCode: event.keyCode, flags: CGEventFlags(event.modifierFlags), functionHeld: functionHeld)
+        default: return nil
+        }
+    }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            keyCode: fields.decode(CGKeyCode.self, forKey: .keyCode), modifiers: fields.decode(Set<Modifier>.self, forKey: .modifiers),
+            capsLock: fields.decodeIfPresent(Bool.self, forKey: .capsLock) ?? false)
+    }
+
+    // --- [RESERVED]
+
+    @MainActor public static var reserved: Set<Self> {
+        get throws(KeyboardError) {
+            let listed = try unsafe KeyboardError.checking(as: KeyboardError.symbolicHotKeys) { (listed: inout Unmanaged<CFArray>?) -> OSStatus in unsafe CopySymbolicHotKeys(&listed) }
+            return try reserved(in: unsafe listed.takeRetainedValue())
+        }
+    }
+
+    static func reserved(in list: CFArray) throws(KeyboardError) -> Set<Self> {
+        switch list as? [[String: Any]] {
+        case let entries?:
+            let shortcuts = try entries.map { entry throws(KeyboardError) -> Self? in
+                switch (entry[kHISymbolicHotKeyEnabled] as? Bool, entry[kHISymbolicHotKeyCode] as? CGKeyCode, entry[kHISymbolicHotKeyModifiers] as? Int) {
+                case (false?, _, _): nil
+                case (true?, let code?, let modifiers?): Self(keyCode: code, flags: CGEventFlags(carbon: modifiers))
+                case (nil, _, _), (true?, _, _): throw .symbolicHotKeys(OSStatus(paramErr))
+                }
+            }
+            return Set(shortcuts.compactMap(\.self))
+        case nil: throw .symbolicHotKeys(OSStatus(paramErr))
+        }
+    }
+
+    // --- [READS]
+
+    public var flags: CGEventFlags { CGEventFlags(rawValue: mask) }
+
+    public var modifiers: Set<Modifier> { flags.modifiers }
+
+    public var capsLock: Bool { flags.contains(.maskAlphaShift) }
+
+    public var chord: KeyChord { KeyChord(Key.Special.byCode[keyCode].map(Key.special) ?? .code(keyCode), modifiers) }
+
+    var ignoringCapsLock: Self { Self(keyCode: keyCode, mask: flags.subtracting(.maskAlphaShift).rawValue) }
+
+    public func matches(_ event: Self) -> Bool { [event, event.ignoringCapsLock].contains(self) }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(keyCode, forKey: .keyCode)
+        try fields.encode(modifiers, forKey: .modifiers)
+        try fields.encodeIfPresent(capsLock ? true : nil, forKey: .capsLock)
+    }
+}

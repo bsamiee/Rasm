@@ -3,10 +3,11 @@ import { assert, layer } from '@effect/vitest';
 import { Database } from '@rasm/database/database';
 import { Pg } from '@rasm/database/dialects/postgres/pg';
 import { Table } from '@rasm/database/schema/table';
-import { containerImages } from '@rasm/testing/container-images';
+import manifest from '@rasm/testing/package.json' with { type: 'json' };
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { Array, Cause, Context, Deferred, Effect, Fiber, Layer, Number, Predicate, Redacted, Ref, Schedule, Schema, Struct } from 'effect';
+import { Array, Cause, Context, Deferred, Effect, Fiber, Function, Layer, Number, Predicate, Redacted, Ref, Schedule, Schema, Struct } from 'effect';
 import { SqlClient, SqlError, type Statement } from 'effect/sql';
+import { reconciliationCases } from '#/reconciliation-cases';
 import { relationalCases } from '#/relational-cases';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -34,7 +35,7 @@ const waitUntil = (awaited: string, condition: Statement.Fragment) =>
 
 const privileges = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'] as const;
 const server = Effect.gen(function* () {
-    const container = yield* Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer(containerImages.postgres).withCommand(['postgres', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off']).withTmpFs({ '/var/lib/postgresql': 'rw' }).start()));
+    const container = yield* Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer(manifest.nx.metadata.docker.images.postgres).withCommand(['postgres', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off']).withTmpFs({ '/var/lib/postgresql': 'rw' }).start()));
     const admin = Context.get(yield* Layer.build(PgClient.layer({ url: Redacted.make(container.getConnectionUri()) })), SqlClient.SqlClient);
     return { container, admin, created: yield* Ref.make(0) };
 }).pipe(Layer.effect(Postgres));
@@ -82,6 +83,8 @@ const writtenChecks = [
 layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (shared) =>
     shared.layer(freshDatabase, { buildPerTest: true })('in a fresh database', (it) => {
         relationalCases.register(it, { fault, unique: '23505', reference: '23503', isolated: 4 });
+
+        it.effect.prop('keeps each value under its column and settles in one reconcile through any releases', reconciliationCases.releases.drawn, reconciliationCases.releases.run(Function.identity), { arbitrary: { runs: 24, concurrency: 4 } });
 
         it.effect.each(builds)(
             '$label once across concurrent reconciles, outside the transaction and with no deadlock',

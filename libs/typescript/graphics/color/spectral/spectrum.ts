@@ -1,5 +1,6 @@
 import { type Methods, spaces } from 'colorjs.io/fn';
-import { Array, Function, Number, Record, Schema } from 'effect';
+import { interpolatorLinear } from 'culori/fn';
+import { Array, Function, Record, Schema } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import spectral from 'spectral.js';
 import { Color } from '#/color';
@@ -13,23 +14,26 @@ class Spectrum extends Schema.Class<Spectrum, { readonly brand: unique symbol }>
 
     static readonly Observer = Schema.Literals(Spectrum.#engine.getObservers().map(({ name }) => name));
 
-    static readonly fromColor = (color: Color): Spectrum => Spectrum.make({ start: 380, step: 10, values: new spectral.Color(color.toGamut({ space: spaces.sRGB }).coords.map((channel) => (channel ?? 0) * 255)).R });
+    static readonly Viewing = Schema.Struct({ illuminant: Schema.optionalKey(Spectrum.Illuminant), observer: Schema.optionalKey(Spectrum.Observer), adaptation: Schema.optionalKey(Color.Adaptation) });
+
+    static readonly fromColor = (color: Color): Spectrum =>
+        Spectrum.make({
+            start: 380,
+            step: 10,
+            values: new spectral.Color(
+                color
+                    .toGamut({ space: spaces.sRGB })
+                    .components(spaces.sRGB)
+                    .map((channel) => channel * 255),
+            ).R,
+        });
 
     resample({ start, step, count }: Pick<Spectrum, 'start' | 'step'> & { readonly count: number }): Spectrum {
-        const last = this.values.length - 1;
-        return Spectrum.make({
-            start,
-            step,
-            values: Array.makeBy(count, (index) => {
-                const position = Number.clamp((start + index * step - this.start) / this.step, { minimum: 0, maximum: last });
-                const below = Math.floor(position);
-                const lower = Array.getUnsafe(this.values, below);
-                return lower + (Array.getUnsafe(this.values, Math.min(below + 1, last)) - lower) * (position - below);
-            }),
-        });
+        const at = interpolatorLinear([...this.values, Array.lastNonEmpty(this.values)]);
+        return Spectrum.make({ start, step, values: Array.makeBy(count, (index) => at(Color.clampUnit((start + index * step - this.start) / (this.step * this.values.length)))) });
     }
 
-    color({ illuminant = 'D65', observer = '2', adaptation }: { readonly illuminant?: typeof Spectrum.Illuminant.Type | undefined; readonly observer?: typeof Spectrum.Observer.Type | undefined; readonly adaptation?: typeof Color.Adaptation.Type | undefined } = {}): Color {
+    color({ illuminant = 'D65', observer = '2', adaptation }: { readonly [Key in keyof typeof Spectrum.Viewing.Type]?: (typeof Spectrum.Viewing.Type)[Key] | undefined } = {}): Color {
         const light = Spectrum.#engine.getIlluminant(illuminant);
         const eye = Spectrum.#engine.getObserver(observer);
         const first = Math.max(0, Math.ceil((Math.max(light.startnm, eye.startnm) - this.start) / this.step));

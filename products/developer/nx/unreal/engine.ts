@@ -35,7 +35,7 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
         darwin: {
             name: 'Mac',
             platforms: ['Mac'],
-            shared: '/Users/Shared/Epic Games',
+            installLocation: '/Users/Shared/Epic Games',
             settings: join('Library', 'Application Support', 'Epic'),
             compiler: Effect.fnUntraced(function* (root: string) {
                 const fs = yield* FileSystem.FileSystem;
@@ -51,7 +51,7 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
         linux: {
             name: 'Linux',
             platforms: ['Linux', 'LinuxArm64'],
-            shared: undefined,
+            installLocation: undefined,
             settings: join('.config', 'Epic'),
             compiler: Effect.fnUntraced(function* (root: string) {
                 const multiarch = yield* Config.option(Config.NonEmptyString('LINUX_MULTIARCH_ROOT'));
@@ -90,7 +90,7 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
                     const installations = Record.mapKeys({ ...Record.fromIterableWith(launched, ({ AppName, InstallLocation }) => [AppName, InstallLocation]), ...installed }, unprefixed);
                     const release = Engine.release(value);
                     const registered = Array.findFirst([unprefixed(value), ...Option.toArray(release)], (key) => Option.map(Record.get(installations, key), (at) => resolve(at)));
-                    const fallback = Option.all([Option.fromUndefinedOr(host.shared), release]).pipe(Option.map(([folder, v]) => join(folder, `UE_${v}`)));
+                    const fallback = Option.all([Option.fromUndefinedOr(host.installLocation), release]).pipe(Option.map(([folder, v]) => join(folder, `UE_${v}`)));
                     return { located: Option.orElse(registered, () => fallback), searched: [ini, launcher] };
                 }),
             ),

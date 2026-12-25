@@ -1,9 +1,10 @@
 internal import AppKit
-package import CasePaths
-package import CoreGraphics
+public import CasePaths
+public import CoreGraphics
 internal import CryptoKit
 internal import Dispatch
 internal import Encoding
+public import IdentifiedCollections
 internal import MacOSSPI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,31 +40,23 @@ private enum CursorImage {
     }
 }
 
-package struct DesktopCursor: Hashable, Sendable {
-    @CasePathable @TaggedCodable package enum Shape: Hashable, Sendable {
+public struct DesktopCursor: Hashable, Sendable {
+    @CasePathable @TaggedCodable public enum Shape: Hashable, Sendable {
         case system(name: String)
         case custom(digest: String, hotSpot: CGPoint, size: CGSize)
     }
 
-    package static let draggingWindowLevel: Int32 = CGWindowLevelForKey(.draggingWindow)
+    public static let draggingWindowLevel: Int32 = CGWindowLevelForKey(.draggingWindow)
 
-    package let location: CGPoint
-    package internal(set) var scale: Double = 1
-    package internal(set) var seed: Int32 = 0
-    package internal(set) var shape: Shape?
-    package internal(set) var draggingFrame: CGRect?
-}
+    public let location: CGPoint
+    public internal(set) var scale: Double = 1
+    public internal(set) var seed: Int32 = 0
+    public internal(set) var shape: Shape?
+    public internal(set) var draggingFrame: CGRect?
 
-package struct CursorController: Sendable {
-    let current: @Sendable (CGRect?) async -> DesktopCursor?
-
-    package func currentCursor(windows: [WindowRecord] = []) async -> DesktopCursor? {
-        await current(windows.first { window in window.level == DesktopCursor.draggingWindowLevel && window.alpha > 0 && !window.bounds.isEmpty }?.bounds)
+    public static func draggedFrame(in windows: some Sequence<WindowRecord>) -> CGRect? {
+        windows.first { window in window.level == draggingWindowLevel && window.alpha > 0 && !window.bounds.isEmpty }?.bounds
     }
-}
-
-extension CursorController {
-    package init(connection: ServerConnection) { self.init(current: { draggingFrame in await SystemCursors.shared.current(connection: connection, draggingFrame: draggingFrame) }) }
 }
 
 private actor SystemCursors {
@@ -82,6 +75,7 @@ private actor SystemCursors {
 
     private let queue = DispatchSerialQueue(label: String(reflecting: SystemCursors.self))
     private var table: Task<[SHA256.Digest: String]?, Never>?
+    private var last: (seed: Int32, shape: DesktopCursor.Shape)?
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
@@ -91,13 +85,18 @@ private actor SystemCursors {
         let names = await pending.value
         table = names == nil && table == pending ? nil : table
         return connection.withQueryConnection { id in
-            readCursorLocation(connectionID: id).map { location in
+            (CGEvent(source: nil)?.location).map { location in
                 var scale: Float = 1
                 let scaled = unsafe SLSGetCursorScale?(id, &scale)
-                let shape: DesktopCursor.Shape? = CursorImage.global.read(connectionID: id).map { image in
-                    names?[image.digest].map(DesktopCursor.Shape.system(name:)) ?? .custom(digest: Hex.encode(image.digest), hotSpot: image.hotSpot, size: image.size)
-                }
-                return DesktopCursor(location: location, scale: scaled == .success && scale > 0 ? Double(scale) : 1, seed: SLSCurrentCursorSeed?() ?? 0, shape: shape, draggingFrame: draggingFrame)
+                let seed = SLSCurrentCursorSeed?()
+                let known = last.flatMap { last in last.seed == seed ? last.shape : nil }
+                let shape: DesktopCursor.Shape? =
+                    known
+                    ?? CursorImage.global.read(connectionID: id).map { image in
+                        names?[image.digest].map(DesktopCursor.Shape.system(name:)) ?? .custom(digest: image.digest.hexEncodedString(), hotSpot: image.hotSpot, size: image.size)
+                    }
+                last = names == nil ? nil : seed.flatMap { seed in shape.map { shape in (seed, shape) } }
+                return DesktopCursor(location: location, scale: scaled == .success && scale > 0 ? Double(scale) : 1, seed: seed ?? 0, shape: shape, draggingFrame: draggingFrame)
             }
         }
     }
@@ -127,7 +126,10 @@ private actor SystemCursors {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func readCursorLocation(connectionID id: Int32) -> CGPoint? {
-    var location = CGPoint.zero
-    return unsafe SLSGetCurrentCursorLocation?(id, &location) == .success ? location : CGEvent(source: nil)?.location
+extension ServerConnection {
+    public func desktopCursor(among windows: IdentifiedArrayOf<WindowRecord>? = nil) async -> DesktopCursor? {
+        await desktopCursor(dragging: DesktopCursor.draggedFrame(in: windows ?? (try? self.windows(reading: [])) ?? []))
+    }
+
+    public func desktopCursor(dragging frame: CGRect?) async -> DesktopCursor? { await SystemCursors.shared.current(connection: self, draggingFrame: frame) }
 }

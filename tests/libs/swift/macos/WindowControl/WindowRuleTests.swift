@@ -1,0 +1,23 @@
+internal import Foundation
+internal import TestSupport
+internal import Testing
+internal import WindowControl
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+struct WindowRuleTests {
+    @Test func aRuleWhosePatternTriesEveryWayToMatchATitleLeavesItAlone() async {
+        await #expect(processExitsWith: .success) {
+            await Watchdog(limit: .seconds(5)).run("The rule") {
+                let rule = WindowRule(outcome: WindowRuleOutcome(), titlePattern: RulePattern(rawValue: "(a+)+$"))
+                #expect(!rule.matches(RuleTarget(appBundleID: "com.example.editor", title: String(repeating: "a", count: 64) + "!")))
+            }
+        }
+    }
+
+    @Test(arguments: [("Untitled 2", true), ("My Untitled", false), ("Notes", false)]) func aRuleTakesTheTitlesItsPatternDescribes(title: String, isTaken: Bool) {
+        let rule = WindowRule(outcome: WindowRuleOutcome(), appBundlePattern: RulePattern(rawValue: "editor$"), titlePattern: RulePattern(rawValue: #"^Untitled\b"#))
+        #expect(rule.matches(RuleTarget(appBundleID: "com.example.editor", title: title)) == isTaken)
+        #expect(!rule.matches(RuleTarget(appBundleID: "com.example.viewer", title: title)))
+    }
+}

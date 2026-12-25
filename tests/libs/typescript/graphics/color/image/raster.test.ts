@@ -1,7 +1,8 @@
 import { assert, describe, it } from '@effect/vitest';
+import { Color } from '@rasm/color/color';
 import { Raster } from '@rasm/color/image/raster';
 import { spaces } from 'colorjs.io/fn';
-import { Option, Result } from 'effect';
+import { Array, Option, Result } from 'effect';
 import { deviations } from '#/deviations';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,8 +11,8 @@ const { Opaque, Straight, Premultiplied } = Raster.Channels.cases;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const RGB = Opaque.make({ order: ['r', 'g', 'b'] });
-const RGBA = Straight.make({ order: ['r', 'g', 'b', 'a'] });
+const RGB = Opaque.make({});
+const RGBA = Straight.make({});
 const pixel = (channels: Raster['channels'], data: Raster['data'], space: Raster['space'] = spaces.sRGB) => Raster.make({ width: 1, height: 1, space, channels, data });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -30,7 +31,7 @@ describe(Raster, () => {
         { name: 'a half covered pixel', data: Uint8Array.of(64, 32, 0, 128), expected: [0.5, 0.25, 0, 128 / 255] },
         { name: 'a pixel without coverage', data: Uint8Array.of(200, 73, 19, 0), expected: [0, 0, 0, 0] },
     ] as const)('divides alpha out of $name', ({ data, expected }) => {
-        const plain = pixel(Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }), data).toPlain();
+        const plain = pixel(Premultiplied.make({}), data).toPlain();
         assert.deepStrictEqual(
             deviations(
                 plain.flatMap(({ coords, alpha }) => [...coords, Option.getOrThrow(Option.fromUndefinedOr(alpha))]),
@@ -48,8 +49,8 @@ describe(Raster, () => {
 
     it.each([
         { name: 'straight pixels blue first', input: pixel(RGBA, Uint8Array.of(10, 20, 30, 40)), layout: { channels: Straight.make({ order: ['b', 'g', 'r', 'a'] }) }, expected: [30, 20, 10, 40] },
-        { name: 'light that adds without covering, blue first', input: pixel(Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }), Uint8Array.of(10, 20, 30, 0)), layout: { channels: Premultiplied.make({ order: ['b', 'g', 'r', 'a'] }) }, expected: [30, 20, 10, 0] },
-        { name: 'straight pixels premultiplied', input: pixel(RGBA, Uint8Array.of(200, 100, 0, 51)), layout: { channels: Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }) }, expected: [40, 20, 0, 51] },
+        { name: 'light that adds without covering, blue first', input: pixel(Premultiplied.make({}), Uint8Array.of(10, 20, 30, 0)), layout: { channels: Premultiplied.make({ order: ['b', 'g', 'r', 'a'] }) }, expected: [30, 20, 10, 0] },
+        { name: 'straight pixels premultiplied', input: pixel(RGBA, Uint8Array.of(200, 100, 0, 51)), layout: { channels: Premultiplied.make({}) }, expected: [40, 20, 0, 51] },
         { name: 'opaque pixels with an opaque alpha', input: pixel(RGB, Uint8Array.of(10, 20, 30)), layout: { channels: RGBA }, expected: [10, 20, 30, 255] },
         { name: 'straight pixels without alpha', input: pixel(RGBA, Uint8Array.of(10, 20, 30, 40)), layout: { channels: RGB }, expected: [10, 20, 30] },
         { name: '8-bit samples in 16 bits', input: pixel(RGB, Uint8Array.of(0, 128, 255)), layout: { samples: 'Uint16Array' }, expected: [0, 32_896, 65_535] },
@@ -58,10 +59,38 @@ describe(Raster, () => {
         assert.deepStrictEqual([...input.arrange(layout).data], [...expected]);
     });
 
-    it('returns to a canvas what it read from one, whatever it was arranged in', () => {
-        const image = { width: 1, height: 1, data: Uint8ClampedArray.of(10, 20, 30, 255), colorSpace: 'display-p3' };
-        const raster = Result.getOrThrow(Raster.fromImageData(image));
-        assert.deepStrictEqual(raster.arrange({ channels: Premultiplied.make({ order: ['a', 'b', 'g', 'r'] }), samples: 'Float32Array' }).toImageData(), image);
+    it.each([
+        { name: 'half floats of an HDR picture', space: spaces.P3, data: Float16Array.of(1.5, 0.5, 0, 1), colorSpace: 'display-p3', expected: Float16Array.of(1.5, 0.5, 0, 1) },
+        { name: '8 bits, whatever they were arranged in', space: spaces.P3, data: Uint8ClampedArray.of(10, 20, 30, 255), colorSpace: 'display-p3', expected: Uint8ClampedArray.of(10, 20, 30, 255) },
+        { name: 'linear light in the primaries of sRGB', space: spaces.sRGB_Linear, data: Uint8Array.of(55, 55, 55, 255), colorSpace: 'srgb', expected: Uint8ClampedArray.of(128, 128, 128, 255) },
+        { name: 'Rec. 2020 in the wider canvas', space: spaces.REC_2020, data: Uint8Array.of(128, 128, 128, 255), colorSpace: 'display-p3', expected: Uint8ClampedArray.of(121, 121, 121, 255) },
+    ])('gives a canvas $name', ({ space, data, colorSpace, expected }) => {
+        const stored = pixel(RGBA, data, space).arrange({ channels: Premultiplied.make({ order: ['a', 'b', 'g', 'r'] }) });
+        assert.deepStrictEqual(stored.toImageData(), { width: 1, height: 1, data: expected, colorSpace });
+    });
+
+    it('turns a color without alpha transparent, as CSS Color 4 reads `none`', () => {
+        assert.deepStrictEqual([...pixel(RGBA, Uint8Array.of(10, 20, 30, 255)).map(spaces.sRGB, (plain) => ({ ...plain, alpha: null })).data], [10, 20, 30, 0]);
+    });
+
+    it.each(
+        [spaces.sRGB, spaces.sRGB_Linear, spaces.P3, spaces.A98RGB, spaces.REC_2020, spaces.ProPhoto, spaces.HSL].flatMap((from) =>
+            [
+                { name: 'inside its gamut', mapping: {} },
+                { name: 'clipped', mapping: { method: 'clip' } },
+                { name: 'mapped into sRGB', mapping: { space: spaces.sRGB } },
+            ].map((row) => ({ ...row, from, id: from.id })),
+        ),
+    )('converts a picture in $id to Display P3 $name as it converts each color', ({ from, mapping }) => {
+        const samples = Array.makeBy(9 * 3, (position) => [...[0, 1, 2].map((channel) => (((3 * position + channel) * 7) % 11) / 10), 1 - (position % 5) / 8]).flat();
+        const raster = Raster.make({ width: 9, height: 3, space: from, data: Float32Array.from(samples) });
+        const expected = raster.toPlain().flatMap((plain) => {
+            const { coords, alpha } = Color.fromPlain(plain)
+                .toGamut({ space: spaces.P3, ...mapping })
+                .to(spaces.P3);
+            return [...coords, alpha];
+        });
+        assert.deepStrictEqual(deviations(raster.to(spaces.P3, mapping).data, expected, 1e-6), []);
     });
 
     it('converts sRGB red from its CSS Color 4 coordinates in Display P3', () => {

@@ -22,7 +22,7 @@ class NxError extends ReasonError.tagged<NxError>()(
     static readonly undecodable =
         (subject: string) =>
         (cause?: unknown): NxError =>
-            NxError.of({ _tag: 'Undecodable', ...(cause !== undefined && { detail: Error.isError(cause) ? cause.message : Formatter.format(cause) }) }, subject);
+            NxError.of({ _tag: 'Undecodable', ...(cause !== undefined && { detail: Error.isError(cause) ? cause.message : Formatter.format(cause) }) }, subject, cause);
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

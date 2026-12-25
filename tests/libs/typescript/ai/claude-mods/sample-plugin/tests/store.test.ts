@@ -1,6 +1,6 @@
 import { expect, mock } from 'claude-code/testing';
-import { evaluate } from '#/sample-plugin/tests/evaluate';
 import { it } from '#/sample-plugin/tests/it';
+import { operate } from '#/sample-plugin/tests/operate';
 import { Recorder } from '#/sample-plugin/tests/recorder';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -21,7 +21,7 @@ it('recomputes a conflicting update against the winning write', async ($, on) =>
     });
     mock.store(on, { total: 7 });
 
-    expect(await evaluate($, 'Total.add', 5, 3)).toStrictEqual(some(24));
+    expect(await operate($, 'Total.add', 5, 3)).toStrictEqual(some(24));
     expect(versions.entries).toStrictEqual([1, 2]);
 });
 
@@ -34,7 +34,7 @@ it('fails an update that loses every try its schedule allows, leaving the winner
     });
     mock.store(on, { total: 7 });
 
-    expect(await evaluate($, 'Total.add', 1, 2)).toStrictEqual({ failure: { _tag: 'Conflict', owner: 'total' } });
+    expect(await operate($, 'Total.add', 1, 2)).toStrictEqual({ failure: { _tag: 'Conflict', owner: 'total' } });
     expect(written.entries).toStrictEqual([8, 100, 100]);
 });
 
@@ -46,11 +46,11 @@ it('writes nothing where the change keeps the value or the value breaks the sche
     });
     mock.store(on, { total: 'seven' });
 
-    expect(await evaluate($, 'Total.add', 1, 3)).toMatchObject({ failure: { _tag: 'InvalidReply' } });
+    expect(await operate($, 'Total.add', 1, 3)).toMatchObject({ failure: { _tag: 'InvalidReply' } });
 
-    await evaluate($, 'Total.set', 7);
+    await operate($, 'Total.set', 7);
 
-    expect(await evaluate($, 'Total.keep')).toStrictEqual(NONE);
+    expect(await operate($, 'Total.keep')).toStrictEqual(NONE);
     expect(written.entries).toStrictEqual([7]);
 });
 
@@ -64,17 +64,34 @@ const LEASES = [
 it('takes a lock from an owner gone or past its time, holds it, and clears it on release', async ($, on) => {
     const during = new Recorder<unknown>();
     on('session.version', async () => {
-        during.add(await evaluate($, 'Lease.read'));
+        during.add(await operate($, 'Lease.read'));
         return VERSION;
     });
     mock.store(on);
     const outcomes = await Array.fromAsync(LEASES, async ({ held, lease, isAlive }) => {
-        await evaluate($, 'Lease.write', lease);
-        return { held, taken: await evaluate($, 'Lease.take', 'second', isAlive), after: await evaluate($, 'Lease.read') };
+        await operate($, 'Lease.write', lease);
+        return { held, taken: await operate($, 'Lease.take', 'second', isAlive), after: await operate($, 'Lease.read') };
     });
 
     expect(outcomes).toStrictEqual(LEASES.map(({ held, lease, isTaken }) => ({ held, taken: { value: isTaken }, after: isTaken ? NONE : some(lease) })));
     expect(during.entries).toStrictEqual(LEASES.map(({ lease, isTaken }) => some(isTaken ? { owner: 'second', expiresAtMs: expect.any(Number) } : lease)));
+});
+
+it('renews a lock held longer than its time, also after a renewal the store refused, and clears it on release', async ($, on) => {
+    const written = new Recorder<number | undefined>();
+    const tries = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
+    on('store.set', { key: 'lease' }, async (_, e, next) => {
+        written.add(e.ifVersion);
+        const answer = await (written.entries.length === 2 ? { deny: 'busy' } : next(e));
+        tries[written.entries.length - 1]?.resolve();
+        return answer;
+    });
+    on('session.version', () => Promise.all(tries.map(({ promise }) => promise)).then(() => VERSION));
+    mock.store(on);
+
+    expect(await operate($, 'Lease.take', 'first', true)).toStrictEqual({ value: true });
+    expect(written.entries).toStrictEqual([0, 1, 1]);
+    expect(await operate($, 'Lease.read')).toStrictEqual(NONE);
 });
 
 it('refuses an expired lock another owner takes first', async ($, on) => {
@@ -86,18 +103,18 @@ it('refuses an expired lock another owner takes first', async ($, on) => {
     });
     mock.store(on, { lease: { owner: 'expired', expiresAtMs: 1 } });
 
-    expect(await evaluate($, 'Lease.take', 'loser', true)).toStrictEqual({ value: false });
-    expect(await evaluate($, 'Lease.read')).toStrictEqual(some(winner));
+    expect(await operate($, 'Lease.take', 'loser', true)).toStrictEqual({ value: false });
+    expect(await operate($, 'Lease.read')).toStrictEqual(some(winner));
 });
 
 it('leaves a lock a later owner took over as its first owner releases it', async ($, on) => {
     const later = { owner: 'later', expiresAtMs: FAR };
     on('session.version', async () => {
-        await evaluate($, 'Lease.write', later);
+        await operate($, 'Lease.write', later);
         return VERSION;
     });
     mock.store(on);
 
-    expect(await evaluate($, 'Lease.take', 'first', true)).toStrictEqual({ value: true });
-    expect(await evaluate($, 'Lease.read')).toStrictEqual(some(later));
+    expect(await operate($, 'Lease.take', 'first', true)).toStrictEqual({ value: true });
+    expect(await operate($, 'Lease.read')).toStrictEqual(some(later));
 });

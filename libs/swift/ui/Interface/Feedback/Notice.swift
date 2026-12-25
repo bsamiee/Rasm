@@ -1,5 +1,8 @@
 internal import Accessibility
+internal import AppKit
+internal import Color
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,7 +14,7 @@ public struct Notice: Sendable {
         case warning
         case failure
 
-        fileprivate var traits: (role: Palette.Role, priority: Int, speech: AttributeScopes.AccessibilityAttributes.AnnouncementPriorityAttribute.Value, label: LocalizedStringResource) {
+        fileprivate var traits: (role: SolvedColorScheme.Role, priority: Int, speech: AttributeScopes.AccessibilityAttributes.AnnouncementPriorityAttribute.Value, label: LocalizedStringResource) {
             switch self {
             case .information: (.info, 0, .low, .information)
             case .success: (.success, 0, .low, .success)
@@ -39,13 +42,19 @@ public struct Notice: Sendable {
         }
     }
 
+    @MemberwiseInit(.public) public struct Action: Sendable {
+        @Init(.public, label: "_") fileprivate let title: LocalizedStringResource
+        @Init(.public, default: nil) fileprivate let role: ButtonRole?
+        @Init(.public) fileprivate let perform: @MainActor @Sendable () -> Void
+    }
+
     fileprivate let title: LocalizedStringResource
     fileprivate let message: LocalizedStringResource?
     fileprivate let severity: Severity
     fileprivate let image: Image?
     fileprivate let details: LocalizedStringResource?
     let progress: Progress?
-    fileprivate let action: (title: LocalizedStringResource, perform: @MainActor @Sendable () -> Void)?
+    fileprivate let actions: [Action]
 
     fileprivate var announcement: AttributedString {
         let traits = severity.traits
@@ -58,22 +67,14 @@ public struct Notice: Sendable {
 extension Notice {
     public init(
         _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, severity: Severity = .information, image: Image? = nil, details: LocalizedStringResource? = nil,
-        progress: Progress? = nil, action: (title: LocalizedStringResource, perform: @MainActor @Sendable () -> Void)? = nil
-    ) { self.init(title: title, message: message, severity: severity, image: image, details: details, progress: progress.map { $0.value.map(Progress.fraction) ?? .indeterminate }, action: action) }
+        progress: Progress? = nil, actions: [Action] = []
+    ) { self.init(title: title, message: message, severity: severity, image: image, details: details, progress: progress.map { $0.value.map(Progress.fraction) ?? .indeterminate }, actions: actions) }
 }
 
-public struct NoticeMetrics: Equatable, Hashable, Sendable {
-    public static let standard = Self()
-
-    public var overlayMaxWidth: CGFloat
-    public var automaticTimeout: Duration
-    public var slideOffset: CGFloat
-
-    public init(overlayMaxWidth: CGFloat = 360, automaticTimeout: Duration = .seconds(4), slideOffset: CGFloat = MotionScale.defaultSlideFadeOffset) {
-        self.overlayMaxWidth = overlayMaxWidth.isFinite && overlayMaxWidth > 0 ? overlayMaxWidth : 360
-        self.automaticTimeout = max(.zero, automaticTimeout)
-        self.slideOffset = slideOffset.isFinite && slideOffset >= 0 ? slideOffset : MotionScale.defaultSlideFadeOffset
-    }
+@MemberwiseInit(.public) public struct NoticeMetrics: Hashable, Sendable {
+    public var overlayMaxWidth: CGFloat = 360
+    public var automaticTimeout: Duration = .seconds(4)
+    public var slideOffset: CGFloat? = nil
 }
 
 public struct NoticeBanner: View {
@@ -88,7 +89,7 @@ public struct NoticeBanner: View {
         case progress
         case disclosure
         case details
-        case action
+        case action(Int)
         case dismiss
     }
 
@@ -97,7 +98,7 @@ public struct NoticeBanner: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.overlayContext) private var overlayContext
+    @Environment(\.overlayPresentation) private var overlay
 
     @State private var isExpanded = false
     @FocusState private var keyboardFocus: ReadingTarget?
@@ -107,15 +108,15 @@ public struct NoticeBanner: View {
         let traits = notice.severity.traits
         let (colors, fonts, spacing) = (theme.colors, theme.typography, theme.spacing.item)
         let isReading = isEnabled && (isExpanded || keyboardFocus != nil || accessibilityFocus != nil)
-        let (tier, dismiss, complete): (SurfaceTier, (@MainActor () -> Void)?, (@MainActor () -> Void)?) =
+        let (tier, dismiss, complete): (SurfaceStyle.Tier, (@MainActor () -> Void)?, (@MainActor () -> Void)?) =
             switch presentation {
             case .inline(let onDismiss): (.opaque(.raisedSurface), onDismiss, nil)
-            case .overlay: (.panel, overlayContext.map { context in { @MainActor in context.dismiss() } }, overlayContext.map { context in { @MainActor in context.dismissUnlessBeingReplaced() } })
+            case .overlay: (.panel, overlay.map { context in { @MainActor in context.dismiss() } }, overlay.map { context in { @MainActor in context.dismissUnlessReplaced() } })
             }
 
         let icon = notice.image?.accessibilityHidden(true) ?? traits.role.status.symbol.map { Image(systemName: $0).accessibilityHidden(true) }
         let title = reading(.heading) {
-            Text(notice.title).font(fonts.heading).foregroundStyle(colors.primary).accessibilityLabel(Text("\(Text(traits.label)): \(Text(notice.title))", bundle: .module)).accessibilityAddTraits(
+            Text(notice.title).font(fonts.headline).foregroundStyle(colors.primary).accessibilityLabel(Text("\(Text(traits.label)): \(Text(notice.title))", bundle: .module)).accessibilityAddTraits(
                 .isHeader)
         }
         let close = dismiss.map { dismiss in reading(.dismiss) { Button(.dismiss, systemImage: "xmark", action: dismiss).labelStyle(.iconOnly).buttonStyle(.borderless).help(Text(.dismiss)) } }
@@ -125,30 +126,30 @@ public struct NoticeBanner: View {
                     .foregroundStyle(colors.primary)
             }
         }
-        let action = notice.action.map { action in
-            reading(.action) {
-                Button(action.title) {
-                    action.perform()
-                    complete?()
+        let actions = LayoutThatFits(in: .horizontal, HStackLayout(spacing: spacing), VStackLayout(alignment: .leading, spacing: spacing)) {
+            ForEach(Array(notice.actions.enumerated()), id: \.offset) { offset, action in
+                reading(.action(offset)) {
+                    Button(action.title, role: action.role) {
+                        action.perform()
+                        complete?()
+                    }
                 }
             }
         }
 
         VStack(alignment: .leading, spacing: spacing) {
             HStack(alignment: .top, spacing: spacing) {
-                icon?.font(fonts.heading).foregroundStyle(colors[traits.role])
+                icon?.font(fonts.headline).foregroundStyle(colors[traits.role])
                 title.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 close
             }
             notice.message.map { message in reading(.message) { Text(message).font(fonts.callout).foregroundStyle(colors.secondary) } }
-            notice.progress.map { progress in
-                reading(.progress) { ProgressView(value: progress.value).progressViewStyle(.meter(tone: traits.role)).accessibilityLabel(Text("Loading", bundle: .module)) }
-            }
+            notice.progress.map { progress in reading(.progress) { ProgressView(value: progress.value).progressViewStyle(.meter(tint: traits.role)).accessibilityLabel(Text(.loading)) } }
             details
-            action
+            notice.actions.isEmpty ? nil : actions
         }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.contentPadding).surface(tier, in: theme.surfaceShape(.card)).onChange(
             of: isReading, initial: true
-        ) { overlayContext?.setReadingHeld(isReading) }.onDisappear { overlayContext?.setReadingHeld(false) }.accessibilityElement(children: .contain)
+        ) { overlay?.holdReading(isReading) }.onDisappear { overlay?.holdReading(false) }.accessibilityElement(children: .contain)
     }
 
     private func reading(_ target: ReadingTarget, @ContentBuilder content: () -> some View) -> some View {
@@ -160,32 +161,33 @@ extension NoticeBanner { public init(_ notice: Notice, onDismiss: (@MainActor ()
 
 private struct NoticeOverlayContainer: View {
     let notice: Notice
-    let maxWidth: CGFloat?
 
     @Environment(\.theme) private var theme
-    @Environment(\.noticeMetrics) private var metrics
 
-    var body: some View { NoticeBanner(notice: notice, presentation: .overlay).frame(maxWidth: maxWidth ?? metrics.overlayMaxWidth).padding(theme.spacing.contentPadding) }
+    var body: some View { NoticeBanner(notice: notice, presentation: .overlay).padding(theme.spacing.contentPadding) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var noticeMetrics: NoticeMetrics = .standard }
-
 extension OverlayController {
     @discardableResult public func presentNotice(
-        _ notice: Notice, replacing previous: OverlayHandle<Void>? = nil, lane: OverlayLane = .toast, lifetime: Notice.Lifetime = .automatic, announces: Bool = true, metrics: NoticeMetrics? = nil
-    ) -> OverlayHandle<Void> {
-        let defaults = metrics ?? .standard
+        _ notice: Notice, replacing previous: Overlay.Presentation? = nil, overlay: Overlay = .toast, lifetime: Notice.Lifetime = .automatic, announces: Bool = true, metrics: NoticeMetrics? = nil
+    ) -> Overlay.Presentation {
+        let metrics = metrics ?? scope.environment.configuredTheme.notice
+        let edge: Edge = overlay.placement.point.map { $0.y < 0.5 } == true ? .top : .bottom
         let timeout: Duration? =
-            switch (lifetime, notice.severity, notice.details, notice.progress, notice.action) {
+            switch (lifetime, notice.severity, notice.details, notice.progress, notice.actions.isEmpty) {
             case (.after(let duration), _, _, _, _): duration
-            case (.automatic, .information, nil, nil, nil), (.automatic, .success, nil, nil, nil): defaults.automaticTimeout
+            case (.automatic, .information, nil, nil, true), (.automatic, .success, nil, nil, true):
+                NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled ? nil : metrics.automaticTimeout
             case (.automatic, _, _, _, _), (.persistent, _, _, _, _): nil
             }
-        let descriptor = OverlayDescriptor<Void>(
-            lane: lane, priority: notice.severity.traits.priority, timeout: timeout, transition: .slide(edge: .bottom, offset: defaults.slideOffset),
-            announcement: announces ? notice.announcement : nil)
-        return present(descriptor, replacing: previous) { NoticeOverlayContainer(notice: notice, maxWidth: metrics?.overlayMaxWidth) }
+        let shown = Overlay(overlay) { shown in
+            (shown.priority, shown.timeout, shown.maxWidth) = (notice.severity.traits.priority, timeout, shown.maxWidth ?? .points(metrics.overlayMaxWidth))
+            shown.swipe = shown.swipe ?? Overlay.Swipe(toward: edge == .top ? .top : .trailing)
+            shown.transition = { AnyTransition(SlideTransition.slide(toward: edge, distance: metrics.slideOffset).combined(with: .opacity)) }
+            shown.announcement = announces ? notice.announcement : nil
+        }
+        return present(shown, replacing: previous) { NoticeOverlayContainer(notice: notice) }
     }
 }

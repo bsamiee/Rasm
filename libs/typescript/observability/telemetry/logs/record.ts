@@ -1,13 +1,12 @@
 import { ATTR_CODE_FUNCTION_NAME, ATTR_CODE_STACKTRACE, ATTR_EXCEPTION_MESSAGE, ATTR_EXCEPTION_STACKTRACE, ATTR_EXCEPTION_TYPE, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
-import { Array, Cause, Context, Effect, ErrorReporter, Filter, Formatter, Iterable, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, type Scope, String, Struct, Tracer, Tuple, pipe } from 'effect';
+import { Array, Cause, Config, Context, Effect, ErrorReporter, Filter, Formatter, Iterable, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, type Scope, String, Struct, Tracer, Trie, Tuple, pipe } from 'effect';
+import { HttpTraceContext } from 'effect/http';
 import type { OtlpResource } from 'effect/observability';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const NEEDS_QUOTING = /[\s\p{Cc}"=]/v;
 const INVALID_KEY_CHAR = new RegExp(NEEDS_QUOTING.source, 'gv');
-const VALID_TRACE_ID = /^(?!0{32}$)[\da-f]{32}$/iv;
-const VALID_SPAN_ID = /^(?!0{16}$)[\da-f]{16}$/iv;
 const SEVERITY_NUMBERS: Record.ReadonlyRecord<LogLevel.LogLevel, number> = { All: 0, Trace: 1, Debug: 5, Info: 9, Warn: 13, Error: 17, Fatal: 21, None: 0 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -51,12 +50,9 @@ const LogRecord = {
                     Option.getOrUndefined,
                 ),
                 ...span.pipe(
-                    ancestors,
-                    Iterable.findFirst((candidate) => {
-                        const trace_id = candidate.traceId.padStart(32, '0');
-                        const span_id = candidate.spanId;
-                        return !Context.get(candidate.annotations, Tracer.DisablePropagation) && VALID_TRACE_ID.test(trace_id) && VALID_SPAN_ID.test(span_id) ? Option.some({ trace_id, span_id, trace_flags: candidate.sampled ? '01' : '00' }) : Option.none();
-                    }),
+                    Option.map(HttpTraceContext.toHeaders),
+                    Option.flatMap(HttpTraceContext.w3c),
+                    Option.map(({ traceId, spanId, sampled }) => ({ trace_id: traceId, span_id: spanId, trace_flags: sampled ? '01' : '00' })),
                     Option.getOrUndefined,
                 ),
                 attributes: {
@@ -89,13 +85,32 @@ const LogRecord = {
         ]
             .filter(String.isNonEmpty)
             .join(' '),
+    setting: <A>(name: string, config: (name: string) => Config.Config<A>) =>
+        config(name).pipe(
+            Config.option,
+            Config.map((value) => ({ stated: Option.getOrUndefined(value), refused: [] })),
+            Config.orElse((error) =>
+                Config.String(name).pipe(
+                    Config.option,
+                    Config.map((value) => ({ stated: undefined, refused: [{ setting: `log.${name}`, value, error }] })),
+                ),
+            ),
+            Config.nested('log'),
+        ),
+    warnRefused: (refused: readonly { readonly setting: string; readonly value: Option.Option<string>; readonly error: Config.ConfigError }[] = []) =>
+        Effect.forEach(refused, ({ setting, value, error }) => Effect.logWarning('setting value unrecognized, default kept', Cause.fail(error)).pipe(Effect.annotateLogs({ setting, ...Record.getSomes({ value }) })), { discard: true }),
     layer: <A, E, R>(
         exporters: Layer.Layer<A, E, R>,
-        { loggers, level, filter = {} }: { readonly loggers: readonly (Logger.Logger<unknown, unknown> | Effect.Effect<Logger.Logger<unknown, unknown>, never, Scope.Scope>)[]; readonly level?: LogLevel.LogLevel | undefined; readonly filter?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined },
+        {
+            loggers = [],
+            level,
+            filter = {},
+        }: { readonly loggers?: readonly (Logger.Logger<unknown, unknown> | Effect.Effect<Logger.Logger<unknown, unknown>, never, Scope.Scope>)[] | undefined; readonly level?: LogLevel.LogLevel | undefined; readonly filter?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined },
     ) =>
         Effect.gen(function* () {
             const floor = level ?? (yield* References.MinimumLogLevel);
-            const held = yield* Logger.CurrentLoggers;
+            const currentLoggers = yield* Logger.CurrentLoggers;
+            const levels = Trie.fromIterable(Record.toEntries(filter).map(([scope, minimum]) => [`${scope}.`, minimum] as const));
             const threshold = Record.isEmptyRecord(filter)
                 ? () => floor
                 : (fiber: Logger.Options<unknown>['fiber']) =>
@@ -104,19 +119,8 @@ const LogRecord = {
                               Record.get(fiber.getRef(References.CurrentLogAnnotations), 'scope').pipe(Option.filter(Predicate.isString), Option.toArray),
                               fiber.context.pipe(Context.getOption(Tracer.ParentSpan), ancestors, Iterable.filterMap(Filter.map(Filter.tagged<Tracer.AnySpan, 'Span'>('Span'), Struct.get('name')))),
                           ),
-                          Iterable.findFirst((name) =>
-                              Iterable.findFirst(
-                                  Iterable.unfold(
-                                      Option.some(name),
-                                      Option.map((scope) => {
-                                          const split = scope.lastIndexOf('.');
-                                          return Tuple.make(scope, split === -1 ? Option.none() : Option.some(scope.slice(0, split)));
-                                      }),
-                                  ),
-                                  (scope) => Record.get(filter, scope),
-                              ),
-                          ),
-                          Option.getOrElse(() => floor),
+                          Iterable.findFirst((scope) => Trie.longestPrefixOf(levels, `${scope}.`)),
+                          Option.match({ onNone: () => floor, onSome: ([, minimum]) => minimum }),
                       );
             return Layer.merge(
                 Layer.succeed(References.MinimumLogLevel, Array.min([floor, ...Record.values(filter)], LogLevel.Order)),
@@ -124,7 +128,7 @@ const LogRecord = {
                     Logger.CurrentLoggers,
                     new Set([
                         Logger.make((entry: Logger.Options<unknown>) => {
-                            Iterable.forEach(LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold(entry.fiber)) ? held : Iterable.empty(), (logger) => {
+                            Iterable.forEach(LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold(entry.fiber)) ? currentLoggers : Iterable.empty(), (logger) => {
                                 logger.log(entry);
                             });
                         }),

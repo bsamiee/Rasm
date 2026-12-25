@@ -1,9 +1,9 @@
 import { dirname, join, relative } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { Release } from '@rasm/nx/release';
+import { newestRelease } from '@rasm/nx/release/newest-release';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
-import { Array, Cache, Cause, Console, DateTime, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
+import { runProcess } from '@rasm/process/run';
+import { Array, Cache, Cause, Console, DateTime, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, Semaphore, SemVer, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 import { SwiftPackage } from '#/swift-package';
@@ -13,9 +13,6 @@ import { SwiftPackage } from '#/swift-package';
 const decodeTag = Schema.decodeUnknownResult(Schema.Struct({ tag: Schema.String, version: Schema.SemVerFromString, published: Schema.DateTimeUtcFromString }));
 
 const Requirement = Schema.Struct({ package: Schema.String, url: Schema.String, from: Schema.SemVerFromString });
-const Bound = Schema.Struct({ lowerBound: Schema.SemVerFromString, upperBound: Schema.SemVerFromString });
-const SourceControl = Schema.Struct({ identity: Schema.String, location: Schema.Struct({ remote: NxWorkspace.listOf(Schema.Struct({ urlString: Schema.String })) }), requirement: Schema.Struct({ range: NxWorkspace.listOf(Bound), exact: NxWorkspace.listOf(Schema.SemVerFromString) }) });
-const decodeManifest = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ dependencies: Schema.Array(Schema.Struct({ sourceControl: NxWorkspace.listOf(SourceControl) })) })));
 
 interface Node {
     readonly identity: string;
@@ -36,7 +33,7 @@ const boundOf = ({ url, from }: { readonly url: string; readonly from: string })
 
 const admits =
     (version: SemVer.SemVer) =>
-    ({ lowerBound, upperBound }: typeof Bound.Type): boolean =>
+    ({ lowerBound, upperBound }: Record.ReadonlyRecord<'lowerBound' | 'upperBound', SemVer.SemVer>): boolean =>
         (!SemVer.isPrerelease(version) || ((SemVer.isPrerelease(lowerBound) || SemVer.isPrerelease(upperBound)) && (SemVer.isPrerelease(upperBound) || !version.pipe(SemVer.release, SemVer.equals(upperBound))))) &&
         (SemVer.equals(version, lowerBound) || (SemVer.isGreaterThanOrEqualTo(version, lowerBound) && SemVer.isLessThan(version, upperBound)));
 
@@ -52,37 +49,41 @@ const upgrade = executor(
         description:
             'Moves each remote requirement of Package.swift with a range up to the next major or minor to the highest semver tag of its repository inside the ranges every other package of the resolved graph states for it, holding and reporting a requirement whose newer tags a dependent excludes, updates Package.resolved via swift package update, and resolves Xcode container package dependencies',
     }),
-    function* ({ packages, requirements, containers, dryRun }, { root }) {
+    function* ({ packages, requirements, containers, dryRun }, { root, parallel, nxJsonConfiguration }) {
         const fs = yield* FileSystem.FileSystem;
-        const scratch = (folder: string) => SwiftPackage.scratch(NxWorkspace.cacheRoot(root), folder);
+        const lookups = Semaphore.makeUnsafe(parallel);
+        const scratch = (folder: string) => SwiftPackage.scratch(NxWorkspace.cacheRoot(root, nxJsonConfiguration), folder);
         const uniqueRequirements = Array.dedupeWith(requirements, (left, right) => left.package === right.package && left.url === right.url && SemVer.equals(left.from, right.from));
         const tagCache = yield* Cache.make({
             capacity: Number.POSITIVE_INFINITY,
-            lookup: Effect.fnUntraced(function* (url: string) {
-                const bare = yield* fs.makeTempDirectoryScoped();
-                yield* run(['git', 'init', '--quiet', '--bare', bare], { cwd: root });
-                yield* run(['git', '-C', bare, 'fetch', '--quiet', '--depth=1', '--filter=tree:0', '--no-tags', url, 'refs/tags/*:refs/tags/*'], { cwd: root });
-                const { stdout } = yield* run(['git', '-C', bare, 'for-each-ref', '--format=%(refname:strip=2)%09%(creatordate:iso-strict)', 'refs/tags'], { cwd: root });
-                return Array.filterMap(stdout.matchAll(/^(?<tag>v?(?<version>\S+))\t(?<published>\S+)$/gmv), ({ groups }) => decodeTag(groups));
-            }, Effect.scoped),
+            lookup: Effect.fnUntraced(
+                function* (url: string) {
+                    const bare = yield* fs.makeTempDirectoryScoped();
+                    yield* runProcess(['git', 'init', '--quiet', '--bare', bare], { cwd: root });
+                    yield* runProcess(['git', '-C', bare, 'fetch', '--quiet', '--depth=1', '--filter=tree:0', '--no-tags', url, 'refs/tags/*:refs/tags/*'], { cwd: root });
+                    const { stdout } = yield* runProcess(['git', '-C', bare, 'for-each-ref', '--format=%(refname:strip=2)%09%(creatordate:iso-strict)', 'refs/tags'], { cwd: root });
+                    return Array.filterMap(stdout.matchAll(/^(?<tag>v?(?<version>\S+))\t(?<published>\S+)$/gmv), ({ groups }) => decodeTag(groups));
+                },
+                lookups.withPermit,
+                Effect.scoped,
+            ),
         });
         const graphCache = yield* Cache.make({
             capacity: Number.POSITIVE_INFINITY,
             lookup: Effect.fnUntraced(function* (folder: string) {
                 const work = yield* fs.makeTempDirectoryScoped();
-                const graph = yield* runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), 'show-dependencies', '--format', 'json'], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => decodeGraph(stdout)));
-                const dump = ({ identity, path }: Node) =>
-                    run(['swift', 'package', '--package-path', path, '--scratch-path', join(work, identity), 'dump-package'], { cwd: root }).pipe(
-                        Effect.flatMap(({ stdout }) => decodeManifest(stdout)),
-                        Effect.map(({ dependencies }) => dependencies.flatMap(Struct.get('sourceControl'))),
-                    );
+                const graph = yield* runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), 'show-dependencies', '--format', 'json'], { cwd: root }).pipe(
+                    lookups.withPermit,
+                    Effect.flatMap(({ stdout }) => decodeGraph(stdout)),
+                );
+                const remotes = ({ identity, path }: Node) => lookups.withPermit(SwiftPackage.remoteDependencies(path, { cwd: root, scratch: join(work, identity) }));
                 const [stated, dependents] = yield* Effect.all(
                     [
-                        dump(graph),
+                        remotes(graph),
                         Effect.forEach(
                             Array.dedupeWith(graph.dependencies.flatMap(descendants), (left, right) => left.identity === right.identity),
-                            (node) => Effect.map(dump(node), (held) => held.flatMap(({ identity, requirement: { range, exact } }) => [...range, ...exact.map((version) => ({ lowerBound: version, upperBound: version }))].map((bound) => ({ ...bound, identity, dependent: `${node.identity} ${node.version}` })))),
-                            { concurrency: 16 },
+                            (node) => Effect.map(remotes(node), (held) => held.flatMap(({ identity, requirement: { range, exact } }) => [...range, ...exact.map((version) => ({ lowerBound: version, upperBound: version }))].map((bound) => ({ ...bound, identity, dependent: `${node.identity} ${node.version}` })))),
+                            { concurrency: 'unbounded' },
                         ),
                     ],
                     { concurrency: 'unbounded' },
@@ -98,11 +99,11 @@ const upgrade = executor(
                 const bounds = graph.get(url) ?? [];
                 const file = join(root, folder, 'Package.swift');
                 const stated = SemVer.format(from);
-                const fitting = Release.selectNewest(
-                    from,
+                const fitting = newestRelease(
                     tags.filter(({ version }) => !SemVer.isGreaterThan(version, from) || bounds.every(admits(version))),
+                    from,
                 );
-                const capped = Option.flatMap(Release.selectNewest(from, tags), ({ tag, version }) =>
+                const capped = Option.flatMap(newestRelease(tags, from), ({ tag, version }) =>
                     Option.map(
                         Option.liftPredicate(bounds.filter(version.pipe(admits, Predicate.not)), Array.isReadonlyArrayNonEmpty),
                         (caps) => `tag ${tag} is excluded by ${caps.map(({ dependent, lowerBound, upperBound }) => `${dependent} states ${SemVer.equals(lowerBound, upperBound) ? SemVer.format(lowerBound) : `${SemVer.format(lowerBound)}..<${SemVer.format(upperBound)}`}`).join(', ')}`,
@@ -116,7 +117,7 @@ const upgrade = executor(
                     }),
                 };
             }),
-            { concurrency: 16 },
+            { concurrency: 'unbounded' },
         );
         const moves = Array.getSomes(plans.map(Struct.get('move')));
         const sources = yield* Effect.forEach(Record.toEntries(Array.groupBy(moves, Struct.get('file'))), ([file, moved]) => Effect.map(fs.readFileString(file), (text) => ({ file, text, moved })));

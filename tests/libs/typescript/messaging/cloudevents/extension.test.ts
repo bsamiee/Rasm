@@ -20,11 +20,12 @@ it.each([
     [Extension.Correlation, Extension.Correlation.write({ correlationid: 'request-9', causationid: 'evt-2' })],
     [Extension.Severity, Extension.Severity.write({ severitynumber: 0, severitytext: 'INFO' })],
     [Extension.Deprecation, Extension.Deprecation.write({ deprecated: true, deprecationsunset: DateTime.makeUnsafe('2027-01-01T00:00:00.000Z') })],
+    [Extension.Descriptor, Extension.Descriptor.write({ describedby: 'HTTPS://registry.example/descriptors/pump7?v=2' })],
     [Extension.OpcUa, Extension.OpcUa.write({ opcuastatus: -2_147_483_648 })],
     [Extension.Verifiability, Extension.Verifiability.write({ dssematerial: Uint8Array.of(0, 255, 16) })],
 ] as const)('reads extension %# back from typed and from text attributes, then omits it alone', (extension, write) => {
     const written = Result.getOrThrow(write(event));
-    const received = Result.flatMap(ProtocolBinding.http.encode(written), ({ headers }) => ProtocolBinding.http.decode(headers)).pipe(Result.getOrThrow, Array.getUnsafe(0));
+    const received = Result.flatMap(ProtocolBinding.http.encode(written), ({ headers }) => ProtocolBinding.http.decode({ headers })).pipe(Result.getOrThrow, Array.getUnsafe(0));
     assert.notDeepEqual(written.extensions, event.extensions);
     [written, received].map((carrier) => assertSome(Result.getOrThrow<Option.Option<unknown>, CloudEventError>(extension.read(carrier)), Struct.omit(written.extensions, ['region'])));
     assert.deepStrictEqual(Result.getOrThrow(extension.omit(received)).extensions, event.extensions);
@@ -39,6 +40,8 @@ it.each([
     { extension: Extension.Sampling, extensions: { sampledrate: 0 }, subject: 'sampledrate' },
     { extension: Extension.Correlation, extensions: { correlationid: '' }, subject: 'correlationid,causationid' },
     { extension: Extension.Severity, extensions: { severitynumber: -1 }, subject: 'severitynumber,severitytext' },
+    { extension: Extension.Descriptor, extensions: { describedby: 'https://registry.example/descriptors/pump7#v2' }, subject: 'describedby' },
+    { extension: Extension.Descriptor, extensions: { describedby: 'urn:example:pump7' }, subject: 'describedby' },
     { extension: Extension.AuthContext, extensions: { authid: 'principal' }, subject: 'authtype,authid,authclaims' },
 ])('refuses malformed or partial $subject rather than treating it as absent', ({ extension, extensions, subject }) => {
     const malformed = Result.getOrThrow(event.with({ extensions }));

@@ -3,7 +3,8 @@ internal import Carbon.OpenScripting
 public import CasePaths
 internal import CasePathsCore
 public import CoreServices.AE
-public import Encoding
+internal import Darwin
+internal import Encoding
 internal import Files
 public import Foundation
 internal import OrderedCollections
@@ -119,11 +120,11 @@ public struct ScriptingDictionary: Encodable, Sendable {
         fileprivate var isDirect: Bool { code == AEKeyword(keyDirectObject) }
         fileprivate var acceptsText: Bool { types.contains(.primitive(.text)) || types.contains(.primitive(.any)) }
 
-        public func encode(to encoder: any Encoder) throws(EncodingError) {
+        public func encode(to encoder: any Encoder) throws(any Error) {
             var fields = encoder.container(keyedBy: Field.self)
-            try fields.encodeField(name, forKey: .name)
-            try fields.encodeField(code.codeString, forKey: .code)
-            try fields.encodeField(respondsTo.isEmpty ? nil : respondsTo, forKey: .respondsTo)
+            try fields.encode(name, forKey: .name)
+            try fields.encode(code.codeString, forKey: .code)
+            try fields.encodeIfPresent(respondsTo.isEmpty ? nil : respondsTo, forKey: .respondsTo)
         }
     }
 
@@ -175,6 +176,15 @@ public struct ScriptingDictionary: Encodable, Sendable {
                 parameters: [.direct(([.primitive(.specifier)], false)), Term(name: "to", code: AEKeyword(keyAEData), types: [.primitive(.any)])])
         ]
 
+        fileprivate static let required: [Self] = [
+            Self(name: "open", eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEOpenDocuments), parameters: [.direct(([.primitive(.file)], true))]),
+            Self(name: "print", eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEPrintDocuments), parameters: [.direct(([.primitive(.file)], true))]),
+            Self(name: "reopen", eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication), parameters: []),
+            Self(
+                name: "quit", eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEQuitApplication),
+                parameters: [Term(name: "saving", code: AEKeyword(keyAESaveOptions), types: [.primitive(.any)], isOptional: true)])
+        ]
+
         public let name: String
         public let eventClass: AEEventClass
         public let eventID: AEEventID
@@ -185,14 +195,12 @@ public struct ScriptingDictionary: Encodable, Sendable {
 
         var code: UInt64 { UInt64(eventClass: eventClass, eventID: eventID) }
 
-        public func encode(to encoder: any Encoder) throws(EncodingError) {
-            try EncodingError.converting(name, at: encoder.codingPath) {
-                var fields = encoder.container(keyedBy: Field.self)
-                try fields.encode(name, forKey: .name)
-                try fields.encode(code.codeString, forKey: .code)
-                try fields.encode(parameters.map(ParameterSummary.init), forKey: .parameters)
-                try fields.encodeIfPresent(result.map(ResultSummary.init), forKey: .result)
-            }
+        public func encode(to encoder: any Encoder) throws(any Error) {
+            var fields = encoder.container(keyedBy: Field.self)
+            try fields.encode(name, forKey: .name)
+            try fields.encode(code.codeString, forKey: .code)
+            try fields.encode(parameters.map(ParameterSummary.init), forKey: .parameters)
+            try fields.encodeIfPresent(result.map(ResultSummary.init), forKey: .result)
         }
     }
 
@@ -217,7 +225,10 @@ public struct ScriptingDictionary: Encodable, Sendable {
         }
     }
 
+    static let undeclared = Result { () throws(ApplicationError) in try Self(XMLDocument(rootElement: XMLElement(name: Kind.dictionary.rawValue))) }
+
     public let commands: [Command]
+    var isDynamic = false
     let types: Scope
     let properties: Scope
     let enumerators: Scope
@@ -241,7 +252,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
         let root: XMLElement =
             switch document.rootElement() {
             case let root? where root.dictionaryKind == .dictionary: root
-            case .some, nil: throw .init(.invalidDefinition)
+            case .some, nil: throw .invalidDefinition
             }
         let dictionaries: [[XMLElement]] = sequence(first: [root]) { (level: [XMLElement]) -> [XMLElement]? in level.flatMap { dictionary in dictionary.elements(.dictionary) } }.prefix { level in
             !level.isEmpty
@@ -303,15 +314,13 @@ public struct ScriptingDictionary: Encodable, Sendable {
         self.enumerations = enumerations
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(commands, at: encoder.codingPath) {
-            var listing = encoder.container(keyedBy: Kind.self)
-            try listing.encode(commands.filter { command in !command.isHidden }, forKey: .command)
-            try declarations.forEach { kind, terms in try listing.encode(terms.filter { term in !term.isHidden }, forKey: kind) }
-            var derived = encoder.container(keyedBy: Field.self)
-            try derived.encodeIfPresent(command(.script)[case: \.success], forKey: .script)
-            try derived.encodeIfPresent(commands.first { command in command.eventClass == AEEventClass(kCoreEventClass) && command.eventID == AEEventID(kAEOpenDocuments) }, forKey: .open)
-        }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var listing = encoder.container(keyedBy: Kind.self)
+        try listing.encode(commands.filter { command in !command.isHidden }, forKey: .command)
+        try declarations.forEach { kind, terms in try listing.encode(terms.filter { term in !term.isHidden }, forKey: kind) }
+        var derived = encoder.container(keyedBy: Field.self)
+        try derived.encodeIfPresent(Result { () throws(ApplicationError) in try command(.script) }[case: \.success], forKey: .script)
+        try derived.encodeIfPresent(commands.first { command in command.eventClass == AEEventClass(kCoreEventClass) && command.eventID == AEEventID(kAEOpenDocuments) }, forKey: .open)
     }
 }
 
@@ -325,35 +334,34 @@ extension ScriptingDictionary {
         try await NSAppleEventDescriptor.send(.event(class: AEEventClass(kASAppleScriptSuite), id: getScriptingDefinitionEventID, target: target), within: deadline) { reply throws(ApplicationError) in
             switch reply.coerce(toDescriptorType: DescType(typeUTF8Text)) {
             case let text? where !text.data.isEmpty: text.data
-            case .some, nil: throw .init(.invalidDefinition)
+            case .some, nil: throw .invalidDefinition
             }
         }
     }
 
-    @concurrent static func definition(terminology bundle: URL) async throws(ApplicationError) -> Data? {
-        try await withTaskExecutorPreference(appleEventQueue) { () throws(ApplicationError) -> Data? in
+    static func definition(terminology bundle: URL) async throws(ApplicationError) -> Data? {
+        try await blocking { () throws(ApplicationError) in
             var copied: Unmanaged<CFData>?
             let status = unsafe OSACopyScriptingDefinitionFromURL(bundle as CFURL, Int32(kOSAModeNull), &copied)
             let definition = unsafe copied?.takeRetainedValue() as Data?
             return switch status {
             case noErr: definition
             case OSStatus(resNotFound): nil
-            case let status: throw .init(.osa(AppleEventStatus(status)))
+            case let status: throw .osa(AppleEventStatus(status))
             }
         }
     }
 
     // --- [TERMS]
 
-    static func resolve(_ name: String, in scopes: [Scope]) -> Result<Term, AggregateError<ApplicationError>> {
+    static func resolve(_ name: String, in scopes: [Scope]) -> Result<Term, ApplicationError> {
         let named = scopes.firstNonNil { scope in scope.byName[name] } ?? []
         let code = FourCharCode(codeString: name)
         let terms = named.isEmpty ? code.flatMap { code in scopes.firstNonNil { scope in scope.byCode[code] } } ?? [] : named
         let matches = named.isEmpty ? [code].compactMap(\.self) : OrderedSet(named.map(\.code)).elements
-        let resolved = SearchError.single(matches, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.codeString).map { code in
+        return SearchError.single(matches, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.codeString).map { code in
             Term(name: name, code: code, types: Set(terms.flatMap(\.types)), isList: terms.contains(where: \.isList))
-        }
-        return AggregateError.lift(resolved) { miss in ApplicationError(.unmatched(miss)) }
+        }.mapError(ApplicationError.unmatched)
     }
 
     static func name(of code: FourCharCode, in scopes: [Scope]) -> String {
@@ -382,12 +390,12 @@ extension ScriptingDictionary {
 
     // --- [COMMANDS]
 
-    public func command(_ query: Command.Query, taking arguments: Set<String> = []) -> Result<Command, AggregateError<ApplicationError>> {
+    public func command(_ query: Command.Query, taking arguments: Set<String> = []) throws(ApplicationError) -> Command {
+        let tiers = [Command.language, commands, Command.required]
         let (named, kind, text): ([[Command]], String, String?) =
             switch query {
-            case .name(let name): ([Command.language, commands].map { $0.filter { command in command.name == name || command.synonyms.contains(name) } }, "command", query.description)
-            case .event(let eventClass, let eventID):
-                ([Command.language, commands].map { $0.filter { command in command.eventClass == eventClass && command.eventID == eventID } }, "command", query.description)
+            case .name(let name): (tiers.map { $0.filter { command in command.name == name || command.synonyms.contains(name) } }, "command", query.description)
+            case .event(let eventClass, let eventID): (tiers.map { $0.filter { command in command.eventClass == eventClass && command.eventID == eventID } }, "command", query.description)
             case .script: (scripts, query.description, nil)
             }
         let takes = { (command: Command) -> Bool in
@@ -400,51 +408,43 @@ extension ScriptingDictionary {
         }
         let found: [Command] = named.lazy.map { tier in tier.filter(takes) }.first { taking in !taking.isEmpty } ?? []
         let subject = arguments.isEmpty ? kind : "\(kind) (\(arguments.sorted().joined(separator: ", ")))"
-        return AggregateError.lift(
-            SearchError.single(
-                found, subject: subject, query: text,
-                candidates: named.joined().isEmpty
-                    ? OrderedSet((Command.language + commands).filter { command in takes(command) && !command.isHidden }.map(\.name)).elements
-                    : Scope(named.joined().flatMap(\.parameters)).visibleNames, named: \.code.codeString)
-        ) { miss in ApplicationError(.unmatched(miss)) }
+        return try SearchError.single(
+            found, subject: subject, query: text,
+            candidates: named.joined().isEmpty
+                ? OrderedSet(tiers.joined().filter { command in takes(command) && !command.isHidden }.map(\.name)).elements : Scope(named.joined().flatMap(\.parameters)).visibleNames,
+            named: \.code.codeString
+        ).mapError(ApplicationError.unmatched).get()
     }
 
-    public func send(
-        _ query: Command.Query, arguments: [String: AppleEventValue], target: sending NSAppleEventDescriptor, within deadline: Duration? = nil, activation: Activation = .preserveForeground
-    ) async throws(AggregateError<ApplicationError>) -> AppleEventValue {
-        try await send(command(query, taking: Set(arguments.keys)).get(), arguments: arguments, target: target, within: deadline, activation: activation)
+    func send(
+        _ resolved: Command, _ arguments: [String: AppleEventValue], to pid: pid_t, by deadline: ContinuousClock.Instant?, activation: Activation
+    ) async throws(ApplicationError) -> AppleEventValue {
+        try await NSAppleEventDescriptor.send(
+            event(resolved, arguments, to: pid, activation: activation), within: deadline.map { instant in ContinuousClock.now.duration(to: instant) },
+            formatOffending: { object in
+                switch Result(catching: { try JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601).encode(AppleEventValue(object, in: self)) }) {
+                case .success(let data): String(validating: data, as: UTF8.self)
+                case .failure(let error): error.localizedDescription
+                }
+            }, reading: { reply in AppleEventValue(reply, in: self) })
     }
 
-    public func send(
-        _ resolved: Command, arguments: [String: AppleEventValue], target: sending NSAppleEventDescriptor, within deadline: Duration? = nil, activation: Activation = .preserveForeground
-    ) async throws(AggregateError<ApplicationError>) -> AppleEventValue {
+    func event(_ resolved: Command, _ arguments: [String: AppleEventValue], to pid: pid_t, activation: Activation) throws(ApplicationError) -> sending NSAppleEventDescriptor {
         let scopes = [Scope(resolved.parameters)]
-        let parameters: [(AEKeyword, NSAppleEventDescriptor)] = try AggregateError.traverse(arguments.sorted { left, right in left.key < right.key }) { key, value in
-            Result { () throws(AggregateError<ApplicationError>) in
-                let term = try Self.resolve(key, in: scopes).get()
-                return (term.code, try value.descriptor(as: term.types, in: self))
-            }
-        }.get()
-        let event = NSAppleEventDescriptor.event(class: resolved.eventClass, id: resolved.eventID, target: target, parameters: parameters, attributes: [(AEKeyword(keySubjectAttr), .null())])
+        let parameters: [(AEKeyword, NSAppleEventDescriptor)] = try arguments.sorted { left, right in left.key < right.key }.mapCollectingErrors { key, value throws(ApplicationError) in
+            let term = try Self.resolve(key, in: scopes).get()
+            return (term.code, try value.descriptor(as: term.types, in: self))
+        }
+        let event = NSAppleEventDescriptor.event(
+            class: resolved.eventClass, id: resolved.eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters, attributes: [(AEKeyword(keySubjectAttr), .null())])
         let direct = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))
-        let permitted =
-            switch (activation, resolved.eventClass, resolved.eventID, direct?.forKeyword(AEKeyword(keyAEKeyForm))?.enumCodeValue, direct?.forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue) {
-            case (.preserveForeground, AEEventClass(kAEMiscStandards), AEEventID(kAEActivate), _, _),
-                (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pIsFrontProcess)),
-                (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pProperties))
-            where event.paramDescriptor(forKeyword: AEKeyword(keyAEData))?.forKeyword(FourCharCode(pIsFrontProcess)) != nil: throw AggregateError(first: ApplicationError(.activating))
-            default: event
-            }
-        do throws(ApplicationError) {
-            return try await NSAppleEventDescriptor.send(
-                permitted, within: deadline,
-                formatOffending: { object in
-                    switch Result(catching: { try JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601).encode(AppleEventValue(object, in: self)) }) {
-                    case .success(let data): String(validating: data, as: UTF8.self)
-                    case .failure(let error): error.localizedDescription
-                    }
-                }, reading: { reply in AppleEventValue(reply, in: self) })
-        } catch { throw AggregateError(first: error) }
+        return switch (activation, resolved.eventClass, resolved.eventID, direct?.forKeyword(AEKeyword(keyAEKeyForm))?.enumCodeValue, direct?.forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue) {
+        case (.preserveForeground, AEEventClass(kAEMiscStandards), AEEventID(kAEActivate), _, _),
+            (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pIsFrontProcess)),
+            (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pProperties))
+        where event.paramDescriptor(forKeyword: AEKeyword(keyAEData))?.forKeyword(FourCharCode(pIsFrontProcess)) != nil: throw .activating
+        default: event
+        }
     }
 }
 

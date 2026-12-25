@@ -1,9 +1,8 @@
+import type { Face } from '@rasm/harfbuzz/face';
+import { Locale } from '@rasm/icu/icu4x';
 import { Array, BigDecimal, Data, Effect, Iterable, Option, Order, Predicate, pipe, Record, Schema, SchemaGetter, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
-import type { Face } from 'harfbuzzjs/face';
-import { Locale } from 'icu';
 import { MacEncodings } from '#/font/mac-encodings';
-import type { Tables } from '#/font/tables';
 import { Tag } from '#/font/tag';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -14,6 +13,7 @@ const UTF8_ENCODER = new TextEncoder();
 const FIXED = 2 ** 16;
 const POSTSCRIPT_LIMIT = 127;
 const UNDETERMINED = Locale.unknown().language;
+const FONT_SPECIFIC = 256;
 const UNICODE = 0;
 const MACINTOSH = 1;
 const WINDOWS = 3;
@@ -40,7 +40,9 @@ const PAIRS = new Map<keyof typeof MacEncodings, TextDecoder>([
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyMap<string, string>> }> {
+type NameRecord = Record.ReadonlyRecord<'platformId' | 'encodingId' | 'languageId' | 'nameId', number> & { readonly data: Uint8Array };
+
+class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyMap<string, string>> }> {
     static readonly ids = { family: [16, 1], style: [17, 2], fullName: [4], version: [5], postscriptName: [6], prefix: [25] } as const satisfies Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<number>>;
     static readonly spelled = (value: number) => {
         const unit = BigDecimal.fromNumberUnsafe(FIXED);
@@ -53,21 +55,23 @@ class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyM
         );
     };
     static readonly #Descriptor = Schema.TemplateLiteralParser([
-        Schema.String.check(Schema.makeFilter((text) => Number.isFinite(Number(text)) && Names.spelled(Number(text)) === text, { expected: '16.16 coordinate in its shortest decimal spelling' })).pipe(Schema.decodeTo(Schema.Finite, { decode: SchemaGetter.Number(), encode: SchemaGetter.transform(Names.spelled) })),
+        Schema.String.check(Schema.makeFilter((text) => Number.isFinite(Number(text)) && FontNames.spelled(Number(text)) === text, { expected: '16.16 coordinate in its shortest decimal spelling' })).pipe(
+            Schema.decodeTo(Schema.Finite, { decode: SchemaGetter.Number(), encode: SchemaGetter.transform(FontNames.spelled) }),
+        ),
         Tag,
     ]);
     static readonly Generated = Schema.TemplateLiteralParser([
         Schema.String.check(Schema.isPattern(/^[^_]+$/v)),
         '_',
-        Schema.String.pipe(Schema.decodeTo(Schema.Array(Names.#Descriptor).check(Schema.isMinLength(1)), { decode: SchemaGetter.split({ separator: '_' }), encode: SchemaGetter.transform(Array.join('_')) })),
+        Schema.String.pipe(Schema.decodeTo(Schema.Array(FontNames.#Descriptor).check(Schema.isMinLength(1)), { decode: SchemaGetter.split({ separator: '_' }), encode: SchemaGetter.transform(Array.join('_')) })),
     ]).pipe(
         Schema.decodeTo(Schema.Struct({ prefix: Schema.String, variations: Schema.Record(Schema.String, Schema.Finite) }), {
             decode: SchemaGetter.transform(([prefix, , descriptors]) => ({ prefix, variations: Record.fromIterableWith(descriptors, ([value, tag]) => [tag, value]) })),
             encode: SchemaGetter.transform(({ prefix, variations }) => [prefix, '_', Record.collect(variations, (tag, value) => [value, tag] as const)] as const),
         }),
     );
-    static readonly of = (handle: Face, records: readonly (typeof Tables.NameRecord.Type)[]) =>
-        new Names({
+    static readonly of = (handle: Face, records: readonly NameRecord[]) =>
+        new FontNames({
             strings: new Map(
                 Map.groupBy(
                     Array.sortWith(
@@ -93,10 +97,10 @@ class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyM
         return [primary, script, region];
     });
     static readonly #closest = (stated: Iterable<string>, wanted: string) =>
-        Option.flatMap(Names.#subtags(wanted), (subtags) =>
+        Option.flatMap(FontNames.#subtags(wanted), (subtags) =>
             pipe(
                 Array.fromIterable(stated).flatMap((language) =>
-                    Names.#subtags(language).pipe(
+                    FontNames.#subtags(language).pipe(
                         Option.map((own) => ({ language, shared: Array.takeWhile(Array.zip(own, subtags), ([left, right]) => left === right).length })),
                         Option.toArray,
                     ),
@@ -106,13 +110,13 @@ class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyM
             ),
         );
 
-    find(kind: keyof typeof Names.ids, language?: string) {
-        return Array.findFirst(Names.ids[kind], (id) => this.findById(id, language));
+    find(kind: keyof typeof FontNames.ids, language?: string) {
+        return Array.findFirst(FontNames.ids[kind], (id) => this.findById(id, language));
     }
     findById(id: number | undefined, language?: string) {
         return Option.flatMapNullishOr(Option.fromUndefinedOr(id), (key) => this.strings.get(key)).pipe(
             Option.flatMap((byLanguage) => {
-                const candidates = Iterable.map(Array.append(Array.fromNullishOr(language), 'en'), (wanted) => Names.#closest(byLanguage.keys(), wanted));
+                const candidates = Iterable.map(Array.append(Array.fromNullishOr(language), 'en'), (wanted) => FontNames.#closest(byLanguage.keys(), wanted));
                 return Option.firstSomeOf(candidates).pipe(
                     Option.orElse(() => Option.fromIterable(byLanguage.keys())),
                     Option.flatMapNullishOr((chosen) => byLanguage.get(chosen)),
@@ -126,17 +130,17 @@ class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyM
             Option.filter(String.isNonEmpty),
         );
     }
-    namedInstance({ subfamilyNameId, postscriptNameId }: typeof Tables.NamedInstance.Type) {
+    namedInstance({ subfamilyNameId, postscriptNameId }: ReturnType<Face['namedInstances']>[number]) {
         return Effect.gen({ self: this }, function* () {
             const style = this.findById(subfamilyNameId);
-            const stated = Option.flatMap(postscriptNameId, (id) => this.findById(id));
+            const stated = this.findById(postscriptNameId === 6 || (postscriptNameId ?? 0) >= FONT_SPECIFIC ? postscriptNameId : undefined);
             const postscriptName = yield* Option.match(stated, { onSome: () => Effect.succeed(stated), onNone: () => Option.match(style, { onNone: () => Effect.succeedNone, onSome: (given) => this.generated(given) }) });
             return { names: { postscriptName, fullName: Option.map(Option.all([this.find('family'), style]), Array.join(' ')), style }, keys: Array.getSomes([postscriptName, Option.map(Option.all([this.find('postscriptName'), Option.map(style, (given) => given.replaceAll(' ', '-'))]), Array.join('_'))]) };
         });
     }
     generated(style: string | Record.ReadonlyRecord<string, number>) {
         return Digest.Digest.use((digest) =>
-            Option.flatMap(this.prefix(), (prefix) => Option.map(Predicate.isString(style) ? Option.some(`${prefix}-${style.replaceAll(NON_ALPHANUMERIC, '')}`) : Schema.encodeOption(Names.Generated)({ prefix, variations: style }), (name) => ({ prefix, name }))).pipe(
+            Option.flatMap(this.prefix(), (prefix) => Option.map(Predicate.isString(style) ? Option.some(`${prefix}-${style.replaceAll(NON_ALPHANUMERIC, '')}`) : Schema.encodeOption(FontNames.Generated)({ prefix, variations: style }), (name) => ({ prefix, name }))).pipe(
                 Option.map(({ prefix, name }) =>
                     name.length > POSTSCRIPT_LIMIT
                         ? digest.digestHex(Digest.sha1, UTF8_ENCODER.encode(name)).pipe(
@@ -161,7 +165,7 @@ const MAC = Record.map(MacEncodings, ({ characters, leads }, script) => {
             Option.match(Option.all({ pairs, lead }), { onSome: ({ pairs: decoder, lead: first }) => [Option.none(), decoder.decode(Uint8Array.of(first, byte))] as const, onNone: () => (leads.has(byte) ? ([Option.some(byte), ''] as const) : ([Option.none(), characters.charAt(byte)] as const)) }),
         )[1].join('');
 });
-const PLATFORMS = new Map<number, (record: typeof Tables.NameRecord.Type) => Option.Option<(data: Uint8Array) => string>>([
+const PLATFORMS = new Map<number, (record: NameRecord) => Option.Option<(data: Uint8Array) => string>>([
     [UNICODE, () => Option.some(utf16)],
     [MACINTOSH, ({ encodingId, languageId }) => Option.map(Option.fromUndefinedOr(MAC_SCRIPTS.get(encodingId)), (script) => MAC[script === 'ROMAN' ? (ROMAN_LANGUAGES.get(languageId) ?? script) : script])],
     [WINDOWS, ({ encodingId }) => (WINDOWS_UNICODE.has(encodingId) ? Option.some(utf16) : Option.none())],
@@ -169,4 +173,4 @@ const PLATFORMS = new Map<number, (record: typeof Tables.NameRecord.Type) => Opt
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Names };
+export { FontNames };

@@ -1,16 +1,18 @@
 public import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
-internal import CasePaths
 internal import CasePathsCore
 internal import Concurrency
+internal import Containers
 public import CoreGraphics
 public import Foundation
+public import IdentifiedCollections
+internal import MemberwiseInit
 public import Processes
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct WindowIdentity: Equatable, Sendable {
+@MemberwiseInit(.public) public struct WindowIdentity: Equatable, Sendable {
     public let ownerPID: pid_t
     public let process: ProcessInstance?
     public let title: String?
@@ -18,29 +20,71 @@ public struct WindowIdentity: Equatable, Sendable {
     public let subrole: NSAccessibility.Subrole?
     public let tabGroupID: String?
     public let documentURL: URL?
+}
 
-    package init(ownerPID: pid_t, process: ProcessInstance?, title: String?, role: NSAccessibility.Role?, subrole: NSAccessibility.Subrole?, tabGroupID: String?, documentURL: URL?) {
-        (self.ownerPID, self.process, self.title, self.role, self.subrole, self.tabGroupID, self.documentURL) = (ownerPID, process, title, role, subrole, tabGroupID, documentURL)
+private struct WindowReads: Sendable {
+    var attributes: [CGWindowID: AXUIElement.Attributes] = [:]
+    var shown: [Set<CGWindowID>] = []
+    var separate: Set<CGWindowID> = []
+}
+
+struct TabGroups<Element: Hashable & Sendable>: Sendable {
+    enum Bar: Equatable, Sendable {
+        case absent
+        case shown(Element)
     }
-}
 
-@CasePathable @dynamicMemberLookup private enum TabMembership: Sendable {
-    case separate
-    case complete(Set<CGWindowID>)
-    case linked(Set<CGWindowID>)
-    case identified(String)
-}
+    private var bars: (listed: Set<CGWindowID>, read: [CGWindowID: Bar]) = ([], [:])
+    private var members: BoundedCache<Element, Set<CGWindowID>>
 
-private struct WindowRead: Sendable {
-    let attributes: AXAttributeBatch
-    let tabs: TabMembership?
+    init(capacity: Int) { members = BoundedCache(capacity: capacity) }
+
+    func bars(of listed: Set<CGWindowID>) -> [CGWindowID: Bar] { bars.listed == listed ? bars.read : [:] }
+
+    mutating func settle(_ read: [CGWindowID: Bar], of listed: Set<CGWindowID>) -> [Set<CGWindowID>] {
+        bars = (listed, read)
+        let showing: [Element: Set<CGWindowID>] = read.reduce(into: [:]) { groups, entry in
+            switch entry.value {
+            case .shown(let group): groups[group, default: []].insert(entry.key)
+            case .absent: ()
+            }
+        }
+        let left = members.removeAll { group, held in showing[group] != nil || !held.isDisjoint(with: read.keys) }.map { group, held in (group, held.subtracting(read.keys)) }
+        let settled = Dictionary(uniqueKeysWithValues: left).merging(showing) { held, shown in held.union(shown) }.filter { _, held in !held.isEmpty }
+        settled.forEach { group, held in members.insert(held, forKey: group) }
+        return showing.keys.compactMap { group in settled[group] }
+    }
+
+    static func keys(of shown: [Set<CGWindowID>], apart separate: Set<CGWindowID>, in desired: Set<CGWindowID>, retaining prior: [CGWindowID: String]) -> [CGWindowID: String] {
+        let shown = shown.map { group in group.intersection(desired) }.filter { group in !group.isEmpty }
+        let placed: Set<CGWindowID> = shown.reduce(separate) { known, group in known.union(group) }
+        let remembered: [(holders: [Set<CGWindowID>], free: Set<CGWindowID>)] = [String: [(key: CGWindowID, value: String)]](grouping: prior, by: \.value).values.map { entries in
+            let members = Set(entries.map(\.key))
+            return (shown.filter { group in !group.isDisjoint(with: members) }, members.subtracting(placed))
+        }
+        let joined = shown.map { group in remembered.reduce(group) { held, entry in entry.holders == [group] ? held.union(entry.free) : held } }
+        let hidden = remembered.filter { entry in entry.holders.count != 1 && !entry.free.isEmpty }.map(\.free)
+        let ordered: [[CGWindowID]] = (joined + hidden).map { members in members.sorted() }.sorted { (lhs: [CGWindowID], rhs: [CGWindowID]) -> Bool in
+            lhs.count == rhs.count ? lhs.lexicographicallyPrecedes(rhs) : lhs.count > rhs.count
+        }
+        return ordered.reduce(into: (used: Set<String>(), keys: [CGWindowID: String]())) { settled, members in
+            let claimable: [String] = members.compactMap { window in prior[window] }.filter { key in !settled.used.contains(key) }
+            let counts: [String: Int] = [String: [String]](grouping: claimable, by: \.self).mapValues(\.count)
+            let fresh: String = members.map { window in "\(window)" }.joined(separator: "-")
+            let key: String =
+                counts.min { lhs, rhs in (rhs.value, lhs.key) < (lhs.value, rhs.key) }?.key ?? sequence(first: fresh) { key in key + "'" }.first { key in !settled.used.contains(key) } ?? fresh
+            settled.used.insert(key)
+            settled.keys.merge(members.map { window in (window, key) }) { _, assigned in assigned }
+        }.keys
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ServerConnection {
-    public func identities(of windows: [WindowRecord], retaining previous: [CGWindowID: WindowIdentity] = [:]) async -> (identities: [CGWindowID: WindowIdentity], failures: [pid_t: WindowServerError])
-    {
+    public func identities(
+        of windows: IdentifiedArrayOf<WindowRecord>, retaining previous: [CGWindowID: WindowIdentity] = [:]
+    ) async -> (identities: [CGWindowID: WindowIdentity], failures: [pid_t: WindowServerError]) {
         let owners: [CGWindowID: pid_t] = Dictionary(windows.map { window in (window.id, window.ownerPID) }) { _, last in last }
         let retained: [CGWindowID: WindowIdentity] = previous.filter { id, known in owners[id].map { owner in owner == known.ownerPID } ?? true }
         let batches: [(pid_t, [CGWindowID: WindowIdentity], WindowServerError?)] = await Dictionary(grouping: windows, by: \.ownerPID).concurrentMap { [self] entry in
@@ -67,28 +111,25 @@ extension ServerConnection {
             }
         }
         let desired: Set<CGWindowID> = observed.union(prior.keys)
-        let outcome: Result<[CGWindowID: WindowRead], WindowServerError> = await Result { () async throws(WindowServerError) -> [CGWindowID: WindowRead] in
-            let worker = try workers.worker(for: pid)
-            return try await worker.perform { () throws(WindowServerError) -> [CGWindowID: WindowRead] in
-                let listed = worker.application.elements(.windows)
-                let opened: [AXUIElement] = (try listed.answer.answered(listed.elements, process: pid) ?? []).map(worker.timed)
-                let rows: [(CGWindowID, WindowRead)] = opened.compactMap { (window: AXUIElement) -> (CGWindowID, WindowRead)? in
-                    switch window.drawingWindowID {
-                    case let id? where desired.contains(id): (id, WindowRead(attributes: window.attributeBatch([.role, .subrole, .document, .title]), tabs: worker.tabMembership(of: window, id: id)))
-                    case .some, nil: nil
-                    }
-                }
-                return Dictionary(rows) { first, _ in first }
+        let outcome: Result<WindowReads, WindowServerError> = await Result { () async throws(WindowServerError) -> WindowReads in
+            let worker = try accessibility.worker(for: pid)
+            return try await worker.perform { () throws(WindowServerError) -> WindowReads in
+                let listed = try worker.visit(worker.application.windows()) { window in (window: AXElementHandle(window), id: window.drawingWindowID) }
+                let windows: [CGWindowID: AXElementHandle] = Dictionary(listed.compactMap { window, id in id.map { id in (id, window) } }) { first, _ in first }
+                let read = windows.filter { id, _ in desired.contains(id) }
+                let attributes = try worker.visit(read.values.map(\.element)) { window in window.attributes([.role, .subrole, .document, .title]) }
+                let (shown, separate) = try worker.tabGroups(of: read, among: Set(windows.keys))
+                return WindowReads(attributes: Dictionary(uniqueKeysWithValues: zip(read.keys, attributes)), shown: shown, separate: separate)
             }
         }
-        let reads: [CGWindowID: WindowRead] = outcome[case: \.success] ?? [:]
-        let tabs: [CGWindowID: String] = reads.compactMapValues(\.tabs).groups(in: desired, retaining: prior.compactMapValues(\.tabGroupID))
+        let reads = outcome[case: \.success] ?? WindowReads()
+        let tabs = TabGroups<AXElementHandle>.keys(of: reads.shown, apart: reads.separate, in: desired, retaining: prior.compactMapValues(\.tabGroupID))
         let process: ProcessInstance? = owner[case: \.success]
         let identities: [(CGWindowID, WindowIdentity)] = desired.map { (id: CGWindowID) -> (CGWindowID, WindowIdentity) in
-            let attributes: AXAttributeBatch? = reads[id]?.attributes
-            let values: [NSAccessibility.Attribute: AttributeValue] = attributes?.values ?? [:]
+            let attributes: AXUIElement.Attributes? = reads.attributes[id]
+            let values: [NSAccessibility.Attribute: AttributeValue<AXElementHandle>] = attributes?.values ?? [:]
             let document: URL? =
-                switch attributes?.slots.first(where: { slot in slot.attribute == .document })?.observation {
+                switch attributes?.observations[.document] {
                 case .value(.url(value: let url)): url
                 case .value(let value):
                     value.text.flatMap { (text: String) -> URL? in
@@ -101,80 +142,27 @@ extension ServerConnection {
                 case .refused(.noValue), .refused(.attributeUnsupported): nil
                 default: prior[id]?.documentURL
                 }
-            return (
-                id,
-                WindowIdentity(
-                    ownerPID: pid, process: process, title: values[.title]?.text, role: values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)),
-                    subrole: values[.subrole]?.text.map(NSAccessibility.Subrole.init(rawValue:)), tabGroupID: tabs[id], documentURL: document)
-            )
+            return (id, WindowIdentity(ownerPID: pid, process: process, title: values[.title]?.text, role: values.role, subrole: values.subrole, tabGroupID: tabs[id], documentURL: document))
         }
         return (Dictionary(uniqueKeysWithValues: identities), outcome[case: \.failure])
     }
 }
 
 extension ProcessAXWorker {
-    fileprivate func tabMembership(of window: AXUIElement, id: CGWindowID) -> TabMembership? {
-        let (answer, listed) = window.elements(.children)
-        let roled: [(element: AXUIElement, role: NSAccessibility.Role)] = (listed ?? []).map(timed).compactMap { child in child.role.map { role in (child, role) } }
-        switch (answer, listed.map(\.count), roled.first { entry in entry.role == .tabGroup }?.element) {
-        case (.noValue, _, _), (.attributeUnsupported, _, _): return .separate
-        case (.success, _?, let group?):
-            let tabs: [AXUIElement] = (group.elements(.tabs).elements ?? []).map(timed)
-            let windows: Set<CGWindowID> = Set(
-                tabs.compactMap { (tab: AXUIElement) -> CGWindowID? in
-                    let linked: [AXUIElement] = tab.elements(.linkedUIElements).elements ?? []
-                    let window = linked.lazy.map { element in self.timed(element) }.first { child in child.role == .window }
-                    return window?.drawingWindowID ?? tab.drawingWindowID
-                })
-            let members: Set<CGWindowID> = windows.union([id])
-            return switch (windows.count == tabs.count && windows.contains(id), members.count > 1) {
-            case (true, _): .complete(windows)
-            case (false, true): .linked(members)
-            case (false, false): group.value(.identifier).value?.text.flatMap { identifier in identifier.isEmpty ? nil : TabMembership.identified(identifier) }
-            }
-        case (.success, .some(roled.count), nil): return .separate
-        case (_, _, _): return nil
-        }
+    fileprivate func tabGroups(of windows: [CGWindowID: AXElementHandle], among listed: Set<CGWindowID>) throws(WindowServerError) -> (shown: [Set<CGWindowID>], separate: Set<CGWindowID>) {
+        let known = tabBars(of: listed)
+        let asked = windows.filter { id, _ in known[id] == nil }
+        let bars = try visit(asked.values.map(\.element)) { window throws(WindowServerError) in try? tabBar(of: window) }
+        let read = known.merging(zip(asked.keys, bars).compactMap { id, bar in bar.map { bar in (id, bar) } }) { _, read in read }
+        try WindowServerError.checkCancellation()
+        return (settleTabs(read, of: listed), Set(read.filter { _, bar in bar == .absent }.keys))
     }
-}
 
-extension [CGWindowID: TabMembership] {
-    fileprivate func groups(in desired: Set<CGWindowID>, retaining prior: [CGWindowID: String]) -> [CGWindowID: String] {
-        let separate: Set<CGWindowID> = Set(filter { _, fact in fact.is(\.separate) }.keys)
-        let scoped: (Set<CGWindowID>) -> Set<CGWindowID> = { members in members.intersection(desired).subtracting(separate) }
-        let confirmed: Set<Set<CGWindowID>> = Set(values.compactMap(\.complete).map(scoped).filter { members in !members.isEmpty })
-        let maximal: Set<Set<CGWindowID>> = confirmed.filter { members in !confirmed.contains { other in members.isStrictSubset(of: other) } }
-        let exact: Set<Set<CGWindowID>> = maximal.filter { members in !maximal.contains { other in members != other && !members.isDisjoint(with: other) } }
-        let linked: [Set<CGWindowID>] = values.compactMap(\.linked).map(scoped).filter { members in !members.isEmpty }.connectedComponents()
-        let anchors: [Set<CGWindowID>] = exact.map { (members: Set<CGWindowID>) -> Set<CGWindowID> in
-            linked.filter { related in !related.isDisjoint(with: members) && exact.count { other in !related.isDisjoint(with: other) } == 1 }.reduce(members) { joined, related in joined.union(related)
-            }
-        }
-        let covered: Set<CGWindowID> = anchors.reduce(separate) { known, members in known.union(members) }
-        let identified: [Set<CGWindowID>] = [String: [(key: CGWindowID, value: String)]](grouping: compactMapValues(\.identified), by: \.value).values.map { entries in Set(entries.map(\.key)) }
-        let remembered: [Set<CGWindowID>] = [String: [(key: CGWindowID, value: String)]](grouping: prior, by: \.value).values.map { entries in Set(entries.map(\.key)) }
-        let unresolved: [Set<CGWindowID>] = (linked + identified + remembered).map { members in members.subtracting(covered) }.filter { members in !members.isEmpty }.connectedComponents()
-        let ordered: [[CGWindowID]] = (anchors + unresolved).map { members in members.sorted() }.sorted { (lhs: [CGWindowID], rhs: [CGWindowID]) -> Bool in
-            lhs.count == rhs.count ? lhs.lexicographicallyPrecedes(rhs) : lhs.count > rhs.count
-        }
-        return ordered.reduce(into: (used: Set<String>(), keys: [CGWindowID: String]())) { settled, members in
-            let claimable: [String] = members.compactMap { window in prior[window] }.filter { key in !settled.used.contains(key) }
-            let counts: [String: Int] = [String: [String]](grouping: claimable, by: \.self).mapValues(\.count)
-            let fresh: String = members.map { window in "\(window)" }.joined(separator: "-")
-            let key: String =
-                counts.min { lhs, rhs in (rhs.value, lhs.key) < (lhs.value, rhs.key) }?.key ?? sequence(first: fresh) { key in key + "'" }.first { key in !settled.used.contains(key) } ?? fresh
-            settled.used.insert(key)
-            settled.keys.merge(members.map { window in (window, key) }) { _, assigned in assigned }
-        }.keys
-    }
-}
-
-extension Sequence {
-    fileprivate func connectedComponents<Member: Hashable>() -> [Set<Member>] where Element == Set<Member> {
-        reduce(into: []) { groups, members in
-            let meeting = groups.filter { group in !group.isDisjoint(with: members) }
-            groups.removeAll { group in !group.isDisjoint(with: members) }
-            groups.append(meeting.reduce(members) { joined, group in joined.union(group) })
+    private func tabBar(of window: AXUIElement) throws(WindowServerError) -> TabGroups<AXElementHandle>.Bar? {
+        let children = try visit(window.elements(.children)) { child in (element: child, role: child.role) }
+        return switch children.first(where: { child in child.role == .tabGroup })?.element {
+        case let group?: .shown(AXElementHandle(group))
+        case nil: children.allSatisfy { child in child.role != nil } ? .absent : nil
         }
     }
 }

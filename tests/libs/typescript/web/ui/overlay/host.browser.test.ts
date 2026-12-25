@@ -1,14 +1,13 @@
 import 'virtual:@rasm/web-ui/theme.css';
-import '@rasm/web-ui/styles/index.css';
+import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { Overlay, OverlayConfirm } from '@rasm/web-ui/overlay/host';
+import { Overlay } from '@rasm/web-ui/overlay/host';
 import { Effect, Fiber, Layer, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { Ssr } from 'effect/ui/html/testing';
-import { Toaster } from 'effect/ui/kit';
 import { TestHost } from 'effect/ui/testing';
 import { page, userEvent } from 'vitest/browser';
 
@@ -16,7 +15,7 @@ import { page, userEvent } from 'vitest/browser';
 
 const SheetPage = Html.component({ name: 'SheetPage', model: Schema.Null, message: Schema.Never }).make({ init: () => null, update: ($) => $.model, view: (h) => h.div.children(h.button.attrs({ type: 'button' }).children('Remove'), Overlay.Host(h, {})) });
 
-const overlays = Overlay.make.pipe(Layer.effectContext, Layer.merge(Toaster.layer), Layer.provideMerge(AtomRegistry.layer));
+const overlays = Overlay.make.pipe(Layer.effectContext, Layer.provideMerge(AtomRegistry.layer));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -27,7 +26,7 @@ it.effect(
         yield* BrowserHost.mountEffect(SheetPage, {}, container, { head: false });
         const trigger = page.getByRole('button', { name: 'Remove' });
         yield* Effect.promise(() => userEvent.click(trigger));
-        const confirmed = yield* Effect.forkChild(OverlayConfirm.open({ title: 'Remove sheet?', body: 'This cannot be undone', accept: 'Delete', reject: 'Keep', destructive: true }));
+        const confirmed = yield* Effect.forkChild(Overlay.Confirm.open({ title: 'Remove sheet?', body: 'This cannot be undone', accept: 'Delete', reject: 'Keep', destructive: true }));
         const confirmation = page.getByRole('alertdialog', { name: 'Remove sheet?' });
         yield* Effect.promise(() => expect.element(confirmation).toBeVisible());
 
@@ -37,23 +36,6 @@ it.effect(
         assert.isTrue(yield* Fiber.join(confirmed));
         yield* Effect.promise(() => expect.element(confirmation).not.toBeInTheDocument());
         yield* Effect.promise(() => expect.element(trigger).toHaveFocus());
-    }, Effect.provide(overlays)),
-);
-
-it.live(
-    'shows a toast accessibly and removes it when closed',
-    Effect.fnUntraced(function* () {
-        const container = yield* attachElement('main');
-        yield* BrowserHost.mountEffect(SheetPage, {}, container, { head: false });
-        const toaster = yield* Toaster;
-        yield* toaster.add({ id: 'saved', title: 'Drawing saved', description: 'A-102.pdf' });
-        const toast = page.getByRole('dialog', { name: 'Drawing saved' });
-        yield* Effect.promise(() => expect.element(toast).toBeVisible());
-
-        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
-
-        yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Close' })));
-        yield* Effect.promise(() => expect.element(toast).not.toBeInTheDocument());
     }, Effect.provide(overlays)),
 );
 

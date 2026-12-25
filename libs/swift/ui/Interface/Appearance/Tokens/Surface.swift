@@ -1,245 +1,202 @@
-internal import Color
+public import Color
 public import CoreFoundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum SelectionStrength: Hashable, Sendable {
-    case hover
-    case pressed
-    case highlight
-    case selected
-    case danger
-
-    fileprivate var wash: Palette.InteractionWash {
-        switch self {
-        case .hover: .hover
-        case .pressed: .pressed
-        case .highlight: .highlight
-        case .selected: .selected
-        case .danger: .dangerSurface
-        }
-    }
-}
-
-public enum TrackMaterial: String, CaseIterable, Codable, Hashable, Sendable {
-    case regular
-    case thin
-    case ultraThin
-    case thick
-    case bar
-
-    public var swiftUIMaterial: Material {
-        switch self {
-        case .regular: .regularMaterial
-        case .thin: .thinMaterial
-        case .ultraThin: .ultraThinMaterial
-        case .thick: .thickMaterial
-        case .bar: .bar
-        }
-    }
-}
-
-public enum NotchState: Hashable, Sendable {
-    case compact
-    case expanded
-}
-
-public enum SurfaceInteractivity: Hashable, Sendable {
-    case automatic
-    case interactive
-    case passive
-
-    func isInteractive(in configuration: SurfaceConfiguration, isEnabled: Bool) -> Bool {
-        switch (self, isEnabled) {
-        case (_, false), (.passive, true): false
-        case (.automatic, true): configuration.interactiveGlassByDefault
-        case (.interactive, true): true
-        }
-    }
-}
-
-public enum FieldFocusState: Hashable, Sendable {
-    case unfocused
-    case focused
-}
-
-public enum SurfaceTier: Hashable, Sendable {
-    case panel
-    case clearPanel
-    case notchBezel(NotchState)
-    case control(interactivity: SurfaceInteractivity = .automatic)
-    case field(focus: FieldFocusState = .unfocused)
-    case accent(AdaptiveColor? = nil)
-    case selection(strength: SelectionStrength)
-    case track(TrackMaterial = .regular)
-    case opaque(Palette.Role = .surface)
-}
-
-public struct SurfaceConfiguration: Equatable, Sendable {
-    public enum GlassRole: Hashable, Sendable {
+@MemberwiseInit(.public) public struct SurfaceStyle: Equatable, Sendable {
+    public enum Tier: Hashable, Sendable {
         case panel
         case clearPanel
-        case control
-        case field
-        case accent
+        case notch(isExpanded: Bool)
+        case control(isInteractive: Bool? = nil)
+        case field(isFocused: Bool = false)
+        case accent(AdaptiveColor? = nil)
+        case wash(SolvedColorScheme.Role)
+        case material(Thickness = .regular)
+        case opaque(SolvedColorScheme.Role = .surface)
+    }
 
-        fileprivate var defaultGlass: Glass {
+    public enum Thickness: String, CaseIterable, Codable, Hashable, Sendable {
+        case ultraThin
+        case thin
+        case regular
+        case thick
+        case ultraThick
+        case bar
+
+        public var material: Material {
             switch self {
-            case .panel, .control, .field: .regular
-            case .clearPanel, .accent: .clear
+            case .ultraThin: .ultraThin
+            case .thin: .thin
+            case .regular: .regular
+            case .thick: .thick
+            case .ultraThick: .ultraThick
+            case .bar: .bar
             }
         }
-
-        package var opaqueBacking: Palette.Role {
-            switch self {
-            case .panel, .clearPanel: .panel
-            case .control, .field: .surface
-            case .accent: .accent
-            }
-        }
     }
 
-    public struct Notch: Equatable, Sendable {
-        public static let hardware = Self(
-            compactFill: .black, expandedGlass: .clear.tint(.black.opacity(0.65)),
-            expandedFill: .init(stops: [
-                .init(color: .black.opacity(0.85), location: 0), .init(color: .black.opacity(0.60), location: 0.45), .init(color: .black.opacity(0.35), location: 0.8),
-                .init(color: .clear, location: 1)
-            ]))
-
-        public var compactFill: SwiftUI.Color
-        public var expandedGlass: Glass
-        public var expandedFill: Gradient
-        public var concaveTopCornerRadius: CGFloat
-        public var convexTopCornerRadius: CGFloat
-        public var bottomCornerRadius: CGFloat
-        public var exteriorShadowRadius: CGFloat
-        public var exteriorShadowOpacity: Double
-        public var exteriorShadowYOffset: CGFloat
-
-        public init(
-            compactFill: SwiftUI.Color, expandedGlass: Glass, expandedFill: Gradient, concaveTopCornerRadius: CGFloat = -12, convexTopCornerRadius: CGFloat = 8, bottomCornerRadius: CGFloat = 18,
-            exteriorShadowRadius: CGFloat = 14, exteriorShadowOpacity: Double = 0.45, exteriorShadowYOffset: CGFloat = 4
-        ) {
-            self.compactFill = compactFill
-            self.expandedGlass = expandedGlass
-            self.expandedFill = expandedFill
-            self.concaveTopCornerRadius = concaveTopCornerRadius.isFinite ? concaveTopCornerRadius : -12
-            self.convexTopCornerRadius = convexTopCornerRadius.isFinite ? max(0, convexTopCornerRadius) : 8
-            self.bottomCornerRadius = bottomCornerRadius.isFinite ? max(0, bottomCornerRadius) : 18
-            self.exteriorShadowRadius = exteriorShadowRadius.isFinite ? max(0, exteriorShadowRadius) : 14
-            self.exteriorShadowOpacity = exteriorShadowOpacity.isFinite ? min(max(exteriorShadowOpacity, 0), 1) : 0.45
-            self.exteriorShadowYOffset = exteriorShadowYOffset.isFinite ? exteriorShadowYOffset : 4
-        }
+    @MemberwiseInit(.public) public struct Layer: Equatable, Sendable {
+        public var glass: Glass = .regular
+        public var backdrop: SolvedColorScheme.Role? = nil
+        public var backdropOpacity: Double = 1
+        public var opaqueFill: SolvedColorScheme.Role = .surface
+        public var elevation: Elevation.Level? = .flat
     }
 
-    public static let `default` = Self()
-
-    public var defaultDensity: Density
-    public var usesConcentricCorners: Bool
-    public var interactiveGlassByDefault: Bool
-    public var prefersGlass: Bool
-    public var glass: [GlassRole: Glass]
-    public var notch: Notch
-    public let fieldFocusWidth: CGFloat
-    public var selectionBorder: Palette.Role?
-    public var opaqueBorder: Palette.Role?
-
-    public init(
-        defaultDensity: Density = .regular, usesConcentricCorners: Bool = true, interactiveGlassByDefault: Bool = true, prefersGlass: Bool = true, glass: [GlassRole: Glass] = [:],
-        notch: Notch = .hardware, fieldFocusWidth: CGFloat = 2, selectionBorder: Palette.Role? = .borderSubtle, opaqueBorder: Palette.Role? = .border
-    ) {
-        self.defaultDensity = defaultDensity
-        self.usesConcentricCorners = usesConcentricCorners
-        self.interactiveGlassByDefault = interactiveGlassByDefault
-        self.prefersGlass = prefersGlass
-        self.glass = glass
-        self.notch = notch
-        self.fieldFocusWidth = fieldFocusWidth.isFinite ? max(0, fieldFocusWidth) : 2
-        self.selectionBorder = selectionBorder
-        self.opaqueBorder = opaqueBorder
+    @MemberwiseInit(.public) public struct Notch: Equatable, Sendable {
+        public var compactFill: SwiftUI.Color = .black
+        public var expandedGlass: Glass = .clear.tint(.black.opacity(0.65))
+        public var expandedFill: Gradient = .init(stops: [
+            .init(color: .black.opacity(0.85), location: 0), .init(color: .black.opacity(0.60), location: 0.45), .init(color: .black.opacity(0.35), location: 0.8), .init(color: .clear, location: 1)
+        ])
+        public var concaveTopCornerRadius: CGFloat = -12
+        public var bottomCornerRadius: CGFloat = 18
+        public var floatingGap: CGFloat = 8
+        public var peekHeight: CGFloat = 120
+        public var peekCornerRadius: CGFloat = 22
+        public var exteriorShadow: Elevation.Shadow = .init(radius: 14, yOffset: 4, opacity: 0.45)
     }
 
-    public subscript(role: GlassRole) -> Glass {
-        get { glass[role] ?? role.defaultGlass }
-        set { glass[role] = newValue }
-    }
+    public var panel: Layer = .init(opaqueFill: .panel, elevation: nil)
+    public var clearPanel: Layer = .init(glass: .clear, backdrop: .scrim, opaqueFill: .panel, elevation: nil)
+    public var control: Layer = .init()
+    public var field: Layer = .init()
+    public var accent: Layer = .init(glass: .clear, opaqueFill: .accent)
+    public var notch: Notch = .init()
+    public var prefersGlass: Bool = true
+    public var isInteractive: Bool = true
+    public var isConcentric: Bool = true
+    public var fieldFocusWidth: CGFloat = 2
+    public var washBorder: SolvedColorScheme.Role? = .borderSubtle
+    public var opaqueBorder: SolvedColorScheme.Role? = .border
+    public var materialFill: SolvedColorScheme.Role = .raisedSurface
 
     package func usesGlass(reduceTransparency: Bool) -> Bool { prefersGlass && !reduceTransparency }
 }
 
-private struct SurfaceTierModifier<Outline: Shape>: ViewModifier {
+private struct SurfaceModifier<Outline: Shape>: ViewModifier {
+    private struct Drawing {
+        var glass = Glass.identity
+        var fill: AnyShapeStyle?
+        var border: AnyShapeStyle?
+        var borderWidth: CGFloat?
+        var elevation: Elevation.Level? = .flat
+        var ground: AdaptiveColor?
+    }
+
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isOnGlass) private var isOnGlass
+    @Environment(\.surfaceShadowEdges) private var shadowEdges
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
-    @Environment(\.pixelLength) private var pixelLength
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.hairlineWidth) private var hairline
 
-    let tier: SurfaceTier
+    let tier: SurfaceStyle.Tier?
     let outline: Outline
-    let level: Elevation.Level?
+    let elevation: Elevation.Level?
+
+    private var drawing: Drawing {
+        let (colors, style) = (theme.colors, theme.surface)
+        let usesGlass = style.usesGlass(reduceTransparency: reduceTransparency)
+        let edge = style.opaqueBorder.flatMap { role in usesGlass && contrast == .standard ? nil : AnyShapeStyle(colors[role]) }
+        func layer(_ layer: SurfaceStyle.Layer, tint: AdaptiveColor? = nil, onGlass: AnyShapeStyle?, isInteractive: Bool? = nil) -> Drawing {
+            let glass = isInteractive.map { layer.glass.interactive(isEnabled && $0) } ?? layer.glass
+            return switch (usesGlass, isOnGlass) {
+            case (true, false):
+                Drawing(
+                    glass: tint.map { glass.tint($0.swiftUIColor) } ?? glass, fill: layer.backdrop.map { AnyShapeStyle(colors[$0].opacity(layer.backdropOpacity)) }, border: edge,
+                    elevation: layer.elevation)
+            case (true, true): Drawing(fill: onGlass, border: edge, elevation: layer.elevation)
+            case (false, _): Drawing(fill: AnyShapeStyle(tint ?? colors[layer.opaqueFill]), border: edge, elevation: layer.elevation)
+            }
+        }
+        switch tier {
+        case nil: return Drawing()
+        case .panel: return layer(style.panel, onGlass: AnyShapeStyle(colors[style.panel.opaqueFill]))
+        case .clearPanel: return layer(style.clearPanel, onGlass: AnyShapeStyle(colors[style.clearPanel.opaqueFill]))
+        case .control(let isInteractive): return layer(style.control, onGlass: AnyShapeStyle(.fill.tertiary), isInteractive: isInteractive ?? style.isInteractive)
+        case .field(let isFocused):
+            var drawing = layer(style.field, onGlass: AnyShapeStyle(.fill.quaternary), isInteractive: style.isInteractive)
+            drawing.border = isFocused && style.fieldFocusWidth > 0 ? AnyShapeStyle(colors[.borderFocused]) : drawing.border
+            drawing.borderWidth = isFocused ? max(style.fieldFocusWidth, hairline) : nil
+            return drawing
+        case .accent(let tint):
+            let color = tint ?? colors.accent
+            var drawing = layer(style.accent, tint: color, onGlass: AnyShapeStyle(color))
+            drawing.ground = color
+            return drawing
+        case .notch(isExpanded: true) where usesGlass:
+            return Drawing(glass: style.notch.expandedGlass, fill: AnyShapeStyle(LinearGradient(gradient: style.notch.expandedFill, startPoint: .top, endPoint: .bottom)))
+        case .notch: return Drawing(fill: AnyShapeStyle(style.notch.compactFill), ground: AdaptiveColor(style.notch.compactFill))
+        case .wash(let role): return Drawing(fill: AnyShapeStyle(colors[role]), border: style.washBorder.map { AnyShapeStyle(colors[$0]) })
+        case .material(let thickness) where usesGlass: return Drawing(fill: AnyShapeStyle(thickness.material))
+        case .material: return Drawing(fill: AnyShapeStyle(colors[style.materialFill]))
+        case .opaque(let role):
+            return Drawing(
+                fill: AnyShapeStyle(colors[role]), border: style.opaqueBorder.map { AnyShapeStyle(colors[$0]) }, elevation: role == .raisedSurface ? nil : .flat,
+                ground: Palette.grounds.contains(role) ? nil : colors[role])
+        }
+    }
 
     func body(content: Content) -> some View {
-        let colors = theme.colors
-        let surface = theme.surface
-        let allowsGlass = surface.usesGlass(reduceTransparency: reduceTransparency)
-        let selected: Elevation.Level? =
-            switch (level, tier) {
-            case (let level?, _): level
-            case (nil, .panel), (nil, .clearPanel), (nil, .opaque(.raisedSurface)): nil
-            default: .flat
-            }
-        let shadow = theme.elevation.metrics(for: selected)
-        func treatment(_ role: SurfaceConfiguration.GlassRole, tint: AdaptiveColor? = nil, interactive: SurfaceInteractivity? = nil) -> (Glass, AnyShapeStyle?) {
-            let glass = surface[role]
-            let system = interactive.map { policy in glass.interactive(policy.isInteractive(in: surface, isEnabled: isEnabled)) } ?? glass
-            return allowsGlass
-                ? (tint.map { color in system.tint(color.swiftUIColor) } ?? system, role == .clearPanel ? AnyShapeStyle(colors.scrim) : nil)
-                : (.identity, AnyShapeStyle(tint ?? colors[role.opaqueBacking]))
-        }
-        let (glass, backing): (Glass, AnyShapeStyle?) =
-            switch tier {
-            case .panel: treatment(.panel)
-            case .clearPanel: treatment(.clearPanel)
-            case .notchBezel(.compact): (.identity, AnyShapeStyle(surface.notch.compactFill))
-            case .notchBezel(.expanded):
-                allowsGlass
-                    ? (surface.notch.expandedGlass, AnyShapeStyle(LinearGradient(gradient: surface.notch.expandedFill, startPoint: .top, endPoint: .bottom)))
-                    : (.identity, AnyShapeStyle(surface.notch.compactFill))
-            case .control(let interactivity): treatment(.control, interactive: interactivity)
-            case .field: treatment(.field, interactive: .automatic)
-            case .accent(let tint): treatment(.accent, tint: tint ?? colors.accent)
-            case .selection(let strength): (.identity, AnyShapeStyle(colors[strength.wash]))
-            case .track(let material): (.identity, allowsGlass ? AnyShapeStyle(material.swiftUIMaterial) : AnyShapeStyle(colors.raisedSurface))
-            case .opaque(let role): (.identity, AnyShapeStyle(colors[role]))
-            }
-        let border: (color: AnyShapeStyle, width: CGFloat)? =
-            switch tier {
-            case .field(.focused) where surface.fieldFocusWidth > 0:
-                (AnyShapeStyle(colors.foreground(colors.accent, on: colors.surface, requirement: .ui)), max(surface.fieldFocusWidth, hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast)))
-            case .selection: surface.selectionBorder.map { (AnyShapeStyle(colors[$0]), hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast)) }
-            case .opaque: surface.opaqueBorder.map { (AnyShapeStyle(colors[$0]), hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast)) }
-            default: nil
-            }
-
-        return content.background { backing.map { outline.fill($0).allowsHitTesting(false).accessibilityHidden(true) } }.overlay {
-            border.map { treatment in outline.stroke(treatment.color, lineWidth: treatment.width).allowsHitTesting(false).accessibilityHidden(true) }
-        }.glassEffect(glass, in: outline).background {
-            let shadowSpec = shadow.radius.isFinite && shadow.radius > 0 && shadow.opacity > 0 ? shadow : nil
-            shadowSpec.map { shadow in
-                outline.fill(.black).shadow(color: colors.shadow.swiftUIColor.opacity(shadow.opacity), radius: shadow.radius, y: shadow.yOffset).overlay {
-                    outline.fill(.white).blendMode(.destinationOut)
-                }.compositingGroup().allowsHitTesting(false).accessibilityHidden(true)
+        let drawing = drawing
+        let shadows = theme.elevation[elevation ?? drawing.elevation ?? theme.elevation.baseLevel].filter { $0.opacity > 0 && ($0.radius > 0 || $0.xOffset != 0 || $0.yOffset != 0) }
+        content.environment(\.surfaceShadowEdges, .all).environment(\.isOnGlass, isOnGlass || drawing.glass != .identity).modifier(Grounded(fill: drawing.ground)).overlay {
+            drawing.border.map { outline.stroke($0, lineWidth: drawing.borderWidth ?? hairline).allowsHitTesting(false).accessibilityHidden(true) }
+        }.glassEffect(drawing.glass, in: outline).background { drawing.fill.map { outline.fill($0).allowsHitTesting(false).accessibilityHidden(true) } }.background {
+            let casting = ZStack {
+                ForEach(Array(shadows.enumerated()), id: \.offset) { _, shadow in
+                    outline.fill(.black).shadow(color: theme.colors[shadow.role].swiftUIColor.opacity(shadow.opacity), radius: shadow.radius, x: shadow.xOffset, y: shadow.yOffset)
+                }
+            }.overlay { outline.fill(.white).blendMode(.destinationOut) }.compositingGroup().allowsHitTesting(false).accessibilityHidden(true)
+            switch (shadows.isEmpty, shadowEdges) {
+            case (true, _): EmptyView()
+            case (false, .all): casting
+            case (false, _):
+                let fade = shadows.map(\.radius).max() ?? 0
+                let reach = shadows.map { 3 * $0.radius + max(abs($0.xOffset), abs($0.yOffset)) }.max() ?? 0
+                casting.mask { Rectangle().padding(shadowEdges, -reach).padding(Edge.Set.all.subtracting(shadowEdges), fade).blur(radius: fade / 2) }
             }
         }.contentShape([.interaction, .focusEffect], outline)
     }
 }
 
+private struct Grounded: ViewModifier {
+    @Environment(\.theme) private var theme
+    @Environment(\.themeAccent) private var accent
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    let fill: AdaptiveColor?
+
+    func body(content: Content) -> some View {
+        let color = fill.map { fill in fill.color(for: scheme, contrast: contrast).composited(over: theme.colors.canvas.color(for: scheme, contrast: contrast)) }
+        var grounded = theme
+        grounded.colors = color.map(theme.colors.grounded) ?? theme.colors
+        return content.environment(\.theme, grounded).environment(\.themeAccent, color == nil ? accent : nil).environment(\.colorScheme, color.map(ColorScheme.init(on:)) ?? scheme)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension SurfaceStyle.Tier {
+    public static var control: Self { .control() }
+    public static var field: Self { .field() }
+}
+
+extension EnvironmentValues {
+    @Entry public var isOnGlass = false
+    @Entry public var surfaceShadowEdges: Edge.Set = .all
+}
+
 extension View {
-    public func surface(_ tier: SurfaceTier, in outline: some Shape = ConcentricRectangle(), elevation: Elevation.Level? = nil) -> some View {
-        modifier(SurfaceTierModifier(tier: tier, outline: outline, level: elevation))
+    public func grounded(on fill: AdaptiveColor?) -> some View { modifier(Grounded(fill: fill)) }
+
+    public func surface(_ tier: SurfaceStyle.Tier?, in outline: some Shape = ConcentricRectangle(), elevation: Elevation.Level? = nil) -> some View {
+        modifier(SurfaceModifier(tier: tier, outline: outline, elevation: elevation))
     }
 }

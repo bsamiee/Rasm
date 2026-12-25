@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { realpathSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
 import { availableParallelism } from 'node:os';
-import { join, relative, sep, win32 } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parentPort, Worker } from 'node:worker_threads';
@@ -26,12 +26,11 @@ const WorkerReply = Schema.Union([Schema.Struct({ ok: Schema.Literal(true), valu
 
 const decodeRequest = Schema.decodeUnknownSync(WorkerRequest);
 const decodeReply = Schema.decodeUnknownOption(WorkerReply);
-const isContained = (rel: string): boolean => win32.parse(rel).root === '' && isContainedRelativePath(rel);
 const toEvaluateError = (cause: unknown): typeof EvaluateError.Type => (Error.isError(cause) ? { message: cause.message, ...(cause.stack !== undefined && { stack: cause.stack }) } : { message: Formatter.format(cause) });
 
 const spawnWorker = Effect.acquireRelease(
     Effect.sync(() => {
-        const worker = new Worker(new URL(import.meta.url), { env: { ...process.env, NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning', '--experimental-import-meta-resolve'].join(' ') } });
+        const worker = new Worker(new URL(import.meta.url), { env: { ...process.env, NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning'].join(' ') } });
         worker.on('error', Function.constVoid);
         worker.unref();
         return worker;
@@ -77,7 +76,7 @@ const evaluate = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(
     );
     return {
         ...(yield* Schema.decodeUnknownEffect(reply)(answer.value)),
-        loaded: source === undefined ? Array.empty<string>() : Array.dedupe([source.file, ...answer.loaded.map((at) => normalizePath(relative(source.workspaceRoot, at)) || '.')]).filter((rel) => isContained(rel) && !rel.split('/').includes('node_modules')),
+        loaded: source === undefined ? Array.empty<string>() : Array.dedupe([source.file, ...answer.loaded.map((at) => normalizePath(relative(source.workspaceRoot, at)) || '.')]).filter((rel) => isContainedRelativePath(rel) && !rel.split('/').includes('node_modules')),
     };
 });
 
@@ -89,7 +88,7 @@ Option.filter(Option.fromNullishOr(parentPort), () => import.meta.main).pipe(
         onSome: (port) => {
             const evaluation = { root: Option.none<string>(), count: 0, loaded: new Set<string>() };
             const serial = Semaphore.makeUnsafe(1);
-            const isHeld = (at: string) => Option.exists(evaluation.root, (root) => isContained(relative(root, at)) && !at.split(sep).includes('.pnpm'));
+            const isHeld = (at: string) => Option.exists(evaluation.root, (root) => isContainedRelativePath(relative(root, at)) && !at.split(sep).includes('.pnpm'));
             const { cache } = createRequire(import.meta.url);
             registerHooks({
                 resolve: (specifier, context, nextResolve) => {

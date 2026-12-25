@@ -1,16 +1,19 @@
 {
-    "name": "@rasm/test-macos-darwin",
+    "name": "@rasm/test-darwin",
     "private": true,
-    "description": "@rasm/darwin suites for FFI, Core Foundation, keychain, launchd, notifications, processes, host state, Vision, kernel statistics, and unified logging",
+    "description": "@rasm/darwin suites for FFI, Core Foundation, keychain, launchd, notifications, processes and their table, code signing, host state, Vision, kernel statistics, and unified logging",
     "os": [
         "darwin"
     ],
     "type": "module",
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/darwin": "workspace:*",
         "@rasm/pdf": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@rasm/telemetry": "workspace:*",
+        "@rasm/testing-process": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

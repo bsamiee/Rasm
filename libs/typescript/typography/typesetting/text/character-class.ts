@@ -1,5 +1,5 @@
+import { Block, EastAsianWidth, GeneralCategory, GeneralCategoryGroup, Script, ScriptWithExtensions } from '@rasm/icu/icu4x';
 import { Option, Record, Schema, Struct } from 'effect';
-import { Block, EastAsianWidth, GeneralCategory, GeneralCategoryGroup, Script, ScriptWithExtensions } from 'icu';
 
 // --- [VALUES] --------------------------------------------------------------------------
 

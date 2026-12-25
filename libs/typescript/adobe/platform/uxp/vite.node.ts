@@ -18,7 +18,7 @@ const ENCODING_EXPORTS = ['TextDecoder', 'TextDecoderStream', 'TextEncoder', 'Te
     readonly TextEncoder: typeof TextEncoder;
     readonly TextEncoderStream: typeof TextEncoderStream;
 })[];
-const ENCODING_INJECT = Record.fromIterableWith(ENCODING_EXPORTS, (name: (typeof ENCODING_EXPORTS)[number]): readonly [string, [string, string]] => [name, [fileURLToPath(import.meta.resolve('@exodus/bytes/encoding-lite.js')), name]]);
+const ENCODINGS = { lite: import.meta.resolve('@exodus/bytes/encoding-lite.js'), full: import.meta.resolve('@exodus/bytes/encoding.js') };
 const HOST_MODULE = /^adobe:/v;
 const NODE_BUILTIN = new RegExp(
     `^(?:node:|(?:${builtinModules
@@ -30,14 +30,24 @@ const NODE_BUILTIN = new RegExp(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const uxpVite = ({ link, watch = [], mark = fileURLToPath(import.meta.resolve('#/mark.svg')) }: { readonly link?: URL | Effect.Effect<URL, Error, FileSystem.FileSystem | Path.Path> | undefined; readonly watch?: readonly URL[] | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
+const uxpVite = ({
+    link,
+    watch = [],
+    mark = fileURLToPath(import.meta.resolve('#/mark.svg')),
+    encodings = 'lite',
+}: { readonly link?: URL | Effect.Effect<URL, Error, FileSystem.FileSystem | Path.Path> | undefined; readonly watch?: readonly URL[] | undefined; readonly mark?: string | undefined; readonly encodings?: keyof typeof ENCODINGS | undefined } = {}): UserConfig => {
     const watched = watch.map((file) => fileURLToPath(file));
+    const encoding = fileURLToPath(ENCODINGS[encodings]);
     return {
         build: {
             ssr: 'main.ts',
             sourcemap: true,
             target: Record.collect(UxpManifest.engine, (browser, version) => `${browser}${version}`),
-            rolldownOptions: { platform: 'neutral', transform: { inject: ENCODING_INJECT }, output: { format: 'cjs', entryFileNames: '[name].js', paths: String.replace(HOST_MODULE, ''), codeSplitting: false, minify: { mangle: false } } },
+            rolldownOptions: {
+                platform: 'neutral',
+                transform: { inject: Record.fromIterableWith(ENCODING_EXPORTS, (name): readonly [string, [string, string]] => [name, [encoding, name]]) },
+                output: { format: 'cjs', entryFileNames: '[name].js', paths: String.replace(HOST_MODULE, ''), codeSplitting: false, minify: { mangle: false } },
+            },
         },
         environments: { ssr: { resolve: { noExternal: true, builtins: [HOST_MODULE], conditions: Array.intersection(defaultServerConditions, defaultClientConditions) } } },
         plugins: [

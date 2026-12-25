@@ -1,13 +1,10 @@
-import { Array, Duration, Effect, flow, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, String } from 'effect';
+import { Array, Effect, flow, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, String } from 'effect';
 import { parseDictionary, serializeDictionary, Token } from 'structured-headers';
-import { isLifetime } from '#/lifetime';
+import { DeltaSeconds } from '#/message/delta-seconds';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Seconds = Schema.Union([Schema.Natural, Schema.String.check(Schema.isPattern(/^\d+$/v)).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.numberFromString))]).pipe(
-    Schema.decodeTo(Schema.Duration.check(isLifetime), SchemaTransformation.transform({ decode: Duration.seconds, encode: flow(Duration.toSeconds, Math.floor) })),
-);
-const Lifetime = Schema.optionalKey(Seconds);
+const OptionalDeltaSeconds = Schema.optionalKey(DeltaSeconds);
 const Flag = Schema.Literal(true).pipe(Schema.optionalKey);
 const Argument = Schema.Union([Schema.Finite, Schema.String, Schema.Boolean]);
 const Qualified = Schema.Union([Schema.Literal(true), Schema.String.pipe(Schema.decodeTo(Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^[\w!#$%&'*+\-.^`\|~]+$/v))), SchemaTransformation.transform({ decode: flow(String.split(','), Array.map(String.trim)), encode: (names) => names.join(', ') })))]).pipe(
@@ -17,10 +14,10 @@ const Qualified = Schema.Union([Schema.Literal(true), Schema.String.pipe(Schema.
 class CacheControl extends Schema.Class<CacheControl, { readonly brand: unique symbol }>('CacheControl')({
     public: Flag,
     private: Qualified,
-    'max-age': Lifetime,
-    's-maxage': Lifetime,
-    'stale-while-revalidate': Lifetime,
-    'stale-if-error': Lifetime,
+    'max-age': OptionalDeltaSeconds,
+    's-maxage': OptionalDeltaSeconds,
+    'stale-while-revalidate': OptionalDeltaSeconds,
+    'stale-if-error': OptionalDeltaSeconds,
     'no-cache': Qualified,
     'no-store': Flag,
     'no-transform': Flag,
@@ -28,8 +25,8 @@ class CacheControl extends Schema.Class<CacheControl, { readonly brand: unique s
     'proxy-revalidate': Flag,
     'must-understand': Flag,
     immutable: Flag,
-    'max-stale': Schema.optionalKey(Schema.Union([Schema.Literal(true), Seconds])),
-    'min-fresh': Lifetime,
+    'max-stale': Schema.optionalKey(Schema.Union([Schema.Literal(true), DeltaSeconds])),
+    'min-fresh': OptionalDeltaSeconds,
     'only-if-cached': Flag,
 }) {
     static readonly FromString: Schema.Codec<CacheControl, string> = Schema.String.pipe(

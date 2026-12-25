@@ -1,9 +1,10 @@
 internal import AppKit
 internal import AsyncAlgorithms
-internal import CasePathsCore
 internal import Concurrency
+internal import CoreHID
 internal import CustomDump
-internal import Encoding
+internal import Darwin
+internal import Files
 internal import Foundation
 internal import Keyboard
 internal import System
@@ -21,155 +22,234 @@ internal import Testing
     var reservedQueryCount = 0
     var runLoopMode = RunLoop.Mode.default
     var enabledSymbolic: Set<UInt32> = [79]
+    var symbolic: [UInt32: SystemShortcut] = Dictionary(uniqueKeysWithValues: (79...81).map { id in (id, SystemShortcut(keyCode: CGKeyCode(id), modifiers: [.control])) })
     var failingSymbolic: Set<UInt32> = []
-    var symbolicUpdates: [(id: UInt32, enabled: Bool)] = []
-    var keyMappings: [(source: UInt64, destination: UInt64?)] = []
-    private var mapped: [HIDKeyUsage: [HIDKeyUsage]] = [:]
-    var handlers: [SystemShortcut: @MainActor @Sendable (GlobalHotKeyEventKind) -> Void] = [:]
+    var mapped: [HIDUsage: [HIDUsage]] = [:]
+    var handlers: [SystemShortcut: @MainActor @Sendable (GlobalHotKey.Phase) -> Void] = [:]
 
     func makeClient() -> HotKeyClient {
         HotKeyClient(
             reservedShortcuts: { [self] in
                 reservedQueryCount += 1
                 return reserved
-            }, runLoopMode: { [self] in runLoopMode }, isSymbolicHotKeyEnabled: { [self] hotKeyID in enabledSymbolic.contains(hotKeyID) },
+            }, runLoopMode: { [self] in runLoopMode }, symbolicHotKeys: { [self] in symbolic }, isSymbolicHotKeyEnabled: { [self] hotKeyID in enabledSymbolic.contains(hotKeyID) },
             setSymbolicHotKey: { [self] hotKeyID, enabled throws(WindowControlError) in
-                symbolicUpdates.append((hotKeyID, enabled))
                 switch failingSymbolic.firstIndex(of: hotKeyID) {
-                case .some: throw .init(.cancelled)
+                case .some: throw .cancelled
                 case nil: enabledSymbolic = enabled ? enabledSymbolic.union([hotKeyID]) : enabledSymbolic.subtracting([hotKeyID])
                 }
             }, keyMappings: { [self] sources in mapped.filter { entry in sources.contains(entry.key) } },
-            replaceKeyMappings: { [self] changes in
-                changes.forEach { source, change in
-                    keyMappings.append((source.rawValue, change.replacement.first?.rawValue))
-                    mapped[source] = change.replacement
-                }
-            },
+            replaceKeyMappings: { [self] changes in changes.forEach { source, change in mapped[source] = change.replacement.isEmpty ? nil : change.replacement } },
             register: { [self] shortcut, handler in
                 handlers[shortcut] = handler
                 return Token()
             })
     }
 
-    func trigger(_ shortcut: SystemShortcut, kind: GlobalHotKeyEventKind = .pressed) { handlers[shortcut]?(kind) }
+    func trigger(_ shortcut: SystemShortcut, phase: GlobalHotKey.Phase = .pressed) { handlers[shortcut]?(phase) }
 }
 
-private func input(symbolicHotKeys: Set<UInt32> = []) -> WindowSettings.Input {
+private func input() -> WindowSettings.Input {
     var input = WindowSettings.Input()
     input.reservedShortcutCacheTTL = .zero
-    input.symbolicHotKeys = symbolicHotKeys
     return input
 }
 
 private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChord> { BindingStore(bindings: links) }
 
+private func taking(_ codes: CGKeyCode...) -> BindingStore<KeyChord> {
+    BindingStore(bindings: codes.map { code in BindingLink(trigger: KeyChord(.code(code), [.control]), command: .tile(.promote), allowsReservedShortcut: true) })
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct HotkeyRegistrarTests {
-    @Test func rejectsReservedAndDuplicateShortcutsAndReconcilesConfigChanges() throws {
+    @Test(
+        arguments: [
+            ([KeyChord(.special(.tab), [.command])], .reservedShortcut(SystemShortcut(keyCode: Key.Special.tab.codes.key, modifiers: [.command]))),
+            (
+                [KeyChord(.special(.space), [.control]), KeyChord(.code(Key.Special.space.codes.key), [.control])],
+                .duplicateBinding(SystemShortcut(keyCode: Key.Special.space.codes.key, modifiers: [.control]))
+            )
+        ] as [([KeyChord], WindowControlError)]) func aRefusedSetOfBindingsLeavesTheFormerOneAtWork(chords: [KeyChord], refusal: WindowControlError) throws
+    {
         let double = TestHotKeyState()
-        let (reserved, left, duplicate, right) = (
-            BindingLink(trigger: KeyChord(.special(.tab), [.command]), command: .tilePromote), BindingLink(trigger: KeyChord(.special(.space), [.control, .option]), command: .tilePromote),
-            BindingLink(trigger: KeyChord(.code(Key.Special.space.codes.key), [.control, .option]), command: .tileBalance),
-            BindingLink(trigger: KeyChord(.special(.right), [.control, .option]), command: .tileFlatten)
-        )
-        let (reservedShortcut, leftShortcut, rightShortcut) = try (reserved.trigger.shortcut(), left.trigger.shortcut(), right.trigger.shortcut())
-        double.reserved = [reservedShortcut]
-
+        double.reserved = [SystemShortcut(keyCode: Key.Special.tab.codes.key, modifiers: [.command])]
         let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
+        let former = try registrar.configure(bindings: bindings(BindingLink(trigger: KeyChord(.special(.right), [.control]), command: .tile(.flatten))), input: input())
+        let refused = BindingStore(bindings: chords.map { chord in BindingLink(trigger: chord, command: .tile(.promote)) })
+        #expect(throws: refusal) { try registrar.configure(bindings: refused, input: input()) }
+        expectNoDifference(Set(registrar.registrationAvailability.keys), Set(former.bindings.map(\.trigger)))
+    }
 
-        let reservedFailure = #expect(throws: WindowControlError.self) { try registrar.configure(bindings: bindings(reserved), input: input()) }
-        expectNoDifference(reservedFailure?.reason[case: \.reservedShortcut], reservedShortcut)
-
-        _ = try registrar.configure(bindings: bindings(left), input: input())
-        let duplicateFailure = #expect(throws: WindowControlError.self) { try registrar.configure(bindings: bindings(left, duplicate), input: input()) }
-        expectNoDifference(duplicateFailure?.reason[case: \.duplicateBinding], leftShortcut)
-
-        _ = try registrar.configure(bindings: bindings(right), input: input())
-        expectNoDifference(Set(registrar.registrationAvailability.keys), [rightShortcut])
+    @Test(.timeLimit(.minutes(1))) func onlyTheBindingConfiguredLastIsAtWork() async throws {
+        let double = TestHotKeyState()
+        let events = Broadcast<InputEvent>()
+        let registrar = HotkeyRegistrar(broadcast: events, client: double.makeClient())
+        let links = [Key.Special.left, .right].map { key in BindingLink(trigger: KeyChord(.special(key), [.control]), command: .tile(.promote)) }
+        let configured = try links.flatMap { link in try registrar.configure(bindings: bindings(link), input: input()).bindings }
+        let stream = events.stream()
+        configured.forEach { link in double.trigger(link.trigger) }
+        events.finish()
+        let delivered = await Array(stream)
+        expectNoDifference(delivered, configured.suffix(1).map { link in InputEvent.hotKey(bindingID: link.id, shortcut: link.trigger, phase: .pressed) })
     }
 
     @Test(.timeLimit(.minutes(1))) func deliversPressAndReleaseOfEachRegisteredBinding() async throws {
         let double = TestHotKeyState()
-        let link = BindingLink(trigger: KeyChord(.code(18), [.control]), command: .tilePromote)
+        let link = BindingLink(trigger: KeyChord(.code(18), [.control]), command: .tile(.promote))
         let events = Broadcast<InputEvent>()
         let registrar = HotkeyRegistrar(broadcast: events, client: double.makeClient())
         let binding = try #require(try registrar.configure(bindings: bindings(link), input: input()).bindings.first)
 
         let stream = events.stream()
-        double.trigger(binding.trigger, kind: .pressed)
-        double.trigger(binding.trigger, kind: .released)
+        double.trigger(binding.trigger, phase: .pressed)
+        double.trigger(binding.trigger, phase: .released)
 
-        let delivered = await Array(stream.prefix(2))
-        expectNoDifference(delivered, [.hotKey(bindingID: binding.id, shortcut: binding.trigger, kind: .pressed), .hotKey(bindingID: binding.id, shortcut: binding.trigger, kind: .released)])
+        events.finish()
+        let delivered = await Array(stream)
+        expectNoDifference(delivered, [.hotKey(bindingID: binding.id, shortcut: binding.trigger, phase: .pressed), .hotKey(bindingID: binding.id, shortcut: binding.trigger, phase: .released)])
     }
 
-    @Test func remapsHyperKeyAndRemovesOnlyItsSourceUsageOnUnregister() throws {
+    @Test func unregisteringGivesTheKeyItsFormerMeaningAlone() throws {
+        let double = TestHotKeyState()
+        let (capsLock, other) = (HyperKeyPolicy.default.source, HIDUsage.keyboardOrKeypad(.keyboardF19))
+        double.mapped = [capsLock: [other], other: [capsLock]]
+        let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
+        try registrar.remap(.default)
+        expectNoDifference(double.mapped, [capsLock: [HyperKeyPolicy.default.destination], other: [capsLock]])
+        registrar.unregisterAll()
+        expectNoDifference(double.mapped, [capsLock: [other], other: [capsLock]])
+    }
+
+    @Test func aMappingLostWithItsKeyboardReturnsWithTheNextOne() throws {
         let double = TestHotKeyState()
         let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
         try registrar.remap(.default)
+        double.mapped = [:]
+        try registrar.remap(.default)
+        expectNoDifference(double.mapped, [HyperKeyPolicy.default.source: [HyperKeyPolicy.default.destination]])
         registrar.unregisterAll()
-        expectNoDifference(double.keyMappings.map(\.source), [HIDKeyUsage.capsLock.rawValue, HIDKeyUsage.capsLock.rawValue])
-        expectNoDifference(double.keyMappings.map(\.destination), [HIDKeyUsage.f18.rawValue, nil])
+        expectNoDifference(double.mapped, [:])
     }
 
-    @Test(.temporaryDirectory, .timeLimit(.minutes(1))) func checksReservedShortcutsOncePerReconcileSuppressesMenuTrackingAndRecoversSymbolicHotKeyJournal() async throws {
+    @Test(.temporaryFolder, arguments: [HyperKeyPolicy.default, nil]) func aStartAfterACrashGivesTheKeyItsFormerMeaning(next: HyperKeyPolicy?) throws {
         let double = TestHotKeyState()
-        let journalURL = try #require(TemporaryDirectory.current).appending(component: "hotkeys-journal.json")
-        let journal = FilePath(journalURL.path(percentEncoded: false))
-        let events = Broadcast<InputEvent>()
-        let (left, right, up) = (
-            BindingLink(trigger: KeyChord(.code(123), [.control]), command: .tilePromote), BindingLink(trigger: KeyChord(.code(124), [.control]), command: .tileBalance),
-            BindingLink(trigger: KeyChord(.code(126), [.control]), command: .tileFlatten)
-        )
-        let registrar = HotkeyRegistrar(broadcast: events, client: double.makeClient(), journal: journal)
+        let journal = try FilePath(TemporaryFolder.current.url.appending(component: "overrides.json").path(percentEncoded: false))
+        let crashed = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal)
+        try crashed.remap(.default)
+        let relaunched = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal)
+        try relaunched.remap(next)
+        relaunched.unregisterAll()
+        expectNoDifference(double.mapped, [:])
+        withExtendedLifetime(crashed) {}
+    }
 
-        _ = try registrar.configure(bindings: bindings(left, right), input: input())
+    @Test(.temporaryFolder) func aStartAfterACrashLeavesAKeyThePersonRemappedSince() throws {
+        let double = TestHotKeyState()
+        let journal = try FilePath(TemporaryFolder.current.url.appending(component: "overrides.json").path(percentEncoded: false))
+        let crashed = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal)
+        try crashed.remap(.default)
+        let chosen = [HyperKeyPolicy.default.source: [HIDUsage.keyboardOrKeypad(.keyboardF19)]]
+        double.mapped = chosen
+        let relaunched = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal)
+        relaunched.unregisterAll()
+        expectNoDifference(double.mapped, chosen)
+        withExtendedLifetime(crashed) {}
+    }
+
+    @Test func readsTheReservedShortcutsOncePerChange() throws {
+        let double = TestHotKeyState()
+        let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
+        let links = [123, 124, 126].map { code in BindingLink(trigger: KeyChord(.code(code), [.control]), command: .tile(.promote)) }
+        _ = try registrar.configure(bindings: BindingStore(bindings: Array(links.prefix(2))), input: input())
         expectNoDifference(double.reservedQueryCount, 1)
-
-        let registered = try registrar.configure(bindings: bindings(left, right, up), input: input())
+        _ = try registrar.configure(bindings: BindingStore(bindings: links), input: input())
         expectNoDifference(double.reservedQueryCount, 2)
+    }
 
-        let shortcut = try #require(registered.bindings.first { link in link.id == right.id }).trigger
+    @Test(.timeLimit(.minutes(1))) func aMenuThatOpensEndsAHeldShortcut() async throws {
+        let double = TestHotKeyState()
+        let events = Broadcast<InputEvent>()
+        let registrar = HotkeyRegistrar(broadcast: events, client: double.makeClient())
+        let link = BindingLink(trigger: KeyChord(.code(124), [.control]), command: .tile(.balance))
+        let shortcut = try #require(try registrar.configure(bindings: bindings(link), input: input()).bindings.first).trigger
         let stream = events.stream()
-        double.trigger(shortcut, kind: .pressed)
+        double.trigger(shortcut, phase: .pressed)
         double.runLoopMode = .eventTracking
-        double.trigger(shortcut, kind: .released)
+        double.trigger(shortcut, phase: .released)
         double.runLoopMode = .default
-        double.trigger(shortcut, kind: .released)
-        let delivered = await Array(stream.prefix(2))
-        expectNoDifference(delivered, [.hotKey(bindingID: right.id, shortcut: shortcut, kind: .pressed), .hotKey(bindingID: right.id, shortcut: shortcut, kind: .cancelled)])
+        double.trigger(shortcut, phase: .released)
+        events.finish()
+        let delivered = await Array(stream)
+        expectNoDifference(delivered, [.hotKey(bindingID: link.id, shortcut: shortcut, phase: .pressed), .hotKey(bindingID: link.id, shortcut: shortcut, phase: .cancelled)])
+    }
 
-        double.enabledSymbolic = [79, 80]
-        _ = try registrar.configure(bindings: bindings(left, right, up), input: input(symbolicHotKeys: [79, 81]))
-        _ = try registrar.configure(bindings: bindings(left, right, up), input: input(symbolicHotKeys: [79, 80, 81]))
+    @Test func aBindingTakesTheSystemShortcutThatHoldsItsKeysWhereverItWasMoved() throws {
+        let double = TestHotKeyState()
+        let tab = Key.Special.tab.codes.key
+        double.symbolic = [1: SystemShortcut(keyCode: tab, modifiers: [.control]), 27: SystemShortcut(keyCode: tab, modifiers: [.command])]
+        double.enabledSymbolic = [1, 27]
+        let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
+        let link = BindingLink(trigger: KeyChord(.special(.tab), [.command]), command: .switcher(.open(slot: 1)), allowsReservedShortcut: true)
+        _ = try registrar.configure(bindings: bindings(link), input: input())
+        expectNoDifference(double.enabledSymbolic, [1])
+        _ = try registrar.configure(bindings: bindings(), input: input())
+        expectNoDifference(double.enabledSymbolic, [1, 27])
+    }
+
+    @Test(.temporaryFolder) func aShortcutThePersonTurnedOffAfterARestartStaysOff() throws {
+        let double = TestHotKeyState()
+        let journal = try FilePath(TemporaryFolder.current.url.appending(component: "overrides.json").path(percentEncoded: false))
+        let crashed = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal, boot: UUID())
+        _ = try crashed.configure(bindings: taking(79), input: input())
+        let restarted = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal, boot: UUID())
+        expectNoDifference(restarted.restoreSymbolicHotKeys().restored, [])
         expectNoDifference(double.enabledSymbolic, [])
-        expectNoDifference(double.symbolicUpdates.map(\.id), [79, 80])
+        withExtendedLifetime(crashed) {}
+    }
 
-        let journalData = try Data(contentsOf: journalURL)
-        let captured = try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: journalData)
-        expectNoDifference(
-            captured,
-            [SymbolicHotKeyJournalEntry(hotKeyID: 79, wasEnabled: true), SymbolicHotKeyJournalEntry(hotKeyID: 80, wasEnabled: true), SymbolicHotKeyJournalEntry(hotKeyID: 81, wasEnabled: false)])
+    @Test(.temporaryFolder, .timeLimit(.minutes(1)), arguments: [false, true]) func aKilledProcessStartsItsRecoveryUnlessItGaveEverythingBack(gaveBack: Bool) async throws {
+        let folder = try TemporaryFolder.current.url.path(percentEncoded: false)
+        _ = try fileCall { unsafe FilePath(folder).appending("recovered").withPlatformString { path in unsafe mkfifo(path, S_IRUSR | S_IWUSR) } }
+        let reading = OwnedFileDescriptor(try FileDescriptor.open(FilePath(folder).appending("recovered"), .readWrite))
+        await #expect(processExitsWith: .signal(SIGKILL)) { [folder = folder as String, gaveBack] in
+            try await MainActor.run {
+                let registrar = HotkeyRegistrar(
+                    broadcast: Broadcast(), client: TestHotKeyState().makeClient(), journal: FilePath(folder).appending("overrides.json"),
+                    recovery: ("/bin/sh", ["-c", #"echo ran > "$0""#, folder + "/recovered"]))
+                try registrar.remap(.default)
+                _ = gaveBack ? registrar.unregisterAll() : nil
+                withExtendedLifetime(registrar) { _ = kill(getpid(), SIGKILL) }
+            }
+        }
+        let chunks = reading.descriptor.chunks()
+        let written = await Task.withDeadline(in: .seconds(gaveBack ? 1 : 10)) { await chunks.results().first { _ in true } }
+        expectNoDifference(written != nil, !gaveBack)
+    }
 
-        registrar.restoreSymbolicHotKeys()
-        expectNoDifference(double.enabledSymbolic, Set([79, 80]))
-        expectNoDifference(try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: Data(contentsOf: journalURL)), [])
+    @Test(.temporaryFolder) func aStartAfterACrashGivesSystemShortcutsTheirFormerState() throws {
+        let double = TestHotKeyState()
+        double.enabledSymbolic = [79, 80]
+        let journal = try FilePath(TemporaryFolder.current.url.appending(component: "overrides.json").path(percentEncoded: false))
+        let crashed = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal)
+        _ = try crashed.configure(bindings: taking(79), input: input())
+        _ = try crashed.configure(bindings: taking(79, 80, 81), input: input())
+        try #require(double.enabledSymbolic == [])
+        HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal).restoreSymbolicHotKeys()
+        expectNoDifference(double.enabledSymbolic, [79, 80])
+        withExtendedLifetime(crashed) {}
+    }
 
-        double.enabledSymbolic = []
-        double.failingSymbolic = [80]
-        try journalData.write(to: journalURL)
-        let relaunched = HotkeyRegistrar(broadcast: events, client: double.makeClient(), journal: journal)
-        let recovered = relaunched.restoreSymbolicHotKeys()
-        expectNoDifference(recovered.restored, [79, 81])
-        expectNoDifference(recovered.failures, [WindowControlError(.cancelled)])
-        expectNoDifference(double.enabledSymbolic, Set([79]))
-        expectNoDifference(try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: Data(contentsOf: journalURL)), [SymbolicHotKeyJournalEntry(hotKeyID: 80, wasEnabled: true)])
-
-        double.failingSymbolic = []
-        expectNoDifference(relaunched.restoreSymbolicHotKeys().restored, [80])
-        expectNoDifference(double.enabledSymbolic, Set([79, 80]))
-        expectNoDifference(try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: Data(contentsOf: journalURL)), [])
+    @Test func aSystemShortcutThatRefusesWaitsForTheNextTry() throws {
+        let double = TestHotKeyState()
+        double.enabledSymbolic = [79, 80]
+        let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
+        _ = try registrar.configure(bindings: taking(79, 80), input: input())
+        let restored = ([[80], []] as [Set<UInt32>]).map { failing in
+            double.failingSymbolic = failing
+            return registrar.restoreSymbolicHotKeys().restored
+        }
+        expectNoDifference(restored, [[79], [80]])
     }
 }

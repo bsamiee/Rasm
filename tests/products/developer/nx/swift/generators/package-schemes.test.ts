@@ -4,7 +4,7 @@ import { generate } from '@rasm/nx-swift/generators/package-schemes/generator';
 import { Effect, Formatter, Predicate, Record, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { describe, expect } from 'vitest';
-import { test } from '#/xcode-workspace';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ const DEFAULT = 'Fixture.xctestplan';
 const BENCHMARKS = 'Benchmarks.xctestplan';
 const FLAG_KEYS = ['buildForTesting', 'buildForRunning', 'buildForProfiling', 'buildForArchiving', 'buildForAnalyzing'] as const;
 const BUILDABLE = Record.fromIterableWith(FLAG_KEYS, (key) => [key, 'YES']);
-const FLAGS = { ...BUILDABLE, buildForProfiling: 'NO' };
+const FLAGS = { ...BUILDABLE, buildForTesting: 'NO', buildForProfiling: 'NO' };
 const TEST_ONLY = { ...Record.map(BUILDABLE, () => 'NO'), buildForTesting: 'YES' };
 const actionEntry = (target: string, container = 'container:', flags: Readonly<Record<string, string>> = FLAGS) =>
     `            <BuildActionEntry ${FLAG_KEYS.map((key) => `${key}="${flags[key] ?? 'YES'}"`).join(' ')}>\n                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="${container}"/>\n            </BuildActionEntry>\n`;
@@ -48,7 +48,7 @@ const it = test.extend('tree', ({ workspace, swiftpm }) => {
         }),
         'Fixture.xcworkspace/contents.xcworkspacedata': '<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0"><FileRef location="group:"/><FileRef location="group:Viewer.xcodeproj"/></Workspace>\n',
         'Viewer.xcodeproj/project.xcproj': '{ "packages": [ { "kind": "local", "path": "." } ] }\n',
-        [SCHEME]: built([actionEntry('Core'), actionEntry('Gone')]),
+        [SCHEME]: built([actionEntry('Core', 'container:', { ...FLAGS, buildForTesting: 'YES' }), actionEntry('Gone')]),
         [MIXED]: built([actionEntry('Viewer', 'container:Viewer.xcodeproj'), actionEntry('Core')], ''),
         [DEFAULT]: tested([{ parallelizable: false, ...testTarget('CoreTests') }, testTarget('GoneTests')]),
         [BENCHMARKS]: tested([testTarget('CoreBenchmarks')]),
@@ -59,7 +59,7 @@ const it = test.extend('tree', ({ workspace, swiftpm }) => {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('package-schemes sync generator', () => {
-    it('lists a build entry for each library and executable target the package declares, in declaration order, with the flags of the entry the scheme holds, and none for a system or test target', async ({ tree }) => {
+    it('lists a build entry for each library and executable target the package declares, in declaration order, with the flags of the entry the scheme holds, left to the suites that read it in a test build, and none for a system or test target', async ({ tree }) => {
         await generate(tree);
 
         await expect(entries(read(tree, SCHEME))).resolves.toStrictEqual(['Core', 'Middle', 'Tool'].map((name) => ({ attributes: FLAGS, references: [{ BuildableIdentifier: 'primary', BlueprintIdentifier: name, BuildableName: name, BlueprintName: name, ReferencedContainer: 'container:' }] })));
@@ -132,7 +132,7 @@ describe('package-schemes sync generator', () => {
         expect({ outOfSyncDetails, byName }).toStrictEqual({ outOfSyncDetails: [SCHEME], byName: { Core: FLAGS, Loose: FLAGS, TestSupport: FLAGS, SupportLeaf: TEST_ONLY, SupportMid: TEST_ONLY, Shared: FLAGS, App: FLAGS, Tool: FLAGS } });
     });
 
-    it('falls back to all-YES flags for non-test-only targets when every existing scheme entry is test-only', async ({ workspace, swiftpm, tree }) => {
+    it('builds a non-test-only target for every action but testing when every existing scheme entry is test-only', async ({ workspace, swiftpm, tree }) => {
         workspace.write({
             ...swiftpm({ 'Package.swift': `let package = Package(\n    name: "Fixture",\n    targets: [\n        .target(name: "Core"),\n        .target(name: "Helper"),\n        .testTarget(name: "CoreTests", dependencies: ["Helper"]),\n    ]\n)\n` }),
             [SCHEME]: built([actionEntry('Helper', 'container:', TEST_ONLY)]),
@@ -142,6 +142,6 @@ describe('package-schemes sync generator', () => {
         await generate(tree);
         const byName = flagsByTarget(await entries(read(tree, SCHEME)));
 
-        expect(byName).toStrictEqual({ Core: BUILDABLE, Helper: TEST_ONLY });
+        expect(byName).toStrictEqual({ Core: { ...BUILDABLE, buildForTesting: 'NO' }, Helper: TEST_ONLY });
     });
 });

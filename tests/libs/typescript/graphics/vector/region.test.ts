@@ -2,6 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
+import { Transform } from '@rasm/vector/primitives/transform';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { Region } from '@rasm/vector/region';
 import { Array, Number, Option, Schema } from 'effect';
@@ -16,6 +17,8 @@ const LENS = (200 * Math.PI) / 3 - 50 * Math.sqrt(3);
 const Coordinate = Schema.Int.check(Schema.isBetween({ minimum: -20, maximum: 20 }));
 const Side = Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 20 }));
 const Rectangle = Schema.Struct({ x: Coordinate, y: Coordinate, width: Side, height: Side });
+const Place = Schema.Struct({ x: Coordinate, y: Coordinate });
+const Curve = Schema.TaggedUnion({ Line: { to: Place }, Cubic: { control1: Place, control2: Place, to: Place } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -31,7 +34,10 @@ describe(Region, () => {
         { operation: 'xor', area: 2 * (DISK - LENS) },
     ] as const)('keeps the curves and area of the $operation of two disks', ({ operation, area }) => {
         const combined = Region.of(Path.fromShape({ _tag: 'Circle', cx: 0, cy: 0, r: 10 })).combine(Region.of(Path.fromShape({ _tag: 'Circle', cx: 10, cy: 0, r: 10 })), operation);
-        assert.isTrue(combined.path.contours.some(({ segments }) => segments.some(Path.Command.$is('Cubic'))));
+        assert.include(
+            combined.path.contours.flatMap(({ segments }) => segments.map(({ _tag }) => _tag)),
+            'Cubic',
+        );
         assert.closeTo(combined.area(), area, 1e-3);
     });
 
@@ -76,10 +82,22 @@ describe(Region, () => {
     it('parts a figure eight into its two lobes', () => {
         const figure8 = Region.of(Path.fromPolygons([[Point.zero, Point.of(10, 10), Point.of(10, 0), Point.of(0, 10)]]));
         assert.deepStrictEqual(
-            figure8.components().map((lobe) => lobe.area()),
+            figure8.components().map((lobe) => Number.round(lobe.area(), 9)),
             [25, 25],
         );
     });
+
+    it.prop(
+        'measures and parts a fill of any curves as it does their flattened outline',
+        { drawn: Schema.Array(Curve).check(Schema.isBetweenLength(1, 3)), start: Place },
+        ({ drawn, start }) => {
+            const region = Region.of(Path.make({ contours: [{ start, segments: drawn, closed: true }] }));
+            const area = region.area();
+            assert.closeTo(area, Region.of(region.path.flatten(1e-3)).area(), 1e-3 * PathMeasure.of(region.path).length + 1e-6);
+            assert.closeTo(Number.sumAll(region.components().map((part) => part.area())), area, 1e-6);
+        },
+        { arbitrary: { seed: 42 } },
+    );
 
     it('keeps a hole with the component around it and an island inside it apart', () => {
         const nested = Region.of(Path.concat(rectangle(0, 0, 40, 40), rectangle(10, 10, 20, 20).reverse(), rectangle(16, 16, 8, 8)));
@@ -90,6 +108,14 @@ describe(Region, () => {
                 { area: 64, filled: [false, false, true] },
             ],
         );
+    });
+
+    it.each([0, 1, 2, 3])('keeps a hole open around an island that touches side %i of it at one point', (side) => {
+        const turned = Transform.rotate((side * Math.PI) / 2, Point.of(20, 20));
+        const island = Path.fromPolygons([[Point.of(20, 10), Point.of(22, 16), Point.of(18, 16)]]).transform(turned);
+        const pieces = Region.of(Path.concat(rectangle(0, 0, 40, 40), rectangle(10, 10, 20, 20).reverse(), island)).components();
+        assert.closeTo(Number.sumAll(pieces.map((piece) => piece.area())), 40 ** 2 - 20 ** 2 + (4 * 6) / 2, 1e-6);
+        assert.isFalse(pieces.some((piece) => piece.contains(turned.apply(Point.of(20, 25)))));
     });
 
     it.each([
@@ -155,6 +181,11 @@ describe(Region, () => {
         assert.closeTo(area, 300, 1e-6);
         assert.closeTo(centroid.x, (100 * 5 + 200 * 25) / 300, 1e-6);
         assert.closeTo(centroid.y, (100 * 5 + 200 * 10) / 300, 1e-6);
+    });
+
+    it('counts the turns of each contour, two for one that overlaps itself', () => {
+        const pentagram = Path.fromPolygons([Array.makeBy(5, (step) => Point.polar((step * 4 * Math.PI) / 5, 10))]);
+        assert.deepStrictEqual(Region.of(Path.concat(rectangle(0, 0, 4, 4), rectangle(0, 0, 4, 4).reverse(), pentagram)).turning(), [1, -1, 2]);
     });
 
     it('has no moments without area', () => {

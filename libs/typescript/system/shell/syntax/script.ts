@@ -1,12 +1,13 @@
-import { Array, Data, type Effect, Formatter, Function, Inspectable, type Option, Redactable, Redacted } from 'effect';
+import { Array, Data, type Effect, Formatter, Function, Inspectable, Option, Redactable, Redacted } from 'effect';
 import type { CommandLine } from 'effect/process';
-import type { ArithmExpr, DblQuoted, Node, Word } from 'sh-syntax';
+import type { DblQuoted, Node, ShPrinterOptions, Stmt, Word } from 'sh-syntax';
 import type { Invocation } from '#/analysis/invocation';
 import type { ShellError } from '#/errors';
 import { Expansion } from '#/evaluation/expansion';
 import type { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
-import type { Tree } from '#/syntax/tree';
+import type { Editor } from '#/syntax/editor';
+import { Tree } from '#/syntax/tree';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,6 +20,9 @@ class Script extends Data.Class<{
     readonly tree: Tree;
     readonly split: (node: Word | DblQuoted) => Option.Option<Word>;
     readonly invocations: Effect.Effect<readonly Invocation[], ShellError>;
+    readonly after: Effect.Effect<Option.Option<Scope>, ShellError>;
+    readonly edit: (edits: (editor: Editor) => readonly ReturnType<Editor['replace']>[]) => Effect.Effect<Script, ShellError>;
+    readonly format: (options?: ShPrinterOptions) => Effect.Effect<Script, ShellError>;
 }> {
     // --- [SOURCE]
 
@@ -30,19 +34,26 @@ class Script extends Data.Class<{
         return Array.isReadonlyArrayNonEmpty(this.redacted);
     }
 
+    get simpleCommand(): Option.Option<Stmt> {
+        const [stmt, ...others] = this.tree.syntax.stmts;
+        return stmt?.cmd?.type === 'CallExpr' && others.length === 0 && !stmt.negated && !Tree.isAsynchronous(stmt) && stmt.cmd.assigns.length === 0 && stmt.cmd.args.length > 0 ? Option.some(stmt) : Option.none();
+    }
+
     argv(...operands: readonly CommandLine.Word[]): Array.NonEmptyReadonlyArray<CommandLine.Word> {
         return Array.make(this.dialect.binary, '-c', this.isRedacted ? Redacted.make(this.source) : this.source, this.dialect.binary, ...operands);
     }
 
     // --- [EXPANSION]
 
-    expand(word: Word, at: Reading = {}): Expansion {
-        return Expansion.of(word, { ...this.#read(at), role: this.tree.role(word) });
+    expand(word: Word, reading: Reading = {}): Expansion {
+        return Expansion.of(word, { ...this.#read(reading), role: this.tree.role(word) });
     }
 
-    calculate(expression: ArithmExpr | null, at: Reading = {}): ReturnType<typeof Expansion.calculate> {
-        return Expansion.calculate(expression, this.#read(at));
+    calculate(node: Parameters<typeof Expansion.calculate>[0], reading: Reading = {}): Expansion {
+        return Expansion.calculate(node, this.#read(reading));
     }
+
+    readonly texts = Function.memoize((node: Node): readonly string[] => this.tree.reach(node).flatMap((link) => (link.node.type === 'Word' ? Option.toArray(this.expand(link.node).text) : [])));
 
     #read({ scope = this.scope, programs = new Map() }: Reading) {
         const { redacted, split, tree } = this;
@@ -53,7 +64,7 @@ class Script extends Data.Class<{
     // --- [DISPLAY]
 
     override toString() {
-        const [rest, spans] = Array.mapAccum(this.redacted, 0, (at, { start, end, shown }) => [end, `${this.source.slice(at, start)}${Formatter.format(shown)}`]);
+        const [rest, spans] = Array.mapAccum(this.redacted, 0, (offset, { start, end, shown }) => [end, `${this.source.slice(offset, start)}${Formatter.format(shown)}`]);
         return `${spans.join('')}${this.source.slice(rest)}`;
     }
 

@@ -43,6 +43,7 @@
             pkgs.gh
             pkgs.gh-token
             pkgs.git-lfs
+            pkgs.hyperfine
             pkgs.jq
             pkgs.local.hk
             pkgs.local.uv
@@ -250,9 +251,18 @@
         swift = {
           requires = [ "base" ];
           swift = { };
-          variables = lib.optionalAttrs isDarwin {
-            NODE_SEA_EXECUTABLE = lib.getExe pkgs.local.nodejs-standalone;
-          };
+          variables =
+            lib.optionalAttrs isDarwin {
+              NODE_SEA_EXECUTABLE = lib.getExe pkgs.local.nodejs-standalone;
+            }
+            // lib.optionalAttrs isLinux {
+              MACOS_RESOURCE_DIR = "${pkgs.linkFarm "macos-resource-dir" (
+                lib.genAttrs [ "apinotes" "clang" "module.modulemap" "shims" ] (
+                  name: "${pkgs.local.swift-toolchain}/lib/swift/${name}"
+                )
+              )}";
+              MACOS_SDKROOT = "${inputs.nixpkgs.legacyPackages.aarch64-darwin.apple-sdk_27.src}";
+            };
         };
 
         apple = {
@@ -499,6 +509,7 @@
           setup = [
             {
               name = "machine-id";
+              runs_on = "sandbox";
               check = ''cmp -s "$HOME/.local/state/machine-id" /etc/machine-id'';
               run = ''
                 set -eu
@@ -511,6 +522,7 @@
           ensure = [
             {
               name = "browser-libraries";
+              runs_on = "sandbox";
               check = "dpkg -s libgstreamer-plugins-bad1.0-0 >/dev/null 2>&1";
               run = "flakenv exec -- playwright install-deps webkit";
             }
@@ -518,10 +530,8 @@
               name = "codegen";
               key_files = [
                 "infra/Pulumi.json"
-              ]
-              ++ map (lib.path.removePrefix ../..) (
-                lib.fileset.toList (lib.fileset.fileFilter (file: file.name == "codegen.ts") ../..)
-              );
+                "**/codegen.ts"
+              ];
               timeout_seconds = 1800;
               run = "flakenv exec -- nx run-many -t codegen -p 'tag:npm:*' || echo 'codegen failed, so type-aware rules of `hk` read the sources generated before' >&2";
             }
@@ -537,6 +547,7 @@
             }
             {
               name = "rhino";
+              runs_on = "sandbox";
               timeout_seconds = 900;
               check = "dpkg -s rhino3d rhino-compute aspnetcore-runtime-10.0 >/dev/null 2>&1";
               run = ''

@@ -1,5 +1,4 @@
 import { isTokenIdent, tokenize } from '@csstools/css-tokenizer';
-import { Array, Option } from 'effect';
 import type { AnyNode, AtRule, ChildNode, Container, Declaration, Root, Rule } from 'postcss';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,14 +26,14 @@ const Nodes = {
 
     // --- [CONTENTS]
 
-    descendants: (container: Container): readonly ChildNode[] => (container.nodes ?? []).flatMap((child) => ('nodes' in child ? [child, ...Nodes.descendants(child)] : [child])),
-    declarations: (container: Container): readonly Declaration[] => (container.nodes ?? []).filter((child) => child.type === 'decl'),
+    descendants: ({ nodes = [] }: Container): readonly ChildNode[] => nodes.flatMap((child) => ('nodes' in child ? [child, ...Nodes.descendants(child)] : [child])),
+    declarations: ({ nodes = [] }: Container): readonly Declaration[] => nodes.filter((child) => child.type === 'decl'),
     isFlat: ({ nodes = [] }: Container): boolean => nodes.every(({ type }) => type === 'decl' || type === 'comment'),
 
     // --- [ANCESTRY]
 
-    ancestors: (node: Styled): readonly (AtRule | Root | Rule)[] => Array.unfold(node.parent, (current) => Option.map(Option.fromNullishOr(current), (held) => [held, held.type === 'root' ? undefined : held.parent] as const)),
-    owner: (node: Styled): Option.Option<Rule> => Array.findFirst(Nodes.ancestors(node), (ancestor) => ancestor.type === 'rule'),
+    ancestors: ({ parent }: Styled | Root): readonly (AtRule | Root | Rule)[] => (parent === undefined || parent.type === 'document' ? [] : [parent, ...Nodes.ancestors(parent)]),
+    rules: (node: Styled): readonly Rule[] => Nodes.ancestors(node).filter((ancestor) => ancestor.type === 'rule'),
     guards: (node: Styled): readonly AtRule[] => Nodes.ancestors(node).filter((ancestor) => ancestor.type === 'atrule'),
     isGuarded: (guards: readonly AtRule[], by: AtRule): boolean => guards.some((guard) => guard === by || (Nodes.isConditional(by) && guard.name.toLowerCase() === by.name.toLowerCase() && guard.params === by.params)),
     covers: (outer: Styled, inner: Styled): boolean => {
@@ -51,7 +50,7 @@ const Nodes = {
     },
     isCustom: (decl: Declaration): boolean => Nodes.property(decl).startsWith('--'),
     winner: (declarations: readonly Declaration[], ...properties: readonly string[]): Declaration | undefined => {
-        const matching = properties.length === 0 ? declarations : declarations.filter((decl) => properties.includes(Nodes.property(decl)) || Nodes.property(decl) === 'all');
+        const matching = declarations.filter((decl) => properties.includes(Nodes.property(decl)) || (Nodes.property(decl) === 'all' && !properties.some((property) => property.startsWith('--'))));
         return matching.findLast(({ important }) => important) ?? matching.at(-1);
     },
 };

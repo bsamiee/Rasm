@@ -1,0 +1,42 @@
+internal import EffectsLayout
+internal import MemberwiseInit
+@unsafe @preconcurrency public import Metal
+public import Rendering
+internal import simd
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct ViewportSurfaces: Sendable {
+    public let worldPosition: any MTLTexture
+    public let worldNormal: any MTLTexture
+
+    var textures: [any MTLTexture] { [worldPosition, worldNormal] }
+}
+
+public protocol ViewportRecord: ShaderRecord {}
+
+extension ViewportRecord { public static var library: Pass.Library { .bundle(EffectLibrary.bundle) } }
+
+extension ViewportRecord where Self: BitwiseCopyable {
+    func pass(
+        _ function: String = Self.function, into target: any MTLTexture, reading screen: [any MTLTexture], tables: [any MTLTexture] = [], masks: [any MTLTexture] = [],
+        constants: FunctionConstants = [:], arguments: [Pass.Argument] = []
+    ) throws(RenderingError) -> Pass {
+        try target.requireExtent(of: screen + masks)
+        return EffectLibrary.pass(function, textures: [target] + screen + tables + masks, buffers: [.value(self)] + arguments, constants: constants)
+    }
+}
+
+protocol CameraRecord: ViewportRecord { var camera: ViewCameraRecord { get set } }
+
+extension CameraRecord { func seen(from camera: ViewportCamera) -> Self { with { $0.camera = camera.uniforms } } }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+func viewportDirection(_ vector: SIMD3<Float>) throws(RenderingError) -> SIMD3<Float> {
+    let scale = simd_reduce_max(simd_abs(vector))
+    return switch scale {
+    case Float.leastNonzeroMagnitude...Float.greatestFiniteMagnitude where vector.x.isFinite && vector.y.isFinite && vector.z.isFinite: simd_normalize(vector / scale)
+    default: throw .unmet(.parameters)
+    }
+}

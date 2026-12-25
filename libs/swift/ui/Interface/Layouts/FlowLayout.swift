@@ -1,124 +1,62 @@
 internal import Algorithms
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum FlowLineBreaking: Hashable, Sendable {
-    case greedy
-    case balanced
-}
-
-public enum FlowLineSizing: Hashable, Sendable {
-    case natural
-    case flexible
-    case justified
-    case equalCells
-}
-
 private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { false } }
 
-private struct FlowMeasurement: Sendable {
-    let breadth: CGFloat
-    let depth: CGFloat
-    let breadthGuide: CGFloat?
-    let depthGuide: CGFloat
-    let proposal: ProposedViewSize
-}
+@MemberwiseInit(.public) public struct FlowLayout: Layout, Equatable {
+    public enum LineBreaking: Hashable, Sendable {
+        case greedy
+        case balanced
+    }
 
-private struct FlowPlacement: Sendable {
-    let origin: CGPoint
-    let proposal: ProposedViewSize
-}
+    public enum LineSizing: Hashable, Sendable {
+        case natural
+        case flexible
+        case justified
+        case equalCells
+    }
 
-private struct FlowArrangement: Sendable {
-    let proposal: ProposedViewSize
-    let size: CGSize
-    let placements: [FlowPlacement]
-}
+    fileprivate struct Measurement: Sendable {
+        let breadth: CGFloat
+        let depth: CGFloat
+        let breadthGuide: CGFloat?
+        let depthGuide: CGFloat
+        let proposal: ProposedViewSize
+    }
 
-public struct FlowLayout: Layout, Equatable {
+    fileprivate struct Arrangement: Sendable {
+        let proposal: ProposedViewSize
+        let size: CGSize
+        let placements: [(origin: CGPoint, proposal: ProposedViewSize)]
+    }
+
     public struct CacheData: Sendable {
         fileprivate let layout: FlowLayout
-        fileprivate let ideal: [FlowMeasurement]
+        fileprivate let ideal: [Measurement]
         fileprivate let gaps: [CGFloat]
         fileprivate let breaks: [Int]
-        fileprivate var arrangement: FlowArrangement?
+        fileprivate var arrangement: Arrangement?
     }
 
-    public struct Vertical: Layout {
-        private let flow: FlowLayout
-
-        public init(
-            horizontalAlignment: HorizontalAlignment = .center, verticalAlignment: VerticalAlignment = .top, spacing: CGFloat? = nil, lineSpacing: CGFloat? = nil,
-            lineBreaking: FlowLineBreaking = .greedy, lineSizing: FlowLineSizing = .natural
-        ) {
-            flow = FlowLayout(
-                axis: .vertical, horizontalAlignment: horizontalAlignment, verticalAlignment: verticalAlignment, spacing: spacing, lineSpacing: lineSpacing, lineBreaking: lineBreaking,
-                lineSizing: lineSizing)
-        }
-
-        public static var layoutProperties: LayoutProperties {
-            var properties = LayoutProperties()
-            properties.stackOrientation = .vertical
-            return properties
-        }
-
-        public func makeCache(subviews: Subviews) -> CacheData { flow.makeCache(subviews: subviews) }
-
-        public func updateCache(_ cache: inout CacheData, subviews: Subviews) { flow.updateCache(&cache, subviews: subviews) }
-
-        public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize { flow.sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache) }
-
-        public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) {
-            flow.placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
-        }
-
-        public func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGFloat? {
-            flow.explicitAlignment(of: guide, in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
-        }
-
-        public func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGFloat? {
-            flow.explicitAlignment(of: guide, in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
-        }
-    }
-
-    public let horizontalAlignment: HorizontalAlignment
-    public let verticalAlignment: VerticalAlignment
-    public let spacing: CGFloat?
-    public let lineSpacing: CGFloat?
-    public let lineBreaking: FlowLineBreaking
-    public let lineSizing: FlowLineSizing
-
-    private let axis: Axis
-
-    public init(
-        horizontalAlignment: HorizontalAlignment = .leading, verticalAlignment: VerticalAlignment = .center, spacing: CGFloat? = nil, lineSpacing: CGFloat? = nil,
-        lineBreaking: FlowLineBreaking = .greedy, lineSizing: FlowLineSizing = .natural
-    ) {
-        self.init(
-            axis: .horizontal, horizontalAlignment: horizontalAlignment, verticalAlignment: verticalAlignment, spacing: spacing, lineSpacing: lineSpacing, lineBreaking: lineBreaking,
-            lineSizing: lineSizing)
-    }
-
-    private init(
-        axis: Axis, horizontalAlignment: HorizontalAlignment, verticalAlignment: VerticalAlignment, spacing: CGFloat?, lineSpacing: CGFloat?, lineBreaking: FlowLineBreaking, lineSizing: FlowLineSizing
-    ) {
-        self.axis = axis
-        self.horizontalAlignment = horizontalAlignment
-        self.verticalAlignment = verticalAlignment
-        self.spacing = spacing.flatMap { value in value.isFinite ? max(0, value) : nil }
-        self.lineSpacing = lineSpacing.flatMap { value in value.isFinite ? max(0, value) : nil }
-        self.lineBreaking = lineBreaking
-        self.lineSizing = lineSizing
-    }
-
-    public static var layoutProperties: LayoutProperties {
-        var properties = LayoutProperties()
-        properties.stackOrientation = .horizontal
-        return properties
-    }
+    public var axis: Axis = .horizontal
+    public var horizontalAlignment: HorizontalAlignment? = nil
+    public var verticalAlignment: VerticalAlignment? = nil
+    public var spacing: CGFloat? = nil
+    public var lineSpacing: CGFloat? = nil
+    public var lineBreaking: LineBreaking = .greedy
+    public var lineSizing: LineSizing = .natural
 
     private var breadthKey: KeyPath<CGSize, CGFloat> { axis == .horizontal ? \.width : \.height }
+
+    private var alignment: Alignment {
+        switch axis {
+        case .horizontal: Alignment(horizontal: horizontalAlignment ?? .leading, vertical: verticalAlignment ?? .center)
+        case .vertical: Alignment(horizontal: horizontalAlignment ?? .center, vertical: verticalAlignment ?? .top)
+        }
+    }
 
     // --- [LAYOUT]
 
@@ -157,9 +95,9 @@ public struct FlowLayout: Layout, Equatable {
         return zip(subviews, arrangement.placements).lazy.map { view, placement in read(view.dimensions(in: placement.proposal)).map { offset + coordinate(placement.origin) + $0 } }
     }
 
-    private func leadingOffset(for arrangement: FlowArrangement, in bounds: CGRect) -> CGPoint {
+    private func leadingOffset(for arrangement: Arrangement, in bounds: CGRect) -> CGPoint {
         let slack = max(0, bounds.size[keyPath: breadthKey] - arrangement.size[keyPath: breadthKey])
-        return switch (axis, horizontalAlignment, verticalAlignment) {
+        return switch (axis, alignment.horizontal, alignment.vertical) {
         case (.horizontal, .center, _): CGPoint(x: slack / 2, y: 0)
         case (.horizontal, .trailing, _): CGPoint(x: slack, y: 0)
         case (.vertical, _, .center): CGPoint(x: 0, y: slack / 2)
@@ -170,18 +108,18 @@ public struct FlowLayout: Layout, Equatable {
 
     // --- [ARRANGEMENT]
 
-    private func arrange(in proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> FlowArrangement {
-        let normalized = ProposedViewSize(
-            width: proposal.width.flatMap { value in value.isFinite ? max(0, value) : nil }, height: proposal.height.flatMap { value in value.isFinite ? max(0, value) : nil })
+    private func arrange(in proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> Arrangement {
+        func limited(_ length: CGFloat?) -> CGFloat? { length.flatMap { length in length.isFinite ? max(0, length) : nil } }
+        let normalized = ProposedViewSize(width: limited(proposal.width), height: limited(proposal.height))
         cache = cache.layout == self && cache.ideal.count == subviews.count ? cache : makeCache(subviews: subviews)
         let arrangement = cache.arrangement.flatMap { previous in previous.proposal == normalized ? previous : nil } ?? flow(in: normalized, subviews: subviews, cache: cache)
         cache.arrangement = arrangement
         return arrangement
     }
 
-    private func flow(in proposal: ProposedViewSize, subviews: Subviews, cache: CacheData) -> FlowArrangement {
-        let available = (axis == .horizontal ? proposal.width : proposal.height) ?? .infinity
-        let depth = axis == .horizontal ? proposal.height : proposal.width
+    private func flow(in proposal: ProposedViewSize, subviews: Subviews, cache: CacheData) -> Arrangement {
+        let (breadth, depth) = oriented(proposal.width, proposal.height)
+        let available = breadth ?? .infinity
         let ideal = depth.map { value in subviews.map { measure($0, in: proposed(breadth: nil, depth: value)) } } ?? cache.ideal
         let cell = lineSizing == .equalCells ? min(available, ideal.map(\.breadth).max() ?? 0) : nil
         let fitted = zip(subviews, ideal).map { view, item in
@@ -201,7 +139,7 @@ public struct FlowLayout: Layout, Equatable {
         let maximum = proposed(breadth: .infinity, depth: depth)
         let lines = ([0] + cache.breaks + [fitted.count]).adjacentPairs().flatMap { start, end in lineRanges(start..<end, available: available, breadthOf: lineBreadth) }
 
-        let rows = lines.map { indices -> (depth: CGFloat, ascent: CGFloat, guide: CGFloat, breadth: CGFloat, starts: [CGFloat], spacing: ViewSpacing, items: [FlowMeasurement]) in
+        let rows = lines.map { indices -> (depth: CGFloat, ascent: CGFloat, guide: CGFloat, breadth: CGFloat, starts: [CGFloat], spacing: ViewSpacing, items: [Measurement]) in
             let slack = available - lineBreadth(indices)
             let sizes = grows && slack > 0 ? expandedBreadths(indices, fitted: fitted, subviews: subviews, maximum: maximum, slack: slack) : [:]
             let items = indices.map { index in sizes[index].map { breadth in measure(subviews[index], in: proposed(breadth: breadth, depth: depth)) } ?? fitted[index] }
@@ -214,12 +152,12 @@ public struct FlowLayout: Layout, Equatable {
             let starts = zip(actual, lineGaps).reductions(CGFloat.zero) { offset, item in offset + item.0 + item.1 + extraGap }
             let breadth = used + extraGap * CGFloat(indices.count - 1)
             let guide: CGFloat =
-                switch (axis, horizontalAlignment, verticalAlignment) {
+                switch (axis, alignment.horizontal, alignment.vertical) {
                 case (.horizontal, .leading, _), (.vertical, _, .top): 0
                 case (.horizontal, .center, _), (.vertical, _, .center): breadth / 2
                 case (.horizontal, .trailing, _), (.vertical, _, .bottom): breadth
-                case (.horizontal, _, _): horizontalAlignment.combineExplicit(zip(starts, items).lazy.map { start, item in item.breadthGuide.map { start + $0 } }) ?? 0
-                case (.vertical, _, _): verticalAlignment.combineExplicit(zip(starts, items).lazy.map { start, item in item.breadthGuide.map { start + $0 } }) ?? 0
+                case (.horizontal, _, _): alignment.horizontal.combineExplicit(zip(starts, items).lazy.map { start, item in item.breadthGuide.map { start + $0 } }) ?? 0
+                case (.vertical, _, _): alignment.vertical.combineExplicit(zip(starts, items).lazy.map { start, item in item.breadthGuide.map { start + $0 } }) ?? 0
                 }
             let lineEdges = lineSpacing == nil && spacing == nil ? indices.reduce(.zero) { aggregate, index in aggregate.union(subviews[index].spacing) } : ViewSpacing.zero
             return (ascent + descent, ascent, guide, breadth, starts, lineEdges, items)
@@ -234,16 +172,15 @@ public struct FlowLayout: Layout, Equatable {
             zip(row.starts, row.items).map { start, item in
                 let advance = leading - row.guide + start
                 let cross = top + row.ascent - item.depthGuide
-                let origin = axis == .horizontal ? CGPoint(x: advance, y: cross) : CGPoint(x: cross, y: advance)
-                return FlowPlacement(origin: origin, proposal: item.proposal)
+                let (x, y) = oriented(advance, cross)
+                return (origin: CGPoint(x: x, y: y), proposal: item.proposal)
             }
         }
-        let crossExtent = tops.last ?? 0
-        let size = axis == .horizontal ? CGSize(width: leading + trailing, height: crossExtent) : CGSize(width: crossExtent, height: leading + trailing)
-        return FlowArrangement(proposal: proposal, size: size, placements: placements)
+        let (width, height) = oriented(leading + trailing, tops.last ?? 0)
+        return Arrangement(proposal: proposal, size: CGSize(width: width, height: height), placements: placements)
     }
 
-    private func expandedBreadths(_ indices: Range<Int>, fitted: [FlowMeasurement], subviews: Subviews, maximum: ProposedViewSize, slack: CGFloat) -> [Int: CGFloat] {
+    private func expandedBreadths(_ indices: Range<Int>, fitted: [Measurement], subviews: Subviews, maximum: ProposedViewSize, slack: CGFloat) -> [Int: CGFloat] {
         let flex = indices.compactMap { index -> (index: Int, capacity: CGFloat, priority: Double)? in
             let limit = subviews[index].sizeThatFits(maximum)[keyPath: breadthKey]
             let capacity = min(slack, limit - fitted[index].breadth)
@@ -267,18 +204,21 @@ public struct FlowLayout: Layout, Equatable {
         return Dictionary(uniqueKeysWithValues: additions)
     }
 
-    private func measure(_ view: LayoutSubview, in proposal: ProposedViewSize) -> FlowMeasurement {
+    private func measure(_ view: LayoutSubview, in proposal: ProposedViewSize) -> Measurement {
         let dimensions = view.dimensions(in: proposal)
         return switch axis {
         case .horizontal:
-            FlowMeasurement(breadth: dimensions.width, depth: dimensions.height, breadthGuide: dimensions[explicit: horizontalAlignment], depthGuide: dimensions[verticalAlignment], proposal: proposal)
+            Measurement(breadth: dimensions.width, depth: dimensions.height, breadthGuide: dimensions[explicit: alignment.horizontal], depthGuide: dimensions[alignment.vertical], proposal: proposal)
         case .vertical:
-            FlowMeasurement(breadth: dimensions.height, depth: dimensions.width, breadthGuide: dimensions[explicit: verticalAlignment], depthGuide: dimensions[horizontalAlignment], proposal: proposal)
+            Measurement(breadth: dimensions.height, depth: dimensions.width, breadthGuide: dimensions[explicit: alignment.vertical], depthGuide: dimensions[alignment.horizontal], proposal: proposal)
         }
     }
 
+    private func oriented<Length>(_ breadth: Length, _ depth: Length) -> (Length, Length) { axis == .horizontal ? (breadth, depth) : (depth, breadth) }
+
     private func proposed(breadth: CGFloat?, depth: CGFloat?) -> ProposedViewSize {
-        axis == .horizontal ? ProposedViewSize(width: breadth, height: depth) : ProposedViewSize(width: depth, height: breadth)
+        let (width, height) = oriented(breadth, depth)
+        return ProposedViewSize(width: width, height: height)
     }
 
     // --- [LINE_BREAKS]
@@ -309,7 +249,7 @@ public struct FlowLayout: Layout, Equatable {
             choices[start - indices.lowerBound] = next.reduce((cost: .infinity, end: start + 1)) { best, candidate in
                 let (end, breadth) = candidate
                 let slack = max(0, available - breadth)
-                let cost = slack * slack * (end == terminal ? 0.05 : 1) + choices[end - indices.lowerBound].cost
+                let cost = slack * slack + choices[end - indices.lowerBound].cost
                 return cost < best.cost ? (cost, end) : best
             }
         }

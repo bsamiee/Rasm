@@ -3,26 +3,40 @@ internal import CoreGraphics
 internal import Desktop
 internal import Foundation
 internal import Keyboard
+internal import Pointer
+internal import Tagged
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum InputTriggerPhase: Hashable, Sendable {
-    case began
-    case changed
-    case ended
-    case cancelled
-}
+enum SwitcherEvent: Hashable, Sendable {
+    enum Origin: Hashable, Sendable {
+        case panel(UInt64)
+        case keys(SwitcherHold)
+    }
 
-enum SwitcherKeyEvent: Hashable, Sendable {
-    case begin(hold: SwitcherHold, binding: BindingLink<SystemShortcut>, direction: SwitcherNavigation)
-    case cycle(hold: SwitcherHold, binding: BindingLink<SystemShortcut>, direction: SwitcherNavigation)
-    case move(hold: SwitcherHold, direction: SwitcherNavigation)
-    case perform(hold: SwitcherHold, command: SystemWindowCommand)
-    case commit(SwitcherHold)
-    case release(SwitcherHold)
-    case latch(SwitcherHold)
-    case cancel(SwitcherHold)
+    enum Action: Hashable, Sendable {
+        case query(String)
+        case columns(Int)
+        case profile(Int)
+        case search
+        case navigate(SwitcherNavigation)
+        case cycle(slot: Int, SwitcherNavigation)
+        case commit
+        case activate(SwitcherCandidate.Target)
+        case perform(SystemWindowCommand, on: SwitcherCandidate.Target? = nil)
+        case cancel
+    }
+
+    case began(SwitcherHold, slot: Int, SwitcherNavigation)
+    case acted(Action, from: Origin)
+
+    var choosesCandidate: Bool {
+        switch self {
+        case .acted(.commit, _), .acted(.activate, _): true
+        case .began, .acted: false
+        }
+    }
 }
 
 struct SwitcherHold: Hashable, Sendable {
@@ -38,14 +52,14 @@ struct SwitcherHold: Hashable, Sendable {
 
 struct ModifierTriggerEvent: Hashable, Sendable {
     let modifier: Modifier
-    let phase: InputTriggerPhase
+    let phase: GesturePhase
     var isDoubleTap = false
     var cursorLocation = CGPoint.zero
     var activeModifiers: Set<Modifier> = []
 }
 
 struct MouseTriggerEvent: Hashable, Sendable {
-    let phase: InputTriggerPhase
+    let phase: GesturePhase
     let location: CGPoint
     var delta = CGVector.zero
     var modifiers: Set<Modifier> = []
@@ -53,7 +67,7 @@ struct MouseTriggerEvent: Hashable, Sendable {
 
 struct TrackpadGestureEvent: Hashable, Sendable {
     @CasePathable enum Kind: Hashable, Sendable {
-        case swipe(direction: DisplayDirection, fingerCount: Int)
+        case swipe(direction: Direction, fingerCount: Int)
         case pinch(scale: Double, fingerCount: Int)
         case rotation(radians: Double, fingerCount: Int)
     }
@@ -66,7 +80,7 @@ struct TrackpadGestureEvent: Hashable, Sendable {
 
     let deviceID: UInt64
     let kind: Kind
-    let phase: InputTriggerPhase
+    let phase: GesturePhase
     var velocity = 0.0
     var centroid = CGPoint.zero
     var timestamp = Duration.zero
@@ -80,26 +94,77 @@ struct ZonePreview: Hashable, Sendable {
     let frame: CGRect
 }
 
-struct DragHoverEvent: Hashable, Sendable {
-    let windowID: WindowSnapshot.ID?
-    let cursor: CGPoint
-    let phase: InputTriggerPhase
-    var velocity = CGVector.zero
-    var modifiers: Set<Modifier> = []
-    var dragKind = DragKind.move
-    var deltaFromOrigin = CGVector.zero
+struct DragGrip: Hashable, Sendable {
+    let window: WindowRecord
+    let origin: CGPoint
+    var kind = DragKind.move
     var isModifierDrag = false
+
+    var windowID: WindowSnapshot.ID { WindowSnapshot.ID(rawValue: window.id) }
+
+    func travel(to cursor: CGPoint) -> CGVector { CGVector(dx: cursor.x - origin.x, dy: cursor.y - origin.y) }
+}
+
+struct DragHoverEvent: Hashable, Sendable {
+    let grip: DragGrip
+    let cursor: CGPoint
+    var phase: GesturePhase
+    var velocity = CGVector.zero
     var nativeResize: WindowRecord?
     var multiZoneSpanningRequested = false
-    var snapPreview: EdgeSnapState?
+    var snapPreview: EdgeSnap?
     var zonePreview: ZonePreview?
     var dropTarget: DragDropTarget?
+
+    func settled(by window: WindowRecord?) -> Self {
+        let travel = grip.travel(to: cursor)
+        let isFollowed =
+            switch (grip.window.bounds, window) {
+            case (let start, let end?) where grip.window.ownerPID == end.ownerPID && end.bounds.isFiniteNonEmpty:
+                grip.kind != .move || (end.bounds.minX - start.minX) * travel.dx + (end.bounds.minY - start.minY) * travel.dy > 0
+            default: false
+            }
+        var event = self
+        event.phase = isFollowed ? phase : .cancelled
+        event.nativeResize = isFollowed && grip.kind != .move ? window : nil
+        return event
+    }
+}
+
+struct DragConfirmation: Sendable {
+    private enum Stage: Sendable {
+        case confirmed
+        case waiting(began: DragHoverEvent, askedAt: ContinuousClock.Instant?)
+    }
+
+    private var stage = Stage.confirmed
+
+    mutating func admit(_ hover: DragHoverEvent, at now: ContinuousClock.Instant, askingEvery interval: Duration, for window: () -> WindowRecord?) -> [DragHoverEvent] {
+        switch (hover.phase, stage) {
+        case (.began, _) where hover.grip.kind == .move:
+            stage = .waiting(began: hover, askedAt: nil)
+            return []
+        case (.changed, .waiting(_, let askedAt?)) where askedAt.advanced(by: interval) > now: return []
+        case (.changed, .waiting(let began, _)), (.ended, .waiting(let began, _)):
+            let settled = hover.settled(by: window())
+            let isFollowed = settled.phase == hover.phase
+            stage = isFollowed || hover.phase == .ended ? .confirmed : .waiting(began: began, askedAt: now)
+            return isFollowed ? [began, settled] : []
+        case (_, .waiting):
+            stage = .confirmed
+            return []
+        case (.ended, .confirmed): return [hover.settled(by: window())]
+        case (_, .confirmed): return [hover]
+        }
+    }
 }
 
 @CasePathable enum InputEvent: Hashable, Sendable {
     case hotKeyAvailabilityChanged
-    case hotKey(bindingID: UUID, shortcut: SystemShortcut, kind: GlobalHotKeyEventKind)
-    case switcherKey(SwitcherKeyEvent)
+    case eventTapCutOff(until: Duration)
+    case eventTapRestored
+    case hotKey(bindingID: UUID, shortcut: SystemShortcut, phase: GlobalHotKey.Phase)
+    case switcher(SwitcherEvent)
     case modifierTrigger(ModifierTriggerEvent)
     case mouseTrigger(MouseTriggerEvent)
     case radialCycleAdvance

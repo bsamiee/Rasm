@@ -9,7 +9,7 @@ import { workspaceRoot } from '@nx/devkit';
 import { readNxJsonFromDisk } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Cause, Duration, Formatter, Option, Predicate, Record, Schema } from 'effect';
+import { Array, Cause, Duration, Formatter, Option, Predicate, Record, Schema } from 'effect';
 import { expect } from 'vitest';
 import { fixtures } from '#/fixtures';
 import { InferenceReport } from '#/inference-report';
@@ -29,12 +29,12 @@ const NODE = ['--disable-warning=ExperimentalWarning', `--import=${import.meta.r
 const TRACED = { NX_DAEMON: 'false', NX_ISOLATE_PLUGINS: 'false', GRAPH_PLUGINS: [join(CHECKOUT, 'products/developer/nx'), dirname(manifestOf(NxWorkspace.library.name))].join(delimiter), GRAPH_NX: dirname(manifestOf('nx')) };
 
 const it = Workspace.it.extend('inferred', ({ workspace, scratch }) => async (plugin: string) => {
-    const { options = {}, files, links = {}, packages = [], tools = {}, variables = {} } = Option.getOrThrow(Record.get(fixtures, plugin));
+    const { options = {}, plain, files, links = {}, packages = [], tools = {}, variables = {} } = Option.getOrThrow(Record.get(fixtures, plugin));
     const folder = scratch('inference-');
     const bin = join(folder, 'bin');
     workspace
         .install(...[plugin, NxWorkspace.library.name, ...packages].map((name) => [name === '@typescript/native' ? 'typescript' : name, pathToFileURL(manifestOf(name)).href] as const))
-        .write({ '.gitignore': '.cache\nnode_modules\n', 'nx.json': Formatter.formatJson({ plugins: [{ plugin, options }] }), 'package.json': '{ "name": "repository", "private": true }', 'package-lock.json': LOCK, ...files });
+        .write({ '.gitignore': '.cache\nnode_modules\n', 'nx.json': Formatter.formatJson({ plugins: [{ plugin, options, ...(plain !== undefined && { exclude: [`${plain}/**`] }) }, ...Array.fromNullishOr(plain).map((at) => ({ plugin, include: [`${at}/**`] }))] }), 'package.json': '{ "name": "repository", "private": true }', 'package-lock.json': LOCK, ...files });
     Record.toEntries(links).forEach(([link, target]) => {
         symlinkSync(join(workspace.root, target), join(workspace.root, link), 'dir');
     });

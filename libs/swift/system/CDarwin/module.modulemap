@@ -2,6 +2,28 @@ module CDarwin {
 
     // --- [MODULES] ---------------------------------------------------------------------
 
+    module Backtrace {
+
+        // --- [HEADERS]
+
+        header "backtrace.h"
+
+        // --- [EXPORTS]
+
+        export *
+    }
+
+    module DiskArbitration {
+
+        // --- [HEADERS]
+
+        header "disk_arbitration.h"
+
+        // --- [EXPORTS]
+
+        export *
+    }
+
     module IOMessage {
 
         // --- [HEADERS]
@@ -13,11 +35,33 @@ module CDarwin {
         export *
     }
 
+    module PowerSources {
+
+        // --- [HEADERS]
+
+        header "power_sources.h"
+
+        // --- [EXPORTS]
+
+        export *
+    }
+
     module Quarantine {
 
         // --- [HEADERS]
 
         header "quarantine.h"
+
+        // --- [EXPORTS]
+
+        export *
+    }
+
+    module Responsibility {
+
+        // --- [HEADERS]
+
+        header "responsibility.h"
 
         // --- [EXPORTS]
 

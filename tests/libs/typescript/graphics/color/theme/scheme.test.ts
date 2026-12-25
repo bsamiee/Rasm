@@ -1,5 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
+import { AdaptiveColor } from '@rasm/color/theme/adaptive';
 import { Palette } from '@rasm/color/theme/palette';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { spaces } from 'colorjs.io/fn';
@@ -25,11 +26,14 @@ const unregistered = emit({ declarations: 'unregistered' }).filter((node) => nod
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(ColorScheme, () => {
-    it.each(['light', 'dark'] as const)('reads as a %s scheme by default, its shadows deepening from ambient to key', (mode) => {
-        const { canvas, 'shadow-key': key, 'shadow-ambient': ambient } = Record.map(Struct.pick(ColorScheme.default.colors, ['canvas', 'shadow-key', 'shadow-ambient']), (pair) => pair[mode]);
-        assert.strictEqual(ColorScheme.mode(canvas), mode);
-        assert.isAbove(Number.Number(ambient.alpha), 0);
-        assert.isAtMost(Number.Number(ambient.alpha), Number.Number(key.alpha));
+    it.each(['light', 'dark'] as const)('reads as a %s scheme by default, its shadows deepening from ambient to key and its tints from disabled to pressed', (mode) => {
+        const { colors } = ColorScheme.default;
+        const shadows = (['shadow-ambient', 'shadow', 'shadow-key'] as const).map((token) => Number.Number(colors[token][mode].alpha));
+        const tints = (['accent-tint-disabled', 'accent-tint', 'accent-tint-hover', 'accent-tint-pressed'] as const).map((token) => Number.Number(colors[token][mode].alpha));
+        assert.strictEqual(ColorScheme.mode(colors.canvas[mode]), mode);
+        assert.isAbove(Math.min(...shadows, ...tints), 0);
+        assert.deepStrictEqual(shadows, shadows.toSorted(Number.Order));
+        assert.deepStrictEqual(tints, Array.dedupe(tints.toSorted(Number.Order)));
     });
 
     it.prop(
@@ -45,20 +49,24 @@ describe(ColorScheme, () => {
             assert.isAtLeast(Number.min(least('brand-text', surfaces), least('brand-on-fill', fills)), contrast._tag === 'High' ? 7 : 4.5);
             assert.isAtLeast(Number.min(least('brand-border', surfaces), least('brand-fill', grounds)), 3);
             assert.isAtLeast(least('neutral-text', surfaces), 7);
+            assert.deepStrictEqual(scheme.verify(), []);
         },
         { arbitrary: { runs: 12, seed: 11 } },
     );
 
     it.each([
-        { theme: 'Solarized Light', mode: 'light', canvas: '#fdf6e3' },
-        { theme: 'Dracula', mode: 'dark', canvas: '#282a36' },
-        { theme: 'Nord', mode: 'dark', canvas: '#2e3440' },
-        { theme: 'pure white', mode: 'light', canvas: '#ffffff' },
-    ] as const)('keeps the canvas of $theme and lifts overlays above it where light is left', ({ mode, canvas }) => {
-        const { colors } = Result.getOrThrow(ColorScheme.derive({ canvas: { [mode]: canvas } }));
-        const ground = colors.canvas[mode];
+        { theme: 'Solarized Light', mode: 'light', canvas: '#fdf6e3', misses: [], least: 1 },
+        { theme: 'Dracula', mode: 'dark', canvas: '#282a36', misses: [], least: 1 },
+        { theme: 'Nord', mode: 'dark', canvas: '#2e3440', misses: [], least: 1 },
+        { theme: 'pure white', mode: 'light', canvas: '#ffffff', misses: ['OK'], least: 0.85 },
+    ] as const)('keeps the canvas of $theme, lifts overlays above it where light is left and tells every ground from the others', ({ mode, canvas, misses, least }) => {
+        const scheme = Result.getOrThrow(ColorScheme.derive({ canvas: { [mode]: canvas } }));
+        const ground = scheme.colors.canvas[mode];
         assert.strictEqual(ground.toHex(), canvas);
-        assert.strictEqual(colors.overlay[mode].luminance() > ground.luminance(), canvas !== '#ffffff');
+        assert.strictEqual(scheme.colors.overlay[mode].luminance() > ground.luminance(), canvas !== '#ffffff');
+        const missed = scheme.verify();
+        assert.deepStrictEqual<readonly string[]>(Array.dedupe(missed.map(({ measure }) => measure)), misses);
+        assert.isAtLeast(Number.ReducerMin.combineAll([1, ...missed.map(({ required, reached }) => reached / required)]), least);
     });
 
     it.each([
@@ -87,12 +95,28 @@ describe(ColorScheme, () => {
             ],
         );
         assert.isAtLeast(muted.contrast(canvas), 7);
-        assert.isAtLeast(Math.abs(muted.contrast(canvas, 'APCA')), 75);
+        assert.isAtLeast(Math.abs(muted.contrast(canvas, { algorithm: 'APCA' })), 75);
+    });
+
+    it('finds what an edited scheme misses, by its token, what lies under it and how far it falls short', () => {
+        const { colors, ...scheme } = ColorScheme.default;
+        const edited = ColorScheme.make({ ...scheme, colors: { ...colors, panel: colors.surface, muted: AdaptiveColor.of(colors.canvas.light, colors.muted.dark) } });
+        const missed = (name: string) =>
+            edited
+                .verify()
+                .filter(({ mode }) => mode === 'light')
+                .filter(({ token }) => token === name);
+        assert.deepStrictEqual(missed('panel'), [{ mode: 'light', token: 'panel', on: ['surface'], measure: 'OK', required: 0.02, reached: 0 }]);
+        assert.deepStrictEqual(
+            missed('muted').map(({ measure, required }) => [measure, required]),
+            [['APCA', 60]],
+        );
+        assert.deepStrictEqual(new Set(edited.verify().map(({ token }) => token)), new Set(['surface', 'panel', 'muted']));
     });
 
     it('lightens a middle gray canvas until text reads on it', () => {
         const options = { canvas: { light: Color.of(spaces.sRGB, [0.5, 0.5, 0.5]) } };
-        assert.strictEqual(ColorScheme.derive(options).pipe(Result.flip, Result.getOrThrow).reason._tag, 'Unsolved');
+        assert.match(ColorScheme.derive(options).pipe(Result.flip, Result.getOrThrow).message, /^light neutral-text on canvas: unsolved \(measure APCA, required 75, reached \d/v);
         const { colors } = Result.getOrThrow(ColorScheme.solve('light', options));
         assert.isAtLeast(colors['neutral-text'].light.contrast(colors.canvas.light), 7);
     });
@@ -164,8 +188,10 @@ describe(ColorScheme, () => {
     it.each([
         { subject: 'selector', options: { selector: ':root { color: red }' } },
         { subject: 'layer', options: { layer: 'tokens { a }' } },
+        { subject: 'layer', options: { layer: 'a b' } },
+        { subject: 'layer', options: { layer: '1x' } },
         { subject: 'selector', options: { selector: ':root;' } },
-    ])('refuses a $subject that opens a block of its own', ({ subject, options }) => {
+    ])('refuses a $subject of $options, which CSS would drop with every color in it', ({ subject, options }) => {
         const error = ColorScheme.default.toCss(options).pipe(Result.flip, Result.getOrThrow);
         assert.deepStrictEqual([error.reason._tag, error.subject], ['Domain', subject]);
     });

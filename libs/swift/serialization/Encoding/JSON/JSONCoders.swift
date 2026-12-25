@@ -3,10 +3,21 @@ public import Foundation
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension JSONEncoder {
-    public convenience init(outputFormatting: OutputFormatting, dateEncodingStrategy: DateEncodingStrategy? = nil) {
+    public convenience init(outputFormatting: OutputFormatting, dateEncodingStrategy: DateEncodingStrategy? = nil, nonConformingFloatEncodingStrategy: NonConformingFloatEncodingStrategy? = nil) {
         self.init()
         self.outputFormatting = outputFormatting
         self.dateEncodingStrategy = dateEncodingStrategy ?? self.dateEncodingStrategy
+        self.nonConformingFloatEncodingStrategy = nonConformingFloatEncodingStrategy ?? self.nonConformingFloatEncodingStrategy
+    }
+
+    public func encodeLine(_ value: some Encodable) throws(CodingError) -> Data {
+        var line =
+            switch outputFormatting.contains(.prettyPrinted) {
+            case true: throw .prettyPrinted
+            case false: try CodingError.catching { try encode(value) }
+            }
+        line.append(UInt8(ascii: "\n"))
+        return line
     }
 }
 

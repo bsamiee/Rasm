@@ -1,13 +1,10 @@
 import { assert, it } from '@effect/vitest';
-import { ParagraphStyle } from '@rasm/typography/style/paragraph';
+import { ParagraphStyle } from '@rasm/typesetting/style/paragraph';
 import { Effect, Option, SchemaIssue, Struct } from 'effect';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const standardSchemaFailure = SchemaIssue.makeFormatterStandardSchemaV1();
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const standardSchemaFailure = SchemaIssue.makeFormatterStandardSchemaV1();
 const JUSTIFICATION_RANGES = { word: { min: 0.75, desired: 1, max: 1.5 }, letter: { min: -0.02, desired: 0, max: 0.05 }, glyph: { min: 0.9, desired: 1, max: 1.1 } } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -37,7 +34,7 @@ it.each([
 it.effect(
     'overlays a change on a paragraph style, merging each spacing axis and indent field it names over the ones it omits',
     Effect.fnUntraced(function* () {
-        const merged = yield* ParagraphStyle.merge(ParagraphStyle.make({ spacing: { word: { min: 0.75, desired: 1, max: 1.5 } }, indent: { first: 12 } }), { spacing: { word: { min: 0.5 }, letter: { max: 0.05 } }, indent: { start: 6 }, direction: Option.some('RTL') });
+        const merged = yield* ParagraphStyle.make({ spacing: { word: { min: 0.75, desired: 1, max: 1.5 } }, indent: { first: 12 } }).merge({ spacing: { word: { min: 0.5 }, letter: { max: 0.05 } }, indent: { start: 6 }, direction: Option.some('RTL') });
         assert.deepStrictEqual(merged, ParagraphStyle.make({ direction: Option.some('RTL'), spacing: { word: { min: 0.5, desired: 1, max: 1.5 }, letter: { min: 0, desired: 0, max: 0.05 } }, indent: { first: 12, start: 6 } }));
     }),
 );
@@ -45,7 +42,7 @@ it.effect(
 it.effect(
     'refuses a merged word spacing maximum below the desired spacing it inherits',
     Effect.fnUntraced(function* () {
-        const refused = yield* Effect.flip(ParagraphStyle.merge(ParagraphStyle.make({ spacing: { word: { min: 0.75, desired: 1, max: 1.5 } } }), { spacing: { word: { max: 0.9 } } }));
+        const refused = yield* Effect.flip(ParagraphStyle.make({ spacing: { word: { min: 0.75, desired: 1, max: 1.5 } } }).merge({ spacing: { word: { max: 0.9 } } }));
         assert.deepStrictEqual(standardSchemaFailure(refused.issue).issues, [{ path: ['spacing', 'word'], message: 'Expected min <= desired <= max' }]);
     }),
 );

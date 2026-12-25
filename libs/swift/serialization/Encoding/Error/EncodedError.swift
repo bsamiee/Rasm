@@ -1,129 +1,82 @@
-public import Foundation
+internal import Foundation
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol EncodableCause: Error, Encodable { func encode(to encoder: any Encoder, message: String) throws(EncodingError) }
+public protocol RepresentativeError: Error, Encodable {}
 
-public struct EncodedError: Encodable, Sendable {
-    public enum CausePolicy: Equatable, Sendable {
-        case hoist
-        case nest
+public struct ErrorCause: Sendable {
+    public let error: any Error
+    public let parent: Int?
+    public let depth: Int
+
+    public var message: String { Encoding::message(of: error) }
+
+    fileprivate func isSame(as other: any Error) -> Bool { type(of: error) is AnyClass && type(of: other) is AnyClass && (error as AnyObject) === (other as AnyObject) }
+}
+
+@MemberwiseInit(.public) public struct EncodedError: Encodable, Sendable {
+    public enum Causes: Sendable {
+        case nested
+        case promoted
     }
 
-    public struct Configuration: Equatable, Sendable {
-        public var causes: CausePolicy
-        public var maximumDepth: Int
-
-        public init(causes: CausePolicy = .hoist, maximumDepth: Int = 2) {
-            self.causes = causes
-            self.maximumDepth = maximumDepth
-        }
-    }
-
-    private enum CodingKeys: CodingKey {
+    private enum CodingKeys: String, CodingKey {
+        case tag = "_tag"
         case name
+        case reason
+        case values
         case message
         case recoverySuggestion
         case cause
     }
 
-    public struct Cause: Sendable {
-        public let original: any Error
-        public let bridged: NSError
-        public let parent: Int?
-        public let depth: Int
+    private struct Statement: Encodable {
+        let error: any Error
+        let cause: [Self]
 
-        fileprivate init(_ error: any Error, parent: Int?, depth: Int) {
-            original = error
-            bridged = .preservingCodingContext(error)
-            self.parent = parent
-            self.depth = depth
+        func encode(to encoder: any Encoder) throws(any Error) {
+            switch error {
+            case let representative as any RepresentativeError: try representative.encode(to: encoder)
+            default: try encodeFields(to: encoder)
+            }
         }
 
-        public var underlyingErrors: [any Error] {
-            switch original {
-            case let failure as any ModuleError: return failure.underlyingErrors
+        func encodeFields(to encoder: any Encoder) throws(any Error) {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            switch error {
+            case let failure as any DomainError:
+                let (reason, values) = (failure.reason, failure.reason.values)
+                try fields.encode(type(of: failure).errorDomain, forKey: .tag)
+                try fields.encode(reason.name, forKey: .reason)
+                try fields.encode(values, forKey: .values)
+                try fields.encode(reason.sentence(stating: values), forKey: .message)
+                try fields.encodeIfPresent(failure.recoverySuggestion, forKey: .recoverySuggestion)
             default:
-                let info = (original as? any CustomNSError)?.errorUserInfo ?? bridged.userInfo
-                let single = info[NSUnderlyingErrorKey] as? any Error
-                let multiple = (info[NSMultipleUnderlyingErrorsKey] as? [Any] ?? []).compactMap { $0 as? any Error }
-                return [single].compactMap(\.self) + multiple
+                let isBridged = type(of: error) is NSError.Type || error is any CustomNSError
+                try fields.encode(isBridged ? (error as NSError).domain : String(describing: type(of: error)), forKey: .name)
+                try fields.encode(message(of: error), forKey: .message)
+                try fields.encodeIfPresent((error as NSError).localizedRecoverySuggestion, forKey: .recoverySuggestion)
             }
-        }
-
-        fileprivate func aliases(_ other: Self) -> Bool {
-            bridged === other.bridged || (type(of: original) is AnyClass && type(of: other.original) is AnyClass && (original as AnyObject) === (other.original as AnyObject))
+            try fields.encodeIfPresent(cause.first, forKey: .cause)
         }
     }
 
-    public let error: any Error
-    public let configuration: Configuration
+    @Init(label: "_") public let error: any Error
+    @Init(default: Causes.promoted) public let causes: Causes
+    @Init(default: 2) public let maximumDepth: Int
 
-    public init(error: any Error, configuration: Configuration) {
-        self.error = error
-        self.configuration = configuration
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let found = error.causes(maximumDepth: maximumDepth)
+        let representative = causes == .promoted ? found.lazy.compactMap { $0.error as? any RepresentativeError }.first : nil
+        try (representative ?? statement(over: found) as any Encodable).encode(to: encoder)
     }
 
-    public init(error: any Error, causes: CausePolicy = .hoist, maximumDepth: Int = 2) { self.init(error: error, configuration: Configuration(causes: causes, maximumDepth: maximumDepth)) }
+    func encodeFields(to encoder: any Encoder) throws(any Error) { try statement(over: error.causes(maximumDepth: maximumDepth)).encodeFields(to: encoder) }
 
-    public static func userInfo(underlying errors: [any Error]) -> [String: Any] {
-        switch errors.first {
-        case nil: [:]
-        case let error? where errors.count == 1: [NSUnderlyingErrorKey: error]
-        default: [NSMultipleUnderlyingErrorsKey: errors]
-        }
-    }
-
-    public static func userInfo(description: String) -> [String: Any] { [NSLocalizedDescriptionKey: description] }
-
-    public func causes(underlying: @escaping (Cause) -> [any Error] = \.underlyingErrors, stoppingAt matches: (any Error) -> Bool = { _ in false }) -> [Cause] {
-        let root = Cause(error, parent: nil, depth: 0)
-        let limit = max(0, configuration.maximumDepth)
-        let initial = (nodes: [root], parents: 0..<1, stopped: matches(error))
-        return withoutActuallyEscaping(matches) { predicate in
-            sequence(first: initial) { level in
-                let children = level.parents.lazy.flatMap { index in
-                    let parent = level.nodes[index]
-                    return underlying(parent).lazy.map { Cause($0, parent: index, depth: parent.depth + 1) }.filter { child in
-                        !sequence(first: index, next: { level.nodes[$0].parent }).contains { child.aliases(level.nodes[$0]) }
-                    }
-                }
-                let found = Array(
-                    sequence(state: (children.makeIterator(), false)) { state -> (node: Cause, matched: Bool)? in
-                        (state.1 ? nil : state.0.next()).map { child in
-                            state.1 = predicate(child.original)
-                            return (child, state.1)
-                        }
-                    })
-                let nodes = level.nodes + found.lazy.map(\.node)
-                return (nodes, level.nodes.endIndex..<nodes.endIndex, found.last?.matched == true)
-            }.first { level in level.stopped || level.parents.isEmpty || level.nodes.last?.depth == limit }?.nodes ?? [root]
-        }
-    }
-
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        let nodes = causes(
-            underlying: { node in (node.original as? any ModuleError)?.reason.underlyingErrors ?? node.underlyingErrors }, stoppingAt: { configuration.causes == .hoist && $0 is any EncodableCause })
-        switch (configuration.causes, nodes.last?.original as? any EncodableCause) {
-        case (.hoist, let cause?): try cause.encode(to: encoder, message: nodes[0].bridged.localizedDescription)
-        default: try encodeNode(at: nodes.startIndex, in: nodes, to: encoder)
-        }
-    }
-
-    private func encodeNode(at index: Int, in nodes: [Cause], to encoder: any Encoder) throws(EncodingError) {
-        let node = nodes[index]
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        switch node.original {
-        case let cause as any EncodableCause: try EncodingError.converting(cause, at: encoder.codingPath) { try cause.encode(to: encoder) }
-        case let failure as any ModuleError: try failure.encodeFields(to: encoder)
-        default:
-            try EncodingError.converting(node.bridged, at: encoder.codingPath) {
-                try fields.encode(node.bridged.domain, forKey: .name)
-                try fields.encode(node.bridged.localizedDescription, forKey: .message)
-                try fields.encodeIfPresent(node.bridged.localizedRecoverySuggestion, forKey: .recoverySuggestion)
-            }
-        }
-        try nodes.indices.dropFirst(index + 1).first { nodes[$0].parent == index }.map { child throws(EncodingError) in try encodeNode(at: child, in: nodes, to: fields.superEncoder(forKey: .cause)) }
+    private func statement(over found: [ErrorCause]) -> Statement {
+        let chain = sequence(first: found.startIndex) { index in found.firstIndex { $0.parent == index } }.map { found[$0].error }
+        return chain.dropLast().reversed().reduce(Statement(error: chain.last ?? error, cause: [])) { cause, error in Statement(error: error, cause: [cause]) }
     }
 }
 
@@ -134,40 +87,42 @@ public struct EncodedResult<Success: Encodable & Sendable>: Encodable, Sendable 
 
     public init(_ result: Result<Success, some Error>) { self.result = result.mapError { error -> any Error in error } }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            switch result {
-            case .success(let value):
-                var container = encoder.singleValueContainer()
-                try container.encode(value)
-            case .failure(let error):
-                var fields = encoder.container(keyedBy: CodingKeys.self)
-                try fields.encode(EncodedError(error: error), forKey: .error)
-            }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        switch result {
+        case .success(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .failure(let error):
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(EncodedError(error), forKey: .error)
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension NSError {
-    public static func preservingCodingContext(_ error: any Error) -> NSError {
-        let bridged = error as NSError
-        let coding: (path: [any CodingKey], description: String, underlying: (any Error)?)? =
-            switch error {
-            case DecodingError.keyNotFound(let key, let context): (context.codingPath + [key], context.debugDescription, context.underlyingError)
-            case DecodingError.typeMismatch(_, let context), DecodingError.valueNotFound(_, let context), DecodingError.dataCorrupted(let context):
-                (context.codingPath, context.debugDescription, context.underlyingError)
-            case EncodingError.invalidValue(_, let context): (context.codingPath, context.debugDescription, context.underlyingError)
-            default: nil
+extension Error {
+    public var underlyingErrors: [any Error] {
+        switch self {
+        case let failure as any DomainError: return failure.underlyingErrors
+        default:
+            let info = (self as? any CustomNSError)?.errorUserInfo ?? (self as NSError).userInfo
+            return [info[NSUnderlyingErrorKey] as? any Error].compactMap(\.self) + (info[NSMultipleUnderlyingErrorsKey] as? [Any] ?? []).compactMap { $0 as? any Error }
+        }
+    }
+
+    public func causes(maximumDepth: Int = 2, underlying: @escaping (any Error) -> [any Error] = { $0.underlyingErrors }) -> [ErrorCause] {
+        let root = ErrorCause(error: self, parent: nil, depth: 0)
+        let levels = sequence(state: (found: [root], frontier: 0..<1, depth: 0)) { walk -> [ErrorCause]? in
+            let (found, frontier, depth) = walk
+            let next = (depth < maximumDepth ? frontier : 0..<0).flatMap { parent in
+                underlying(found[parent].error).filter { error in !sequence(first: parent, next: { found[$0].parent }).contains { found[$0].isSame(as: error) } }.map { error in
+                    ErrorCause(error: error, parent: parent, depth: depth + 1)
+                }
             }
-        return coding.map { detail in
-            let keys = detail.path.map { key in key.intValue?.description ?? String(reflecting: key.stringValue) }
-            let extra: [String: Any] = [
-                NSLocalizedDescriptionKey: keys.isEmpty ? bridged.localizedDescription : "\(bridged.localizedDescription) at [\(keys.joined(separator: ", "))]",
-                NSDebugDescriptionErrorKey: detail.description
-            ].merging(EncodedError.userInfo(underlying: [detail.underlying].compactMap(\.self))) { _, value in value }
-            return NSError(domain: bridged.domain, code: bridged.code, userInfo: bridged.userInfo.merging(extra) { _, value in value })
-        } ?? bridged
+            walk = (found + next, found.endIndex..<(found.endIndex + next.count), depth + 1)
+            return next.isEmpty ? nil : next
+        }
+        return [root] + levels.joined()
     }
 }

@@ -1,0 +1,11 @@
+id: no-bound-expectation
+valid:
+    - '@Test func opens() { #expect(session.state == .open) }'
+    - '@Test func opens() async { let count = await store.count; #expect(count == 4) }'
+    - '@Test func opens() { let isOpen = session.isOpen; #expect(isOpen) }'
+    - '@Test func opens() { let matches = first == second; record(matches) }'
+invalid:
+    - '@Test func opens() { let isOpen = session.state == .open; #expect(isOpen) }'
+    - '@Test func opens() { let isClose = abs(first - second) < 0.1; #expect(isClose) }'
+    - '@Test func opens() throws { let differs = first != second; try #require(differs) }'
+    - '@Test func opens() { let isIdle = count == 0 && queue.isEmpty; #expect(isIdle) }'

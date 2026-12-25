@@ -1,29 +1,28 @@
-import { Duration, Effect, Match, Option, Ref, Result, Schedule, Stream } from 'effect';
+import { Duration, Effect, Match, Predicate, Ref, Result, Schedule, Stream, String } from 'effect';
 import { Sse } from 'effect/encoding';
 import { HttpClient, HttpClientError, HttpClientRequest } from 'effect/http';
-import { HttpApiSchema } from 'effect/http-api';
 import { MIMEType } from 'whatwg-mimetype';
 import { decodeEvents } from '#/events/decode';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const { contentType } = HttpApiSchema.StreamSse({ events: Sse.Event });
+const contentType = 'text/event-stream';
 const reconnection = Schedule.min([Schedule.exponential('500 millis', 1.5), Schedule.spaced('5 seconds')]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const subscribeEvents = (
     request: HttpClientRequest.HttpClientRequest,
-    { schedule = reconnection, lastEventId, decode }: { readonly schedule?: Schedule.Schedule<unknown, HttpClientError.HttpClientError | Sse.SseError> | undefined; readonly lastEventId?: string | undefined; readonly decode?: Sse.DecodeOptions | undefined } = {},
+    { schedule = reconnection, lastEventId = request.headers['last-event-id'], decode }: { readonly schedule?: Schedule.Schedule<unknown, HttpClientError.HttpClientError | Sse.SseError> | undefined; readonly lastEventId?: string | undefined; readonly decode?: Sse.DecodeOptions | undefined } = {},
 ): Stream.Stream<Sse.Event, HttpClientError.HttpClientError | Sse.SseError, HttpClient.HttpClient> =>
     Effect.gen(function* () {
         const client = HttpClient.withScope(yield* HttpClient.HttpClient).pipe(HttpClient.filterStatus((status) => status === 200 || status === 204));
         const subscribe = HttpClientRequest.accept(request, contentType);
-        const state = yield* Ref.make({ id: Option.fromUndefinedOr(lastEventId), delay: Duration.zero });
+        const state = yield* Ref.make({ id: lastEventId, delay: Duration.zero });
         return Ref.get(state).pipe(
-            Effect.flatMap(({ id }) => client.execute(Option.match(id, { onNone: () => subscribe, onSome: (value) => (value === '' ? HttpClientRequest.removeHeader(subscribe, 'last-event-id') : HttpClientRequest.setHeader(subscribe, 'last-event-id', value)) }))),
+            Effect.flatMap(({ id }) => client.execute(Predicate.isString(id) && String.isNonEmpty(id) ? HttpClientRequest.setHeader(subscribe, 'last-event-id', id) : HttpClientRequest.removeHeader(subscribe, 'last-event-id'))),
             Effect.map((response) => {
-                const closed = (cause?: unknown) => new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request: response.request, cause, description: 'event stream closed' }) });
+                const toClosedError = (cause?: unknown) => new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request: response.request, cause, description: 'event stream closed' }) });
                 return Match.value(response).pipe(
                     Match.when({ status: 204 }, () => Stream.empty),
                     Match.when(
@@ -31,13 +30,13 @@ const subscribeEvents = (
                         () => Stream.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.DecodeError({ request: response.request, response, description: `content type is not ${contentType}` }) })),
                     ),
                     Match.orElse(({ stream }) =>
-                        decodeEvents(stream.pipe(Stream.mapError(closed), Stream.decodeText, Stream.onEnd(Effect.failSync(closed))), decode).pipe(
+                        decodeEvents(stream.pipe(Stream.mapError(toClosedError), Stream.decodeText, Stream.onEnd(Effect.failSync(toClosedError))), decode).pipe(
                             Stream.filterMapEffect((event) =>
                                 Sse.Retry.is(event)
-                                    ? Ref.update(state, (held) => ({ ...held, delay: event.duration })).pipe(Effect.as(Result.failVoid))
-                                    : Ref.modify(state, (held) => {
-                                          const id = event.id === undefined ? held.id : Option.some(event.id);
-                                          return [Result.succeed({ ...event, id: Option.getOrUndefined(id) }), { ...held, id }];
+                                    ? Ref.update(state, (previousState) => ({ ...previousState, delay: event.duration })).pipe(Effect.as(Result.failVoid))
+                                    : Ref.modify(state, (previousState) => {
+                                          const id = event.id ?? previousState.id;
+                                          return [Result.succeed({ ...event, id }), { ...previousState, id }];
                                       }),
                             ),
                         ),

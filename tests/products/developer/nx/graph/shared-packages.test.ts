@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { arch, platform } from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Effect, Formatter, Record } from 'effect';
 import { expect } from 'vitest';
@@ -36,7 +36,7 @@ it.for<{ readonly state: string; readonly held: string; readonly kept: Record.Re
         const read = Effect.sync(() => seen.add(statSync(shared, { throwIfNoEntry: false })?.size)).pipe(Effect.andThen(Effect.yieldNow), Effect.forever);
         yield* Effect.raceFirst(
             Effect.all(
-                Array.makeBy(4, () => run([file, ...args], { cwd, env, extendEnv: false })),
+                Array.makeBy(4, () => runProcess([file, ...args], { cwd, env, extendEnv: false })),
                 { concurrency: 'unbounded' },
             ),
             read,
@@ -58,7 +58,7 @@ it('runs the rules of a plugin the workspace installs, which the store holding N
             .write({ 'package.json': '{ "name": "repository", "private": true }', 'nx.json': '{ "analytics": false, "conformance": { "rules": [{ "rule": "./rule.js", "options": {} }] } }', 'rule.js': rule, 'schema.json': '{ "type": "object" }' })
             .install(import.meta.resolve('nx/package.json'), import.meta.resolve('@nx/conformance/package.json'));
         const [file, args, { cwd, env }] = workspace.spawned('nx', ['conformance:check']);
-        const { stdout, stderr } = yield* Effect.catchTag(run([file, ...args], { cwd, env, extendEnv: false }), 'ExitError', Effect.succeed);
+        const { stdout, stderr } = yield* Effect.catchTag(runProcess([file, ...args], { cwd, env, extendEnv: false }), 'ProcessError', Effect.succeed);
 
         expect(`${stdout}${stderr}`).toContain('seen by the rule');
     }).pipe(Effect.provide(layer), Effect.runPromise));

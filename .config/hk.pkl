@@ -8,7 +8,10 @@ import "pkl:platform"
 display_skip_reasons = List()
 fail_fast = false
 recheck_after_fix = true
-env { ["BOATPARTY"] = "1" }
+env {
+  ["BOATPARTY"] = "1"
+  ["UV_NO_CACHE"] = "false"
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -34,9 +37,7 @@ local dependent: Mapping<String, Step> = new {
   // --- [WEB]
 
   ["oxfmt"] = (Builtins.oxfmt) {
-    glob =
-      "**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx,mdx,vue,json,jsonc,json5,markdown,htm,scss,less,graphql,gql,handlebars,hbs}"
-    exclude = List("**/package-lock.json", "**/vcpkg.json")
+    glob = "**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx,json,jsonc,json5}"
     depends = List("ast-grep", "oxlint", "stylelint")
     check_diff = null
   }
@@ -81,7 +82,7 @@ local dependent: Mapping<String, Step> = new {
       \#(selectScripts)
       status=0
       for script in "${scripts[@]}"; do
-        unset 'modules[$script]'
+        unset "modules[$script]"
         \#(checker) "$script" \#(options) --python-executable "$(uv python find --script "$script")" || status=1
       done
       unset script
@@ -114,6 +115,7 @@ local dependent: Mapping<String, Step> = new {
   }
 
   ["ty-scripts"] = (scripts) {
+    depends = "uv-lock-scripts"
     env { ["UV_FROZEN"] = "1" }
     check =
       writes(
@@ -146,7 +148,8 @@ local configured: Mapping<String, Step> = new {
   // --- [FILES]
 
   ["ast-grep"] = new Step {
-    local scan = "ast-grep scan --error=no-suppress-all --error=unused-suppression --format sarif"
+    local scan =
+      "ast-grep scan --error=no-suppress-all --error=unused-suppression --report-style short"
     glob =
       List(
         "**/*.{bash,sh,bats,\(cFamily),swift,swiftinterface,json,jsonc}",
@@ -156,7 +159,6 @@ local configured: Mapping<String, Step> = new {
     exclude = "**/packages*.lock.json"
     check = reads("\(scan) {{files}}")
     fix = writes("\(scan) --update-all {{files}}")
-    diagnostic_format = "sarif"
   }
 
   ["check-case-conflict"] = Builtins.check_case_conflict
@@ -177,9 +179,10 @@ local configured: Mapping<String, Step> = new {
   // --- [WORKFLOWS]
 
   ["arbitre"] = (Builtins.arbitre) {
-    check = reads("arbitre --ruff=ruff --format sarif {{files}}")
-    check_diff = reads("hk util sarif-diff -- arbitre --ruff=ruff --format sarif {{files}}")
-    fix = writes("arbitre --ruff=ruff --fix {{files}}")
+    check = reads("arbitre --ruff=ruff --format gcc {{files}}")
+    check_diff = null
+    fix = writes("arbitre --ruff=ruff --format gcc --fix {{files}}")
+    diagnostic_format = "gcc"
   }
 
   // --- [FORMATS]
@@ -189,11 +192,8 @@ local configured: Mapping<String, Step> = new {
   ["pkl-format"] = Builtins.pkl_format
 
   ["tombi"] = (Builtins.tombi) {
-    check =
-      reads(
-        "tombi lint --quiet --error-on-warnings --diagnostics-format sarif --diagnostics-file /dev/stdout {{files}}",
-      )
-    diagnostic_format = "sarif"
+    env { ["NO_COLOR"] = "1" }
+    check = reads("tombi lint --quiet --error-on-warnings {{files}}")
   }
 
   ["tombi-format"] = (Builtins.tombi_format) {

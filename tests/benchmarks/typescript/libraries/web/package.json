@@ -1,7 +1,7 @@
 {
     "name": "@rasm/bench-web",
     "private": true,
-    "description": "Benchmarks of a published page's response, UI layout, Chromium collection and chart rendering, and image probes",
+    "description": "Benchmarks of a published page's response, listbox and chart rendering in Chromium, and image probes",
     "type": "module",
     "devDependencies": {
         "@rasm/bench": "workspace:*",

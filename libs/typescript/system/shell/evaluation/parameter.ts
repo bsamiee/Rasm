@@ -29,6 +29,18 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
         return Option.match(text, { onNone: () => Parameter.unknown(origins), onSome: Parameter.of });
     }
 
+    static collect(items: readonly Parameter[]): Parameter {
+        const texts = Option.all(items.map(({ text }) => text));
+        return Option.match(texts, {
+            onNone: () =>
+                Parameter.unknown(
+                    Iterable.flatMap(items, ({ origins }) => origins),
+                    true,
+                ),
+            onSome: Parameter.listed,
+        });
+    }
+
     // --- [READING]
 
     get text(): Option.Option<string> {
@@ -55,21 +67,16 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
 
     append(added: Parameter): Parameter {
         const list = added.list || this.list;
-        return this.#write(added, list, (held, more) => Option.some(list ? [...held, ...more] : [[...held, ...more].join('')]));
+        return this.#write(added, list, (items, more) => Option.some(list ? [...items, ...more] : [[...items, ...more].join('')]));
     }
 
     put(position: Option.Option<bigint>, added: Parameter, append: boolean, dialect: Dialect): Parameter {
-        const places = dialect.isZsh && !this.list ? Option.none() : place(position, dialect);
-        return this.#write(added, true, (held, [text = '']) =>
-            places.pipe(
-                Option.filter(Number.between({ minimum: 0, maximum: held.length })),
-                Option.map((at) => held.toSpliced(at, 1, `${append ? (held[at] ?? '') : ''}${text}`)),
-            ),
-        );
+        const slot = dialect.isZsh && !this.list ? Option.none() : place(position, dialect);
+        return this.#write(added, true, (items, [text = '']) => Option.map(Option.filter(slot, Number.between({ minimum: 0, maximum: items.length })), (index) => items.toSpliced(index, 1, `${append ? (items[index] ?? '') : ''}${text}`)));
     }
 
-    #write(added: Parameter, list: boolean, change: (held: readonly string[], more: readonly string[]) => Option.Option<readonly string[]>): Parameter {
-        const items = Option.flatMap(Option.all([this.items, added.items]), ([held, more]) => change(held, more));
+    #write(added: Parameter, list: boolean, change: (items: readonly string[], more: readonly string[]) => Option.Option<readonly string[]>): Parameter {
+        const items = Option.flatMap(Option.all([this.items, added.items]), ([current, more]) => change(current, more));
         return new Parameter({ ...Parameter.unset, items, list, origins: Option.isSome(items) ? literal : HashSet.union(this.origins, added.origins) });
     }
 
@@ -89,8 +96,8 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
 
     index(position: Option.Option<bigint>, dialect: Dialect): Parameter {
         const isText = dialect.isZsh && !this.list && !Option.exists(this.items, Array.isReadonlyArrayEmpty);
-        const held = isText ? this.text.pipe(Option.flatMap(ascii), Option.map(Array.fromIterable)) : this.items;
-        return this.#with({ items: Option.zipWith(held, place(position, dialect), (items, at) => Array.fromNullishOr(items.at(at) ?? (isText ? '' : undefined))), list: false });
+        const places = isText ? this.text.pipe(Option.flatMap(ascii), Option.map(Array.fromIterable)) : this.items;
+        return this.#with({ items: Option.zipWith(places, place(position, dialect), (items, index) => Array.fromNullishOr(items.at(index) ?? (isText ? '' : undefined))), list: false });
     }
 
     slice([from = 0n, count]: readonly bigint[], zero: readonly string[], { isZsh }: Dialect): Parameter {
@@ -127,18 +134,18 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
     replace(pattern: Field, anchor: Option.Option<'#' | '%' | '/'>, put: (match: string) => Option.Option<string>): Parameter {
         return this.map((text) => {
             const longest = Iterable.makeBy(
-                (at) =>
+                (start) =>
                     findSpan(
                         text,
                         pattern,
-                        Iterable.makeBy((back) => [at, text.length - back] as const, { length: Option.contains(anchor, '%') ? 1 : text.length - at + 1 }),
+                        Iterable.makeBy((back) => [start, text.length - back] as const, { length: Option.contains(anchor, '%') ? 1 : text.length - start + 1 }),
                     ),
                 { length: Option.contains(anchor, '#') ? 1 : text.length + 1 },
             );
             return Option.flatMap(Option.all(longest), (found) => {
-                const matches = Array.getSomes(found).filter(([at, end]) => end > at || Option.exists(anchor, (held) => held !== '/'));
-                const [cursor, parts] = Array.mapAccum(Option.contains(anchor, '/') ? matches : Array.take(matches, 1), 0, (from, [at, end]) => (at < from ? [from, Option.some('')] : [end, Option.map(put(text.slice(at, end)), (written) => `${text.slice(from, at)}${written}`)]));
-                return Option.map(Option.all(parts), (kept) => `${kept.join('')}${text.slice(cursor)}`);
+                const matches = Array.getSomes(found).filter(([start, end]) => end > start || Option.exists(anchor, (mark) => mark !== '/'));
+                const [cursor, parts] = Array.mapAccum(Option.contains(anchor, '/') ? matches : Array.take(matches, 1), 0, (from, [start, end]) => (start < from ? [from, Option.some('')] : [end, Option.map(put(text.slice(start, end)), (written) => `${text.slice(from, start)}${written}`)]));
+                return Option.map(Option.all(parts), (replacements) => `${replacements.join('')}${text.slice(cursor)}`);
             });
         });
     }
@@ -153,18 +160,18 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
 
     flag(written: string, quoted: boolean): Option.Option<Parameter> {
         const letters = written
-            .matchAll(/(?<letter>[@LUf])|(?<letter>[js])(?:\((?<held>[^\)]*)\)|\[(?<held>[^\]]*)\]|\{(?<held>[^\}]*)\}|<(?<held>[^>]*)>|(?<edge>[^\(<\[\{])(?<held>.*?)\k<edge>)|.+/gsv)
-            .map(({ groups: { letter, held = '' } = {} }: RegExpExecArray) => Option.map(Option.fromUndefinedOr(letter), (flag) => [flag, held] as const));
+            .matchAll(/(?<letter>[@LUf])|(?<letter>[js])(?:\((?<value>[^\)]*)\)|\[(?<value>[^\]]*)\]|\{(?<value>[^\}]*)\}|<(?<value>[^>]*)>|(?<edge>[^\(<\[\{])(?<value>.*?)\k<edge>)|.+/gsv)
+            .map(({ groups: { letter, value = '' } = {} }: RegExpExecArray) => Option.map(Option.fromUndefinedOr(letter), (flag) => [flag, value] as const));
         return Option.map(Option.all(letters), (entries) => {
-            const { U, L, f, j, s, '@': apart } = Record.fromEntries(entries.toReversed());
+            const { U, L, f, j, s, '@': splitFlag } = Record.fromEntries(entries.toReversed());
             const joined = this.list && j !== undefined ? this.set(Option.map(this.items, Array.join(j))) : this;
             const separator = f === undefined ? s : '\n';
             const cut = (by: string) => (items: readonly string[]) => {
                 const parts = items.flatMap((item) => item.split(by));
-                return quoted && apart === undefined ? parts.filter((item, at) => item !== '' || at === 0 || at === parts.length - 1) : parts;
+                return quoted && splitFlag === undefined ? parts.filter((item, index) => item !== '' || index === 0 || index === parts.length - 1) : parts;
             };
             const split = separator === undefined ? joined : joined.#with({ items: separator === '' ? Option.none() : Option.map(joined.items, cut(separator)) });
-            const spread = separator !== undefined || (apart !== undefined && joined.list) ? split.all(true) : split;
+            const spread = separator !== undefined || (splitFlag !== undefined && joined.list) ? split.all(true) : split;
             const cased = U === undefined ? undefined : String.toUpperCase;
             const change = cased ?? (L === undefined ? undefined : String.toLowerCase);
             return change === undefined ? spread : spread.recase(change);

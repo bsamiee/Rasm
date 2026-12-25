@@ -17,11 +17,13 @@
     { "path": "../../../.artifacts/swift/Relay/AppIcon.icon", "target-membership": [ "Relay/resources" ] },
     { "path": "<PROJECT>/../../../.config/xcode/app.xcconfig" },
     { "path": "RelayMain.swift", "target-membership": [ "Relay/compile-sources" ] },
+    { "path": "Widget/RelayWidgetMain.swift", "target-membership": [ "RelayWidget/compile-sources" ] },
     {
       "kind": "group",
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/Relay.app", "id": "DF48A6EC3089FB4E003F171A", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/Relay.Widget.appex", "id": "DF48A6F13089FB4E003F171A", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "Relay/copy/Embed App Extensions", "header-preservation": "remove-on-copy" } ] },
       ],
     },
   ],
@@ -31,10 +33,18 @@
       "id": "DF48A6EB3089FB4E003F171A",
       "product": "Products/Relay.app",
       "product-type": "application",
+      "dependencies": [
+        "RelayWidget",
+      ],
       "build-phases": [
         "compile-sources",
         "frameworks",
         "resources",
+        {
+          "kind": "copy",
+          "name": "Embed App Extensions",
+          "bundle-base-path": "plugins-directory",
+        },
       ],
       "package-product-members": [
         {
@@ -44,10 +54,34 @@
         },
       ],
       "build-settings": {
-        "CODE_SIGN_ENTITLEMENTS": "../../../.config/xcode/app.entitlements",
+        "CODE_SIGN_ENTITLEMENTS": "Relay.entitlements",
         "INFOPLIST_FILE": "../../../.config/xcode/sparkle-info.plist",
         "INFOPLIST_KEY_LSUIElement": "YES",
         "PRODUCT_MODULE_NAME": "RelayEntry",
+      },
+    }, {
+      "name": "RelayWidget",
+      "id": "DF48A6F03089FB4E003F171A",
+      "product": "Products/Relay.Widget.appex",
+      "product-type": "app-extension",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+      ],
+      "package-product-members": [
+        {
+          "package": "..",
+          "product-name": "RelayWidget",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
+      "build-settings": {
+        "CODE_SIGN_ENTITLEMENTS": "Relay.entitlements",
+        "ENABLE_APP_SANDBOX": "YES",
+        "INFOPLIST_FILE": "Widget/Info.plist",
+        "INFOPLIST_KEY_CFBundleDisplayName": "Relay",
+        "PRODUCT_NAME": "Relay.Widget",
+        "SKIP_INSTALL": "YES",
       },
     },
   ],

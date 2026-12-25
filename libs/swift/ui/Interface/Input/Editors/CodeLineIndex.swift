@@ -1,23 +1,18 @@
 internal import Algorithms
 public import Foundation
+internal import MemberwiseInit
 internal import _RopeModule
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CodeSyntaxSpan: Hashable, Sendable {
+@MemberwiseInit(.public) public struct CodeSyntaxSpan: Hashable, Sendable {
     public let range: NSRange
     public let role: SyntaxRole
-
-    public init(range: NSRange, role: SyntaxRole) {
-        self.range = range
-        self.role = role
-    }
 }
 
 public struct CodeSyntaxSnapshot: Equatable, Sendable {
     public let source: String
     public let renderingSpans: [CodeSyntaxSpan]
-    private let generation = UUID()
 
     public init(source: String, spans: [CodeSyntaxSpan]) {
         let length = source.utf16.count
@@ -25,33 +20,23 @@ public struct CodeSyntaxSnapshot: Equatable, Sendable {
             (0..<length).contains(span.range.location) && (1...length - span.range.location).contains(span.range.length)
                 && [span.range.lowerBound, span.range.upperBound].allSatisfy { offset in String.Index(utf16Offset: offset, in: source).samePosition(in: source.unicodeScalars) != nil }
         }
-        let priority = valid.sorted { first, second in first.range.location < second.range.location }.reversed()
-        let resolved = priority.reduce(into: (covered: RangeSet<Int>(), spans: [CodeSyntaxSpan]())) { resolved, span in
-            let region = span.range.lowerBound..<span.range.upperBound
-            let uncovered = RangeSet(region).subtracting(resolved.covered)
-            resolved.spans.append(contentsOf: uncovered.ranges.map { CodeSyntaxSpan(range: NSRange($0), role: span.role) })
-            resolved.covered.insert(contentsOf: region)
+        let ordered = valid.sorted { first, second in first.range.location < second.range.location }
+        let ends = ordered.dropFirst().map(\.range.location) + [length]
+        let resolved = zip(ordered, ends).reduce(into: (open: [CodeSyntaxSpan](), shown: [CodeSyntaxSpan]())) { resolved, entry in
+            let (span, end) = entry
+            let open: [CodeSyntaxSpan] = [span] + resolved.open
+            let places: [Int] = open.reductions(span.range.location) { place, held in max(place, min(held.range.upperBound, end)) }
+            let pieces: [CodeSyntaxSpan] = zip(open, places.adjacentPairs()).map { held, piece in CodeSyntaxSpan(range: NSRange(location: piece.0, length: piece.1 - piece.0), role: held.role) }
+            resolved.shown += pieces.filter { piece in piece.range.length > 0 }
+            resolved.open = open.filter { held in held.range.upperBound > end }
         }
         self.source = source
-        renderingSpans = resolved.spans.sorted { first, second in first.range.location < second.range.location }.chunked { first, next in
-            first.role == next.role && first.range.upperBound == next.range.location
-        }.compactMap { run in run.first.flatMap { first in run.last.map { last in CodeSyntaxSpan(range: NSUnionRange(first.range, last.range), role: first.role) } } }
+        renderingSpans = resolved.shown.chunked { first, next in first.role == next.role && first.range.upperBound == next.range.location }.compactMap { run in
+            run.first.flatMap { first in run.last.map { last in CodeSyntaxSpan(range: NSUnionRange(first.range, last.range), role: first.role) } }
+        }
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.generation == rhs.generation }
-
-    func matches(_ text: String) -> Bool { source.utf16.count == text.utf16.count && source.utf16.elementsEqual(text.utf16) }
-}
-
-struct CodeLineEdit: Equatable, Sendable {
-    static let empty = Self(oldLines: 0..<0, newLines: 0..<0, affectedUTF16Range: 0..<0, utf16Delta: 0)
-
-    let oldLines: Range<Int>
-    let newLines: Range<Int>
-    let affectedUTF16Range: Range<Int>
-    let utf16Delta: Int
-
-    var lineDelta: Int { newLines.count - oldLines.count }
+    func matches(_ text: String) -> Bool { source.hasSameBytes(as: text) }
 }
 
 public struct CodeLinePosition: Hashable, Sendable {
@@ -174,9 +159,9 @@ struct CodeLineIndex: Equatable, Sendable {
 
     // --- [EDITS]
 
-    @discardableResult mutating func update(text: NSString, editedRange: NSRange) -> CodeLineEdit { update(text: text, editedRange: editedRange, changeInLength: text.length - utf16Length) }
+    mutating func update(text: NSString, editedRange: NSRange) { update(text: text, editedRange: editedRange, changeInLength: text.length - utf16Length) }
 
-    @discardableResult mutating func update(text: NSString, editedRange: NSRange, changeInLength delta: Int) -> CodeLineEdit {
+    mutating func update(text: NSString, editedRange: NSRange, changeInLength delta: Int) {
         let clampedStart = min(max(0, editedRange.location), text.length)
         let clampedUpper = min(text.length, clampedStart + max(0, editedRange.length))
         let firstLine = lineIndex(atUTF16Offset: max(0, clampedStart - 1))
@@ -194,7 +179,6 @@ struct CodeLineIndex: Equatable, Sendable {
         let regionEnd = reachesEnd ? text.length : min(text.length, max(regionStart, lineStart(forLine: lastLine) + delta))
         let scanned = Self.scanLineLengths(in: text, from: regionStart, to: regionEnd, includeTrailingEmptyLine: reachesEnd)
         rope.replaceSubrange(firstLine..<lastLine, in: LineCountMetric(), with: LineBlock.chunked(scanned))
-        return CodeLineEdit(oldLines: firstLine..<lastLine, newLines: firstLine..<(firstLine + scanned.count), affectedUTF16Range: regionStart..<regionEnd, utf16Delta: delta)
     }
 
     private static func scanLineLengths(in text: NSString, from start: Int, to end: Int, includeTrailingEmptyLine: Bool) -> [Int] {
@@ -221,20 +205,10 @@ struct CodeLineIndex: Equatable, Sendable {
         }
     }
 
-    @discardableResult mutating func apply(_ edit: EditorSourceEdit, to text: NSString) -> CodeLineEdit {
-        let groups = edit.localizedGroups(in: self)
-        let results = groups.map { group in update(text: text, editedRange: NSRange(location: group.newRange.lowerBound, length: group.newRange.count), changeInLength: group.delta) }
-        return results.first.flatMap { first in
-            results.last.map { last in
-                let priorLineDelta = results.dropLast().reduce(0) { sum, item in sum + item.lineDelta }
-                let oldUpper = max(first.oldLines.lowerBound, last.oldLines.upperBound - priorLineDelta)
-                let newUpper = max(first.newLines.lowerBound, last.newLines.upperBound)
-                return CodeLineEdit(
-                    oldLines: first.oldLines.lowerBound..<oldUpper, newLines: first.newLines.lowerBound..<newUpper,
-                    affectedUTF16Range: first.affectedUTF16Range.lowerBound..<max(first.affectedUTF16Range.lowerBound, last.affectedUTF16Range.upperBound),
-                    utf16Delta: results.reduce(0) { total, item in total + item.utf16Delta })
-            }
-        } ?? .empty
+    func applying(_ edit: EditorSourceEdit, to text: NSString) -> Self {
+        edit.localizedGroups(in: self).reduce(into: self) { index, group in
+            index.update(text: text, editedRange: NSRange(location: group.newRange.lowerBound, length: group.newRange.count), changeInLength: group.delta)
+        }
     }
 
     // --- [POSITIONS]
@@ -284,6 +258,10 @@ extension CodeLineIndex {
             })
     }
 
+    func wholeLines(_ range: Range<Int>) -> Range<Int> {
+        lineStart(forLine: lineIndex(atUTF16Offset: range.lowerBound))..<lineRange(forLine: lineIndex(atUTF16Offset: max(range.lowerBound, range.upperBound - 1))).upperBound
+    }
+
     func completeLineFolds(_ folds: Set<Range<Int>>) -> Set<Range<Int>> {
         Set(
             folds.compactMap { fold in
@@ -318,8 +296,7 @@ extension CodeLineIndex {
             }
             let edit = EditorSourceEdit(moved.map(\.replacement))
             let next = edit.applying(to: text)
-            var index = self
-            index.apply(edit, to: next as NSString)
+            let index = applying(edit, to: next as NSString)
             let destinations = Dictionary(uniqueKeysWithValues: moved.flatMap(\.mapping))
             let offset = { (position: Int, isEnd: Bool) in
                 let line = lineIndex(atUTF16Offset: max(0, position - (isEnd ? 1 : 0)))
@@ -348,10 +325,7 @@ extension CodeLineIndex {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Array where Element == CodeSyntaxSpan {
-    func shifted(by edit: EditorSourceEdit, documentLength: Int) -> Self {
-        switch edit.isEmpty {
-        case true: return self
-        case false: return compactMap { span in edit.shiftedUntouchedRange(span.range, documentLength: documentLength).map { CodeSyntaxSpan(range: $0, role: span.role) } }
-        }
+    func following(_ edit: EditorSourceEdit, documentLength: Int) -> Self {
+        compactMap { span in edit.following(span.range, documentLength: documentLength).map { range in CodeSyntaxSpan(range: range, role: span.role) } }
     }
 }

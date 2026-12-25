@@ -2,7 +2,7 @@ import { relative, resolve } from 'node:path';
 import process from 'node:process';
 import type { ExecutorContext } from '@nx/devkit';
 import { getExecutorInformation, parseExecutor } from '@nx/devkit/internal';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Cause, Console, Effect, Predicate, Schema, Stream } from 'effect';
 import { combineOptionsForExecutor } from 'nx/src/devkit-internals';
 import { ExecutorCommand } from '#/command';
@@ -26,7 +26,7 @@ const decodeStepOptions = Schema.decodeUnknownEffect(Options);
 const isMove = Schema.is(Move);
 
 const enter = Effect.fnUntraced(function* (command: typeof Move.Type.apply, cwd: string) {
-    const { stdout } = yield* run(command, { cwd });
+    const { stdout } = yield* runProcess(command, { cwd });
     Object.assign(process.env, Object.fromEntries(stdout.split('\0').flatMap((entry) => (entry.includes('=') ? [[entry.slice(0, entry.indexOf('=')), entry.slice(entry.indexOf('=') + 1)] as const] : []))));
 });
 

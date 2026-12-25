@@ -1,0 +1,15 @@
+{
+    "manifest_version": 3,
+    "name": "Drawing tools",
+    "version": "1.0.0",
+    "default_locale": "en",
+    "message_serialization": "structured_clone",
+    "background": { "service_worker": "service-worker.js", "type": "module" },
+    "options_page": "options.html",
+    "action": {},
+    "commands": { "measure": { "suggested_key": { "default": "Alt+Shift+M" }, "description": "Measure" }, "undo": { "description": "Undo" } },
+    "content_scripts": [{ "matches": ["https://drawings.test/*"], "js": ["content-script.js"], "css": ["content-script.css"] }],
+    "declarative_net_request": { "rule_resources": [{ "id": "drawings", "enabled": true, "path": "rules.json" }] },
+    "permissions": ["contextMenus", "declarativeNetRequest", "scripting", "sidePanel", "storage", "tabs"],
+    "host_permissions": ["https://drawings.test/*"]
+}

@@ -1,10 +1,34 @@
+internal import Foundation
 internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
+internal import Synchronization
+
+// --- [COMPILERS] -----------------------------------------------------------------------
+
+private let compilers = Mutex<[ObjectIdentifier: any MTL4Compiler]>([:])
+
+extension MTLDevice {
+    func sharedCompiler() throws(RenderingError) -> any MTL4Compiler {
+        try compilers.withLock { compilers throws(RenderingError) in
+            let key = ObjectIdentifier(self)
+            switch compilers[key] {
+            case let compiler?: return compiler
+            case nil:
+                let descriptor = MTL4CompilerDescriptor()
+                descriptor.label = "Rendering.Compiler"
+                let refusal: (NSError) -> RenderingError = { error in .creationFailed(.compiler, error) }
+                let compiler = try RenderingError.bridging(as: refusal) { try makeCompiler(descriptor: descriptor) }
+                compilers[key] = compiler
+                return compiler
+            }
+        }
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTL4RenderPassDescriptor {
-    package static func color(
+    public static func color(
         _ target: any MTLTexture, load: MTLLoadAction, clear: MTLClearColor = MTLClearColorMake(0, 0, 0, 0), resolvingTo resolve: (any MTLTexture)? = nil
     ) -> sending MTL4RenderPassDescriptor {
         let descriptor = MTL4RenderPassDescriptor()
@@ -28,7 +52,10 @@ extension MTLDevice {
         return try allocated(makeBuffer(length: length, options: options), .buffer(bytes: length), label: label)
     }
 
-    package func buffer(copying value: borrowing some BitwiseCopyable, label: String? = nil) throws(RenderingError) -> any MTLBuffer { try buffer(copying: Span(ofOne: value), label: label) }
+    package func buffer<Value: BitwiseCopyable>(copying value: Value, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
+        let held: [1 of Value] = [value]
+        return try buffer(copying: held.span, label: label)
+    }
 
     package func buffer<Element: BitwiseCopyable>(copying values: Span<Element>, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
         switch values.isEmpty {
@@ -54,7 +81,7 @@ extension MTLDevice {
         resource?.label = label
         return switch resource {
         case let resource?: resource
-        case nil: throw .init(.unavailable(failure))
+        case nil: throw .unavailable(failure)
         }
     }
 }

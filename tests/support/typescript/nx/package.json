@@ -12,6 +12,7 @@
         "./remote-cache": "./remote-cache.ts",
         "./share-tools": "./share-tools.ts",
         "./workspace": "./workspace.ts",
+        "./xcode-workspace": "./xcode-workspace.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

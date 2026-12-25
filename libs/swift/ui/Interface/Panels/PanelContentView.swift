@@ -1,10 +1,10 @@
-public import AppKit
+internal import AppKit
 private import QuartzCore
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor final class SurfaceGlassView: NSGlassEffectView {
+final class SurfaceGlassView: NSGlassEffectView {
     private(set) var chrome: PanelChromeConfiguration
 
     var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
@@ -13,7 +13,6 @@ internal import SwiftUI
 
     private let outlineMask = CAShapeLayer()
     private var resolvedCapsuleSize: CGSize?
-    private var shadowInvalidationTask: Task<Void, Never>?
 
     init(chrome: PanelChromeConfiguration, hosting content: NSView) {
         self.chrome = chrome
@@ -25,8 +24,6 @@ internal import SwiftUI
     }
 
     required init?(coder _: NSCoder) { nil }
-
-    isolated deinit { shadowInvalidationTask?.cancel() }
 
     override var cornerConfiguration: NSViewCornerConfiguration? { resolvedCornerConfiguration() }
 
@@ -55,7 +52,7 @@ internal import SwiftUI
             case .fixed(let radius), .concentricMinimum(let radius): max(0, radius)
             case .themed, .concentric, .capsule: 0
             }
-        effectIsInteractive = chrome.interaction == .interactive
+        effectIsInteractive = chrome.isInteractive == true
         tintColor = chrome.tint.map { NSColor($0) }
         refreshCornerGeometry()
     }
@@ -93,16 +90,16 @@ internal import SwiftUI
         super.viewDidChangeEffectiveCornerRadii()
         updateOutlineMask()
         onEffectiveCornerRadiiChange?(logicalCornerRadii())
-        invalidateShadowOnNextTurn()
+        refreshShadow()
     }
 
     private func updateOutlineMask() {
         switch effectiveCornerRadii {
         case let radii?:
             let radius = max(0, min(radii.topLeft, radii.topRight, radii.bottomLeft, radii.bottomRight))
-            switch cornerRadius == radius ? nil : radius {
-            case let next?: cornerRadius = next
-            case nil: break
+            switch cornerRadius == radius {
+            case false: cornerRadius = radius
+            case true: ()
             }
             let corners = RectangleCornerRadii(
                 topLeading: isFlipped ? radii.topLeft : radii.bottomLeft, bottomLeading: isFlipped ? radii.bottomLeft : radii.topLeft, bottomTrailing: isFlipped ? radii.bottomRight : radii.topRight,
@@ -111,7 +108,7 @@ internal import SwiftUI
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             outlineMask.frame = bounds
-            outlineMask.path = UnevenRoundedRectangle(cornerRadii: corners).path(in: bounds).cgPath
+            outlineMask.path = UnevenRoundedRectangle(cornerRadii: corners, style: corners.style(in: bounds.size)).path(in: bounds).cgPath
             layer?.mask = outlineMask
             CATransaction.commit()
         case nil where layer?.mask === outlineMask: layer?.mask = nil
@@ -122,17 +119,10 @@ internal import SwiftUI
     private func refreshCornerGeometry() {
         invalidateCornerConfiguration()
         needsLayout = true
-        invalidateShadowOnNextTurn()
+        refreshShadow()
     }
 
-    private func invalidateShadowOnNextTurn() {
-        shadowInvalidationTask =
-            shadowInvalidationTask
-            ?? Task { @MainActor [weak self] in
-                self?.shadowInvalidationTask = nil
-                (unsafe self?.window)?.invalidateShadow()
-            }
-    }
+    private func refreshShadow() { (unsafe window as? SurfacePanelWindow)?.refreshShadow() }
 
     func detachContent() {
         onEffectiveCornerRadiiChange = nil
@@ -140,7 +130,7 @@ internal import SwiftUI
     }
 }
 
-@MainActor final class RegionHostingView<Content: View>: NSHostingView<Content> {
+final class RegionHostingView<Content: View>: NSHostingView<Content> {
     var acceptsFirstMouseClick = true
     var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
 
@@ -149,7 +139,7 @@ internal import SwiftUI
     override func hitTest(_ point: NSPoint) -> NSView? { allowsPanelHit(point, region: hitRegion) ? super.hitTest(point) : nil }
 }
 
-@MainActor final class SurfaceContentView: NSView {
+final class SurfaceContentView: NSView {
     init(hosting content: NSView) {
         super.init(frame: content.frame)
         addSubview(content)
@@ -169,18 +159,18 @@ internal import SwiftUI
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point).flatMap { hit in hit === self ? nil : hit } }
 }
 
-@MainActor public final class DragInterceptingView: NSView {
-    public var acceptsDrop: (@MainActor (any NSDraggingInfo) -> NSDragOperation)?
-    public var updatesDrop: (@MainActor (any NSDraggingInfo) -> NSDragOperation)?
-    public var performsDrop: (@MainActor (any NSDraggingInfo) -> Bool)?
-    public var onDragEnded: (@MainActor (Int, Bool) -> Void)?
+final class DragInterceptingView: NSView {
+    var acceptsDrop: (@MainActor (any NSDraggingInfo) -> NSDragOperation)?
+    var updatesDrop: (@MainActor (any NSDraggingInfo) -> NSDragOperation)?
+    var performsDrop: (@MainActor (any NSDraggingInfo) -> Bool)?
+    var onDragEnded: (@MainActor (Int, Bool) -> Void)?
     var holdOpen: (@MainActor () -> NotchSurfacePin?)?
     var refreshPointer: (@MainActor () -> Void)?
     private var drag: (sequence: Int, pin: NotchSurfacePin?)?
 
-    public override func hitTest(_: NSPoint) -> NSView? { nil }
+    override func hitTest(_: NSPoint) -> NSView? { nil }
 
-    public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         let sequence = sender.draggingSequenceNumber
         switch drag {
         case let previous? where previous.sequence != sequence: finishDrag(sequence: previous.sequence)
@@ -189,18 +179,18 @@ internal import SwiftUI
         return admit(sender, operation: acceptsDrop?(sender) ?? [])
     }
 
-    public override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
         switch drag?.sequence {
         case sender.draggingSequenceNumber: admit(sender, operation: (updatesDrop ?? acceptsDrop)?(sender) ?? [])
         default: []
         }
     }
 
-    public override func draggingExited(_ sender: (any NSDraggingInfo)?) { finishDrag(sequence: sender?.draggingSequenceNumber ?? drag?.sequence) }
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) { finishDrag(sequence: sender?.draggingSequenceNumber ?? drag?.sequence) }
 
-    public override func draggingEnded(_ sender: any NSDraggingInfo) { finishDrag(sequence: sender.draggingSequenceNumber) }
+    override func draggingEnded(_ sender: any NSDraggingInfo) { finishDrag(sequence: sender.draggingSequenceNumber) }
 
-    public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         switch drag?.sequence {
         case sender.draggingSequenceNumber:
             let accepted = performsDrop?(sender) ?? false
@@ -234,6 +224,12 @@ internal import SwiftUI
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension RectangleCornerRadii {
+    func style(in size: CGSize, continuousShare: CGFloat = 0.85) -> RoundedCornerStyle {
+        max(topLeading, topTrailing, bottomLeading, bottomTrailing) < continuousShare * min(size.width, size.height) * 0.5 ? .continuous : .circular
+    }
+}
 
 extension NSView {
     func topLeftPoint(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - bounds.minX, y: isFlipped ? point.y - bounds.minY : bounds.maxY - point.y) }

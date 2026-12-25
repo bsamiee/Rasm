@@ -1,5 +1,11 @@
 import { Array, Data, Function, Match, Number, Option, Struct } from 'effect';
-import { BinTestOperator, createSourceIndex, type File, type Node, type Redirect, RedirOperator, type Stmt, walk, type Word, type WordPart } from 'sh-syntax';
+import { BinTestOperator, type CmdSubst, createSourceIndex, type File, type Node, type ProcSubst, type Redirect, RedirOperator, type Stmt, UnTestOperator, walk, type Word, type WordPart } from 'sh-syntax';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const arithmetic: ReadonlySet<string | undefined> = new Set(['ArithmCmd', 'ArithmExp', 'BinaryArithm', 'CallArithm', 'CStyleLoop', 'FlagsArithm', 'LetClause', 'ParenArithm', 'UnaryArithm'] satisfies readonly Node['type'][]);
+const declaring: ReadonlySet<string> = new Set(['export', 'local', 'readonly']);
+const subscripts: ReadonlySet<string | null> = new Set(['index', 'offset', 'length', 'subscripts']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,18 +44,28 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: (of
     }
 
     path(node: Node): readonly Link[] {
-        return Array.unfold(this.links.get(node), (held) => Option.map(Option.fromUndefinedOr(held), (link) => [link, link.parent === null ? undefined : this.links.get(link.parent)] as const)).toReversed();
+        return Array.unfold(this.links.get(node), (link) => (link === undefined ? Option.none() : Option.some([link, link.parent === null ? undefined : this.links.get(link.parent)] as const))).toReversed();
     }
 
     reach(node: Node): readonly Link[] {
-        const link = this.links.get(node);
-        return link === undefined ? [] : reach(link);
+        return Array.fromNullishOr(this.links.get(node)).flatMap(reach);
     }
 
+    readonly reads = Function.memoize((node: Node): { readonly names: readonly string[]; readonly substitutions: readonly (CmdSubst | ProcSubst)[] } => {
+        const nodes = this.reach(node);
+        const names = nodes.flatMap((link) => {
+            const isArithmetic = link.node.type === 'Word' && (arithmetic.has(link.parent?.type) || subscripts.has(link.prop));
+            const written = isArithmetic ? link.node.parts.flatMap((part) => (part.type === 'DblQuoted' ? part.parts : [part])).flatMap((part) => (part.type === 'Lit' || part.type === 'SglQuoted' ? (part.value.match(/[A-Z_a-z]\w*/gv) ?? []) : [])) : [];
+            const appended = link.node.type === 'Assign' && link.node.append ? Array.fromNullishOr(link.node.name?.value) : written;
+            return link.node.type === 'ParamExp' ? Array.fromNullishOr(link.node.param?.value) : appended;
+        });
+        return { names, substitutions: nodes.flatMap((link) => (link.node.type === 'CmdSubst' || link.node.type === 'ProcSubst' ? [link.node] : [])) };
+    });
+
     siblings(stmt: Stmt): Option.Option<readonly Stmt[]> {
-        return Option.fromUndefinedOr(this.links.get(stmt)).pipe(
-            Option.filter(({ index }) => index !== null),
-            Option.map(({ parent, prop: held }) => this.#childrenOf(parent).flatMap(({ node, prop }) => (node.type === 'Stmt' && prop === held ? [node] : []))),
+        return Option.map(
+            Option.filter(Option.fromUndefinedOr(this.links.get(stmt)), ({ index }) => index !== null),
+            (link) => this.#childrenOf(link.parent).flatMap(({ node, prop }) => (node.type === 'Stmt' && prop === link.prop ? [node] : [])),
         );
     }
 
@@ -97,13 +113,25 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: (of
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const roleIn = Match.type<Pick<Link, 'parent' | 'prop'> | undefined>().pipe(
-    Match.withReturnType<'Argument' | 'Assignment' | 'Operand' | 'Pattern' | 'Redirect'>(),
+const isDeclaring = ([name]: readonly Word[]) => name?.parts[0]?.type === 'Lit' && declaring.has(name.parts[0].value);
+const isAssigning = (node: Node) => node.type === 'Word' && node.parts[0]?.type === 'Lit' && /^[A-Z_a-z]\w*=/v.test(node.parts[0].value);
+const roleIn = Match.type<Pick<Link, 'node' | 'parent' | 'prop'> | undefined>().pipe(
+    Match.withReturnType<'Argument' | 'Assignment' | 'Declared' | 'Evaluated' | 'Operand' | 'Pattern' | 'Redirect' | 'Regex'>(),
+    Match.when({ parent: { type: 'Assign' }, prop: 'value' }, ({ parent }) => (parent.naked ? 'Declared' : 'Assignment')),
+    Match.when({ parent: { type: 'CallExpr', args: isDeclaring }, node: isAssigning }, () => 'Assignment'),
+    Match.whenOr({ parent: { type: 'ArrayElem' }, prop: 'value' }, { parent: { type: 'WordIter' }, prop: 'items' }, { parent: { type: 'CallExpr' } }, () => 'Argument'),
     Match.whenOr({ parent: { type: 'CaseItem' } }, { parent: { type: 'BinaryTest', op: Match.is(BinTestOperator.TsMatch, BinTestOperator.TsMatchShort, BinTestOperator.TsNoMatch) }, prop: 'y' }, () => 'Pattern'),
-    Match.whenOr({ parent: { type: 'Redirect', op: Match.is(RedirOperator.Hdoc, RedirOperator.DashHdoc, RedirOperator.WordHdoc) } }, { parent: { type: Match.is('CaseClause', 'BinaryTest', 'UnaryTest', 'TestClause', 'ParenTest') } }, () => 'Operand'),
+    Match.when({ parent: { type: 'BinaryTest', op: BinTestOperator.TsReMatch }, prop: 'y' }, () => 'Regex'),
+    Match.whenOr(
+        { parent: { type: 'BinaryTest', op: Match.is(BinTestOperator.TsEql, BinTestOperator.TsNeq, BinTestOperator.TsLeq, BinTestOperator.TsGeq, BinTestOperator.TsLss, BinTestOperator.TsGtr) } },
+        { parent: { type: 'UnaryTest', op: Match.is(UnTestOperator.TsVarSet, UnTestOperator.TsRefVar) } },
+        { parent: { type: 'Redirect', op: Match.is(RedirOperator.Hdoc, RedirOperator.DashHdoc) } },
+        () => 'Evaluated',
+    ),
+    Match.whenOr({ parent: { type: 'Redirect', op: RedirOperator.WordHdoc } }, { parent: { type: Match.is('CaseClause', 'BinaryTest', 'UnaryTest', 'TestClause', 'ParenTest') } }, () => 'Operand'),
     Match.when({ parent: { type: 'Redirect' } }, () => 'Redirect'),
-    Match.when({ parent: { type: 'Assign' } }, () => 'Assignment'),
-    Match.orElse(() => 'Argument'),
+    Match.when(undefined, () => 'Argument'),
+    Match.orElse(() => 'Evaluated'),
 );
 const reach = (link: Link): readonly Link[] => (link.node.type === 'CmdSubst' || link.node.type === 'ProcSubst' ? [link] : [link, ...link.children.flatMap(reach)]);
 

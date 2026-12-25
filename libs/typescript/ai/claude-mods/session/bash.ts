@@ -1,138 +1,120 @@
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Shell } from '@rasm/shell/shell';
 import type { Script } from '@rasm/shell/syntax/script';
-import { Tree } from '@rasm/shell/syntax/tree';
-import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Filter, Glob, Layer, Option, Order, Path, PlatformError, Predicate, Record, Redacted, String } from 'effect';
+import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Glob, Layer, Option, Order, Path, PlatformError, Record, Redacted, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import 'sh-syntax/vendors/wasm_exec';
+import wasm from 'sh-syntax/main.wasm?url';
 import { getProcessor } from 'sh-syntax/sync';
 import { ModError } from '#/errors';
-import { ModLayout } from '#/plugin/layout';
 import { Engine } from '#/session/engine';
 import { ToolCalls } from '#/session/tool-calls';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const COLLATOR = new Intl.Collator(undefined, { numeric: true });
+const VARIABLES = /(?<=^|\0)(?<name>[^\0=]+)=(?<value>[^\0]*)/gv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Programs = Context.Reference<NonNullable<Parameters<typeof Shell.make>[0]['programs']>>('@rasm/claude-mods/session/bash/Programs', { defaultValue: () => [] });
+
 class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
     make: Effect.gen(function* () {
-        const [engine, fs, processes, path, random] = yield* Effect.all([Engine, FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, Path.Path, SecureRandom.SecureRandom]);
-        const [{ stdout }, plugin, sessionId, shell] = yield* Effect.all(
-            [
-                run(['env', '-0'], { extendEnv: false }),
-                Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID') }),
-                engine.session.id,
-                fs.readFile(path.join(engine.plugin.root, ModLayout.parser)).pipe(
-                    Effect.flatMap(engine.wasm.compile),
-                    Effect.flatMap((module) => Shell.make({ processor: getProcessor(module) })),
-                ),
-            ],
-            { concurrency: 'unbounded' },
+        const [engine, fs, processes, path, random, programs] = yield* Effect.all([Engine, FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, Path.Path, SecureRandom.SecureRandom, Programs]);
+        const context = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem>();
+        const startups = path.join(yield* Config.String('CLAUDE_PLUGIN_DATA'), 'dialect', yield* random.uuidV7());
+        yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(startups, { recursive: true, force: true })));
+        const parser = yield* fs.readFile(path.join(engine.plugin.root, wasm)).pipe(
+            Effect.flatMap((bytes) => engine.wasm.compile(bytes)),
+            Effect.flatMap((module) => Shell.make({ processor: getProcessor(module), programs })),
+            Effect.provideContext(context),
+            Effect.cachedWithTTL(lasting),
         );
-        const variables = Record.fromEntries(
-            Array.filterMap(
-                stdout.split('\0'),
-                Filter.fromPredicateOption((entry) =>
-                    String.indexOf('=')(entry).pipe(
-                        Option.filter((at) => at > 0),
-                        Option.map((at) => [entry.slice(0, at), entry.slice(at + 1)] as const),
-                    ),
-                ),
-            ),
+        const settings = yield* Effect.gen(function* () {
+            const { stdout } = yield* runProcess(['env', '-0'], { extendEnv: false });
+            const variables = Record.fromEntries(stdout.matchAll(VARIABLES).map(([, name = '', value = '']) => [name, value] as const));
+            const read = (name: string) => Option.filter(Record.get(variables, name), String.isNonEmpty);
+            const binary = Option.orElse(read('CLAUDE_CODE_SHELL'), () => read('SHELL'));
+            const home = Option.orElse(read('CLAUDE_CONFIG_DIR'), () => Option.map(read('HOME'), (folder) => path.join(folder, '.claude')));
+            const missing = [...(Option.isNone(binary) ? ['SHELL'] : []), ...(Option.isNone(home) ? ['HOME'] : [])];
+            const found = yield* Effect.fromOption(Option.all({ binary, home }), () => ModError.of({ _tag: 'Unconfigured', ...(Array.isReadonlyArrayNonEmpty(missing) && { missing }) }, 'bash environment'));
+            return { ...found, variables, launch: read('CLAUDE_ENV_FILE') };
+        }).pipe(Effect.provideContext(context), Effect.cachedWithTTL(lasting));
+        const dialectCache = yield* Cache.makeWith(
+            Effect.fnUntraced(function* (sources: readonly { readonly file: string; readonly mtime: Option.Option<Date> }[]) {
+                const [{ binary, variables }, shell] = yield* Effect.all([settings, parser], { concurrency: 'unbounded' });
+                const lines = yield* Effect.forEach(sources, ({ file }) => Effect.fromResult(CommandLine.join(['.', file])));
+                const file = path.join(startups, `${yield* random.uuidV7()}.sh`);
+                const startup = Option.map(Array.head(lines), () => file);
+                yield* Option.match(startup, { onNone: () => Effect.void, onSome: (source) => fs.writeFileString(source, lines.join('\n')) });
+                return { startup, dialect: yield* shell.dialect({ binary, environment: variables, ...Record.getSomes({ startup }) }) };
+            }),
+            { capacity: 1, timeToLive: lasting },
         );
-        const readVariable = (name: string) => Option.filter(Record.get(variables, name), String.isNonEmpty);
-        const binaryOption = Option.orElse(readVariable('CLAUDE_CODE_SHELL'), () => readVariable('SHELL'));
-        const homeOption = Option.orElse(readVariable('CLAUDE_CONFIG_DIR'), () => Option.map(readVariable('HOME'), (folder) => path.join(folder, '.claude')));
-        const missing = [...(Option.isNone(binaryOption) ? ['SHELL'] : []), ...(Option.isNone(homeOption) ? ['HOME'] : [])];
-        const { binary, home } = yield* Effect.fromOption(Option.all({ binary: binaryOption, home: homeOption }), () => ModError.of({ _tag: 'Unconfigured', ...(Array.isReadonlyArrayNonEmpty(missing) && { missing }) }, 'bash environment'));
-        const dialects = path.join(plugin.data, 'dialect', `${plugin.pid}-${sessionId}`, yield* random.uuidV7());
-        yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(dialects, { recursive: true, force: true })));
-        const probes = yield* Cache.makeWith(
-            (sources: readonly { readonly file: string; readonly mtime: Option.Option<Date> }[]) =>
-                Array.match(sources, {
-                    onEmpty: () => Effect.map(shell.dialect({ shell: binary, environment: variables }), (dialect) => ({ source: Option.none<string>(), dialect })),
-                    onNonEmpty: Effect.fnUntraced(function* (entries) {
-                        const text = (yield* Effect.forEach(entries, ({ file }) => Effect.fromResult(CommandLine.join(['.', file])))).join('\n');
-                        const source = path.join(dialects, `${yield* random.uuidV7()}.sh`);
-                        yield* fs.writeFileString(source, text);
-                        return { source: Option.some(source), dialect: yield* shell.dialect({ shell: binary, environment: variables, source }) };
-                    }),
-                }),
-            { capacity: 1, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },
-        );
-        const readStamp = (file: string) =>
+        const statFile = (file: string) =>
             fs.stat(file).pipe(
                 Effect.map(({ type, mtime }) => (type === 'File' ? Option.some({ file, mtime }) : Option.none())),
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
             );
         const listFiles = (folder: string, pattern: string) =>
             fs.glob(pattern, { root: folder }).pipe(
-                Effect.flatMap((names) => Effect.forEach(names.toSorted(COLLATOR.compare), (name) => readStamp(path.join(folder, name)), { concurrency: 'unbounded' })),
+                Effect.flatMap((names) => Effect.forEach(names.toSorted(COLLATOR.compare), (name) => statFile(path.join(folder, name)), { concurrency: 'unbounded' })),
                 Effect.map(Array.getSomes),
             );
-        const probed = Effect.gen(function* () {
-            const [snapshots, launched, hooks] = yield* Effect.all(
-                [listFiles(path.join(home, 'shell-snapshots'), `snapshot-${Glob.escape(path.basename(binary))}-*`), Option.match(readVariable('CLAUDE_ENV_FILE'), { onNone: () => Effect.succeedNone, onSome: readStamp }), listFiles(path.join(home, 'session-env', sessionId), '*-hook-[0-9]*.sh')],
-                { concurrency: 'unbounded' },
-            );
-            return yield* Cache.get(probes, [...(Array.isReadonlyArrayNonEmpty(snapshots) ? [Array.max(snapshots, BY_MTIME)] : []), ...Option.toArray(launched), ...hooks]);
+        const readDialect = Effect.gen(function* () {
+            const [{ binary, home, launch }, session] = yield* Effect.all([settings, engine.session.id()]);
+            const [snapshots, envFile, hooks] = yield* Effect.all([listFiles(path.join(home, 'shell-snapshots'), `snapshot-${Glob.escape(path.basename(binary))}-*`), Option.match(launch, { onNone: () => Effect.succeedNone, onSome: statFile }), listFiles(path.join(home, 'session-env', session), '*-hook-[0-9]*.sh')], {
+                concurrency: 'unbounded',
+            });
+            return yield* Cache.get(dialectCache, [...(Array.isReadonlyArrayNonEmpty(snapshots) ? [Array.max(snapshots, BY_MTIME)] : []), ...Option.toArray(envFile), ...hooks]);
         });
-        const shellOf = Effect.fnUntraced(function* (agentId?: string) {
-            const agents = agentId === undefined ? {} : yield* engine.agent.list;
-            const cwd = agents[agentId ?? '']?.cwd ?? (yield* engine.session.cwd);
-            const environment = Effect.map(probed, ({ dialect }) => ({ dialect, cwd }));
+        const shell = Effect.fnUntraced(function* (agentId?: string) {
+            const agents = agentId === undefined ? [] : yield* engine.agent.list();
+            const cwd = agents.find(({ id }) => id === agentId)?.cwd ?? (yield* engine.session.cwd());
+            const environment = Effect.map(readDialect, ({ dialect }) => ({ dialect, cwd }));
             const command = Effect.fnUntraced(function* (script: Script) {
-                const { stmts } = script.tree.syntax;
-                const stmt = yield* Effect.fromOption(
-                    Option.liftPredicate(stmts, Predicate.isTupleOf(1)).pipe(
-                        Option.map(([first]) => first),
-                        Option.filter((first) => !Tree.isAsynchronous(first) && !first.negated && first.cmd?.type === 'CallExpr' && Array.isReadonlyArrayEmpty(first.cmd.assigns) && Array.isReadonlyArrayNonEmpty(first.cmd.args)),
-                    ),
-                    () => PlatformError.badArgument({ module: 'Bash', method: 'command', description: 'one simple command is taken, with no list, pipeline, &, negation, leading assignment or compound statement' }),
-                );
-                const { source } = yield* probed;
-                const prelude = yield* Option.match(source, { onNone: () => Effect.succeed(Array.empty<string>()), onSome: (file) => CommandLine.join(['.', file]).pipe(Effect.fromResult, Effect.map(Array.of)) });
+                const stmt = yield* Effect.fromOption(script.simpleCommand, () => PlatformError.badArgument({ module: 'Bash', method: 'command', description: 'one simple command is taken, with no list, pipeline, &, negation, leading assignment or compound statement' }));
+                const [{ binary, variables }, { startup }] = yield* Effect.all([settings, readDialect]);
+                const prelude = yield* Effect.forEach(Option.toArray(startup), (file) => Effect.fromResult(CommandLine.join(['.', file])));
                 const text = [...prelude, `exec ${script.source.slice(script.tree.start(stmt))}`].join('\n');
                 return ChildProcess.make(binary, ['-c', script.isRedacted ? Redacted.make(text) : text], { cwd, env: variables, extendEnv: false, stdin: 'ignore' });
             });
             return {
                 environment,
-                parse: (source: string) => Effect.flatMap(environment, (at) => shell.parse(source, at)),
+                parse: (source: string) => Effect.flatMap(Effect.all([parser, environment], { concurrency: 'unbounded' }), ([syntax, at]) => syntax.parse(source, at)),
                 path: Path.make({ ...path, resolve: (...segments) => path.resolve(cwd, ...segments), relative: (from, to) => path.relative(path.resolve(cwd, from), path.resolve(cwd, to)), toFileUrl: (file) => path.toFileUrl(path.isAbsolute(file) ? file : path.join(cwd, file)) }),
                 command,
                 exec: Effect.fnUntraced(function* (script: Script) {
-                    const child = yield* processes.spawn(yield* command(script));
-                    return yield* child.pid > 0 ? Effect.succeed(child) : child.kill({ killSignal: 'SIGKILL' }).pipe(Effect.ignore, Effect.andThen(PlatformError.systemError({ _tag: 'Unknown', module: 'Bash', method: 'exec', pathOrDescriptor: binary, description: 'missing child process id' })));
+                    const asked = yield* command(script);
+                    const child = yield* processes.spawn(asked);
+                    return yield* child.pid > 0 ? Effect.succeed(child) : child.kill({ killSignal: 'SIGKILL' }).pipe(Effect.ignore, Effect.andThen(PlatformError.systemError({ _tag: 'Unknown', module: 'Bash', method: 'exec', pathOrDescriptor: asked.command, description: 'missing child process id' })));
                 }),
             };
         });
-        const texts = (words: readonly { readonly text: Option.Option<string> }[]) => Array.getSomes(words.map(({ text }) => text));
         return {
-            shell: shellOf,
-            effects: Effect.fnUntraced(function* (command: string, agentId?: string) {
-                const invocations = yield* Effect.flatMap(
-                    Effect.flatMap(shellOf(agentId), ({ parse }) => parse(command)),
-                    (script) => script.invocations,
-                );
-                const leaves = invocations.flatMap((invocation) => invocation.leaves);
+            shell,
+            analyze: Effect.fnUntraced(function* (command: string, agentId?: string) {
+                const { parse } = yield* shell(agentId);
+                const invocations = yield* Effect.flatMap(parse(command), (script) => script.invocations);
+                const changes = invocations.filter(({ host }) => host._tag === 'Local').flatMap(({ writes, deletes }) => [...writes.map(({ text }) => ({ text, removed: false })), ...deletes.map(({ text }) => ({ text, removed: true }))]);
                 return {
-                    programs: leaves.flatMap(({ name, path: found, arguments: { operands }, cwd }) => Option.toArray(Option.map(name, (program) => ({ program, path: found, operands: texts(operands.map(({ word }) => word)), cwd })))),
-                    changes: leaves.flatMap(({ writes, deletes }) => [...texts(writes).map((file) => ({ path: file, removed: false })), ...texts(deletes).map((file) => ({ path: file, removed: true }))]),
+                    programs: invocations.flatMap(({ name, path: found, arguments: { operands }, cwd }) => Option.toArray(Option.map(name, (program) => ({ program, path: found, operands: Array.getSomes(operands.map(({ word }) => word.text)), cwd })))),
+                    changes: Array.getSomes(changes.map(({ text, removed }) => Option.map(text, (file) => ({ path: file, removed })))),
+                    opaque: invocations.some(({ host, opaque }) => host._tag === 'Local' && opaque) || changes.some(({ text }) => Option.isNone(text)),
                 };
             }),
         };
     }),
 }) {
+    static readonly Programs = Programs;
     static readonly layer = Layer.effect(
-        ToolCalls.Commands,
+        ToolCalls.AnalyzeCommand,
         Bash.useSync(
-            ({ effects }) =>
+            ({ analyze }) =>
                 (command, agentId) =>
-                    Effect.catchCause(effects(command, agentId), (cause) => Effect.as(Effect.logWarning('command unread', cause), { programs: [], changes: [] })),
+                    Effect.catchCause(analyze(command, agentId), (cause) => Effect.as(Effect.logWarning('command unread', cause), { programs: [], changes: [], opaque: true })),
         ),
     ).pipe(Layer.provideMerge(Layer.effect(this, this.make)));
 }
@@ -140,6 +122,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const BY_MTIME = Order.Struct({ mtime: Option.makeOrder(Order.Date) });
+const lasting = <A, E>(exit: Exit.Exit<A, E>): Duration.Input => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

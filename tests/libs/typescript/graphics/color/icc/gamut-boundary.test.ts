@@ -3,7 +3,7 @@ import { Color } from '@rasm/color/color';
 import { GamutBoundary } from '@rasm/color/icc/gamut-boundary';
 import { IccProfile } from '@rasm/color/icc/profile';
 import { spaces } from 'colorjs.io/fn';
-import { Array, Option, Result } from 'effect';
+import { Array, Option, Result, Schema } from 'effect';
 import { deviations } from '#/deviations';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -17,6 +17,10 @@ const leaf = (hue: number, chroma: number) => ({
         [0.9, 0],
     ] as const,
 });
+const SRGB = IccProfile.builtin('*sRGB').pipe(
+    Result.flatMap((profile) => profile.gamut()),
+    Result.getOrThrow,
+);
 const DOUBLE_CONE = GamutBoundary.make({ hues: [leaf(0, 0.2), leaf(180, 0.4)] });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -54,20 +58,25 @@ describe(GamutBoundary, () => {
         assert.deepStrictEqual(GamutBoundary.makeOption({ hues }), Option.none());
     });
 
-    it('measures the published sRGB volume of 832 870 cubic CIELAB units, and more for Display P3', () => {
-        const resolution = GamutBoundary.Resolution.make(33);
-        const [srgb, p3] = Result.getOrThrow(Result.all([IccProfile.builtin('*sRGB'), IccProfile.synthesize(spaces.P3)]));
-        const volume = Result.getOrThrow(srgb.gamut({ resolution })).volume();
-        assert.closeTo(volume, 832_870, 832_870 / 10);
-        assert.isAbove(Result.getOrThrow(p3.gamut({ resolution })).volume(), volume);
-    });
+    it.prop(
+        'follows the sRGB gamut, never wider by a visible difference nor narrower by two, and refuses what lies outside it',
+        { hue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })), lightness: Schema.Finite.check(Schema.isBetween({ minimum: 0.05, maximum: 0.95 })) },
+        ({ hue, lightness }) => {
+            const exact = Color.gamuts.sRGB.oklch.maxChroma([lightness, 0, hue]);
+            const drift = SRGB.maxChroma(lightness, hue) - exact;
+            assert.isBelow(drift, Color.jnd);
+            assert.isAbove(drift, -2 * Color.jnd);
+            assert.isFalse(SRGB.contains(Color.of(spaces.OKLCH, [lightness, exact + Color.jnd, hue])));
+        },
+        { arbitrary: { runs: 200, seed: 5 } },
+    );
 
-    it('holds the colors of the profile it measures and rejects a more chromatic one', () => {
-        const profile = Result.getOrThrow(IccProfile.builtin('*sRGB'));
-        const boundary = Result.getOrThrow(profile.gamut({ resolution: GamutBoundary.Resolution.make(17) }));
-        assert.deepStrictEqual(
-            [Color.of(spaces.sRGB, [0.5, 0.5, 0.5]), Color.of(spaces.sRGB, [0.8, 0.3, 0.2]), Color.of(spaces.OKLCH, [0.65, 0.45, 29])].map((color) => boundary.contains(color)),
-            [true, true, false],
+    it('measures the published sRGB volume of 832 870 cubic CIELAB units, and more for Display P3', () => {
+        const wide = IccProfile.synthesize(spaces.P3).pipe(
+            Result.flatMap((profile) => profile.gamut()),
+            Result.getOrThrow,
         );
+        assert.closeTo(SRGB.volume(), 832_870, 832_870 / 50);
+        assert.isAbove(wide.volume(), SRGB.volume());
     });
 });

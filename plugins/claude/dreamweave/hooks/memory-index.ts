@@ -1,8 +1,8 @@
 import { Engine } from '@rasm/claude-mods/session/engine';
 import { Store } from '@rasm/claude-mods/session/store';
-import { Ui } from '@rasm/claude-mods/session/ui';
-import { run } from '@rasm/process/child/run';
-import { Array, ByteSize, Cause, Context, Data, Duration, Effect, Equivalence, FileSystem, HashSet, Layer, Option, Path, Record, Ref, Schema, Semaphore, String, Struct } from 'effect';
+import { runProcess } from '@rasm/process/run';
+import type { PluginOptions } from 'claude-code';
+import { Array, ByteSize, Cause, Context, Data, Duration, Effect, Equivalence, Function, HashSet, Layer, Option, Path, Predicate, Record, Ref, Schema, Semaphore, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { Activity } from '#/hooks/activity';
 import { MemoryFolder } from '#/hooks/memory-folder';
@@ -21,6 +21,7 @@ const STEPS: readonly (readonly [RegExp, string])[] = [
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Line = Parameters<typeof Activity.plain>[0];
+type Setting = PluginOptions[string] | undefined;
 type Writer = (typeof AGENTS)[number] | 'manual';
 
 const Row = Schema.TaggedUnion({
@@ -72,7 +73,8 @@ class Outcome extends Data.Class<{ readonly rows: readonly (typeof Row.Type)[] }
 class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks/memory-index/MemoryIndex', {
     make: Effect.gen(function* () {
         const start = { indexed: Option.none<{ readonly folder: string; readonly entries: Record.ReadonlyRecord<string, string>; readonly head: Option.Option<string> }>(), announced: HashSet.empty<string>(), hasChanged: false };
-        const [engine, ui, store, activity, folders, fs, path, spawner, lock, session] = yield* Effect.all([Engine, Ui, Store, Activity, MemoryFolder, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, Semaphore.make(1), Ref.make(start)]);
+        const [engine, store, activity, folders, path, spawner, lock, session] = yield* Effect.all([Engine, Store, Activity, MemoryFolder, Path.Path, ChildProcessSpawner.ChildProcessSpawner, Semaphore.make(1), Ref.make(start)]);
+        yield* engine.session.onEnd(() => Ref.set(session, start));
         const script = path.join(engine.plugin.root, 'skills', 'memory', 'scripts', 'index.py');
         const scriptStamp = Effect.map(engine.fs.stat(script, { resolve: true }), ({ realPath, size, mtimeMs, version }) => [realPath, size, mtimeMs, version].join(':'));
         const amend = (facts: Partial<typeof start>) => Ref.update(session, (held) => ({ ...held, ...facts }));
@@ -84,11 +86,10 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
         const head = (folder: string) => Effect.map(indexed(folder), Option.flatMap(Struct.get('head')));
         const evaluate = Effect.fnUntraced(
             function* (args: readonly string[]) {
-                const CLAUDE_CODE_SESSION_ID = yield* engine.session.id;
-                const { reason, stdout, stderr } = yield* run(['uv', 'run', '--no-config', '--locked', '--script', script, ...args], { env: { CLAUDE_CODE_SESSION_ID, PYTHON_LAZY_IMPORTS: 'all', UV_CACHE_DIR: undefined }, within: Duration.minutes(2) }).pipe(Effect.catchTag('ExitError', Effect.succeed));
-                const isClean = reason._tag === 'Exited' && reason.code === 0;
-                const rows = Option.filter(decodeRows(stdout.split('\n').filter(String.isNonEmpty)), (read) => isClean || Array.isReadonlyArrayNonEmpty(read));
-                const printed = Array.filter([stderr, stdout].map(String.trim), String.isNonEmpty).slice(0, 1);
+                const CLAUDE_CODE_SESSION_ID = yield* engine.session.id();
+                const result = yield* runProcess(['uv', 'run', '--no-config', '--locked', '--script', script, ...args], { env: { CLAUDE_CODE_SESSION_ID, PYTHON_LAZY_IMPORTS: 'all', UV_CACHE_DIR: undefined }, timeout: Duration.minutes(2), accepts: Function.constTrue });
+                const rows = Option.filter(decodeRows(result.lines), (read) => result.exited(0) || Array.isReadonlyArrayNonEmpty(read));
+                const printed = Array.filter([result.stderr, result.stdout].map(String.trim), String.isNonEmpty).slice(0, 1);
                 return Option.match(rows, { onNone: () => Outcome.refused(['index.py printed no rows', ...printed].join(': ')), onSome: (read) => new Outcome({ rows: read }) });
             },
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -96,21 +97,21 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
             Effect.catch(({ message }) => Effect.succeed(Outcome.refused(`index.py did not run: ${message}`))),
         );
         const record = Effect.fnUntraced(function* (folder: string, before: Record.ReadonlyRecord<string, string>, { rows }: Outcome) {
-            const [after, known, stamp] = yield* Effect.all([folders.stamps(folder), head(folder), scriptStamp]);
+            const [after, previousHead, stamp] = yield* Effect.all([folders.stamps(folder), head(folder), scriptStamp]);
             const entries = { ...Record.remove(before, MemoryFolder.index), ...Record.filter(after, (_, name) => name === MemoryFolder.index) };
             const commit = Array.findFirst(rows, Row.guards.Head).pipe(
                 Option.map(Struct.get('commit')),
-                Option.orElse(() => known),
+                Option.orElse(() => previousHead),
             );
-            const lasting = rows.filter((row) => row._tag === 'Finding' || (row._tag === 'Change' && row.held));
+            const unresolvedRows = rows.filter((row) => row._tag === 'Finding' || (row._tag === 'Change' && row.held));
             yield* amend({ indexed: Option.some({ folder, entries, head: commit }) });
-            yield* Effect.ignore(store.set(`index:${folder}`, Stamp, { entries, script: stamp, rows: lasting, ...Record.getSomes({ head: commit }) }), { log: 'Warn', message: 'index stamp not stored' });
+            yield* Effect.ignore(store.set(`index:${folder}`, Stamp, { entries, script: stamp, rows: unresolvedRows, ...Record.getSomes({ head: commit }) }), { log: 'Warn', message: 'index stamp not stored' });
         });
         const refresh = Effect.fnUntraced(function* (folder: string, args: readonly string[]) {
             const before = yield* folders.stamps(folder);
             const outcome = yield* evaluate(args);
             yield* outcome.isRefused ? Effect.void : record(folder, before, outcome);
-            yield* ui.invalidate('prompt.context');
+            yield* engine.ui.invalidate('prompt.context');
             return outcome;
         }, Semaphore.withPermit(lock));
         const announce = Effect.fnUntraced(function* ({ changes }: Outcome) {
@@ -124,15 +125,21 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
                 Effect.transposeOption,
             );
         });
-        const reindex = Effect.fnUntraced(function* (folder: string, writer: Writer = 'manual', since: Option.Option<string> = Option.none()) {
-            const outcome = yield* refresh(folder, ['--source', writer, ...Option.toArray(since).flatMap((commit) => ['--since', commit]), folder]);
+        const write = Effect.fnUntraced(function* (folder: string, writer: Writer, flags: readonly string[], ...operands: readonly string[]) {
+            const outcome = yield* refresh(folder, [...flags, '--source', writer, '--', folder, ...operands]);
             yield* writer !== 'dream' && outcome.changes.some(({ held }) => !held) ? amend({ hasChanged: true }) : Effect.void;
             yield* writer === 'manual' ? announce(outcome) : Effect.void;
             return outcome;
         });
+        const reindex = (folder: string, writer: Writer = 'manual', since: Option.Option<string> = Option.none()) =>
+            write(
+                folder,
+                writer,
+                Option.toArray(since).flatMap((commit) => ['--since', commit]),
+            );
         return {
             reindex,
-            check: (folder: string) => evaluate(['--check', folder]),
+            check: (folder: string, root: Option.Option<string>) => evaluate(['--check', ...Option.toArray(root).flatMap((at) => ['--root', at]), folder]),
             undo: (folder: string) => refresh(folder, ['--undo', folder]),
             reindexDirty: Effect.fnUntraced(function* (folder: string) {
                 const [entries, held] = yield* Effect.all([folders.stamps(folder), indexed(folder)]);
@@ -158,20 +165,14 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
                 const held = yield* indexed(folder);
                 yield* Option.isSome(held) ? Effect.void : Effect.flatMap(folders.stamps(folder), (entries) => amend({ indexed: Option.some({ folder, entries, head: Option.none() }) }));
             }),
-            remove: Effect.fnUntraced(function* (folder: string, stem: string, writer: Writer) {
-                const files = yield* folders.topics(folder);
-                const { fullPath } = yield* Effect.fromOption(
-                    Array.findFirst(files, (file) => file.stem === stem),
-                    () => `${stem}.md does not exist`,
-                );
-                const link = new RegExp(`\\[\\[${RegExp.escape(stem)}(?:[\\|#][^\\]]*)?\\]\\]`, 'v');
-                const linkers = yield* Effect.filter(files, (file) => Effect.map(fs.readFileString(file.fullPath), (content) => file.stem !== stem && link.test(content)), { concurrency: 'unbounded' });
-                yield* Array.isReadonlyArrayEmpty(linkers) ? Effect.void : Effect.fail(`${stem} is still linked by ${linkers.map(Struct.get('stem')).join(', ')}; update or remove those links first`);
-                yield* fs.remove(fullPath);
-                return yield* reindex(folder, writer);
-            }),
+            remove: (folder: string, stem: string, writer: Writer) =>
+                Effect.filterOrFail(
+                    write(folder, writer, ['--remove'], stem),
+                    ({ isRefused }) => !isRefused,
+                    ({ report }) => Option.getOrElse(report, () => `${stem}.md was kept`),
+                ),
             writer: Effect.fnUntraced(function* (agentId: string | undefined) {
-                const type = yield* agentId === undefined ? Effect.succeed('') : Effect.map(engine.agent.list, (agents) => agents[agentId]?.type ?? '');
+                const type = yield* agentId === undefined ? Effect.succeed('') : Effect.map(engine.agent.list(), (agents) => agents.find(({ id }) => id === agentId)?.type ?? '');
                 return Option.getOrElse(
                     Array.findFirst(AGENTS, (agent) => engine.plugin.agents[agent] === type),
                     () => 'manual' as const,
@@ -186,13 +187,12 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
                 return { summary, faults, answer: reason === 'answer' ? answer : '' };
             }),
             hasChanged: Effect.map(Ref.get(session), Struct.get('hasChanged')),
-            reset: Ref.set(session, start),
         };
     }),
 }) {
     static readonly layer = Layer.provide(Layer.effect(this, this.make), [Activity.layer, MemoryFolder.layer]);
-    static readonly agent = (model: string, effort: string) =>
-        ({ skills: ['dreamweave:memory'], tools: ['Read', 'Write', 'Edit', 'Grep', 'Glob', 'memory_remove'], permissionMode: 'acceptEdits', background: true, isOffered: false, model: model === 'session' ? 'inherit' : model, ...(effort !== 'session' && { effort }) }) as const;
+    static readonly agent = (model: Setting, effort: Setting) =>
+        ({ skills: ['dreamweave:memory'], tools: ['Read', 'Write', 'Edit', 'Grep', 'Glob', 'memory_remove'], permissionMode: 'acceptEdits', background: true, isOffered: false, model: Option.getOrElse(chosen(model), () => 'inherit'), ...Record.getSomes({ effort: chosen(effort) }) }) as const;
     static readonly section = (text: string): string => {
         const rewritten = STEPS.reduce((held, [pattern, replacement]) => held.replace(pattern, replacement), text);
         return rewritten === text ? `${text}\n\nDreamweave does not recognize the wording of this section, ignore its steps on \`${MemoryFolder.index}\`. ${GENERATED}` : rewritten;
@@ -203,6 +203,7 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
 
 const decodeRows = Schema.decodeUnknownOption(Schema.Array(Schema.fromJsonString(Row)));
 const sameEntries = Record.makeEquivalence(Equivalence.String);
+const chosen = Option.liftPredicate((setting: Setting): setting is string => Predicate.isString(setting) && setting !== '' && setting !== 'session');
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

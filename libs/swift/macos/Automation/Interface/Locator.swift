@@ -16,8 +16,31 @@ public struct Locator: Codable, Hashable, Sendable {
         case occurrence(Int)
     }
 
+    struct PrivateNames: Sendable {
+        static var account: [(name: String, owner: URL)] {
+            let user = ApplicationSession.Account.current
+            let home = URL(filePath: user.homedir, directoryHint: .isDirectory)
+            return [home.lastPathComponent, user.username, user.fullName].map { name in (name, home) }
+        }
+
+        private let names: [(words: [Substring], owner: URL)]
+
+        init(_ names: [(name: String, owner: URL)]) {
+            self.names = names.map { name, owner in (name.comparableWords, owner) }.filter { name in !name.words.isEmpty }.sorted { first, second in first.words.count > second.words.count }
+        }
+
+        init(documents: some Sequence<URL>, account: [(name: String, owner: URL)]) {
+            self.init(documents.filter(\.isFileURL).map { url in (url.deletingPathExtension().lastPathComponent, url) } + account)
+        }
+
+        func owner(in text: String) -> URL? {
+            let shown = text.comparableWords
+            return names.first { name in shown.contains(name.words) }?.owner
+        }
+    }
+
     struct Step: Codable, Hashable, Sendable {
-        @CasePathable enum Key: Codable, Hashable, Sendable {
+        @CasePathable @dynamicMemberLookup enum Key: Codable, Hashable, Sendable {
             case attribute(name: String)
             case identifier(value: String)
             case document(type: String, url: URL?)
@@ -28,9 +51,9 @@ public struct Locator: Codable, Hashable, Sendable {
 
             static func document(at url: URL) -> Self { .document(type: (UTType(filenameExtension: url.pathExtension, conformingTo: .item) ?? .item).identifier, url: url) }
 
-            static func label(folding text: String, withholding withheld: (String) -> URL? = { _ in nil }) -> Self? {
-                let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).filter { character in !character.isWhitespace }
-                return withheld(text).map(document(at:)) ?? (folded.isEmpty ? nil : Self.label(value: folded))
+            static func label(folding text: String, withholding names: PrivateNames = PrivateNames([])) -> Self? {
+                let folded = text.comparable.filter { character in !character.isWhitespace }
+                return names.owner(in: text).map(document(at:)) ?? (folded.isEmpty ? nil : Self.label(value: folded))
             }
         }
 
@@ -103,15 +126,15 @@ public struct Locator: Codable, Hashable, Sendable {
 
     init(steps: [Step]) { self.steps = steps }
 
-    init(text: String) throws(DecodingError) { steps = try DecodingError.converting(at: []) { try Self.decoder.decode([Step].self, from: Data(text.utf8)) } }
+    init(text: String) throws(any Error) { steps = try Self.decoder.decode([Step].self, from: Data(text.utf8)) }
 
-    public init(from decoder: any Decoder) throws(DecodingError) { try self.init(text: DecodingError.converting(at: decoder.codingPath) { try String(from: decoder) }) }
+    public init(from decoder: any Decoder) throws(any Error) { try self.init(text: String(from: decoder)) }
 
-    var positional: Bool { steps.last?.key.is(\.offset) == true }
+    var positional: Bool { steps.last?.key.offset != nil }
 
     var stored: Self { Self(steps: steps.map(\.stored)) }
 
-    private var json: String { get throws(EncodingError) { String(decoding: try EncodingError.converting(stored.steps, at: []) { try Self.encoder.encode(stored.steps) }, as: UTF8.self) } }
+    private var json: String { get throws(any Error) { String(decoding: try Self.encoder.encode(stored.steps), as: UTF8.self) } }
 
     public func appending(_ role: NSAccessibility.Role, matching selector: Selector) throws(AutomationError) -> Self {
         let key: Step.Key =
@@ -120,18 +143,26 @@ public struct Locator: Codable, Hashable, Sendable {
             case .label(let label):
                 switch Step.Key.label(folding: label) {
                 case let label?: label
-                case nil: throw .init(.invalidValue(.text(label)))
+                case nil: throw .invalidValue(.text(label))
                 }
             case .sole: .sole
             case .occurrence(let index) where index > 0: .offset(from: nil, by: index)
-            case .occurrence(let index): throw .init(.invalidValue(.number(Double(index))))
+            case .occurrence(let index): throw .invalidValue(.number(Double(index)))
             }
         return appending(Step(role: .element(role), key: key))
     }
 
     func appending(_ step: Step) -> Self { Self(steps: steps + CollectionOfOne(step)) }
 
-    func text() throws(AutomationError) -> String { try AutomationError.catching(as: AutomationError.Reason.encoding) { () throws(EncodingError) in try json } }
+    func text() throws(AutomationError) -> String { try AutomationError.catching { try json } }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) { try EncodingError.converting(self, at: encoder.codingPath) { try json.encode(to: encoder) } }
+    public func encode(to encoder: any Encoder) throws(any Error) { try json.encode(to: encoder) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension String {
+    fileprivate var comparable: String { folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil) }
+
+    fileprivate var comparableWords: [Substring] { comparable.split { character in !character.isLetter && !character.isNumber } }
 }

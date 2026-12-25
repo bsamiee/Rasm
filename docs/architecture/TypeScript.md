@@ -15,7 +15,7 @@ Packages are pnpm workspace members, each an SDK an outside project installs:
 - Build-tool plugins of one domain sit in its package as a `<tool>` module, suffixed `.node` where other hosts load the package
 - Packages named for a build tool hold what plugins of every domain share
 - Packages that can fail export one `<Package>Error` from root `errors.ts`, over a reason union callers recover from by case
-- Reasons stay free of transport, and server boundaries map them to HTTP problem responses
+- Reasons stay free of transport. Errors of an HTTP or RPC package implement Effect's `HttpServerRespondable`, which server boundaries answer with
 
 | [INDEX] | [SMELL]                                         | [REBUILD]                                             |
 | :-----: | :---------------------------------------------- | :---------------------------------------------------- |
@@ -53,7 +53,7 @@ Keep related declarations together:
 
 | [INDEX] | [SMELL]                                                              | [REBUILD]                                        |
 | :-----: | :------------------------------------------------------------------- | :----------------------------------------------- |
-|  [01]   | Object collecting module-level functions (`{ read, write }`, `a: b`) | Members of the type they act on                  |
+|  [01]   | Object collecting module-level functions (`{ read, write }`, `a: b`) | Form of what its functions share                 |
 |  [02]   | Destructured export of another value (`const { a } = B`)             | Readers import `B`                               |
 |  [03]   | Default beside a named export of one value                           | One named export                                 |
 |  [04]   | `export { a as b }`, `export * from`, re-export of an import         | Readers import from the declaring module         |
@@ -62,6 +62,18 @@ Keep related declarations together:
 |  [07]   | Private class exposed as another class's static                      | Public schema or signature                       |
 |  [08]   | Class of statics alone, never constructed                            | One operation or members of the type they act on |
 |  [09]   | Class without members or brand, its type unnamed by consumers        | Schema value                                     |
+
+Collected functions take the form of the first row naming what they share:
+
+| [INDEX] | [SHARED]                                | [FORM]                                                                 |
+| :-----: | :-------------------------------------- | :--------------------------------------------------------------------- |
+|  [01]   | First argument this package declares    | Members of that value                                                  |
+|  [02]   | First argument another package declares | View class constructed from it, or one function for a single operation |
+|  [03]   | Services or settings                    | Service with its layers                                                |
+|  [04]   | Another module's service, as its layers | Driver of that service                                                 |
+|  [05]   | One operation with its constants        | Operation with constants as option defaults                            |
+|  [06]   | One protocol, as its handlers           | One layer from its `toLayer`                                           |
+|  [07]   | Tables one class reads                  | Fields or static schemas of that class                                 |
 
 ## [05]-[VISIBILITY]
 
@@ -90,17 +102,19 @@ Imports reach each scope through one specifier form:
 ## [06]-[HOST_SUFFIXES]
 
 Packages one host loads take no host suffix, and packages loaded by more than one host split host code by suffix:
-- Shared modules compile under a program without host types, and `<concept>.<host>.ts` files (`node`, `worker`, `es5`) under their host's program
+- Shared modules compile under a program without host types, and `<concept>.<host>.ts` files under their host's program
+- Suffixes are `node`, `browser`, `workerd` and `es5`, each finding its program without a line there, and export conditions of a host share its word
+- `<concept>.worker.ts` is the entry of a Web Worker or worker thread, compiled with the module starting it
 - Host-only capability takes its own subpath (`./<concept>.node`), beside `<concept>.ts` where a shared part exists
 - One API implemented per host takes one subpath, its conditions (`workerd`, `browser`, `default`) mapping to `<concept>.<host>.ts` files
 
-| [INDEX] | [SMELL]                                                       | [REBUILD]                                                        |
-| :-----: | :------------------------------------------------------------ | :--------------------------------------------------------------- |
-|  [01]   | Node built-in imported by a module other hosts load           | Host code moves to `<concept>.node.ts`                           |
-|  [02]   | Suffixed files in a package one host loads                    | Suffix removed                                                   |
-|  [03]   | Host-named files in a concept folder (`server/node.ts`)       | `server.node.ts`, `server.worker.ts` under `./server` conditions |
-|  [04]   | `.shared.ts`, `.common.ts`, or a host test (`typeof process`) | Unsuffixed module, host code under its suffix                    |
-|  [05]   | One API exported per host at suffixed subpaths                | One unsuffixed subpath with host conditions                      |
+| [INDEX] | [SMELL]                                                       | [REBUILD]                                                         |
+| :-----: | :------------------------------------------------------------ | :---------------------------------------------------------------- |
+|  [01]   | Node built-in imported by a module other hosts load           | Host code moves to `<concept>.node.ts`                            |
+|  [02]   | Suffixed files in a package one host loads                    | Suffix removed                                                    |
+|  [03]   | Host-named files in a concept folder (`server/node.ts`)       | `server.node.ts`, `server.workerd.ts` under `./server` conditions |
+|  [04]   | `.shared.ts`, `.common.ts`, or a host test (`typeof process`) | Unsuffixed module, host code under its suffix                     |
+|  [05]   | One API exported per host at suffixed subpaths                | One unsuffixed subpath with host conditions                       |
 
 ## [07]-[FOLDERS]
 
@@ -127,12 +141,12 @@ Names derive from path and export, each fact sitting in one place, with identifi
 |  [04]   | Domain folder  | Field term in kebab case, plural for kinds of one concept                                      |
 |  [05]   | Export         | Concept name, its folder or package word added where other packages name a concept so too      |
 |  [06]   | Module file    | Primary export name in kebab case less that added word, host suffix before `.ts`               |
-|  [07]   | Subpath        | Module path without extension (`./child/run`, `./server.node`), no suffix under conditions     |
+|  [07]   | Subpath        | Module path without extension (`./logs/system`, `./server.node`), no suffix under conditions     |
 |  [08]   | Error          | `<Package>Error` exported from `errors.ts`                                                     |
 
 Export and file follow one derivation: `icc/profile.ts` exports `IccProfile`, `queries/hit-test.ts` exports `HitTest`, and `viewer/vite.node.ts` exports `viewerVite`, as consumers import these names side by side with no alias.
 
 | [INDEX] | [SMELL]                                                        | [REBUILD]                               |
 | :-----: | :------------------------------------------------------------- | :-------------------------------------- |
-|  [01]   | Folder and package name disagree (`typesetting`, `typography`) | One field term for both                 |
+|  [01]   | Folder and package name disagree (`lexer`, `@<scope>/parser`)  | One field term for both                 |
 |  [02]   | Export other packages name alike, unqualified (`Manifest`)     | Export takes its folder or package word |

@@ -1,0 +1,47 @@
+/* --- [MOTION] ----------------------------------------------------------------------- */
+
+@layer motion {
+    @media screen { ::highlight(moving-text) { color: transparent; } }
+
+    :where([data-text-transition]) { position: relative; }
+
+    [data-moving-text] {
+        position: absolute;
+        inset-block: 0 auto;
+        inset-inline: 0 auto;
+        inline-size: 0;
+        block-size: 0;
+        text-align: start;
+        text-indent: 0;
+        text-wrap-mode: nowrap;
+        pointer-events: none;
+        user-select: none;
+
+        @media not screen { display: none; }
+
+        > * * { color: inherit !important; }
+
+        > * { position: absolute; inline-size: max-content; }
+    }
+
+    [data-wheel] {
+        position: relative;
+        display: block;
+        clip-path: inset(0 -100vmax);
+        mask-image: linear-gradient(transparent, canvastext 0.15em, canvastext calc(100% - 0.15em), transparent);
+        mask-repeat: repeat-x;
+        mask-clip: no-clip;
+
+        > * { position: absolute; inset-block: 0; inset-inline: 0; }
+
+        > * > * { position: absolute; inset-inline: -1em; text-align: center; }
+    }
+
+    :where([part~='SplitText-root']) {
+        position: relative;
+
+        > [data-visually-hidden] { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; white-space: pre; user-select: none; clip-path: inset(50%); }
+    }
+
+    :is([part~='SplitText-word'], [part~='SplitText-unit']) { display: inline-block; white-space: pre; }
+}

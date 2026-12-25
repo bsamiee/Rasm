@@ -21,14 +21,26 @@ const scalars = [
     Schema.TaggedStruct('rect', { value: Frame }),
     Schema.TaggedStruct('color', { red: Schema.Finite, green: Schema.Finite, blue: Schema.Finite, alpha: Schema.Finite }),
     Schema.TaggedStruct('range', { location: Schema.Finite, length: Schema.Finite }),
-    Schema.TaggedStruct('element', { id: Schema.Int }),
     Schema.TaggedStruct('refused', { error: Schema.Int }),
 ] as const;
 
-type AttributeValue = (typeof scalars)[number]['Type'] | { readonly _tag: 'list'; readonly values: readonly AttributeValue[] } | { readonly _tag: 'record'; readonly fields: Readonly<Record<string, AttributeValue>> };
+type AttributeValue<Reference> =
+    | (typeof scalars)[number]['Type']
+    | { readonly _tag: 'element'; readonly id: Reference }
+    | { readonly _tag: 'list'; readonly values: readonly AttributeValue<Reference>[] }
+    | { readonly _tag: 'record'; readonly fields: Readonly<Record<string, AttributeValue<Reference>>> };
 
-const nested = Schema.suspend((): Schema.Codec<AttributeValue> => AttributeValue);
-const AttributeValue: Schema.Codec<AttributeValue> = Schema.Union([...scalars, Schema.TaggedStruct('list', { values: Schema.Array(nested) }), Schema.TaggedStruct('record', { fields: Schema.Record(Schema.String, nested) })]);
+const attributeValue = <Reference>(reference: Schema.Codec<Reference>): Schema.Codec<AttributeValue<Reference>> => {
+    const nested = Schema.suspend((): Schema.Codec<AttributeValue<Reference>> => value);
+    const value: Schema.Codec<AttributeValue<Reference>> = Schema.Union([
+        ...scalars,
+        Schema.TaggedStruct('element', { id: reference }),
+        Schema.TaggedStruct('list', { values: Schema.Array(nested) }),
+        Schema.TaggedStruct('record', { fields: Schema.Record(Schema.String, nested) }),
+    ]);
+    return value;
+};
+const AttributeValue = attributeValue(Schema.Int);
 
 // --- [ELEMENTS]
 
@@ -55,6 +67,9 @@ const control = {
     group: Schema.optionalKey(Schema.Boolean),
     ...Struct.map(description, Schema.optionalKey),
     value: Schema.optionalKey(AttributeValue),
+    valueDescription: Schema.optionalKey(Schema.String),
+    orientation: Schema.optionalKey(Schema.Literals(['horizontal', 'vertical'])),
+    composing: Schema.optionalKey(TextRange),
     enabled: Schema.optionalKey(Schema.Boolean),
     focused: Schema.optionalKey(Schema.Boolean),
     selected: Schema.optionalKey(Schema.Literals(['attribute', 'marked'])),
@@ -115,7 +130,7 @@ interface Branch<Tag extends string> {
 type InterfaceElement = (Schema.Struct.Type<typeof container> & Branch<'container'>) | (Schema.Struct.Type<typeof control> & Branch<'control'>) | (Schema.Struct.Type<typeof option> & Branch<'option'>);
 
 const children = omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<InterfaceElement, Schema.Json> => InterfaceElement)), []);
-const InterfaceElement = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), { AttributeValue, Description: Schema.Struct(description), Frame, Locator, Point, Ref, Scalar, TextRange, WindowNumber });
+const InterfaceElement = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), { AttributeValue, attributeValue, Description: Schema.Struct(description), Frame, Locator, Point, Ref, Scalar, TextRange, WindowNumber });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

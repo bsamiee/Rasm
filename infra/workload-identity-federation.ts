@@ -17,15 +17,15 @@ const decodePolicy = Schema.decodeUnknownPromise(Schema.fromJsonString(Schema.St
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const createWorkloadIdentityFederation = (
-    origin: Readonly<Record<'key' | 'project', string>> & {
+    repositoryInputs: Readonly<Record<'key' | 'project', string>> & {
         readonly provider: github.Provider;
         readonly repoId: Input<number>;
         readonly repository: Input<string>;
         readonly environments: Readonly<Record<keyof typeof serviceAccounts, { readonly environment: Input<string>; readonly variables: Record.ReadonlyRecord<string, Input<string>> }>>;
     },
 ) => {
-    const { key, provider, repoId, repository, environments } = origin;
-    const project = `${origin.project}-release`;
+    const { key, provider, repoId, repository, environments } = repositoryInputs;
+    const project = `${repositoryInputs.project}-release`;
     const dependsOn = ['serviceusage', 'cloudresourcemanager', 'iam', 'iamcredentials', 'sts', 'chromewebstore'].map((api) => new projects.Service(`${project}-${api}`, { project, service: `${api}.googleapis.com`, disableOnDestroy: false }));
     const pool = new iam.WorkloadIdentityPool(`${project}-github`, { project, workloadIdentityPoolId: 'github', displayName: 'GitHub Actions' }, { dependsOn });
     const poolProvider = new iam.WorkloadIdentityPoolProvider(`${project}-github`, {

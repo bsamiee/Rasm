@@ -1,79 +1,47 @@
-internal import Foundation
+internal import AppKit
 internal import Observation
-package import SwiftUI
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor @Observable package final class WindowScope {
-    fileprivate struct Values: Equatable {
-        let theme: Theme
-        let accent: AdaptiveColor?
-        let contrastOverride: ColorSchemeContrast?
-        let motion: MotionPolicy
-        let fieldChrome: FieldChrome
-        let syntax: SyntaxTheme
-        let locale: Locale
-        let layoutDirection: LayoutDirection
-        let dynamicTypeSize: DynamicTypeSize
-        let legibilityWeight: LegibilityWeight?
-        let controlSize: ControlSize
-    }
+    private var values: [PartialKeyPath<EnvironmentValues>: @MainActor (inout EnvironmentValues) -> Void] = [:]
 
-    fileprivate var values: Values?
+    var environment: EnvironmentValues { values.values.reduce(into: EnvironmentValues()) { environment, apply in apply(&environment) } }
 
-    var panelTheme: Theme? {
-        values.map { scope in
-            var theme = scope.theme
-            theme.colors.scopedAccent = scope.accent
-            return theme
-        }
-    }
-    var layoutDirection: LayoutDirection? { values?.layoutDirection }
-    package var requestedPanelMotion: MotionPolicy { values?.motion ?? .system }
+    package var motionPolicy: Motion.Policy { max(environment.requestedMotionPolicy, NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .reduced : .system) }
+
+    func animation(_ custom: Animation?) -> Animation? { environment.configuredTheme.motion.animation(custom.map(Motion.Timing.custom) ?? .snappy, policy: motionPolicy) }
+
+    fileprivate func capture<Value>(_ value: Value, at key: WritableKeyPath<EnvironmentValues, Value>) { values[key] = { $0[keyPath: key] = value } }
+
+    fileprivate func apply(to environment: inout EnvironmentValues) { values.values.forEach { $0(&environment) } }
 }
 
-private struct WindowScopeCapture: ViewModifier {
-    @Environment(\.configuredTheme) private var theme
-    @Environment(\.themeAccent) private var accent
-    @Environment(\.colorSchemeContrastOverride) private var contrastOverride
-    @Environment(\.requestedMotionPolicy) private var motion
-    @Environment(\.fieldChrome) private var fieldChrome
-    @Environment(\.syntaxTheme) private var syntax
-    @Environment(\.locale) private var locale
-    @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.legibilityWeight) private var legibilityWeight
-    @Environment(\.controlSize) private var controlSize
+private struct PanelInheritance<Value: Equatable>: ViewModifier {
+    let key: WritableKeyPath<EnvironmentValues, Value>
 
-    let scope: WindowScope
+    @Environment private var value: Value
+    @Environment(WindowScope.self) private var scope: WindowScope?
 
-    func body(content: Content) -> some View {
-        let values = WindowScope.Values(
-            theme: theme, accent: accent, contrastOverride: contrastOverride, motion: motion, fieldChrome: fieldChrome, syntax: syntax, locale: locale, layoutDirection: layoutDirection,
-            dynamicTypeSize: dynamicTypeSize, legibilityWeight: legibilityWeight, controlSize: controlSize)
-        return content.environment(scope).onChange(of: values, initial: true) { _, next in scope.values = next }
+    init(_ key: WritableKeyPath<EnvironmentValues, Value>) {
+        self.key = key
+        _value = Environment(key)
     }
-}
 
-private struct InheritedWindowScope: ViewModifier {
-    let scope: WindowScope?
-
-    @ContentBuilder func body(content: Content) -> some View {
-        switch scope?.values {
-        case let values?:
-            content.environment(scope).environment(\.theme, values.theme).environment(\.themeAccent, values.accent).colorSchemeContrastOverride(values.contrastOverride).environment(
-                \.requestedMotionPolicy, values.motion
-            ).environment(\.fieldChrome, values.fieldChrome).environment(\.syntaxTheme, values.syntax).environment(\.locale, values.locale).environment(\.layoutDirection, values.layoutDirection)
-                .environment(\.dynamicTypeSize, values.dynamicTypeSize).environment(\.legibilityWeight, values.legibilityWeight).environment(\.controlSize, values.controlSize).observingSystemColors()
-        case nil: content
-        }
-    }
+    func body(content: Content) -> some View { content.onChange(of: value, initial: true) { _, next in scope?.capture(next, at: key) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
-    func captureWindowScope(_ scope: WindowScope) -> some View { modifier(WindowScopeCapture(scope: scope)) }
+    public func inheritedByPanels(_ key: WritableKeyPath<EnvironmentValues, some Equatable>) -> some View { modifier(PanelInheritance(key)) }
 
-    package func inheritedWindowScope(_ scope: WindowScope?) -> some View { modifier(InheritedWindowScope(scope: scope)) }
+    func captureWindowScope(_ scope: WindowScope) -> some View {
+        inheritedByPanels(\.configuredTheme).inheritedByPanels(\.themeAccent).inheritedByPanels(\._colorSchemeContrast).inheritedByPanels(\.requestedMotionPolicy).inheritedByPanels(\.fieldChrome)
+            .inheritedByPanels(\.locale).inheritedByPanels(\.layoutDirection).inheritedByPanels(\.dynamicTypeSize).inheritedByPanels(\.legibilityWeight).inheritedByPanels(\.controlSize).environment(
+                scope)
+    }
+
+    package func inheritedWindowScope(_ scope: WindowScope?) -> some View { transformEnvironment(\.self) { environment in scope?.apply(to: &environment) }.environment(scope).observingSystemColors() }
 }

@@ -52,7 +52,7 @@ const SWIFT = { 'libs/kit/Package.swift': '// swift-tools-version: 6.4\nimport P
 
 const fixtures: Record.ReadonlyRecord<
     string,
-    { readonly options?: object; readonly files: Record.ReadonlyRecord<string, string>; readonly links?: Record.ReadonlyRecord<string, string>; readonly packages?: readonly string[]; readonly tools?: Record.ReadonlyRecord<string, string>; readonly variables?: Record.ReadonlyRecord<string, string> }
+    { readonly options?: object; readonly plain?: string; readonly files: Record.ReadonlyRecord<string, string>; readonly links?: Record.ReadonlyRecord<string, string>; readonly packages?: readonly string[]; readonly tools?: Record.ReadonlyRecord<string, string>; readonly variables?: Record.ReadonlyRecord<string, string> }
 > = {
     '@rasm/nx-workspace': { files: { ...REPOSITORY, '.github/workflows/ci.yml': 'uses: actions/checkout@v4\n', 'flake.nix': '{ outputs = _: { }; }\n' } },
     '@rasm/nx-python': {
@@ -64,17 +64,28 @@ const fixtures: Record.ReadonlyRecord<
             'libs/words/words.py': 'WORD = "one"\n',
             'libs/reader/pyproject.toml': `${uvMember('reader', 'dependencies = ["words"]\n')}\n[tool.uv.sources]\nwords = { workspace = true }\n`,
             'libs/reader/test_reader.py': 'def test_reader() -> None:\n    pass\n',
+            'python/pyproject.toml': `${uvMember('snakes')}\n[tool.uv.workspace]\nmembers = ["libs/deep/*"]\n`,
+            'python/uv.lock': uvLock('snakes', ['core', 'libs/deep/core']),
+            'python/libs/deep/core/pyproject.toml': uvMember('core'),
+            'other/pyproject.toml': `${uvMember('other')}\n[tool.uv.workspace]\nmembers = ["cli"]\n`,
+            'other/uv.lock': uvLock('other', ['cli', 'cli']),
+            'other/cli/pyproject.toml': uvMember('cli'),
         },
     },
     '@rasm/nx-blender': {
         options: { testSupport: 'libs/session', suites: { 'libs/overlay': { manifest: 'apps/marker/blender_manifest.toml', ui: true } } },
         files: {
-            'pyproject.toml': `${uvMember('workspace')}\n[tool.uv.workspace]\nmembers = ["libs/*"]\n`,
-            'uv.lock': uvLock('workspace', ['session', 'libs/session'], ['overlay', 'libs/overlay']),
+            'pyproject.toml': `${uvMember('workspace')}\n[tool.uv.workspace]\nmembers = ["libs/*", "tests/apps/*", "tests/probe"]\n`,
+            'uv.lock': uvLock('workspace', ['session', 'libs/session'], ['overlay', 'libs/overlay'], ['marker-suite', 'tests/apps/marker'], ['probe', 'tests/probe']),
             'apps/marker/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["linux-x64", "macos-arm64"]\n',
             'libs/session/pyproject.toml': uvMember('session'),
             'libs/overlay/pyproject.toml': uvMember('overlay'),
             'libs/overlay/test_overlay.py': 'def test_overlay():\n    pass\n',
+            'tests/apps/marker/pyproject.toml': uvMember('marker-suite'),
+            'tests/apps/marker/bench_panel.py': 'def test_panel(benchmark):\n    pass\n',
+            'tests/probe/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "probe"\nversion = "1.2.3"\n',
+            'tests/probe/pyproject.toml': uvMember('probe'),
+            'tests/probe/test_registration.py': 'def test_registration():\n    pass\n',
         },
     },
     '@rasm/nx-swift': { files: SWIFT, tools: swiftTools({ name: 'Kit' }) },
@@ -177,9 +188,13 @@ const fixtures: Record.ReadonlyRecord<
     },
     '@rasm/nx-vite': {
         options: { outputPath: '.artifacts/vite/{projectName}' },
+        plain: 'apps/plain',
         files: {
             ...REPOSITORY,
             ...TYPED,
+            'apps/plain/package.json': '{ "name": "plain", "type": "module" }\n',
+            'apps/plain/index.html': '<!doctype html>\n',
+            'apps/plain/vite.config.ts': "export default { build: { outDir: '../../dist/plain' } };\n",
             'apps/web/package.json': '{ "name": "web", "type": "module", "dependencies": { "shared": "workspace:*" } }\n',
             'apps/web/index.html': '<!doctype html>\n',
             'apps/web/.env': 'VITE_TITLE=one\n',
@@ -198,6 +213,10 @@ const fixtures: Record.ReadonlyRecord<
             'libs/lib/package.json': '{ "name": "lib", "type": "module" }\n',
             'libs/lib/vitest.config.ts': "import { setupFiles } from '../../shared/settings.ts';\n\nexport default { test: { setupFiles } };\n",
             'libs/lib/lib.test.ts': "import { test } from 'vitest';\n\ntest('passes', () => {});\n",
+            'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n",
+            'packages/a/project.json': '{ "name": "a" }\n',
+            'packages/a/package.json': '{ "type": "module" }\n',
+            'packages/a/a.test.ts': "import { test } from 'vitest';\n\ntest('passes', () => {});\n",
             'shared/settings.ts': "export const setupFiles = ['../../shared/setup.ts'];\n",
             'shared/setup.ts': 'export {};\n',
         },
@@ -205,11 +224,14 @@ const fixtures: Record.ReadonlyRecord<
     },
     '@rasm/nx-playwright': {
         options: { outputPath: '.artifacts/playwright/{projectName}' },
+        plain: 'apps/plain',
         files: {
             ...REPOSITORY,
+            'apps/plain/package.json': '{ "name": "plain", "type": "commonjs" }\n',
+            'apps/plain/playwright.config.js': "module.exports = { reporter: [['html', { outputFolder: '../../reports/plain' }], ['junit']] };\n",
             'apps/e2e/package.json': '{ "name": "e2e", "type": "commonjs" }\n',
             'apps/e2e/playwright.config.js':
-                "require('../../shared/base.js');\nmodule.exports = { testDir: '../../suites/e2e', webServer: { command: 'nx run site:' + (process.env.PW_TARGET ?? 'serve'), reuseExistingServer: true }, projects: [{ name: 'suite' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n",
+                "require('../../shared/base.js');\nmodule.exports = { reporter: [['html', { outputFolder: '../../reports/e2e' }], ['junit']], testDir: '../../suites/e2e', webServer: { command: 'nx run site:' + (process.env.PW_TARGET ?? 'serve'), reuseExistingServer: true }, projects: [{ name: 'suite' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n",
             'apps/site/project.json': '{ "name": "site", "targets": { "serve": { "executor": "nx:noop", "continuous": true } } }\n',
             'shared/package.json': '{ "type": "commonjs" }\n',
             'shared/base.js': 'module.exports = {};\n',

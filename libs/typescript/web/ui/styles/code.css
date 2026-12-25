@@ -1,0 +1,282 @@
+@layer components {
+    :is([part~='CodeBlock'], [part~='CodeDiff'], [part~='CodeEditor']) {
+        --code-foreground: var(--syntax-foreground, var(--color-neutral-text));
+        --code-background: var(--syntax-background, var(--color-surface));
+
+        color: var(--code-foreground);
+        background: var(--code-background);
+        border-radius: var(--radius-surface);
+    }
+
+    :is([part~='CodeBlock-code'], [part~='CodeDiff']) { padding-block: var(--space-xs); margin: 0; overflow-inline: auto; overscroll-behavior-inline: contain; font: var(--text--1) / var(--leading--1) var(--font-code); tab-size: 4; white-space: pre; }
+
+    [part~='CodeBlock'] { position: relative; display: grid; grid-template: 'name copy' auto 'code code' minmax(0, 1fr) / minmax(0, 1fr) auto; margin: 0; }
+
+    [part~='CodeBlock-name'] { grid-area: name; align-self: center; padding-block: var(--space-2xs); padding-inline: var(--space-s); font-size: var(--text--1); color: var(--color-secondary); overflow-wrap: anywhere; }
+
+    [part~='CodeBlock-copy'] {
+        z-index: var(--z-index-raised);
+        grid-area: copy;
+        align-self: start;
+        inline-size: var(--control-size);
+        block-size: var(--control-size);
+        padding: 0;
+        margin: var(--space-2xs);
+        color: var(--color-secondary);
+        background: var(--code-background);
+        border: 0;
+        border-radius: var(--control-radius);
+
+        &::before {
+            display: block;
+            inline-size: 1em;
+            block-size: 1em;
+            margin: auto;
+            content: '';
+            background: currentcolor;
+            mask: var(
+                --code-copy-icon,
+                url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2'/%3E%3Cpath d='M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2'/%3E%3C/svg%3E")
+            ) center / contain no-repeat;
+        }
+
+        &[data-copy-state='copied'] {
+            color: var(--color-success-text);
+            &::before { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E"); }
+        }
+
+        &[data-copy-state='refused'] {
+            color: var(--color-danger-text);
+            &::before { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E"); }
+        }
+    }
+
+    [part~='CodeBlock']:not(:has(> [part~='CodeBlock-name'])) > [part~='CodeBlock-copy'] { grid-row: 2; }
+
+    [part~='CodeBlock-status'] { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
+
+    [part~='CodeBlock']:has(> [data-copy-state='refused']) > [part~='CodeBlock-status'] {
+        position: static;
+        grid-column: 1 / -1;
+        inline-size: auto;
+        block-size: auto;
+        padding-block: var(--space-2xs);
+        padding-inline: var(--space-s);
+        font-size: var(--text--1);
+        color: var(--color-danger-text);
+        white-space: normal;
+        clip-path: none;
+    }
+
+    [part~='CodeBlock-code'] {
+        grid-area: code;
+
+        > code { display: block; inline-size: max-content; min-inline-size: 100%; font: inherit; }
+
+        &[data-line-wrapping] { white-space: pre-wrap; > code { inline-size: auto; overflow-wrap: anywhere; } }
+    }
+
+    :is([part~='CodeBlock-expand'], [part~='CodeBlock-scrollToEnd'], [part~='CodeDiff-expand']) {
+        grid-column: 1 / -1;
+        min-block-size: var(--control-size);
+        padding-inline: var(--space-s);
+        font: var(--text--1) / var(--leading--1) var(--font-body);
+        color: var(--color-secondary);
+        text-align: start;
+        background: var(--color-panel);
+        border: 0;
+    }
+
+    [part~='CodeBlock-scrollToEnd'] { position: absolute; inset-block-end: var(--space-s); justify-self: center; border-radius: var(--control-radius); box-shadow: var(--shadow-floating); }
+
+    :is([part~='CodeBlock-chunkSlot'], [part~='CodeBlock-chunk'], [part~='CodeBlock-line']) { display: block; }
+
+    [part~='CodeBlock-chunk'] { contain-intrinsic-block-size: auto calc(var(--lines, 1) * 1lh); content-visibility: auto; }
+
+    [part~='CodeBlock-line'] { min-block-size: 1lh; padding-inline: var(--space-s); }
+
+    [data-line-numbers] [part~='CodeBlock-line'] {
+        padding-inline-start: calc(var(--space-s) * 2 + var(--digits, 1) * 1ch);
+
+        &::before { display: inline-block; inline-size: calc(var(--digits, 1) * 1ch); margin-inline: calc(var(--space-s) * -1 - var(--digits, 1) * 1ch) var(--space-s); color: var(--color-muted); text-align: end; user-select: none; content: attr(data-line) / ''; }
+    }
+
+    [part~='CodeBlock-line'] a { text-decoration-line: underline; }
+
+    [data-decoration~='bold'] { font-weight: 700; }
+
+    [data-decoration~='dim'] { opacity: 0.75; }
+
+    [data-decoration~='italic'] { font-style: italic; }
+
+    [data-decoration~='underline'] { text-decoration-line: underline; }
+
+    [data-decoration~='strikethrough'] { text-decoration-line: line-through; }
+
+    [data-decoration~='underline'][data-decoration~='strikethrough'] { text-decoration-line: underline line-through; }
+
+    [data-decoration~='hidden'] { visibility: hidden; }
+
+    [part~='CodeDiff'] {
+        display: grid;
+        grid-template-columns: auto auto minmax(max-content, 1fr);
+
+        &[data-layout='split'] { grid-template-columns: repeat(2, auto minmax(max-content, 1fr)); }
+
+        &[data-line-wrapping] { grid-template-columns: auto auto minmax(0, 1fr); overflow-wrap: anywhere; white-space: pre-wrap; }
+
+        &[data-line-wrapping][data-layout='split'] { grid-template-columns: repeat(2, auto minmax(0, 1fr)); }
+
+        > :not([part~='CodeDiff-row']) { grid-column: 1 / -1; }
+    }
+
+    [part~='CodeDiff-row'] {
+        display: grid;
+        grid-template-columns: subgrid;
+        grid-column: 1 / -1;
+        text-decoration: none;
+        border-inline-start: 3px solid transparent;
+
+        [data-layout='split'] > & { grid-column: span 2; }
+
+        &[data-change='insert'] { --row-background: var(--color-success-tint); background: var(--row-background); border-inline-start-color: var(--color-success-fill); }
+
+        &[data-change='delete'] { --row-background: var(--color-danger-tint); background: var(--row-background); border-inline-start: 3px double var(--color-danger-fill); }
+
+        &[data-change='none'] { background: var(--color-panel); }
+    }
+
+    :is([part~='CodeDiff-numbers'], [part~='CodeDiff-lineButton']) {
+        position: sticky;
+        inset-inline-start: 0;
+        display: grid;
+        grid-template-columns: subgrid;
+        grid-column: span 2;
+        padding: 0;
+        font: inherit;
+        color: var(--color-secondary);
+        background:
+            linear-gradient(var(--row-background, transparent) 0 0),
+            var(--code-background);
+        border: 0;
+
+        [data-layout='split'] & { position: static; grid-column: span 1; }
+    }
+
+    [part~='CodeDiff-lineButton'] {
+        align-items: center;
+        min-block-size: var(--target-minimum);
+        cursor: pointer;
+
+        @media (hover: hover) { &:hover { color: var(--code-foreground); text-decoration: underline; } }
+    }
+
+    [part~='CodeDiff-number'] { min-inline-size: calc(var(--digits, 1) * 1ch); padding-inline: var(--space-2xs); text-align: end; user-select: none; &::before { content: attr(data-line) / ''; } }
+
+    [part~='CodeDiff-content'] { min-inline-size: 0; padding-inline: var(--space-xs); font: inherit; }
+
+    [data-syntax] { color: var(--syntax-color); }
+
+    :is([data-syntax='heading'], [data-syntax='strong']) { font-weight: 700; }
+
+    [data-syntax='comment'] { --syntax-color: var(--syntax-comment, var(--color-secondary)); }
+
+    [data-syntax='keyword'] { --syntax-color: var(--syntax-keyword, var(--color-accent-text)); }
+
+    [data-syntax='operator'] { --syntax-color: var(--syntax-operator, var(--color-secondary)); }
+
+    [data-syntax='punctuation'] { --syntax-color: var(--syntax-punctuation, var(--color-secondary)); }
+
+    [data-syntax='bracket'] { --syntax-color: var(--syntax-bracket, var(--code-foreground)); }
+
+    [data-syntax='string'] { --syntax-color: var(--syntax-string, var(--color-success-text)); }
+
+    [data-syntax='escape'] { --syntax-color: var(--syntax-escape, oklch(from var(--color-success-text) l c calc(h + 50))); }
+
+    [data-syntax='regexp'] { --syntax-color: var(--syntax-regexp, var(--color-danger-text)); }
+
+    [data-syntax='number'] { --syntax-color: var(--syntax-number, var(--color-warning-text)); }
+
+    [data-syntax='constant'] { --syntax-color: var(--syntax-constant, var(--color-warning-text)); }
+
+    [data-syntax='type'] { --syntax-color: var(--syntax-type, oklch(from var(--color-accent-text) l c calc(h + 160))); }
+
+    [data-syntax='function'] { --syntax-color: var(--syntax-function, oklch(from var(--color-accent-text) l c calc(h + 230))); }
+
+    [data-syntax='macro'] { --syntax-color: var(--syntax-macro, oklch(from var(--color-accent-text) l c calc(h + 280))); }
+
+    [data-syntax='variable'] { --syntax-color: var(--syntax-variable, var(--code-foreground)); }
+
+    [data-syntax='property'] { --syntax-color: var(--syntax-property, var(--code-foreground)); }
+
+    [data-syntax='attribute'] { --syntax-color: var(--syntax-attribute, oklch(from var(--color-accent-text) l c calc(h + 160))); }
+
+    [data-syntax='tag'] { --syntax-color: var(--syntax-tag, var(--color-accent-text)); }
+
+    [data-syntax='heading'] { --syntax-color: var(--syntax-heading, var(--color-accent-text)); }
+
+    [data-syntax='emphasis'] { --syntax-color: var(--syntax-emphasis, var(--code-foreground)); font-style: italic; }
+
+    [data-syntax='strong'] { --syntax-color: var(--syntax-strong, var(--code-foreground)); }
+
+    [data-syntax='link'] { --syntax-color: var(--syntax-link, oklch(from var(--color-accent-text) l c calc(h + 230))); text-decoration: underline; }
+
+    [data-syntax='inserted'] { --syntax-color: var(--syntax-inserted, var(--color-success-text)); }
+
+    [data-syntax='deleted'] { --syntax-color: var(--syntax-deleted, var(--color-danger-text)); }
+
+    [data-syntax='changed'] { --syntax-color: var(--syntax-changed, var(--color-warning-text)); }
+
+    [data-mark~='highlighted'] { background: var(--color-accent-tint); }
+
+    [data-mark~='inserted'] { background: var(--color-success-tint-pressed); }
+
+    [data-mark~='deleted'] { background: var(--color-danger-tint-pressed); }
+
+    [data-mark~='changed'] { background: var(--color-warning-tint); }
+
+    [data-mark~='match'] { background: var(--color-warning-tint-hover); }
+
+    [data-mark~='activeMatch'] { outline: var(--border-width) solid var(--color-warning-border); background: var(--color-warning-tint-pressed); }
+
+    [data-mark~='error'] { text-decoration: underline wavy var(--color-danger-fill); }
+
+    [data-mark~='warning'] { text-decoration: underline wavy var(--color-warning-fill); }
+
+    [data-mark~='info'] { text-decoration: underline dotted var(--color-accent-fill); }
+
+    [part~='CodeBlock-code']:has([data-mark~='focused']):not(:hover, :focus-within) [part~='CodeBlock-line']:not([data-mark~='focused']) { opacity: 0.6; }
+
+    [part~='CodeEditor'] { min-inline-size: 0; font: var(--text--1) / var(--leading--1) var(--font-code); border: var(--border-width) solid var(--color-neutral-border); }
+
+    [part~='CodeEditor'][data-content='prose'] { font: var(--text-0) / var(--leading-0) var(--font-body); }
+
+    [part~='CodeEditor'][data-invalid] { border-color: var(--color-danger-border); }
+
+    [part~='CodeEditor']:focus-within { outline: var(--focus-ring) solid var(--color-accent-border); outline-offset: calc(-1 * var(--border-width)); }
+
+    [part~='CodeEditor-field'] {
+        display: block;
+        inline-size: 100%;
+        min-block-size: calc(var(--rows, 3) * 1lh + var(--space-xs) * 2);
+        max-block-size: calc(var(--rows-maximum, infinity) * 1lh + var(--space-xs) * 2);
+        padding: var(--space-xs);
+        font: inherit;
+        color: inherit;
+        field-sizing: content;
+        resize: block;
+        outline: 0;
+        background: none;
+        border: 0;
+    }
+
+    @media (pointer: coarse) { [part~='CodeEditor'] { font-size: max(1rem, var(--text--1)); } }
+
+    @media (forced-colors: active) {
+        [part~='CodeDiff-row'][data-change='insert'] { border-inline-start: 3px solid; }
+
+        [part~='CodeDiff-row'][data-change='delete'] { border-inline-start: 3px dashed; }
+
+        :is([data-mark~='match'], [data-mark~='activeMatch'], [data-mark~='highlighted']) { color: HighlightText; forced-color-adjust: none; background: Highlight; }
+    }
+}

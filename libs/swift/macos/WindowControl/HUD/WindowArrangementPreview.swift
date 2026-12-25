@@ -1,28 +1,21 @@
+internal import Color
 internal import Desktop
 public import IdentifiedCollections
 public import Interface
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct WindowArrangementItem<WindowID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct WindowArrangementItem<WindowID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: WindowID
     public let title: String
     public let frame: CGRect
-    public let tint: AdaptiveColor?
-    public let isFocused: Bool
-    public let isMinimized: Bool
+    public var tint: AdaptiveColor? = nil
+    public var isFocused: Bool = false
+    public var isMinimized: Bool = false
 
-    public init(id: WindowID, title: String, frame: CGRect, tint: AdaptiveColor? = nil, isFocused: Bool = false, isMinimized: Bool = false) {
-        self.id = id
-        self.title = title
-        self.frame = frame
-        self.tint = tint
-        self.isFocused = isFocused
-        self.isMinimized = isMinimized
-    }
-
-    public func normalizedRect(within displayFrame: CGRect) -> CGRect { DisplayFrame.normalizedRect(frame, within: displayFrame) }
+    public func normalizedRect(within displayFrame: CGRect) -> CGRect { frame.normalized(in: displayFrame) }
 
     public func accessibilityDimensionsLabel(within displayFrame: CGRect) -> String {
         let normalized = normalizedRect(within: displayFrame)
@@ -31,7 +24,7 @@ public struct WindowArrangementItem<WindowID: Hashable & Sendable>: Identifiable
         let heightText = Double(min(max(normalized.height, 0), 1)).formatted(style)
         let leftText = Double(min(max(normalized.minX, 0), 1)).formatted(style)
         let topText = Double(min(max(normalized.minY, 0), 1)).formatted(style)
-        return String(localized: "\(widthText) wide, \(heightText) high, \(leftText) from left, \(topText) from top")
+        return String(localized: "\(widthText) wide, \(heightText) high, \(leftText) from left, \(topText) from top", bundle: .module)
     }
 }
 
@@ -61,7 +54,7 @@ struct HUDCanvasLayout: Layout {
             max(1, minimum),
             subviews.reduce(minimum) { scale, subview in
                 let ideal = subview.sizeThatFits(.unspecified)
-                let visible = reference.intersection(DisplayFrame.denormalizedRect(subview[HUDTileFrame.self], within: reference))
+                let visible = reference.intersection(subview[HUDTileFrame.self].denormalized(in: reference))
                 let size = visible.isFiniteNonEmpty ? visible.size : reference.size
                 return max(scale, ideal.width / size.width, ideal.height / size.height)
             })
@@ -70,10 +63,10 @@ struct HUDCanvasLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         let minimum = CGSize(width: minimumTileEdge, height: minimumTileEdge)
         subviews.forEach { subview in
-            let candidate = DisplayFrame.denormalizedRect(subview[HUDTileFrame.self], within: bounds)
+            let candidate = subview[HUDTileFrame.self].denormalized(in: bounds)
             let intersection = bounds.intersection(candidate)
             let visible = intersection.isNull ? CGRect(x: candidate.midX, y: candidate.midY, width: 0, height: 0) : intersection
-            let target = DisplayFrame.clampedRect(visible, to: bounds, minSize: minimum)
+            let target = visible.clamped(to: bounds, minSize: minimum)
             subview.place(at: CGPoint(x: target.midX, y: target.midY), anchor: .center, proposal: ProposedViewSize(target.size))
         }
     }
@@ -92,14 +85,14 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
     @State private var hoveredID: WindowID?
 
     public init(
-        displayFrame: CGRect, windows: some Sequence<WindowArrangementItem<WindowID>>, selectedID: Binding<WindowID?> = .constant(nil), emptyTitle: LocalizedStringResource = "No windows",
+        displayFrame: CGRect, windows: some Sequence<WindowArrangementItem<WindowID>>, selectedID: Binding<WindowID?> = .constant(nil), emptyTitle: LocalizedStringResource? = nil,
         onActivate: ((WindowID) -> Void)? = nil
     ) {
         self.displayFrame = displayFrame
         self.windows = IdentifiedArray(windows, uniquingIDsWith: { _, latest in latest })
         self._selectedID = selectedID
         self.onActivate = onActivate
-        self.emptyTitle = emptyTitle
+        self.emptyTitle = emptyTitle ?? LocalizedStringResource("No windows", bundle: .module)
     }
 
     public var body: some View {
@@ -115,11 +108,11 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
     private func windowTile(for item: WindowArrangementItem<WindowID>) -> some View {
         let isSelected = selectedID == item.id
         let isHovered = hoveredID == item.id
-        let surfaceTier: SurfaceTier? =
+        let surfaceTier: SurfaceStyle.Tier? =
             switch (item.isMinimized, isSelected, isHovered || item.isFocused) {
             case (true, _, _): nil
             case (false, true, _): .accent(item.tint)
-            case (false, false, true): .control(interactivity: .interactive)
+            case (false, false, true): .control(isInteractive: true)
             case (false, false, false): .clearPanel
             }
 
@@ -137,7 +130,7 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
                 ).contentShape([.interaction, .focusEffect], outline)
             case let tier?: tile.surface(tier, in: outline)
             }
-        }.buttonStyle(.plain).onHover { hovering in hoveredID = hovering ? item.id : (hoveredID == item.id ? nil : hoveredID) }.accessibilityLabel(Text(item.title)).accessibilityValue(
+        }.buttonStyle(.plain).onHoverIntent(item.id, tracking: $hoveredID, in: theme.surfaceShape(.control)).accessibilityLabel(Text(item.title)).accessibilityValue(
             Text(item.accessibilityDimensionsLabel(within: displayFrame))
         ).accessibilityAddTraits(isSelected ? .isSelected : [])
     }

@@ -4,16 +4,28 @@ Rasad and Atelier read and drive macOS applications through Accessibility action
 
 ## [01]-[PARTS]
 
-Rasad and Atelier share an automation server. Each product supplies an entry point and instructions, passing its application scripts, object renders, logs and interface descriptions to `AutomationToolkit.layer`.
+Rasad and Atelier share an automation server. Each product supplies an entry point and instructions, passing its application scripts, object renders, log folders and interface descriptions to `AutomationToolkit.layer`.
+
+- `AutomationToolkit.serve` starts a product from its launch agent, and `program` starts one from a terminal or an MCP client over stdio
+- `AutomationTools.Limits` holds what an answer returns where a call names no number, and each server flag changes one limit
+- `--longest-side` defaults to 1568 pixels, the longest side every Claude model reads unscaled
+- `--key-frames`, `--rows` and `--log-entries` bound a recording, one read of a collection, and `diagnostics`
+- `AutomationToolkit.layerNoDeps` adds the tools, or those named in `tools`, to any other MCP server
+- Tools of a product act on the application an agent chose through the `Target` service the layer provides
 
 Atelier claims the `com.adobe.` bundle prefix through `AutomationServerClaim` in `Info.plist` and drives matching applications alone. Rasad lists them with the server that owns them (`drivenBy`), refuses to open them and drives every other application.
 
 Atelier adds Adobe behavior to the shared tools:
 - Scripting dictionaries come from Adobe's caches
-- `execute_script` type-checks scripts of applications with TypeScript declarations and refuses a failing body before it runs
+- `execute_script` type-checks UXP scripts of applications with TypeScript declarations and refuses a failing body before it runs
 - `view` renders a document object through the linked UXP plug-in without a window
 - `inspect` joins UXP interface descriptions and Adobe toolbars to the Accessibility tree
 - Tools of linked plug-ins and Adobe's own MCP servers appear beside the shared tools
+
+Each Adobe application states itself once for both programs that use it:
+- `<Application>.layer` (`./application`) is the application inside its plug-in, over the contract `UxpApplication` (`@rasm/uxp/application`)
+- `<Application>Product` (`./product.node`) is the application from outside, stated with `satisfies AdobeProduct` (`@rasm/adobe-installation/product`)
+- `UxpLink.layer` (`@rasm/uxp/link`) connects a plug-in to Atelier, and `protocols` adds what its server can ask beyond scripts, renders and events
 
 ## [02]-[RUNTIME]
 
@@ -63,7 +75,8 @@ Each agent has its own handle. First calls without a `handle` issue one, and res
 - Handles hold target, attached applications, departed instance IDs, interface reads, interned refs, and waiting notices
 - Server restarts restore the target, attachments, departed instance IDs and notices from `handles.sqlite`, and drop interface reads and refs
 - Attached instances that exit during a server restart report their exit once it is back, and `applications open` accepts their IDs
-- Calls keep their handle alive, and state clears once idle for `retention` (one hour by default)
+- Calls keep their handle alive, and state clears once idle for `retention` (one hour by default), counted from the last call across server restarts
+- Restarting the machine ends every handle, as it ends the sessions that hold them
 - Calls passing an emptied handle restart it under the same id, and the next result names `applications open`
 - Calls return `early` past `answer-within` (50 seconds by default) or on a prompt, hang or exit, and a `finished` notice holds the result
 - Shared-handle answers drain queued notices before their result, and failed calls return one JSON block with `failure`, `handle`, and `notices`
@@ -79,10 +92,13 @@ Target and attachment decide what an agent hears.
 - Attachments last for the handle's life, by bundle, through target changes, quits, crashes, and relaunches by any route
 - Target instances and instances a running call holds use active observation, which registers the session's supported Accessibility notifications
 - `act` and `inspect` use active observation on any instance they reach
-- Active observation sets `AXManualAccessibility` where an application accepts it, and passive observation clears it
-- Other attached instances use passive observation, which registers Accessibility notifications for window, sheet, and drawer creation
-- Passive sessions read a window when the window server reports it, which is how they see a new dialog
-- `target-watches.ts` holds one watch per attached running instance, switches its mode as handles change, and releases it when unattached
+- Active observation sets `AXManualAccessibility` in every application, as older Electron builds its page tree without accepting it, and passive observation clears it
+- Web areas of Chromium that state no language are in its basic mode, which leaves out placeholders, headings, tables and marks. The session sets `AXEnhancedUserInterface` once, and the next read waits out `SessionPolicy.webContentDelay`
+- Other attached instances use passive observation, which registers Accessibility notifications for window, sheet, and drawer creation, and for destroyed elements to see a dialog close
+- Passive sessions read a window when the window server reports it, which is how they see a new dialog. Changes inside a window cause no read
+- After each read a session rests for `SessionPolicy.observationRest` times as long as the read took (4 by default), so an app that never stops changing spends at most a fifth of its time answering. Steps and quits end the rest at once
+- `target.ts` watches each attached running instance once, switches the mode as handles change, and releases an instance no handle attaches
+- Calls on a target no answered watch describes yet ask for their own watch, and fail once the process exits
 - Failed watches reach every handle attaching the instance as a notice
 
 Notices reaching a handle depend on its target and attachments:
@@ -100,7 +116,8 @@ Dialogs in an attached application other than the target name `applications open
 `act` sends a step to the selected application and returns the evidence it received:
 - Select an Accessibility action when available. For canvas input, pass the `image` ID returned by `view` as `space`. Use `in` to select a window
 - `act`, `view` rectangles, and `inspect` point queries share the same pixel transform. Set `space: "screen"` for absolute screen points
-- Image points fail with `StaleImage` once their window moves, resizes, or closes, and an omitted `space` takes the last image of the whole window, else the newest rectangle of it
+- Image points fail with `StaleImage` once their window moves, resizes, or closes
+- Omitted `space` takes the last image of the whole window, else the newest rectangle of it
 - `inspect` with `at: [x, y]` reports role, attributes, and actions of the Accessibility hit, and `act` takes its session reference
 - Set `through: "window"` to exclude temporary window promotion. Set `from: "focused"` to request it when the target needs local focus
 - Background focus, chrome buttons, `Cmd+<key>`, and Chromium `contenteditable` route through `InputRoute.withActivation` or keyboard entry
@@ -117,6 +134,11 @@ Input can stop before delivery when it would interfere with another action.
 |  [01]   | `startsWindowDrag`   | Press on a draggable background or window edge | Set the frame or name a control |
 |  [02]   | `hardwareButtonHeld` | Press while the user holds a pointer button    | Retry after release             |
 |  [03]   | `foregroundRequired` | Access to a background application’s menu bar  | `act` observing `foreground`    |
+
+Steps on a background application keep it there through the permitted front list of LaunchServices, which holds every other application while the step runs:
+- An application the list leaves out cannot come forward by click, Dock or ⌘Tab, so no hold outlasts `SessionPolicy.foregroundHoldLimit` (30 seconds by default)
+- `ExitCommand` keeps a waiting shell in a session of its own, which runs `SessionPolicy.foregroundRecovery` once the server ends without cancelling it, killed or crashed included
+- Each start empties the list an earlier holder left, unless a living one holds its lock
 
 `ActionRunner` reads a `Standing` before and after each step, and `disturbed` in its outcome lists each invariant the step broke:
 
@@ -137,16 +159,18 @@ Input can stop before delivery when it would interfere with another action.
 
 Events pass from a running instance to each interested handle:
 1. `ApplicationSession` turns Accessibility, window server, process, and report folder changes into an `InstanceEvent`
-2. Swift pushes each event, and `client.ts` publishes it on `changes`
+2. Swift pushes each event, and `client.ts` publishes it on `events`
 3. `notices.ts` filters events per handle into notices without `sequence` or `at`, while `inspect` and `act` return each event's `change`
-4. `server.ts` queues notices on the handle and drains them to the next shared-handle call that answers
+4. `registry.ts` in `libs/typescript/ai/mcp` queues notices on the handle, and `run-tool-call.ts` drains them to the next shared-handle call that answers
 
 ## [08]-[CHANGES]
 
 Changes go to the behavior's owner, and behavior both products share stays in `libs/`:
 - Reads, inputs, and captures -> `libs/swift/macos/Automation`
 - Tool behavior or text -> `libs/typescript/ai/automation-tools`
-- Which events become notices -> `notices.ts` in `libs/typescript/ai/automation-tools`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
+- Which events become notices -> `notices.ts` in `libs/typescript/ai/automation-tools`
+- When notices reach an agent -> `libs/typescript/ai/mcp/run-tool-call.ts`
 - New request field -> Swift request in `AutomationServer.swift`, TypeScript request in `rpcs.ts`, and the tool, in one commit
 - Failure reasons pair a case in `AutomationError.swift` with a `SEVERITY` row of the same name in `errors.ts` and a next call in `tools.ts`
-- Adobe-only behavior -> `products/apps/adobe/atelier/server`
+- Adobe behavior every application shares -> `products/apps/adobe/atelier/server`
+- Behavior of one Adobe application -> `<Application>` or `<Application>Product` in `libs/typescript/adobe/applications`

@@ -1,4 +1,4 @@
-import { Array, Channel, Data, Effect, Option, Result, Stream, String, Struct } from 'effect';
+import { Array, Channel, Data, Effect, Option, Predicate, Result, Stream, String, Struct } from 'effect';
 import { Headers, HttpServerRequest } from 'effect/http';
 import { Socket } from 'effect/socket';
 import { CloudEventError } from '#/errors';
@@ -14,8 +14,8 @@ class WebSocketBinding extends Data.Class<{ readonly socket: Socket.Socket; read
     static readonly connect = (url: string | Effect.Effect<string>, { format = JsonFormat, ...options }: { readonly format?: EventFormat | undefined } & Omit<NonNullable<Parameters<typeof Socket.makeWebSocket>[1]>, 'protocols'> = {}) =>
         Effect.map(Socket.makeWebSocket(url, { ...options, protocols: format.subprotocol }), (socket) => new WebSocketBinding({ socket, format }));
 
-    static readonly negotiate = (offered: Iterable<string>, formats: readonly EventFormat[] = [JsonFormat]): Result.Result<EventFormat, CloudEventError> => {
-        const names = Array.fromIterable(offered);
+    static readonly negotiate = (subprotocols: string | Iterable<string>, formats: readonly EventFormat[] = [JsonFormat]): Result.Result<EventFormat, CloudEventError> => {
+        const names = (Predicate.isString(subprotocols) ? [subprotocols] : Array.fromIterable(subprotocols)).flatMap(String.split(',')).map(String.trim);
         return Array.findFirst(names, (name) => Array.findFirst(formats, ({ subprotocol }) => subprotocol === name)).pipe(
             Result.fromOption(() => CloudEventError.of({ _tag: 'UnsupportedMediaType', received: Option.liftPredicate(names.join(), String.isNonEmpty), expected: formats.map(Struct.get('subprotocol')) }, 'sec-websocket-protocol')),
         );
@@ -23,8 +23,8 @@ class WebSocketBinding extends Data.Class<{ readonly socket: Socket.Socket; read
 
     static readonly accept = Effect.fnUntraced(function* (formats?: readonly EventFormat[]) {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        const [answered = ''] = Option.getOrElse(Headers.get(request.headers, 'sec-websocket-protocol'), () => '').split(',');
-        const format = yield* Effect.fromResult(WebSocketBinding.negotiate([answered.trim()], formats));
+        const [selectedSubprotocol = ''] = Option.getOrElse(Headers.get(request.headers, 'sec-websocket-protocol'), () => '').split(',');
+        const format = yield* Effect.fromResult(WebSocketBinding.negotiate(selectedSubprotocol, formats));
         return new WebSocketBinding({ socket: yield* request.upgrade, format });
     });
 

@@ -11,12 +11,12 @@ abstract class NodeText<N extends AtRule | Declaration | Rule> extends Data.Clas
     #applied: readonly Edit[] = [];
 
     static cached<N extends AtRule | Declaration | Rule, T extends NodeText<N>>(read: (node: N) => string, make: (fields: { readonly node: N; readonly text: string }) => T): (node: N) => T {
-        const held = new WeakMap<N, T>();
+        const parsed = new WeakMap<N, T>();
         return (node) => {
             const text = read(node);
-            const prior = held.get(node);
+            const prior = parsed.get(node);
             const current = prior?.text === text ? prior : make({ node, text });
-            held.set(node, current);
+            parsed.set(node, current);
             return current;
         };
     }
@@ -29,7 +29,7 @@ abstract class NodeText<N extends AtRule | Declaration | Rule> extends Data.Clas
 
     abstract get offset(): number;
 
-    at(span?: Span, edits: readonly Edit[] = []): { readonly node: N; readonly index: number; readonly endIndex: number; readonly fix?: FixObject } {
+    at(span?: Span, edits: readonly Edit[] = []): { readonly node: N; readonly index: number; readonly endIndex: number; readonly fix: FixObject | undefined } {
         const { node, offset, text } = this;
         const { start, end } = span ?? { start: 0, end: text.length };
         const fix = {
@@ -38,7 +38,7 @@ abstract class NodeText<N extends AtRule | Declaration | Rule> extends Data.Clas
                 this.edit(edits);
             },
         };
-        return { node, index: offset + start, endIndex: offset + end, ...(edits.length > 0 && { fix }) };
+        return { node, index: offset + start, endIndex: offset + end, fix: edits.length > 0 ? fix : undefined };
     }
 
     // --- [FIXES]
@@ -46,7 +46,7 @@ abstract class NodeText<N extends AtRule | Declaration | Rule> extends Data.Clas
     protected abstract write(text: string): void;
 
     edit(edits: readonly Edit[]): void {
-        const isBlocked = this.#applied.some((held) => edits.some(({ start, end }) => start < held.end && held.start < end));
+        const isBlocked = this.#applied.some((applied) => edits.some(({ start, end }) => start < applied.end && applied.start < end));
         this.#applied = [...this.#applied, ...(isBlocked ? [] : edits)].toSorted((left, right) => left.start - right.start);
         this.write(this.#applied.reduceRight((text, { start, end, text: insert }) => `${text.slice(0, start)}${insert}${text.slice(end)}`, this.text));
     }

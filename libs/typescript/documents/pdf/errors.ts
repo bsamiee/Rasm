@@ -9,15 +9,15 @@ class PdfError extends ReasonError.tagged<PdfError>()(
     {
         Malformed: {},
         Missing: {},
+        Invalid: {},
         Unavailable: {},
         PasswordRequired: {},
         PasswordRejected: {},
         Unsupported: { engine: Schema.NonEmptyString },
         Nonconforming: { engine: Schema.NonEmptyString, suggested: Schema.optionalKey(Standard) },
-        Engine: { engine: Schema.NonEmptyString },
-        Exit: { engine: Schema.NonEmptyString, code: Schema.Int },
+        Engine: { engine: Schema.NonEmptyString, code: Schema.optionalKey(Schema.Int) },
     },
-    { severity: { Malformed: 'Warn', Missing: 'Warn', Unavailable: 'Warn', PasswordRequired: 'Info', PasswordRejected: 'Info', Unsupported: 'Warn', Nonconforming: 'Info' }, describe: (value) => (isStandard(value) ? Standard.designation(value) : undefined) },
+    { severity: { Malformed: 'Warn', Missing: 'Warn', Invalid: 'Warn', Unavailable: 'Warn', PasswordRequired: 'Info', PasswordRejected: 'Info', Unsupported: 'Warn', Nonconforming: 'Info' }, describe: (value) => (isStandard(value) ? Standard.designation(value) : undefined) },
 ) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

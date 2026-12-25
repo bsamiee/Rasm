@@ -1,7 +1,7 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import { assert, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { drawChart } from '#/fixtures/drawn-chart';
+import { drawChart } from '#/fixtures/drawn-chart.browser';
 import { LineCases } from '#/line.cases';
 
 // --- [TESTS] ---------------------------------------------------------------------------

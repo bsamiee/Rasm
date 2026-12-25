@@ -1,9 +1,9 @@
 import { assert, describe, it, layer } from '@effect/vitest';
-import { assertSome, assertTrue } from '@effect/vitest/utils';
-import { Usage, UsageFlag } from '@rasm/shell/programs/usage';
+import { assertSome } from '@effect/vitest/utils';
+import { Usage } from '@rasm/shell/programs/usage';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
-import { Array, Effect, FileSystem, Layer, Option, PlatformError, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Layer, Option, PlatformError, Result, Schema, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
 
@@ -17,25 +17,16 @@ const encode = Schema.encodeSync(Usage);
 const programs: Parameters<typeof Shell.make>[0]['programs'] = [
     {
         name: 'paint',
-        flags: [
-            ['none', '-a'],
-            ['none', '-b'],
-            ['one', '-o', '--output'],
-            ['optional', '--mode'],
-            ['rest', '-x'],
-        ],
-        inherited: [['none', '-g', '--global']],
+        flags: '-a -b -o|--output= --mode[=] -x=...',
+        inherited: '-g|--global',
         abbreviates: true,
         values: { '-o': { roles: ['write'] }, '-x': { roles: ['command'], ends: [';', '+'] } },
         operands: [{ roles: ['read'], count: 'rest' }],
-        commands: [{ name: 'mix', flags: [['none', '-m']], operands: [{ roles: ['write'], count: 'rest' }] }],
+        commands: [{ name: 'mix', flags: '-m', operands: [{ roles: ['write'], count: 'rest' }] }],
     },
     {
         name: 'guarded',
-        flags: [
-            ['none', '-w', '--write'],
-            ['none', '--dry-run'],
-        ],
+        flags: '-w|--write --dry-run',
         operands: [
             { roles: ['read'], unless: ['--write'] },
             { roles: ['write'], when: ['--write'], unless: ['--dry-run'] },
@@ -43,8 +34,8 @@ const programs: Parameters<typeof Shell.make>[0]['programs'] = [
     },
     {
         name: 'runner',
-        flags: [['none', '-a']],
-        interspersed: false,
+        flags: '-a',
+        interspersed: 0,
         operands: [
             { roles: ['assignment'], count: 'rest' },
             { roles: ['command'], count: 'rest' },
@@ -56,36 +47,26 @@ const programs: Parameters<typeof Shell.make>[0]['programs'] = [
 
 describe('usage', () => {
     it.each([
-        {
-            flags: [
-                ['none', '-a', '--all'],
-                ['one', '-a'],
-            ],
-            inherited: [],
-        },
-        { flags: [['none', '-a', '--all']], inherited: [['one', '-a']] },
+        { flags: '-a|--all -a=', inherited: '' },
+        { flags: '-a|--all', inherited: '-a=' },
     ])('refuses a spelling shared between flags $flags and inherited $inherited', ({ flags, inherited }) => {
-        const result = Schema.decodeUnknownResult(Usage)({ name: 'paint', flags, inherited });
-        assertTrue(Result.isFailure(result));
-        assert.include(result.failure.message, 'each spelling belongs to one flag');
+        const result = Schema.decodeResult(Usage)({ name: 'paint', flags, inherited });
+        assert.include(Result.match(result, { onFailure: ({ message }) => message, onSuccess: Formatter.format }), 'each spelling belongs to one flag');
     });
 
     it('encodes back to the row it was decoded from, without default fields', () => {
         const row: typeof Usage.Encoded = {
             name: 'paint',
             aliases: ['draw'],
-            flags: [
-                ['none', '-a'],
-                ['one', '-o', '--output'],
-            ],
-            inherited: [['none', '-g', '--global']],
+            flags: '-a -o|--output=',
+            inherited: '-g|--global',
             values: { '-o': { roles: ['write'], tree: true } },
             operands: [{ roles: ['read'], count: 'rest', when: ['-a'], unless: ['--global'] }],
             input: { roles: ['read'] },
             output: { roles: ['write'] },
             abbreviates: true,
-            interspersed: false,
-            commands: [{ name: 'mix', flags: [['optional', '--mode']] }],
+            interspersed: 0,
+            commands: [{ name: 'mix', flags: '--mode[=]' }],
         };
         assert.deepStrictEqual(encode(decode(row)), row);
     });
@@ -93,10 +74,14 @@ describe('usage', () => {
     it('joins flags sharing a spelling under the later arity, and drops a local flag a persistent one spells', () => {
         const usage = Usage.from({
             name: 'paint',
-            flags: [UsageFlag.make({ arity: 'none', spellings: ['-a', '--all'] }), UsageFlag.make({ arity: 'one', spellings: ['--all', '--every'] }), UsageFlag.make({ arity: 'none', spellings: ['-v'] })],
-            inherited: [UsageFlag.make({ arity: 'one', spellings: ['-v', '--verbose'] })],
+            flags: [
+                { arity: 'none', spellings: ['-a', '--all'] },
+                { arity: 'one', spellings: ['--all', '--every'] },
+                { arity: 'none', spellings: ['-v'] },
+            ],
+            inherited: [{ arity: 'one', spellings: ['-v', '--verbose'] }],
         });
-        assert.deepStrictEqual(encode(usage), { name: 'paint', flags: [['one', '--all', '--every', '-a']], inherited: [['one', '-v', '--verbose']] });
+        assert.deepStrictEqual(encode(usage), { name: 'paint', flags: '--all|--every|-a=', inherited: '-v|--verbose=' });
     });
 
     it.each([
@@ -107,48 +92,19 @@ describe('usage', () => {
         { spelling: '--col', abbreviates: false, expected: undefined },
         { spelling: '-s', expected: undefined },
         { spelling: '--', expected: undefined },
-        {
-            spelling: '--',
-            flags: [
-                ['one', '--verbose'],
-                ['none', '-v'],
-            ],
-            expected: ['--verbose'],
-        },
-    ])(
-        'resolves $spelling to its exact flag or the only long flag it begins',
-        ({
-            spelling,
+        { spelling: '--', flags: '--verbose= -v', expected: ['--verbose'] },
+    ])('resolves $spelling to its exact flag or the only long flag it begins', ({ spelling, expected, abbreviates = true, flags = '--out --output|-o= --color|--colour -single' }) => {
+        assert.deepStrictEqual<readonly string[] | undefined>(
+            decode({ name: 'paint', abbreviates, flags })
+                .flag(spelling)
+                .pipe(Option.map(Struct.get('spellings')), Option.getOrUndefined),
             expected,
-            abbreviates = true,
-            flags = [
-                ['none', '--out'],
-                ['one', '--output', '-o'],
-                ['none', '--color', '--colour'],
-                ['none', '-single'],
-            ],
-        }) => {
-            assert.deepStrictEqual<readonly string[] | undefined>(
-                decode({ name: 'paint', abbreviates, flags })
-                    .flag(spelling)
-                    .pipe(Option.map(Struct.get('spellings')), Option.getOrUndefined),
-                expected,
-            );
-        },
-    );
+        );
+    });
 
     it('merges a later row over flag arities, aliases, subcommands, operands, and policies', () => {
-        const merged = decode({ name: 'paint', aliases: ['draw'], flags: [['one', '-o', '--output']], inherited: [['none', '-v', '--verbose']], abbreviates: true, commands: [{ name: 'blend', flags: [['none', '-a']], operands: [{ roles: ['read'] }] }] }).merge(
-            decode({
-                name: 'paint',
-                aliases: ['draw', 'sketch'],
-                flags: [
-                    ['none', '--output'],
-                    ['one', '--verbose'],
-                ],
-                abbreviates: false,
-                commands: [{ name: 'blend', aliases: ['mix'], flags: [['none', '-b']], operands: [{ roles: ['write'] }] }],
-            }),
+        const merged = decode({ name: 'paint', aliases: ['draw'], flags: '-o|--output=', inherited: '-v|--verbose', abbreviates: true, commands: [{ name: 'blend', flags: '-a', operands: [{ roles: ['read'] }] }] }).merge(
+            decode({ name: 'paint', aliases: ['draw', 'sketch'], flags: '--output --verbose=', abbreviates: false, commands: [{ name: 'blend', aliases: ['mix'], flags: '-b', operands: [{ roles: ['write'] }] }] }),
         );
         const blend = Option.getOrThrow(merged.command('mix'));
         assert.deepStrictEqual(merged.aliases, ['draw', 'sketch']);
@@ -163,15 +119,7 @@ describe('usage', () => {
     });
 
     it('reaches a subcommand by alias with the persistent flags its own flags leave', () => {
-        const child = decode({
-            name: 'paint',
-            flags: [['none', '--local']],
-            inherited: [
-                ['none', '--global', '-g'],
-                ['one', '--format', '-f'],
-            ],
-            commands: [{ name: 'blend', aliases: ['mix'], flags: [['none', '-f']] }],
-        }).command('mix');
+        const child = decode({ name: 'paint', flags: '--local', inherited: '--global|-g --format|-f=', commands: [{ name: 'blend', aliases: ['mix'], flags: '-f' }] }).command('mix');
         assert.deepStrictEqual(
             ['-g', '-f', '--format', '--local'].map((spelling) =>
                 child.pipe(
@@ -184,20 +132,14 @@ describe('usage', () => {
         );
     });
 
-    it.each(
-        Array.cartesianWith(
-            ['abbreviates', 'interspersed'] as const,
-            [
-                { parent: true, own: [], expected: true },
-                { parent: false, own: [], expected: false },
-                { parent: true, own: [false], expected: false },
-                { parent: false, own: [true], expected: true },
-            ],
-            (policy, row) => ({ policy, ...row }),
-        ),
-    )('gives a subcommand $policy=$expected from its parent $parent and its own $own', ({ policy, parent, own, expected }) => {
-        const usage = decode({ name: 'paint', [policy]: parent, commands: [{ name: 'mix', ...Record.fromEntries(own.map((held) => [policy, held])) }] });
-        assert.deepStrictEqual(Option.flatMap(usage.command('mix'), Struct.get(policy)), Option.some(expected));
+    it.each([
+        { parent: { abbreviates: true, interspersed: 0 }, own: {}, expected: { abbreviates: true, interspersed: 0 } },
+        { parent: { abbreviates: true, interspersed: 0 }, own: { abbreviates: false }, expected: { abbreviates: false, interspersed: 0 } },
+        { parent: { abbreviates: false, interspersed: 0 }, own: { interspersed: 1 }, expected: { abbreviates: false, interspersed: 1 } },
+    ])('gives a subcommand of $parent that states $own the policies $expected', ({ parent, own, expected }) => {
+        const usage = decode({ name: 'paint', ...parent, commands: [{ name: 'mix', ...own }] });
+        const policies = Option.map(usage.command('mix'), ({ abbreviates, interspersed }) => ({ abbreviates, interspersed }));
+        assert.deepStrictEqual(policies, Option.some({ abbreviates: Option.some(expected.abbreviates), interspersed: Option.some(expected.interspersed) }));
     });
 });
 
@@ -261,11 +203,16 @@ layer(
     ])(
         'binds $source to flags $flags and operands $operands',
         Effect.fnUntraced(function* ({ source, flags, operands, subcommands = [], ambiguous = false }) {
-            const script = yield* Effect.flatMap(Shell, (shell) => shell.parse(source, { dialect: Dialect.posix('sh', {}), cwd: '/' }));
+            const script = yield* Effect.flatMap(Shell, (shell) => shell.parse(source, { dialect: Dialect.of('sh', { environment: {} }), cwd: '/' }));
             const bound = Option.map(Array.head(yield* script.invocations), Struct.get('arguments'));
             const spell = ({ field }: Option.Option.Value<typeof bound>['subcommands'][number]) => Option.getOrElse(field.text, () => `${field.prefix}*${field.suffix}`);
             assert.deepStrictEqual(
-                Option.map(bound, (held) => ({ subcommands: held.subcommands.map(spell), flags: held.flags.map(({ spelling, values }) => [spelling, ...values.map(spell)]), operands: held.operands.map(({ word, roles }) => [spell(word), ...roles]), ambiguous: held.ambiguous })),
+                Option.map(bound, (boundArguments) => ({
+                    subcommands: boundArguments.subcommands.map(spell),
+                    flags: boundArguments.flags.map(({ spelling, values }) => [spelling, ...values.map(spell)]),
+                    operands: boundArguments.operands.map(({ word, roles }) => [spell(word), ...roles]),
+                    ambiguous: boundArguments.ambiguous,
+                })),
                 Option.some({ subcommands, flags, operands, ambiguous }),
             );
         }),

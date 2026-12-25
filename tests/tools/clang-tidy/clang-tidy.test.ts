@@ -906,6 +906,6 @@ const reports = Effect.fnUntraced(function* ({ rule, unit, source }: (typeof CHE
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(layer, { excludeTestServices: true })('custom clang-tidy checks', (methods) => {
+it.layer(layer, { excludeTestServices: true, concurrent: true })('custom clang-tidy checks', (methods) => {
     methods.effect.each(CHECKS.filter(({ unit }) => process.platform === 'darwin' || !unit.endsWith('.mm')))('reports the $rule violations in $unit', reports);
 });

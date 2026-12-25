@@ -2,6 +2,37 @@ import { testRule } from '#/test-rule';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+testRule('no-composed-eval', {
+    valid: [
+        { name: 'accepts text that arrives whole', code: `const evaluate = (code) => new Function(code)(); const run = (code) => eval(code);` },
+        { name: 'accepts constant text and values passed as arguments', code: `const HEAD = 'use strict;'; const read = (name) => new globalThis.Function('settings', 'name', HEAD + 'return settings[name]')(settings, name);` },
+        { name: 'accepts a function given to a timer', code: `setTimeout(refresh, 100); setInterval(() => refresh(), 100);` },
+        { name: 'ignores functions of these names the module binds', code: `import { eval as run, Function } from './engine'; const make = (name) => new Function('return ' + name);` },
+        { name: 'accepts the name in a type or a test', code: `const isCallable = (value: unknown): value is Function => value instanceof Function;` },
+    ],
+    invalid: [
+        ...[
+            ['a template', 'new Function(`return settings.${name}`)'],
+            ['a concatenation', `new Function('return ' + name)`],
+            ['a join', `new Function(names.join(', '), 'return 1')`],
+            ['text read from elsewhere', 'new Function(settings.code)'],
+            ['a parameter that changed', `(name = 'return ' + name, new Function(name))`],
+            ['text reached through globalThis', 'new globalThis.Function(`return ${name}`)'],
+            ['text called without new', 'Function(`return ${name}`)'],
+            ['text given to eval', 'eval(`settings.${name}`)'],
+            ['text given to a held eval', '(0, eval)(`settings.${name}`)'],
+        ].map(([form, code]) => ({ name: `reports ${form}`, code: `const run = (name) => ${code};`, errors: [{ messageId: 'composed', line: 1 }] })),
+        {
+            name: 'reports a string given to a timer',
+            code: `setTimeout('refresh()', 100);\nwindow.setInterval(\`refresh()\`, 100);`,
+            errors: [
+                { messageId: 'timer', line: 1, data: { name: 'setTimeout' } },
+                { messageId: 'timer', line: 2, data: { name: 'setInterval' } },
+            ],
+        },
+    ],
+});
+
 testRule('no-eval-worker', {
     valid: [
         { name: 'accepts a worker of a module URL', code: `new Worker(new URL('./worker.ts', import.meta.url), { name: 'x' });` },
@@ -59,6 +90,7 @@ testRule('no-undetached-listener', {
         { name: 'ignores a removal from another emitter', code: `widget.off('focus', () => true);` },
     ],
     invalid: [
+        { name: 'reports a listener whose cleanup removes another parameter', code: `const swap = (first, second) => { window.addEventListener('x', first); window.removeEventListener('x', second); };`, errors: [{ messageId: 'attached', line: 1 }] },
         {
             name: 'reports undetached process.on inside a function and newly allocated removal callbacks on process or window',
             code: `const a = () => {\nprocess.on('exit', stop); };\nprocess.off('x', () => stop());\nwindow.removeEventListener('blur', () => refresh());`,

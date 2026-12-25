@@ -4,39 +4,22 @@ public import Color
 public import CoreGraphics
 internal import Desktop
 internal import Foundation
+internal import IdentifiedCollections
 internal import Interface
+internal import MemberwiseInit
 internal import SwiftUI
 internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct StripEdgePeek: Hashable, Sendable {
-    let column: UUID
-    let index: Int
-    let edge: DisplayDirection
-}
-
-public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
-    public var tabHeight: CGFloat?
-    public var peekSize: CGFloat
-    public var marginRatio: CGFloat
-    public var hitOutset: CGFloat
-    public var indicatorColor: PerceptualColor?
-    public var rimColor: PerceptualColor?
-    public var hdrBoost: Float
-
-    public init(
-        tabHeight: CGFloat? = nil, peekSize: CGFloat = 1, marginRatio: CGFloat = 0.08, hitOutset: CGFloat = 6, indicatorColor: PerceptualColor? = nil, rimColor: PerceptualColor? = nil,
-        hdrBoost: Float = 0.15
-    ) {
-        self.tabHeight = tabHeight
-        self.peekSize = peekSize
-        self.marginRatio = marginRatio
-        self.hitOutset = hitOutset
-        self.indicatorColor = indicatorColor
-        self.rimColor = rimColor
-        self.hdrBoost = hdrBoost
-    }
+@MemberwiseInit(.public) public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
+    public var tabHeight: CGFloat? = nil
+    public var peekSize: CGFloat = 1
+    public var marginRatio: CGFloat = 0.08
+    public var hitOutset: CGFloat = 6
+    public var indicatorColor: PerceptualColor? = nil
+    public var rimColor: PerceptualColor? = nil
+    public var hdrBoost: Float = 0.15
 
     var clamped: Self {
         Self(
@@ -44,95 +27,28 @@ public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
             rimColor: rimColor, hdrBoost: max(0, hdrBoost))
     }
 
-    func band(along edge: DisplayDirection, of size: CGSize, highlighted: Bool = false) -> CGRect {
+    func band(along edge: Direction, of size: CGSize, highlighted: Bool = false) -> CGRect {
         let width = min(peekSize + (highlighted ? hitOutset : 0), size[keyPath: edge.axis.lanes.length])
         let strip = CGRect(origin: .zero, size: size).divided(atDistance: width, from: edge.rectEdge).slice
         let inset = size[keyPath: edge.axis.opposite.lanes.length] * marginRatio
         return strip.insetBy(dx: inset * CGFloat(abs(edge.step.dy)), dy: inset * CGFloat(abs(edge.step.dx)))
     }
 
-    func hitBand(along edge: DisplayDirection, of size: CGSize) -> CGRect { band(along: edge, of: size).insetBy(dx: -hitOutset, dy: -hitOutset).intersection(CGRect(origin: .zero, size: size)) }
-}
-
-struct WorkspaceNavigation: Equatable, Sendable {
-    struct Tabs: Equatable, Identifiable, Sendable {
-        enum ID: Hashable, Sendable {
-            case layout(WindowSnapshot.ID)
-            case zone(ZoneSlotKey)
-        }
-
-        let id: ID
-        let active: WindowSnapshot
-        let members: [WindowSnapshot]
-        let region: CGRect
-    }
-
-    let workspace: LogicalWorkspaceKey
-    let workspaces: [LogicalWorkspaceKey]
-    let display: DisplayFrame
-    let peeks: [StripEdgePeek]
-    let tabs: [Tabs]
-
-    init?(_ key: LogicalWorkspaceKey, in desktop: DesktopState) {
-        switch desktop.projection(for: key) {
-        case let shown? where desktop.isWorkspaceVisible(key):
-            workspace = key
-            workspaces = desktop.workspaceKeys.filter { $0.surface == key.surface }.sorted { lhs, rhs in lhs.slot < rhs.slot }
-            display = shown.display
-            let settings = desktop.settings.overlays.navigation
-            peeks = settings.peekSize > 0 && settings.marginRatio < 0.5 ? shown.strip?.edgePeeks(in: shown.bounds, gap: desktop.policy.padding.windowGap, parked: shown.offscreen) ?? [] : []
-            let order = shown.strip?.columns.flatMap(\.members) ?? shown.tree?.windowIDs ?? []
-            let tiled = Dictionary(grouping: order) { shown.backgroundTabs[$0] ?? $0 }.compactMap { owner, ids -> Tabs? in
-                let members = ids.compactMap { desktop.windows[$0] }
-                return switch (members.first, desktop.windows[owner], shown.frames[owner]) {
-                case (let first?, let active?, let region?) where members.count > 1: Tabs(id: .layout(first.id), active: active, members: members, region: region)
-                default: nil
-                }
-            }
-            let zoned = desktop.zoneTabs.compactMap { slot, group -> Tabs? in
-                let members = group.windowIDs.compactMap { id in shown.floatingFrames[id].flatMap { _ in desktop.windows[id] } }
-                let active = members.first { $0.id == group.activeWindowID } ?? members.first
-                return switch (active, active.flatMap { shown.floatingFrames[$0.id] }) {
-                case (let active?, let region?) where slot.surface == key.surface && members.count > 1: Tabs(id: .zone(slot), active: active, members: members, region: region)
-                default: nil
-                }
-            }
-            tabs =
-                settings.tabHeight == 0
-                ? []
-                : (tiled + zoned).sorted { lhs, rhs in
-                    switch (lhs.id, rhs.id) {
-                    case (.layout(let left), .layout(let right)): left < right
-                    case (.zone(let left), .zone(let right)): left.zoneIndex < right.zoneIndex
-                    case (.layout, .zone): true
-                    case (.zone, .layout): false
-                    }
-                }
-            switch (peeks.isEmpty, tabs.isEmpty, workspaces.count) {
-            case (true, true, ...1): return nil
-            default: ()
-            }
-        default: return nil
-        }
-    }
+    func hitBand(along edge: Direction, of size: CGSize) -> CGRect { band(along: edge, of: size).insetBy(dx: -hitOutset, dy: -hitOutset).intersection(CGRect(origin: .zero, size: size)) }
 }
 
 @MainActor final class WorkspaceNavigationController {
     private static let tabHeight = NSSegmentedControl(labels: [""], trackingMode: .selectOne, target: nil, action: nil).fittingSize.height
 
     private let send: @MainActor (DesktopEvent) -> Void
-    private let panel: SurfacePanel<WorkspaceNavigationView?>
+    private let panel: SurfacePanel<WorkspaceNavigationView>
 
-    init(
-        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
-        presenter: SurfacePanelPresenter = .live, send: @escaping @MainActor (DesktopEvent) -> Void
-    ) {
+    init(host: PanelHost = .live, send: @escaping @MainActor (DesktopEvent) -> Void) {
         self.send = send
         var profile = PanelProfile.hudOverlay(interactive: true)
-        profile.allowsKeyWindow = true
-        profile.takesKeyOnPresentation = false
+        profile.keyFocus = .whenNeeded
         profile.collectionPolicy = profile.collectionPolicy.subtracting(.ignoresCycle).union(.participatesInCycle)
-        panel = SurfacePanel(profile: profile, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { WorkspaceNavigationView?.none }
+        panel = SurfacePanel(profile: profile, host: host)
     }
 
     func show(_ navigation: WorkspaceNavigation, configuration: WorkspaceNavigationConfiguration, accent: AdaptiveColor?) {
@@ -146,7 +62,7 @@ struct WorkspaceNavigation: Equatable, Sendable {
                 return region.isFiniteNonEmpty
                     ? WorkspaceNavigationView.Tab(group: group, band: region.divided(atDistance: height, from: .minYEdge).slice.offsetBy(dx: -display.minX, dy: -display.minY)) : nil
             } : []
-        let segments = DisplayDirection.allCases.flatMap { side -> [WorkspaceNavigationView.Peek] in
+        let segments = Direction.allCases.flatMap { side -> [WorkspaceNavigationView.Peek] in
             let peeks = navigation.peeks.filter { $0.edge == side }
             return peeks.indexed().map { index, peek in WorkspaceNavigationView.Peek(item: peek, index: index, count: peeks.count) }
         }
@@ -154,8 +70,10 @@ struct WorkspaceNavigation: Equatable, Sendable {
         let workspaceBand = navigation.workspaces.count > 1 ? Self.workspaceBand(for: navigation.workspaces, in: usable.offsetBy(dx: -display.minX, dy: -display.minY), excluding: controls) : nil
         let reach = controls + [workspaceBand].compactMap(\.self)
         panel.setHitRegion { point, _ in reach.contains { band in band.contains(point) } }
-        panel.updateContent(WorkspaceNavigationView(navigation: navigation, peeks: segments, tabs: tabs, workspaceBand: workspaceBand, configuration: configuration, accent: accent, send: send))
-        panel.show(at: .frame(display.applying(.quartzToAppKit)))
+        panel.show(at: .frame(display.applying(.quartzToAppKit))) {
+            WorkspaceNavigationView(
+                navigation: navigation, peeks: IdentifiedArray(uniqueElements: segments), tabs: tabs, workspaceBand: workspaceBand, configuration: configuration, accent: accent, send: send)
+        }
     }
 
     private static func workspaceBand(for workspaces: [LogicalWorkspaceKey], in bounds: CGRect, excluding controls: [CGRect]) -> CGRect? {
@@ -215,7 +133,7 @@ struct WorkspaceNavigationView: View {
     @FocusState private var focusedColumn: UUID?
 
     let navigation: WorkspaceNavigation
-    let peeks: [Peek]
+    let peeks: IdentifiedArrayOf<Peek>
     let tabs: [Tab]
     let workspaceBand: CGRect?
     let configuration: WorkspaceNavigationConfiguration
@@ -223,7 +141,7 @@ struct WorkspaceNavigationView: View {
     let send: @MainActor (DesktopEvent) -> Void
 
     var body: some View {
-        let highlighted = hovered.flatMap { id in peeks.contains { $0.id == id } ? id : nil } ?? focusedColumn
+        let highlighted = hovered.flatMap { id in peeks.ids.contains(id) ? id : nil } ?? focusedColumn
         let size = navigation.display.bounds.size
         let pixel = 1 / displayScale
         let tint = configuration.indicatorColor.map(AdaptiveColor.init(uniform:)) ?? accent ?? theme.colors.accent
@@ -234,40 +152,42 @@ struct WorkspaceNavigationView: View {
             ForEach(zip(peeks, hitTargets).map { (peek: $0.0, hit: $0.1.frame) }, id: \.peek.id) { peek, hit in
                 let lit = highlighted == peek.id
                 let band = peek.marker(in: configuration.band(along: peek.item.edge, of: size, highlighted: lit), separator: pixel)
+                let (fill, range, border) = lit ? (lifted, SwiftUI.Image.DynamicRange.high, CGFloat(1)) : (theme.colors[.highlight], .standard, 0)
                 Button {
                     send(.stripCentered(workspace: navigation.workspace, columnID: peek.id))
                 } label: {
                     Rectangle().fill(.clear).frame(width: hit.width, height: hit.height).overlay {
-                        Capsule().fill(lit ? lifted : theme.colors[.highlight]).allowedDynamicRange(lit ? .high : .standard).hairlineBorder(rim, in: Capsule(), widthMultiplier: lit ? 1 : 0).frame(
-                            width: band.width, height: band.height
-                        ).position(x: band.midX - hit.minX, y: band.midY - hit.minY)
+                        Capsule().fill(fill).allowedDynamicRange(range).hairlineBorder(rim, in: Capsule(), widthMultiplier: border).frame(width: band.width, height: band.height).position(
+                            x: band.midX - hit.minX, y: band.midY - hit.minY)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).focused($focusedColumn, equals: peek.id).onMoveCommand { direction in
                     switch RovingFocus.nearest(from: peek.id, direction: direction, in: hitTargets) {
                     case let target?: focusedColumn = target
                     case nil: ()
                     }
-                }.onHoverIntent { admitted in hovered = admitted ? peek.id : hovered == peek.id ? nil : hovered }.position(x: hit.midX, y: hit.midY).accessibilityLabel(
-                    "Center off-screen column \(peek.item.index + 1)")
+                }.onHoverIntent(peek.id, tracking: $hovered).position(x: hit.midX, y: hit.midY).help(peek.item.titles.formatted()).accessibilityLabel(
+                    Text("Center \(peek.item.titles.formatted())", bundle: .module))
             }
             ForEach(tabs) { tab in
                 let group = tab.group
-                let items = group.members.map { window in OptionItem(id: window.id, title: "\(window.title.isEmpty ? window.appName : window.title)") }
                 let selection = Binding(get: { group.active.id }) { id in
-                    switch group.members.first(where: { $0.id == id }) {
+                    switch group.members[id: id] {
                     case let member?: send(.tabSelected(workspace: navigation.workspace, member: member))
                     case nil: ()
                     }
                 }
+                let windows = Picker(LocalizedStringResource("Windows", bundle: .module), selection: selection) {
+                    ForEach(group.members, id: \.id) { window in Text(verbatim: window.title.isEmpty ? window.appName : window.title).tag(window.id) }
+                }.labelsHidden()
                 ViewThatFits(in: .horizontal) {
-                    OptionControl("Windows", items: items, selection: .single(selection), presentation: .segmented).fixedSize(horizontal: true, vertical: false)
-                    OptionControl("Windows", items: items, selection: .single(selection))
+                    windows.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
+                    windows.pickerStyle(.menu)
                 }.environment(\.layoutDirection, layoutDirection).frame(width: tab.band.width, height: tab.band.height).position(x: tab.band.midX, y: tab.band.midY)
             }
             workspaceBand.map { workspaceBand in
                 Picker(
-                    "Workspace",
-                    selection: Binding(get: { navigation.workspace }, set: { destination in send(.execute(command: .workspace(action: .switchTo(slot: destination.slot, on: destination.surface)))) })
+                    LocalizedStringResource("Workspace", bundle: .module),
+                    selection: Binding(get: { navigation.workspace }, set: { destination in send(.execute(command: .workspace(.switchTo(slot: destination.slot, on: destination.surface)))) })
                 ) { ForEach(navigation.workspaces, id: \.self) { workspace in Text(workspace.navigationTitle).tag(workspace) } }.labelsHidden().pickerStyle(.menu).environment(
                     \.layoutDirection, layoutDirection
                 ).frame(width: workspaceBand.width, height: workspaceBand.height).position(x: workspaceBand.midX, y: workspaceBand.midY)
@@ -278,21 +198,4 @@ struct WorkspaceNavigationView: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension StripWorkspace {
-    func edgePeeks(in bounds: CGRect, gap: Double, parked: Set<WindowID> = []) -> [StripEdgePeek] {
-        let viewport = bounds.size[keyPath: axis.lanes.length]
-        let tracks = columnTracks(viewportWidth: viewport, gap: gap, from: -self.viewport.viewOffset)
-        return zip(columns.indexed(), tracks).compactMap { column, span -> StripEdgePeek? in
-            let edge: DisplayDirection? =
-                switch span.start {
-                case ...(-span.length): axis.lanes.edges.near
-                case viewport...: axis.lanes.edges.far
-                case _ where column.element.members.allSatisfy(parked.contains): span.start + span.length / 2 < viewport / 2 ? axis.lanes.edges.near : axis.lanes.edges.far
-                default: nil
-                }
-            return edge.map { side in StripEdgePeek(column: column.element.id, index: column.index, edge: side) }
-        }
-    }
-}
-
-extension LogicalWorkspaceKey { fileprivate var navigationTitle: String { String(localized: "Workspace \(slot.rawValue)") } }
+extension LogicalWorkspaceKey { fileprivate var navigationTitle: String { String(localized: "Workspace \(slot.rawValue)", bundle: .module) } }

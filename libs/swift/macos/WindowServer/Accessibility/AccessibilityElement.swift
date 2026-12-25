@@ -1,94 +1,95 @@
-package import AppKit
-@unsafe @preconcurrency package import ApplicationServices.HIServices
+public import AppKit
+@unsafe @preconcurrency public import ApplicationServices.HIServices
 internal import CasePathsCore
-@unsafe @preconcurrency internal import CoreFoundation
-package import CoreGraphics
+@unsafe @preconcurrency public import CoreFoundation
+public import CoreGraphics
 internal import Encoding
+internal import Foundation
 internal import MacOSSPI
+internal import MemberwiseInit
 internal import OrderedCollections
-public import Tagged
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 package let kAXSelectTextSearchStrings = "AXSelectTextSearchStrings"
 package let kAXVisibleOnlyKey = "AXVisibleOnly"
 
-extension AXMenuItemModifiers { package static let function = Self(rawValue: 1 << 4) }
+extension AXMenuItemModifiers { public static let function = Self(rawValue: 1 << 4) }
 
 extension NSAccessibility.Attribute {
-    package static let ariaCurrent = Self(rawValue: kAXARIACurrentAttribute)
-    package static let ariaPosInSet = Self(rawValue: kAXARIAPosInSetAttribute)
-    package static let ariaRowCount = Self(rawValue: kAXARIARowCountAttribute)
-    package static let ariaSetSize = Self(rawValue: kAXARIASetSizeAttribute)
-    package static let attributedDescription = Self(rawValue: "AXAttributedDescription")
-    package static let chromeAXNodeId = Self(rawValue: "ChromeAXNodeId")
-    package static let contentSize = Self(rawValue: "AXContentSize")
-    package static let domIdentifier = Self(rawValue: kAXDOMIdentifierAttribute)
-    package static let editableAncestor = Self(rawValue: kAXEditableAncestorAttribute)
-    package static let enhancedUserInterface = Self(rawValue: "AXEnhancedUserInterface")
-    package static let fullScreen = Self(rawValue: "AXFullScreen")
-    package static let hasPopup = Self(rawValue: kAXHasPopupAttribute)
-    package static let invalid = Self(rawValue: kAXInvalidAttribute)
-    package static let loaded = Self(rawValue: kAXLoadedAttribute)
-    package static let loadingProgress = Self(rawValue: kAXLoadingProgressAttribute)
-    package static let manualAccessibility = Self(rawValue: "AXManualAccessibility")
-    package static let menuItemCmdChar = Self(rawValue: kAXMenuItemCmdCharAttribute)
-    package static let menuItemCmdGlyph = Self(rawValue: kAXMenuItemCmdGlyphAttribute)
-    package static let menuItemCmdModifiers = Self(rawValue: kAXMenuItemCmdModifiersAttribute)
-    package static let menuItemCmdVirtualKey = Self(rawValue: kAXMenuItemCmdVirtualKeyAttribute)
-    package static let menuItemMarkChar = Self(rawValue: kAXMenuItemMarkCharAttribute)
-    package static let menuItemPrimaryUIElement = Self(rawValue: kAXMenuItemPrimaryUIElementAttribute)
-    package static let popupValue = Self(rawValue: kAXPopupValueAttribute)
-    package static let preferredLanguage = Self(rawValue: "AXPreferredLanguage")
-    package static let sections = Self(rawValue: "AXSections")
-    package static let selectedTextMarkerRange = Self(rawValue: kAXSelectedTextMarkerRangeAttribute)
-    package static let supportsEventProcessedNotification = Self(rawValue: "AXSupportsEventProcessedAttribute")
-    package static let supportsMainThreadIdleNotification = Self(rawValue: "AXSupportsMainThreadIdleNotification")
-    package static let userInputLabels = Self(rawValue: "AXUserInputLabels")
-    package static let valueIncrement = Self(rawValue: kAXValueIncrementAttribute)
-    package static let valueWraps = Self(rawValue: kAXValueWrapsAttribute)
+    public static let ariaCurrent = Self(rawValue: kAXARIACurrentAttribute)
+    public static let ariaPosInSet = Self(rawValue: kAXARIAPosInSetAttribute)
+    public static let ariaRowCount = Self(rawValue: kAXARIARowCountAttribute)
+    public static let ariaSetSize = Self(rawValue: kAXARIASetSizeAttribute)
+    public static let attributedDescription = Self(rawValue: "AXAttributedDescription")
+    public static let chromeAXNodeId = Self(rawValue: "ChromeAXNodeId")
+    public static let contentSize = Self(rawValue: "AXContentSize")
+    public static let domIdentifier = Self(rawValue: kAXDOMIdentifierAttribute)
+    public static let editableAncestor = Self(rawValue: kAXEditableAncestorAttribute)
+    public static let enhancedUserInterface = Self(rawValue: "AXEnhancedUserInterface")
+    public static let fullScreen = Self(rawValue: "AXFullScreen")
+    public static let hasPopup = Self(rawValue: kAXHasPopupAttribute)
+    public static let invalid = Self(rawValue: kAXInvalidAttribute)
+    public static let loaded = Self(rawValue: kAXLoadedAttribute)
+    public static let loadingProgress = Self(rawValue: kAXLoadingProgressAttribute)
+    public static let manualAccessibility = Self(rawValue: "AXManualAccessibility")
+    public static let menuItemCmdChar = Self(rawValue: kAXMenuItemCmdCharAttribute)
+    public static let menuItemCmdGlyph = Self(rawValue: kAXMenuItemCmdGlyphAttribute)
+    public static let menuItemCmdModifiers = Self(rawValue: kAXMenuItemCmdModifiersAttribute)
+    public static let menuItemCmdVirtualKey = Self(rawValue: kAXMenuItemCmdVirtualKeyAttribute)
+    public static let menuItemMarkChar = Self(rawValue: kAXMenuItemMarkCharAttribute)
+    public static let menuItemPrimaryUIElement = Self(rawValue: kAXMenuItemPrimaryUIElementAttribute)
+    public static let popupValue = Self(rawValue: kAXPopupValueAttribute)
+    public static let preferredLanguage = Self(rawValue: "AXPreferredLanguage")
+    public static let sections = Self(rawValue: "AXSections")
+    public static let selectedTextMarkerRange = Self(rawValue: kAXSelectedTextMarkerRangeAttribute)
+    public static let supportsEventProcessedNotification = Self(rawValue: "AXSupportsEventProcessedAttribute")
+    public static let supportsMainThreadIdleNotification = Self(rawValue: "AXSupportsMainThreadIdleNotification")
+    public static let userInputLabels = Self(rawValue: "AXUserInputLabels")
+    public static let valueIncrement = Self(rawValue: kAXValueIncrementAttribute)
+    public static let valueWraps = Self(rawValue: kAXValueWrapsAttribute)
 }
 
 extension NSAccessibility.Notification {
-    package static let elementBusyChanged = Self(rawValue: kAXElementBusyChangedNotification)
-    package static let eventProcessed = Self(rawValue: "AXEventProcessed")
-    package static let focusedTabChanged = Self(rawValue: "AXFocusedTabChanged")
-    package static let layoutComplete = Self(rawValue: kAXLayoutCompleteNotification)
-    package static let loadComplete = Self(rawValue: kAXLoadCompleteNotification)
-    package static let mainThreadIdle = Self(rawValue: "AXMainThreadIdle")
-    package static let menuClosed = Self(rawValue: kAXMenuClosedNotification)
-    package static let menuItemSelected = Self(rawValue: kAXMenuItemSelectedNotification)
-    package static let menuOpened = Self(rawValue: kAXMenuOpenedNotification)
-    package static let remoteApplicationElementsAdded = Self(rawValue: "AXRemoteApplicationElementsAdded")
-    package static let remoteApplicationElementsRemoved = Self(rawValue: "AXRemoteApplicationElementsRemoved")
+    public static let elementBusyChanged = Self(rawValue: kAXElementBusyChangedNotification)
+    public static let eventProcessed = Self(rawValue: "AXEventProcessed")
+    public static let focusedTabChanged = Self(rawValue: "AXFocusedTabChanged")
+    public static let layoutComplete = Self(rawValue: kAXLayoutCompleteNotification)
+    public static let loadComplete = Self(rawValue: kAXLoadCompleteNotification)
+    public static let mainThreadIdle = Self(rawValue: "AXMainThreadIdle")
+    public static let menuClosed = Self(rawValue: kAXMenuClosedNotification)
+    public static let menuItemSelected = Self(rawValue: kAXMenuItemSelectedNotification)
+    public static let menuOpened = Self(rawValue: kAXMenuOpenedNotification)
+    public static let remoteApplicationElementsAdded = Self(rawValue: "AXRemoteApplicationElementsAdded")
+    public static let remoteApplicationElementsRemoved = Self(rawValue: "AXRemoteApplicationElementsRemoved")
 }
 
 extension NSAccessibility.NotificationUserInfoKey {
-    package static let eventSourceProcessID = Self(rawValue: "AXEventSourceProcessIDKey")
-    package static let eventSourceStateID = Self(rawValue: "AXEventSourceStateID")
-    package static let eventSourceUserData = Self(rawValue: "AXEventSourceUserDataKey")
-    package static let remoteApplicationElements = Self(rawValue: "AXRemoteApplicationElementsKey")
+    public static let eventSourceProcessID = Self(rawValue: "AXEventSourceProcessIDKey")
+    public static let eventSourceStateID = Self(rawValue: "AXEventSourceStateID")
+    public static let eventSourceUserData = Self(rawValue: "AXEventSourceUserDataKey")
+    public static let remoteApplicationElements = Self(rawValue: "AXRemoteApplicationElementsKey")
 }
 
 extension NSAccessibility.ParameterizedAttribute {
-    package static let attributedStringForTextMarkerRange = Self(rawValue: kAXAttributedStringForTextMarkerRangeParameterizedAttribute)
-    package static let indexForTextMarker = Self(rawValue: kAXIndexForTextMarkerParameterizedAttribute)
-    package static let scrollToShowDescendant = Self(rawValue: "AXScrollToShowDescendant")
-    package static let selectTextWithCriteria = Self(rawValue: "AXSelectTextWithCriteria")
-    package static let stringForTextMarkerRange = Self(rawValue: kAXStringForTextMarkerRangeParameterizedAttribute)
-    package static let textMarkerForIndex = Self(rawValue: kAXTextMarkerForIndexParameterizedAttribute)
-    package static let textMarkerRangeForUIElement = Self(rawValue: kAXTextMarkerRangeForUIElementParameterizedAttribute)
+    public static let attributedStringForTextMarkerRange = Self(rawValue: kAXAttributedStringForTextMarkerRangeParameterizedAttribute)
+    public static let indexForTextMarker = Self(rawValue: kAXIndexForTextMarkerParameterizedAttribute)
+    public static let scrollToShowDescendant = Self(rawValue: "AXScrollToShowDescendant")
+    public static let selectTextWithCriteria = Self(rawValue: "AXSelectTextWithCriteria")
+    public static let stringForTextMarkerRange = Self(rawValue: kAXStringForTextMarkerRangeParameterizedAttribute)
+    public static let textMarkerForIndex = Self(rawValue: kAXTextMarkerForIndexParameterizedAttribute)
+    public static let textMarkerRangeForUIElement = Self(rawValue: kAXTextMarkerRangeForUIElementParameterizedAttribute)
 }
 
 extension NSAccessibility.Role {
-    package static let dateField = Self(rawValue: kAXDateFieldRole)
-    package static let timeField = Self(rawValue: kAXTimeFieldRole)
+    public static let dateField = Self(rawValue: kAXDateFieldRole)
+    public static let timeField = Self(rawValue: kAXTimeFieldRole)
 }
 
 extension NSAccessibility.Subrole {
-    package static let applicationAlertDialog = Self(rawValue: kAXApplicationAlertDialogSubrole)
-    package static let applicationDialog = Self(rawValue: kAXApplicationDialogSubrole)
-    package static let segment = Self(rawValue: "AXSegment")
+    public static let applicationAlertDialog = Self(rawValue: kAXApplicationAlertDialogSubrole)
+    public static let applicationDialog = Self(rawValue: kAXApplicationDialogSubrole)
+    public static let segment = Self(rawValue: "AXSegment")
 }
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -96,6 +97,14 @@ extension NSAccessibility.Subrole {
 package protocol CoreFoundationType: AnyObject { static var typeID: CFTypeID { get } }
 
 extension CoreFoundationType { package static func decode(_ value: CFTypeRef) -> Self? { unsafe CFGetTypeID(value) == typeID ? unsafeDowncast(value, to: Self.self) : nil } }
+
+extension NSAccessibility.Action {
+    public var customName: String? {
+        let lines = rawValue.split(separator: "\n", omittingEmptySubsequences: false)
+        let isCustom = lines.count == 3 && zip(lines, ["Name:", "Target:", "Selector:"]).allSatisfy { line, label in line.hasPrefix(label) }
+        return isCustom ? String(lines[0].dropFirst("Name:".count)) : nil
+    }
+}
 
 extension AXUIElement: CoreFoundationType { package static var typeID: CFTypeID { AXUIElementGetTypeID() } }
 
@@ -115,124 +124,142 @@ extension CFRange: AXValueContent { package static var valueType: AXValueType { 
 
 extension AXError: AXValueContent { package static var valueType: AXValueType { .axError } }
 
-package struct AXElementHandle: Hashable, Sendable {
-    package let element: AXUIElement
+@MemberwiseInit(.public) public struct AXElementHandle: Hashable, Sendable { @Init(label: "_") public let element: AXUIElement }
 
-    package init(_ element: AXUIElement) { self.element = element }
-}
+@MemberwiseInit(.public) public struct AccessibilityElement<Reference: Hashable & Sendable>: Identifiable, Hashable, Sendable {
+    public let id: Reference
+    public var values: [NSAccessibility.Attribute: AttributeValue<Reference>] = [:]
+    public var actions: [NSAccessibility.Action] = []
+    public var window: CGWindowID? = nil
+    public var descriptions: [NSAccessibility.Action: String] = [:]
+    public var settable: Bool? = nil
+    public var rows: Int? = nil
 
-package struct AXParameterizedAttribute<Parameter, Value>: Sendable {
-    package let name: NSAccessibility.ParameterizedAttribute
-    let encode: @Sendable (Parameter) -> CFTypeRef?
-    let decode: @Sendable (CFTypeRef) -> Value?
+    public var role: NSAccessibility.Role? { values.role }
 
-    package init(_ name: NSAccessibility.ParameterizedAttribute, encoding encode: @escaping @Sendable (Parameter) -> CFTypeRef?, decoding decode: @escaping @Sendable (CFTypeRef) -> Value?) {
-        (self.name, self.encode, self.decode) = (name, encode, decode)
-    }
-}
+    public var subrole: NSAccessibility.Subrole? { values.subrole }
 
-package struct AXElementRequest: Equatable, Sendable {
-    package static let standardAttributes: [NSAccessibility.Attribute] = [
-        .role, .subrole, .roleDescription, .identifier, .domIdentifier, .chromeAXNodeId, .title, .description, .attributedDescription, .filename, .help, .userInputLabels, .url, .position, .size,
-        .activationPoint, .parent, .children, .childrenInNavigationOrderAttribute, .window, .topLevelUIElement, .titleUIElement, .linkedUIElements, .sections, .tabs, .value, .enabled, .focused,
-        .selected, .expanded, .disclosing, .alternateUIVisible, .edited, .required, .invalid, .ariaCurrent, .hasPopup, .popupValue, .editableAncestor, .minValue, .maxValue, .valueIncrement,
-        .valueWraps, .allowedValues, .sortDirection, .document, .modal, .fullScreen, .minimized, .loaded, .loadingProgress, .defaultButton, .cancelButton, .closeButton, .minimizeButton, .zoomButton,
-        .fullScreenButton, .columns, .visibleColumns, .visibleRows, .visibleChildren, .header, .columnIndexRange, .disclosedByRow, .disclosureLevel, .index, .ariaPosInSet, .contentSize,
-        .horizontalScrollBar, .verticalScrollBar, .placeholderValue, .selectedText, .selectedTextRange, .selectedTextRanges, .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber,
-        .menuItemCmdChar, .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar, .menuItemPrimaryUIElement
-    ]
+    public var frame: CGRect? { values.frame }
 
-    private static let actionOnlyAttributes: Set<NSAccessibility.Attribute> = [.chromeAXNodeId, .activationPoint, .editableAncestor, .allowedValues, .selectedText]
+    public var activation: CGPoint? { values[.activationPoint]?.point }
 
-    private static let treeAttributes: [NSAccessibility.Attribute] = standardAttributes.filter { attribute in !actionOnlyAttributes.contains(attribute) }
+    public var children: [Reference] { values[.children]?.elements ?? [] }
 
-    private static let nonLeafAttributes: Set<NSAccessibility.Attribute> = [
-        .childrenInNavigationOrderAttribute, .window, .topLevelUIElement, .document, .fullScreen, .minimized, .loaded, .loadingProgress, .defaultButton, .cancelButton, .closeButton, .minimizeButton,
-        .zoomButton, .fullScreenButton, .visibleColumns, .visibleRows, .visibleChildren, .menuItemCmdChar, .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar,
-        .menuItemPrimaryUIElement
-    ]
-
-    private static let leafAttributes: [NSAccessibility.Attribute] = treeAttributes.filter { attribute in !nonLeafAttributes.contains(attribute) }
-
-    private static let applicationAttributes: [NSAccessibility.Attribute] = [
-        .role, .title, .windows, .menuBar, .extrasMenuBar, .focusedUIElement, .focusedWindow, .frontmost, .hidden, .languageAttribute, .preferredLanguage
-    ]
-
-    private static let windowHeaderAttributes: [NSAccessibility.Attribute] = [
-        .role, .subrole, .identifier, .domIdentifier, .title, .description, .attributedDescription, .document, .parent, .window, .modal, .fullScreen, .minimized, .position, .size
-    ]
-
-    private static let menuAttributes: [NSAccessibility.Attribute] = [
-        .role, .subrole, .roleDescription, .identifier, .title, .description, .attributedDescription, .help, .userInputLabels, .position, .size, .parent, .children,
-        .childrenInNavigationOrderAttribute, .linkedUIElements, .modal, .value, .enabled, .focused, .selected, .expanded, .alternateUIVisible, .hasPopup, .popupValue, .menuItemCmdChar,
-        .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar, .menuItemPrimaryUIElement
-    ]
-
-    private static let roleScopedAttributes: [(attributes: Set<NSAccessibility.Attribute>, roles: Set<NSAccessibility.Role>)] = [
-        ([.document, .fullScreen, .minimized, .defaultButton, .cancelButton, .closeButton, .minimizeButton, .zoomButton, .fullScreenButton], [.window, .sheet, .drawer, .popover, .unknown]),
-        ([.loaded, .loadingProgress], [.webAreaRole, .group, .unknown]),
-        ([.menuItemCmdChar, .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar, .menuItemPrimaryUIElement], [.menuItem, .menuBarItem, .unknown]),
-        ([.contentSize, .horizontalScrollBar, .verticalScrollBar], [.scrollArea, .unknown]), ([.tabs], [.tabGroup, .unknown]),
-        ([.columns, .visibleColumns, .visibleRows, .visibleChildren, .sortDirection], [.table, .outline, .list, .browser, .grid, .column, .button, .cell, .group, .unknown]),
-        ([.header, .columnIndexRange, .disclosedByRow, .disclosureLevel, .index], [.table, .outline, .list, .browser, .grid, .column, .row, .cell, .disclosureTriangle, .group, .unknown]),
-        (
-            [.placeholderValue, .selectedText, .selectedTextRange, .selectedTextRanges, .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber],
-            [.textField, .textArea, .comboBox, .dateField, .timeField, .dateTimeAreaRole, .staticText, .webAreaRole, .group, .unknown]
-        ),
-        (
-            [.minValue, .maxValue, .valueIncrement, .valueWraps],
-            [.slider, .incrementor, .valueIndicator, .levelIndicator, .progressIndicator, .busyIndicator, .relevanceIndicator, .splitter, .scrollBar, .textField, .comboBox, .button, .group, .unknown]
-        ), ([.windows, .menuBar, .extrasMenuBar, .focusedUIElement, .focusedWindow, .frontmost, .hidden], [.application])
-    ]
-
-    package static let standard = Self()
-    package static let tree = Self(attributes: treeAttributes, includeSettableValue: false)
-    package static let leaf = Self(attributes: leafAttributes, includeActions: true, includeSettableValue: false, includeRowCount: true, includeWindowID: false)
-    package static let application = Self(attributes: applicationAttributes, includeActions: false, includeSettableValue: false, includeRowCount: false, includeWindowID: false)
-    package static let windowHeader = Self(attributes: windowHeaderAttributes, includeActions: false, includeSettableValue: false, includeRowCount: false, includeWindowID: true)
-    package static let menu = Self(attributes: menuAttributes, includeActions: true, includeSettableValue: false, includeRowCount: false, includeWindowID: true)
-
-    package let attributes: [NSAccessibility.Attribute]
-    package let includeActions: Bool
-    package let includeSettableValue: Bool
-    package let includeRowCount: Bool
-    package let includeWindowID: Bool
-
-    package init(
-        attributes: [NSAccessibility.Attribute] = Self.standardAttributes, includeActions: Bool = true, includeSettableValue: Bool = true, includeRowCount: Bool = true, includeWindowID: Bool = true
-    ) {
-        (self.attributes, self.includeActions, self.includeSettableValue, self.includeRowCount, self.includeWindowID) = (
-            Array(OrderedSet(attributes)), includeActions, includeSettableValue, includeRowCount, includeWindowID
-        )
-    }
-
-    package func attributes(for role: NSAccessibility.Role?) -> [NSAccessibility.Attribute] {
-        switch role {
-        case nil: attributes
-        case let known?: attributes.filter { attribute in Self.roleScopedAttributes.first { rule in rule.attributes.contains(attribute) }.map { rule in rule.roles.contains(known) } ?? true }
+    public var sections: [(object: Reference, description: String)] {
+        (values[.sections]?.list ?? []).compactMap { section in
+            section.record.flatMap { fields in fields["SectionObject"]?.element.flatMap { object in fields["SectionDescription"]?.text.map { description in (object, description) } } }
         }
     }
-}
 
-package struct AXElementRead: Sendable {
-    package let element: AccessibilityElement
-    package let handles: [AXUIElement]
-}
+    public var opensPopup: Bool {
+        switch (role, values[.hasPopup]) {
+        case (.menuBarItem, _), (.popUpButton, _), (.menuButton, _), (_, .bool(value: true)): true
+        case (_, _): false
+        }
+    }
 
-package struct AXElementFacts: Equatable, Sendable {
-    package let role: NSAccessibility.Role?
-    package let actions: [NSAccessibility.Action]
-    package let descriptions: [NSAccessibility.Action: String]
-    package let window: CGWindowID?
+    public func text(_ attribute: NSAccessibility.Attribute) -> String? { values.text(attribute) }
 
-    package init(role: NSAccessibility.Role? = nil, actions: [NSAccessibility.Action] = [], descriptions: [NSAccessibility.Action: String] = [:], window: CGWindowID? = nil) {
-        (self.role, self.actions, self.descriptions, self.window) = (role, actions, descriptions, window)
+    public func map<Other: Hashable & Sendable>(_ transform: (Reference) -> Other) -> AccessibilityElement<Other> {
+        AccessibilityElement<Other>(
+            id: transform(id), values: values.compactMapValues { value in value.compactMap(transform) }, actions: actions, window: window, descriptions: descriptions, settable: settable, rows: rows)
     }
 }
 
-package struct AXAttributeBatch: Sendable {
-    package enum Observation: Sendable {
-        case value(AttributeValue)
+extension AXUIElement {
+    @MemberwiseInit(.public) public struct Details: OptionSet, Hashable, Sendable {
+        public static let actions = Self(rawValue: 1 << 0)
+        public static let settableValue = Self(rawValue: 1 << 1)
+        public static let rowCount = Self(rawValue: 1 << 2)
+        public static let window = Self(rawValue: 1 << 3)
+        public static let all: Self = [.actions, .settableValue, .rowCount, .window]
+
+        public let rawValue: UInt8
+    }
+
+    @MemberwiseInit(.public) public struct Request: Hashable, Sendable {
+        public static let standardAttributes: [NSAccessibility.Attribute] = [
+            .role, .subrole, .roleDescription, .identifier, .domIdentifier, .chromeAXNodeId, .title, .description, .attributedDescription, .embeddedImageDescriptionAttribute, .filename, .help,
+            .userInputLabels, .url, .position, .size, .activationPoint, .parent, .children, .childrenInNavigationOrderAttribute, .window, .topLevelUIElement, .titleUIElement, .linkedUIElements,
+            .sections, .tabs, .value, .containsProtectedContent, .enabled, .focused, .selected, .expanded, .disclosing, .alternateUIVisible, .edited, .required, .invalid, .ariaCurrent, .hasPopup,
+            .popupValue, .editableAncestor, .minValue, .maxValue, .valueIncrement, .valueWraps, .valueDescription, .orientation, .allowedValues, .sortDirection, .document, .modal, .fullScreen,
+            .minimized, .loaded, .loadingProgress, .defaultButton, .cancelButton, .closeButton, .minimizeButton, .zoomButton, .fullScreenButton, .columns, .visibleColumns, .visibleRows,
+            .visibleChildren, .header, .columnIndexRange, .disclosedByRow, .disclosureLevel, .index, .ariaPosInSet, .contentSize, .horizontalScrollBar, .verticalScrollBar, .placeholderValue,
+            .selectedText, .selectedTextRange, .selectedTextRanges, .textInputMarkedRangeAttribute, .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber, .menuItemCmdChar,
+            .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar, .menuItemPrimaryUIElement, .headingLevelAttribute, .languageAttribute, .visitedAttribute,
+            .blockQuoteLevelAttribute
+        ]
+
+        private static let actionOnlyAttributes: Set<NSAccessibility.Attribute> = [
+            .chromeAXNodeId, .activationPoint, .editableAncestor, .allowedValues, .selectedText, .headingLevelAttribute, .languageAttribute, .visitedAttribute, .blockQuoteLevelAttribute
+        ]
+
+        private static let treeAttributes: [NSAccessibility.Attribute] = standardAttributes.filter { attribute in !actionOnlyAttributes.contains(attribute) }
+
+        private static let nonLeafAttributes: Set<NSAccessibility.Attribute> = [
+            .childrenInNavigationOrderAttribute, .window, .topLevelUIElement, .document, .fullScreen, .minimized, .loaded, .loadingProgress, .defaultButton, .cancelButton, .closeButton,
+            .minimizeButton, .zoomButton, .fullScreenButton, .visibleColumns, .visibleRows, .visibleChildren, .menuItemCmdChar, .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey,
+            .menuItemMarkChar, .menuItemPrimaryUIElement
+        ]
+
+        private static let leafAttributes: [NSAccessibility.Attribute] = treeAttributes.filter { attribute in !nonLeafAttributes.contains(attribute) }
+
+        private static let applicationAttributes: [NSAccessibility.Attribute] = [
+            .role, .title, .windows, .menuBar, .extrasMenuBar, .focusedUIElement, .focusedWindow, .frontmost, .hidden, .languageAttribute, .preferredLanguage
+        ]
+
+        private static let windowHeaderAttributes: [NSAccessibility.Attribute] = [
+            .role, .subrole, .identifier, .domIdentifier, .title, .description, .attributedDescription, .document, .parent, .window, .modal, .fullScreen, .minimized, .position, .size
+        ]
+
+        private static let menuAttributes: [NSAccessibility.Attribute] = [
+            .role, .subrole, .roleDescription, .identifier, .title, .description, .attributedDescription, .help, .userInputLabels, .position, .size, .parent, .children,
+            .childrenInNavigationOrderAttribute, .linkedUIElements, .modal, .value, .enabled, .focused, .selected, .expanded, .alternateUIVisible, .hasPopup, .popupValue, .menuItemCmdChar,
+            .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar, .menuItemPrimaryUIElement
+        ]
+
+        private static let roleScopedAttributes: [(attributes: Set<NSAccessibility.Attribute>, roles: Set<NSAccessibility.Role>)] = [
+            ([.document, .fullScreen, .minimized, .defaultButton, .cancelButton, .closeButton, .minimizeButton, .zoomButton, .fullScreenButton], [.window, .sheet, .drawer, .popover, .unknown]),
+            ([.loaded, .loadingProgress], [.webAreaRole, .group, .unknown]), ([.headingLevelAttribute], [.headingRole, .unknown]), ([.visitedAttribute], [.link, .unknown]),
+            ([.embeddedImageDescriptionAttribute], [.image, .unknown]),
+            ([.menuItemCmdChar, .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar, .menuItemPrimaryUIElement], [.menuItem, .menuBarItem, .unknown]),
+            ([.contentSize, .horizontalScrollBar, .verticalScrollBar], [.scrollArea, .unknown]), ([.tabs], [.tabGroup, .unknown]),
+            ([.columns, .visibleColumns, .visibleRows, .visibleChildren, .sortDirection], [.table, .outline, .list, .browser, .grid, .column, .button, .cell, .group, .unknown]),
+            ([.header, .columnIndexRange, .disclosedByRow, .disclosureLevel, .index], [.table, .outline, .list, .browser, .grid, .column, .row, .cell, .disclosureTriangle, .group, .unknown]),
+            (
+                [.placeholderValue, .selectedText, .selectedTextRange, .selectedTextRanges, .textInputMarkedRangeAttribute, .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber],
+                [.textField, .textArea, .comboBox, .dateField, .timeField, .dateTimeAreaRole, .staticText, .webAreaRole, .group, .unknown]
+            ),
+            (
+                [.minValue, .maxValue, .valueIncrement, .valueWraps, .valueDescription, .orientation],
+                [
+                    .slider, .incrementor, .valueIndicator, .levelIndicator, .progressIndicator, .busyIndicator, .relevanceIndicator, .splitter, .scrollBar, .textField, .comboBox, .button, .group,
+                    .unknown
+                ]
+            ), ([.windows, .menuBar, .extrasMenuBar, .focusedUIElement, .focusedWindow, .frontmost, .hidden], [.application])
+        ]
+
+        public static let standard = Self()
+        public static let tree = Self(attributes: treeAttributes, details: [.actions, .rowCount, .window])
+        public static let leaf = Self(attributes: leafAttributes, details: [.actions, .rowCount])
+        public static let application = Self(attributes: applicationAttributes, details: [])
+        public static let windowHeader = Self(attributes: windowHeaderAttributes, details: .window)
+        public static let menu = Self(attributes: menuAttributes, details: [.actions, .window])
+
+        public var attributes: [NSAccessibility.Attribute] = Self.standardAttributes
+        public var details: Details = Details.all
+
+        private static let rolesByAttribute: [NSAccessibility.Attribute: Set<NSAccessibility.Role>] = Dictionary(
+            roleScopedAttributes.flatMap { rule in rule.attributes.map { attribute in (attribute, rule.roles) } }
+        ) { first, _ in first }
+
+        func attributes(for role: NSAccessibility.Role?) -> [NSAccessibility.Attribute] {
+            role.map { role in attributes.filter { attribute in Self.rolesByAttribute[attribute]?.contains(role) ?? true } } ?? attributes
+        }
+    }
+
+    public enum Observation: Hashable, Sendable {
+        case value(AttributeValue<AXElementHandle>)
         case refused(AXError)
         case unanswered
         case malformed
@@ -244,7 +271,7 @@ package struct AXAttributeBatch: Sendable {
             }
         }
 
-        var projected: AttributeValue? {
+        var projected: AttributeValue<AXElementHandle>? {
             switch self {
             case .value(let value): value
             case .refused(let answer) where answer.isAbsent: nil
@@ -254,64 +281,91 @@ package struct AXAttributeBatch: Sendable {
         }
     }
 
-    package struct Slot: Sendable {
-        package let attribute: NSAccessibility.Attribute
-        package let observation: Observation
+    public struct Attributes: Sendable {
+        public let answer: AXError
+        public let observations: [NSAccessibility.Attribute: Observation]
+        public let values: [NSAccessibility.Attribute: AttributeValue<AXElementHandle>]
+        private let process: pid_t?
+
+        init(answer: AXError, observations: [NSAccessibility.Attribute: Observation], process: pid_t?) {
+            (self.answer, self.observations, self.process) = (answer, observations, process)
+            values = observations.compactMapValues(\.projected)
+        }
+
+        public func answered() throws(WindowServerError) -> Self { try answer.answered(self, process: process) ?? self }
+
+        public func value(_ attribute: NSAccessibility.Attribute) throws(WindowServerError) -> AttributeValue<AXElementHandle>? {
+            switch observations[attribute] {
+            case .value(let value)?: value
+            case .refused(let refusal)?: try refusal.answered(nil, process: process)
+            case .unanswered?: throw WindowServerError.unanswered
+            case .malformed?, nil: nil
+            }
+        }
+
+        public func isProtected() throws(WindowServerError) -> Bool {
+            let (subrole, isMarked) = try (value(.subrole)?.text, value(.containsProtectedContent)?.bool)
+            return subrole == NSAccessibility.Subrole.secureTextField.rawValue || isMarked == true
+        }
+
+        public func elements(_ attribute: NSAccessibility.Attribute) -> [AXUIElement] { (values[attribute]?.elements ?? []).map(\.element) }
     }
 
-    package let answer: AXError
-    package let slots: [Slot]
-    package let handles: [AXUIElement]
+    public struct Projection<Value>: Sendable {
+        let read: @Sendable (AXUIElement) throws(WindowServerError) -> Value?
 
-    package var values: [NSAccessibility.Attribute: AttributeValue] {
-        Dictionary(slots.compactMap { slot in slot.observation.projected.map { value in (slot.attribute, value) } }) { first, _ in first }
-    }
-}
+        public init(_ attribute: NSAccessibility.ParameterizedAttribute, passing parameter: @escaping @Sendable () -> CFTypeRef?, decoding decode: @escaping @Sendable (CFTypeRef) -> Value?) {
+            read = { element throws(WindowServerError) in
+                switch parameter() {
+                case let encoded?: try element.value(attribute, passing: encoded).flatMap(decode)
+                case nil: throw WindowServerError(.illegalArgument, process: element.process)
+                }
+            }
+        }
 
-public struct AccessibilityElement: Identifiable, Hashable, Sendable {
-    public let id: Tagged<Self, Int>
-    package var values: [NSAccessibility.Attribute: AttributeValue]
-    package let actions: [NSAccessibility.Action]
-    package var window: CGWindowID?
-    package let descriptions: [NSAccessibility.Action: String]
-    package let settable: Bool?
-    package let rows: Int?
+        private init(_ attribute: NSAccessibility.ParameterizedAttribute, at index: Int, decoding decode: @escaping @Sendable (AttributeValue<AXElementHandle>) -> Value?) {
+            self.init(attribute, passing: { (0..<NSNotFound).contains(index) ? index as NSNumber : nil }, decoding: { raw in AttributeValue.decode(raw).flatMap(decode) })
+        }
 
-    package init(
-        id: ID, values: [NSAccessibility.Attribute: AttributeValue] = [:], actions: [NSAccessibility.Action] = [], window: CGWindowID? = nil, descriptions: [NSAccessibility.Action: String] = [:],
-        settable: Bool? = nil, rows: Int? = nil
-    ) { (self.id, self.values, self.actions, self.window, self.descriptions, self.settable, self.rows) = (id, values, actions, window, descriptions, settable, rows) }
+        private init(_ attribute: NSAccessibility.ParameterizedAttribute, over range: Range<Int>, decoding decode: @escaping @Sendable (CFTypeRef) -> Value?) {
+            self.init(
+                attribute, passing: { range.lowerBound >= 0 && range.upperBound != NSNotFound ? AXValue.encode(CFRange(location: range.lowerBound, length: range.count)) : nil }, decoding: decode)
+        }
 
-    package var role: NSAccessibility.Role? { text(.role).map(NSAccessibility.Role.init(rawValue:)) }
+        public static func line(containing index: Int) -> Self where Value == Int { Self(.lineForIndex, at: index, decoding: \.index) }
 
-    package var subrole: NSAccessibility.Subrole? { text(.subrole).map(NSAccessibility.Subrole.init(rawValue:)) }
+        public static func range(ofLine line: Int) -> Self where Value == Range<Int> {
+            Self(.rangeForLine, at: line) { value in value.range.map { range in range.location..<(range.location + range.length) } }
+        }
 
-    package var frame: CGRect? { values.frame }
+        public static func bounds(of range: Range<Int>) -> Self where Value == CGRect { Self(.boundsForRange, over: range) { raw in AttributeValue.decode(raw)?.rect } }
 
-    package var activation: CGPoint? { values[.activationPoint]?.point }
+        public static func string(in range: Range<Int>) -> Self where Value == String { Self(.stringForRange, over: range) { raw in raw as? String } }
 
-    package var children: [ID] { values[.children]?.elements ?? [] }
+        public static func attributedString(in range: Range<Int>) -> Self where Value == NSAttributedString { Self(.attributedStringForRange, over: range) { raw in raw as? NSAttributedString } }
 
-    package var sections: [(object: ID, description: String)] {
-        (values[.sections]?.list ?? []).compactMap { section in
-            section.record.flatMap { fields in fields["SectionObject"]?.element.flatMap { object in fields["SectionDescription"]?.text.map { description in (object, description) } } }
+        public static func cell(column: Int, row: Int) -> Self where Value == AXUIElement {
+            Self(.cellForColumnAndRow, passing: { [column, row].allSatisfy((0..<NSNotFound).contains) ? [column as NSNumber, row as NSNumber] as CFArray : nil }, decoding: AXUIElement.decode)
         }
     }
 
-    package var opensPopup: Bool {
-        switch (role, values[.hasPopup]) {
-        case (.menuBarItem, _), (.popUpButton, _), (.menuButton, _), (_, .bool(value: true)): true
-        case (_, _): false
-        }
+    public struct Read: Sendable {
+        public let element: AccessibilityElement<AXElementHandle>
+        public let attributes: Attributes
     }
 
-    package func text(_ attribute: NSAccessibility.Attribute) -> String? { values[attribute]?.text.flatMap { text in text.isEmpty ? nil : text } }
+    struct Facts: Equatable, Sendable {
+        let role: NSAccessibility.Role?
+        let actions: [NSAccessibility.Action]
+        let descriptions: [NSAccessibility.Action: String]
+        let window: CGWindowID?
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AXError {
-    package var isAbsent: Bool {
+    public var isAbsent: Bool {
         switch self {
         case .noValue, .attributeUnsupported, .parameterizedAttributeUnsupported, .actionUnsupported, .notImplemented: true
         default: false
@@ -323,6 +377,23 @@ extension AXError {
         case .success: value
         case let absent where absent.isAbsent: nil
         case let refused: throw WindowServerError(refused, process: process, call: call)
+        }
+    }
+
+    package func check(process: pid_t?, call: AccessibilityCall = .read) throws(WindowServerError) {
+        switch self {
+        case .success: ()
+        case let refused: throw WindowServerError(refused, process: process, call: call)
+        }
+    }
+}
+
+extension Result where Failure == WindowServerError {
+    public func available<Thrown: Error>(as convert: (WindowServerError) -> Thrown = { (error: WindowServerError) in error }) throws(Thrown) -> Success? {
+        switch self {
+        case .success(let value): value
+        case .failure(let error) where error == .notOpen || error.isAbsent: nil
+        case .failure(let error): throw convert(error)
         }
     }
 }
@@ -344,141 +415,118 @@ extension AXValue {
     }
 }
 
-extension [NSAccessibility.Attribute: AttributeValue] {
-    package var frame: CGRect? {
-        switch (self[.position]?.point, self[.size]?.size) {
-        case (let origin?, let size?): CGRect(origin: origin, size: size)
-        case (_, _): nil
-        }
-    }
-}
+extension Dictionary where Key == NSAccessibility.Attribute, Value: AttributeProjecting {
+    public var role: NSAccessibility.Role? { text(.role).map(NSAccessibility.Role.init(rawValue:)) }
 
-private func names<Name: RawRepresentable<String>>(by copy: (inout CFArray?) -> AXError) -> (AXError, [Name]) {
-    let (answer, list) = written(nil, by: copy)
-    return (answer, ((list as? [String]) ?? []).compactMap(Name.init(rawValue:)))
+    public var subrole: NSAccessibility.Subrole? { text(.subrole).map(NSAccessibility.Subrole.init(rawValue:)) }
+
+    public var frame: CGRect? { self[.position]?.geometry.point.flatMap { origin in self[.size]?.geometry.size.map { size in CGRect(origin: origin, size: size) } } }
+
+    public func text(_ attribute: NSAccessibility.Attribute) -> String? { self[attribute]?.string.flatMap { text in text.isEmpty ? nil : text } }
 }
 
 extension AXUIElement {
 
     // --- [IDENTITY]
 
-    package var process: pid_t? { Self.answered(written(pid_t.zero) { pid in unsafe AXUIElementGetPid(self, &pid) }) }
+    public var process: pid_t? { Self.succeeded(written(pid_t.zero) { pid in unsafe AXUIElementGetPid(self, &pid) }).flatMap { pid in pid > 0 ? pid : nil } }
 
-    package var actualProcess: pid_t? { if #_hasSymbol(unsafe _AXUIElementGetActualPid) { Self.answered(written(pid_t.zero) { pid in unsafe _AXUIElementGetActualPid(self, &pid) }) } else { nil } }
+    public var actualProcess: pid_t? { if #_hasSymbol(unsafe _AXUIElementGetActualPid) { Self.succeeded(written(pid_t.zero) { pid in unsafe _AXUIElementGetActualPid(self, &pid) }) } else { nil } }
 
-    package var drawingWindowID: CGWindowID? { drawingWindow.window }
+    public var drawingWindowID: CGWindowID? { drawingWindow.window }
 
-    private var drawingWindow: (answer: AXError, window: CGWindowID?) {
-        let (answer, window): (AXError, CGWindowID) =
-            if #_hasSymbol(unsafe _AXUIElementGetWindow) { written(kCGNullWindowID) { window in unsafe _AXUIElementGetWindow(self, &window) } } else { (.notImplemented, kCGNullWindowID) }
-        return (answer, Self.answered((answer, window)).flatMap { window in window == kCGNullWindowID ? nil : window })
+    static func remote(_ number: UInt64, of pid: pid_t) -> AXUIElement? {
+        let owner: [UInt8] = [pid, 0, 0x636F_636F].flatMap { (field: Int32) -> [UInt8] in unsafe withUnsafeBytes(of: field, Array.init) }
+        let element: [UInt8] = unsafe withUnsafeBytes(of: number, Array.init)
+        return if #_hasSymbol(_AXUIElementCreateWithRemoteToken) { _AXUIElementCreateWithRemoteToken(Data(owner + element) as CFData) } else { nil }
     }
 
-    private static func answered<Value>(_ read: (AXError, Value)) -> Value? { read.0 == .success ? read.1 : nil }
+    var drawingWindow: (answer: AXError, window: CGWindowID?) {
+        let (answer, window): (AXError, CGWindowID) =
+            if #_hasSymbol(unsafe _AXUIElementGetWindow) { written(kCGNullWindowID) { window in unsafe _AXUIElementGetWindow(self, &window) } } else { (.notImplemented, kCGNullWindowID) }
+        return (answer, Self.succeeded((answer, window)).flatMap { window in window == kCGNullWindowID ? nil : window })
+    }
+
+    private static func succeeded<Value>(_ read: (AXError, Value)) -> Value? { read.0 == .success ? read.1 : nil }
 
     // --- [ATTRIBUTES]
 
-    package var role: NSAccessibility.Role? { value(.role).value?.text.map(NSAccessibility.Role.init(rawValue:)) }
+    public var role: NSAccessibility.Role? { (try? value(.role))?.text.map(NSAccessibility.Role.init(rawValue:)) }
 
-    package var frame: CGRect? { attributeBatch([.position, .size]).values.frame }
+    public var frame: CGRect? { attributes([.position, .size]).values.frame }
 
-    package func rawAttribute(_ attribute: NSAccessibility.Attribute) -> (answer: AXError, value: CFTypeRef?) {
-        written(nil) { value in unsafe AXUIElementCopyAttributeValue(self, attribute.rawValue as CFString, &value) }
+    public func rawAttribute(_ attribute: NSAccessibility.Attribute) throws(WindowServerError) -> CFTypeRef? {
+        let (answer, value) = written(CFTypeRef?.none) { value in unsafe AXUIElementCopyAttributeValue(self, attribute.rawValue as CFString, &value) }
+        return try answer.answered(value, process: process)
     }
 
-    package func value(_ attribute: NSAccessibility.Attribute) -> (answer: AXError, value: AttributeValue?) {
-        let (answer, raw) = rawAttribute(attribute)
-        return (answer, raw.flatMap { raw in AttributeValue.decode(raw) })
+    public func value(_ attribute: NSAccessibility.Attribute) throws(WindowServerError) -> AttributeValue<AXElementHandle>? {
+        try rawAttribute(attribute).flatMap { raw in AttributeValue.decode(raw) }
     }
 
-    package func elements(_ attribute: NSAccessibility.Attribute) -> (answer: AXError, elements: [AXUIElement]?) {
-        let (answer, raw) = rawAttribute(attribute)
-        return (answer, (raw as? [AnyObject]).map { list in list.compactMap(Self.decode) })
-    }
-
-    package func elements(_ attribute: NSAccessibility.Attribute, in range: Range<Int>) -> (answer: AXError, elements: [AXUIElement]) {
-        let slice = { (span: Range<Int>) -> (answer: AXError, elements: [AXUIElement]) in
-            let (answer, raw) = written(CFArray?.none) { values in unsafe AXUIElementCopyAttributeValues(self, attribute.rawValue as CFString, span.lowerBound, span.count, &values) }
-            return (answer, answer == .success ? ((raw as? [AnyObject]) ?? []).compactMap(Self.decode) : [])
-        }
-        switch range.isEmpty || range.lowerBound < 0 ? nil : range {
-        case nil: return (.success, [])
-        case let requested?:
-            let first = slice(requested)
-            return switch first.answer {
-            case .success: first
-            case let absent where absent.isAbsent: (first.answer, [])
-            case .illegalArgument:
-                switch valueCount(attribute) {
-                case (.success, let count) where requested.lowerBound >= count: (.success, [])
-                case (.success, let count): slice(requested.clamped(to: 0..<count))
-                case (let refused, _): (refused, [])
-                }
-            default: (first.answer, [])
-            }
+    public func elements(_ attribute: NSAccessibility.Attribute, in range: Range<Int>? = nil) throws(WindowServerError) -> [AXUIElement] {
+        switch range {
+        case nil: return try rawAttribute(attribute).map(Self.referenced(in:)) ?? []
+        case let range?:
+            let requested = range.clamped(to: 0..<Int.max)
+            let first = slice(attribute, requested)
+            let read = try first.answer == .illegalArgument ? slice(attribute, requested.clamped(to: 0..<(count(of: attribute) ?? 0))) : first
+            return try read.answer.answered(read.elements, process: process) ?? []
         }
     }
 
-    package func elementPage(_ attribute: NSAccessibility.Attribute, limit: Int) -> (answer: AXError, elements: [AXUIElement], truncated: Bool) {
+    public func elements(_ attribute: NSAccessibility.Attribute, limit: Int) throws(WindowServerError) -> (elements: [AXUIElement], truncated: Bool) {
         switch limit {
-        case ..<0: return (.success, [], false)
-        case 0:
-            return switch valueCount(attribute) {
-            case (.success, let count): (.success, [], count > 0)
-            case (let absent, _) where absent.isAbsent: (.success, [], false)
-            case (let refused, _): (refused, [], false)
-            }
+        case ...0: return ([], (try count(of: attribute) ?? 0) > 0)
         default:
-            let requested = limit == .max ? limit : limit + 1
-            let page = elements(attribute, in: 0..<requested)
-            return switch page.answer {
-            case .success: (.success, Array(page.elements.prefix(limit)), page.elements.count > limit)
-            default: (page.answer, [], false)
-            }
+            let page = try elements(attribute, in: 0..<(limit == .max ? limit : limit + 1))
+            return (Array(page.prefix(limit)), page.count > limit)
         }
     }
 
-    package func valueCount(_ attribute: NSAccessibility.Attribute) -> (answer: AXError, count: Int) {
-        written(0) { count in unsafe AXUIElementGetAttributeValueCount(self, attribute.rawValue as CFString, &count) }
+    public func windows() throws(WindowServerError) -> [AXUIElement] {
+        let sources: [NSAccessibility.Attribute] = [.windows, .focusedWindow, .mainWindow]
+        let read = attributes(sources)
+        _ = try read.value(.windows)
+        return OrderedSet(sources.flatMap(read.elements)).elements
     }
 
-    package func attributeBatch(_ requested: [NSAccessibility.Attribute]) -> AXAttributeBatch {
-        let unique = Array(OrderedSet(requested))
-        let copy = { (attributes: [NSAccessibility.Attribute]) -> (answer: AXError, raw: CFArray?) in
-            attributes.isEmpty
-                ? (AXError.success, CFArray?.none) : written(CFArray?.none) { slots in unsafe AXUIElementCopyMultipleAttributeValues(self, attributes.map(\.rawValue) as CFArray, [], &slots) }
+    private func slice(_ attribute: NSAccessibility.Attribute, _ range: Range<Int>) -> (answer: AXError, elements: [AXUIElement]) {
+        let (answer, values): (AXError, CFArray?) =
+            range.isEmpty ? (.success, nil) : written(nil) { values in unsafe AXUIElementCopyAttributeValues(self, attribute.rawValue as CFString, range.lowerBound, range.count, &values) }
+        return (answer, values.map(Self.referenced(in:)) ?? [])
+    }
+
+    public func count(of attribute: NSAccessibility.Attribute) throws(WindowServerError) -> Int? {
+        let (answer, count) = written(0) { count in unsafe AXUIElementGetAttributeValueCount(self, attribute.rawValue as CFString, &count) }
+        return try answer.answered(count, process: process)
+    }
+
+    public func attributes(_ requested: [NSAccessibility.Attribute]) -> Attributes {
+        let copy = { (names: [NSAccessibility.Attribute]) -> (answer: AXError, values: [AnyObject]) in
+            let (answer, values): (AXError, CFArray?) =
+                names.isEmpty ? (.success, nil) : written(nil) { values in unsafe AXUIElementCopyMultipleAttributeValues(self, names.map(\.rawValue) as CFArray, [], &values) }
+            return (answer, answer == .success ? (values as? [AnyObject]) ?? [] : [])
         }
-        let initial = copy(unique)
+        let initial = copy(requested)
         let advertised: [NSAccessibility.Attribute]? =
             switch initial.answer {
-            case .failure, .attributeUnsupported, .illegalArgument:
-                switch attributeNames() {
-                case (.success, let names): names
-                case (_, _): nil
-                }
+            case .failure, .attributeUnsupported, .illegalArgument: Self.succeeded(names { list in unsafe AXUIElementCopyAttributeNames(self, &list) })
             default: nil
             }
-        let resolved: (answer: AXError, fetched: [NSAccessibility.Attribute], raw: CFArray?) =
-            advertised.map { (names: [NSAccessibility.Attribute]) -> (answer: AXError, fetched: [NSAccessibility.Attribute], raw: CFArray?) in
-                let supported = unique.filter(Set(names).contains)
-                let narrowed = copy(supported)
-                return (narrowed.answer, supported, narrowed.raw)
-            } ?? (initial.answer, unique, initial.raw)
-        let returned: [AnyObject] = resolved.answer == .success ? (resolved.raw as? [AnyObject]) ?? [] : []
-        let handles = OrderedSet([self] + returned.flatMap(Self.referenced(in:)))
-        let observations = Dictionary(
-            uniqueKeysWithValues: resolved.fetched.enumerated().map { index, attribute in
-                let observation: AXAttributeBatch.Observation =
-                    switch (resolved.answer, returned.indices.contains(index) ? returned[index] : nil) {
-                    case (.success, let raw?): AttributeValue.observe(raw) { element in handles.firstIndex(of: element).map(AccessibilityElement.ID.init(rawValue:)) }
-                    case (.success, nil), (.cannotComplete, _): .unanswered
-                    case (let refused, _): .refused(refused)
-                    }
-                return (attribute, observation)
-            })
-        return AXAttributeBatch(
-            answer: resolved.answer, slots: unique.map { attribute in AXAttributeBatch.Slot(attribute: attribute, observation: observations[attribute] ?? .refused(.attributeUnsupported)) },
-            handles: handles.elements)
+        let offered = advertised.map { names in requested.filter(Set(names).contains) }
+        let read = offered.map(copy) ?? initial
+        let observed = (offered ?? requested).enumerated().map { index, name -> (NSAccessibility.Attribute, Observation) in
+            let observation: Observation =
+                switch (read.answer, read.values.indices.contains(index) ? read.values[index] : nil) {
+                case (.success, let raw?): AttributeValue.observe(raw)
+                case (.success, nil), (.cannotComplete, _): .unanswered
+                case (let refused, _): .refused(refused)
+                }
+            return (name, observation)
+        }
+        let unsupported = offered.map { _ in requested.map { name in (name, Observation.refused(.attributeUnsupported)) } } ?? []
+        return Attributes(answer: read.answer, observations: Dictionary(observed + unsupported) { observed, _ in observed }, process: process)
     }
 
     package static func referenced(in value: CFTypeRef) -> [AXUIElement] {
@@ -490,47 +538,62 @@ extension AXUIElement {
         }
     }
 
-    package func attributeNames() -> (answer: AXError, names: [NSAccessibility.Attribute]) { names { list in unsafe AXUIElementCopyAttributeNames(self, &list) } }
+    private func names<Name: RawRepresentable<String>>(by copy: (inout CFArray?) -> AXError) -> (AXError, [Name]) {
+        let (answer, list) = written(nil, by: copy)
+        return (answer, ((list as? [String]) ?? []).compactMap(Name.init(rawValue:)))
+    }
 
-    package func isSettable(_ attribute: NSAccessibility.Attribute) -> (answer: AXError, settable: Bool) {
-        let read = written(DarwinBoolean(false)) { settable in unsafe AXUIElementIsAttributeSettable(self, attribute.rawValue as CFString, &settable) }
-        return (read.0, Self.answered(read)?.boolValue ?? false)
+    private func offered<Name: RawRepresentable<String>>(by copy: (inout CFArray?) -> AXError) throws(WindowServerError) -> [Name] {
+        let (answer, names): (AXError, [Name]) = names(by: copy)
+        return try answer.answered(names, process: process) ?? []
+    }
+
+    public func attributeNames() throws(WindowServerError) -> [NSAccessibility.Attribute] { try offered { list in unsafe AXUIElementCopyAttributeNames(self, &list) } }
+
+    public func isSettable(_ attribute: NSAccessibility.Attribute) throws(WindowServerError) -> Bool {
+        let (answer, settable) = written(DarwinBoolean(false)) { settable in unsafe AXUIElementIsAttributeSettable(self, attribute.rawValue as CFString, &settable) }
+        return try answer.answered(settable.boolValue, process: process) ?? false
+    }
+
+    public func set(_ attribute: NSAccessibility.Attribute, to value: AttributeValue<AXElementHandle>) throws(WindowServerError) {
+        try (value.accessibility.map { encoded in writeAttribute(attribute, value: encoded) } ?? .illegalArgument).check(process: process, call: .action)
     }
 
     package func writeAttribute(_ attribute: NSAccessibility.Attribute, value: CFTypeRef) -> AXError { AXUIElementSetAttributeValue(self, attribute.rawValue as CFString, value) }
 
     // --- [PARAMETERIZED_ATTRIBUTES]
 
-    package func parameterizedAttributes() -> (answer: AXError, attributes: Set<NSAccessibility.ParameterizedAttribute>) {
-        let (answer, attributes): (AXError, [NSAccessibility.ParameterizedAttribute]) = names { list in unsafe AXUIElementCopyParameterizedAttributeNames(self, &list) }
-        return (answer, Set(attributes))
+    public func parameterizedAttributes() throws(WindowServerError) -> Set<NSAccessibility.ParameterizedAttribute> {
+        Set(try offered { list in unsafe AXUIElementCopyParameterizedAttributeNames(self, &list) })
     }
 
-    package func parameterized(_ attribute: NSAccessibility.ParameterizedAttribute, _ parameter: CFTypeRef) -> (answer: AXError, value: CFTypeRef?) {
+    package func answer(to attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef) -> (answer: AXError, value: CFTypeRef?) {
         written(nil) { value in unsafe AXUIElementCopyParameterizedAttributeValue(self, attribute.rawValue as CFString, parameter, &value) }
     }
 
-    package func parameterized<Parameter, Value>(_ attribute: AXParameterizedAttribute<Parameter, Value>, _ parameter: Parameter) -> (answer: AXError, value: Value?) {
-        switch attribute.encode(parameter) {
-        case let encoded?:
-            let read = parameterized(attribute.name, encoded)
-            return (read.answer, read.value.flatMap(attribute.decode))
-        case nil: return (.illegalArgument, nil)
-        }
+    public func value(_ attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef) throws(WindowServerError) -> CFTypeRef? {
+        let (answer, value) = answer(to: attribute, passing: parameter)
+        return try answer.answered(value, process: process)
     }
+
+    public func value<Value>(_ projection: Projection<Value>) throws(WindowServerError) -> Value? { try projection.read(self) }
 
     // --- [ACTIONS]
 
-    package func actions() -> (answer: AXError, actions: [NSAccessibility.Action]) { names { list in unsafe AXUIElementCopyActionNames(self, &list) } }
+    public func actions() throws(WindowServerError) -> [NSAccessibility.Action] { try offered { list in unsafe AXUIElementCopyActionNames(self, &list) } }
 
-    package func actionDescriptions(for actions: [NSAccessibility.Action]) -> [NSAccessibility.Action: String] {
-        Dictionary(
-            actions.compactMap { action in
-                let (answer, text) = written(CFString?.none) { text in unsafe AXUIElementCopyActionDescription(self, action.rawValue as CFString, &text) }
-                return answer == .success ? text.map { text in (action, text as String) } : nil
-            }
-        ) { first, _ in first }
+    public func actionDescriptions(for actions: [NSAccessibility.Action]) -> [NSAccessibility.Action: String] {
+        Dictionary(actions.compactMap { (action: NSAccessibility.Action) -> (NSAccessibility.Action, String)? in (action.customName ?? describedAction(action)).map { text in (action, text) } }) {
+            first, _ in first
+        }
     }
+
+    private func describedAction(_ action: NSAccessibility.Action) -> String? {
+        let (answer, text) = written(CFString?.none) { text in unsafe AXUIElementCopyActionDescription(self, action.rawValue as CFString, &text) }
+        return answer == .success ? text.map { text in text as String } : nil
+    }
+
+    public func perform(_ action: NSAccessibility.Action) throws(WindowServerError) { try performAction(action).check(process: process, call: .action) }
 
     package func performAction(_ action: NSAccessibility.Action) -> AXError { AXUIElementPerformAction(self, action.rawValue as CFString) }
 
@@ -540,27 +603,50 @@ extension AXUIElement {
 
     package var parentChain: some Sequence<Result<AXUIElement, WindowServerError>> {
         sequence(first: (link: Result<AXUIElement, WindowServerError>.success(self), seen: Set([self]))) { prior in
-            let read = prior.link[case: \.success].map { element in element.rawAttribute(.parent) }
-            return switch (read?.answer, read?.value.flatMap(Self.decode)) {
-            case (.success?, let parent?) where !prior.seen.contains(parent): (.success(parent), prior.seen.union([parent]))
-            case (.success, _), (.attributeUnsupported, _), (.noValue, _), (nil, _): nil
-            case (let refused?, _): (.failure(WindowServerError(refused)), prior.seen)
+            let read = prior.link.flatMap { element in Result { () throws(WindowServerError) in try element.elements(.parent).first } }
+            return switch (prior.link, read) {
+            case (.success, .success(let parent?)) where !prior.seen.contains(parent): (.success(parent), prior.seen.union([parent]))
+            case (.success, .failure(let refused)): (.failure(refused), prior.seen)
+            case (.success, .success), (.failure, _): nil
             }
         }.prefix(Self.maxAncestorDepth + 1).lazy.map(\.link)
     }
 
-    package var ancestors: some Sequence<AXUIElement> { parentChain.lazy.compactMap { link in link[case: \.success] } }
+    package func ancestry(reading attributes: [NSAccessibility.Attribute]) -> some Sequence<Result<(element: AXUIElement, read: Attributes), WindowServerError>> {
+        sequence(state: (next: Result<AXUIElement, WindowServerError>?.some(.success(self)), seen: Set<AXUIElement>())) {
+            climb -> Result<(element: AXUIElement, read: Attributes), WindowServerError>? in
+            switch climb.next {
+            case .success(let element)? where climb.seen.insert(element).inserted:
+                let read = Result { () throws(WindowServerError) in try element.attributes(attributes + [.parent]).answered() }
+                let parent = read.flatMap { read in Result { () throws(WindowServerError) in try read.value(.parent) }.map { _ in read.elements(.parent).first } }
+                climb.next =
+                    switch (read, parent) {
+                    case (.failure, _), (_, .success(nil)): nil
+                    case (.success, .success(let above?)): .success(above)
+                    case (.success, .failure(let refused)): .failure(refused)
+                    }
+                return read.map { read in (element: element, read: read) }
+            case .failure(let refused)?:
+                climb.next = nil
+                return .failure(refused)
+            case .success?, nil: return nil
+            }
+        }.prefix(Self.maxAncestorDepth + 1)
+    }
 
-    package func element(at point: CGPoint) -> (answer: AXError, element: AXUIElement?) {
-        written(nil) { found in unsafe AXUIElementCopyElementAtPosition(self, Float(point.x), Float(point.y), &found) }
+    public var ancestors: some Sequence<AXUIElement> { parentChain.lazy.compactMap { link in link[case: \.success] } }
+
+    public func element(at point: CGPoint) throws(WindowServerError) -> AXUIElement? {
+        let (answer, element) = written(AXUIElement?.none) { found in unsafe AXUIElementCopyElementAtPosition(self, Float(point.x), Float(point.y), &found) }
+        return try answer.answered(element, process: process)
     }
 
     // --- [SNAPSHOTS]
 
-    package var diagnosticName: String {
-        let values = attributeBatch([.roleDescription, .role, .title, .description, .attributedDescription]).values
-        let role = values[.roleDescription]?.text.flatMap { text in text.isEmpty ? nil : text } ?? values[.role]?.text ?? NSAccessibility.Role.unknown.rawValue
-        let label = [values[.title], values[.description], values[.attributedDescription]].lazy.compactMap { value in value?.text }.first { text in !text.isEmpty }
+    public var diagnosticName: String {
+        let values = attributes([.roleDescription, .role, .title, .description, .attributedDescription]).values
+        let role = values.text(.roleDescription) ?? values.text(.role) ?? NSAccessibility.Role.unknown.rawValue
+        let label = [NSAccessibility.Attribute.title, .description, .attributedDescription].lazy.compactMap(values.text).first
         return label.map { label in "\(role) \(String(reflecting: label))" } ?? role
     }
 
@@ -569,49 +655,39 @@ extension AXUIElement {
     private static let valueEditableRoles: Set<NSAccessibility.Role> = [.textField, .textArea, .comboBox, .slider, .dateField, .timeField, .dateTimeAreaRole, .incrementor, .colorWell]
     private static let contentEditableRoles: Set<NSAccessibility.Role> = [.group, .webAreaRole, .unknown]
 
-    package func snapshot(
-        requesting request: AXElementRequest = .standard, known: AXElementFacts? = nil
-    ) -> (answer: AXError, element: AccessibilityElement, handles: [AXUIElement], facts: AXElementFacts?) {
-        let id = AccessibilityElement.ID(rawValue: 0)
-        let read = attributeBatch(request.attributes(for: known?.role))
-        let values = read.values
-        let role = values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)) ?? known?.role
-        let subrole = values[.subrole]?.text.map(NSAccessibility.Subrole.init(rawValue:))
-        let performable: (answer: AXError, actions: [NSAccessibility.Action]) =
-            switch (read.answer, request.includeActions, known) {
-            case (.success, true, let known?): (.success, known.actions)
-            case (.success, true, nil): actions()
-            case (.success, false, _): (.success, [])
-            case (let refused, _, _): (refused, [])
-            }
-        let described: [NSAccessibility.Action: String] =
-            switch (request.includeActions, known) {
-            case (true, let known?): known.descriptions
-            case (true, nil): actionDescriptions(for: performable.actions.filter { action in action.description == action.rawValue })
-            case (false, _): [:]
-            }
-        let checkSettable =
-            role.map(Self.valueEditableRoles.contains) == true || subrole == .secureTextField || values[.editableAncestor]?.element != nil
+    public func snapshot(requesting request: Request = .standard) -> Read { snapshot(requesting: request, known: nil).read }
+
+    func snapshot(requesting request: Request, known: Facts?) -> (read: Read, facts: Facts?) {
+        let attributes = attributes(request.attributes(for: known?.role))
+        let values = attributes.values
+        let role = values.role ?? known?.role
+        let isAsked = { (detail: Details) in attributes.answer == .success && request.details.contains(detail) }
+        let isWindow = role.map(Self.windowRoles.contains) == true
+        let isEditable =
+            role.map(Self.valueEditableRoles.contains) == true || values.subrole == .secureTextField || values[.editableAncestor]?.element != nil
             || (role.map(Self.contentEditableRoles.contains) == true && values[.value] != nil)
-        let writable: (answer: AXError, settable: Bool)? = read.answer == .success && request.includeSettableValue && checkSettable ? isSettable(.value) : nil
-        let rows: (answer: AXError, count: Int)? = read.answer == .success && request.includeRowCount && role.map(Self.collectionRoles.contains) == true ? valueCount(.rows) : nil
-        let isWindowRole = role.map(Self.windowRoles.contains) == true
-        let window: (answer: AXError, window: CGWindowID?) =
-            switch (read.answer, request.includeWindowID, known, isWindowRole) {
-            case (.success, true, let known?, _): (.success, known.window)
-            case (.success, true, nil, true): drawingWindow
-            default: (.success, nil)
+        let (offered, actions): (AXError, [NSAccessibility.Action]) =
+            switch (isAsked(.actions), known) {
+            case (true, let known?): (.success, known.actions)
+            case (true, nil): names { list in unsafe AXUIElementCopyActionNames(self, &list) }
+            case (false, _): (attributes.answer, [])
             }
-        let actionsSettled = performable.answer == .success || performable.answer.isAbsent
-        let windowSettled = (request.includeWindowID || (role != nil && !isWindowRole)) && (window.answer == .success || window.answer.isAbsent)
-        let settled = request.includeActions && read.answer == .success && actionsSettled && windowSettled
-        let facts: AXElementFacts? = settled ? AXElementFacts(role: role, actions: performable.actions, descriptions: described, window: window.window) : nil
-        return (
-            read.answer,
-            AccessibilityElement(
-                id: id, values: values, actions: performable.actions, window: window.window, descriptions: described,
-                settable: writable.flatMap { writable in writable.answer == .success ? writable.settable : nil }, rows: rows.flatMap { rows in rows.answer == .success ? rows.count : nil }),
-            read.handles, facts
-        )
+        let (drawn, window): (AXError, CGWindowID?) =
+            switch (isAsked(.window), known) {
+            case (true, let known?): (.success, known.window)
+            case (true, nil) where isWindow: drawingWindow
+            case (true, nil), (false, _): (.success, nil)
+            }
+        let undescribed: [NSAccessibility.Action] = actions.filter { action in action.description == action.rawValue }
+        let descriptions = isAsked(.actions) ? known?.descriptions ?? actionDescriptions(for: undescribed) : [:]
+        let settable: Bool? = isAsked(.settableValue) && isEditable ? try? isSettable(.value) : nil
+        let isCollection = role.map(Self.collectionRoles.contains) == true
+        let rows: Int? = isAsked(.rowCount) && isCollection ? try? count(of: .rows) : nil
+        let element = AccessibilityElement(id: AXElementHandle(self), values: values, actions: actions, window: window, descriptions: descriptions, settable: settable, rows: rows)
+        let placed = request.details.contains(.window) || (role != nil && !isWindow)
+        let answers: [AXError] = [offered, drawn]
+        let isAnswered = answers.allSatisfy { answer in answer == .success || answer.isAbsent }
+        let isSettled = isAsked(.actions) && placed && isAnswered
+        return (Read(element: element, attributes: attributes), isSettled ? Facts(role: role, actions: actions, descriptions: element.descriptions, window: window) : nil)
     }
 }

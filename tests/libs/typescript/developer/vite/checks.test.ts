@@ -68,6 +68,20 @@ test('accepts the warnings a project allows and no other', async ({ project: { b
     await expect(bundle({ 'entry.js': "import './other.js';", 'other.js': EVAL['entry.js'] }, { plugins: [allowing] })).rejects.toMatchObject({ errors: [{ code: 'EVAL' }] });
 });
 
+test('refuses a warning Vite prints itself, and passes the one a project allows', async ({ project: { bundle } }) => {
+    const files = { 'entry.js': "console.log(new URL('./absent.png', import.meta.url).href);" };
+
+    await expect(bundle(files, { plugins: [checks()] })).rejects.toThrow('./absent.png');
+    await expect(bundle(files, { plugins: [checks({ allow: ({ message }) => message.includes('./absent.png') })] })).resolves.toHaveLength(1);
+});
+
+test('judges the bundle of a worker as it judges the build that starts it', async ({ project: { bundle } }) => {
+    const starting = (worker: string) => ({ ...OFFENCES[0]?.library('node_modules/library'), 'entry.js': "new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });", 'worker.js': worker });
+
+    await expect(bundle(starting("import './node_modules/library/index.js';"), { plugins: [checks()] })).resolves.toHaveLength(2);
+    await expect(bundle(starting(EVAL['entry.js']), { plugins: [checks()] })).rejects.toThrow('[EVAL]');
+});
+
 test.for([
     { level: 'the build', config: { build: UNCHECKED } },
     { level: 'one environment', config: { environments: { client: { build: UNCHECKED } } } },

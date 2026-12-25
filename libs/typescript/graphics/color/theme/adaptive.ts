@@ -5,7 +5,7 @@ import { Color } from '#/color';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class AdaptiveColor extends Schema.Class<AdaptiveColor, { readonly brand: unique symbol }>('AdaptiveColor')({ light: Color, dark: Color }) {
-    static readonly Input = Schema.Union([Schema.toType(AdaptiveColor), Schema.Struct({ light: Color.FromInput, dark: Color.FromInput }), Color.FromInput]).pipe(
+    static readonly Input = Schema.Union([Schema.toType(AdaptiveColor), Schema.Struct({ light: Color.Input, dark: Color.Input }), Color.Input]).pipe(
         Schema.decodeTo(Schema.toType(AdaptiveColor), { decode: SchemaGetter.transform((input) => ('light' in input ? AdaptiveColor.of(input.light, input.dark) : AdaptiveColor.of(input))), encode: SchemaGetter.passthrough() }),
     );
 

@@ -1,78 +1,74 @@
 public import AppKit
 private import Concurrency
-internal import Desktop
-internal import QuartzCore
+public import Desktop
+internal import MemberwiseInit
+internal import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum PanelDismissReason: Hashable, Sendable {
-    case programmatic
-    case resignedKey
-    case outsideClick
-    case escapeKey
-    case closed
-}
-
-@MainActor public struct SurfacePanelPresenter {
+@MemberwiseInit(.public) @MainActor public struct PanelHost {
     public static let live = Self(
         activateApplication: {
             let previous = NSWorkspace.shared.frontmostApplication
             NSApp.activate()
             return previous
-        }, yieldActivation: { application in NSApp.yieldActivation(to: application) },
+        },
+        returnActivation: { application in
+            NSApp.yieldActivation(to: application)
+            _ = application.activate(from: .current)
+        },
         present: { panel, profile in
-            switch profile {
-            case let profile where profile.allowsKeyWindow && profile.takesKeyOnPresentation: panel?.makeKeyAndOrderFront(nil)
-            default: panel?.orderFrontRegardless()
+            switch profile.keyFocus {
+            case .whenShown: panel?.makeKeyAndOrderFront(nil)
+            case .whenNeeded, .never: panel?.orderFrontRegardless()
             }
         }, dismiss: { panel in panel?.orderOut(nil) })
 
     public static let headless = Self(offscreen: .detached)
 
-    public let offscreen: WindowState?
-    public var activateApplication: @MainActor () -> NSRunningApplication?
-    public var yieldActivation: @MainActor (NSRunningApplication) -> Void
-    public var present: @MainActor (SurfacePanelWindow?, PanelProfile) -> Void
-    public var dismiss: @MainActor (SurfacePanelWindow?) -> Void
+    public var offscreen: WindowState? = nil
+    public var makeWindow: @MainActor (PanelProfile) -> SurfacePanelWindow = { SurfacePanelWindow(contentRect: .zero, styleMask: $0.styleMask, backing: .buffered, defer: false) }
+    public var bindSpace: @MainActor (SurfacePanelWindow) -> Void = { _ in }
+    public var activateApplication: @MainActor () -> NSRunningApplication? = { nil }
+    public var returnActivation: @MainActor (NSRunningApplication) -> Void = { _ in }
+    public var present: @MainActor (SurfacePanelWindow?, PanelProfile) -> Void = { _, _ in }
+    public var dismiss: @MainActor (SurfacePanelWindow?) -> Void = { _ in }
+    public var answer: (@MainActor (NSAlert) async -> NSApplication.ModalResponse)? = nil
+}
 
-    public init(
-        offscreen: WindowState? = nil, activateApplication: @escaping @MainActor () -> NSRunningApplication? = { nil }, yieldActivation: @escaping @MainActor (NSRunningApplication) -> Void = { _ in },
-        present: @escaping @MainActor (SurfacePanelWindow?, PanelProfile) -> Void = { _, _ in }, dismiss: @escaping @MainActor (SurfacePanelWindow?) -> Void = { _ in }
-    ) {
-        self.offscreen = offscreen
-        self.activateApplication = activateApplication
-        self.yieldActivation = yieldActivation
-        self.present = present
-        self.dismiss = dismiss
-    }
+@MainActor public struct DismissPanelAction {
+    fileprivate let perform: @MainActor ((@MainActor () -> Void)?) -> Void
+
+    public func callAsFunction(then next: (@MainActor () -> Void)? = nil) { perform(next) }
 }
 
 @MainActor @Observable private final class SurfacePanelContentBox<Content: View> {
-    var content: Content
+    let standing: Content?
+    var shown: Content?
     var windowScope: WindowScope?
     var notchBehavior: NotchBehavior?
-    var notchOutline: NotchIslandShape?
-    var notchOffset: CGFloat = 0
-    var notchKeepsContentVisible = true
+    let transition: SurfaceTransitionConfiguration?
     var effectiveCornerRadii: RectangleCornerRadii?
     var isPinned = false
+    var isWhole = false
 
     var theme: Theme
     var profile: PanelProfile
 
-    init(content: Content, theme: Theme, profile: PanelProfile) {
-        self.content = content
+    init(content: Content?, theme: Theme, profile: PanelProfile, transition: SurfaceTransitionConfiguration?) {
+        standing = content
+        self.transition = transition
         self.theme = theme
         self.profile = profile
     }
 
-    var panelTheme: Theme { windowScope?.panelTheme ?? theme }
+    var panelTheme: Theme { windowScope?.environment.theme ?? theme }
 
     func chrome(reduceTransparency: Bool) -> (resolved: PanelChromeConfiguration, native: PanelChromeConfiguration?) {
         let theme = panelTheme
         let chrome = profile.chrome.resolved(in: theme)
-        return (chrome, notchOutline == nil && chrome.usesNativeGlass(in: theme, reduceTransparency: reduceTransparency) ? chrome : nil)
+        return (chrome, notchBehavior == nil && chrome.usesNativeGlass(in: theme, reduceTransparency: reduceTransparency) ? chrome : nil)
     }
 }
 
@@ -83,184 +79,230 @@ private struct SurfacePanelRootView<Content: View>: View {
     let overlays: OverlayController
     let sleepGate: SurfaceSleepGate
     let windowObserver: WindowObserver
+    let presentation: Binding<Bool>
+    let dismissal: DismissPanelAction
     let pin: Binding<Bool>
     var availableSize: CGSize?
 
     let onChromeChange: @MainActor (PanelChromeConfiguration?) -> Void
     let onDirectionChange: @MainActor () -> Void
+    let onEditingRegionChange: @MainActor (CGRect?) -> Void
 
     var body: some View {
         let scope = box.windowScope
-        let direction = scope?.layoutDirection ?? layoutDirection
+        let direction = scope?.environment.layoutDirection ?? layoutDirection
         let theme = box.panelTheme
         let (chrome, native) = box.chrome(reduceTransparency: reduceTransparency)
         let allowsGlass = theme.surface.usesGlass(reduceTransparency: reduceTransparency)
-        let notch = box.notchOutline
         let drawsSurface = native == nil && chrome.glassStyle != nil
-        let customGlass = allowsGlass ? theme.surface[chrome.role] : nil
+        let layer = theme.surface[keyPath: chrome.layer]
+        let customGlass = allowsGlass ? layer.glass : nil
         let resolvedRadii = box.effectiveCornerRadii ?? chrome.resolvedCornerRadii(in: theme, direction: direction)
         let containerShape = UnevenRoundedRectangle(cornerRadii: resolvedRadii, style: .continuous)
+        let isGlass = allowsGlass && (native != nil || drawsSurface || box.notchBehavior?.stage == .open)
         let surfaceOutline = chrome.outline(in: direction)
         let heldHeight: CGFloat? = box.profile.sizing == .tallest ? .infinity : nil
-        let rooted = WindowRoot(overlays: overlays) { panelContent(in: direction) }.frame(maxHeight: heldHeight, alignment: .top).background {
-            switch (drawsSurface, customGlass, notch) {
-            case (true, let treatment?, _):
-                let glass = treatment.interactive(chrome.interaction == .interactive)
+        let clip = drawsSurface && customGlass == nil ? AnyShape(surfaceOutline) : AnyShape(Rectangle())
+        let isPinnable = box.profile.allowsPinning
+        let takesKey = box.profile.keyFocus == .whenShown
+        let rooted = WindowRoot(overlays: overlays) {
+            panelContent.environment(\.isOnGlass, isGlass).fixedSize(horizontal: box.isWhole, vertical: box.isWhole).frame(
+                maxWidth: box.isWhole ? .infinity : nil, maxHeight: box.isWhole ? .infinity : nil, alignment: .top)
+        }.frame(maxHeight: heldHeight, alignment: .top).background {
+            switch (drawsSurface, customGlass) {
+            case (true, let treatment?):
+                let glass = treatment.interactive(chrome.isInteractive == true)
                 Color.clear.glassEffect(chrome.tint.map { glass.tint($0) } ?? glass, in: surfaceOutline)
-            case (true, nil, _): surfaceOutline.fill(theme.colors[chrome.role.opaqueBacking]).overlay { chrome.tint.map { surfaceOutline.fill($0) } }
-            case (false, _, let notch?): Color.clear.surface(.notchBezel(box.notchKeepsContentVisible ? .expanded : .compact), in: notch).allowsHitTesting(false)
-            default: EmptyView()
+            case (true, nil): surfaceOutline.fill(theme.colors[layer.opaqueFill]).overlay { chrome.tint.map { surfaceOutline.fill($0) } }
+            case (false, _): EmptyView()
             }
         }
-        return Group {
-            switch (notch, drawsSurface && customGlass == nil) {
-            case (let notch?, _): rooted.clipShape(notch)
-            case (nil, true): rooted.clipShape(surfaceOutline)
-            case (nil, false): rooted
-            }
-        }.modifier(PanelDragModifier(isEnabled: box.profile.allowsPinning, shape: containerShape)).containerShape(containerShape).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(
-            box.profile.motionPolicy
-        ).environment(\.theme, theme).onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(
-            \.windowObserver, windowObserver
-        ).modifier(WindowStateBridge(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(\.panelPin, box.profile.allowsPinning ? pin : nil).onChange(of: direction)
-        { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
+        return rooted.modifier(EditingRegionReader(report: onEditingRegionChange)).clipShape(clip).contentShape(containerShape).gesture(WindowDragGesture(), isEnabled: isPinnable)
+            .allowsWindowActivationEvents(isPinnable ? true : nil).containerShape(containerShape).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(box.profile.motionPolicy).environment(
+                \.theme, theme
+            ).transformEnvironment(\.appearsActive) { isActive in isActive = isActive || !takesKey }.onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(
+                \.renderActivity, sleepGate.activity
+            ).environment(\.windowObserver, windowObserver).modifier(WindowActivity(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(
+                \.panelPin, isPinnable ? pin : nil
+            ).environment(\.panelPresentation, presentation).environment(\.dismissPanel, dismissal).onChange(of: direction) { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
     }
 
-    @ContentBuilder private func panelContent(in direction: LayoutDirection) -> some View {
+    @ContentBuilder private var panelContent: some View {
         switch box.notchBehavior {
-        case nil: box.content
-        case let behavior?:
-            let geometry = behavior.state.geometry
-            NotchCompanionLayerLayout(geometry: geometry, notchOffset: box.notchOffset, spacing: box.panelTheme.spacing.sm, direction: direction) { box.content }.environment(behavior)
-                .accessibilityHidden(!box.notchKeepsContentVisible)
+        case let behavior?: NotchIsland(behavior: behavior, overlays: overlays, transition: box.transition, content: box.shown ?? box.standing).environment(behavior)
+        case nil: box.shown ?? box.standing
         }
     }
 }
 
-private struct PanelDragModifier<Region: Shape>: ViewModifier {
-    let isEnabled: Bool
-    let shape: Region
+private struct EditingRegionReader: ViewModifier {
+    let report: @MainActor (CGRect?) -> Void
 
-    @ContentBuilder func body(content: Content) -> some View {
-        switch isEnabled {
-        case true: content.contentShape(shape).gesture(WindowDragGesture()).allowsWindowActivationEvents()
-        case false: content
+    func body(content: Content) -> some View {
+        content.backgroundPreferenceValue(EditingRegionKey.self) { region in GeometryReader { proxy in Color.clear.onChange(of: region.map { proxy[$0] }, initial: true) { _, frame in report(frame) } }
         }
+    }
+}
+
+@MainActor private final class Showing: Equatable {
+    struct Anchor {
+        weak var view: NSView?
+        weak var host: NSWindow?
+        let window: WindowObservation
+        let scroll: NotificationCenter.ObservationToken?
+    }
+
+    struct FocusTarget {
+        weak var window: NSWindow?
+        weak var responder: NSView?
+    }
+
+    var window: WindowObservation?
+    var anchor: Anchor?
+    var focusLoss: NotificationCenter.ObservationToken?
+    var inputs: [EventMonitor] = []
+    var focusCheck: Task<Void, Never>? { didSet { oldValue?.cancel() } }
+    var activity: Task<Void, Never>? { didSet { oldValue?.cancel() } }
+    var returnsFocus: FocusTarget?
+    var returnsTo: NSRunningApplication?
+    var notchPin: NotchSurfacePin?
+    var notchLane: Overlay.Hold?
+    var afterward: [@MainActor () -> Void] = []
+
+    init(after previous: Showing?) { (returnsFocus, returnsTo) = (previous?.returnsFocus, previous?.returnsTo) }
+
+    isolated deinit {
+        focusCheck?.cancel()
+        activity?.cancel()
+    }
+
+    nonisolated static func == (lhs: Showing, rhs: Showing) -> Bool { lhs === rhs }
+
+    func stopInput() { (focusCheck, focusLoss, inputs) = (nil, nil, []) }
+
+    func detach() {
+        (window, anchor) = (nil, nil)
+        stopInput()
+    }
+
+    func holdNotchLane(_ isHeld: Bool, in overlays: OverlayController) {
+        switch (isHeld, notchLane == nil) {
+        case (true, true): notchLane = overlays.reserve(.notch, priority: .max)
+        case (false, false): notchLane = nil
+        case (true, false), (false, true): break
+        }
+    }
+
+    func finish() {
+        let actions = afterward
+        afterward = []
+        actions.forEach { $0() }
     }
 }
 
 @MainActor @Observable public final class SurfacePanel<Content: View> {
     private enum Phase: Equatable {
         case hidden
-        case presented(UUID)
-        case leaving(UUID, PanelDismissReason)
+        case presented(Showing)
+        case leaving(Showing, DismissReason)
+
+        var showing: Showing? {
+            switch self {
+            case .hidden: nil
+            case .presented(let showing), .leaving(let showing, _): showing
+            }
+        }
     }
 
     private enum Source {
         case placement(PanelPlacement, size: CGSize?, screen: NSScreen?)
+        case view(@MainActor () -> NSView?, @MainActor (CGRect) -> PanelPlacement, size: CGSize?)
         case control(@MainActor () -> NSControl?, anchor: PanelPlacement.StatusAnchor?)
 
         var explicitSize: CGSize? {
             switch self {
-            case .placement(_, let size, _): size.flatMap { $0.isPositiveFinite ? $0 : nil }
+            case .placement(_, let size, _), .view(_, _, let size): size.flatMap { $0.isPositiveFinite ? $0 : nil }
             case .control: nil
             }
         }
 
         var fitsContent: Bool {
             switch self {
-            case .placement(.notch, _, _): true
-            case .placement, .control: explicitSize == nil
+            case .placement(.notch, _, _): false
+            case .placement, .view, .control: explicitSize == nil
             }
         }
 
         var screen: NSScreen? {
             switch self {
             case .placement(_, _, let screen): screen
-            case .control: nil
+            case .view, .control: nil
             }
         }
-    }
 
-    private struct FocusTarget {
-        weak var window: NSWindow?
-        weak var responder: NSView?
+        @MainActor var anchor: NSView? {
+            switch self {
+            case .view(let view, _, _): view()
+            case .placement, .control: nil
+            }
+        }
     }
 
     public let overlays: OverlayController
     private var phase: Phase = .hidden
     public private(set) var panelWindow: SurfacePanelWindow?
     private var offscreenFrame: CGRect?
+    @ObservationIgnored private var resizeTarget: CGRect?
     private var glassView: SurfaceGlassView?
     let sleepGate: SurfaceSleepGate
     public private(set) var notchBehavior: NotchBehavior?
 
-    public var onDismiss: (@MainActor (PanelDismissReason) -> Void)?
+    public var onDismiss: (@MainActor (DismissReason) -> Void)?
     public var onClickOutsideTextInput: (@MainActor () -> Void)?
-    public var onInteractiveDismissRequest: (@MainActor (PanelDismissReason) -> Void)?
+    public var onInteractiveDismissRequest: (@MainActor (DismissReason) -> Void)?
     public var onPinChanged: (@MainActor (Bool) -> Void)?
-    public var onMonitoringFailure: (@MainActor (SurfaceMonitoringFailure) -> Void)? {
+    public var onMonitoringFailure: (@MainActor (DesktopError) -> Void)? {
         get { sleepGate.onFailure }
         set { sleepGate.onFailure = newValue }
     }
     package var onPresented: (@MainActor () -> Void)?
     package var onPresentationChanged: (@MainActor (Bool) -> Void)?
+    package var didChangePin: (@MainActor (Bool) -> Void)?
     package var ignoresOutsideClick: (@MainActor (NSEvent) -> Bool)?
 
     private let contentBox: SurfacePanelContentBox<Content>
-    private let makePanel: (@MainActor () -> SurfacePanelWindow)?
-    private let spaceBinder: @MainActor @Sendable (NSWindow) -> Void
-    private let presenter: SurfacePanelPresenter
+    private let host: PanelHost
     private let transitionAnimator = SurfaceTransitionAnimator()
-    private let transitionConfiguration: SurfaceTransitionConfiguration?
     private var hostingView: RegionHostingView<SurfacePanelRootView<Content>>?
     private var dragOverlayView: DragInterceptingView?
     private var source: Source?
-    private var fittedSize: CGSize?
-    private var observation: WindowObservation?
-    private var inputMonitors: [EventMonitor] = []
-    private var childFocusObservation: NotificationCenter.ObservationToken?
-    private var focusCheck: Task<Void, Never>?
+    private var fittedSize = FittedSize()
+    private let epoch = ContinuousClock.now
+    private var focusInput: FocusModalityTracker?
     weak var focusOwner: NSWindow?
-    private var pendingFocusRestore: FocusTarget?
-    private var previousActiveApplication: NSRunningApplication?
-    private var notchRegion: CGRect?
-    private var notchAnimation: FramePacer?
-    private var notchDynamics: SecondOrderDynamics.State<AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>>>?
-    private var notchKeyboardPin: NotchSurfacePin?
-    private var activityTask: Task<Void, Never>?
     private var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
 
     public init(
         profile: PanelProfile = .popover, theme: Theme = .system, transitionConfiguration: SurfaceTransitionConfiguration? = nil, notchBehavior: NotchBehavior? = nil,
-        overlays: OverlayController? = nil, makePanel: (@MainActor () -> SurfacePanelWindow)? = nil, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
-        presenter: SurfacePanelPresenter = .live, @ContentBuilder content: () -> Content
+        overlays: OverlayController? = nil, host: PanelHost = .live, @ContentBuilder content: () -> Content? = { Content?.none }
     ) {
-        self.transitionConfiguration = transitionConfiguration
-        sleepGate = SurfaceSleepGate(initialState: SurfaceSleepState(isWindowOccluded: true, requestedThrottleHz: profile.renderThrottleHz))
-        self.notchBehavior = notchBehavior ?? (profile.archetype == .notch ? NotchBehavior() : nil)
-        self.makePanel = makePanel
-        self.overlays = overlays ?? OverlayController(windowSpaceBinder: spaceBinder, panelHost: presenter.offscreen == nil ? .live : .headless())
-        self.spaceBinder = spaceBinder
-        self.presenter = presenter
-        self.contentBox = SurfacePanelContentBox(content: content(), theme: theme, profile: profile)
-        switch overlays {
-        case nil: self.overlays.observeSleepGate(sleepGate)
-        case .some: break
-        }
+        sleepGate = SurfaceSleepGate(initialState: SurfaceSleepState(staysAboveLockScreen: profile.staysAboveLockScreen, isWindowOccluded: true, requestedThrottleHz: profile.renderThrottleHz))
+        self.notchBehavior = notchBehavior
+        self.overlays = overlays ?? OverlayController(host: host)
+        self.host = host
+        self.contentBox = SurfacePanelContentBox(content: content(), theme: theme, profile: profile, transition: transitionConfiguration)
+        self.overlays.onCardsMoved = { [weak self] in self?.admitPointer() }
     }
 
     isolated deinit {
-        activityTask.take()?.cancel()
         transitionAnimator.cancel()
-        tearDownMonitorsAndObservers()
         stopNotchMonitoring()
         switch phase {
         case .presented, .leaving:
             let previous = panelWindow.flatMap { relinquishedActivation(of: $0, reason: .programmatic) }
             panelWindow?.attachedSheet.map { panelWindow?.endSheet($0, returnCode: .abort) }
-            presenter.dismiss(panelWindow)
-            previous.map(presenter.yieldActivation)
+            host.dismiss(panelWindow)
+            previous.map(host.returnActivation)
         case .hidden: break
         }
         sleepGate.performTeardown()
@@ -272,9 +314,18 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         set { contentBox.theme = newValue }
     }
     public var isPresented: Bool {
-        switch phase {
-        case .presented: true
-        case .hidden, .leaving: false
+        get {
+            switch phase {
+            case .presented: true
+            case .hidden, .leaving: false
+            }
+        }
+        set {
+            switch (newValue, isPresented) {
+            case (true, false): show()
+            case (false, true): dismiss()
+            case (true, true), (false, false): break
+            }
         }
     }
     public var isPinned: Bool {
@@ -285,6 +336,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
             default:
                 contentBox.isPinned = newValue
                 reconfigure()
+                didChangePin?(newValue)
                 onPinChanged?(newValue)
             }
         }
@@ -296,32 +348,37 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         case .hidden, .presented: profile.ignoresMouseEvents
         }
     }
-    public var frame: CGRect? { panelWindow?.frame ?? offscreenFrame }
+    public var frame: CGRect? { resizeTarget ?? panelWindow?.frame ?? offscreenFrame }
 
     package var inheritedScope: WindowScope? {
         get { contentBox.windowScope }
         set { contentBox.windowScope = newValue }
     }
 
-    private var motionPolicy: MotionPolicy {
-        let system: MotionPolicy = presenter.offscreen != nil ? .disabled : NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .reduced : .system
-        return max(system, profile.motionPolicy, inheritedScope?.requestedPanelMotion ?? .system)
+    private var motionPolicy: Motion.Policy {
+        let system: Motion.Policy = host.offscreen != nil ? .disabled : NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .reduced : .system
+        return max(system, profile.motionPolicy, inheritedScope?.motionPolicy ?? .system)
+    }
+
+    private var direction: LayoutDirection {
+        inheritedScope?.environment.layoutDirection ?? (host.offscreen == nil && NSApplication.shared.userInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight)
     }
 
     private var anchorsTransitionAtTop: Bool {
         switch source {
         case .control, nil: true
-        case .placement: contentBox.notchBehavior != nil
+        case .placement, .view: contentBox.notchBehavior != nil
         }
     }
 
-    private var resolvedTransition: SurfaceTransitionConfiguration { .resolved(for: motionPolicy, scale: contentBox.panelTheme.motion, configuration: transitionConfiguration) }
+    private var resolvedTransition: SurfaceTransitionConfiguration { .resolved(for: motionPolicy, scale: contentBox.panelTheme.motion, configuration: contentBox.transition) }
 
     // --- [CONTENT]
 
-    public func updateContent(_ content: Content) { contentBox.content = content }
-
-    public func installDragOverlay(_ configure: @MainActor (DragInterceptingView) -> Void) {
+    public func installDragOverlay(
+        for types: [NSPasteboard.PasteboardType], accepts: @escaping @MainActor (any NSDraggingInfo) -> NSDragOperation, updates: (@MainActor (any NSDraggingInfo) -> NSDragOperation)? = nil,
+        onEnd: (@MainActor (_ sequence: Int, _ accepted: Bool) -> Void)? = nil, performs: @escaping @MainActor (any NSDraggingInfo) -> Bool
+    ) {
         ensureWindow()?.contentView.map { root in
             let overlay =
                 dragOverlayView
@@ -330,16 +387,18 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
                     created.autoresizingMask = [.width, .height]
                     created.holdOpen = { [weak self] in
                         switch self {
-                        case let owner? where owner.profile.notchPresentation == .onHover: owner.contentBox.notchBehavior?.acquirePin()
+                        case let owner? where owner.profile.notchPresentation != .expanded: owner.contentBox.notchBehavior?.acquirePin()
                         default: nil
                         }
                     }
-                    created.refreshPointer = { [weak self] in self?.refreshPointer() }
+                    created.refreshPointer = { [weak self] in self?.followPointer() }
                     root.addSubview(created, positioned: .above, relativeTo: nil)
                     dragOverlayView = created
                     return created
                 }()
-            configure(overlay)
+            overlay.unregisterDraggedTypes()
+            overlay.registerForDraggedTypes(types)
+            (overlay.acceptsDrop, overlay.updatesDrop, overlay.performsDrop, overlay.onDragEnded) = (accepts, updates, performs, onEnd)
         }
     }
 
@@ -359,14 +418,20 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    package func show(openingEvent: NSEvent? = nil, input: FocusInputEvent? = nil) {
+    public func show(at placement: PanelPlacement, size: CGSize? = nil, referenceScreen: NSScreen? = nil, @ContentBuilder content: () -> Content) {
+        contentBox.shown = content()
+        show(at: placement, size: size, referenceScreen: referenceScreen)
+    }
+
+    package func show(pressedAt point: CGPoint? = nil, input: FocusInputEvent? = nil) {
         switch source {
         case .control(let control, _) where !isPresented: source = .control(control, anchor: nil)
         default: break
         }
-        switch (refit(openingEvent: openingEvent), panelWindow) {
+        switch (refit(pressedAt: point), panelWindow) {
         case (.some, let panel?) where !isPresented:
-            input.map { FocusModalityTracker.for(panel).record($0) }
+            focusInput = .for(panel)
+            input.map { focusInput?.record($0) }
             let keyboard = input == .keyDown || input == .accessibilityFocus
             present(panel, explicitKeyboardRequest: keyboard)
             switch panel.firstResponder {
@@ -390,7 +455,9 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         let request: Source? =
             switch placement {
             case .frame(let frame): frame.isFiniteNonEmpty ? .placement(placement, size: frame.size, screen: referenceScreen) : nil
-            case .cursor(nil, let offset): presenter.offscreen == nil ? .placement(.cursor(at: NSEvent.mouseLocation, offset: offset), size: size, screen: referenceScreen) : nil
+            case .cursor(nil, let offset): host.offscreen == nil ? .placement(.cursor(at: NSEvent.mouseLocation, offset: offset), size: size, screen: referenceScreen) : nil
+            case .beside(let view, let edge, let alignment, let margin, let flips):
+                .view({ [weak view] in view }, { .anchored(rect: $0, edge: edge, alignment: alignment, margin: margin, flipIfOverflow: flips) }, size: size)
             case .notch: .placement(placement, size: size, screen: referenceScreen ?? (isPresented ? source?.screen : nil))
             default: .placement(placement, size: size, screen: referenceScreen)
             }
@@ -400,12 +467,12 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    @discardableResult package func refit(openingEvent: NSEvent? = nil) -> CGRect? {
+    @discardableResult package func refit(pressedAt point: CGPoint? = nil) -> CGRect? {
         let wasNotch = contentBox.notchBehavior != nil
         switch source {
-        case .placement(.notch(let geometry, let bleed), let size, let screen): fitNotch(geometry, bleed: bleed, size: size, screen: screen)
+        case .placement(.notch(let choice, let bleed), let size, let screen): fitNotch(on: choice, bleed: bleed, size: size, screen: screen)
         case .some:
-            switch fitting(openingEvent: openingEvent) {
+            switch fitting(pressedAt: point) {
             case let fitting?:
                 detachNotch()
                 applyFitting(fitting, to: ensureWindow(availableSize: fitting.availableSize))
@@ -416,40 +483,67 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         switch contentBox.notchBehavior {
         case let behavior where isPresented && panelWindow != nil && wasNotch != (behavior != nil):
             behavior?.startMonitoring(pointer: .owner)
-            attachLifecycleMonitors()
+            phase.showing.map(attachLifecycleMonitors)
         default: break
         }
+        followAnchor()
         return frame
     }
 
-    private func fitting(openingEvent: NSEvent?) -> PanelPlacementResolver.Fitting? {
+    private func followAnchor() {
+        let showing = isPresented ? phase.showing : nil
+        let view = showing == nil ? nil : source?.anchor
+        switch (view, view.flatMap { unsafe $0.window }) {
+        case (let view?, let window?) where view === showing?.anchor?.view && window === showing?.anchor?.host: break
+        case (let view?, let window?):
+            showing?.anchor = Showing.Anchor(
+                view: view, host: window,
+                window: WindowObservation(for: window) { [weak self] event, _ in
+                    switch event {
+                    case .moved, .resized, .changedScreen: self?.refit()
+                    default: break
+                    }
+                }, scroll: view.enclosingScrollView.map { scroll in NotificationCenter.default.addObserver(of: scroll.contentView as NSView, for: .boundsDidChange) { [weak self] _ in self?.refit() } }
+            )
+        case (_, nil), (nil, _): showing?.anchor = nil
+        }
+    }
+
+    private func fitting(pressedAt point: CGPoint?) -> PanelPlacementResolver.Fitting? {
         switch (source, frame) {
-        case (_, let frame?) where isPinned && isPresented: return PanelPlacementResolver.detached(frame, availableSize: hostingView?.rootView.availableSize, offscreen: presenter.offscreen)
+        case (_, let frame?) where isPinned && isPresented: return PanelPlacementResolver.detached(frame, availableSize: hostingView?.rootView.availableSize, offscreen: host.offscreen)
         case (.control(let control, var anchor), _):
-            let fitting = PanelPlacementResolver.below(control(), retaining: &anchor, openingEvent: openingEvent)
+            let fitting = PanelPlacementResolver.below(control(), retaining: &anchor, pressedAt: point)
             source = .control(control, anchor: anchor)
             return fitting
+        case (.view(let view, let placement, _), _):
+            return view().flatMap { view in
+                (unsafe view.window).flatMap { window in
+                    PanelPlacementResolver.fitting(
+                        placement(window.convertToScreen(view.convert(view.bounds, to: nil))), referenceScreen: window.screen, direction: direction, constrained: profile.constrainToVisibleFrame,
+                        offscreen: host.offscreen)
+                }
+            }
         case (.placement(let placement, _, let screen), _):
-            let direction: LayoutDirection =
-                inheritedScope?.layoutDirection ?? (presenter.offscreen == nil && NSApplication.shared.userInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight)
-            return PanelPlacementResolver.fitting(placement, referenceScreen: screen, direction: direction, constrained: profile.constrainToVisibleFrame, offscreen: presenter.offscreen)
+            return PanelPlacementResolver.fitting(placement, referenceScreen: screen, direction: direction, constrained: profile.constrainToVisibleFrame, offscreen: host.offscreen)
         case (nil, _): return nil
         }
     }
 
     private func fitContent() {
-        let measured = source?.fitsContent == true ? measuredPanelSize : fittedSize
+        let next = followedSize(within: hostingView?.rootView.availableSize)
         switch phase {
-        case .presented where measured != fittedSize && notchAnimation == nil: refit()
-        case .hidden where measured != nil && measured != fittedSize && contentBox.notchBehavior == nil: refit()
-        case .hidden, .presented, .leaving: break
+        case _ where next.value == fittedSize.value: fittedSize = next
+        case .presented: refit()
+        case .hidden where next.value != nil: refit()
+        case .hidden, .leaving: break
         }
     }
 
     private func applyFitting(_ fitting: PanelPlacementResolver.Fitting, to window: SurfacePanelWindow?) {
         measure(within: fitting.availableSize)
         let heldHeight = profile.sizing == .tallest && isPresented ? frame?.height ?? 0 : 0
-        let size = source?.explicitSize ?? fittedSize.map { CGSize(width: $0.width, height: max($0.height, heldHeight)) } ?? contentBox.panelTheme.panels.fallbackSize
+        let size = source?.explicitSize ?? fittedSize.value.map { CGSize(width: $0.width, height: max($0.height, heldHeight)) } ?? contentBox.panelTheme.panels.fallbackSize
         applyFrame(fitting.frame(size), to: window)
     }
 
@@ -458,18 +552,49 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         case let host? where host.rootView.availableSize != size: host.rootView.availableSize = size
         default: break
         }
-        fittedSize = source?.fitsContent == true ? measuredPanelSize : nil
+        fittedSize = followedSize(within: size)
+        let ideal = hostingView?.intrinsicContentSize
+        let isWhole = source?.fitsContent == true && profile.sizing != .tallest && ideal.map { ideal in ideal.width <= size?.width ?? .infinity && ideal.height <= size?.height ?? .infinity } == true
+        switch contentBox.isWhole {
+        case isWhole: break
+        default: contentBox.isWhole = isWhole
+        }
     }
 
-    private var measuredPanelSize: CGSize? { hostingView.map(\.intrinsicContentSize).flatMap { $0.isPositiveFinite ? $0 : nil } }
+    private func followedSize(within room: CGSize?) -> FittedSize {
+        switch (source, hostingView?.intrinsicContentSize) {
+        case (let source?, let measured?) where source.fitsContent && measured.isPositiveFinite:
+            var size = fittedSize
+            size.follow(measured, within: room ?? (panelWindow?.screen ?? .main)?.frame.size, at: epoch.duration(to: .now))
+            return size
+        case (.some, _), (nil, _): return FittedSize()
+        }
+    }
 
     private func applyFrame(_ frame: CGRect, to window: SurfacePanelWindow?) {
         switch window {
-        case let window? where frame.isFiniteNonEmpty && window.frame != frame: window.setFrame(frame, display: false)
+        case let window? where frame.isFiniteNonEmpty && (resizeTarget ?? window.frame) != frame:
+            let resizes = isPresented && source?.fitsContent == true && (resizeTarget != nil || window.frame.size != frame.size)
+            let motion = contentBox.panelTheme.motion
+            switch resizes ? motion.animation(motion.panelResize, policy: motionPolicy, fallback: .cut) : nil {
+            case let animation?:
+                resizeTarget = frame
+                NSAnimationContext.animate(animation) {
+                    window.animator().setFrame(frame, display: false)
+                } completion: { [weak self] in
+                    switch self?.resizeTarget {
+                    case frame: self?.resizeTarget = nil
+                    default: break
+                    }
+                }
+            case nil:
+                resizeTarget = nil
+                window.setFrame(frame, display: false)
+            }
         case nil: offscreenFrame = frame.isFiniteNonEmpty ? frame : nil
         default: break
         }
-        refreshPointer()
+        admitPointer()
     }
 
     // --- [PRESENTATION]
@@ -477,43 +602,48 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     private func present(_ panel: SurfacePanelWindow?, explicitKeyboardRequest: Bool = false) {
         panel.map { window in
             configure(window)
-            spaceBinder(window)
+            (profile.keyFocus != .never && profile.installsEditMenu ? NSApplication.shared : nil)?.installEditMenu()
+            host.bindSpace(window)
             contentBox.notchBehavior?.startMonitoring(pointer: .owner)
         }
 
+        let previous = phase.showing
+        let showing = Showing(after: previous)
         switch panel == nil ? nil : focusOwner ?? NSApp?.keyWindow {
-        case let owner? where profile.allowsKeyWindow && pendingFocusRestore == nil && owner !== panel && owner.isKeyWindow:
-            pendingFocusRestore = FocusTarget(window: owner, responder: FocusRestoreStack.unwrapResponder(owner.firstResponder))
+        case let owner? where profile.keyFocus != .never && showing.returnsFocus == nil && owner !== panel && owner.isKeyWindow:
+            showing.returnsFocus = Showing.FocusTarget(window: owner, responder: FocusRestoreStack.unwrapResponder(owner.firstResponder))
         default: break
         }
-        previousActiveApplication = previousActiveApplication ?? (profile.activatesApplication ? presenter.activateApplication() : nil)
+        showing.returnsTo = showing.returnsTo ?? (profile.activatesApplication ? host.activateApplication() : nil)
 
-        let id = UUID()
         let transition = resolvedTransition
-        phase = .presented(id)
-        attachLifecycleMonitors()
+        phase = .presented(showing)
+        previous?.finish()
+        attachLifecycleMonitors(of: showing)
+        showing.holdNotchLane(foldingNotch?.stage == .open, in: overlays)
         panel.map { transitionAnimator.stage($0, for: transition) }
 
         var presentationProfile = activeProfile
-        presentationProfile.takesKeyOnPresentation = profile.takesKeyOnPresentation || explicitKeyboardRequest
-        presenter.present(panel, presentationProfile)
+        presentationProfile.keyFocus = profile.keyFocus == .whenNeeded && explicitKeyboardRequest ? .whenShown : profile.keyFocus
+        host.present(panel, presentationProfile)
+        panel?.refreshShadow()
         switch phase {
-        case .presented(id):
+        case .presented(showing):
             hostingView.map { host in
                 let observer = host.rootView.windowObserver
                 observer.synchronize()
                 sleepGate.attach(to: observer)
                 sleepGate.startMonitoring()
             }
-            startActivityObservation()
+            startActivityObservation(of: showing)
             onPresentationChanged?(true)
         default: break
         }
         switch phase {
-        case .presented(id):
+        case .presented(showing):
             transitionAnimator.animate(window: panel, phase: .opening, configuration: transition, activity: sleepGate.activity, anchorAtTop: anchorsTransitionAtTop) { [weak self] in
                 switch self?.phase {
-                case .presented(id): self?.onPresented?()
+                case .presented(showing): self?.onPresented?()
                 default: break
                 }
             }
@@ -521,65 +651,64 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    private func startActivityObservation() {
-        activityTask.take()?.cancel()
+    private func startActivityObservation(of showing: Showing) {
         let stream = sleepGate.activities()
-        activityTask = Task { @MainActor [weak self] in
-            await stream.forEach { activity in
-                switch self {
-                case let panel?:
-                    panel.transitionAnimator.updateActivity(activity)
-                    switch activity {
-                    case .paused: panel.layoutNotch(animate: false)
-                    case .active, .throttled: panel.notchAnimation?.updateActivity(activity)
-                    }
-                case nil: break
-                }
-            }
-        }
+        showing.activity = Task { @MainActor [weak self] in await stream.forEach { activity in self?.transitionAnimator.updateActivity(activity) } }
     }
 
-    public func dismiss(reason: PanelDismissReason = .programmatic, animated: Bool = true) {
+    public func dismiss(reason: DismissReason = .programmatic, animated: Bool = true) {
         switch phase {
-        case .presented(let id): leave(id: id, reason: reason, animated: animated)
-        case .leaving(let id, let pending) where reason == .closed || !animated:
+        case .presented(let showing): leave(showing, reason: reason, animated: animated)
+        case .leaving(let showing, let pending) where reason == .closed || !animated:
             transitionAnimator.cancel()
-            finishLeaving(id: id, reason: reason == .closed ? .closed : pending)
+            finishLeaving(showing, reason: reason == .closed ? .closed : pending)
         case .hidden where reason == .closed: releaseWindow()
         default: break
         }
     }
 
-    private func leave(id: UUID, reason: PanelDismissReason, animated: Bool) {
+    public func dismiss(then next: @escaping @MainActor () -> Void) {
+        switch phase {
+        case .hidden: next()
+        case .presented(let showing), .leaving(let showing, _):
+            showing.afterward.append(next)
+            dismiss()
+        }
+    }
+
+    private func leave(_ showing: Showing, reason: DismissReason, animated: Bool) {
         let pinChanged = isPinned ? onPinChanged : nil
-        phase = .leaving(id, reason)
+        phase = .leaving(showing, reason)
         contentBox.isPinned = false
         panelWindow?.ignoresMouseEvents = true
-        stopInputMonitors()
+        showing.stopInput()
         stopNotchMonitoring()
         let previous = panelWindow.flatMap { relinquishedActivation(of: $0, reason: reason) }
         onPresentationChanged?(false)
+        didChangePin?(false)
         pinChanged?(false)
         switch phase {
-        case .leaving(id, reason): panelWindow.map { restoreFocus(from: $0, reason: reason, returning: previous) }
-        default: previousActiveApplication = previousActiveApplication ?? previous
+        case .leaving(showing, reason): panelWindow.map { restoreFocus(from: $0, reason: reason, returning: previous) }
+        default: inheritActivation(previous)
         }
         switch phase {
-        case .leaving(id, reason):
+        case .leaving(showing, reason):
             let transition = animated ? resolvedTransition : .instant
             transitionAnimator.animate(window: panelWindow, phase: .closing, configuration: transition, activity: sleepGate.activity, anchorAtTop: anchorsTransitionAtTop) { [weak self] in
-                self?.finishLeaving(id: id, reason: reason)
+                self?.finishLeaving(showing, reason: reason)
             }
         default: break
         }
     }
 
-    private func relinquishedActivation(of window: SurfacePanelWindow, reason: PanelDismissReason) -> NSRunningApplication? {
-        let previous = previousActiveApplication.take()
+    private func inheritActivation(_ application: NSRunningApplication?) { phase.showing.map { showing in showing.returnsTo = showing.returnsTo ?? application } }
+
+    private func relinquishedActivation(of window: SurfacePanelWindow, reason: DismissReason) -> NSRunningApplication? {
+        let previous = phase.showing.flatMap { showing in showing.returnsTo.take() }
         let currentPID = ProcessInfo.processInfo.processIdentifier
         switch reason {
         case .outsideClick, .resignedKey: return nil
-        case .closed, .programmatic, .escapeKey:
+        case .programmatic, .escape, .backdrop, .gesture, .closed:
             return previous.flatMap { application in
                 let ownsActivation = NSWorkspace.shared.frontmostApplication?.processIdentifier == currentPID && (NSApp.keyWindow == nil || NSApp.keyWindow === window)
                 return ownsActivation && window.isOnActiveSpace && application.processIdentifier != currentPID && !application.isTerminated ? application : nil
@@ -587,12 +716,12 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    private func restoreFocus(from window: SurfacePanelWindow, reason: PanelDismissReason, returning application: NSRunningApplication?) {
-        let focus = pendingFocusRestore.take()
+    private func restoreFocus(from window: SurfacePanelWindow, reason: DismissReason, returning application: NSRunningApplication?) {
+        let focus = phase.showing.flatMap { showing in showing.returnsFocus.take() }
         var previous = application
         switch focus?.window {
         case let owner?
-        where (reason == .programmatic || reason == .escapeKey) && window.isKeyWindow && owner.isVisible && owner.canBecomeKey && owner.isOnActiveSpace && !owner.ignoresMouseEvents
+        where (reason == .programmatic || reason == .escape) && window.isKeyWindow && owner.isVisible && owner.canBecomeKey && owner.isOnActiveSpace && !owner.ignoresMouseEvents
             && owner.attachedSheet == nil:
             owner.makeKey()
             switch focus?.responder {
@@ -607,24 +736,35 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
             }
         default: break
         }
-        previous.map(presenter.yieldActivation)
+        previous.map(host.returnActivation)
     }
 
-    private func finishLeaving(id: UUID, reason: PanelDismissReason) {
+    private func yieldKeyboard(of window: NSWindow) {
+        let next = NSApp.isActive ? NSApp.orderedWindows.first { $0 !== window && $0.isVisible && $0.canBecomeKey } : nil
+        switch (window.isKeyWindow, next) {
+        case (true, let next?): next.makeKey()
+        case (true, nil): NSApp.deactivate()
+        case (false, _): break
+        }
+    }
+
+    private func finishLeaving(_ showing: Showing, reason: DismissReason) {
         switch phase {
-        case .leaving(id, _):
+        case .leaving(showing, _):
             phase = .hidden
-            activityTask.take()?.cancel()
-            tearDownMonitorsAndObservers()
+            contentBox.shown = nil
+            showing.activity = nil
+            showing.detach()
             sleepGate.setOccluded(true)
             sleepGate.stopMonitoring()
             panelWindow?.attachedSheet.map { panelWindow?.endSheet($0, returnCode: .abort) }
-            presenter.dismiss(panelWindow)
+            host.dismiss(panelWindow)
             switch reason {
             case .closed: releaseWindow()
-            case .programmatic, .resignedKey, .outsideClick, .escapeKey: break
+            case .programmatic, .escape, .backdrop, .gesture, .outsideClick, .resignedKey: break
             }
             onDismiss?(reason)
+            showing.finish()
         default: break
         }
     }
@@ -632,10 +772,10 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     private func releaseWindow() {
         detachNotch()
         source = nil
-        fittedSize = nil
+        fittedSize = FittedSize()
         panelWindow?.onLayout = nil
         panelWindow = nil
-        offscreenFrame = nil
+        (offscreenFrame, resizeTarget) = (nil, nil)
         glassView = nil
         hostingView = nil
         dragOverlayView = nil
@@ -644,11 +784,11 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     // --- [WINDOW]
 
     private func ensureWindow(availableSize: CGSize? = nil) -> SurfacePanelWindow? {
-        presenter.offscreen != nil
+        host.offscreen != nil
             ? nil
             : panelWindow
                 ?? {
-                    let panel = makePanel?() ?? SurfacePanelWindow(contentRect: .zero, styleMask: profile.styleMask, backing: .buffered, defer: false)
+                    let panel = host.makeWindow(profile)
                     panel.isReleasedWhenClosed = false
                     panel.isOpaque = false
                     panel.backgroundColor = .clear
@@ -660,19 +800,31 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
                     let windowObserver = WindowObserver.observing(panel)
                     let rootView = SurfacePanelRootView(
                         box: contentBox, overlays: overlays, sleepGate: sleepGate, windowObserver: windowObserver,
+                        presentation: Binding { [weak self] in
+                            self?.isPresented == true
+                        } set: { [weak self] isPresented in
+                            self?.isPresented = isPresented
+                        },
+                        dismissal: DismissPanelAction { [weak self] next in
+                            switch next {
+                            case let next?: self?.dismiss(then: next)
+                            case nil: self?.dismiss()
+                            }
+                        },
                         pin: Binding { [weak self] in
                             self?.isPinned == true
                         } set: { [weak self] pinned in
                             self?.isPinned = pinned
-                        }, availableSize: availableSize, onChromeChange: { [weak self] chrome in self?.applyChrome(chrome) }, onDirectionChange: { [weak self] in self?.refit() })
-                    let host = RegionHostingView(rootView: rootView)
-                    host.acceptsFirstMouseClick = profile.usesFirstMouse
-                    host.hitRegion = { [weak self] point, bounds in self?.allowsPointer(at: point, in: bounds) ?? false }
-                    host.sizingOptions = [.intrinsicContentSize]
-                    host.autoresizingMask = [.width, .height]
+                        }, availableSize: availableSize, onChromeChange: { [weak self] chrome in self?.applyChrome(chrome) }, onDirectionChange: { [weak self] in self?.refit() },
+                        onEditingRegionChange: { [weak self] region in self?.panelWindow?.editingRegion = region })
+                    let hosting = RegionHostingView(rootView: rootView)
+                    hosting.acceptsFirstMouseClick = profile.usesFirstMouse
+                    hosting.hitRegion = { [weak self] point, bounds in self?.allowsPointer(at: point, in: bounds) ?? false }
+                    hosting.sizingOptions = [.intrinsicContentSize]
+                    hosting.autoresizingMask = [.width, .height]
                     panelWindow = panel
-                    hostingView = host
-                    mount(host, in: panel, chrome: contentBox.chrome(reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency).native)
+                    hostingView = hosting
+                    mount(hosting, in: panel, chrome: contentBox.chrome(reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency).native)
                     windowObserver.synchronize()
                     panel.onLayout = { [weak self] in self?.fitContent() }
                     return panel
@@ -687,12 +839,12 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
         panel.level = profile.level
         panel.collectionBehavior = profile.collectionPolicy
-        panel.sharingType = profile.sharingType
-        panel.allowsKeyFocus = profile.allowsKeyWindow
-        panel.becomesKeyOnlyIfNeeded = !profile.takesKeyOnPresentation
+        panel.allowsKeyFocus = profile.keyFocus != .never
+        panel.becomesKeyOnlyIfNeeded = profile.keyFocus != .whenShown
         panel.allowsMainFocus = profile.allowsMainWindow
         panel.ignoresMouseEvents = ignoresPointerInput
         panel.hidesOnDeactivate = profile.hidesOnDeactivate
+        panel.worksWhenModal = profile.worksWhenModal
         panel.allowsToolTipsWhenApplicationIsInactive = profile.allowsInactiveToolTips
         panel.acceptsMouseMovedEvents = profile.prefersMouseMovedEvents
         panel.hasShadow = profile.chrome.hasShadow
@@ -702,11 +854,12 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
 
     private func installWindowCallbacks(on panel: SurfacePanelWindow) {
         panel.onClickOutsideTextInput = { [weak self] in self?.onClickOutsideTextInput?() }
-        panel.inheritActivation = { [weak self] application in self?.previousActiveApplication = self?.previousActiveApplication ?? application }
+        panel.inheritActivation = { [weak self] application in self?.inheritActivation(application) }
+        panel.acceptsPress = { [weak self] event in self?.foldingNotch?.acceptsPress(event) ?? true }
         panel.onEscapeKey = { [weak self, weak panel] in
             switch (self, panel) {
             case (let surface?, let window?) where surface.isPresented:
-                surface.overlays.handleHostedEscape(in: window) || (surface.profile.dismissal.dismissOnEscape && surface.requestInteractiveDismiss(.escapeKey))
+                surface.overlays.handlesEscape(in: window) || (surface.profile.dismissal.dismissOnEscape && surface.requestInteractiveDismiss(.escape))
             default: false
             }
         }
@@ -714,24 +867,24 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
 
     public func applyProfile(_ updated: PanelProfile) {
         contentBox.profile = updated
-        sleepGate.setThrottleHz(updated.renderThrottleHz)
+        sleepGate.follow(updated)
         reconfigure()
     }
 
     private func reconfigure() {
         panelWindow.map { window in
-            tearDownMonitorsAndObservers()
+            phase.showing?.detach()
             configure(window)
-            switch (window.isKeyWindow, profile.allowsKeyWindow) {
+            switch (window.isKeyWindow, profile.keyFocus != .never) {
             case (true, false):
-                notchKeyboardPin.take()?.invalidate()
-                window.resignKey()
+                phase.showing?.notchPin.take()?.invalidate()
+                yieldKeyboard(of: window)
             default: break
             }
             switch phase {
-            case .presented:
+            case .presented(let showing):
                 refit()
-                attachLifecycleMonitors()
+                attachLifecycleMonitors(of: showing)
             case .hidden, .leaving: break
             }
         }
@@ -778,33 +931,31 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
 
     // --- [MONITORING]
 
-    private func attachLifecycleMonitors() {
-        tearDownMonitorsAndObservers()
+    private func attachLifecycleMonitors(of showing: Showing) {
+        showing.detach()
         panelWindow.map { window in
-            observation = WindowObservation(for: window) { [weak self] event, _ in self?.receive(event) }
-            childFocusObservation = NotificationCenter.default.addObserver(for: NSWindow.DidResignKeyMessage.self) { [weak self] message in
+            showing.window = WindowObservation(for: window) { [weak self] event, _ in self?.receive(event) }
+            showing.focusLoss = NotificationCenter.default.addObserver(for: NSWindow.DidResignKeyMessage.self) { [weak self] message in
                 switch self {
                 case let panel? where message.window !== panel.panelWindow && panel.containsWindow(message.window): panel.scheduleFocusCheck()
                 default: break
                 }
             }
-            let needsGlobalNotchHover = !profile.ignoresMouseEvents && profile.notchPresentation == .onHover && contentBox.notchBehavior != nil
-            let needsWindowRegionTracking = !profile.ignoresMouseEvents && (hitRegion != nil || contentBox.notchOutline != nil)
-            let pointer: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseUp, .rightMouseUp, .otherMouseUp]
+            let pointer: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp, .rightMouseUp, .otherMouseUp, .scrollWheel]
             let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-            let pointerMonitors: [EventMonitor] =
-                needsGlobalNotchHover
-                ? monitors(matching: pointer) { panel, _ in panel?.refreshPointer() }
-                : (needsWindowRegionTracking
-                    ? [
-                        .local(matching: pointer) { [weak self] event in
-                            self?.refreshPointer()
-                            return event
-                        }
-                    ] : [])
-            inputMonitors = pointerMonitors + (activeProfile.dismissal.dismissOnOutsideClick ? monitors(matching: clicks) { panel, event in panel?.dismissForOutsideClick(event) } : [])
-            refreshPointer()
+            let pointerMonitors =
+                tracksPointer
+                ? monitors(matching: pointer) { panel, event in
+                    switch event.type {
+                    case .leftMouseDragged: panel?.admitPointer()
+                    case .scrollWheel: WheelEvent(event).map { wheel in panel?.foldingNotch?.scroll(wheel, at: NSEvent.mouseLocation) }
+                    default: panel?.followPointer()
+                    }
+                } : []
+            showing.inputs = pointerMonitors + (activeProfile.dismissal.dismissOnOutsideClick ? monitors(matching: clicks) { panel, event in panel?.dismissForOutsideClick(event) } : [])
+            admitPointer()
         }
+        followAnchor()
     }
 
     private func monitors(matching mask: NSEvent.EventTypeMask, _ handle: @escaping @MainActor (SurfacePanel?, NSEvent) -> Void) -> [EventMonitor] {
@@ -820,25 +971,25 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     private func receive(_ event: WindowEvent) {
         switch event {
         case .becameKey where isPresented:
-            focusCheck.take()?.cancel()
+            phase.showing?.focusCheck = nil
             switch profile.notchPresentation {
-            case .onHover: notchKeyboardPin = notchKeyboardPin ?? contentBox.notchBehavior?.acquirePin()
+            case .onHover, .onClick: phase.showing.map { showing in showing.notchPin = showing.notchPin ?? contentBox.notchBehavior?.acquirePin() }
             case .expanded: break
             }
         case .resignedKey where isPresented: scheduleFocusCheck()
         case .willMove where isPresented && profile.allowsPinning: isPinned = true
-        case .didEndSheet where isPresented: layoutNotch(animate: false)
+        case .didEndSheet where isPresented: frameNotch()
         case .screenParametersChanged where isPresented && contentBox.notchBehavior == nil: refit()
-        case .changedBackingProperties where contentBox.notchBehavior == nil: refreshPointer()
+        case .changedBackingProperties where contentBox.notchBehavior == nil: admitPointer()
         case .activeSpaceChanged where isPresented, .changedScreen where isPresented:
-            panelWindow.map { spaceBinder($0) }
-            refreshPointer()
+            panelWindow.map { host.bindSpace($0) }
+            admitPointer()
         case .willClose: dismiss(reason: .closed, animated: false)
         default: break
         }
     }
 
-    private func containsWindow(_ target: NSWindow) -> Bool { panelWindow.map { window in window.owns(target) || overlays.containsNativeWindow(target, hostedBy: window) } ?? false }
+    private func containsWindow(_ target: NSWindow) -> Bool { panelWindow.map { window in window.owns(target) || overlays.owns(target, from: window) } ?? false }
 
     private func dismissForOutsideClick(_ event: NSEvent) {
         switch event.window {
@@ -849,14 +1000,12 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     }
 
     private func scheduleFocusCheck() {
-        focusCheck.take()?.cancel()
-        focusCheck = Task { @MainActor [weak self] in
+        phase.showing?.focusCheck = Task { @MainActor [weak self] in
             switch (self, Task.isCancelled) {
             case (let owner?, false):
-                owner.focusCheck = nil
                 switch (owner.panelWindow, NSApp.keyWindow) {
                 case (let window?, let key) where !window.isKeyWindow && window.attachedSheet == nil && key.map({ $0.isKeyWindow && owner.containsWindow($0) }) != true:
-                    owner.notchKeyboardPin.take()?.invalidate()
+                    owner.phase.showing?.notchPin.take()?.invalidate()
                     switch owner.activeProfile.dismissal {
                     case let policy where policy.dismissOnResignKey: owner.requestInteractiveDismiss(.resignedKey)
                     default: break
@@ -868,9 +1017,15 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    @discardableResult private func requestInteractiveDismiss(_ reason: PanelDismissReason) -> Bool {
-        switch (phase, panelWindow?.attachedSheet) {
-        case (.presented, nil):
+    @discardableResult private func requestInteractiveDismiss(_ reason: DismissReason) -> Bool {
+        switch (phase, panelWindow?.attachedSheet, foldingNotch) {
+        case (.presented, nil, let notch?):
+            let wasExpanded = notch.isExpanded
+            phase.showing?.notchPin.take()?.invalidate()
+            notch.close()
+            panelWindow.map(yieldKeyboard)
+            return wasExpanded
+        case (.presented, nil, nil):
             switch onInteractiveDismissRequest {
             case let request?: request(reason)
             case nil: dismiss(reason: reason)
@@ -880,24 +1035,14 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    private func tearDownMonitorsAndObservers() {
-        observation = nil
-        stopInputMonitors()
-    }
-
-    private func stopInputMonitors() {
-        focusCheck.take()?.cancel()
-        inputMonitors = []
-        childFocusObservation = nil
-    }
-
     // --- [HIT_TESTING]
 
     public func setHitRegion(_ predicate: (@MainActor (CGPoint, CGRect) -> Bool)?) {
+        let tracked = tracksPointer
         hitRegion = predicate
         switch phase {
-        case .presented: attachLifecycleMonitors()
-        case .hidden, .leaving: refreshPointer()
+        case .presented(let showing) where tracksPointer != tracked: attachLifecycleMonitors(of: showing)
+        case .presented, .hidden, .leaving: admitPointer()
         }
     }
 
@@ -909,22 +1054,35 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     }
 
     private func allowsPointer(at point: CGPoint, in bounds: CGRect) -> Bool {
-        let inOutline = contentBox.notchOutline.map { $0.path(in: bounds).contains(point) } ?? true
-        return inOutline && (hitRegion?(point, bounds) ?? true)
+        let inOutline = contentBox.notchBehavior.map { $0.scene.contains(point, in: $0.stage, of: $0.envelope) } ?? true
+        let onCard = !profile.takesClicksOnCardsAlone || overlays.hasCard(at: point)
+        return inOutline && onCard && (hitRegion?(point, bounds) ?? true)
     }
 
-    private func refreshPointer() {
+    private var foldingNotch: NotchBehavior? { profile.notchPresentation != .expanded && !profile.ignoresMouseEvents ? contentBox.notchBehavior : nil }
+
+    private var hasRegion: Bool { hitRegion != nil || contentBox.notchBehavior != nil || profile.takesClicksOnCardsAlone }
+
+    private var tracksPointer: Bool { !profile.ignoresMouseEvents && hasRegion }
+
+    private func followPointer() {
+        let point = NSEvent.mouseLocation
+        (isPresented ? foldingNotch : nil)?.follow(point) { isOverOwnWindow(point) }
+        admitPointer()
+    }
+
+    private func isOverOwnWindow(_ point: CGPoint) -> Bool {
+        NSApp.window(withWindowNumber: NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)).map { $0 !== panelWindow && containsWindow($0) } ?? false
+    }
+
+    private func admitPointer() {
         switch (panelWindow, hostingView) {
         case (let window?, let host?):
             let point = NSEvent.mouseLocation
-            switch (isPresented, profile.ignoresMouseEvents, profile.notchPresentation) {
-            case (true, false, .onHover): contentBox.notchBehavior?.evaluatePointerLocation(point, retainingWithin: notchAnimation == nil ? nil : notchRegion)
-            default: break
-            }
             let ignores: Bool =
-                switch (ignoresPointerInput, hitRegion == nil && contentBox.notchOutline == nil, window.attachedSheet) {
+                switch (ignoresPointerInput, hasRegion, window.attachedSheet) {
                 case (true, _, _): true
-                case (_, true, _), (_, _, .some): false
+                case (_, false, _), (_, _, .some): false
                 default:
                     !window.frame.contains(point)
                         || !allowsPointer(at: host.topLeftPoint(host.convert(window.convertPoint(fromScreen: point), from: nil)), in: CGRect(origin: .zero, size: host.bounds.size))
@@ -939,112 +1097,32 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
 
     // --- [NOTCH]
 
-    private func fitNotch(_ geometry: NotchGeometry, bleed: CGFloat, size: CGSize?, screen: NSScreen?) {
+    private func fitNotch(on choice: DisplayChoice, bleed: CGFloat, size: CGSize?, screen: NSScreen?) {
         _ = ensureWindow()
         let behavior = notchBehavior ?? NotchBehavior()
-        notchBehavior = behavior
-        contentBox.notchBehavior = behavior
-        behavior.presentationStateChanged = nil
-        let requestedSize = size.flatMap { $0.isPositiveFinite ? $0 : nil }
-        let describedSize = geometry.expandedSize != NotchGeometry.defaultExpandedSize ? geometry.expandedSize : nil
-        let hover = profile.notchPresentation == .onHover && !profile.ignoresMouseEvents
-        let fitting = requestedSize ?? behavior.requestedSize ?? describedSize ?? behavior.initialSize ?? measuredPanelSize ?? geometry.expandedSize
-        behavior.place(geometry, size: fitting, bleed: bleed, fallback: screen, hover: hover, offscreen: presenter.offscreen != nil)
-        behavior.presentationStateChanged = { [weak self] previous, next in
-            switch self {
-            case let owner? where owner.isPresented && (previous.geometry != next.geometry || previous.isExpanded != next.isExpanded):
-                owner.layoutNotch(animate: previous.geometry == next.geometry && previous.isExpanded != next.isExpanded)
-            default: break
-            }
-        }
-        layoutNotch(animate: false)
+        (notchBehavior, contentBox.notchBehavior) = (behavior, behavior)
+        behavior.onChange = { [weak self] in self?.frameNotch() }
+        behavior.place(
+            on: choice, reference: screen, size: size, bleed: bleed, presentation: profile.notchPresentation, ignoresPointer: profile.ignoresMouseEvents, theme: contentBox.panelTheme,
+            direction: direction, offscreen: host.offscreen)
+        frameNotch()
     }
 
-    private func layoutNotch(animate: Bool) {
-        switch (contentBox.notchBehavior, panelWindow, source) {
-        case (let behavior?, let window, .placement(.notch(_, let bleed), _, _)) where window?.attachedSheet == nil:
-            let geometry = behavior.state.geometry
-            let interactive = profile.notchPresentation == .onHover
-            let expanded = !interactive || behavior.isExpanded
-            let destination = expanded ? geometry.expandedFrame(bleed: bleed) : geometry.collapsedFrame()
-            let previous = notchRegion
-            let configuration = resolvedTransition
-            let duration = expanded ? configuration.openDuration : configuration.closeDuration
-            let scale = geometry.backingScaleFactor
-            let apply: @MainActor (CGRect, CGRect) -> Void = { [weak self, weak window] region, envelope in
-                switch self {
-                case let owner?:
-                    owner.notchRegion = region
-                    owner.contentBox.notchKeepsContentVisible = expanded
-                    owner.contentBox.notchOffset = geometry.notchCenterX - envelope.midX
-                    owner.measure(within: geometry.screenFrame.size)
-                    let notch = owner.contentBox.panelTheme.surface.notch
-                    var outline = NotchIslandShape(
-                        topCornerRadius: geometry.hasHardwareNotch ? notch.concaveTopCornerRadius : notch.convexTopCornerRadius, bottomCornerRadius: notch.bottomCornerRadius)
-                    outline.viewport = CGRect(x: region.minX - envelope.minX, y: envelope.maxY - region.maxY, width: region.width, height: region.height)
-                    owner.contentBox.notchOutline = interactive ? outline : nil
-                    owner.applyFrame(envelope, to: window)
-                default: break
-                }
-            }
-            notchAnimation.take()?.stop()
-            let animatedScreen = animate && motionPolicy == .system && !sleepGate.activity.isPaused && duration > 0 ? window?.screen : nil
-            switch (previous, animatedScreen) {
-            case (let previous?, let screen?) where previous != destination:
-                let encode: (CGRect) -> AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>> = { rect in
-                    AnimatablePair(AnimatablePair(Double(rect.minX), Double(rect.minY)), AnimatablePair(Double(rect.width), Double(rect.height)))
-                }
-                let decode: (AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>>) -> CGRect = { pair in
-                    CGRect(x: pair.first.first, y: pair.first.second, width: max(1, pair.second.first), height: max(1, pair.second.second))
-                }
-                let reserved = previous.union(destination).pixelAligned(scale: scale)
-                let start = CACurrentMediaTime()
-                let target = encode(destination)
-                let initialVelocity = notchDynamics?.velocity ?? .zero
-                let parameters = SecondOrderDynamicsParameters(frequency: max(1.0, 0.9 / duration), damping: 0.96, response: 0) ?? .snappy
-                let dynamics = SecondOrderDynamics(parameters: parameters)
-                notchDynamics = SecondOrderDynamics.State(position: encode(previous), velocity: initialVelocity, at: start, target: target)
-                let pacer = FramePacer { [weak self] tick in
-                    switch self {
-                    case let owner?:
-                        let current = owner.notchDynamics ?? SecondOrderDynamics.State(position: encode(previous), velocity: .zero, at: start, target: target)
-                        let next = dynamics.sample(target: target, at: tick.targetTimestamp, from: current)
-                        owner.notchDynamics = next
-                        let finished = next.isAtRest || (tick.targetTimestamp - start) >= max(duration * 3.0, 0.05)
-                        switch finished ? Optional(destination) : nil {
-                        case let settled?:
-                            owner.notchAnimation.take()?.stop()
-                            owner.notchDynamics = nil
-                            apply(settled, settled)
-                        case nil: apply(decode(next.position).pixelAligned(scale: scale), reserved)
-                        }
-                    case nil: break
-                    }
-                }
-                pacer.updateActivity(sleepGate.activity)
-                notchAnimation = pacer
-                apply(previous, reserved)
-                switch notchAnimation {
-                case let active? where active === pacer: pacer.attach(to: screen)
-                default: break
-                }
-            default:
-                notchDynamics = nil
-                switch destination {
-                case let frame where frame.isFiniteNonEmpty: apply(frame, frame)
-                default: break
-                }
-            }
-        default: break
+    private func frameNotch() {
+        phase.showing?.holdNotchLane(foldingNotch?.stage == .open, in: overlays)
+        switch (contentBox.notchBehavior, panelWindow?.attachedSheet) {
+        case (let behavior?, nil):
+            measure(within: behavior.geometry.screenFrame.size)
+            applyFrame(behavior.envelope, to: panelWindow)
+        case (.some, .some), (nil, _): break
         }
     }
 
     private func stopNotchMonitoring() {
-        notchAnimation.take()?.stop()
-        notchDynamics = nil
-        contentBox.notchBehavior?.presentationStateChanged = nil
+        contentBox.notchBehavior?.onChange = nil
         dragOverlayView?.finishDrag()
-        notchKeyboardPin.take()?.invalidate()
+        phase.showing?.notchPin.take()?.invalidate()
+        phase.showing?.holdNotchLane(false, in: overlays)
         contentBox.notchBehavior?.stopMonitoring()
     }
 
@@ -1053,10 +1131,6 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         case .some:
             stopNotchMonitoring()
             contentBox.notchBehavior = nil
-            contentBox.notchOutline = nil
-            contentBox.notchKeepsContentVisible = true
-            notchRegion = nil
-            notchDynamics = nil
         case nil: break
         }
     }
@@ -1067,4 +1141,6 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
 extension EnvironmentValues {
     @Entry public var panelAvailableSize: CGSize?
     @Entry public var panelPin: Binding<Bool>?
+    @Entry public var panelPresentation: Binding<Bool>?
+    @Entry public var dismissPanel: DismissPanelAction?
 }

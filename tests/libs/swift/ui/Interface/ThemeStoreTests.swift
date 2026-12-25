@@ -11,186 +11,211 @@ internal import Testing
 
 @testable internal import Interface
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private let surface = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.1, 0.12, 0.15))
+
+private func id(_ number: UInt8) -> UUID { UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, number)) }
+
+private func erasingStore(_ component: String = "Themes") throws -> (store: ThemeStore, folder: URL) {
+    let folder = try TemporaryFolder.current.url.appending(component: component)
+    return (ThemeStore(directory: folder) { file throws(FileError) in try FileError.catching { try FileManager.default.removeItem(at: file) } }, folder)
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ThemeStoreTests {
-    @Test func documentRoundTripsDagDiamondSelfAndMultiHopCyclesAndUnknownKeys() throws {
-        let rootID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10))
-        let leftID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11))
-        let rightID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12))
-        let leafID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13))
-        let customAccent = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.2, 0.55, 0.95))
-        let darkSurface = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.1, 0.12, 0.15))
-        let root = ThemeDocument(name: "Base", id: rootID, colors: [.all: [.accent: customAccent]], metrics: MetricsOverride(density: .compact, itemSpacing: 6))
-        let left = ThemeDocument(name: "LeftBranch", id: leftID, parent: rootID, metrics: MetricsOverride(contentPadding: 14))
-        let right = ThemeDocument(name: "RightBranch", id: rightID, parent: rootID, metrics: MetricsOverride(cornerRadius: 12))
-        let leaf = ThemeDocument(name: "Leaf", id: leafID, parent: leftID, colors: [.dark: [.surface: darkSurface]])
-        let dagMap = [rootID: root, leftID: left, rightID: right, leafID: leaf]
-        var memo: [UUID: Result<ThemeDocument.Resolved, InterfaceError>] = [:]
-        let leafResolved = try leaf.resolve(lookingUp: { id in dagMap[id] }, memo: &memo).get()
-        let rightResolved = try right.resolve(lookingUp: { id in dagMap[id] }, memo: &memo).get()
-        let leafTheme = leafResolved.applying(to: .default)
-        let rightTheme = rightResolved.applying(to: .default)
-        let decoded = try JSONDecoder().decode(ThemeDocument.self, from: leaf.encoded())
 
-        let selfCycle = ThemeDocument(name: "SelfLoop", id: rootID, parent: rootID)
-        let cycleA = ThemeDocument(name: "LoopA", id: rootID, parent: leftID)
-        let cycleB = ThemeDocument(name: "LoopB", id: leftID, parent: rightID)
-        let cycleC = ThemeDocument(name: "LoopC", id: rightID, parent: rootID)
-        let cycleMap = [rootID: cycleA, leftID: cycleB, rightID: cycleC]
+    // --- [DOCUMENTS]
 
-        let nonFiniteDoc = ThemeDocument(
-            name: "Sanitized", id: leafID, colors: [.light: [.accent: PerceptualColor(xyz: SIMD3(.nan, .infinity, 0.2), alpha: .nan)]], metrics: MetricsOverride(itemSpacing: .nan))
-        let sanitizedBytes = try nonFiniteDoc.encoded()
-        let sanitizedJSON = String(decoding: sanitizedBytes, as: UTF8.self)
-        let sanitizedDecoded = try JSONDecoder().decode(ThemeDocument.self, from: sanitizedBytes)
-
-        let unknownKeyJSON = Data(#"{"schemaVersion":1,"id":"00000000-0000-0000-0000-000000000010","name":"Bad","colors":{},"unexpected":true}"#.utf8)
-        let unsupportedVersionJSON = Data(#"{"schemaVersion":99,"id":"00000000-0000-0000-0000-000000000010","name":"Future"}"#.utf8)
-        let blankNameJSON = Data(#"{"schemaVersion":1,"id":"00000000-0000-0000-0000-000000000010","name":"   "}"#.utf8)
-
-        let inheritedSpacingMatches = leafTheme.spacing.item == 6 && leafTheme.spacing.contentPadding == 14
-        let rightInheritedIndependently = rightTheme.spacing.item == 6 && rightTheme.radii.panel == 12 && rightTheme.spacing.contentPadding == SpacingScale.compact.contentPadding
-        let memoPopulatedForAll = memo.count == 4
-        let sanitizedClean = !sanitizedJSON.contains("nan") && !sanitizedJSON.contains("inf") && sanitizedDecoded.name == "Sanitized"
-
-        let metadataMatches = decoded.id == leaf.id && decoded.name == leaf.name && decoded.parent == leaf.parent
-        let decodedSurface = decoded.colors[.dark]?[.surface]
-        let surfaceRoundTripped =
-            decodedSurface.map { color in abs(color.xyz.x - darkSurface.xyz.x) < 1e-6 && abs(color.xyz.y - darkSurface.xyz.y) < 1e-6 && abs(color.xyz.z - darkSurface.xyz.z) < 1e-6 } ?? false
-
-        #expect(metadataMatches)
-        #expect(surfaceRoundTripped)
-        #expect(inheritedSpacingMatches)
-        #expect(rightInheritedIndependently)
-        #expect(memoPopulatedForAll)
-        #expect(sanitizedClean)
-        let selfCycleError = #expect(throws: InterfaceError.self) { try selfCycle.resolve { id in id == rootID ? selfCycle : nil } }
-        let cycleError = #expect(throws: InterfaceError.self) { try cycleA.resolve { id in cycleMap[id] } }
-        let missingError = #expect(throws: InterfaceError.self) { try left.resolve { _ in nil } }
-        expectNoDifference(selfCycleError?.reason[case: \.inheritanceCycle].map { cycle in [cycle.document, cycle.ancestor] }, [rootID, rootID])
-        expectNoDifference(cycleError?.reason[case: \.inheritanceCycle].map { cycle in [cycle.document, cycle.ancestor] }, [rightID, rootID])
-        expectNoDifference(missingError?.reason[case: \.missingParent].map { missing in [missing.document, missing.parent] }, [leftID, rootID])
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: unknownKeyJSON) }
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: unsupportedVersionJSON) }
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: blankNameJSON) }
+    @Test func aThemeTakesWhatItLeavesOutFromItsNearestParent() throws {
+        let root = ThemeDocument(name: "Root", id: id(1), metrics: MetricsOverride(density: .compact, itemSpacing: 6, contentPadding: 9, radii: [.card: 4, .panel: 8]))
+        let branch = ThemeDocument(name: "Branch", id: id(2), parent: root.id, metrics: MetricsOverride(contentPadding: 14, radii: [.panel: 0]))
+        let leaf = ThemeDocument(name: "Leaf", id: id(3), parent: branch.id, colors: [.dark: [.surface: surface]])
+        let themes = [root.id: root, branch.id: branch]
+        let theme = try leaf.resolve { themes[$0] }.applying(to: .default)
+        expectNoDifference([theme.spacing.item, theme.spacing.contentPadding, theme.spacing.section], [6, 14, SpacingScale.compact.section])
+        expectNoDifference(theme.radii, CornerRadii(control: 5, card: 4, panel: 0, sheet: 14))
     }
 
-    @Test(.temporaryDirectory) func importingTheSameThemeTwicePreservesBothCopies() async throws {
-        let folder = try #require(TemporaryDirectory.current)
-        let source = folder.appending(component: "Calm.json")
-        let themeID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20))
-        let theme = ThemeDocument(name: "Calm", id: themeID)
+    @Test func aStoredThemeReadsBackWhole() throws {
+        let document = ThemeDocument(
+            name: "Paper", id: id(1), parent: id(2), variant: .tonal,
+            metrics: MetricsOverride(density: .comfortable, radii: [.control: 10, .panel: 24], shadows: [.raised: [Elevation.Shadow(radius: 8, xOffset: 4, yOffset: 4, opacity: 0.2)], .modal: []]),
+            typography: Typography(styles: [.code: .init(face: .custom(postScriptName: "Menlo-Regular"))]))
+        expectNoDifference(try JSONDecoder().decode(ThemeDocument.self, from: document.encoded()), document)
+        let colored = ThemeDocument(name: "Ink", colors: [.dark: [.surface: surface]])
+        let stored = try #require(try JSONDecoder().decode(ThemeDocument.self, from: colored.encoded()).colors[.dark]?[.surface])
+        #expect(stored.deltaE(to: surface) < 1e-4)
+    }
+
+    @Test(arguments: [-4, .nan, .infinity] as [CGFloat]) func aLengthNoThemeCanUseIsLeftOutOfTheFile(length: CGFloat) throws {
+        let document = ThemeDocument(name: "Paper", metrics: MetricsOverride(density: .compact, itemSpacing: length, radii: [.card: length]))
+        expectNoDifference(try JSONDecoder().decode(ThemeDocument.self, from: document.encoded()).metrics, MetricsOverride(density: .compact))
+    }
+
+    @Test(arguments: [1, 3] as [UInt8]) func aThemeThatDescendsFromItselfIsRefused(length: UInt8) {
+        let ring = Dictionary(uniqueKeysWithValues: (0..<length).map { number in (id(number), ThemeDocument(name: "Theme", id: id(number), parent: id((number + 1) % length))) })
+        let error = #expect(throws: InterfaceError.self) { try #require(ring[id(0)]).resolve { ring[$0] } }
+        expectNoDifference(error?[case: \.inheritanceCycle].map { cycle in [cycle.document, cycle.ancestor] }, [id(length - 1), id(0)])
+    }
+
+    @Test func aMissingParentIsNamed() {
+        let error = #expect(throws: InterfaceError.self) { try ThemeDocument(name: "Child", id: id(1), parent: id(2)).resolve { _ in nil } }
+        expectNoDifference(error?[case: \.missingParent].map { missing in [missing.document, missing.parent] }, [id(1), id(2)])
+    }
+
+    @Test(arguments: [#""schemaVersion":1,"name":"Bad","colors":{},"unexpected":true"#, #""schemaVersion":99,"name":"Future""#, #""schemaVersion":1,"name":"   ""#])
+    func storedThemesRefuseWhatThisVersionCannotKeep(fields: String) {
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: Data(#"{"id":"00000000-0000-0000-0000-000000000010",\#(fields)}"#.utf8)) }
+    }
+
+    @Test func aChangedSeedLeavesTheOthersToTheParent() throws {
+        let (red, green, blue) = (
+            PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.8, 0.2, 0.2)), PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.2, 0.6, 0.3)), PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.2, 0.3, 0.8))
+        )
+        let parent = ThemeDocument(name: "Parent", seeds: [.accent: red, .success: green])
+        let child = ThemeDocument(name: "Child", parent: parent.id, seeds: [.accent: blue])
+        let resolved = try child.resolve { id in id == parent.id ? parent : nil }
+        expectNoDifference(resolved.document.seeds, [.accent: blue, .success: green])
+        expectNoDifference(resolved.solvedPalette?.standardScheme.configuration.seeds.success, green)
+        expectNoDifference(try JSONDecoder().decode(ThemeDocument.self, from: child.encoded()).seeds, [.accent: blue])
+    }
+
+    @MainActor @Test(.temporaryFolder) func undoOfTheWindowTakesBackAnEditOfATheme() throws {
+        let undoManager = UndoManager()
+        let session = try ThemeEditorSession(.document(ThemeDocument(name: "Paper")), in: ThemeStore(directory: TemporaryFolder.current.url))
+        session.edit(undoManager: undoManager) { $0.name = "Ink" }
+        expectNoDifference(session.draft.name, "Ink")
+        undoManager.undo()
+        expectNoDifference(session.draft.name, "Paper")
+        undoManager.redo()
+        expectNoDifference(session.draft.name, "Ink")
+    }
+
+    // --- [STORE]
+
+    @Test(.temporaryFolder) func importingTheSameThemeTwicePreservesBothCopies() async throws {
+        let (store, folder) = try erasingStore()
+        let source = folder.deletingLastPathComponent().appending(component: "Calm.json")
+        let theme = ThemeDocument(name: "Calm", id: id(1))
         try theme.encoded().write(to: source)
-        let store = ThemeStore(directory: folder.appending(component: "Library"))
-        let first = try await store.importDocument(from: source)
-        let original = try Data(contentsOf: first)
-        let second = try await store.importDocument(from: source)
+        let first = try #require(try await store.add(contentsOf: [source]).first)
+        let original = try Data(contentsOf: first.file)
+        let damaged = folder.appending(component: "damaged.txt")
+        try Data("{".utf8).write(to: damaged)
+        let refused = await #expect(throws: InterfaceError.self) { try await store.add(contentsOf: [damaged, source]) }
+        expectNoDifference(refused?[case: \.decoding]?.0, damaged)
         let catalog = try await store.read()
-        let distinctFiles = first != second
-        let intactOriginal = try Data(contentsOf: first) == original
-        let originalInstalled = catalog.entries[theme.id]?.document == theme
-        let bothInstalled = catalog.entries.count == 2
-
-        #expect(distinctFiles)
-        #expect(intactOriginal)
-        #expect(originalInstalled)
-        #expect(bothInstalled)
+        expectNoDifference(catalog.entries.values.map(\.document.name).sorted(), ["Calm", "Calm 2"])
+        expectNoDifference(try Data(contentsOf: first.file), original)
+        expectNoDifference(catalog.entries[theme.id]?.document, theme)
+        expectNoDifference(catalog.entries.count, 2)
     }
 
-    @Test(.temporaryDirectory) func storeCrudConcurrentWritesStaleOverwriteAndCorruptAndOversizedTrashing() async throws {
-        let folder = try #require(TemporaryDirectory.current)
-        let library = folder.appending(component: "Themes")
-        let store = ThemeStore(directory: library) { file throws(FileError) in try FileError.catching { try FileManager.default.removeItem(at: file) } }
-        let docID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30))
-        let otherID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 31))
-        let original = ThemeDocument(name: "Studio", id: docID)
-        _ = try await store.create(original)
-        let createdCatalog = try await store.read()
-        let saved = try #require(createdCatalog.entries[docID])
-        let updated = ThemeDocument(name: "Studio Revised", id: docID, metrics: MetricsOverride(density: .comfortable))
+    @Test(.temporaryFolder) func ofTwoWritersOfOneThemeTheSecondIsRefused() async throws {
+        let (store, _) = try erasingStore()
+        let saved = try await store.save(ThemeDocument(name: "Studio", id: id(1)))
+        try await store.save(ThemeDocument(name: "First", id: id(1)), replacing: saved)
+        let stale = await #expect(throws: InterfaceError.self) { try await store.save(ThemeDocument(name: "Second", id: id(1)), replacing: saved) }
+        expectNoDifference(stale?[case: \.staleDocument], id(1))
+        let kept = try #require(try await store.read().entries[id(1)])
+        expectNoDifference(kept.document.name, "First")
+        let mismatched = await #expect(throws: InterfaceError.self) { try await store.save(ThemeDocument(name: "Other", id: id(2)), replacing: kept) }
+        expectNoDifference(mismatched?[case: \.mismatchedReplacement].map { pair in [pair.original, pair.replacement] }, [id(1), id(2)])
+    }
 
-        try await store.update(updated, replacing: saved)
-        let afterUpdate = try await store.read()
-        let updatedSaved = try #require(afterUpdate.entries[docID])
-        let applied = try #require(afterUpdate.themes[docID]).applying(to: .default)
-        let updatePersisted = updatedSaved.document == updated && applied.spacing == SpacingScale.comfortable
+    @Test(.temporaryFolder) func twoFilesOfOneThemeAreAnIssueOnBoth() async throws {
+        let (store, folder) = try erasingStore()
+        let saved = try await store.save(ThemeDocument(name: "Studio", id: id(1)))
+        try FileManager.default.copyItem(at: saved.file, to: folder.appending(component: "copy.json"))
+        let catalog = try await store.read()
+        expectNoDifference(Set(catalog.issues.map(\.file.lastPathComponent)), [saved.file.lastPathComponent, "copy.json"])
+        expectNoDifference(catalog.issues.map { $0.error[case: \.duplicateDocument] }, [id(1), id(1)])
+        let refused = await #expect(throws: InterfaceError.self) { try await store.save(ThemeDocument(name: "Third", id: id(1))) }
+        expectNoDifference(refused?[case: \.duplicateDocument], id(1))
+    }
 
-        #expect(updatePersisted)
+    @Test(.temporaryFolder) func aReplacedThemeComesBackFromItsEarlierVersions() async throws {
+        let folder = try TemporaryFolder.current.url.appending(component: "Themes")
+        let store = ThemeStore(directory: folder, versionLimit: 2)
+        let first = try await store.save(ThemeDocument(name: "First", id: id(1)))
+        let second = try await store.save(ThemeDocument(name: "Second", id: id(1)), replacing: first)
+        let third = try await store.save(ThemeDocument(name: "Third", id: id(1)), replacing: second)
+        let last = try await store.save(ThemeDocument(name: "Last", id: id(1)), replacing: third)
+        let versions = await store.versions(of: last)
+        expectNoDifference(Set(versions.map(\.document.name)), ["Second", "Third"])
+        let restored = try await store.save(#require(versions.last).document, replacing: last)
+        let kept = try await store.read().entries[id(1)]
+        expectNoDifference(kept, restored)
+    }
 
-        let staleOverwriteError = await #expect(throws: InterfaceError.self) { try await store.update(ThemeDocument(name: "Stale", id: docID), replacing: saved) }
-        let isStaleReason = staleOverwriteError?.reason.is(\.staleDocument) == true
-        #expect(isStaleReason)
+    @Test(.temporaryFolder) func aThemeThatCannotBeSavedLeavesItsFileAndVersionsAlone() async throws {
+        let (store, _) = try erasingStore()
+        let saved = try await store.save(ThemeDocument(name: "Studio", id: id(1)))
+        let contents = try Data(contentsOf: saved.file)
+        let refused = await #expect(throws: InterfaceError.self) { try await store.save(ThemeDocument(name: "Child", id: id(1), parent: id(2)), replacing: saved) }
+        expectNoDifference(refused?[case: \.missingParent]?.parent, id(2))
+        expectNoDifference(try Data(contentsOf: saved.file), contents)
+        let versions = await store.versions(of: saved)
+        expectNoDifference(versions.map(\.document.name), [])
+    }
 
-        let mismatchError = await #expect(throws: InterfaceError.self) { try await store.update(ThemeDocument(name: "Wrong", id: otherID), replacing: updatedSaved) }
-        let isMismatchReason = mismatchError?.reason.is(\.mismatchedReplacement) == true
-        #expect(isMismatchReason)
+    @Test(.temporaryFolder) func aReplacedFileKeepsItsFinderTags() async throws {
+        let (store, _) = try erasingStore()
+        let saved = try await store.save(ThemeDocument(name: "Studio", id: id(1)))
+        try (saved.file as NSURL).setResourceValue(["Blue"], forKey: .tagNamesKey)
+        let renamed = try await store.save(ThemeDocument(name: "Renamed", id: id(1)), replacing: saved)
+        let tags = try URL(filePath: renamed.file.path(percentEncoded: false)).resourceValues(forKeys: [.tagNamesKey]).tagNames
+        expectNoDifference(tags, ["Blue"])
+    }
 
-        let batchIDs: [UUID] = (50..<56).map { byte in UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt8(byte))) }
-        let concurrentResults = await withTaskGroup(of: Result<Int, InterfaceError>.self) { group in
-            batchIDs.enumerated().forEach { index, batchID in
-                group.addTask {
-                    await Result { () async throws(InterfaceError) in
-                        _ = try await store.create(ThemeDocument(name: "Batch \(index)", id: batchID))
-                        _ = try await store.read()
-                        return index
-                    }
-                }
-            }
-            return await Array(group)
+    @Test(.temporaryFolder, arguments: [(0, [2], []), (1, [], ["full.json"])] as [(Int, [UInt8], [String])]) func aThemeFileLoadsUpToTheSizeLimit(
+        excess: Int, loaded: [UInt8], refused: [String]
+    ) async throws {
+        let (store, folder) = try erasingStore()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let theme = try ThemeDocument(name: "Full", id: id(2)).encoded()
+        let padding = Data(repeating: UInt8(ascii: " "), count: ThemeDocument.maximumDocumentBytes + excess - theme.count)
+        try (theme + padding).write(to: folder.appending(component: "full.json"))
+        let catalog = try await store.read()
+        expectNoDifference(Array(catalog.entries.keys), loaded.map(id))
+        expectNoDifference(catalog.issues.map(\.file.lastPathComponent), refused)
+    }
+
+    @Test(.temporaryFolder) func aFileThatIsNoThemeIsAnIssueBesideTheOthersUntilItIsTrashed() async throws {
+        let (store, folder) = try erasingStore()
+        try await store.save(ThemeDocument(name: "Studio", id: id(1)))
+        try Data("{invalid json".utf8).write(to: folder.appending(component: "broken.json"))
+        let catalog = try await store.read()
+        expectNoDifference(Array(catalog.entries.keys), [id(1)])
+        expectNoDifference(catalog.issues.map(\.file.lastPathComponent), ["broken.json"])
+        try await store.trash(#require(catalog.issues.first).file)
+        let cleaned = try await store.read()
+        expectNoDifference(cleaned.issues.map(\.file), [])
+    }
+
+    @Test(.temporaryFolder) func themesCreatedAtOnceAreAllKept() async throws {
+        let (store, _) = try erasingStore()
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            (0..<6 as Range<UInt8>).forEach { number in group.addTask { _ = try await store.save(ThemeDocument(name: "Batch \(number)", id: id(number))) } }
+            try await group.waitForAll()
         }
-        let allConcurrentSucceeded = concurrentResults.count == batchIDs.count && concurrentResults.allSatisfy { outcome in outcome.is(\.success) }
-        #expect(allConcurrentSucceeded)
-
-        let corruptFile = library.appending(component: "broken.json")
-        try Data("{invalid json".utf8).write(to: corruptFile)
-        let oversizedFile = library.appending(component: "huge.json")
-        try Data(repeating: UInt8(ascii: " "), count: ThemeDocument.maximumDocumentBytes + 128).write(to: oversizedFile)
-
-        let catalogWithIssues = try await store.read()
-        let decodingIssue = try #require(catalogWithIssues.issues.first { issue in issue.error.reason.is(\.decoding) })
-        let oversizedIssue = try #require(catalogWithIssues.issues.first { issue in issue.error.reason.is(\.oversizedFile) })
-        let validThemesRetained = catalogWithIssues.entries.count == batchIDs.count + 1
-
-        #expect(validThemesRetained)
-
-        try await store.trash(decodingIssue)
-        try await store.trash(oversizedIssue)
-        let cleanedCatalog = try await store.read()
-        let issuesCleared = cleanedCatalog.issues.isEmpty
-        #expect(issuesCleared)
-
-        try await store.trash(updatedSaved)
-        let afterDelete = try await store.read()
-        let deletedEntryGone = afterDelete.entries[docID] == nil
-        #expect(deletedEntryGone)
+        let catalog = try await store.read()
+        expectNoDifference(Set(catalog.entries.keys), Set((0..<6).map(id)))
     }
 
-    @Test(.temporaryDirectory) func updatesStreamYieldsInitialAndSubsequentMutationsDeterministically() async throws {
-        let folder = try #require(TemporaryDirectory.current)
-        let store = ThemeStore(directory: folder.appending(component: "StreamThemes")) { file throws(FileError) in try FileError.catching { try FileManager.default.removeItem(at: file) } }
-        let docID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40))
-        let secondID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 41))
-        _ = try await store.create(ThemeDocument(name: "Initial", id: docID))
-        let stream = try await store.updates()
-        var iterator = stream.makeAsyncIterator()
-        let initial = try #require(try await iterator.next())
-        expectNoDifference(initial.entries[docID]?.document.name, "Initial")
-
-        _ = try await store.create(ThemeDocument(name: "Second", id: secondID))
-        let afterCreate = try #require(try await iterator.next())
-        let savedSecond = try #require(afterCreate.entries[secondID])
-        expectNoDifference(savedSecond.document.name, "Second")
-
-        try await store.update(ThemeDocument(name: "Second Updated", id: secondID), replacing: savedSecond)
-        let afterUpdate = try #require(try await iterator.next())
-        let latestSecond = try #require(afterUpdate.entries[secondID])
-        expectNoDifference(latestSecond.document.name, "Second Updated")
-
-        try await store.trash(latestSecond)
-        let afterTrash = try #require(try await iterator.next())
-        let secondRemoved = afterTrash.entries[secondID] == nil
-        #expect(secondRemoved)
-        expectNoDifference(afterTrash.entries.count, 1)
+    @Test(.temporaryFolder, .timeLimit(.minutes(1))) func aReaderSeesTheCatalogAfterEachWrite() async throws {
+        let (store, _) = try erasingStore()
+        _ = try await store.save(ThemeDocument(name: "Initial", id: id(1)))
+        var updates = try await store.updates().makeAsyncIterator()
+        var names = [try await updates.next()?.entries.values.map(\.document.name).sorted()]
+        let second = try await store.save(ThemeDocument(name: "Second", id: id(2)))
+        names.append(try await updates.next()?.entries.values.map(\.document.name).sorted())
+        let renamed = try await store.save(ThemeDocument(name: "Renamed", id: id(2)), replacing: second)
+        names.append(try await updates.next()?.entries.values.map(\.document.name).sorted())
+        try await store.trash(renamed.file)
+        names.append(try await updates.next()?.entries.values.map(\.document.name).sorted())
+        expectNoDifference(names, [["Initial"], ["Initial", "Second"], ["Initial", "Renamed"], ["Initial"]])
     }
 }

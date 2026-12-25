@@ -22,7 +22,7 @@
         "@pulumi/pulumi": "catalog:",
         "@pulumi/tailscale": "catalog:",
         "@pulumi/tls": "catalog:",
-        "@rasm/nx": "workspace:*",
+        "@rasm/nx-swift": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "effect": "catalog:",
@@ -58,7 +58,12 @@
                         "repository"
                     ]
                 },
-                "{workspaceRoot}/flake.lock",
+                {
+                    "json": "{workspaceRoot}/flake.lock",
+                    "fields": [
+                        "nodes.platform"
+                    ]
+                },
                 "{workspaceRoot}/.config/xcode/app.xcconfig"
             ]
         },

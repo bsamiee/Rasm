@@ -1,7 +1,7 @@
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Config, Console, Effect, Option, Path, Schema, String } from 'effect';
 import { Manifest } from '#/manifest';
 
@@ -30,7 +30,7 @@ const install = executor(
         const command = [binary, '--offline-mode', '--command', 'extension', 'install-file', '--repo', 'user_default', ...enable, ...__unparsed__, archive] as const;
         yield* host(
             Effect.gen(function* () {
-                const { stdout, stderr } = yield* run(command, { cwd: root });
+                const { stdout, stderr } = yield* runProcess(command, { cwd: root });
                 const output = String.trim(`${stdout}\n${stderr}`);
                 const reported = [...String.linesIterator(output)];
                 yield* reported.some(installed) && !reported.some(Failed) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: output }, archive));
@@ -40,7 +40,7 @@ const install = executor(
                 command: [
                     'sh',
                     '-c',
-                    `statuses=$1 failures=$2; shift 2; output=$("$@" 2>&1); printf '%s\\n' "$output"; printf '%s\\n' "$output" | grep -Fxq -e "$statuses" && ! printf '%s\\n' "$output" | grep -Eq -e "$failures"`,
+                    `statuses=$1 failures=$2; shift 2; output=$("$@" 2>&1); ended=$?; printf '%s\\n' "$output"; [ "$ended" -eq 0 ] && printf '%s\\n' "$output" | grep -Fxq -e "$statuses" && ! printf '%s\\n' "$output" | grep -Eq -e "$failures"`,
                     'sh',
                     Status.literals.map((status) => `STATUS ${status} "${declared.id}"`).join('\n'),
                     FAILURES.map((prefix) => `^${prefix}`).join('\n'),

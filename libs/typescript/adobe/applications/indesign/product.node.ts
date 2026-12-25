@@ -1,0 +1,47 @@
+import type { AdobeProduct } from '@rasm/adobe-installation/product';
+import { ScriptCompiler } from '@rasm/extendscript/script-compiler';
+import { scriptRuntime } from '@rasm/extendscript/script-runtime';
+import { UxpManifest } from '@rasm/uxp/manifest';
+import { Formatter } from 'effect';
+import type { InDesignDOMObject } from 'indesign-uxp-types/flat';
+import { inDesignDeclarations } from '#/declarations.node';
+import { scriptPreferences } from '#/script-preferences';
+import { runInUndoStep } from '#/undo-step';
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const InDesignProduct = {
+    code: UxpManifest.hosts.ID.product,
+    declarations: () => inDesignDeclarations,
+    script: {
+        compiler: new ScriptCompiler({
+            targets: UxpManifest.engine,
+            lineOffset: 2,
+            wrap: (body, label) =>
+                [
+                    `(() => { const { script } = require('uxp'); const answer = (reply) => script.setResult(encodeURIComponent(reply)); try {`,
+                    `const runInUndoStep = ${String(runInUndoStep)}; const scriptPreferences = ${String(scriptPreferences)}; const indesign = require('indesign'); const previous = Error.prepareStackTrace; const lines = [];`,
+                    scriptRuntime,
+                    `Error.prepareStackTrace = (error, frames) => { lines.push(...frames.filter((frame) => frame.getScriptNameOrSourceURL() === 'body.js').map((frame) => frame.getLineNumber())); return String(error); };`,
+                    `try { answer(runtime.ScriptRuntime.reply(() => runtime.ScriptRuntime.preserve(indesign.app.scriptPreferences, scriptPreferences(indesign), () => runInUndoStep(indesign, () => { let value; try { value = new Function(${Formatter.formatJson(`return ${body}\n//# sourceURL=body.js`)})()(); } catch (error) { void error?.stack; throw { message: String(error?.message ?? error), number: error?.number, line: lines[0] }; }`,
+                    `if (typeof value?.then === 'function') { value.then(undefined, () => undefined); throw { _tag: 'IllegalArgument', message: 'body returned a promise: do script runs synchronously' }; } return { result: value }; }, ${Formatter.formatJson(label)})), { describe: ${String(
+                        (value: object): { readonly type: string; readonly specifier: string; readonly valid: boolean; readonly name?: string } | undefined => {
+                            try {
+                                const held: Partial<Pick<InDesignDOMObject<unknown>, 'constructorName' | 'isValid' | 'toSpecifier'>> & { readonly name?: unknown } = value;
+                                const specifier = typeof held.toSpecifier === 'function' ? held.toSpecifier() : undefined;
+                                return specifier === undefined || held.constructorName === undefined || held.isValid === undefined ? undefined : { type: held.constructorName, specifier, valid: held.isValid, ...(held.isValid && typeof held.name === 'string' && { name: held.name }) };
+                            } catch {
+                                return undefined;
+                            }
+                        },
+                    )} }));`,
+                    `} finally { Error.prepareStackTrace = previous; } } catch (error) { answer(JSON.stringify({ _tag: 'Thrown', message: String(error?.message ?? error), number: error?.number })); } })();`,
+                ].join('\n'),
+        }),
+        language: 'USLg',
+    },
+} as const satisfies AdobeProduct;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { InDesignProduct };

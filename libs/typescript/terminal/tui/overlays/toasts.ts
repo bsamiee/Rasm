@@ -1,33 +1,33 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { ColorScheme } from '@rasm/color/theme/scheme';
-import { Array, Cause, Context, Duration, Effect, Exit, Layer, Number, Option, pipe, Ref, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Context, type Duration, Effect, Exit, FiberMap, Layer, Number, Option, pipe, Ref, Schema, UndefinedOr } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
-import { Subscription, UiAtom, UiSchema } from 'effect/ui';
+import { UiAtom, UiSchema } from 'effect/ui';
 import { TuiKeymap } from '#/keymap';
 import { TuiOverlay } from '#/overlay';
 import { TuiTheme } from '#/theme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Toast = Schema.Struct({ id: Schema.String, title: Schema.String, description: Schema.optional(Schema.String), tone: Schema.optional(ColorScheme.Tone), duration: Schema.optional(Schema.Duration) });
+const Toast = Schema.Struct({ id: Schema.String, title: Schema.String, description: Schema.optional(Schema.String), tone: Schema.optional(ColorScheme.Tone) });
 
 const Change = UiSchema.TaggedEnum({ Added: { toast: Toast }, Closed: { id: Toast.fields.id } });
 
-type Added = Omit<typeof Toast.Type, 'id' | 'duration'> & { readonly id?: string | undefined; readonly duration?: Duration.Input | undefined };
+type Added = Omit<typeof Toast.Type, 'id'> & { readonly id?: string | undefined; readonly duration?: Duration.Input | undefined };
 
 const queue: Atom.Writable<readonly (typeof Toast.Type)[], (typeof Change)['Type']> = Atom.writable(
     (): readonly (typeof Toast.Type)[] => [],
     (context, change: (typeof Change)['Type']) => {
-        const held = context.get(queue);
+        const toasts = context.get(queue);
         context.setSelf(
             Change.match(change, {
                 Added: ({ toast }) =>
                     pipe(
-                        Array.findFirstIndex(held, ({ id }) => id === toast.id),
-                        Option.flatMap((index) => Array.replace(held, index, toast)),
-                        Option.getOrElse(() => [...held, toast]),
+                        Array.findFirstIndex(toasts, ({ id }) => id === toast.id),
+                        Option.flatMap((index) => Array.replace(toasts, index, toast)),
+                        Option.getOrElse(() => [...toasts, toast]),
                     ),
-                Closed: ({ id }) => held.filter((toast) => toast.id !== id),
+                Closed: ({ id }) => toasts.filter((toast) => toast.id !== id),
             }),
         );
     },
@@ -40,22 +40,15 @@ const shared = UiAtom.share(queue, { name: 'Toasts' });
 const Notice = OpenTui.component({ name: 'Toast', props: Schema.Struct({ toast: Toast, newest: Schema.Boolean }), model: Schema.Null, message: Change.cases.Closed, reads: TuiTheme.reads }).make({
     init: () => null,
     update: ($, closed) => $.run(shared.set(closed)),
-    subscriptions: ({ props: { newest, toast } }) => {
-        const closed = Change.Closed({ id: toast.id });
-        const { duration, ...shown } = toast;
-        return [
-            newest && TuiKeymap.subscribe([{ on: 'dismiss', message: closed }], 'fallback'),
-            duration !== undefined && Subscription.make('@rasm/tui/Toast/Expiry', [Duration.toMillis(duration), ...Struct.keys(shown).map((name) => shown[name] ?? null)], ([millis]) => Effect.sleep(millis).pipe(Effect.as(closed), Stream.fromEffect)),
-        ];
-    },
+    subscriptions: ({ props: { newest, toast } }) => [newest && TuiKeymap.subscribe([{ on: 'dismiss', message: Change.Closed({ id: toast.id }) }], 'fallback')],
     view: (h) => {
         const theme = TuiTheme.from(h.reads);
         const { id, title, description, tone } = h.props.toast;
-        const line = { wrapMode: 'word', maxWidth: theme.measure } as const;
         return h.box
-            .on('mousedown', Change.Closed({ id }))
-            .style({ ...theme.box({ border: UndefinedOr.map(tone, (name) => `${name}-border` as const) }), ...theme.inset('inset'), flexDirection: 'column' })
-            .children(h.text.style({ ...theme.text(), ...line }).children(title), description !== undefined && h.text.style({ ...theme.text('secondary'), ...line }).children(description));
+            .style({ ...theme.box({ border: UndefinedOr.map(tone, (name) => `${name}-border` as const), maxWidth: theme.measure }), ...theme.inset('inset'), flexDirection: 'column' })
+            .prop('clicks', true)
+            .on('mouseup', Change.Closed({ id }))
+            .children(h.text.style({ ...theme.text(), wrapMode: 'word' }).children(title), description !== undefined && h.text.style({ ...theme.text('secondary'), wrapMode: 'word' }).children(description));
     },
 });
 
@@ -69,14 +62,17 @@ const make = Effect.fnUntraced(function* ({ limit = 3, placement = TuiOverlay.Pl
     const registry = yield* AtomRegistry.AtomRegistry;
     const overlay = yield* TuiOverlay;
     const counter = yield* Ref.make(0);
+    const expiries = yield* FiberMap.make<string>();
+    const close = (id: (typeof Toast.Type)['id']) => Effect.sync(() => registry.set(queue, Change.Closed({ id })));
     yield* overlay.open({ kind: 'toast', placement, content: Stack, props: { limit }, resolve: Option.none }).pipe(Effect.forkScoped({ startImmediately: true }));
     return {
-        add: Effect.fnUntraced(function* ({ id: given, duration, ...toast }: Added) {
+        add: Effect.fn('TuiToasts.add')(function* ({ id: given, duration, ...toast }: Added) {
             const id = given ?? `toast-${yield* Ref.updateAndGet(counter, Number.increment)}`;
-            registry.set(queue, Change.Added({ toast: { ...toast, id, duration: UndefinedOr.map(duration, Duration.fromInputUnsafe) } }));
+            registry.set(queue, Change.Added({ toast: { ...toast, id } }));
+            yield* UndefinedOr.match(duration, { onUndefined: () => FiberMap.remove(expiries, id), onDefined: (span) => close(id).pipe(Effect.delay(span), FiberMap.run(expiries, id)) });
             return id;
         }),
-        close: (id: (typeof Toast.Type)['id']) => Effect.sync(() => registry.set(queue, Change.Closed({ id }))),
+        close: (id: (typeof Toast.Type)['id']) => FiberMap.remove(expiries, id).pipe(Effect.andThen(close(id))),
     };
 });
 
@@ -84,13 +80,9 @@ class TuiToasts extends Context.Service<TuiToasts>()('@rasm/tui/overlays/toasts/
     static readonly layer = (options?: Parameters<typeof make>[0]) => Layer.effect(TuiToasts, make(options));
 
     static readonly track =
-        <A, E>({ id: given, loading, success, failure }: { readonly id?: string | undefined; readonly loading: Omit<Added, 'id'>; readonly success: (value: A) => Omit<Added, 'id'>; readonly failure: (error: E) => Omit<Added, 'id'> }) =>
+        <A, E>({ id: given, loading, success, failure }: { readonly id?: string | undefined; readonly loading: Omit<Added, 'id'>; readonly success: (value: A) => Omit<Added, 'id'>; readonly failure: (cause: Cause.Cause<E>) => Omit<Added, 'id'> }) =>
         <R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R | TuiToasts> =>
-            TuiToasts.use((toasts) =>
-                Effect.flatMap(toasts.add({ ...loading, id: given }), (id) =>
-                    Effect.onExit(self, Exit.match({ onSuccess: (value) => toasts.add({ ...success(value), id }), onFailure: (cause) => Option.match(Cause.findErrorOption(cause), { onNone: () => toasts.close(id), onSome: (error) => toasts.add({ ...failure(error), id }) }) })),
-                ),
-            );
+            TuiToasts.use((toasts) => Effect.flatMap(toasts.add({ ...loading, id: given }), (id) => Effect.onExit(self, Exit.match({ onSuccess: (value) => toasts.add({ ...success(value), id }), onFailure: (cause) => (Cause.hasInterruptsOnly(cause) ? toasts.close(id) : toasts.add({ ...failure(cause), id })) }))));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -7,15 +7,9 @@ public import os
 // --- [TYPES] ---------------------------------------------------------------------------
 
 private final class PowerObservation {
-    private let center: NotificationCenter
     private let token: NotificationCenter.ObservationToken
 
-    init(notification: String, center: NotificationCenter = .default) {
-        self.center = center
-        token = center.addObserver(for: ProcessInfo.PowerStateDidChangeMessage.self) { _ in _ = unsafe notify_post(notification) }
-    }
-
-    deinit { center.removeObserver(token) }
+    init(notification: String, center: NotificationCenter = .default) { token = center.addObserver(for: ProcessInfo.PowerStateDidChangeMessage.self) { _ in _ = unsafe notify_post(notification) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -6,13 +6,15 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ Reported: { event: Drag.Event }, Returned: {} });
+const Message = UiSchema.TaggedEnum({ Reported: { event: Drag.Event }, Returned: {}, Lifted: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Card = Html.component({ name: 'Card', props: Drag.Options, model: Schema.Struct({ offset: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }), heard: Schema.String }), message: Message }).make({
+const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="48"><rect width="100" height="48" fill="teal"/></svg>')}`;
+
+const Card = Html.component({ name: 'Card', props: Drag.Args, model: Schema.Struct({ offset: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }), heard: Schema.String }), message: Message }).make({
     init: () => ({ heard: '', offset: { x: 0, y: 0 } }),
-    update: { Reported: ($, { event }) => $.set({ heard: `${$.model.heard} ${event._tag}`.trim(), offset: event._tag === 'Settled' ? event.offset : $.model.offset }), Returned: ($) => $.set({ heard: '', offset: { x: 0, y: 0 } }) },
+    update: { Reported: ($, { event }) => $.set({ heard: `${$.model.heard} ${event._tag}`.trim(), offset: event._tag === 'Settled' ? event.offset : $.model.offset }), Returned: ($) => $.set({ heard: '', offset: { x: 0, y: 0 } }), Lifted: ($) => $.evolve({ offset: { x: 0, y: 80 } }) },
     view: (h, { offset, heard }) =>
         h.div.children(
             h.div
@@ -20,12 +22,16 @@ const Card = Html.component({ name: 'Card', props: Drag.Options, model: Schema.S
                 .style({ inlineSize: '400px', blockSize: '200px', background: 'var(--color-panel, whitesmoke)' })
                 .children(
                     h.div
-                        .attrs({ role: 'img', 'aria-label': 'Card' })
+                        .attrs({ role: 'group', 'aria-label': 'Card' })
                         .style({ inlineSize: '100px', blockSize: '60px', background: 'var(--color-accent-fill, teal)', translate: 'var(--drag-x) var(--drag-y)' })
                         .onMount(Drag({ ...h.props, offset }).pipe(Mount.map((event) => Message.Reported({ event }))))
-                        .children(h.props.handle === undefined ? undefined : h.div.attr('data-handle', '').style({ blockSize: '12px', background: 'var(--color-separator-strong, slategray)' })),
+                        .children(
+                            h.props.handle === undefined ? undefined : h.div.attr('data-handle', '').style({ blockSize: '12px', background: 'var(--color-separator-strong, slategray)' }),
+                            h.a.attrs({ href: '#opened' }).children(h.img.attrs({ src: PICTURE, alt: 'Plan' }).style({ display: 'block', inlineSize: '100px', blockSize: '48px' })),
+                        ),
                 ),
             h.button.on('click', Message.Returned()).children('Return the card'),
+            h.button.on('click', Message.Lifted()).children('Lower the card'),
             h.output(heard),
         ),
 });
@@ -35,8 +41,19 @@ const Card = Html.component({ name: 'Card', props: Drag.Options, model: Schema.S
 const DragCases = Case.make(Card, {
     handled: { props: { handle: '[data-handle]' } },
     free: { props: {} },
-    framed: { props: Drag.Options.make({ bounds: { _tag: 'Within', selector: '[data-frame]' } }) },
-    sliding: { props: Drag.Options.make({ axis: 'x', bounds: { _tag: 'Within', selector: '[data-frame]' }, snap: { x: { _tag: 'Edges' } } }) },
+    framed: { props: Drag.Args.make({ bounds: { _tag: 'Within', selector: '[data-frame]' } }) },
+    sliding: { props: Drag.Args.make({ axis: 'x', bounds: { _tag: 'Within', selector: '[data-frame]' }, snap: { x: { _tag: 'Edges' } } }) },
+    slotted: {
+        props: Drag.Args.make({
+            snap: {
+                points: [
+                    { x: 0, y: 0 },
+                    { x: 200, y: 30 },
+                    { x: 60, y: 120 },
+                ],
+            },
+        }),
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

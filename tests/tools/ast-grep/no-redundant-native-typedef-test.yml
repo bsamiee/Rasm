@@ -1,0 +1,8 @@
+id: no-redundant-native-typedef
+valid:
+    - 'typedef struct { int payload; } Created;'
+    - 'typedef struct Opaque Opaque;'
+invalid:
+    - 'typedef sdk::Size Extent;'
+    - 'typedef NSObject* Reference;'
+    - 'typedef metal::float4 Texel;'

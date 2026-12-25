@@ -8,9 +8,9 @@ class WebMediaMetadata extends Schema.Class<WebMediaMetadata, { readonly brand: 
     album: Schema.optionalKey(Schema.NonEmptyString),
     creator: Schema.optionalKey(Schema.NonEmptyString),
     copyright: Schema.optionalKey(Schema.NonEmptyString),
-    captured: Schema.optionalKey(Schema.DateTimeZonedFromString),
+    capturedAt: Schema.optionalKey(Schema.DateTimeZonedFromString),
     camera: Schema.optionalKey(Schema.Struct({ make: Schema.NonEmptyString, model: Schema.NonEmptyString, lens: Schema.optionalKey(Schema.NonEmptyString) })),
-    profile: Schema.optionalKey(Schema.NonEmptyString),
+    colorProfile: Schema.optionalKey(Schema.NonEmptyString),
 }) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------

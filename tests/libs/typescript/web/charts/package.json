@@ -8,7 +8,8 @@
     },
     "devDependencies": {
         "@effect/vitest": "catalog:",
-        "@rasm/format": "workspace:*",
+        "@rasm/color": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/web-charts": "workspace:*",
         "@rasm/web-effects": "workspace:*",

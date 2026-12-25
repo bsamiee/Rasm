@@ -68,23 +68,23 @@ it('defers offscreen media, uses automatic sizes, hides decorative alternatives 
 it('renders recovery controls for a failed picture and remounts after a retry; replacing the URL resets loaded state', () => {
     const story = Story.start(Picture, picture).send({ _tag: 'FailedLoad' });
     const scene = HtmlScene.start(Picture, picture).given(story.current.model);
-    scene.expect(HtmlLocator.role('status')).toHaveText(/Image failed to load/v);
+    scene.expect(HtmlLocator.role('status')).toHaveText(/Courtyard.*Image failed to load/v);
     scene.expect(HtmlLocator.role('link', { name: 'Open original file' })).toHaveAttributes({ href: '/full.jpg', target: '_blank', rel: 'noreferrer' });
     scene
         .click(HtmlLocator.role('button', { name: 'Try again' }))
         .expect(Locator.tag('picture'))
-        .toHaveAttribute('data-status', 'pending');
+        .toHaveAttribute('data-status', 'loading');
 
     expect(scene.view).toMatchObject({ _tag: 'Element', tag: 'picture', elementKey: '1' });
 
-    const loaded = Story.start(Picture, picture).send({ _tag: 'Loaded' });
+    const loaded = Story.start(Picture, picture).send({ _tag: 'Loaded' }).emitted({ _tag: 'Loaded' });
     loaded.props({ ...picture, sizes: '40vw' });
 
     expect(loaded.current.model).toStrictEqual({ status: 'loaded', attempt: 0 });
 
     loaded.props({ ...picture, src: '/replacement.jpg' });
 
-    expect(loaded.current.model).toStrictEqual({ status: 'pending', attempt: 1 });
+    expect(loaded.current.model).toStrictEqual({ status: 'loading', attempt: 1 });
 });
 
 it.live(

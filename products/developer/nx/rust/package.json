@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-rust",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin inferring Rust workspaces, crates, batched checks, tests, and releases from Cargo",
+    "description": "Nx plugin inferring Rust workspaces, crates, batched checks, tests, and releases from Cargo",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",

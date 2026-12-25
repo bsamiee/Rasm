@@ -1,14 +1,16 @@
-internal import AppKit
+public import AppKit
 internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
-internal import Files
+public import Files
 internal import Foundation
 internal import Instrumentation
 public import Logging
+internal import MemberwiseInit
 internal import OTelSemanticConventions
 internal import Processes
 public import ServiceLifecycle
+internal import ServiceManagement
 internal import System
 public import UnixSignals
 
@@ -22,12 +24,15 @@ public import UnixSignals
     }
 
     private let requests = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    private let prepare: @MainActor (NSApplication) -> Void
     private let launch: @MainActor (Delegate) async -> Void
     private var state = State.running
 
-    init(launch: @escaping @MainActor (Delegate) async -> Void) { self.launch = launch }
+    init(preparing prepare: @escaping @MainActor (NSApplication) -> Void, launch: @escaping @MainActor (Delegate) async -> Void) { (self.prepare, self.launch) = (prepare, launch) }
 
     var quitting: AsyncStream<Void> { requests.stream }
+
+    func applicationWillFinishLaunching(_: Notification) { prepare(.shared) }
 
     func applicationDidFinishLaunching(_: Notification) { Task { await launch(self) } }
 
@@ -56,85 +61,50 @@ public import UnixSignals
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-@MainActor public enum AppLifecycle {
-    public struct LoggingConfiguration: Equatable, Sendable {
-        public static let defaultRetention: Duration = .seconds(86_400)
-        public static let defaultMaxFileSize: UInt = 8 << 20
-        public static let defaultBackups: UInt = 7
-        public static let defaultDiagnosticThrottleCapacity = 1024
-
-        public var maxFileSize: UInt
-        public var backups: UInt
-        public var terminalLogLevel: Logger.Level
-        public var diagnosticLogLevel: Logger.Level
-        public var diagnosticThrottleCapacity: Int
-        public var errorMaximumCauseDepth: Int
-
-        public init(
-            maxFileSize: UInt = Self.defaultMaxFileSize, backups: UInt = Self.defaultBackups, terminalLogLevel: Logger.Level = .warning, diagnosticLogLevel: Logger.Level = .warning,
-            diagnosticThrottleCapacity: Int = Self.defaultDiagnosticThrottleCapacity, errorMaximumCauseDepth: Int = 2
-        ) {
-            self.maxFileSize = max(1, maxFileSize)
-            self.backups = backups
-            self.terminalLogLevel = terminalLogLevel
-            self.diagnosticLogLevel = diagnosticLogLevel
-            self.diagnosticThrottleCapacity = max(1, diagnosticThrottleCapacity)
-            self.errorMaximumCauseDepth = max(0, errorMaximumCauseDepth)
-        }
-    }
-
-    public struct WatchdogConfiguration: Equatable, Sendable {
-        public static let defaultInterval: Duration = .milliseconds(250)
-        public static let defaultThreshold: Duration = .milliseconds(500)
-        public static let defaultSampleBufferCapacity = 8
-        public static let defaultMaxFrames = 64
-
-        public var interval: Duration
-        public var threshold: Duration
-        public var sampleBufferCapacity: Int
-        public var maxFrames: Int
-
-        public init(
-            interval: Duration = Self.defaultInterval, threshold: Duration = Self.defaultThreshold, sampleBufferCapacity: Int = Self.defaultSampleBufferCapacity, maxFrames: Int = Self.defaultMaxFrames
-        ) {
-            self.interval = max(.nanoseconds(1), interval)
-            self.threshold = max(.zero, threshold)
-            self.sampleBufferCapacity = max(1, sampleBufferCapacity)
-            self.maxFrames = max(0, maxFrames)
-        }
+@MainActor public struct AppLifecycle {
+    @MemberwiseInit(.public) public struct LoggingConfiguration: Equatable, Sendable {
+        public var file: RotatingFile.Policy = .init()
+        public var terminalLogLevel: Logger.Level = .warning
+        public var diagnosticLogLevel: Logger.Level = .warning
+        public var diagnosticThrottleCapacity = 1024
+        public var errorMaximumCauseDepth = 2
     }
 
     public enum Observability: Sendable {
-        case process(logRetention: Duration = LoggingConfiguration.defaultRetention, logging: LoggingConfiguration = .init(), watchdog: WatchdogConfiguration = .init())
+        case process(identity: AppIdentity = .current, logging: LoggingConfiguration = .init(), watchdog: MainThreadWatchdog.Configuration? = .init())
         case inherited
     }
 
-    public static let defaultGracefulShutdownSignals: [UnixSignal] = [.sigterm, .sigint]
-
     private static var processObservabilityInstalled = false
 
-    public static func main(
-        scopes: [Any.Type], registering: @escaping @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService] = { _ in [] }, observability: Observability = .process(),
-        updates: SoftwareUpdate? = .automatic, disclaimingResponsibility: Bool = false, gracefulShutdownSignals: [UnixSignal] = Self.defaultGracefulShutdownSignals,
-        maximumShutdownDuration: Duration? = nil, _ services: @escaping @MainActor () throws(any Error) -> [any Service]
-    ) -> Never {
-        switch Result(catching: { () throws(HostingError) in try disclaim(disclaimingResponsibility) }) {
+    public let scopes: [Any.Type]
+    public var loginItems: @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService] = { _ in [] }
+    public var observability: Observability = .process()
+    public var updates: SoftwareUpdate? = .automatic
+    public var disclaimsResponsibility = false
+    public var shutdownSignals: [UnixSignal] = [.sigterm, .sigint]
+    public var shutdownLimit: Duration?
+    public var prepare: @MainActor (NSApplication) -> Void = { _ in }
+    private let services: @MainActor () throws(any Error) -> [any Service]
+
+    public init(scopes: [Any.Type], services: @escaping @MainActor () throws(any Error) -> [any Service]) { (self.scopes, self.services) = (scopes, services) }
+
+    private var logger: Logger { Logger(label: String(reflecting: scopes.first ?? Self.self)) }
+
+    // --- [RUNNING]
+
+    public func main() -> Never {
+        switch Result(catching: disclaim) {
         case .failure(let error):
             _ = Result { () throws(any Error) in try FileDescriptor.standardError.writeAll(Data("\(error)\n".utf8)) }
             exit(EXIT_FAILURE)
         case .success:
             let app = NSApplication.shared
-            let delegate = Delegate { delegate in
-                let loggerScope = scopes.first ?? Self.self
-                let hosted = await Result { () async throws(HostingError) in
-                    try await host(
-                        scopes: scopes, registering: registering, observability: observability, updates: updates, gracefulShutdownSignals: gracefulShutdownSignals,
-                        maximumShutdownDuration: maximumShutdownDuration, quitting: delegate.quitting, services)
-                }
-                switch hosted {
+            let delegate = Delegate(preparing: prepare) { delegate in
+                switch await Result(catching: { () async throws(HostingError) in try await host(quitting: delegate.quitting) }) {
                 case .success: delegate.finish(in: app)
                 case .failure(let failure):
-                    Logger(label: String(reflecting: loggerScope)).critical("Application service failed", error: failure)
+                    logger.critical("Application service failed", error: failure)
                     exit(EXIT_FAILURE)
                 }
             }
@@ -144,46 +114,44 @@ public import UnixSignals
         }
     }
 
-    public static func run(
-        scopes: [Any.Type], registering: @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService] = { _ in [] }, observability: Observability = .process(),
-        updates: SoftwareUpdate? = .automatic, disclaimingResponsibility: Bool = false, gracefulShutdownSignals: [UnixSignal] = Self.defaultGracefulShutdownSignals,
-        maximumShutdownDuration: Duration? = nil, _ services: @MainActor () throws(any Error) -> [any Service]
-    ) async throws(HostingError) {
-        try disclaim(disclaimingResponsibility)
-        try await host(
-            scopes: scopes, registering: registering, observability: observability, updates: updates, gracefulShutdownSignals: gracefulShutdownSignals,
-            maximumShutdownDuration: maximumShutdownDuration, quitting: nil, services)
+    public func run() async throws(HostingError) {
+        try disclaim()
+        try await host(quitting: nil)
     }
 
-    private static func disclaim(_ required: Bool) throws(HostingError) {
-        try HostingError.catching(as: HostingError.Reason.system) { () throws(Errno) in try (required ? ProcessResponsibility.disclaim : nil)?() }
-    }
-
-    private static func host(
-        scopes: [Any.Type], registering: @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService], observability: Observability, updates: SoftwareUpdate?,
-        gracefulShutdownSignals: [UnixSignal], maximumShutdownDuration: Duration?, quitting: AsyncStream<Void>?, _ services: @MainActor () throws(any Error) -> [any Service]
-    ) async throws(HostingError) {
-        let installed = try installTelemetry(observability: observability, scopes: scopes)
-        let logger = Logger(label: String(reflecting: scopes.first ?? Self.self))
-        let declared = try LaunchdService.declared()
-        let registration = try HostingError.catching { try registering(declared) }
-        let application = try HostingError.catching { try services() }
-        let updater: [any Service] = (application.isEmpty ? nil : updates).map { [$0] } ?? []
-        let activeDiagnostics = application.isEmpty ? nil : installed
-        let companions: [any Service] = activeDiagnostics.map { active in [MetricKitReports(to: logger), diagnostics(to: logger, watchdog: active.watchdog)] + updater } ?? updater
-        let installation = ClosureService { try await register(registration, to: logger) }
-        let stop = quitting.map { notifications in ClosureService { _ = await notifications.cancelOnGracefulShutdown().first { _ in true } } }
-        let terminate: [any Service] = application + [stop].compactMap(\.self)
-        let primary = application.isEmpty ? terminate + [installation] : terminate
-        let held = ([installed?.telemetry].compactMap(\.self) + companions).map { ServiceGroupConfiguration.ServiceConfiguration(service: $0) }
-        let background = application.isEmpty ? [] : [ServiceGroupConfiguration.ServiceConfiguration(service: installation, successTerminationBehavior: .ignore, failureTerminationBehavior: .ignore)]
-        let managed = primary.map { service in
-            ServiceGroupConfiguration.ServiceConfiguration(service: service, successTerminationBehavior: .gracefullyShutdownGroup, failureTerminationBehavior: .gracefullyShutdownGroup)
+    private func disclaim() throws(HostingError) {
+        switch disclaimsResponsibility {
+        case true: try HostingError.catching { try ProcessInstance.disclaimResponsibility() }
+        case false: ()
         }
-        var configuration = ServiceGroupConfiguration(services: held + background + managed, gracefulShutdownSignals: gracefulShutdownSignals, logger: logger)
+    }
+
+    private func host(quitting: AsyncStream<Void>?) async throws(HostingError) {
+        let installed = try Self.installTelemetry(observability: observability, scopes: scopes)
+        let logger = logger
+        let declared = try LaunchdService.declared()
+        let registration = try HostingError.catching { try loginItems(declared) }
+        let application = try HostingError.catching { try services() }
+        let installation = ClosureService { try await Self.register(registration, to: logger) }
+        let (companions, background, primary): ([any Service], [any Service], [any Service]) =
+            switch application.isEmpty {
+            case true: ([], [], [installation])
+            case false:
+                (
+                    (installed.map { installed in [MetricKitReports(to: logger), Self.diagnostics(to: logger, watchdog: installed.watchdog)] } ?? []) + [updates].compactMap(\.self), [installation],
+                    application
+                )
+            }
+        let stop = quitting.map { notifications in ClosureService { _ = await notifications.cancelOnGracefulShutdown().first { _ in true } } }
+        let held: [ServiceGroupConfiguration.ServiceConfiguration] = ([installed?.telemetry].compactMap(\.self) + companions).map { service in .init(service: service) }
+        let ignored: [ServiceGroupConfiguration.ServiceConfiguration] = background.map { service in .init(service: service, successTerminationBehavior: .ignore, failureTerminationBehavior: .ignore) }
+        let managed: [ServiceGroupConfiguration.ServiceConfiguration] = (primary + [stop].compactMap(\.self)).map { service in
+            .init(service: service, successTerminationBehavior: .gracefullyShutdownGroup, failureTerminationBehavior: .gracefullyShutdownGroup)
+        }
+        var configuration = ServiceGroupConfiguration(services: held + ignored + managed, gracefulShutdownSignals: shutdownSignals, logger: logger)
         let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().standardizedFileURL
-        let ownTimeouts = declared.compactMap { service in service.declaration?.executable.url.resolvingSymlinksInPath().standardizedFileURL == executable ? service.boundedExitTimeout : nil }
-        configuration.maximumGracefulShutdownDuration = (ownTimeouts + [maximumShutdownDuration].compactMap(\.self)).min()
+        let ownLimits = declared.filter { service in service.starts(executable) }.compactMap { service in service.declaration?.plist.exitTimeout }
+        configuration.maximumGracefulShutdownDuration = (ownLimits + [shutdownLimit].compactMap(\.self)).min()
         let context: InstrumentationContext =
             InstrumentationContext.current
             ?? {
@@ -194,12 +162,12 @@ public import UnixSignals
         try await HostingError.catching { try await InstrumentationContext.withValue(context) { try await ServiceGroup(configuration: configuration).run() } }
     }
 
-    private static func installTelemetry(observability: Observability, scopes: [Any.Type]) throws(HostingError) -> (telemetry: any Service, watchdog: WatchdogConfiguration)? {
+    private static func installTelemetry(observability: Observability, scopes: [Any.Type]) throws(HostingError) -> (telemetry: any Service, watchdog: MainThreadWatchdog.Configuration?)? {
         switch observability {
-        case .process where processObservabilityInstalled: throw HostingError(.observabilityInstalled)
-        case .process(let logRetention, let logging, let watchdog):
+        case .process where processObservabilityInstalled: throw HostingError.observabilityInstalled
+        case .process(let identity, let logging, let watchdog):
             processObservabilityInstalled = true
-            let telemetry = Telemetry.bootstrap(scopes: scopes, identity: .current, logRetention: logRetention, logging: logging)
+            let telemetry = Telemetry.bootstrap(scopes: scopes, identity: identity, logging: logging)
             return (telemetry, watchdog)
         case .inherited: return nil
         }
@@ -215,26 +183,28 @@ public import UnixSignals
                 logger.notice("Login item approval required", metadata: ["registrations": .stringConvertible(approvals)])
             } : nil
         notifyApproval?()
+        let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().standardizedFileURL
+        let startsAtLogin = services.contains { service in service.starts(executable) && service.status == .enabled }
+        let relaunched: NSApplication? = startsAtLogin ? NSApp : nil
+        relaunched?.disableRelaunchOnLogin()
         let failures = result.compactMap { outcome in outcome[case: \.failure] }
         failures.forEach { logger.error("Launchd service registration failed", error: $0) }
-        switch AggregateError(failures) {
-        case let aggregate?: throw HostingError(.aggregate(aggregate))
-        case nil: ()
-        }
+        _ = try result.mapCollectingErrors { outcome throws(HostingError) in try outcome.get() }
     }
 
-    private static func diagnostics(to logger: Logger, watchdog configuration: WatchdogConfiguration) -> ClosureService {
-        let watchdog = MainThreadWatchdog(configuration)
+    private static func diagnostics(to logger: Logger, watchdog configuration: MainThreadWatchdog.Configuration?) -> ClosureService {
+        let watchdog = configuration.map(MainThreadWatchdog.init)
         return ClosureService {
             logCrashReports(to: logger)
-            await watchdog.stalls().cancelOnGracefulShutdown().forEach { stall in
+            await watchdog?.stalls().cancelOnGracefulShutdown().forEach { stall in
                 let (message, stack): (Logger.Message, Logger.MetadataValue?) =
                     switch stall.phase {
                     case .blocked(let frames): ("Main thread stalled", "\(frames.map(\.description).joined(separator: "\n"), privacy: .public)")
-                    case .answered: ("Main thread recovered", nil)
+                    case .ended: ("Main thread recovered", nil)
                     }
-                let metadata: Logger.Metadata = ["duration": "\(stall.latency, privacy: .public)", "threshold": "\(configuration.threshold, privacy: .public)", OTelAttribute.code.stacktrace: stack]
-                    .compactMapValues(\.self)
+                let metadata: Logger.Metadata = [
+                    "duration": "\(stall.duration, privacy: .public)", "threshold": configuration.map { limits in "\(limits.threshold, privacy: .public)" }, OTelAttribute.code.stacktrace: stack
+                ].compactMapValues(\.self)
                 logger.warning(message, metadata: metadata)
             }
             try await gracefulShutdown()

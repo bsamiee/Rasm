@@ -2,7 +2,7 @@ import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Option, Schema } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,6 +49,19 @@ describe('NxWorkspace.normalizeRoot', () => {
         { root: './', normalized: '.' },
     ])('normalizes $root to $normalized', ({ root, normalized }) => {
         expect(NxWorkspace.normalizeRoot(root)).toBe(normalized);
+    });
+});
+
+describe('NxWorkspace.cacheRoot', () => {
+    it.for([
+        { source: 'the folder its settings name over the one CACHE_DIR names', variable: '/shared', settings: { cacheDirectory: '.cache/named' }, root: '.cache/named' },
+        { source: 'the folder CACHE_DIR names', variable: '.cache/builds', settings: {}, root: '.cache/builds' },
+        { source: 'a folder CACHE_DIR names outside the workspace', variable: '/shared', settings: { hostChannels: {} }, root: '../shared' },
+        { source: '.cache where neither names one', variable: undefined, settings: {}, root: '.cache' },
+    ])('takes $source', ({ variable, settings, root }) => {
+        vi.stubEnv('CACHE_DIR', variable);
+
+        expect(NxWorkspace.cacheRoot('/workspace', { pluginsConfig: { '@rasm/nx': settings } })).toBe(root);
     });
 });
 

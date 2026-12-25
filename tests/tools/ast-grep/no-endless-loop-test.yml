@@ -1,0 +1,12 @@
+id: no-endless-loop
+valid:
+    - 'func run() async throws { while true { try await step() } }'
+    - 'func run() async { while true { switch await step() { case .done: return; case .more: () } } }'
+    - 'func run() async { while !Task.isCancelled { try? await clock.sleep(for: .seconds(1)); await poll() } }'
+    - 'func run() { Task { [weak self] in while let self { await self.poll() } } }'
+    - 'func run() async { while let page = await pages.next() { send(page) } }'
+invalid:
+    - 'func run() async { while true { await step() } }'
+    - 'func run() async { repeat { await step() } while true }'
+    - 'func run() async { while !isDone { try? await Task.sleep(for: .seconds(1)) } }'
+    - 'func run() { Task { [weak self] in while !Task.isCancelled { await self?.poll() } } }'

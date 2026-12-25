@@ -1,7 +1,7 @@
 import { hash } from 'node:crypto';
 import { assert } from '@effect/vitest';
 import { transfer } from '@rasm/ssh/transfer';
-import { Array, Effect, FileSystem, Option, Order, Path, PathFilter, Record, Ref } from 'effect';
+import { Array, Effect, FileSystem, Option, Order, Path, PathFilter, Record, Ref, Result } from 'effect';
 import { Sshd } from '#/sshd';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -27,7 +27,7 @@ Sshd.describe('transfer', (it) => {
             yield* fs.makeDirectory(path.join(source, 'locked'), { recursive: true });
             yield* Effect.all([fs.writeFileString(path.join(source, 'root.txt'), 'root'), fs.writeFileString(path.join(source, 'locked', 'child.txt'), 'child'), fs.symlink('root.txt', path.join(source, 'link.txt'))]);
             yield* fs.utimes(path.join(source, 'root.txt'), 1_700_000_000, 1_700_000_000);
-            const lock = (at: string) => Effect.acquireRelease(fs.chmod(at, 0o555), () => Effect.ignore(fs.chmod(at, 0o755)));
+            const lock = (folderPath: string) => Effect.acquireRelease(fs.chmod(folderPath, 0o555), () => Effect.ignore(fs.chmod(folderPath, 0o755)));
             yield* lock(path.join(source, 'locked'));
             const options = { followSymlinks: false, preserveTimestamps: true };
             yield* Effect.acquireRelease(transfer({ fs, path: source }, { fs: sftp, path: `${folder}/tree` }, options), () => Effect.ignore(sftp.chmod(`${folder}/tree/locked`, 0o755)));
@@ -40,10 +40,19 @@ Sshd.describe('transfer', (it) => {
                     fs.readLink(path.join(copied, 'link.txt')),
                     fs.readFileString(path.join(copied, 'locked', 'child.txt')),
                     Effect.map(fs.stat(path.join(copied, 'locked')), ({ mode }) => mode & 0o777),
-                    Effect.map(fs.stat(path.join(copied, 'root.txt')), ({ mtime }) => Option.map(mtime, (at) => at.getTime())),
+                    Effect.map(fs.stat(path.join(copied, 'root.txt')), ({ mtime }) => Option.map(mtime, (modifiedAt) => modifiedAt.getTime())),
                 ]),
                 ['root.txt', 0o555, 'root.txt', 'child', 0o555, Option.some(1_700_000_000_000)],
             );
+        }),
+    );
+
+    it.effect(
+        'fails a copy within a file system whose every path is gone, in place of asking for a parent for ever',
+        Effect.fnUntraced(function* () {
+            const { fs, path, local } = yield* places;
+            const gone = { ...fs, realPath: () => fs.realPath(path.join(local, 'absent')) };
+            assert.strictEqual((yield* Effect.flip(transfer({ fs: gone, path: local }, { fs: gone, path: path.join(local, 'inside') }))).reason._tag, 'NotFound');
         }),
     );
 
@@ -122,6 +131,38 @@ Sshd.describe('transfer', (it) => {
                     ['app.js', 'empty', 'lib', 'lib/deep', 'lib/deep/page.js', 'logs', 'logs/keep.log'],
                 ],
             );
+        }),
+    );
+
+    it.effect.each([
+        { copied: 'a file', standing: 'a file, by a copy that states no overwrite', stand: 'echo standing > target', act: ({ copy }: FileSystem.FileSystem, folder: string) => copy(`${folder}/file`, `${folder}/target`), left: ['target: standing'] },
+        { copied: 'a file', standing: 'a file, by a copy whose overwrite is undefined', stand: 'echo standing > target', act: ({ copy }: FileSystem.FileSystem, folder: string) => copy(`${folder}/file`, `${folder}/target`, { overwrite: undefined }), left: ['target: standing'] },
+        { copied: 'a file', standing: 'a file, by a copy told to overwrite', stand: 'echo standing > target', act: ({ copy }: FileSystem.FileSystem, folder: string) => copy(`${folder}/file`, `${folder}/target`, { overwrite: true }), left: ['target: copied'] },
+        { copied: 'a file', standing: 'a file, where it is told to refuse', stand: 'echo standing > target', act: (fs: FileSystem.FileSystem, folder: string) => transfer({ fs, path: `${folder}/file` }, { fs, path: `${folder}/target` }, { existing: 'refuse' }), refused: 'AlreadyExists', left: ['target: standing'] },
+        {
+            copied: 'a folder',
+            standing: 'a folder holding one of its files, by a copy that states no overwrite',
+            stand: 'mkdir target; echo standing > target/new; echo copied > tree/more',
+            act: ({ copy }: FileSystem.FileSystem, folder: string) => copy(`${folder}/tree`, `${folder}/target`),
+            left: ['target/more: copied', 'target/new: standing'],
+        },
+        { copied: 'a file', standing: 'a link to a file', stand: 'echo standing > other; ln -s other target', act: (fs: FileSystem.FileSystem, folder: string) => transfer({ fs, path: `${folder}/file` }, { fs, path: `${folder}/target` }), left: ['other: standing', 'target: copied'] },
+        {
+            copied: 'a folder',
+            standing: 'a link to a folder',
+            stand: 'mkdir release; echo standing > release/old; ln -s release target',
+            act: (fs: FileSystem.FileSystem, folder: string) => transfer({ fs, path: `${folder}/tree` }, { fs, path: `${folder}/target` }),
+            left: ['release/new: copied', 'release/old: standing', 'target -> release', 'target/new: copied', 'target/old: standing'],
+        },
+        { copied: 'a link', standing: 'a link to a folder', stand: 'mkdir release; ln -s release target', act: (fs: FileSystem.FileSystem, folder: string) => transfer({ fs, path: `${folder}/link` }, { fs, path: `${folder}/target` }, { followSymlinks: false }), left: ['target -> tree', 'target/new: copied'] },
+    ] as const)(
+        'puts $copied where $standing stands, touching nothing it was not asked to',
+        Effect.fnUntraced(function* ({ stand, act, left, ...expected }) {
+            const { sftp, folder, run } = yield* places;
+            yield* run(['sh', '-c', `cd ${folder} && mkdir tree && echo copied | tee file > tree/new && ln -s tree link && ${stand}`]);
+            const refused = yield* Effect.map(Effect.result(act(sftp, folder)), Result.getFailure);
+            const listed = yield* run(['sh', '-c', `cd ${folder} && for at in other release/* target target/*; do if [ -L $at ]; then echo "$at -> $(readlink $at)"; elif [ -f $at ]; then echo "$at: $(cat $at)"; fi; done`]);
+            assert.deepStrictEqual([Option.map(refused, ({ reason }) => reason._tag), listed.trim().split('\n')], [Option.fromUndefinedOr('refused' in expected ? expected.refused : undefined), left]);
         }),
     );
 });

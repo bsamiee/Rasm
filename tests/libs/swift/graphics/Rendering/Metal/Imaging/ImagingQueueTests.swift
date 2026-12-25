@@ -2,119 +2,82 @@ internal import CoreGraphics
 internal import CoreImage
 internal import CoreVideo
 internal import CustomDump
+internal import Fixtures
 internal import Foundation
-@unsafe @preconcurrency internal import IOSurface
-internal import Metal
+@unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import TestSupport
 internal import Testing
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
+    var frame: CVPixelBuffer?
+    let attributes: [CFString: Any] = [kCVPixelBufferMetalCompatibilityKey: true, kCVPixelBufferIOSurfacePropertiesKey: [:] as [CFString: Any]]
+    let status = unsafe CVPixelBufferCreate(kCFAllocatorDefault, 16, 16, format, attributes as CFDictionary, &frame)
+    expectNoDifference(status, kCVReturnSuccess)
+    return try #require(frame)
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.metal4, .serialized) struct ImagingQueueTests {
+@Suite(.gpu) struct ImagingQueueTests {
+    private static let frames: [(OSType, [MTLPixelFormat], [Int])] = [
+        (kCVPixelFormatType_32BGRA, [.bgra8Unorm], [16]), (kCVPixelFormatType_64RGBAHalf, [.rgba16Float], [16]), (kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [.r8Unorm, .rg8Unorm], [16, 8])
+    ]
 
-    // --- [RENDERING]
+    // --- [ORDER]
 
-    @Test func aPictureKeepsItsRowsAndColorsFromCoreImageThroughMetalToCoreGraphics() async throws {
-        let queue = try ImagingQueue(device: MetalDevice.current, depth: .double)
-        let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
-        let red = try #require(CIColor(red: 1, green: 0, blue: 0, colorSpace: space))
-        let blue = try #require(CIColor(red: 0, green: 0, blue: 1, colorSpace: space))
-        let bounds = CGRect(x: 0, y: 0, width: 16, height: 8)
-        let picture = CIImage(color: red).cropped(to: CGRect(x: 0, y: 5, width: 16, height: 3)).composited(over: CIImage(color: blue).cropped(to: bounds))
-        let rendered = try queue.makeTexture(width: 16, height: 8, role: .working)
-        let readback = try queue.makeTexture(width: 16, height: 8, role: .working, storageMode: .shared)
-        try await queue.render(picture, to: rendered, bounds: bounds, role: .working)
-        _ = try await queue.submitMetal4 { graph throws(RenderingError) in try graph.encode(.copy(from: rendered, to: readback)) }
-
-        let texels = try readback.texels(as: SIMD4<Float16>.self)
-        let expected = (0..<128).map { $0 < 48 ? SIMD4<Float16>(1, 0, 0, 1) : SIMD4(0, 0, 1, 1) }
-        expectNoDifference(texels.snapped(to: expected, within: 0x1p-9), expected)
-        let image = try queue.createCGImage(from: picture, bounds: bounds, role: .working).premultipliedRGBA8(in: CGColorSpace.displayP3)
-        let opaque = expected.map { SIMD4<UInt8>($0 * 255) }
-        expectNoDifference(zip(image.pixels, opaque).map { pixel, target in pixel.snapped(to: target, within: 1) }, opaque)
+    @Test func aPassReadsWhatCoreImageDrewBeforeIt() async throws {
+        let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
+        let (drawn, copied) = try (queue.makeTexture(width: 1, height: 2), queue.makeTexture(width: 1, height: 2, storageMode: .shared))
+        let black = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 1, height: 2))
+        try await queue.render(CIImage(color: .white).cropped(to: CGRect(x: 0, y: 1, width: 1, height: 1)).composited(over: black), to: drawn)
+        _ = try await queue.ring.submit { graph throws(RenderingError) in try graph.encode(.copy(from: drawn, to: copied)) }.completion()
+        expectNoDifference(try copied.raster(.rgba16).values.map { pixel in pixel.x > 0.5 }, [true, false])
     }
 
-    @Test func aFloatDrawableKeepsItsPrecision() throws {
-        let contract = PixelContract(drawablePixelFormat: .rgba32Float, colorSpace: .extendedLinearSRGB, dynamicRange: .edr(headroom: 4))
-        let queue = try ImagingQueue(device: MetalDevice.current, depth: .double, colorContract: contract)
-        let patch = CIImage(color: CIColor(red: 2, green: 0.75, blue: 0.25)).cropped(to: CGRect(x: 0, y: 0, width: 2, height: 2))
-        expectNoDifference(try queue.createCGImage(from: patch, role: .drawable).bitsPerComponent, 32)
-    }
-
-    // --- [TEXTURES]
-
-    @Test func aSurfaceAndItsPixelBufferMapToOneMemory() async throws {
-        let queue = try ImagingQueue(device: MetalDevice.current, depth: .double)
-        func surface() throws -> sending IOSurfaceRef {
-            let properties: [CFString: Int] = [kIOSurfaceWidth: 8, kIOSurfaceHeight: 4, kIOSurfaceBytesPerElement: 4, kIOSurfacePixelFormat: Int(kCVPixelFormatType_32BGRA)]
-            return try #require(IOSurfaceCreate(properties as CFDictionary))
-        }
-        func pixelBuffer(over surface: sending IOSurfaceRef) throws -> sending CVPixelBuffer {
-            var made: Unmanaged<CVPixelBuffer>?
-            let status = unsafe CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault, surface, [kCVPixelBufferMetalCompatibilityKey: true] as CFDictionary, &made)
-            expectNoDifference(status, kCVReturnSuccess)
-            return try unsafe #require(made).takeRetainedValue()
-        }
-        let written = try surface()
-        let mapped = try queue.makeTexture(from: written)
-        let pattern = (0..<32).map { SIMD4<UInt8>(UInt8($0), UInt8(200 - $0), 17, 255) }
-        pattern.withUnsafeBytes { bytes in unsafe mapped.replace(region: MTLRegionMake2D(0, 0, 8, 4), mipmapLevel: 0, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: 32) }
-        let read = try await queue.makeMetalTexture(from: pixelBuffer(over: written))
-        expectNoDifference(read.texture.pixelFormat, .bgra8Unorm)
-        expectNoDifference(try read.texture.texels(), pattern)
-
-        await #expect(throws: RenderingError(.unmet(.parameters))) { _ = try await queue.makeMetalTexture(from: pixelBuffer(over: surface()), planeIndex: 1) }
-    }
-
-    @Test func stagesPaddedRowsAtAnOffsetWithoutTouchingAdjacentTexels() async throws {
-        let device = try MetalDevice.current
+    @Test func coreImageReadsWhatAPassWroteBeforeIt() async throws {
+        let device = try GPU.current.device
         let queue = try ImagingQueue(device: device, depth: .double)
-        let untouched = SIMD4<UInt8>(1, 2, 3, 255)
-        let padding = SIMD4<UInt8>(255, 255, 255, 255)
-        let target = try device.makeTexture(width: 7, height: 5) { _, _ in untouched }
-        let region = MTLRegionMake2D(2, 1, 3, 2)
-        let firstRow = (0..<region.size.width).map { SIMD4<UInt8>(UInt8(20 + $0), 0, 0, 255) }
-        let secondRow = (0..<region.size.width).map { SIMD4<UInt8>(0, UInt8(30 + $0), 0, 255) }
-        let paddedRow = firstRow + [padding, padding]
-        let source = paddedRow + secondRow
-        let bytesPerRow = paddedRow.count * MemoryLayout.size(ofValue: padding)
-        let availableBytes = source.span.bytes.byteCount
-
-        await #expect(throws: RenderingError(.unmet(.capacity(availableBytes, limit: availableBytes - 1)))) {
-            _ = try await queue.stageTile(bytes: source.span.bytes.extracting(droppingLast: 1), bytesPerRow: bytesPerRow, region: region, to: target)
-        }
-        await #expect(throws: RenderingError(.unmet(.region))) { _ = try await queue.stageTile(bytes: source.span.bytes, bytesPerRow: bytesPerRow, region: MTLRegionMake2D(5, 1, 3, 2), to: target) }
-        _ = try await queue.stageTile(bytes: source.span.bytes, bytesPerRow: bytesPerRow, region: region, to: target)
-
-        let untouchedRow = Array(repeating: untouched, count: target.width)
-        let left = Array(repeating: untouched, count: region.origin.x)
-        let right = Array(repeating: untouched, count: target.width - region.origin.x - region.size.width)
-        let expected = [untouchedRow, left + firstRow + right, left + secondRow + right, untouchedRow, untouchedRow]
-        expectNoDifference(try target.texels(), expected.flatMap(\.self))
+        let (uploaded, drawn) = try (device.output(.rgba8, 1, 1), queue.makeTexture(width: 1, height: 1, storageMode: .shared))
+        let pixels = [SIMD4<UInt8>(51, 102, 204, 255)]
+        let upload = try Pass.upload(pixels.span.bytes, bytesPerRow: MemoryLayout<SIMD4<UInt8>>.stride, to: uploaded)
+        let submission = try await queue.ring.submit { graph throws(RenderingError) in try graph.encode(upload) }
+        let working = try queue.colorContract.colorSpace(for: .working)
+        let space = try #require(working)
+        let picture = try #require(CIImage(mtlTexture: uploaded, options: [.colorSpace: space]))
+        try await queue.render(picture, to: drawn, waitingFor: submission)
+        let expected = SIMD4<Float16>(0.2, 0.4, 0.8, 1)
+        expectNoDifference(try drawn.raster(.rgba16)[0, 0].snapped(to: expected, within: 0.01), expected)
     }
 
-    @Test func aPyramidHalvesToOneTexelAndAnEditFitsItsLimit() async throws {
-        let queue = try ImagingQueue(device: MetalDevice.current, depth: .double)
-        let cache = RasterCache(configuration: .init(maxEditBakeDimension: 8))
-        let revision = try RasterRevision(CIImage(color: .white).cropped(to: CGRect(x: 3, y: 5, width: 11, height: 5)))
-        let pyramid = try await cache.buildLanczosPyramid(from: revision, levels: .max, using: queue)
-        expectNoDifference(pyramid.map { SIMD2($0.width, $0.height) }, [SIMD2(11, 5), SIMD2(5, 2), SIMD2(2, 1), SIMD2(1, 1)])
-        let last = try #require(pyramid.last)
-        let readback = try queue.makeTexture(width: 1, height: 1, storageMode: .shared)
-        _ = try await queue.submitMetal4 { graph throws(RenderingError) in try graph.encode(.copy(from: last, to: readback)) }
-        expectNoDifference(try readback.texel(0, 0, as: SIMD4<Float16>.self).snapped(to: .one, within: 0x1p-9), .one)
+    // --- [VIDEO]
 
-        let edit = try await cache.bakeEdit(revision, using: queue)
-        expectNoDifference(SIMD2(edit.width, edit.height), SIMD2(8, 4))
+    @Test(arguments: frames) func everyPlaneOfASurfaceIsATexture(format: OSType, planes: [MTLPixelFormat], widths: [Int]) throws {
+        let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
+        let surface = try #require(unsafe CVPixelBufferGetIOSurface(frame(format))?.takeUnretainedValue())
+        let textures = try planes.indices.map { plane in try queue.makeTexture(from: surface, planeIndex: plane, usage: .shaderRead) }
+        expectNoDifference(textures.map(\.pixelFormat), planes)
+        expectNoDifference(textures.map(\.width), widths)
+        #expect(throws: RenderingError.unmet(.parameters)) { _ = try queue.makeTexture(from: surface, planeIndex: planes.count, usage: .shaderRead) }
+    }
+
+    @Test(arguments: frames) func theLastPlaneOfAPixelBufferIsATexture(format: OSType, planes: [MTLPixelFormat], widths: [Int]) async throws {
+        let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
+        let last = try await queue.makeMetalTexture(from: frame(format), planeIndex: planes.count - 1)
+        expectNoDifference(last.texture.pixelFormat, planes.last)
+        expectNoDifference(last.texture.width, widths.last)
+        await #expect(throws: RenderingError.unmet(.parameters)) {
+            let buffer = try frame(format)
+            _ = try await queue.makeMetalTexture(from: buffer, planeIndex: planes.count)
+        }
     }
 
     // --- [LIBRARIES]
 
-    @Test func aProcessorLibraryNamesTheFunctionsItLacks() throws {
-        let library = try PipelineLibrary.loadEffectsLibrary(device: MetalDevice.current)
-        #expect(throws: RenderingError(.functionNotFound(["missing_kernel"]))) {
-            try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["vector_resolve_compute", "missing_kernel", "timestamp_primer"])
-        }
+    @Test func functionsALibraryLacksAreNamed() throws {
+        let library = try PipelineLibrary.loadEffectsLibrary(device: GPU.current.device)
+        #expect(throws: RenderingError.functionNotFound(["missing"])) { try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["vector_resolve_compute", "missing"]) }
     }
 }

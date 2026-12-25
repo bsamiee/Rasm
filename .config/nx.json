@@ -63,12 +63,11 @@
         "default": ["{projectRoot}/**/*", "!{projectRoot}/**/*.md"],
         "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/__snapshots__/**"],
         "test": ["default", "!{projectRoot}/**/*.bench.*"],
-        "flake": ["{workspaceRoot}/flake.nix", "{projectRoot}/**/*.nix", { "json": "{workspaceRoot}/flake.lock", "fields": ["nodes.root.inputs.platform", "nodes.root.inputs.nixpkgs", "nodes.platform", "nodes.flake-parts", "nodes.nixpkgs_2"] }],
+        "flake": ["{workspaceRoot}/flake.nix", "{projectRoot}/**/*.nix", { "json": "{workspaceRoot}/flake.lock", "fields": ["nodes.platform"] }],
         "aftereffectsReference": ["flake", { "json": "{workspaceRoot}/flake.lock", "fields": ["nodes.aftereffects-reference"] }],
-        "rustWasm": ["flake", "{workspaceRoot}/rust-toolchain.toml", { "json": "{workspaceRoot}/flake.lock", "fields": ["nodes.rust-overlay"] }],
+        "rustWasm": ["flake", "{workspaceRoot}/rust-toolchain.toml"],
         "manifest": [{ "json": "{projectRoot}/package.json", "fields": ["name", "type", "exports", "imports", "main", "module", "types", "typings", "typesVersions"] }],
-        "platform": [{ "runtime": "node -p process.platform+process.arch" }],
-        "browser": ["platform", { "env": "FONTCONFIG_FILE" }, { "externalDependencies": ["playwright-core"] }, { "runtime": "node -p \"process.platform === 'linux' || os.release()\"" }],
+        "browser": [{ "env": "FONTCONFIG_FILE" }, { "externalDependencies": ["playwright-core"] }],
         "xcode": [{ "runtime": "xcodebuild -version" }, { "runtime": "xcrun --sdk macosx --show-sdk-build-version" }]
     },
     "targetDefaults": {
@@ -90,7 +89,7 @@
         "outputPath": false,
         "rules": [
             { "rule": "./tools/conformance/workspace/rule.ts" },
-            { "rule": "./tools/conformance/typescript/rule.ts" },
+            { "rule": "./tools/conformance/package-exports/rule.ts" },
             { "rule": "./tools/conformance/targets/rule.ts" },
             { "rule": "./tools/conformance/tasks/rule.ts" },
             {
@@ -107,7 +106,7 @@
                         "tests/libs": { "dependsOn": [".config/cmake/ports", ".config/xcode", "libs", "tests/support"], "allowApps": true },
                         "tests/products": { "dependsOn": ["libs", "products", "tests/support"], "scoped": true, "allowApps": true },
                         "tests/tools": { "dependsOn": ["libs", "tools", "tests/support"], "scoped": true, "allowApps": true },
-                        "tests/e2e": { "dependsOn": ["libs", "products", "tests/support"], "allowApps": true }
+                        "tests/e2e": { "dependsOn": ["libs", "plugins", "products", "tests/support"], "allowApps": true }
                     }
                 }
             }

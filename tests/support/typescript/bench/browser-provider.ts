@@ -2,7 +2,7 @@ import type { CDPSession } from '@vitest/browser-playwright';
 import { Array, Formatter, Record, Schema } from 'effect';
 import type { BenchmarkProvider } from 'vitest';
 import { cdp } from 'vitest/browser';
-import { sample } from '#/sampler';
+import { sample } from '#/sample';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ const provider: BenchmarkProvider = {
             counters: () => session.send('Performance.getMetrics').then(({ metrics }) => decodeSeconds(Record.fromIterableWith(metrics, ({ name, value }) => [name, value]))),
             probe: async ({ measure }) => {
                 const { result, costs } = await measure();
-                return { result, metrics: Record.fromIterableWith(['layout_ns', 'style_ns', 'script_ns'] as const, (name) => [name, { samples: Array.map(costs, (spent) => spent[name] * 1e9), unit: 'ns', polarity: 'lower', budget: 'latency' } as const]) };
+                return { result, metrics: Record.fromIterableWith(['layout_ns', 'style_ns', 'script_ns'] as const, (name) => [name, { samples: Array.map(costs, (spent) => spent[name] * 1e9), unit: 'ns' } as const]) };
             },
         });
         await session.send('Performance.disable');

@@ -1,4 +1,4 @@
-import { Effect, flow, Match, Option, Record, Result, Schema, SchemaIssue, SchemaTransformation, Struct } from 'effect';
+import { Effect, flow, Match, Option, Record, Result, Schema, SchemaIssue, SchemaTransformation, String, Struct } from 'effect';
 import { Base64 } from 'effect/encoding';
 import { CloudEvent } from '#/event';
 import { EventFormat } from '#/format';
@@ -36,7 +36,7 @@ const Event = Schema.Record(Schema.String, Schema.Unknown).pipe(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeBase64 = Schema.decodeUnknownResult(Schema.Uint8ArrayFromBase64);
-const codec = <A>(schema: Schema.Codec<A, string>) => ({ encode: Schema.encodeResult(schema), decode: flow(CloudEvent.decodeText, Result.flatMap(Schema.decodeUnknownResult(schema))) });
+const codec = <A>(schema: Schema.Codec<A, string>) => ({ encode: Schema.encodeResult(schema), decode: flow(CloudEvent.decodeText, Result.map(String.trimStart), Result.flatMap(Schema.decodeUnknownResult(schema))) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

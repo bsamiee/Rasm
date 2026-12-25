@@ -246,7 +246,7 @@ public static partial class Scene {
                     && string.Equals(Canonical(doc.Path), Canonical(scene), StringComparison.Ordinal), $"Rhino retained {doc.Path} after saving {scene}.");
                 ImageFile.Saved += ReadUnformed;
                 string start = frozen ? "_Here" : "_JobFile _DarkroomQueue _Start=_Here";
-                Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, "_DarkroomOutput _Add=_Exr _Enter _DarkroomQueue _SunStudy _Start=" + start, echo: true),
+                Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, $"_DarkroomOutput _Add=_Exr _Enter _DarkroomQueue _{nameof(Rhino.DocObjects.AnimationProperties.CaptureTypes.DaySunStudy)} _Start={start}", echo: true),
                     "Rhino refused the queue macro");
             });
         }

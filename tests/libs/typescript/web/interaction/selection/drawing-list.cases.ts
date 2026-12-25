@@ -10,37 +10,35 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ Selected: { action: ListSelection.Action }, Roved: { event: RovingFocus.Event } });
+const Message = UiSchema.TaggedEnum({ Selected: { event: ListSelection.Event }, Roved: { event: RovingFocus.Event } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const keys = defineAppHotkeys({ all: { hotkey: 'Mod+A' }, none: { hotkey: 'Escape' } });
 
-const chosen = { all: ListSelection.Action.All(), none: ListSelection.Action.Replaced({ ids: [] }) };
+const chosen = { all: ListSelection.Event.SelectedAll(), none: ListSelection.Event.Replaced({ ids: [] }) };
 
-const drawn = MarqueeSelection.Event.match({ Covered: ListSelection.Action.Covered, Settled: () => ListSelection.Action.Settled(), Restored: () => ListSelection.Action.Restored() });
-
-const DrawingList = Html.component({ name: 'DrawingList', props: Schema.Struct({ drawings: Schema.Array(Schema.String), height: Schema.Finite }), model: ListSelection.State, message: Message }).make({
+const DrawingList = Html.component({ name: 'DrawingList', props: Schema.Struct({ drawings: Schema.Array(Schema.String), height: Schema.Finite, plane: Schema.optional(Schema.String) }), model: ListSelection, message: Message }).make({
     init: () => ListSelection.empty,
-    subscriptions: () => [Shortcuts(keys, (id) => Message.Selected({ action: chosen[id] }))],
+    subscriptions: () => [Shortcuts(keys, (id) => Message.Selected({ event: chosen[id] }))],
     update: ($, message) => {
-        const rules = { ids: $.props.drawings, mode: 'multiple', behavior: 'replace' } as const;
-        const select = (action: typeof ListSelection.Action.Type) => ListSelection.apply($.model, action, rules);
+        const rules = { ids: $.props.drawings, behavior: 'replace' } as const;
+        const select = (event: typeof ListSelection.Event.Type) => $.model.transition(event, rules);
         return Message.match(message, {
-            Selected: ({ action }) => select(action),
-            Roved: ({ event }) => RovingFocus.Event.match(event, { Moved: (moved) => select(ListSelection.ofMove(moved, rules)), Activated: () => $.model, Sought: () => $.model, Toggled: ({ id }) => select(ListSelection.Action.Toggled({ ids: [id] })) }),
+            Selected: ({ event }) => select(event),
+            Roved: ({ event }) => RovingFocus.Event.match(event, { Moved: (moved) => select(ListSelection.ofMove(moved, rules)), Picked: () => $.model, RequestedScroll: () => $.model, Toggled: ({ id }) => select(ListSelection.Event.Toggled({ ids: [id] })) }),
         });
     },
     view: (h, { selected }) =>
-        h.div.children(
+        h.div.style({ transform: h.props.plane, transformOrigin: '0 0' }).children(
             h.div
                 .attr('data-testid', 'canvas')
                 .style({ position: 'relative', overflow: 'auto', blockSize: `${h.props.height}px`, inlineSize: '400px', userSelect: 'none', outline: '1px solid' })
-                .onMount(MarqueeSelection({ item: RovingFocus.item }).pipe(Mount.map((event) => Message.Selected({ action: drawn(event) }))))
+                .onMount(MarqueeSelection({ item: RovingFocus.item }).pipe(Mount.map((event) => Message.Selected({ event }))))
                 .children(
                     h.div
                         .attrs({ role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Drawings' })
-                        .style({ paddingInlineEnd: '200px' })
+                        .style({ paddingInlineEnd: '240px' })
                         .onMount(RovingFocus({}).pipe(Mount.map((event) => Message.Roved({ event }))))
                         .children(
                             h.props.drawings.map((id) =>
@@ -48,7 +46,7 @@ const DrawingList = Html.component({ name: 'DrawingList', props: Schema.Struct({
                                     .key(id)
                                     .attrs({ role: 'option', [RovingFocus.item]: id, 'aria-selected': `${HashSet.has(selected, id)}` })
                                     .style({ blockSize: '28px', marginBlockEnd: '4px', outline: HashSet.has(selected, id) ? '2px solid' : 'none' })
-                                    .on('click', (press) => Message.Selected({ action: ListSelection.ofPress(id, press, { behavior: 'replace' }) }))
+                                    .on('click', (press) => Message.Selected({ event: ListSelection.ofPress(id, press, { behavior: 'replace' }) }))
                                     .children(id),
                             ),
                         ),
@@ -60,7 +58,9 @@ const DrawingList = Html.component({ name: 'DrawingList', props: Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const DrawingListCases = Case.make(DrawingList, { short: { props: { drawings: ['Plan', 'Section', 'Elevation', 'Detail', 'Schedule'], height: 240 } }, scrolling: { props: { drawings: Array.makeBy(20, (at) => `A-${at + 101}`), height: 160 } } } as const);
+const short = { drawings: ['Plan', 'Section', 'Elevation', 'Detail', 'Schedule'], height: 240 } as const;
+
+const DrawingListCases = Case.make(DrawingList, { short: { props: short }, turned: { props: { ...short, plane: 'rotate(20deg) scale(0.7)' } }, scrolling: { props: { drawings: Array.makeBy(20, (at) => `A-${at + 101}`), height: 160 } } } as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

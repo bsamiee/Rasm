@@ -1,0 +1,90 @@
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
+
+@layer components {
+    [part~='Comparison-side'] {
+        img { inline-size: 100%; }
+
+        > figcaption > [data-surface] { display: inline-block; padding-block: var(--space-3xs); padding-inline: var(--space-2xs); }
+    }
+
+    [part~='Comparison-control'] { display: none; }
+
+    @media not print {
+        [part~='Comparison-root']:where(:not([data-mode='stacked'])) {
+            display: grid;
+            grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+            aspect-ratio: var(--media-aspect-ratio, auto);
+            overflow: clip;
+            isolation: isolate;
+
+            > *, > [part~='Comparison-side'] > * { grid-area: 1 / 1; min-inline-size: 0; min-block-size: 0; }
+
+            > [part~='Comparison-side'] {
+                display: grid;
+                grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+
+                img { grid-area: 1 / 1; block-size: 100%; object-fit: cover; transition: clip-path var(--motion-spatial), opacity var(--motion-spatial); }
+
+                > figcaption { z-index: 2; place-self: end start; margin: var(--space-2xs); }
+
+                button { min-inline-size: var(--comparison-target, 2.75rem); min-block-size: var(--comparison-target, 2.75rem); }
+            }
+
+            > [part~='Comparison-control'] { position: relative; z-index: 1; display: block; touch-action: pan-y; cursor: ew-resize; }
+
+            &[data-moving] :is(img, [part~='Comparison-divider']) { transition: none; }
+
+            &:is([data-mode='split'], [data-mode='blend']) > [data-side='after'] > figcaption { justify-self: end; }
+
+            &[data-mode='blend'] {
+                > [data-side='before'] img { z-index: 0; opacity: var(--slider-indicator-size, 1); }
+
+                [part~='Comparison-divider']::before { content: none; }
+            }
+
+            &:is([data-mode='split'], [data-mode='blink']) > [part~='Comparison-side'] {
+                --before-start: var(--slider-indicator-start, 0%);
+                --before-end: calc(var(--slider-indicator-start, 0%) + var(--slider-indicator-size, 100%));
+
+                &[data-side='before'] img { clip-path: inset(0 calc(100% - var(--before-end)) 0 var(--before-start)); }
+
+                &[data-side='after'] img { clip-path: polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, var(--before-start) 0, var(--before-start) 100%, var(--before-end) 100%, var(--before-end) 0, var(--before-start) 0); }
+            }
+
+            &[data-mode='blink'] {
+                img { transition: none; }
+
+                > [part~='Comparison-control'] { --part-background-hover: transparent; --part-background-pressed: transparent; --part-cursor: pointer; touch-action: manipulation; }
+
+                > [part~='Comparison-side'] > figcaption { pointer-events: none; }
+
+                > [part~='Comparison-side']:not([data-whole]) > figcaption { visibility: hidden; }
+            }
+        }
+    }
+
+    [part~='Comparison-divider'] {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        translate: calc(var(--slider-thumb-position, 50%) - 50%);
+        transition: translate var(--motion-spatial);
+
+        &::before { position: absolute; inset: 0; inline-size: 4px; margin-inline: auto; content: ''; background: var(--color-canvas); border-inline: 1px solid var(--color-neutral-text); }
+
+        &:has(:focus-visible) > [part~='Comparison-grip'] { outline: var(--focus-ring) solid var(--color-accent-border); outline-offset: var(--focus-ring); }
+    }
+
+    [part~='Comparison-grip'] {
+        --radius-outer: 50%;
+
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        inline-size: var(--comparison-target, 2.75rem);
+        block-size: var(--comparison-target, 2.75rem);
+        margin: auto;
+        pointer-events: auto;
+    }
+}

@@ -1,98 +1,88 @@
-import { AfterEffectsDeclarations } from '@rasm/aftereffects/declarations.node';
+import { AdobeInstallation } from '@rasm/adobe-installation/installation';
+import type { AdobeProduct } from '@rasm/adobe-installation/product';
 import type { CompiledScript } from '@rasm/extendscript/compiled-script';
-import { ExtendScriptDeclarations } from '@rasm/extendscript/declarations';
-import { IllustratorDeclarations } from '@rasm/illustrator/declarations.node';
-import { InDesignDeclarations } from '@rasm/indesign/declarations.node';
-import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Resource } from '@rasm/mcp/resource';
+import type { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { Server } from '@rasm/mcp/server';
-import { MediaEncoderDeclarations } from '@rasm/mediaencoder/declarations.node';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { Declaration } from '@rasm/object-model/declaration';
-import type { DeclarationCatalog } from '@rasm/object-model/declaration-catalog';
-import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
-import { PhotoshopDeclarations } from '@rasm/photoshop/declarations.node';
-import { PremiereProDeclarations } from '@rasm/premierepro/declarations.node';
-import { uxpDeclarations } from '@rasm/uxp/declarations.node';
-import { UxpManifest } from '@rasm/uxp/manifest';
-import { Array, Cause, Context, Duration, Effect, Exit, Option, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Exit, Layer, Option, Record, Schema, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
+import { products } from '#/products';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CHECKED = {
-    photoshop: { product: UxpManifest.hosts.PS.product, declared: { module: 'photoshop', root: PhotoshopDeclarations.root } },
-    premierepro: { product: UxpManifest.hosts.premierepro.product, declared: { module: 'premierepro', root: PremiereProDeclarations.root, type: "import('@adobe/premierepro').premierepro" } },
-    indesign: { product: UxpManifest.hosts.ID.product, declared: { module: 'indesign', linked: false, ...Struct.omit(InDesignDeclarations, ['lib']) } },
-} as const;
-const PRODUCTS = Record.fromIterableWith(Record.toEntries(CHECKED), ([host, { product }]) => [product, host] as const);
+const DECLARED = Record.values(products).filter((product) => 'declarations' in product);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffects', 'mediaencoder']);
+const Host = Schema.Literals(Array.map(DECLARED, Struct.get('host')));
 
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
-        const [{ entries }, server, { load }] = yield* Effect.all([ApplicationCatalog, Server, TypeScriptDeclarations]);
-        const compiled = yield* Effect.all(Record.map(CHECKED, ({ declared }) => cacheSuccess(uxpDeclarations(declared))));
-        const illustrator = yield* load(ExtendScriptDeclarations.core).pipe(Effect.flatMap(IllustratorDeclarations.read), cacheSuccess);
-        const mediaencoder = yield* cacheSuccess(
+        const [{ installed }, { identify }, server] = yield* Effect.all([AutomationClient, AdobeInstallation, Server]);
+        const catalogs = yield* Effect.forEach(DECLARED, ({ code, host, declarations }) =>
             Effect.gen(function* () {
-                const { url } = yield* Effect.fromOption(
-                    Array.findFirst(yield* entries, (row) => row.product === UxpManifest.hosts.ame.product),
-                    () => new Cause.NoSuchElementError(`No installed application with product code ${UxpManifest.hosts.ame.product}`),
-                );
-                return yield* MediaEncoderDeclarations.read(url);
-            }),
-        );
-        const aftereffects = yield* Effect.cached(AfterEffectsDeclarations);
-        const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<DeclarationCatalog, Effect.Error<ReturnType<typeof IllustratorDeclarations.read | typeof MediaEncoderDeclarations.read> | typeof AfterEffectsDeclarations> | Cause.NoSuchElementError>> = {
-            ...compiled,
-            illustrator,
-            mediaencoder,
-            aftereffects,
-        };
+                const { installations } = yield* installed.get;
+                const application = Array.findFirst(yield* identify(installations), ({ product }) => product === code);
+                return yield* declarations(Option.getOrUndefined(application));
+            }).pipe(
+                cacheSuccess,
+                Effect.map((catalog) => [host, catalog] as const),
+            ),
+        ).pipe(Effect.map(Record.fromEntries));
+        const catalogOf = (host: string) => Effect.flatten(Effect.fromOption(Record.get(catalogs, host)));
         return {
-            index: (host: typeof Host.Type) => Effect.map(resolved[host], Struct.get('index')),
-            declaration: (host: typeof Host.Type, name: string) => Effect.flatMap(resolved[host], (catalog) => catalog.declaration(name)),
-            check: (row: Effect.Success<typeof entries>[number], program: CompiledScript['program']) =>
-                Option.match(Record.get(PRODUCTS, row.product), {
-                    onNone: () => Effect.void,
-                    onSome: Effect.fnUntraced(function* (host) {
-                        const [diagnostics, { index }, { add }] = yield* Effect.all([Effect.flatMap(compiled[host], (loaded) => loaded.check(program.text)), resolved[host], ToolCall]);
-                        const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(diagnostics, ({ declared }) => declared))), [...index.classes, ...index.enumerations]);
-                        const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
-                        const refusal = new Cause.IllegalArgumentError(
-                            [`${row.name} declarations refused the body before it ran:`, ...Array.map(diagnostics, (diagnostic) => `${diagnostic.line.pipe(Option.flatMap(program.line), Option.match({ onNone: () => '', onSome: (at) => `line ${at}: ` }))}${diagnostic.text}`)].join('\n'),
-                        );
-                        yield* Array.isReadonlyArrayNonEmpty(diagnostics) ? Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true }).pipe(Effect.andThen(refusal)) : Effect.void;
-                    }),
-                }),
+            index: (host: string) => Effect.map(catalogOf(host), Struct.get('index')),
+            declaration: (host: string, name: string) => Effect.flatMap(catalogOf(host), (catalog) => catalog.declaration(name)),
+            check: (application: typeof ApplicationCatalog.Application.Type, program: CompiledScript['program']) =>
+                Option.match(
+                    Record.get(products, application.product).pipe(
+                        Option.map(Struct.get('host')),
+                        Option.filter((host) => Declarations.checked.includes(host)),
+                    ),
+                    {
+                        onNone: () => Effect.void,
+                        onSome: Effect.fnUntraced(function* (host) {
+                            const catalog: Effect.Success<ReturnType<NonNullable<AdobeProduct['declarations']>>> = yield* catalogOf(host);
+                            const { add } = yield* ToolCall;
+                            const { errors, deprecated } = catalog.check === undefined ? { errors: [], deprecated: [] } : yield* catalog.check(program.text);
+                            const describe = ({ line, text }: (typeof errors)[number]) => `${line.pipe(Option.flatMap(program.line), Option.match({ onNone: () => '', onSome: (at) => `line ${at}: ` }))}${text}`;
+                            const refuse = Effect.gen(function* () {
+                                const { classes, enumerations } = catalog.index;
+                                const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(errors, ({ typeName }) => typeName))), [...classes, ...enumerations]);
+                                const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
+                                yield* Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true });
+                                return yield* new Cause.IllegalArgumentError([`${application.name} declarations refused the body before it ran:`, ...Array.map(errors, describe)].join('\n'));
+                            });
+                            yield* Array.isReadonlyArrayNonEmpty(errors) ? refuse : Effect.forEach(deprecated, (each) => add(McpSchema.TextContent.make({ text: describe(each) })), { discard: true });
+                        }),
+                    },
+                ),
         } as const;
     }),
 }) {
+    static readonly layer = Layer.effect(this, this.make);
     static readonly instruction = `Read a host object model before scripting it: atelier://object-model/{host} lists its classes and enumerations, atelier://object-model/{host}/{name} holds one with its members, for host ${Host.literals.join(', ')}.`;
-    static readonly checked = Record.keys(CHECKED);
-    static readonly resources = Effect.gen(function* () {
-        const { index, declaration } = yield* Declarations;
+    static readonly checked: readonly string[] = ['photoshop', 'premierepro', 'indesign'];
+    static readonly resources = Declarations.useSync(({ index, declaration }) => {
         const completeHost = () => Effect.succeed([...Host.literals]);
-        yield* Resource.register`object-model/${McpSchema.param('host', Host)}`({
+        const listed = Server.resource`object-model/${McpSchema.param('host', Host)}`({
             name: 'object-model',
             description: 'Class and enumeration names of one host. illustrator states its ExtendScript model, mediaencoder internal classes too',
             schema: Declaration,
-            changes: Stream.empty,
             completion: { host: completeHost },
             content: (_, host) => index(host),
         });
-        yield* Resource.register`object-model/${McpSchema.param('host', Host)}/${McpSchema.param('name', Schema.String)}`({
+        const described = Server.resource`object-model/${McpSchema.param('host', Host)}/${McpSchema.param('name', Schema.String)}`({
             name: 'object-model-declaration',
             description: 'Class with fields and methods, or enumeration with members, name in any case',
             schema: Declaration,
-            changes: Stream.empty,
             completion: { host: completeHost, name: (_, { host }) => Option.fromUndefinedOr(host).pipe(Option.map(index), Effect.transposeOption, Effect.map(Option.match({ onNone: Array.empty, onSome: ({ classes, enumerations }) => [...classes, ...enumerations] }))) },
             content: (_, host, name) => declaration(host, name),
         });
-    });
+        return Layer.merge(listed, described);
+    }).pipe(Layer.unwrap);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

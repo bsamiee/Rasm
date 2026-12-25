@@ -13,7 +13,7 @@ Node strips TypeScript type annotations by default and loads workspace source mo
 - Nx resolves workspace plugin executors from source before `executors.json` `./dist/...` paths (`schema-utils.js` `resolveImplementation`)
 - Nx loads plugin `.ts` through native stripping, so `./dist/` paths serve only the published tarball and no setup build exists
 - [Nx pack executor](../TypeScript.md#05-publishing) points package exports and imports at compiled modules
-- `.node.ts`, `.es5.ts`, and `.worker.ts` belong only in multi-runtime packages (`./package.node` -> `./package.node.ts`)
+- Host suffixes (`.node.ts`, `.es5.ts`) belong only in multi-runtime packages (`./package.node` -> `./package.node.ts`)
 - Modules reading files through Effect's `FileSystem` and `Path` alone take no `.node` suffix, as each host supplies both services
 - Folders `.config/typescript/node.json` lists whole omit runtime suffixes
 - Imports `with { type: 'text' }` load a file as a string without a flag, and warn once per process
@@ -73,7 +73,8 @@ Built-in usage rules:
 - `node:fs` `mkdtempDisposableSync` integrates with `using` and `Effect.acquireDisposable` to delete temporary test directories automatically
 - `node:module` `findPackageJSON` and `node:crypto` `hash` replace custom manifest walks and third-party hashing packages on Node
 - `@rasm/vite/single-executable` packs VFS via `effect/encoding` `Zip`, builds via `--build-sea`, and signs macOS binaries
-- `@rasm/vite/single-executable` outputs embed V8 code cache for each VFS module (`useCodeCache`, `useVfs`), `execArgv` holding `--enable-source-maps`
+- `useCodeCache` with `useVfs` embeds compiled code Node never reads at startup, so `@rasm/vite/single-executable` leaves it out
+- Its executables call `enableCompileCache()` first, keeping compiled code between starts in `NODE_COMPILE_CACHE` or the temporary folder
 
 ## [05]-[FLAGS_AND_DIAGNOSTICS]
 
@@ -85,7 +86,7 @@ Inspector probe mode, source maps, and Vitest worker execution:
 |  [02]   | `--enable-source-maps` / `SourceMap`                    | Lazily decodes ECMA-426 `scopes` and `ranges` for stack-frame resolution |
 
 Diagnostics in workspace runs:
-- Vitest defaults to isolated forks, and each `vitest.config.ts` calls a preset from `@rasm/testing/vitest` or `@rasm/bench/vitest`
+- Vitest defaults to isolated forks, and each `vitest.config.ts` calls a preset from `@rasm/testing/vitest/config` or `@rasm/bench/vitest`
 - Passing `--config-file` inside `NODE_OPTIONS` fails (`--config-file= is not allowed in NODE_OPTIONS`); pass it as a direct CLI flag
 - `node inspect --probe` attaches to a launched script, `--pid <pid>`, or `--host`/`--port` inspector without pausing in a REPL
 - Node names original positions in every stack it formats for modules loaded after `--enable-source-maps` or `module.setSourceMapsSupport(true)`

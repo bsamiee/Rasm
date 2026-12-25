@@ -1,36 +1,40 @@
+internal import Algorithms
 internal import AppKit
 internal import AsyncAlgorithms
-public import CoreGraphics
+internal import CasePathsCore
+internal import CoreGraphics
 public import Desktop
 public import Foundation
+internal import Host
+internal import Synchronization
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct DisplayTopology: Equatable, Sendable {
-    public let workAreas: [Display.WorkArea]
-    public let spacesByDisplay: [UUID: UInt64]
-    public let activeDisplayID: CGDirectDisplayID?
-    public internal(set) var managedSpaces: [UUID: [UInt64]] = [:]
+    public let displays: [Display]
+    public let spacesByDisplay: [UUID: SpaceRecord.ID]
+    public let activeDisplayID: Display.ID?
+    public internal(set) var managedSpaces: [UUID: [SpaceRecord.ID]] = [:]
+    public internal(set) var fullScreenDisplays: Set<UUID> = []
 
-    public static func changes(on connection: ServerConnection) async throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable {
-        let (quartz, session) = (try Display.changes(), try LoginSession.changes())
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        let (appKit, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let (screenObserver, focusObserver) = await MainActor.run {
-            (
-                NotificationCenter.default.addObserver(for: NSApplication.DidChangeScreenParametersMessage.self) { _ in continuation.yield() },
-                workspaceCenter.addObserver(of: NSWorkspace.shared, for: NSWorkspace.DidActivateApplicationMessage.self) { _ in continuation.yield() }
-            )
-        }
-        continuation.onTermination = { _ in
-            NotificationCenter.default.removeObserver(screenObserver)
-            workspaceCenter.removeObserver(focusObserver)
-        }
-        return changes(on: merge(quartz, appKit, merge(session.map { _ in () }, connection.transport.spaceChanges()))) {
-            let (areas, focus, layout) = await MainActor.run { (Display.workAreas(), NSScreen.main?.cgDirectDisplayID, connection.spaceLayout) }
+    public static func changes(on connection: ServerConnection) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable {
+        let (quartz, session) = (try Display.reconfigurations(), try LoginSession.changes())
+        let workspace = NSWorkspace.shared
+        let screens = NotificationCenter.default.signals(of: NSApplication.self, for: .didChangeScreenParameters)
+        let focus = workspace.notificationCenter.signals(of: NSWorkspace.self, for: .didActivateApplication)
+        let extents = Mutex<[Display.ID: Double]>([:])
+        return changes(on: merge(merge(quartz, screens, focus), merge(session.map { _ in () }, connection.transport.spaceChanges()))) {
+            let (screens, focus, layout) = await MainActor.run { (Display.screens(), NSScreen.main?.displayID, connection.spaceLayout) }
+            let strips = screens.contains { screen in screen.stageManagerEdge != nil } ? connection.stageManagerWindows : []
+            let areas = extents.withLock { known in
+                let measured = screens.map { screen in screen.measuring(stageManagerWindows: strips, last: known[screen.id]) }
+                known = measured.keyed(by: \.id).compactMapValues(\.stageManagerExtent)
+                return measured
+            }
             let activeIDs = Set(areas.map(\.id))
             let selected = focus.flatMap { id in activeIDs.contains(id) ? id : nil } ?? CGEvent(source: nil).flatMap { event in areas.first { area in area.bounds.contains(event.location) }?.id }
-            let observed = Dictionary(connection.managedDisplays().map { ($0.displayUUID, $0) }, uniquingKeysWith: { first, _ in first })
+            let observed = connection.managedDisplays().keyed(by: \.displayUUID) { _, first, _ in first }
             let surfaces = Dictionary(
                 areas.compactMap { area -> (UUID, ManagedDisplayRecord)? in
                     let record =
@@ -40,7 +44,9 @@ public struct DisplayTopology: Equatable, Sendable {
                         }
                     return record.map { (area.uuid, $0) }
                 }, uniquingKeysWith: { first, _ in first })
-            return Self(workAreas: areas, spacesByDisplay: surfaces.compactMapValues(\.currentSpaceID), activeDisplayID: selected, managedSpaces: surfaces.mapValues(\.managedSpaceIDs))
+            return Self(
+                displays: areas, spacesByDisplay: surfaces.compactMapValues(\.activation.current), activeDisplayID: selected, managedSpaces: surfaces.mapValues(\.managedSpaceIDs),
+                fullScreenDisplays: Set(surfaces.filter { _, record in record.showsFullScreenSpace }.keys))
         }
     }
 

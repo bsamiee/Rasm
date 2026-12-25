@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, flow, Number, Option, Result, Schema } from 'effect';
+import { Array, Number, Option, Result, Schema } from 'effect';
 import { compose, rotate, scale, translate } from 'transformation-matrix';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -96,12 +96,9 @@ describe(Transform, () => {
     });
 
     it.each([
-        { attribute: 'a transform function', reads: flow(Schema.decodeResult(Transform.Svg), Result.isSuccess), known: 'scale(2)', unknown: 'stretch(2)' },
-        { attribute: 'a fit', reads: flow(Schema.decodeResult(Transform.PreserveAspectRatio), Result.isSuccess), known: 'xMidYMid slice', unknown: 'xMidYMid stretch' },
-    ])('refuses $attribute SVG lacks', ({ reads, known, unknown }) => {
-        assert.deepStrictEqual(
-            [known, unknown].map((text) => reads(text)),
-            [true, false],
-        );
+        { attribute: 'a transform function', codec: Transform.Svg, text: 'stretch(2)', reason: 'Expected "matrix"' },
+        { attribute: 'a fit', codec: Transform.PreserveAspectRatio, text: 'xMidYMid stretch', reason: 'preserveAspectRatio grammar' },
+    ])('says that SVG lacks $attribute', ({ codec, text, reason }) => {
+        assert.include(Result.getOrThrow(Result.flip(Schema.decodeResult(codec)(text))).message, reason);
     });
 });

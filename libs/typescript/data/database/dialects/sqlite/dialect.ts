@@ -1,16 +1,32 @@
-import { Array, Context, Effect, Equal, Filter, Formatter, Function, Graph, HashSet, Match, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
-import { SqlClient, SqlSchema, type Statement } from 'effect/sql';
-import { type ColumnConstraint, type ForeignKeyTableConstraint, parseStmt, type Span, tokenize, tokenName, traverse } from 'sqlite3-parser';
+import { Array, Context, Effect, Equal, Filter, Formatter, Function, Graph, HashSet, Match, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
+import { SqlClient, SqlSchema, Statement } from 'effect/sql';
+import { type AstNode, type ColumnConstraint, type ForeignKeyTableConstraint, type Name, parseStmt, type Span, tokenize, tokenName, traverse } from 'sqlite3-parser';
 import type { Database } from '#/database';
 import type { Column } from '#/schema/column';
 import { ObjectIdentity } from '#/schema/object-identity';
 import { Reconciliation } from '#/schema/reconciliation';
 import { Table } from '#/schema/table';
+import { TableDefinition } from '#/schema/table-definition';
 import { SqlDialect } from '#/sql-dialect';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface TableObject {
+    readonly name: string;
+    readonly kind: 'index' | 'trigger' | 'search';
+    readonly virtual: Option.Option<string>;
+    readonly attached: readonly { readonly type: 'index' | 'trigger'; readonly name: string; readonly sql: string }[];
+}
+interface DeclaredObject extends TableObject {
+    readonly parts: readonly string[];
+    readonly filled: readonly Statement.Statement<object>[];
+}
+type MatchedTable = Reconciliation<ReturnType<typeof inspectTable>>['matched'][number];
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const columnTypes = { text: 'TEXT', uuid: 'TEXT', json: 'TEXT', instant: 'TEXT', integer: 'INTEGER', decimal: 'TEXT', real: 'REAL', boolean: 'INTEGER', blob: 'BLOB' } as const satisfies Record.ReadonlyRecord<Column['kind'], string>;
+const escapeIdentifier = Statement.defaultEscape('"');
 const rowidAliases: ReadonlySet<string> = new Set(['rowid', 'oid', '_rowid_']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -30,9 +46,8 @@ const observeSchema = SqlSchema.findOne({
                         withoutRowid: Schema.BooleanFromBit,
                         sql: Schema.String,
                         columns: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.OptionFromNullOr(Schema.String), required: Schema.BooleanFromBit, default: Schema.OptionFromNullOr(Schema.String), hidden: Schema.Int })),
-                        references: Schema.Array(Schema.Struct({ target: Schema.String, onDelete: Table.ReferentialAction, onUpdate: Table.ReferentialAction, columns: Schema.NonEmptyArray(Schema.String), to: Schema.Array(Schema.String) })),
-                        indexes: Schema.Array(Schema.Struct({ name: Schema.String, sql: Schema.String, unique: Schema.BooleanFromBit, partial: Schema.BooleanFromBit, keys: Schema.Array(Schema.Struct({ name: Schema.OptionFromNullOr(Schema.String), collation: Schema.String, descending: Schema.BooleanFromBit })) })),
-                        triggers: Schema.Array(Schema.Struct({ name: Schema.String, sql: Schema.String })),
+                        references: Schema.Array(Schema.Struct({ target: Schema.String, onDelete: TableDefinition.ReferentialAction, onUpdate: TableDefinition.ReferentialAction, columns: Schema.NonEmptyArray(Schema.String), to: Schema.Array(Schema.String) })),
+                        objects: Schema.Array(Schema.Struct({ type: Schema.Literals(['index', 'trigger']), name: Schema.String, sql: Schema.String })),
                     }),
                 ),
                 virtual: Schema.Record(Schema.String, Schema.String),
@@ -48,9 +63,7 @@ const observeSchema = SqlSchema.findOne({
                         'references', json((SELECT json_group_array(json_object('target', f."table", 'onDelete', f.on_delete, 'onUpdate', f.on_update,
                             'columns', json((SELECT json_group_array(k."from" ORDER BY k.seq) FROM pragma_foreign_key_list(r.name) k WHERE k.id = f.id)),
                             'to', json((SELECT json_group_array(k."to" ORDER BY k.seq) FROM pragma_foreign_key_list(r.name) k WHERE k.id = f.id AND k."to" IS NOT NULL)))) FROM pragma_foreign_key_list(r.name) f WHERE f.seq = 0)),
-                        'indexes', json((SELECT json_group_array(json_object('name', i.name, 'sql', m.sql, 'unique', i."unique", 'partial', i.partial,
-                            'keys', json((SELECT json_group_array(json_object('name', k.name, 'collation', k.coll, 'descending', k."desc")) FROM pragma_index_xinfo(i.name) k WHERE k."key" = 1)))) FROM pragma_index_list(r.name) i JOIN sqlite_schema m ON m.name = i.name AND m.type = 'index' WHERE i.origin = 'c')),
-                        'triggers', json((SELECT json_group_array(json_object('name', m.name, 'sql', m.sql)) FROM sqlite_schema m WHERE m.type = 'trigger' AND m.tbl_name = r.name)))) FROM relations r WHERE r.type = 'table')),
+                        'objects', json((SELECT json_group_array(json_object('type', m.type, 'name', m.name, 'sql', m.sql)) FROM sqlite_schema m WHERE m.type IN ('index', 'trigger') AND m.tbl_name = r.name AND m.sql IS NOT NULL)))) FROM relations r WHERE r.type = 'table')),
                     'virtual', json((SELECT json_group_object(r.name, r.sql) FROM relations r WHERE r.type = 'virtual'))
                 ) AS observed`,
         ),
@@ -64,6 +77,92 @@ const unpreservedColumnConstraint = Match.type<ColumnConstraint>().pipe(
     Match.discriminator('type')('PrimaryKeyColumnConstraint', 'UniqueColumnConstraint', 'CheckColumnConstraint', 'CollateColumnConstraint', 'DeferColumnConstraint', Function.constTrue),
     Match.discriminatorsExhaustive('type')({ NotNullColumnConstraint: ({ conflictClause }) => conflictClause !== undefined, ForeignKeyColumnConstraint: unpreservedForeignKey }),
 );
+
+const nodesIn = (root: AstNode): readonly AstNode[] => {
+    const nodes = new Set<AstNode>();
+    traverse(root, {
+        keys: { CreateIndexStmt: ['columns', 'whereClause'], CreateTriggerStmt: ['event', 'tblName', 'whenClause', 'commands'], ForeignKeyTableConstraint: ['columns'], FunctionCallExpr: ['args', 'orderBy', 'filterOver'], FunctionCallStarExpr: ['filterOver'] },
+        enter: (node) => {
+            nodes.add(node);
+        },
+    });
+    return [...nodes];
+};
+const columnNames: (node: AstNode) => readonly Pick<Name, 'text' | 'span'>[] = Match.type<AstNode>().pipe(
+    Match.discriminator('type')('Id', ({ name, span }) => [{ text: name, span }]),
+    Match.discriminator('type')('IndexedColumn', ({ colName }) => [colName]),
+    Match.discriminator('type')('QualifiedExpr', ({ column }) => [column]),
+    Match.discriminator('type')('SetAssignment', ({ colNames }) => colNames),
+    Match.discriminator('type')('UpdateOfTriggerEvent', ({ columns }) => columns),
+    Match.orElse((): readonly Pick<Name, 'text' | 'span'>[] => []),
+);
+const tableNames: (node: AstNode) => readonly Pick<Name, 'text' | 'span'>[] = Match.type<AstNode>().pipe(
+    Match.discriminator('type')('CreateIndexStmt', ({ tblName }) => [tblName]),
+    Match.discriminator('type')('QualifiedExpr', ({ table }) => [table]),
+    Match.discriminator('type')('QualifiedName', ({ objName }) => [objName]),
+    Match.orElse((): readonly Pick<Name, 'text' | 'span'>[] => []),
+);
+const lowerText = ({ text }: Pick<Name, 'text'>) => text.toLowerCase();
+const referencesIn = (definition: string, table: string) =>
+    Match.value(parseStmt(definition)).pipe(
+        Match.when({ status: 'ok' }, ({ root }) => {
+            const nodes = nodesIn(root);
+            const tables = nodes.flatMap(tableNames);
+            const owners = new Set([table.toLowerCase(), 'new', 'old']);
+            const alone = tables.every((name) => owners.has(lowerText(name)));
+            return { tables: tables.filter((name) => lowerText(name) === table.toLowerCase()), columns: nodes.filter((node) => alone || node.type === 'UpdateOfTriggerEvent' || (node.type === 'QualifiedExpr' && owners.has(lowerText(node.table)))).flatMap(columnNames) };
+        }),
+        Match.orElse(() => ({ tables: [], columns: [] })),
+    );
+const replaceNames = (definition: string, replacements: readonly { readonly span: Span; readonly name: string }[]) => {
+    const [end, parts] = Array.mapAccum(
+        Array.sortWith(replacements, ({ span }) => span.offset, Order.Number),
+        0,
+        (start, { span, name }) => [span.offset + span.length, `${definition.slice(start, span.offset)}${escapeIdentifier(name)}`],
+    );
+    return [...parts, definition.slice(end)].join('');
+};
+
+const inspectTable = ({ columns, ...table }: Effect.Success<ReturnType<typeof observeSchema>>['observed']['tables'][number]) =>
+    Match.value(parseStmt(table.sql)).pipe(
+        Match.when({ status: 'ok', root: { type: 'CreateTableStmt', body: { type: 'ColumnsAndConstraintsCreateTableBody' } } }, ({ root: { tblName, body } }) => {
+            const [, anchored] = Array.mapAccum(tokenize(table.sql, { emitTrivia: true }), -1, (anchor, { type, text, span }) =>
+                Match.value(tokenName(type)).pipe(
+                    Match.whenOr('SPACE', 'COMMENT', () => [anchor, text.startsWith('/*') ? Option.all([Option.some(anchor), ObjectIdentity.decode(text.slice(2, -2).trim())]) : Option.none()] as const),
+                    Match.orElse(() => [span.offset + span.length, Option.none()] as const),
+                ),
+            );
+            const identities = new Map(Array.getSomes(anchored));
+            const identityAt = ({ offset, length }: Span) => Option.fromUndefinedOr(identities.get(offset + length));
+            const definitions = new Map(
+                body.columns.map(({ colName, constraints }) => [
+                    lowerText(colName),
+                    {
+                        identity: identityAt(colName.span),
+                        constrained: constraints.some(({ constraint }) => unpreservedColumnConstraint(constraint)),
+                        sources: new Set(constraints.flatMap(({ constraint }) => (constraint.type === 'GeneratedColumnConstraint' ? nodesIn(constraint.expr).flatMap(columnNames).map(lowerText) : []))),
+                    },
+                ]),
+            );
+            const constrained = new Set(
+                (body.constraints ?? [])
+                    .filter(({ constraint }) => constraint.type !== 'ForeignKeyTableConstraint' || unpreservedForeignKey(constraint))
+                    .flatMap(nodesIn)
+                    .flatMap(columnNames)
+                    .map(lowerText),
+            );
+            return {
+                ...table,
+                autoincrement: [...body.columns, body].some(({ constraints = [] }) => constraints.some(({ constraint }) => 'autoIncrement' in constraint && constraint.autoIncrement)),
+                identity: identityAt(tblName.objName.span),
+                columns: columns.map((column) => {
+                    const definition = definitions.get(column.name.toLowerCase());
+                    return { ...column, identity: definition?.identity ?? Option.none(), constrained: constrained.has(column.name.toLowerCase()) || definition?.constrained === true, sources: columns.map(Struct.get('name')).filter((name) => definition?.sources.has(name.toLowerCase())) };
+                }),
+            };
+        }),
+        Match.orElse(() => ({ ...table, autoincrement: /\bautoincrement\b/iv.test(table.sql), identity: Option.none(), columns: columns.map((column) => ({ ...column, identity: Option.none(), constrained: true, sources: [] })) })),
+    );
 
 // --- [DDL]
 
@@ -91,11 +190,10 @@ const plainDdl: SqlDialect['Service']['ddl'] = {
     suffix: (sql, { withoutRowid }) => sql.literal(withoutRowid ? ' STRICT, WITHOUT ROWID' : ' STRICT'),
     rename: (sql, from, to) => sql`ALTER TABLE ${sql(from)} RENAME TO ${to}`,
     refusals: ({ columns, indexes }) => {
-        const all = Record.values(columns);
         const folded = new Set(indexes.flatMap(({ keys }) => keys.filter(Struct.get('casefold')).map(Struct.get('column'))));
         return [
-            { option: 'fields', columns: all.filter(({ name }) => rowidAliases.has(name.toLowerCase())).map(Struct.get('name')), detail: 'take a name of the row id' },
-            { option: 'indexes', columns: all.filter(({ name, ascii }) => !ascii && folded.has(name)).map(Struct.get('name')), detail: 'fold case which SQLite does for ASCII text alone' },
+            { option: 'fields', columns: columns.filter(({ name }) => rowidAliases.has(name.toLowerCase())).map(Struct.get('name')), detail: 'take a name of the row id' },
+            { option: 'indexes', columns: columns.filter(({ name, ascii }) => !ascii && folded.has(name)).map(Struct.get('name')), detail: 'fold case which SQLite does for ASCII text alone' },
         ];
     },
 };
@@ -123,38 +221,29 @@ const fulltextDdl: SqlDialect['Service']['ddl'] = {
             }),
         };
     },
-    refusals: (table) => [
-        ...plainDdl.refusals(table),
-        { option: 'fulltext', columns: Option.isNone(table.fulltext) || (!table.withoutRowid && Record.some(table.columns, ({ name, kind }) => kind === 'integer' && Equal.equals(table.key, [name]))) ? [] : table.key, detail: 'needs one integer key and a row id to index by' },
-    ],
+    refusals: (table) => [...plainDdl.refusals(table), { option: 'fulltext', columns: Option.isNone(table.fulltext) || (!table.withoutRowid && table.columns.some(({ name, kind }) => kind === 'integer' && Equal.equals(table.key, [name]))) ? [] : table.key, detail: 'needs one integer key and a row id to index by' }],
 };
 
 // --- [ROWS]
 
-const rows: Omit<SqlDialect['Service']['rows'], 'streaming'> = {
-    element: (sql, { kind }, text) => (kind === 'blob' ? sql`unhex(${text})` : text),
-    read: (sql, { name, stringEncoded }, scope) => (stringEncoded ? sql`CAST(${scope}${sql(name)} AS TEXT) AS ${sql(name)}` : sql`${scope}${sql(name)}`),
-    valueSource: (sql, body) => sql`json_each(${body}) e`,
-    rowSource: (sql, body) => sql`${rows.valueSource(sql, body)} WHERE true`,
-    field: (sql, entry) => rows.element(sql, entry, sql`e.value ->> ${sql.literal(Reconciliation.literal(`$.${Formatter.formatJson(entry.name)}`))}`),
-    insert: ({ sql, insertInto, projection }, body) => insertInto(body, sql`RETURNING ${projection()}`),
-};
+const rowsOf = (sql: Statement.Constructor): Omit<SqlDialect['Service']['rows'], 'streaming'> => ({
+    element: ({ kind }, text) => (kind === 'blob' ? sql`unhex(${text})` : text),
+    read: ({ name, stringEncoded }, scope) => (stringEncoded ? sql`CAST(${scope}${sql(name)} AS TEXT) AS ${sql(name)}` : sql`${scope}${sql(name)}`),
+    field: (column) => rowsOf(sql).element(column, sql`e.value ->> ${sql.literal(Reconciliation.literal(`$.${Formatter.formatJson(column.name)}`))}`),
+    valueSource: (body) => sql`json_each(${body}) e`,
+    rowSource: (body) => sql`json_each(${body}) e`,
+    ranked: ({ kind }, operand) => (kind === 'decimal' ? sql`CAST(${operand} AS REAL)` : operand),
+});
 const writes: Omit<NonNullable<SqlDialect['Service']['writes']>, 'batched'> = {
-    upsert: ({ sql, prefix, aliases, keys, returnedKey, onConflictDoNothing, insertInto }, body, set) => {
-        const returning = (inserted: 0 | 1) => sql`RETURNING ${returnedKey}, ${sql.literal(`${inserted}`)} AS ${aliases.inserted}`;
-        const inserted = insertInto(body, onConflictDoNothing, returning(1));
-        return Array.match(set, {
-            onEmpty: () => Array.of(inserted),
-            onNonEmpty: (updatable) => {
-                const listed = (scope: Statement.Fragment) => sql.csv(updatable.map(({ name }) => sql`${scope}${sql(name)}`));
-                const offered = listed(sql.literal('excluded.'));
-                return [inserted, insertInto(body, sql`ON CONFLICT (${keys()}) DO UPDATE SET (${listed(sql.literal(''))}) = (${offered}) WHERE (${listed(prefix)}) IS DISTINCT FROM (${offered})`, returning(0))];
-            },
-        });
+    upsert: ({ sql, prefix, aliases, returnedKey, onConflict, insertInto }, body, updated) => {
+        const listed = (scope: Statement.Fragment) => sql.csv(updated.map((name) => sql`${scope}${sql(name)}`));
+        const offered = listed(sql.literal('excluded.'));
+        const written = (action: string | Statement.Fragment, inserted: 0 | 1) => insertInto(body, onConflict(action), sql`RETURNING ${returnedKey}, ${sql.literal(`${inserted}`)} AS ${aliases.inserted}`);
+        return [written('DO NOTHING', 1), ...(Array.isReadonlyArrayNonEmpty(updated) ? [written(sql`DO UPDATE SET (${listed(sql.literal(''))}) = (${offered}) WHERE (${listed(prefix)}) IS DISTINCT FROM (${offered})`, 0)] : [])];
     },
-    ensure: ({ sql, table, prefix, keys, projection, offeredKey, onConflictDoNothing, insertInto }, body) => [insertInto(body, onConflictDoNothing), sql`SELECT ${projection()} FROM ${table} WHERE (${keys()}) IN (SELECT ${offeredKey} FROM ${rows.valueSource(sql, body)}) ORDER BY ${keys(prefix)}`],
+    ensure: ({ onConflict, insertInto, find }, body) => [insertInto(body, onConflict('DO NOTHING')), find(body)],
 };
-const search: NonNullable<SqlDialect['Service']['search']> = ({ sql, name, table, prefix, keys, projection, aliases }, { fulltext: { columns, tokenizer }, text, pattern, marks, limit }) => {
+const search: NonNullable<SqlDialect['Service']['search']> = ({ sql, name, table, prefix, keys, projection, aliases }, { fulltext: { columns, tokenizer }, text, pattern, marks, limit, filter: selected }) => {
     const virtual = sql(searchName(name));
     const { filter, rank, order, mark, unmarked } =
         Table.Tokenizer.$is('Trigram')(tokenizer) && Iterator.from(text).drop(2).next().done === true
@@ -169,7 +258,7 @@ const search: NonNullable<SqlDialect['Service']['search']> = ({ sql, name, table
                   unmarked: Option.none(),
               };
     const marked = Option.match(marks, { onNone: () => sql.literal('NULL'), onSome: (pair) => sql`json_object(${sql.csv(columns.flatMap((entry, index) => [Reconciliation.literal(entry.name), mark(entry.name, index, pair)]))})` });
-    const statement = sql`SELECT ${projection(prefix)}, ${rank} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${virtual} JOIN ${table} ON ${table}."rowid" = ${virtual}."rowid" WHERE ${filter} ORDER BY ${order} LIMIT ${limit}`;
+    const statement = sql`SELECT ${projection(prefix)}, ${rank} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${virtual} JOIN ${table} ON ${table}."rowid" = ${virtual}."rowid" WHERE ${filter} AND ${selected} ORDER BY ${order} LIMIT ${limit}`;
     return Option.match(unmarked, {
         onNone: () => statement,
         onSome: ({ open, close }) => {
@@ -183,12 +272,46 @@ const search: NonNullable<SqlDialect['Service']['search']> = ({ sql, name, table
     });
 };
 
+// --- [OBJECTS]
+
+const declaredObjects = ({ indexes, virtual }: Pick<MatchedTable, 'indexes' | 'virtual'>) => [
+    ...indexes.map(({ name, parts, text }): DeclaredObject => ({ name, parts, kind: 'index', virtual: Option.none(), attached: [{ type: 'index', name, sql: textOf(text([])) }], filled: [] })),
+    ...Option.toArray(virtual).map(({ name, create, triggers, rebuild }): DeclaredObject => ({ name, parts: ['fts'], kind: 'search', virtual: Option.some(textOf(create)), attached: triggers.map((trigger) => ({ type: 'trigger', name: trigger.name, sql: textOf(trigger.create) })), filled: [rebuild] })),
+];
+const matchObjects = (entry: MatchedTable, virtualTables: Record.ReadonlyRecord<string, string>) => {
+    const { live, declared } = entry;
+    const dropping = new Set(entry.dropping.map(({ name }) => name.toLowerCase()));
+    const renames = new Map(entry.renames.map(({ from, to }) => [from.toLowerCase(), to]));
+    const moved = live.name !== declared.name;
+    const objects = live.objects.map((object) => {
+        const { tables, columns } = moved || dropping.size > 0 || renames.size > 0 ? referencesIn(object.sql, live.name) : { tables: [], columns: [] };
+        const reads = new Set(columns.map(lowerText).map((name) => (renames.get(name) ?? name).toLowerCase()));
+        const renamed = columns.flatMap(({ text, span }) => Array.fromNullishOr(renames.get(text.toLowerCase())).map((name) => ({ span, name })));
+        return { ...object, sql: replaceNames(object.sql, [...(moved ? tables.map(({ span }) => ({ span, name: declared.name })) : []), ...renamed]), severed: !reads.isDisjointFrom(dropping), renamed: moved || Array.isReadonlyArrayNonEmpty(renamed) };
+    });
+    const searches = Array.dedupe([live.name, declared.name].map(searchName));
+    const [synced, attached] = Array.partition(
+        objects,
+        Filter.fromPredicate(({ type, name }) => type === 'trigger' && searches.some((owner) => name.startsWith(`${owner}_`))),
+    );
+    const found = [
+        ...attached.map((object) => ({ name: object.name, kind: object.type, virtual: Option.none<string>(), attached: [object] })),
+        ...searches.map((name) => ({ name, kind: 'search' as const, virtual: Record.get(virtualTables, name), attached: synced.filter((trigger) => trigger.name.startsWith(`${name}_`)) })).filter(({ virtual, attached: triggers }) => Option.isSome(virtual) || Array.isReadonlyArrayNonEmpty(triggers)),
+    ];
+    const severed = ({ kind, attached: held }: (typeof found)[number]) => kind !== 'trigger' && held.some((object) => object.severed || (kind === 'search' && object.renamed));
+    return entry.align(declaredObjects(entry), found, { fits: (row, item) => row.name === item.name && Equal.equals(definitionsOf(row), definitionsOf(item)), severed });
+};
+const definitionsOf = ({ virtual, attached }: Pick<TableObject, 'virtual' | 'attached'>) => HashSet.fromIterable([...Option.toArray(virtual), ...attached.map(Struct.get('sql'))]);
+const textOf = (statement: Statement.Statement<object>) => statement.compile(true)[0];
+const differs = ({ type, required, default: stored }: MatchedTable['live']['columns'][number], definition: MatchedTable['definitions'][number]) => !Option.contains(type, definition.type) || required === definition.column.nullable || !Equal.equals(stored, definition.defaultSql);
+
 // --- [DIALECT]
 
 const sqliteDialect = <const Fulltext extends boolean = true>(
-    { config: { transformQueryNames = Function.identity, filename, readonly, readwrite } }: { readonly config: { readonly transformQueryNames?: ((name: string) => string) | undefined; readonly filename?: string; readonly readonly?: boolean | undefined; readonly readwrite?: boolean | undefined } },
+    client: SqlClient.SqlClient & { readonly config: { readonly transformQueryNames?: ((name: string) => string) | undefined; readonly filename?: string; readonly readonly?: boolean | undefined; readonly readwrite?: boolean | undefined } },
     { reserved = [], streaming = false, transactional = true, batched = false, fulltext }: { readonly reserved?: readonly string[] | undefined; readonly streaming?: boolean | undefined; readonly transactional?: boolean | undefined; readonly batched?: boolean | undefined; readonly fulltext?: Fulltext | undefined } = {},
 ): Effect.Effect<Context.Context<SqlDialect<'writes' | (true extends Fulltext ? 'search' : never)>>> => {
+    const { transformQueryNames = Function.identity, filename, readonly, readwrite } = client.config;
     const ddl = fulltext === false ? plainDdl : fulltextDdl;
     const writable = filename !== undefined && readonly !== true && readwrite !== false && !/^\s*file:.*[&?](?:mode=ro|immutable=(?:[1-9]|on|true|yes))/iv.test(filename);
     return Effect.succeed(
@@ -196,7 +319,7 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
             transformQueryNames,
             transactional,
             ddl,
-            rows: { ...rows, streaming },
+            rows: { ...rowsOf(client), streaming },
             writes: { ...writes, batched },
             search,
             open: (sql) =>
@@ -210,51 +333,9 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                         }),
                     ),
                 ),
-            plan: Effect.fnUntraced(function* (sql: SqlClient.SqlClient, database: Database) {
+            plan: Effect.fnUntraced(function* (sql: SqlClient.SqlClient, database: ReturnType<Database['define']>) {
                 const [{ observed }, compiled] = yield* Effect.all([observeSchema(reserved).pipe(Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.provideService(SqlClient.SqlClient, sql)), Reconciliation.compile(sql, ddl, database)], { concurrency: 'unbounded' });
-                const resolved = compiled.diff(
-                    observed.tables.map(({ columns, ...table }) =>
-                        Match.value(parseStmt(table.sql)).pipe(
-                            Match.when({ status: 'ok', root: { type: 'CreateTableStmt', body: { type: 'ColumnsAndConstraintsCreateTableBody' } } }, ({ root: { tblName, body } }) => {
-                                const [, anchored] = Array.mapAccum(tokenize(table.sql, { emitTrivia: true }), -1, (anchor, { type, text, span }) =>
-                                    Match.value(tokenName(type)).pipe(
-                                        Match.whenOr('SPACE', 'COMMENT', () => [anchor, text.startsWith('/*') ? Option.all([Option.some(anchor), ObjectIdentity.decode(text.slice(2, -2).trim())]) : Option.none()] as const),
-                                        Match.orElse(() => [span.offset + span.length, Option.none()] as const),
-                                    ),
-                                );
-                                const identities = new Map(Array.getSomes(anchored));
-                                const identityAt = ({ offset, length }: Span) => Option.fromUndefinedOr(identities.get(offset + length));
-                                const columnIdentities = new Map(body.columns.map(({ colName }) => [colName.text.toLowerCase(), identityAt(colName.span)]));
-                                const constrained = new Set(body.columns.filter(({ constraints }) => constraints.some(({ constraint }) => unpreservedColumnConstraint(constraint))).map(({ colName }) => colName.text.toLowerCase()));
-                                traverse(body, {
-                                    keys: { ColumnsAndConstraintsCreateTableBody: ['constraints'], ForeignKeyTableConstraint: ['columns'], FunctionCallExpr: ['args', 'orderBy', 'filterOver'], FunctionCallStarExpr: ['filterOver'] },
-                                    nodes: {
-                                        ForeignKeyTableConstraint: (constraint) => (unpreservedForeignKey(constraint) ? 'continue' : 'skip'),
-                                        IndexedColumn: ({ colName }) => {
-                                            constrained.add(colName.text.toLowerCase());
-                                        },
-                                        Id: ({ name }) => {
-                                            constrained.add(name.toLowerCase());
-                                        },
-                                        QualifiedExpr: ({ column }) => {
-                                            constrained.add(column.text.toLowerCase());
-                                        },
-                                    },
-                                });
-                                return {
-                                    ...table,
-                                    autoincrement: [...body.columns, body].some(({ constraints = [] }) => constraints.some(({ constraint }) => 'autoIncrement' in constraint && constraint.autoIncrement)),
-                                    identity: identityAt(tblName.objName.span),
-                                    columns: columns.map((column) => {
-                                        const normalized = column.name.toLowerCase();
-                                        return { ...column, identity: columnIdentities.get(normalized) ?? Option.none(), constrained: constrained.has(normalized) };
-                                    }),
-                                };
-                            }),
-                            Match.orElse(() => ({ ...table, autoincrement: false, identity: Option.none(), columns: columns.map((column) => ({ ...column, identity: Option.none(), constrained: false })) })),
-                        ),
-                    ),
-                );
+                const resolved = compiled.diff(observed.tables.map(inspectTable));
                 const populated = new Set(yield* resolved.populated);
                 const quoted = (name: string) => sql`${sql(name)}`;
                 const tables = resolved.matched.map((entry) => {
@@ -264,33 +345,7 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                         const parent = resolved.resolveTarget(reference.target);
                         return { ...reference, target: parent.name, columns: Array.map(reference.columns, entry.renamed), to: reference.to.map(parent.renamed) };
                     });
-                    const [synced, triggers] = Array.partition(
-                        entry.live.triggers,
-                        Filter.fromPredicate(({ name }) => [entry.live.name, entry.declared.name].some((owner) => name.startsWith(`${searchName(owner)}_`))),
-                    );
                     const declaredReferenceColumns = HashSet.fromIterable(entry.foreignKeys.map(Struct.get('columns')));
-                    const wantedIndexes = entry.indexes.map(({ name, parts, text, declared }) => ({
-                        name,
-                        previousName: entry.previousIdentifier(parts),
-                        created: text([]),
-                        shape: Option.map(declared, ({ keys, unique, include, where }) => ({
-                            unique,
-                            partial: Array.isReadonlyArrayNonEmpty(where),
-                            keys: [...keys, ...(unique ? [] : include).map((column) => ({ column, casefold: false }))].map(({ column, casefold }) => ({ name: Option.some(column), collation: casefold ? 'NOCASE' : 'BINARY', descending: false })),
-                        })),
-                    }));
-                    const declaredIndexes = new Map(wantedIndexes.map((index) => [index.name, index]));
-                    const retiring = new Set([...entry.retiredIndexes, ...wantedIndexes.filter(({ name, previousName }) => previousName !== name).map(Struct.get('previousName'))]);
-                    const [dropped, retained] = Array.partition(
-                        entry.live.indexes,
-                        Filter.fromPredicate(
-                            ({ name, sql: definition, unique, partial, keys }) =>
-                                retiring.has(name) ||
-                                keys.some((key) => Option.exists(key.name, (column) => dropping.has(column))) ||
-                                Option.exists(Option.fromUndefinedOr(declaredIndexes.get(name)), ({ shape, created }) => !Option.contains(shape, { unique, partial, keys: keys.map(Struct.evolve({ name: Option.map(entry.renamed) })) }) || (partial && definition !== created.compile(true)[0])),
-                        ),
-                    );
-                    const retainedIndexNames = new Set(retained.map(Struct.get('name')));
                     const liveKeys = HashSet.fromIterable(foreignKeys.map(Struct.pick(['target', 'columns', 'onDelete'])));
                     const needsRebuild =
                         entry.owned &&
@@ -299,28 +354,19 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                             (Array.isReadonlyArrayNonEmpty(entry.required) && !populated.has(entry.live.name)) ||
                             entry.foreignKeys.some((link) => !HashSet.has(liveKeys, Struct.pick(link, ['target', 'columns', 'onDelete']))) ||
                             foreignKeys.some(({ columns }) => columns.some((name) => dropping.has(name))) ||
+                            Array.isReadonlyArrayNonEmpty(entry.severed) ||
                             (entry.live.name !== entry.declared.name && Option.isNone(entry.live.identity)) ||
+                            [entry, ...entry.fields].some(({ recorded, identity }) => Option.exists(recorded, ({ origin, generation }) => !Equal.equals({ origin, generation }, identity))) ||
                             entry.fields.some(({ definition, found, recordedDigest }) =>
                                 Option.exists(
                                     found,
-                                    ({ name, type, required, default: stored, identity }) =>
-                                        (name !== definition.column.name && Option.isNone(identity)) ||
+                                    (row) =>
+                                        (row.name !== definition.column.name && Option.isNone(row.identity)) ||
                                         (Option.isNone(definition.column.generated) && Option.exists(recordedDigest, Predicate.not(Equal.equals(definition.digest)))) ||
-                                        (definition.column.retype && (!Option.contains(type, definition.type) || required === definition.column.nullable || !Equal.equals(stored, definition.defaultSql) || !Option.contains(recordedDigest, definition.digest))),
+                                        (definition.column.retype && (differs(row, definition) || !Option.contains(recordedDigest, definition.digest))),
                                 ),
                             ));
-                    return {
-                        ...entry,
-                        foreignKeys,
-                        synced,
-                        triggers,
-                        undeclaredReferences: foreignKeys.filter(({ columns }) => columns.every((name) => present.has(name)) && !HashSet.has(declaredReferenceColumns, columns)),
-                        needsRebuild,
-                        dropped,
-                        indexes: wantedIndexes.map(Struct.get('created')),
-                        missing: wantedIndexes.filter(({ name }) => !retainedIndexNames.has(name)).map(Struct.get('created')),
-                        undeclared: retained.filter((row) => !declaredIndexes.has(row.name)),
-                    };
+                    return { ...entry, foreignKeys, undeclaredReferences: foreignKeys.filter(({ columns }) => columns.every((name) => present.has(name) && !dropping.has(name)) && !HashSet.has(declaredReferenceColumns, columns)), needsRebuild, objects: matchObjects(entry, observed.virtual) };
                 });
                 const positions = new Map(tables.map(({ declared }, index) => [declared.name, index]));
                 const rebuildGraph = Graph.fromSnapshot({
@@ -329,28 +375,10 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                     edges: tables.flatMap((entry, target) => entry.foreignKeys.flatMap(({ target: parent }) => Array.fromNullishOr(positions.get(parent)).map((source) => ({ source, target, data: undefined })))).map((edge, index) => ({ ...edge, index })),
                 });
                 const rebuiltSet = new Set(rebuildGraph.pipe(Graph.dfs({ start: Graph.findNodes(rebuildGraph, Struct.get('needsRebuild')) }), Graph.values));
-                const [rebuilds, unbuilt] = Array.partition(tables, (entry) => {
-                    const recreated = rebuiltSet.has(entry);
-                    const searched = {
-                        ...entry,
-                        textIndex: Option.match(entry.virtual, {
-                            onNone: () => ({ recreate: false, dropped: Array.empty<Statement.Statement<object>>(), created: Array.empty<Statement.Statement<object>>() }),
-                            onSome: (virtual) => {
-                                const recreate = observed.virtual[virtual.name] !== virtual.create.compile(true)[0];
-                                const superseded = Array.dedupe([virtual.name, searchName(entry.live.name)]).filter((name) => Record.has(observed.virtual, name) && (recreate || name !== virtual.name));
-                                const held = recreated ? [] : entry.synced;
-                                const expected = new Map(virtual.triggers.map(({ name, create }) => [name, create.compile(true)[0]]));
-                                const currentNames = new Set(held.filter((row) => expected.get(row.name) === row.sql).map(Struct.get('name')));
-                                return {
-                                    recreate,
-                                    dropped: [...superseded.map((name) => sql`DROP TABLE ${sql(name)}`), ...held.filter(({ name }) => !currentNames.has(name)).map(({ name }) => sql`DROP TRIGGER ${sql(name)}`)],
-                                    created: [...(recreate ? [virtual.create] : []), ...virtual.triggers.filter(({ name }) => !currentNames.has(name)).map(Struct.get('create')), ...(recreate ? [virtual.rebuild] : [])],
-                                };
-                            },
-                        }),
-                    };
-                    return recreated ? Result.succeed(searched) : Result.fail(searched);
-                });
+                const [rebuilds, altered] = Array.partition(
+                    tables,
+                    Filter.fromPredicate((entry) => rebuiltSet.has(entry)),
+                );
                 const stagingByName = new Map(rebuilds.map(({ declared, staging }) => [declared.name, staging]));
                 const staged = (name: string) => quoted(stagingByName.get(name) ?? name);
                 const rebuilding = rebuilds.map((entry) => {
@@ -374,16 +402,16 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                         copy: sql`WITH live(${liveColumns}) AS (SELECT ${sql.literal(entry.live.withoutRowid ? '*' : '"rowid", *')} FROM ${entry.table}) INSERT INTO ${quoted(entry.staging)} (${copied}) SELECT ${copied} FROM live`,
                     };
                 });
-                const needsOptimize =
-                    resolved.created.some(({ indexes, virtual }) => Array.isReadonlyArrayNonEmpty(indexes) || Option.isSome(virtual)) ||
-                    unbuilt.some(({ missing, textIndex }) => Array.isReadonlyArrayNonEmpty(missing) || textIndex.recreate) ||
-                    rebuilding.some(({ indexes, textIndex }) => Array.isReadonlyArrayNonEmpty(indexes) || textIndex.recreate);
+                const createObject = ({ virtual, attached, filled }: DeclaredObject) => [...[...Option.toArray(virtual), ...attached.map(Struct.get('sql'))].map((definition) => sql.unsafe(definition)), ...filled];
+                const attach = ({ attached }: TableObject) => attached.map((object) => sql.unsafe(object.sql));
+                const dropVirtual = ({ name, virtual }: TableObject) => (Option.isSome(virtual) ? [sql`DROP TABLE ${sql(name)}`] : []);
+                const indexed = Array.isReadonlyArrayNonEmpty([...resolved.created.flatMap(declaredObjects), ...altered.flatMap(({ objects }) => objects.missing), ...rebuilding.flatMap(({ objects }) => [...objects.kept, ...objects.missing])]);
                 return yield* resolved.plan({
                     findings: rebuilds.map(({ declared, retained }) => ({ table: declared.name, option: 'retired' as const, columns: retained.filter(({ hidden, constrained }) => hidden !== 0 || constrained).map(Struct.get('name')), detail: 'misses undeclared columns whose constraint a rebuild drops' })),
                     replaced: rebuilds.map(({ live }) => live.name),
                     populated: tables.filter(({ owned, required, live }) => Array.isReadonlyArrayNonEmpty(required) && (!owned || populated.has(live.name))).map(({ live }) => live.name),
                     runConcurrent: Effect.void,
-                    drifted: ({ live }, { definition, found }) => live.strict && Option.exists(found, ({ type, required, default: stored }) => !Option.contains(type, definition.type) || required === definition.column.nullable || !Equal.equals(stored, definition.defaultSql)),
+                    drifted: ({ live }, { definition, found }) => live.strict && Option.exists(found, (row) => differs(row, definition)),
                     preamble: [],
                     opening: Array.isReadonlyArrayNonEmpty(rebuilds) || Array.isReadonlyArrayNonEmpty(resolved.removed) ? [sql`PRAGMA defer_foreign_keys = on`] : [],
                     statements: [
@@ -391,14 +419,12 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                             .map(searchName)
                             .filter((name) => Record.has(observed.virtual, name))
                             .map((name) => sql`DROP TABLE ${sql(name)}`),
-                        ...resolved.created.flatMap(({ create, indexes, virtual }) => [create(), ...indexes.map(({ text }) => text([])), ...Option.toArray(virtual).flatMap((table) => [table.create, ...table.triggers.map(Struct.get('create'))])]),
-                        ...unbuilt.flatMap((entry) => [
-                            ...entry.dropped.map(({ name }) => sql`DROP INDEX ${sql(name)}`),
-                            ...entry.textIndex.dropped,
-                            ...entry.dropping.map(({ name }) => sql`ALTER TABLE ${entry.table} DROP COLUMN ${sql(name)}`),
-                            ...entry.added.map(({ text }) => sql`ALTER TABLE ${entry.table} ADD COLUMN ${text}`),
-                            ...entry.missing,
-                            ...entry.textIndex.created,
+                        ...resolved.created.flatMap((entry) => [entry.create(), ...declaredObjects(entry).flatMap((object) => createObject({ ...object, filled: [] }))]),
+                        ...altered.flatMap(({ table, objects, dropping, added }) => [
+                            ...objects.dropped.flatMap((object) => [...dropVirtual(object), ...object.attached.map(({ type, name }) => sql`DROP ${sql.literal(type.toUpperCase())} ${sql(name)}`)]),
+                            ...dropping.map(({ name }) => sql`ALTER TABLE ${table} DROP COLUMN ${sql(name)}`),
+                            ...added.map(({ text }) => sql`ALTER TABLE ${table} ADD COLUMN ${text}`),
+                            ...objects.missing.flatMap(createObject),
                         ]),
                         ...rebuilding.map(Struct.get('create')),
                         ...Array.match(
@@ -408,11 +434,14 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                         ...rebuilding.map(Struct.get('copy')),
                         ...rebuilding.map(({ table }) => sql`DROP TABLE ${table}`),
                         ...rebuilding.map(({ staging, table }) => sql`ALTER TABLE ${quoted(staging)} RENAME TO ${table}`),
-                        ...rebuilding.flatMap((entry) => [...entry.indexes, ...[...entry.undeclared, ...entry.triggers].map(({ sql: definition }) => sql.unsafe(definition)), ...entry.textIndex.dropped, ...entry.textIndex.created]),
-                        ...(needsOptimize ? [sql`PRAGMA optimize`] : []),
+                        ...rebuilding.flatMap(({ objects }) => [...objects.dropped.flatMap(dropVirtual), ...objects.kept.flatMap(({ row }) => attach(row)), ...objects.missing.flatMap(createObject), ...objects.undeclared.flatMap(attach)]),
+                        ...(indexed ? [sql`PRAGMA optimize`] : []),
                     ],
                     concurrent: [],
-                    undeclared: { indexes: tables.flatMap(({ undeclared }) => undeclared.map(Struct.get('name'))), references: tables.flatMap(({ declared, undeclaredReferences }) => undeclaredReferences.map(({ columns, target }) => ({ table: declared.name, columns, target }))) },
+                    undeclared: {
+                        indexes: tables.flatMap(({ objects }) => objects.undeclared.filter(({ kind }) => kind !== 'trigger').map(Struct.get('name'))),
+                        references: tables.flatMap(({ declared, undeclaredReferences }) => undeclaredReferences.map(({ columns, target }) => ({ table: declared.name, columns, target }))),
+                    },
                 });
             }),
         }),

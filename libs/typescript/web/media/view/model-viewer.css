@@ -1,7 +1,7 @@
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
-    model-viewer[data-model-viewer] {
+    model-viewer[part~='ModelViewer-root'] {
         display: block;
         background-color: var(--media-color, transparent);
         background-image: var(--media-placeholder, none);

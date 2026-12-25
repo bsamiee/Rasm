@@ -1,11 +1,13 @@
+import process from 'node:process';
 import { executor } from '@rasm/nx/executor';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, MutableRef, Option, Schema, Stream, Effect } from 'effect';
+import { Array, Effect, Formatter, MutableRef, Option, Record, Schema, Stream, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const test = Workspace.it.extend('decoded', ({ workspace }) => async (raw: object) => {
+const test = Workspace.it.extend('decode', ({ workspace }) => async (raw: object) => {
     const seen = MutableRef.make(Option.none<{ readonly dryRun: boolean; readonly __unparsed__: readonly string[]; readonly outputMode?: string; readonly strictMode?: boolean }>());
     const read = executor(Schema.Struct({ dryRun: executor.dryRun, outputMode: Schema.optionalKey(Schema.String), strictMode: Schema.optionalKey(Schema.Boolean) }), function* (options) {
         yield* Effect.sync(() => MutableRef.set(seen, Option.some(options)));
@@ -22,10 +24,10 @@ describe('executor', () => {
         { case: 'a flag, its negation, and a camel-cased name', words: ['--dry-run', '--no-strict-mode', '--strictMode'], forwarded: [] },
         { case: 'a value beside or within its option', words: ['--output-mode', 'json', '--output-mode=text', '--strict-mode=true'], forwarded: [] },
         { case: 'words of the tool among its own options', words: ['--fix', '--strict-mode', 'src/a.ts', '--reporter', 'json', '--output-mode-extra=plain'], forwarded: ['--fix', 'src/a.ts', '--reporter', 'json', '--output-mode-extra=plain'] },
-    ])('forwards only $forwarded given $case and preserves decoded Nx options', async ({ words, forwarded }, { decoded }) => {
+    ])('forwards only $forwarded given $case and preserves decoded Nx options', async ({ words, forwarded }, { decode }) => {
         const options = { dryRun: true, outputMode: 'xml', strictMode: false };
 
-        await expect(decoded({ ...options, __unparsed__: words })).resolves.toStrictEqual({ ...options, __unparsed__: forwarded });
+        await expect(decode({ ...options, __unparsed__: words })).resolves.toStrictEqual({ ...options, __unparsed__: forwarded });
     });
 
     test.for([
@@ -33,10 +35,10 @@ describe('executor', () => {
         { variable: 'true', stated: { dryRun: false }, dryRun: false },
         { variable: 'false', stated: { dryRun: true }, dryRun: true },
         { variable: undefined, stated: {}, dryRun: false },
-    ])('previews ($dryRun) where NX_DRY_RUN is $variable and options state $stated', async ({ variable, stated, dryRun }, { decoded }) => {
+    ])('previews ($dryRun) where NX_DRY_RUN is $variable and options state $stated', async ({ variable, stated, dryRun }, { decode }) => {
         vi.stubEnv('NX_DRY_RUN', variable);
 
-        await expect(decoded(stated)).resolves.toHaveProperty('dryRun', dryRun);
+        await expect(decode(stated)).resolves.toHaveProperty('dryRun', dryRun);
     });
 });
 
@@ -54,5 +56,23 @@ describe('executor.batch', () => {
         expect(single).toMatchObject({ success: true, task: 'a:check', result: { success: true, terminalOutput: 'a alpha' } });
         expect(batch).toStrictEqual({ 'a:check': { success: true, terminalOutput: 'a alpha' }, 'b:check': { success: false, terminalOutput: 'b refused' } });
         expect(printed.mock.calls).toStrictEqual([['a alpha']]);
+    });
+
+    test('runs a task in one shard alone, a task its runner splits in every shard, and a task of another system in none, keeping the word from each tool', async ({ workspace }) => {
+        const splitting = executor.batch(Schema.Struct({ splits: Schema.Boolean }), (tasks) => Stream.fromIterable(tasks.map(({ id, launch, options }) => ({ task: id, result: { success: true, terminalOutput: `ran ${launch.shard.join('')} ${options.__unparsed__.join(' ')}` } }))), Struct.get('splits'));
+        const whole = Array.makeBy(8, (index) => `whole${index}`);
+        const stated = { ...Record.fromIterableWith(whole, (name) => [name, {}]), split: { options: { splits: true } }, elsewhere: { metadata: { platforms: NxWorkspace.Platform.literals.filter((system) => system !== process.platform) } } };
+        const graph = await workspace.write(Record.mapEntries(stated, (target, name) => [`${name}/project.json`, Formatter.formatJson({ name, targets: { check: { executor: 'nx:noop', options: { splits: false }, ...target } } })])).graph({});
+
+        const shards = await globalThis.Array.fromAsync(['1/3', '2/3', '3/3'], (shard) => workspace.batch(splitting, { graph, projects: ['split', 'elsewhere', ...whole], target: 'check' }, { shard, __unparsed__: [`--shard=${shard}`, '--bail'] }));
+        const ran = (name: string) => shards.flatMap((results) => [results[`${name}:check`]?.terminalOutput ?? 'absent']).filter((output) => !output.startsWith('row: '));
+
+        expect({ whole: whole.map((name) => ran(name).length), shared: new Set(whole.flatMap(ran)).size > 1, split: ran('split'), elsewhere: ran('elsewhere') }).toStrictEqual({ whole: whole.map(() => 1), shared: true, split: ['ran 1/3 --bail', 'ran 2/3 --bail', 'ran 3/3 --bail'], elsewhere: [] });
+    });
+
+    test('refuses a shard past the count it states', async ({ workspace }) => {
+        const graph = await workspace.write(labelled('a', 'alpha')).graph({});
+
+        await expect(workspace.batch(batched, { graph, projects: ['a'], target: 'check' }, { shard: '3/2' })).rejects.toThrow('a shard among those it counts');
     });
 });

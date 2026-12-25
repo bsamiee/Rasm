@@ -1,22 +1,65 @@
 import { Buffer } from 'node:buffer';
-import { constants } from 'node:os';
+import { once } from 'node:events';
+import { open } from 'node:fs/promises';
+import { connect, createServer } from 'node:net';
+import { totalmem } from 'node:os';
+import process from 'node:process';
+import { text } from 'node:stream/consumers';
 import { assert, layer, vi } from '@effect/vitest';
-import { assertInstanceOf, assertTrue } from '@effect/vitest/utils';
+import { assertInstanceOf } from '@effect/vitest/utils';
 import { Ffi } from '@rasm/darwin/ffi';
+import { Processes } from '@rasm/darwin/processes';
 import { sdk } from '@rasm/darwin/sdk';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { SystemStatistics } from '@rasm/telemetry/metrics/system-statistics.node';
-import { ByteSize, Effect, Layer, Option, Record } from 'effect';
+import { Array, ByteSize, Effect, Layer } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const PAGE_SIZE = BigUint64Array.of(4096n);
 const TASK = Uint32Array.of(259);
+const SENT = 2 ** 20;
 const { ifmibdata, proc_fdinfo, proc_taskinfo, rusage_info_v6, vm_statistics64 } = sdk.structs;
+
+const exchanged = Effect.scoped(
+    Effect.gen(function* () {
+        const server = yield* Effect.acquireDisposable(
+            Effect.sync(() =>
+                createServer((socket) => {
+                    socket.end('x'.repeat(SENT));
+                }).listen(0, '127.0.0.1'),
+            ),
+        );
+        yield* Effect.promise((signal) => once(server, 'listening', { signal }));
+        const address = server.address();
+        const received = yield* Effect.promise(() => text(connect(typeof address === 'object' && address !== null ? address.port : 0, '127.0.0.1')));
+        assert.strictEqual(received.length, SENT);
+    }),
+);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.mergeAll(KernelStatistics.layer, Ffi.layer))('KernelStatistics', (suite) => {
+layer(KernelStatistics.layer, { excludeTestServices: true })('KernelStatistics of the kernel', (suite) => {
+    suite.effect(
+        'counts what this process sends over loopback, opens and holds',
+        Effect.fnUntraced(function* () {
+            const { interfaces, memory, process: own } = yield* SystemStatistics;
+            const read = Effect.all({ loopback: Effect.flatMap(interfaces, (listed) => Effect.fromOption(Array.findFirst(listed, ({ name }) => name === 'lo0'))), own });
+            const before = yield* read;
+            yield* exchanged;
+            const files = yield* Effect.forEach(Array.range(1, 5), () => Effect.acquireDisposable(Effect.promise(() => open('/dev/null'))));
+            const after = yield* read;
+            const grown = (direction: 'receive' | 'transmit') => after.loopback.traffic[direction].bytes - before.loopback.traffic[direction].bytes;
+            assert.isAtLeast(Number(grown('receive')), SENT);
+            assert.isAtLeast(Number(grown('transmit')), SENT);
+            assert.strictEqual(Number(after.own.descriptors) - Number(before.own.descriptors), files.length);
+            const { used } = yield* memory;
+            assert.isTrue(Number(used) > process.memoryUsage().rss && Number(used) < totalmem());
+        }),
+    );
+});
+
+layer(Layer.mergeAll(KernelStatistics.layer, Ffi.layer))('KernelStatistics of a scripted kernel', (suite) => {
     suite.effect.each([
         { name: 'internal pages less purgeable, with wired and compressed ones', internal: 27, purgeable: 6, wired: 11, compressed: 5, used: 151_552n },
         { name: 'wired and compressed pages when more are purgeable than internal', internal: 4, purgeable: 10, wired: 3, compressed: 2, used: 20_480n },
@@ -53,17 +96,18 @@ layer(Layer.mergeAll(KernelStatistics.layer, Ffi.layer))('KernelStatistics', (su
             vi.spyOn(symbols, 'mach_task_self_').mockReturnValue(ffi.getRawPointer(TASK));
             vi.spyOn(functions, 'mach_host_self').mockReturnValue(2563);
             const returned = vi.spyOn(functions, 'mach_port_deallocate').mockReturnValue(0);
-            yield* KernelStatistics.layer.pipe(Layer.fresh, Layer.build, Effect.scoped);
+            yield* KernelStatistics.layerNoDeps.pipe(Layer.provide(Processes.layer), Layer.fresh, Layer.build, Effect.scoped);
             assert.deepStrictEqual(returned.mock.calls, [[259, 2563]]);
         }),
     );
 
     suite.effect(
-        'reads the traffic of each interface both up and running',
+        'reads the traffic of each interface both up and running from one table of the kernel',
         Effect.fnUntraced(function* () {
-            const { ffi, functions } = yield* Ffi;
-            const { fields, units } = ifmibdata;
-            const described = (name: string, flags: number) => (row: Buffer) => {
+            const { functions } = yield* Ffi;
+            const { size, fields, units } = ifmibdata;
+            const described = (name: string, flags: number) => {
+                const row = Buffer.alloc(size);
                 row.write(`${name}\0`, fields.ifmd_name.offset);
                 row.writeUInt32LE(flags, fields.ifmd_flags.offset);
                 row.writeBigUInt64LE(1200n, units.bytes['ifmd_data.ifi_ibytes'].offset);
@@ -74,51 +118,49 @@ layer(Layer.mergeAll(KernelStatistics.layer, Ffi.layer))('KernelStatistics', (su
                 row.writeBigUInt64LE(20n, fields['ifmd_data.ifi_opackets'].offset);
                 row.writeBigUInt64LE(3n, fields['ifmd_data.ifi_oerrors'].offset);
                 row.writeUInt32LE(4, fields.ifmd_snd_drops.offset);
+                return row;
             };
-            const answers: Record.ReadonlyRecord<string, (output: Buffer) => void> = {
-                '4.18.0.1.1': (count) => {
-                    count.writeInt32LE(4);
-                },
-                '4.18.0.2.2.1': described('utun0', 0x01),
-                '4.18.0.2.3.1': described('en1', 0x40),
-                '4.18.0.2.4.1': described('en0', 0x41),
-            };
-            vi.spyOn(functions, 'sysctl').mockImplementation((mib, size, output) => {
-                assertInstanceOf(mib, Int32Array);
-                assertTrue(ArrayBuffer.isView(output));
-                return Option.match(Record.get(answers, mib.subarray(0, size).join('.')), {
-                    onNone: () => {
-                        ffi.setInt32(functions.__error(), 0, constants.errno.ENOENT);
-                        return -1;
-                    },
-                    onSome: (answer) => {
-                        answer(Buffer.from(output.buffer, output.byteOffset, output.byteLength));
-                        return 0;
-                    },
-                });
+            const table = Buffer.concat([described('utun0', 0x01), described('en1', 0x40), Buffer.alloc(size), described('en0', 0x41)]);
+            const asked = vi.spyOn(functions, 'sysctl').mockImplementation((mib, _size, area, length) => {
+                assert.deepStrictEqual(mib, Int32Array.of(4, 18, 0, 3, 0, 1));
+                assertInstanceOf(length, BigUint64Array);
+                length.set([BigInt(table.length)]);
+                table.copy(area instanceof Buffer ? area : Buffer.alloc(0));
+                return 0;
             });
             assert.deepStrictEqual(yield* SystemStatistics.use(({ interfaces }) => interfaces), [{ name: 'en0', traffic: { receive: { bytes: ByteSize.bytes(1200n), packets: 10, errors: 1, dropped: 2 }, transmit: { bytes: ByteSize.bytes(3400n), packets: 20, errors: 3, dropped: 4 } } }]);
+            assert.strictEqual(asked.mock.calls.length, 2);
         }),
     );
 
     suite.effect(
-        'reads the counters of its own process',
+        'reads the counters of its own process, asking the kernel once for each and once whether it still runs',
         Effect.fnUntraced(function* () {
             const { functions } = yield* Ffi;
-            vi.spyOn(functions, 'proc_pidinfo').mockImplementation((_pid, flavor, _argument, info) => {
+            const verified = vi.spyOn(functions, 'sysctl');
+            const asked = vi.spyOn(functions, 'proc_pidinfo').mockImplementation((_pid, flavor, _argument, info) => {
                 const task = info ?? Buffer.alloc(proc_taskinfo.size);
                 assertInstanceOf(task, Buffer);
                 task.writeInt32LE(7, proc_taskinfo.fields.pti_threadnum.offset);
                 task.writeBigUInt64LE(8192n, proc_taskinfo.units.bytes.pti_virtual_size.offset);
                 return flavor === sdk.constants.PROC_PIDTASKINFO ? proc_taskinfo.size : 19 * proc_fdinfo.size;
             });
-            vi.spyOn(functions, 'proc_pid_rusage').mockImplementation((_pid, _flavor, usage) => {
+            const used = vi.spyOn(functions, 'proc_pid_rusage').mockImplementation((_pid, _flavor, usage) => {
                 assertInstanceOf(usage, Buffer);
                 usage.writeBigUInt64LE(500n, rusage_info_v6.units.bytes.ri_diskio_bytesread.offset);
                 usage.writeBigUInt64LE(900n, rusage_info_v6.units.bytes.ri_diskio_byteswritten.offset);
                 return 0;
             });
-            assert.deepStrictEqual(yield* SystemStatistics.use(({ process }) => process), { threads: 7, virtual: ByteSize.bytes(8192n), descriptors: 19, disk: { read: ByteSize.bytes(500n), write: ByteSize.bytes(900n) } });
+            assert.deepStrictEqual(yield* SystemStatistics.use((statistics) => statistics.process), { threads: 7, virtual: ByteSize.bytes(8192n), descriptors: 19, disk: { read: ByteSize.bytes(500n), write: ByteSize.bytes(900n) } });
+            assert.deepStrictEqual(
+                asked.mock.calls.map(([, flavor, , info]) => [flavor, info === null]),
+                [
+                    [sdk.constants.PROC_PIDTASKINFO, false],
+                    [sdk.constants.PROC_PIDLISTFDS, true],
+                    [sdk.constants.PROC_PIDLISTFDS, false],
+                ],
+            );
+            assert.deepStrictEqual([used.mock.calls.length, verified.mock.calls.length], [1, 3]);
         }),
     );
 });

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/aftereffects",
     "private": true,
-    "description": "After Effects object model for UXP plugins: script evaluation, undo groups, frame renders, tools, dialog suppression, and declarations",
+    "description": "After Effects object model for UXP plugins: script evaluation, undo groups, frame renders, film exports, tools, dialog suppression, and declarations",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -12,6 +12,7 @@
         "./application": "./application.ts",
         "./declarations.node": "./declarations.node.ts",
         "./interface": "./interface.ts",
+        "./product.node": "./product.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -21,6 +22,7 @@
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@rasm/adobe-installation": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:"

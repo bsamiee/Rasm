@@ -27,6 +27,9 @@ const layer = Layer.merge(layerTest, layerWebSocketConstructor);
 
 it.each([
     { offered: ['other', 'cloudevents.proto', 'cloudevents.json'], agreed: Result.succeed(ProtobufFormat) },
+    { offered: 'other, cloudevents.proto', agreed: Result.succeed(ProtobufFormat) },
+    { offered: ['other,cloudevents.proto ', 'cloudevents.json'], agreed: Result.succeed(ProtobufFormat) },
+    { offered: new Set(['cloudevents.json', 'cloudevents.proto']), agreed: Result.succeed(JsonFormat) },
     { offered: ['cloudevents.avro', 'other'], agreed: Result.fail({ _tag: 'UnsupportedMediaType', received: Option.some('cloudevents.avro,other'), expected: ['cloudevents.json', 'cloudevents.proto'] }) },
 ])('agrees on the first supported subprotocol of $offered', ({ offered, agreed }) => {
     assert.deepStrictEqual<unknown>(Result.mapError(WebSocketBinding.negotiate(offered, [JsonFormat, ProtobufFormat]), Struct.get('reason')), agreed);
@@ -64,7 +67,7 @@ it.live(
         const remaining = yield* Ref.make<readonly CloudEvent[]>(events);
         const url = yield* serve(
             Effect.gen(function* () {
-                const next = yield* Ref.modify(remaining, (held) => [held.slice(0, 1), held.slice(1)]);
+                const next = yield* Ref.modify(remaining, (pendingEvents) => [pendingEvents.slice(0, 1), pendingEvents.slice(1)]);
                 yield* Stream.fromIterable([...next, new Socket.CloseEvent(1012, 'restarting')]).pipe(Stream.pipeThroughChannel((yield* WebSocketBinding.accept()).channel()), Stream.runDrain, Effect.ignore);
             }),
         );

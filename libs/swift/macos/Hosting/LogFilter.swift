@@ -1,31 +1,30 @@
-package import Logging
+public import Logging
+internal import MemberwiseInit
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package final class LogFilter: Sendable {
-    package struct Rules: Sendable {
-        package var level: Logger.Level
-        var others: Logger.Level
-        var scopes: [String: Logger.Level]
-
-        package init(level: Logger.Level = .info, others: Logger.Level = .warning, scopes: [String: Logger.Level] = [:]) { (self.level, self.others, self.scopes) = (level, others, scopes) }
+public final class LogFilter: Sendable {
+    @MemberwiseInit(.public) public struct Rules: Sendable {
+        public var level: Logger.Level = .info
+        public var others: Logger.Level = .warning
+        public var scopes: [String: Logger.Level] = [:]
     }
 
     private let roots: Set<Substring>
     private let state: Mutex<(rules: Rules, resolved: [String: Logger.Level])>
 
-    package init(roots: [Any.Type], rules: Rules = .init()) {
+    public init(roots: [Any.Type], rules: Rules = .init()) {
         self.roots = Set(roots.map { root in String(reflecting: root).prefix { character in character != "." } })
         state = Mutex((rules, [:]))
     }
 
-    package var rules: Rules {
+    public var rules: Rules {
         get { state.withLock { state in state.rules } }
         set { state.withLock { state in state = (newValue, [:]) } }
     }
 
-    package func level(for scope: String) -> Logger.Level {
+    public func level(for scope: String) -> Logger.Level {
         state.withLock { state in
             switch state.resolved[scope] {
             case let resolved?: return resolved

@@ -29,8 +29,8 @@
         "./secure-storage": "./secure-storage.ts",
         "./serve.node": "./serve.node.ts",
         "./spectrum": "./spectrum.ts",
-        "./vite.node": "./vite.node.ts",
         "./tsconfig.base.json": "./tsconfig.base.json",
+        "./vite.node": "./vite.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -43,7 +43,8 @@
         "@rasm/search": "workspace:*",
         "@rasm/vite": "workspace:*",
         "core-js": "catalog:",
-        "jsonc-parser": "catalog:"
+        "jsonc-parser": "catalog:",
+        "resvg-napi": "catalog:"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
@@ -54,6 +55,7 @@
     "peerDependencies": {
         "@adobe-uxp-types/uxp": "catalog:peers",
         "@types/node": "catalog:peers",
+        "@typescript/native": "catalog:peers",
         "effect": "catalog:peers",
         "vite": "catalog:peers"
     },
@@ -62,6 +64,9 @@
             "optional": true
         },
         "@types/node": {
+            "optional": true
+        },
+        "@typescript/native": {
             "optional": true
         },
         "vite": {

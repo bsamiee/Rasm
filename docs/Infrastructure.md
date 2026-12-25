@@ -21,12 +21,13 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - Applies write Boat's account state: one environment per repository with sandboxes, the telemetry endpoint and runner access
 - Deploys typed on a machine with sandboxes run in their checkout's sandbox, which receives its caller's `DOPPLER_TOKEN` and `GOOGLE_CREDENTIALS`
 - On a Forge machine, run `google <account> nx <target> @rasm/infra`, as that wrapper sets `GOOGLE_CREDENTIALS` to one account's sign-in
-- Previews read no item, so a changed value first shows in an apply
+- Applies and previews list the vault's items once. Applies read a value when the version of its item changed, and the state keeps it until then
 - To rotate a secret, edit its item and deploy. To add one, also add its name to the repository definitions
 - `nx deploy <project>` selects production on the default branch, unpushed commits included, and preview elsewhere
 - Workflow runs of that branch detached at their own commit select production too
 - Nx passes the hosted configs and tracks their imports and package manifests
-- One `App.Binding.Webhook` supplies the production URL and binding name. The Worker reads the signing value from the infrastructure stack
+- Each `App.Binding.Webhook` supplies a production URL under its variable
+- Workers read their signing values from the infrastructure stack under the same names
 - `main` in `infra/package.json` names the module exporting `program`, which returns the name, variables and resources of a run's stack
 - `--operation=destroy` removes a stack in place of applying it, `--exclude=<urn>` leaves a resource alone, and `--dryRun` previews either
 - Cloud operations refresh provider state first. Pulumi Cloud keeps the history of every update
@@ -41,7 +42,7 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - Containers use the engine's default log driver
 - Apps state CPU and memory as `limits` and shutdown time as `gracefulShutdownTimeout` in their hosting config
 - Containers keep each SQLite, key-value, queue, workflow and Durable Object binding in one SQLite file on a volume of its own
-- `Images` bindings and `infrequentAccess` rules need Cloudflare, so an app declaring either fails before its image builds
+- `Images` bindings and `notify` rules of a bucket need Cloudflare, so an app declaring either fails before its image builds
 - Packages declaring a Docker client and .NET projects resolving `Testcontainers` hold `containers` in `metadata.channels`
 - `containers` opens its channel to each suite and benchmark such a project runs
 - Suites with the channel run on their engine's machine, where its socket, mapped ports and bind paths resolve
@@ -59,7 +60,7 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EXPORTER_OTLP_ENDPOINT` states to its programs. The collector names the host, queues on disk while Derby is out of reach, and stores the metrics a Grafana panel reads. A new metric needs its panel in Forge first. Derby's collector also receives OTLP at public route `otlp` without a credential, from Boat's export of sandbox and account figures and from machines that run no collector.
 
 - `nix run .#install -- <host>` provisions a new identity, and connection errors on existing hosts stop the install
-- Replacement with `--force-wipe` erases the disk, Atuin records included, and no backup is made
+- Replacement with `--force-wipe` erases every disk of the host's row, Atuin records included, and no backup is made
 - To recover Derby without its builder, check out the Forge revision containing its final SSH identities
 - Run `nix eval --raw .#hydraJobs.x86_64-linux.recovery` there. The last part of the printed path names the recovery archive
 - Fetch it with `gh run download --name <name> --dir <store>`, or join and extract the `<name>.zip.*` files of a Forge release
@@ -79,16 +80,18 @@ Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EX
 - CI pushes paths to the public niks3 route with GitHub OIDC tokens through `Mic92/niks3-action`, bound to the repository owner and `main`
 - Hosts push with the niks3 API token that Pulumi generates in 1Password
 - Nx tasks share one cache on Derby, which stores each file of every result once
-- Derby's Nx cache removes the results read longest ago when they outgrow the free disk space
+- One cache server on Derby holds Nx results and `compiler-cache` files, and removes entries read longest ago once both outgrow free disk space
 - Machines reach that cache at `nx-cache` directly, and GitHub runners at `nx-cache-ci` through Cloudflare, as some cannot connect to Derby's provider
 - Cloudflare refuses entries above 100 MB, which `nx-cache` accepts
-- Reads of the Nx cache take no token. Writes take `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, which Linux hosts and sandboxes hold, and Nx uploads nothing without it
-- Compilers, clang-tidy and vcpkg share results at `compiler-cache` on Derby's disk, behind every machine's own disk cache
-- Reads of `compiler-cache` take no token, writes take the Nx cache token as `SCCACHE_WEBDAV_PASSWORD`, and results leave 3 days after their last read
+- Reads of the Nx cache take no token
+- Writes take `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, which Linux hosts and sandboxes hold, and Nx uploads nothing without it
+- Compilers, clang-tidy and vcpkg share results at `compiler-cache`, behind every machine's own disk cache
+- Sessions without the Nx cache token name no `compiler-cache` and keep results on their own disk, every Mac among them
+- Reads of `compiler-cache` take no token, and writes take the Nx cache token as `SCCACHE_WEBDAV_PASSWORD`
 - Machines key compiles alike: Rust profiles set `trim-paths = "all"`, and Linux builders name Cargo's home `/usr/local/cargo`
 - Compiling shells name Cargo's home, Rust toolchain and checkout root as sccache base directories, and Forge's sccache adds the build folder
 - Repositories share Rust results with Rasm once their profiles, `rustflags` and Forge pin equal Rasm's, wherever each keeps its `build-dir`
-- `--message-format` leaves the keys of dependencies equal, as rustc prints no lint of a crate under `--cap-lints allow`
+- `--message-format short` leaves keys equal, and a compile that printed a warning in that form is not stored, so a hit always shows the full warning
 - Boat sandboxes read these caches without a secret, the base builder included. Members write with the token their Boat environment holds
 - Objects from the former writer need separate accounting because they predate the niks3 database. R2 aborts incomplete multipart uploads
 

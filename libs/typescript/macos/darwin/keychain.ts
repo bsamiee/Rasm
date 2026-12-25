@@ -1,0 +1,129 @@
+import { Buffer } from 'node:buffer';
+import { Array, Context, Effect, Layer, Option, type PlatformError, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { KeyValueStore } from 'effect/persistence';
+import { Ffi } from '#/ffi';
+import { PropertyList } from '#/property-list';
+import { sdk } from '#/sdk';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const { kSecAttrKeyClass } = sdk.strings.SecItem;
+const SECURITY: Record.ReadonlyRecord<string, { readonly key: string; readonly values: Record.ReadonlyRecord<string, string> }> = sdk.strings.SecItem;
+const ATTRIBUTES = Struct.Record(Struct.keys(sdk.strings.SecItem), Schema.optionalKey(PropertyList));
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Attributes = Schema.Union([Schema.Struct({ ...ATTRIBUTES, kSecAttrType: Schema.optionalKey(Schema.Never) }), Schema.Struct({ ...ATTRIBUTES, kSecAttrKeyType: Schema.optionalKey(Schema.Never) })]);
+type Attributes = typeof Attributes.Type;
+type Item = { readonly [Name in keyof typeof ATTRIBUTES]?: PropertyList } & Record.ReadonlyRecord<string, PropertyList>;
+
+class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
+    make: Effect.gen(function* () {
+        const { functions, createValue, readPropertyList, checkStatus } = yield* Ffi;
+        const module: string = Keychain.key;
+        const call = Ffi.describeCall(module);
+        const encode = (attributes: Attributes) => Effect.flatMap(Ffi.scopedStack, (stack) => Effect.fromResult(createValue(Record.mapEntries(attributes, toSecurity), stack)));
+        const readItems = (found: bigint): readonly Item[] => Option.toArray(readPropertyList(found)).flatMap(Array.ensure).filter(Ffi.isDictionary).map(fromSecurity);
+        return {
+            find: (query: Attributes) =>
+                encode({ ...query, kSecReturnAttributes: true }).pipe(
+                    Effect.flatMap((encoded) => checkStatus(call('find', functions.SecItemCopyMatching), ({ result }) => functions.SecItemCopyMatching(encoded, result))),
+                    Effect.map(readItems),
+                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<Item>())),
+                    Effect.scoped,
+                ),
+            add: (attributes: Attributes) => {
+                const called = call('add', functions.SecItemAdd);
+                return encode({ ...attributes, kSecReturnAttributes: true }).pipe(
+                    Effect.flatMap((encoded) => checkStatus(called, ({ result }) => functions.SecItemAdd(encoded, result))),
+                    Effect.flatMap((added) => Effect.fromOption(Array.head(readItems(added)), () => Ffi.invalidError(called, 'returned no attributes of the item'))),
+                    Effect.scoped,
+                );
+            },
+            update: (query: Attributes, attributes: Attributes) =>
+                Effect.all([encode(query), encode(attributes)]).pipe(
+                    Effect.flatMap(([encodedQuery, encodedAttributes]) => checkStatus(call('update', functions.SecItemUpdate), () => functions.SecItemUpdate(encodedQuery, encodedAttributes))),
+                    Effect.asVoid,
+                    Effect.scoped,
+                ),
+            delete: (query: Attributes) =>
+                encode(query).pipe(
+                    Effect.flatMap((encoded) => checkStatus(call('delete', functions.SecItemDelete), () => functions.SecItemDelete(encoded))),
+                    Effect.asVoid,
+                    Effect.scoped,
+                ),
+        };
+    }),
+}) {
+    static readonly Attributes = Attributes;
+    static readonly layerNoDeps = Layer.effect(this, this.make);
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide(Ffi.layer));
+    static readonly layerKeyValueStore = (service: string, attributes: Attributes = {}) =>
+        Layer.effect(
+            KeyValueStore.KeyValueStore,
+            Keychain.useSync((keychain) => {
+                const held = { ...attributes, kSecClass: 'kSecClassGenericPassword', kSecAttrService: service };
+                const failed = (method: string, key?: string) => Effect.mapError((cause: PlatformError.PlatformError) => new KeyValueStore.KeyValueStoreError({ message: `${method} ${service}: ${cause.message}`, method, cause, ...(key !== undefined && { key }) }));
+                const remove = (query: Attributes) => keychain.delete(query).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void));
+                const read = (key: string) =>
+                    keychain.find({ ...held, kSecAttrAccount: key, kSecReturnData: true }).pipe(
+                        Effect.map((items) => items.map(Struct.get('kSecValueData')).find(Predicate.isUint8Array)),
+                        failed('get', key),
+                    );
+                const keys = keychain.find({ ...held, kSecMatchLimit: 'kSecMatchLimitAll' }).pipe(
+                    Effect.map((items) => items.map(Struct.get('kSecAttrAccount')).filter(Predicate.isString)),
+                    failed('keys'),
+                );
+                return KeyValueStore.make({
+                    get: (key) =>
+                        Effect.map(
+                            read(key),
+                            UndefinedOr.map((data) => Buffer.from(data).toString('utf-8')),
+                        ),
+                    getUint8Array: read,
+                    set: (key, value) => {
+                        const kSecValueData = Predicate.isString(value) ? Buffer.from(value) : value;
+                        return keychain.update({ ...held, kSecAttrAccount: key }, { kSecValueData }).pipe(
+                            Effect.catchReason('PlatformError', 'NotFound', () => Effect.asVoid(keychain.add({ ...held, kSecAttrAccount: key, kSecValueData }))),
+                            failed('set', key),
+                        );
+                    },
+                    remove: (key) => remove({ ...held, kSecAttrAccount: key }).pipe(failed('remove', key)),
+                    clear: remove({ ...held, kSecMatchLimit: 'kSecMatchLimitAll' }).pipe(failed('clear')),
+                    size: Effect.map(keys, Array.length),
+                    keys,
+                });
+            }),
+        ).pipe(Layer.provide(Keychain.layer));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const toSecurity = (held: PropertyList, name: string): [string, PropertyList] => Option.match(Record.get(SECURITY, name), { onNone: () => [name, held], onSome: ({ key, values }) => [key, Predicate.isString(held) ? Option.getOrElse(Record.get(values, held), () => held) : held] });
+const namesWithout = (skipped: keyof typeof ATTRIBUTES): ReadonlyMap<string, { readonly name: string; readonly values: ReadonlyMap<string, string> }> =>
+    new Map(
+        Record.toEntries(SECURITY)
+            .filter(([name]) => name !== skipped)
+            .map(([name, { key, values }]) => [key, { name, values: new Map(Record.toEntries(values).map(([value, text]) => [text, value])) }]),
+    );
+const NAMES_OF_KEYS = namesWithout('kSecAttrType');
+const NAMES = namesWithout('kSecAttrKeyType');
+const fromSecurity = (item: Record.ReadonlyRecord<string, PropertyList>): Item => {
+    const names = kSecAttrKeyClass.key in item ? NAMES_OF_KEYS : NAMES;
+    return Record.mapEntries(item, (held, raw) =>
+        UndefinedOr.match(names.get(raw), {
+            onUndefined: () => [raw, held],
+            onDefined: ({ name, values }) => [
+                name,
+                Option.getOrElse(
+                    Option.flatMapNullishOr(Option.liftPredicate(held, Predicate.or(Predicate.isString, Predicate.isNumber)), (scalar) => values.get(`${scalar}`)),
+                    () => held,
+                ),
+            ],
+        }),
+    );
+};
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Keychain };

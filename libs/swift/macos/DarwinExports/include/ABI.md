@@ -8,7 +8,7 @@ Use the SDK's `CGImageRef`, `CFStringRef`, and `CFNumberRef` types. Result slots
 
 ## [01]-[RECOGNITION]
 
-Calls borrow the image and counted UTF-8 JSON bytes until they return. The buffer address can be null when its count is zero. Empty options produce a `malformed` error. Swift compilers that generate safe wrappers accept the options as a `Span<UInt8>`.
+Calls borrow the image and counted UTF-8 JSON bytes until they return. The buffer address can be null when its count is zero. Empty options and text that is no UTF-8 produce a `malformed` error. Swift compilers that generate safe wrappers accept the options as a `Span<UInt8>`.
 
 Synchronous recognition blocks until completion. Both synchronous operations write a string and report `darwin_vision_status_ready` when either a result or a `$error` envelope is available. They report `darwin_vision_status_failed` and write null if encoding also fails.
 
@@ -16,7 +16,14 @@ To start asynchronously, register for a unique Darwin notification before callin
 
 Read status and the result slot with `darwin_vision_request_copy_result`. Pending and failed states both write null. A ready result transfers a new retained string with each copy. The caller can enforce a deadline. Close the request exactly once with `darwin_vision_request_close`. Closing requests cancellation and releases the handle. Exclude concurrent close and use. Completion and any queued notification can outlive close.
 
-Text and document OCR share `languages` and `words` arrays, optional `automaticallyDetectsLanguage` and `usesLanguageCorrection` booleans, optional EXIF `orientation`, and an optional `regionOfInterest` with `x`, `y`, `width`, and `height` normalized to the oriented image and measured from its upper left. An optional `minimumTextHeightFraction` in the interval zero through one overrides the Vision limit. For document OCR, omitting it keeps text of any height and specifying null delegates to Vision. Text OCR accepts a `level` of `Accurate` or `Fast`. Document OCR accepts an optional `maximumCandidateCount` from one through ten and an optional `detectsBarcodes` boolean. Geometry uses pixel units from the upper left of the oriented image. Unavailable geometry and confidence fields are omitted.
+Text and document OCR share these fields of one JSON object, and Vision's own default stands for each optional field left out:
+- `languages` and `words` are arrays of strings. A language no supported one matches by code and script fails the request as `unsupported`
+- `automaticallyDetectsLanguage` and `usesLanguageCorrection` are booleans, and `orientation` is an EXIF orientation from 1 to 8
+- `regionOfInterest` holds `x`, `y`, `width`, and `height`, normalized to the oriented image and measured from its upper left
+- `minimumTextHeightFraction` is a fraction of the image height from 0 to 1, where 0 keeps text of any height
+- `maximumCandidateCount` is a number of readings per line from 1 to 10
+
+Text OCR reads a `level` of `Accurate` or `Fast`. Document OCR reads a `detectsBarcodes` boolean, and reports the links, dates, addresses, and amounts Vision detects in each text as `detectedData`. Geometry uses pixel units from the upper left of the oriented image. Unavailable geometry and confidence fields are omitted.
 
 ## [02]-[LOW_POWER_MODE]
 

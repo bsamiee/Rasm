@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { getOutputs } from '@nx/devkit/internal';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Console, Effect, FileSystem, Function, Glob, Option, Order, Path, Record, Result, Schema, String } from 'effect';
 import { expandOutputs } from 'nx/src/native';
 import { ExecutorCommand } from '#/command';
@@ -34,7 +34,7 @@ const clean = executor(
                 return { positive: declared.filter((o) => !o.startsWith('!')), negated: declared.filter((o) => o.startsWith('!')) };
             });
         const covering = [...Array.dedupe(targetOutputs.flatMap(({ positive }) => positive)), ...activePatterns.filter((glob) => !glob.startsWith('!'))].map((glob) => Glob.make(`${glob}{,/**}`, { dot: true }));
-        const gitFiles = Effect.map(run(['git', 'ls-files', '-z'], { cwd: root }), ({ stdout }) => stdout.split('\0'));
+        const gitFiles = Effect.map(runProcess(['git', 'ls-files', '-z'], { cwd: root }), ({ stdout }) => stdout.split('\0'));
         const tracked = (yield* Array.isReadonlyArrayNonEmpty(covering) ? gitFiles : Effect.succeed(Array.empty<string>())).filter((at) => String.isNonEmpty(at) && covering.some((glob) => Glob.match(glob, at)));
         yield* Effect.forEach(tracked, (at) => Console.log(`kept: ${at}, tracked`), { discard: true });
         const held = new Set(tracked.flatMap((at) => [at, ...parentDirs(at)]));

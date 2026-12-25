@@ -42,7 +42,7 @@ const Random = {
         let weight = d.f32(0);
         let amplitude = d.f32(1);
         let at = d.vec3f(p);
-        for (let octave = 0; octave < 8; octave += 1) {
+        for (let octave = 0; octave < d.i32(std.ceil(octaves)); octave += 1) {
             const share = amplitude * std.saturate(octaves - d.f32(octave));
             const height = gradient(at);
             sum += share * std.mix(height * 0.8 + 0.5, 1 - std.abs(height) * 2, ridge);

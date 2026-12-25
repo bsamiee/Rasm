@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
-import { Messages } from '@rasm/web-ui/messages';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Effect, Option, Schema } from 'effect';
 import { Html } from 'effect/ui/html';
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing';
@@ -42,7 +42,7 @@ it('localizes horizontal movement and only offers insertion positions after remo
         },
     )
         .given({ selected: ['A', 'C'], moved: Option.none(), focused: Option.none() })
-        .shared(Messages.Locale, new Intl.Locale('ar'));
+        .shared(LocaleProvider, new Intl.Locale('ar'));
     scene.expect(HtmlLocator.role('checkbox', { name: 'تحديد A' })).toHaveAttribute('aria-checked', 'true');
     scene.expect(HtmlLocator.role('button', { name: 'نقل لليمين' })).toExist();
     scene.expect(HtmlLocator.role('button', { name: 'نقل لليسار' })).toExist();

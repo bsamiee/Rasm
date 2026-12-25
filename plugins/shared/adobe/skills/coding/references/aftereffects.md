@@ -16,20 +16,31 @@
 `app.endSuppressDialogs(false)` restores dialogs and discards alerts suppressed since `app.beginSuppressDialogs()`, and `true` displays them:
 
 ```ts
-const bracket = (subject: string, { begin, end }: Record.ReadonlyRecord<'begin' | 'end', () => unknown>) =>
+const suppressDialogs = (app: AfterEffectsApp) =>
     Effect.acquireRelease(
-        Effect.try({ try: begin, catch: HostError.refused(subject) }),
-        () => Effect.orDie(Effect.try({ try: end, catch: HostError.refused(subject) })),
+        Effect.try({ try: () => app.beginSuppressDialogs(), catch: HostError.refused('dialog suppression') }),
+        () => Effect.orDie(Effect.try({ try: () => app.endSuppressDialogs(false), catch: HostError.refused('dialog suppression') })),
     );
 
-const suppressDialogs = (app: AfterEffectsApp) =>
-    bracket('dialog suppression', { begin: () => app.beginSuppressDialogs(), end: () => app.endSuppressDialogs(false) });
-
-const undoGroup = (app: AfterEffectsApp, label: string) =>
-    bracket(`undo group ${label}`, { begin: () => app.beginUndoGroup(label), end: () => app.endUndoGroup() });
+const commitGroup = <A, E, R>(app: AfterEffectsApp, label: string, body: Effect.Effect<A, E, R>) =>
+    commit(
+        label,
+        (run) => {
+            app.beginUndoGroup(label);
+            try {
+                run();
+            } finally {
+                app.endUndoGroup();
+            }
+        },
+        body,
+    );
 ```
 
-`AfterEffectsApp` types `app`.
+`AfterEffectsApp` types `app`, and `commit` is the synchronous step of the skill's undo section.
+
+- Undo groups open and close inside one synchronous call, as a group held over an `await` takes in edits a person makes meanwhile
+- Bodies that await are interrupted and refused, so network and file work completes before `commitGroup`
 
 ## [03]-[EXPORT]
 

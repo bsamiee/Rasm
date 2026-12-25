@@ -5,7 +5,7 @@ import { hashFile, hashObject } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import type { Xml } from 'effect/encoding';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
@@ -100,12 +100,17 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
                               files.map((path) => ({ path, mode: UndefinedOr.map(configuration, (name) => ({ configuration: name })) })),
                           ),
                       );
-            yield* run(['dotnet', 'restore', subject, ...(configuration === undefined ? [] : [`-p:Configuration=${configuration}`]), ...(words ?? [])], { cwd: resolve(root, SOLUTIONS.has(posix.extname(project)) ? posix.dirname(project) : '.'), env: MsbuildAnalyzer.environment, stdout: 'inherit', stderr: 'inherit' });
+            yield* runProcess(['dotnet', 'restore', subject, ...(configuration === undefined ? [] : [`-p:Configuration=${configuration}`]), ...(words ?? [])], {
+                cwd: resolve(root, SOLUTIONS.has(posix.extname(project)) ? posix.dirname(project) : '.'),
+                env: MsbuildAnalyzer.environment,
+                stdout: 'inherit',
+                stderr: 'inherit',
+            });
         }, Effect.scoped),
         { discard: true },
     );
     yield* Record.isEmptyRecord(rows) ? Effect.void : fs.writeFileString(record, Formatter.formatJson({ ...restored, ...read(rows) }));
-}, Effect.scoped);
+}, Runtime.provide);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

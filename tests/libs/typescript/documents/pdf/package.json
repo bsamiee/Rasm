@@ -7,11 +7,13 @@
         "#/*": "./*.ts"
     },
     "devDependencies": {
+        "@effect/platform-browser": "catalog:",
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@libpdf/core": "catalog:",
         "@myriaddreamin/typst-ts-node-compiler": "catalog:",
         "@rasm/pdf": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@rasm/vector": "workspace:*",
         "@types/node": "catalog:",
         "@types/whatwg-mimetype": "catalog:",

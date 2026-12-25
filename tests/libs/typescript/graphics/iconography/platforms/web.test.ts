@@ -1,19 +1,19 @@
 import { layerPosix } from '@effect/platform-node/NodePath';
 import { assert, layer } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
-import { Ico } from '@rasm/iconography/containers/ico';
+import { AdaptiveColor } from '@rasm/color/theme/adaptive';
 import { IconFamily } from '@rasm/iconography/family';
+import { Ico } from '@rasm/iconography/formats/ico';
 import { webIcons } from '@rasm/iconography/platforms/web';
 import { Resvg } from '@rasm/iconography/rendering/resvg.node';
 import { IconTheme } from '@rasm/iconography/rendering/theme';
-import { Master } from '@rasm/iconography/source/master';
-import { Effect, Layer, Option, Record, Schema } from 'effect';
+import { Array, Effect, Layer, Option, Record, Result } from 'effect';
 import { decode } from 'fast-png';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const REQUEST = { theme: Schema.decodeSync(IconTheme)({ color: '#000000' }), dark: Schema.decodeSync(IconTheme)({ color: '#ffffff' }), background: Color.of(Color.gamuts.sRGB.space, [1, 1, 1]), base: '/static/', sizes: { favicon: [16, 32], touch: 180, any: [192], maskable: [64], monochrome: [192] } } as const;
-const MARK = Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="2" width="20" height="20"/></svg>').pipe(Effect.map((master) => IconFamily.of(master)));
+const REQUEST = { theme: IconTheme.of(AdaptiveColor.of(Color.black, Color.white)), background: Color.white, base: '/static/', sizes: { favicon: [16, 32], touch: 180, any: [192], maskable: [64], monochrome: [192] } } as const;
+const MARK = Effect.fromResult(IconFamily.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="2" width="20" height="20"/></svg>'));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -42,6 +42,38 @@ layer(Layer.provide(Resvg.layer(), layerPosix), { excludeTestServices: true })('
         }),
     );
 
+    it.effect.each([
+        { base: '/', folder: 'https://site.example/' },
+        { base: '/static', folder: 'https://site.example/static/' },
+        { base: 'https://cdn.example/icons', folder: 'https://cdn.example/icons/' },
+        { base: 'https://cdn.example/icons/', folder: 'https://cdn.example/icons/' },
+    ])(
+        'links files of base $base in the folder $folder',
+        Effect.fnUntraced(function* ({ base, folder }) {
+            const { files, links, manifest } = yield* webIcons(yield* MARK, { ...REQUEST, base });
+            assert.sameMembers(
+                Array.dedupe([...links.map(({ href }) => href), ...manifest.map(({ src }) => src)].map((href) => new URL(href, 'https://site.example/page/').href)),
+                Record.keys(files).map((name) => `${folder}${name}`),
+            );
+        }),
+    );
+
+    it.effect.each([0, 257])(
+        'refuses a favicon of %d pixels a side, which no ICO states',
+        Effect.fnUntraced(function* (size) {
+            const refused = yield* Effect.flip(webIcons(yield* MARK, { ...REQUEST, sizes: { favicon: [256, size] } }));
+            assert.deepStrictEqual(refused.reason, { _tag: 'Bounds', quantity: 'width', received: size, minimum: 1, maximum: 256 });
+        }),
+    );
+
+    it.effect(
+        'names its sizes where one is no whole pixel',
+        Effect.fnUntraced(function* () {
+            const refused = yield* Effect.flip(webIcons(yield* MARK, { ...REQUEST, sizes: { any: [64.5] } }));
+            assert.deepStrictEqual(refused.reason, { _tag: 'Attribute', name: 'sizes' });
+        }),
+    );
+
     it.effect(
         'paints raster files in the light scheme and the SVG in both',
         Effect.fnUntraced(function* () {
@@ -54,7 +86,7 @@ layer(Layer.provide(Resvg.layer(), layerPosix), { excludeTestServices: true })('
             assert.match(svg, /color-scheme\s*:\s*light dark/v);
             assert.match(svg, /light-dark\(rgba\(0,\s*0,\s*0\),\s*rgba\(255,\s*255,\s*255\)\)/v);
             assert.deepStrictEqual(
-                (yield* Ico.decode(Option.getOrThrow(Record.get(files, 'favicon.ico')).bytes)).images.map((image) => [image.width, image.height]),
+                Result.getOrThrow(Ico.decode(Option.getOrThrow(Record.get(files, 'favicon.ico')).bytes)).images.map((image) => [image.width, image.height]),
                 [
                     [16, 16],
                     [32, 32],

@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import Encoding
+internal import Fixtures
 internal import Foundation
 internal import Processes
 internal import Subprocess
@@ -13,12 +14,6 @@ internal import WindowServer
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct InstanceEventCodecTests {
-    @Test func mapsWindowServerNotificationsToWindowChanges() {
-        let events: [WindowServerEvent] = [.windowCreated(10), .windowMoved(10), .windowResized(10), .windowReordered(10), .windowDestroyed(10)]
-        let mapped: [WindowNotification] = events.compactMap { event in WindowNotification.parse(event)?.notification }
-        expectNoDifference(mapped, [.created, .moved, .resized, .reordered, .destroyed])
-    }
-
     @Test func encodesTerminationOutcomesConsistently() throws {
         let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
         let decoder = JSONDecoder()
@@ -28,7 +23,6 @@ struct InstanceEventCodecTests {
             InstanceState.Termination(exit: .unobserved(.exited(7)), report: .completed(nil)), InstanceState.Termination(exit: .unobserved(.signaled(9)), report: .pending)
         ]
         let decoded = try terminations.map { termination in try decoder.decode([String: JSONValue].self, from: encoder.encode(termination)) }
-        expectNoDifference(decoded.count, 6)
         expectNoDifference(decoded.map { fields in fields["_tag"] }, [.string("unread"), .string("unread"), .string("status"), .string("signal"), .string("status"), .string("signal")])
         expectNoDifference(decoded[0]["detail"], .array([.string("memory")]))
         expectNoDifference(decoded[1]["detail"], nil)
@@ -45,7 +39,7 @@ struct InstanceEventCodecTests {
 
     @Test func encodesRecordingKeyFrameFlatWithTaggedMarkers() throws {
         let process = try #require(ProcessInstance(rawValue: "42@1700000000"))
-        let image = try CGImage.bitmap(width: 12, height: 8, fill: .white)
+        let image = try CGImage.drawn(width: 12, height: 8, fill: .white)
         let frame = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let screenshot = Capture(image: image, frame: frame, windows: [101], backingStore: false, document: nil, activation: .foreground, recognized: nil)
         let event = InstanceEvent(instance: process, sequence: 1, at: .testEpoch, change: .announced(text: "Saved", priority: .high))

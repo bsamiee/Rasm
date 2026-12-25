@@ -30,6 +30,8 @@ const manifests = (backend: object) => ({
 
 const test = Workspace.it
     .extend('backend', { scope: 'file' }, () => ({ requires: [`uv_build==${execFileSync('uv', ['self', 'version', '--short', '--color', 'never'], { encoding: 'utf-8' }).trim()}`], 'build-backend': 'uv_build' }))
+    .extend('manifests', { scope: 'file' }, ({ backend }) => manifests(backend))
+    .extend('lockFiles', { scope: 'file' }, () => lock)
     .extend(
         'write',
         ({ workspace }) =>
@@ -39,9 +41,9 @@ const test = Workspace.it
     .extend('lock', ({ workspace }) => (files: Files, folder?: string) => {
         lock(workspace, files, folder);
     })
-    .extend('member', ({ backend }) => manifests(backend).member)
-    .extend('root', ({ backend }) => manifests(backend).root);
+    .extend('member', ({ manifests: { member } }) => member)
+    .extend('root', ({ manifests: { root } }) => root);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { lock, manifests, test };
+export { test };

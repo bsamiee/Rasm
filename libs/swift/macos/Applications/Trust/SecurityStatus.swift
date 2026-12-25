@@ -1,10 +1,17 @@
 public import Encoding
 public import Foundation
+internal import MemberwiseInit
 internal import Security
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@ErrorStorage(OSStatus.self, domain: NSOSStatusErrorDomain) public struct SecurityStatus: StatusCode { public var name: String { (SecCopyErrorMessageString(code, nil) as String?) ?? String(code) } }
+@MemberwiseInit(.public) public struct SecurityStatus: StatusCode {
+    public static let errorDomain = NSOSStatusErrorDomain
+
+    @Init(label: "_") public let code: OSStatus
+
+    public var name: String { (SecCopyErrorMessageString(code, nil) as String?) ?? String(code) }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,7 +29,7 @@ internal import Security
 @safe func copy<Value>(_ call: (UnsafeMutablePointer<Value?>) -> OSStatus) throws(ApplicationError) -> Value {
     switch copied(call) {
     case (errSecSuccess, let value?): value
-    case (errSecSuccess, nil): throw .init(.absent)
+    case (errSecSuccess, nil): throw .absent
     case (let status, _): throw .init(security: status)
     }
 }

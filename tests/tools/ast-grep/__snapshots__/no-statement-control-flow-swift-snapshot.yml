@@ -1,48 +1,126 @@
 id: no-statement-control-flow-swift
 snapshots:
-    func close() { for panel in panels { panel.close() } }:
-        labels:
-            - source: for panel in panels { panel.close() }
-              style: primary
-              start: 15
-              end: 52
-    func close() { guard isOpen else { return }; panel.close() }:
-        labels:
-            - source: guard isOpen else { return }
-              style: primary
-              start: 15
-              end: 43
-    func close() { if isOpen { panel.close() } }:
-        labels:
-            - source: if isOpen { panel.close() }
-              style: primary
-              start: 15
-              end: 42
-    'func close() { switch isOpen { case true: panel.close(); case false: panel.open() } }':
-        labels:
-            - source: 'switch isOpen { case true: panel.close(); case false: panel.open() }'
-              style: primary
-              start: 15
-              end: 83
-            - source: "true"
-              style: secondary
-              start: 36
-              end: 40
-            - source: "true"
-              style: secondary
-              start: 36
-              end: 40
-            - source: "true"
-              style: secondary
-              start: 36
-              end: 40
-            - source: 'case true: panel.close();'
-              style: secondary
-              start: 31
-              end: 56
-    func run() async { do throws(Refused) { for case let page? in [page] { try await send(page) } } catch { log(error) } }:
-        labels:
-            - source: for case let page? in [page] { try await send(page) }
-              style: primary
-              start: 40
-              end: 93
+  "@ViewBuilder func rows() -> some View { let row = Row(); switch isOpen { case true: log(row); count = 1; case false: Text(\"\") } }":
+    labels:
+    - source: "switch isOpen { case true: log(row); count = 1; case false: Text(\"\") }"
+      style: primary
+      start: 57
+      end: 127
+    - source: "true"
+      style: secondary
+      start: 78
+      end: 82
+    - source: "true"
+      style: secondary
+      start: 78
+      end: 82
+    - source: "true"
+      style: secondary
+      start: 78
+      end: 82
+    - source: "case true: log(row); count = 1;"
+      style: secondary
+      start: 73
+      end: 104
+  "func close() { for panel in panels { panel.close() } }":
+    labels:
+    - source: for panel in panels { panel.close() }
+      style: primary
+      start: 15
+      end: 52
+  "func close() { guard isOpen else { return }; panel.close() }":
+    labels:
+    - source: guard isOpen else { return }
+      style: primary
+      start: 15
+      end: 43
+  "func close() { if isOpen { panel.close() } }":
+    labels:
+    - source: if isOpen { panel.close() }
+      style: primary
+      start: 15
+      end: 42
+  "func close() { switch isOpen { case true: panel.close(); case false: panel.open() } }":
+    labels:
+    - source: "switch isOpen { case true: panel.close(); case false: panel.open() }"
+      style: primary
+      start: 15
+      end: 83
+    - source: "true"
+      style: secondary
+      start: 36
+      end: 40
+    - source: "true"
+      style: secondary
+      start: 36
+      end: 40
+    - source: "true"
+      style: secondary
+      start: 36
+      end: 40
+    - source: "case true: panel.close();"
+      style: secondary
+      start: 31
+      end: 56
+  "func close() { switch size { case .small: panel.fold(); case .large: switch isOpen { case true: panel.close(); case false: panel.open() } } }":
+    labels:
+    - source: "switch isOpen { case true: panel.close(); case false: panel.open() }"
+      style: primary
+      start: 69
+      end: 137
+    - source: "true"
+      style: secondary
+      start: 90
+      end: 94
+    - source: "true"
+      style: secondary
+      start: 90
+      end: 94
+    - source: "true"
+      style: secondary
+      start: 90
+      end: 94
+    - source: "case true: panel.close();"
+      style: secondary
+      start: 85
+      end: 110
+  "func drain() throws { while let page = try pages.next() { send(page) } }":
+    labels:
+    - source: while let page = try pages.next() { send(page) }
+      style: primary
+      start: 22
+      end: 70
+  "func drain() { while let page = pages.next() { send(page) } }":
+    labels:
+    - source: while let page = pages.next() { send(page) }
+      style: primary
+      start: 15
+      end: 59
+  "func reload() { reset(); switch isLate { case true: Task { await refresh() }; case false: refresh() } }":
+    labels:
+    - source: "switch isLate { case true: Task { await refresh() }; case false: refresh() }"
+      style: primary
+      start: 25
+      end: 101
+    - source: "true"
+      style: secondary
+      start: 46
+      end: 50
+    - source: "true"
+      style: secondary
+      start: 46
+      end: 50
+    - source: "true"
+      style: secondary
+      start: 46
+      end: 50
+    - source: "case true: Task { await refresh() };"
+      style: secondary
+      start: 41
+      end: 77
+  "func run() async { do throws(Refused) { for case let page? in [page] { try await send(page) } } catch { log(error) } }":
+    labels:
+    - source: for case let page? in [page] { try await send(page) }
+      style: primary
+      start: 40
+      end: 93

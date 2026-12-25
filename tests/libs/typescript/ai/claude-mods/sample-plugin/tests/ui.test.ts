@@ -1,15 +1,15 @@
 import { Ui } from '@rasm/claude-mods/session/ui';
 import type { On, PromptPainted, RenderSurface, ToolCallResult } from 'claude-code';
-import { expect, mock, type Plugin } from 'claude-code/testing';
-import type { Schema } from 'effect';
-import { evaluate } from '#/sample-plugin/tests/evaluate';
+import { type Engine, expect, mock, type Mounted, type Plugin } from 'claude-code/testing';
+import { Arbitrary, Effect, Equal, Schema } from 'effect';
 import { it } from '#/sample-plugin/tests/it';
+import { operate } from '#/sample-plugin/tests/operate';
 import { Recorder } from '#/sample-plugin/tests/recorder';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const NONE = { _id: 'Option', _tag: 'None' };
-const some = (value: unknown) => ({ _id: 'Option', _tag: 'Some', value });
+const some = <A>(value: A) => ({ _id: 'Option', _tag: 'Some', value });
 const SCROLL = { offset: 0, bodyRows: 10 };
 const band = (surface: RenderSurface, hasSurvey: boolean) => ({ plugin: 'sample', surface, component: 'AbovePrompt', requestId: `band-${surface}`, props: { hasSurvey, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 80, scroll: SCROLL, view: {} } }) as const;
 const pane = (surface: RenderSurface, requestId: 'broken' | 'inspector') => ({ plugin: 'sample', surface, component: 'Pane', requestId, props: { title: 'Inspector', isFocused: false, bodyColumns: 40, placement: 'dock', scroll: SCROLL, view: {} } }) as const;
@@ -32,8 +32,9 @@ const REPLIES: readonly { readonly holds: string; readonly multiSelect: boolean;
 
 it('reads each form of reply to a question', async ($, on) => {
     const results = REPLIES.values();
+    on('session.surfaces', () => ({ value: ['terminal'] }));
     on('agent.call', () => ({ value: results.next().value?.result ?? { deny: 'no reply' } }));
-    const outcomes = await Array.fromAsync(REPLIES, async ({ holds, multiSelect }) => ({ holds, ...(await evaluate($, 'Views.ask', { question: 'Palette?', header: 'Palette', multiSelect, options: [{ label: 'Blue, green' }, { label: 'Red' }] })) }));
+    const outcomes = await Array.fromAsync(REPLIES, async ({ holds, multiSelect }) => ({ holds, ...(await operate($, 'Ui.ask', { question: 'Palette?', header: 'Palette', multiSelect, options: [{ label: 'Blue, green' }, { label: 'Red' }] })) }));
 
     expect(outcomes).toStrictEqual(REPLIES.map(({ holds, outcome }) => ({ holds, ...outcome })));
 });
@@ -64,19 +65,19 @@ const recordScenes = (on: On) => {
 
 it('restores the theme under each preview as it closes, down to the one set before them or none', async ($, on) => {
     const scenes = recordScenes(on);
-    await evaluate($, 'Themes.nested');
+    await operate($, 'Themes.nested');
 
     expect(scenes.take()).toStrictEqual(['outer', 'inner', 'outer', 'cleared']);
 
-    await evaluate($, 'Themes.set', { backdrop: { scene: 'base' } });
-    await evaluate($, 'Themes.nested');
+    await operate($, 'Ui.theme.set', { backdrop: { scene: 'base' } });
+    await operate($, 'Themes.nested');
 
     expect(scenes.entries).toStrictEqual(['base', 'outer', 'inner', 'outer', 'base']);
 });
 
 it('leaves the top preview shown as one under it closes, then skips the closed one', async ($, on) => {
     const scenes = recordScenes(on);
-    await evaluate($, 'Themes.crossed');
+    await operate($, 'Themes.crossed');
 
     expect(scenes.entries).toStrictEqual(['outer', 'inner', 'cleared']);
 });
@@ -90,8 +91,8 @@ it(
             return { value: { version: '1.0.0' } };
         });
 
-        expect(await evaluate($, 'Themes.during')).toStrictEqual({ value: { version: '1.0.0' } });
-        expect(await evaluate($, 'Themes.during')).toStrictEqual({ failure: { _tag: 'Conflict', owner: 'painter' } });
+        expect(await operate($, 'Themes.during')).toStrictEqual({ value: { version: '1.0.0' } });
+        expect(await operate($, 'Themes.during')).toStrictEqual({ failure: { _tag: 'Conflict', owner: 'painter' } });
         expect(scenes.entries).toStrictEqual(['ours', 'theirs']);
     },
     { plugins: [painter] },
@@ -114,7 +115,7 @@ it('paints a draft over the text it holds, in a bounded number of tries', async 
         return { value: DRAFTS[done.entries.length]?.answer(e.text ?? '', asked.entries.length) ?? { text: '', cursor: 0, isPainted: false } };
     });
     const outcomes = await Array.fromAsync(DRAFTS, async ({ draft }) => {
-        const outcome = await evaluate($, 'Views.embolden');
+        const outcome = await operate($, 'Views.embolden');
         done.add(draft);
         return { draft, asked: asked.take(), ...outcome };
     });
@@ -141,7 +142,7 @@ it('notifies of rows a band gains and cancels rows it loses, on unload too', asy
     const notices = recordNotices(on);
     on('session.end', (_, { sessionId }) => ({ sessionId }));
     const after = async (rows: Schema.Json) => {
-        await evaluate($, 'Views.band', rows);
+        await operate($, 'Views.band', rows);
         return notices.take();
     };
 
@@ -160,7 +161,7 @@ it('notifies of rows a band gains and cancels rows it loses, on unload too', asy
 it('draws a band of buttons that run their row, and leaves the place to a survey or an empty band', async ($, on) => {
     recordNotices(on);
     const { settle } = mock.clock(on);
-    await evaluate($, 'Views.band', { red: 'Red', blue: 'Blue' });
+    await operate($, 'Views.band', { red: 'Red', blue: 'Blue' });
     await settle();
     const [shown, surveyed] = await Promise.all([$.ui.mount(band('terminal', false)), $.ui.mount(band('desktop', true))]);
     const buttons = await shown.findAll({ type: 'Button' });
@@ -173,21 +174,27 @@ it('draws a band of buttons that run their row, and leaves the place to a survey
 
     await shown.press({ key: 'blue' });
 
-    expect(await evaluate($, 'Label.read')).toStrictEqual({ value: 'pressed Blue' });
+    expect(await operate($, 'Label.read')).toStrictEqual({ value: 'pressed Blue' });
 
-    await evaluate($, 'Views.band', {});
+    await operate($, 'Views.band', {});
 
     expect(await shown.findAll({ type: 'Button' })).toStrictEqual([]);
 });
 
 // --- [PANES] ---------------------------------------------------------------------------
 
+const mountInspector = async ($: Engine, surface: RenderSurface, settle: () => Promise<void>): Promise<Mounted<RenderSurface, 'Pane'>> => {
+    const drawn = await $.ui.mount(pane(surface, 'inspector'));
+    const button = await drawn.find({ key: 'mark' });
+    await (button === undefined ? drawn.unmount().then(settle) : undefined);
+    return button === undefined ? mountInspector($, surface, settle) : drawn;
+};
+
 it("draws a pane from the mod's state on every surface, redrawn as a handler changes it", async ($, on) => {
     const { settle } = mock.clock(on);
     const outcomes = await Array.fromAsync(['terminal', 'desktop', 'vscode', 'mobile'] as const, async (surface) => {
-        await evaluate($, 'Label.write', 'blank');
-        await settle();
-        const drawn = await $.ui.mount(pane(surface, 'inspector'));
+        await operate($, 'Label.write', 'blank');
+        const drawn = await mountInspector($, surface, settle);
         const label = () => drawn.find({ type: 'Text' });
         const first = await label();
         await drawn.press({ key: 'mark' });
@@ -215,10 +222,9 @@ it('draws the engine in place of a row that fails, and logs a failed row or hand
         return { value: undefined };
     });
     const { settle } = mock.clock(on);
-    await evaluate($, 'Label.read');
-    await settle();
+    await operate($, 'Label.read');
+    const shown = await mountInspector($, 'terminal', settle);
     const broken = await $.ui.mount(pane('terminal', 'broken'));
-    const shown = await $.ui.mount(pane('terminal', 'inspector'));
     await shown.press({ key: 'break' });
 
     expect(await broken.findAll({ type: 'Text' })).toStrictEqual([]);
@@ -234,8 +240,8 @@ it('closes a pane only where its mod allows it, leaving a pane that is not open 
         return { value: undefined };
     });
     const close = async (label: string) => {
-        await evaluate($, 'Label.write', label);
-        await evaluate($, 'Views.close', { id: 'inspector' });
+        await operate($, 'Label.write', label);
+        await operate($, 'Engine.ui.close', { id: 'inspector' });
         return closed.take();
     };
 
@@ -250,7 +256,7 @@ it('scrolls a pane it opens only once the pane is drawn, and opens none the mod 
         events.add(e);
         return { value: { isPlaced: true } };
     });
-    const opening = evaluate($, 'Views.open', { id: 'inspector', title: 'Row 9' }, { to: { key: 'mark' } });
+    const opening = operate($, 'Ui.openPane', { id: 'inspector', title: 'Row 9' }, { to: { key: 'mark' } });
     const early = await Promise.race([opening, settle()]);
 
     expect(early).toBeUndefined();
@@ -259,7 +265,57 @@ it('scrolls a pane it opens only once the pane is drawn, and opens none the mod 
     await $.ui.mount(pane('terminal', 'inspector'));
 
     expect(await opening).toStrictEqual({ failure: { _tag: 'Failed', event: 'ui.scroll' } });
-    expect(await evaluate($, 'Views.open', { id: 'missing' })).toStrictEqual({ failure: { _tag: 'Unconfigured' } });
+    expect(await operate($, 'Ui.openPane', { id: 'missing' })).toStrictEqual({ failure: { _tag: 'Unconfigured' } });
+});
+
+// --- [PLACED_ROWS] ---------------------------------------------------------------------
+
+const Id = Schema.Literals(['chart', 'table']);
+const Step = Schema.TaggedUnion({
+    Place: { id: Id },
+    Draw: { id: Id, surface: Schema.Literals(['terminal', 'desktop']), onScreen: Schema.NullOr(Schema.Struct({ first: Schema.Int, last: Schema.Int, of: Schema.Int })) },
+    Clear: {},
+});
+const steps = Arbitrary.schema(Schema.Array(Step).check(Schema.isMaxLength(12)));
+const Sent = Schema.fromJsonString(Schema.Json);
+const encodeSent = Schema.encodeSync(Sent);
+const decodeSent = Schema.decodeSync(Sent);
+type Rows = Readonly<Record<string, { readonly requestId: string; readonly onScreen: Readonly<Record<string, Schema.Json>>; readonly fullscreen: boolean }>>;
+
+it('tells of each row a mod placed where it is drawn since, over any order of placing, drawing and clearing', async ($, on) => {
+    const minted = new Recorder<string>();
+    on('ui.place', (_, { id }) => {
+        const requestId = `${id}-${minted.entries.length}`;
+        minted.add(requestId);
+        return { value: { isPlaced: true, requestId } };
+    });
+    on('session.end', (_, { sessionId }) => ({ sessionId }));
+    const clear = () => $.session.end({ reason: 'clear', sessionId: 's', resume: { id: 's' } });
+    const perform = (rows: Rows) =>
+        Step.match({
+            Place: async ({ id }): Promise<Rows> => {
+                await operate($, 'Ui.place', id);
+                return { ...rows, [id]: { requestId: minted.entries.at(-1) ?? '', onScreen: {}, fullscreen: false } };
+            },
+            Draw: async ({ id, surface, onScreen }): Promise<Rows> => {
+                const row = rows[id] ?? { requestId: 'elsewhere', onScreen: {}, fullscreen: false };
+                const drawn = await $.ui.mount({ plugin: 'sample', surface, component: 'Placed', requestId: row.requestId, props: { id, plugin: 'sample', onScreen } });
+                await drawn.unmount();
+                return { ...rows, [id]: { ...row, onScreen: { ...row.onScreen, [surface]: onScreen === null ? NONE : some(onScreen) } } };
+            },
+            Clear: async (): Promise<Rows> => {
+                await clear();
+                return {};
+            },
+        });
+    const tellsRows = async (taken: readonly (typeof Step.Type)[]) => {
+        await clear();
+        const rows = await taken.reduce((held, step) => held.then((before) => perform(before)(step)), Promise.resolve<Rows>({}));
+        return Equal.equals(await operate($, 'Rows.read'), decodeSent(encodeSent({ value: rows })));
+    };
+    const checked = await Arbitrary.checkEffect(steps, (taken) => Effect.promise(() => tellsRows(taken)), { runs: 25 }).pipe(Effect.runPromise);
+
+    expect(Arbitrary.formatCheckFailure(checked)).toBeUndefined();
 });
 
 // --- [RASTERS] -------------------------------------------------------------------------
@@ -276,7 +332,7 @@ const RASTERS = [
 
 it('packs the cells of a raster by row as little-endian glyph, foreground and background words', () => {
     const outcomes = RASTERS.map(({ size, columns, rows }) => {
-        const raster = Ui.paint({ key: 'swatch', columns, rows }, (column, row) => grid[row]?.[column] ?? { glyph: '?' });
+        const raster = Ui.raster({ key: 'swatch', columns, rows }, (column, row) => grid[row]?.[column] ?? { glyph: '?' });
         return { size, painted: [raster.columns, raster.rows, Uint8Array.fromBase64(raster.cells).toHex()] };
     });
 

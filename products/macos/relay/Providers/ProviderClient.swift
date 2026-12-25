@@ -1,10 +1,16 @@
 internal import Applications
 internal import AsyncAlgorithms
+internal import CasePaths
 internal import CasePathsCore
+internal import Concurrency
 internal import Encoding
 internal import Files
 internal import Foundation
+internal import JSONRPC
 internal import Logging
+internal import Processes
+internal import Subprocess
+internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,17 +32,10 @@ nonisolated struct ActiveLogin: Sendable {
     let isNew: Bool
 }
 
-nonisolated enum StoredLogin<Login: ProviderLogin>: Sendable {
+@CasePathable @dynamicMemberLookup nonisolated enum StoredLogin<Login: ProviderLogin>: Sendable {
     case held(Login)
     case unidentified(AccountError)
     case ended(SignInCause, of: AccountIdentity?)
-
-    var login: Login? {
-        switch self {
-        case .held(let login): login
-        case .unidentified, .ended: nil
-        }
-    }
 
     var identity: AccountIdentity? {
         switch self {
@@ -46,16 +45,11 @@ nonisolated enum StoredLogin<Login: ProviderLogin>: Sendable {
         }
     }
 
-    private var signIn: SignInCause? {
-        switch self {
-        case .ended(let cause, _): cause
-        case .held, .unidentified: nil
-        }
-    }
-
     func active(after previous: Login?) -> ActiveLogin? {
-        identity.map { identity in
-            ActiveLogin(identity: identity, signIn: signIn, isNew: login.map { login in login.renewed != previous?.renewed || previous?.identity.isSameAccount(as: identity) != true } ?? false)
+        switch self {
+        case .held(let login): ActiveLogin(identity: login.identity, signIn: nil, isNew: login.renewed != previous?.renewed || previous?.identity.isSameAccount(as: login.identity) != true)
+        case .ended(let cause, let identity?): ActiveLogin(identity: identity, signIn: cause, isNew: false)
+        case .ended(_, nil), .unidentified: nil
         }
     }
 
@@ -70,10 +64,51 @@ nonisolated enum StoredLogin<Login: ProviderLogin>: Sendable {
         switch (self, store) {
         case (.held(let login), _) where login.belongs(to: account): login
         case (.unidentified(let error), _): throw error
-        case (.ended(let cause, let named?), .active) where named.isSameAccount(as: account.identity): throw AccountError(.signInRequired(account.provider, cause))
-        case (.held, .active), (.ended, .active): throw AccountError(.activeAccountChanged(account.provider))
-        case (.ended(let cause, _), .saved): throw AccountError(.signInRequired(account.provider, cause))
-        case (.held, .saved): throw AccountError(.signInRequired(account.provider, .otherAccount))
+        case (.ended(let cause, let named?), .active) where named.isSameAccount(as: account.identity): throw AccountError.signInRequired(account.provider, cause)
+        case (.held, .active), (.ended, .active): throw AccountError.activeAccountChanged(account.provider)
+        case (.ended(let cause, _), .saved): throw AccountError.signInRequired(account.provider, cause)
+        case (.held, .saved): throw AccountError.signInRequired(account.provider, .otherAccount)
+        }
+    }
+}
+
+nonisolated struct ProviderTool: Sendable {
+    let provider: Provider
+    var executable: Executable
+    private let environment: [Environment.Key: String]
+    private let grace: Duration
+
+    init(_ provider: Provider, _ executable: Executable, environment: [Environment.Key: String], withholding prefixes: [String] = [], shutDownWithin grace: Duration = .seconds(2)) {
+        (self.provider, self.executable, self.grace) = (provider, executable, grace)
+        self.environment = environment.filter { key, _ in !prefixes.contains(where: key.rawValue.hasPrefix) }
+    }
+
+    private func configuration(_ arguments: Arguments, _ variables: [Environment.Key: String?], in directory: URL?) -> Configuration {
+        Configuration(
+            executable: executable, arguments: arguments, environment: .custom(environment).updating(variables), workingDirectory: directory?.filePath, platformOptions: .session(shutDownWithin: grace)
+        )
+    }
+
+    func resolvedExecutable() async throws(AccountError) -> FilePath {
+        do throws(SubprocessError) { return try await executable.resolveExecutablePath(in: .custom(environment)) } catch { throw AccountError(provider, child: .subprocess(error)) }
+    }
+
+    @discardableResult func run<Output: OutputProtocol>(
+        _ arguments: Arguments, _ variables: [Environment.Key: String?] = [:], in directory: URL? = nil, within limit: Duration, output: Output, input: some InputProtocol = .none
+    ) async throws(AccountError) -> Output.OutputType {
+        do throws(ProcessError) { return try await configuration(arguments, variables, in: directory).output(output, input: input, within: limit) } catch { throw AccountError(provider, child: error) }
+    }
+
+    func connection(
+        _ arguments: Arguments, _ variables: [Environment.Key: String?] = [:], in directory: URL? = nil, options: Connection<AccountError>.Options = .init(),
+        standardError report: @escaping @Sendable (String) -> Void = { _ in }
+    ) -> Connection<AccountError> {
+        Connection(to: .process(configuration(arguments, variables, in: directory), standardError: report), dialect: .standard, options: options) { [provider, executable] failure in
+            switch failure {
+            case .process(let error): AccountError(provider, child: .subprocess(error))
+            case .exited(let status, let standardError): AccountError(provider, child: .exit(executable, status, standardError: standardError))
+            default: AccountError(failure)
+            }
         }
     }
 }
@@ -102,6 +137,7 @@ protocol ProviderClient: Actor {
 }
 
 extension ProviderClient {
+    nonisolated var provider: Provider { Self.provider }
 
     // --- [DEFAULTS]
 
@@ -124,7 +160,7 @@ extension ProviderClient {
             Logger(label: String(reflecting: Self.self)).notice(kept ? "saved login replaced outside Relay" : "kept saved login after an outside sign-in", metadata: account.metadata())
         default: break
         }
-        remembered = stored.login
+        remembered = stored.held
         return stored.active(after: last)
     }
 
@@ -134,7 +170,7 @@ extension ProviderClient {
     }
 
     private func keepNewer(_ login: Login, in store: LoginStore) async throws(AccountError) -> Bool {
-        switch (try await read(store).login?.renewed, login.renewed) {
+        switch (try await read(store).held?.renewed, login.renewed) {
         case (let saved?, let last) where last.map({ last in last > saved }) != true: return false
         default:
             try await write(login, to: store)
@@ -150,12 +186,12 @@ extension ProviderClient {
         let login = try await locking([.active, incoming] + (outgoing.map { outgoing in [.saved(outgoing.id)] } ?? [])) { [remembered] () async throws(AccountError) in
             let stored = try await self.read(.active).identified()
             let entering: Login
-            switch stored.login {
+            switch stored.held {
             case let current? where current.belongs(to: account): entering = current
-            case let current? where outgoing.map(current.belongs(to:)) != true: throw AccountError(.activeAccountChanged(Self.provider))
+            case let current? where outgoing.map(current.belongs(to:)) != true: throw AccountError.activeAccountChanged(Self.provider)
             case .some, nil: entering = try await self.read(incoming).login(of: account, in: incoming)
             }
-            try AccountError.catching { try Task.checkCancellation() }
+            try AccountError.checkCancellation()
             return try await withTaskCancellationShield { () async throws(AccountError) in
                 switch (outgoing, stored, remembered) {
                 case (let outgoing?, .held(let current), _) where current.belongs(to: outgoing): try await self.write(current, to: .saved(outgoing.id))
@@ -163,7 +199,7 @@ extension ProviderClient {
                 case (let outgoing?, _, let last?) where last.belongs(to: outgoing): _ = try await self.keepNewer(last, in: .saved(outgoing.id))
                 default: break
                 }
-                switch stored.login {
+                switch stored.held {
                 case let current? where current.belongs(to: account): break
                 case .some, nil: try await self.write(entering, to: .active)
                 }
@@ -184,7 +220,7 @@ extension ProviderClient {
         try await authenticate(id: id, as: expected)
         return switch try await read(.saved(id)).identified() {
         case .held(let login): login.identity
-        case .ended(let cause, _): throw AccountError(.signInRequired(Self.provider, cause))
+        case .ended(let cause, _): throw AccountError.signInRequired(Self.provider, cause)
         case .unidentified(let error): throw error
         }
     }
@@ -194,7 +230,7 @@ extension ProviderClient {
         let login = try await locking([source, store]) { () async throws(AccountError) in
             let login = try await self.read(source).login(of: account, in: source)
             switch store == .active ? try await self.read(.active).identified().identity : nil {
-            case let current? where !current.isSameAccount(as: account.identity): throw AccountError(.activeAccountChanged(Self.provider))
+            case let current? where !current.isSameAccount(as: account.identity): throw AccountError.activeAccountChanged(Self.provider)
             case .some, nil: try await withTaskCancellationShield { () async throws(AccountError) in try await self.write(login, to: store) }
             }
             return login
@@ -217,16 +253,10 @@ nonisolated extension Provider {
         switch desktopBundleIdentifier {
         case nil: return (try await work(), [])
         case let identifier?:
-            let (outcome, reopened, restoration) = try await AccountError.catching(
-                as: { (failure: ApplicationError) in failure.reason == .refused ? .desktopRunning(self) : .application(failure) },
-                { () async throws(ApplicationError) in
-                    try await RunningApplication.relaunching(bundleIdentifier: identifier, within: limit) { await Result { () async throws(AccountError) in try await work() } }
-                })
-            let cleanup: Result<Void, AccountError> = restoration.map { .failure(.init(.application($0))) } ?? .success(())
-            return switch outcome {
-            case .success(let value): (try cleanup.map { _ in value }.get(), reopened)
-            case .failure(let failure): throw failure.releasing(cleanup)
-            }
+            let (outcome, reopened, restoration) = try await Result { () async throws(ApplicationError) in
+                try await RunningApplication.relaunching(bundleIdentifier: identifier, within: limit) { await Result { () async throws(AccountError) in try await work() } }
+            }.mapError { failure -> AccountError in failure == .refused ? .desktopRunning(self) : .application(failure) }.get()
+            return (try AccountError.combine(outcome, restoration.map { failure in .failure(.application(failure)) } ?? .success(())).0, reopened)
         }
     }
 }
@@ -237,7 +267,6 @@ nonisolated extension FileEvent {
     static func changes<Value: Equatable & Sendable>(
         of files: [URL], latency: Duration = .zero, to read: @escaping @Sendable () async throws(AccountError) -> Value
     ) -> any AsyncSequence<Void, any Error> & Sendable {
-        events(of: files, selfEvents: .ignore, latency: latency).compactMap { @concurrent _ in await Result { () async throws(AccountError) in try await read() }[case: \.success] }.removeDuplicates()
-            .map { _ in () }.mapError { failure in failure as any Error }
+        values(of: files, selfEvents: .ignore, latency: latency, read).compactMap { value in value[case: \.success].map { _ in () } }.mapError { failure in failure as any Error }
     }
 }

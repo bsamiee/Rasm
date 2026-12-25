@@ -1,60 +1,20 @@
 internal import Algorithms
 public import AppKit
 public import Foundation
+internal import IdentifiedCollections
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Sendable {
-    public struct Entry: Equatable, Sendable {
-        public let id: UUID
-        public let target: Target?
-
-        public init(target: Target?, id: UUID = UUID()) {
-            self.id = id
-            self.target = target
-        }
-    }
-
-    public private(set) var entries: [Entry] = []
-
-    public init(entries: [Entry] = []) { self.entries = entries }
-
-    public var isEmpty: Bool { entries.isEmpty }
-    public var count: Int { entries.count }
-    public var topTarget: Target? { entries.last?.target }
-
-    @discardableResult public mutating func push(_ target: Target?, id: UUID = UUID()) -> UUID {
-        entries.removeAll { entry in entry.id == id }
-        entries.append(Entry(target: target, id: id))
-        return id
-    }
-
-    public mutating func pop(id: UUID? = nil) -> (restoredTop: Bool, target: Target?) {
-        let index =
-            switch id {
-            case let id?: entries.lastIndex { entry in entry.id == id }
-            case nil: entries.indices.last
-            }
-        return index.map { index in
-            let entry = entries.remove(at: index)
-            let isTop = index == entries.endIndex
-            return (isTop, isTop ? entry.target : nil)
-        } ?? (false, nil)
-    }
-
-    public mutating func removeAll(where shouldRemove: (Entry) -> Bool) { entries.removeAll(where: shouldRemove) }
-}
-
 @MainActor public final class FocusRestoreStack {
-    private struct WeakEntry {
+    private struct WeakEntry: Identifiable {
         let id: UUID
         weak var view: NSView?
         weak var window: NSWindow?
         weak var root: NSView?
     }
 
-    private var entries: [WeakEntry] = []
+    private var entries: IdentifiedArrayOf<WeakEntry> = []
 
     public init() {}
 
@@ -88,7 +48,7 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
     @discardableResult public func push(view: NSView?, in window: NSWindow?, id: UUID = UUID()) -> UUID { push(view: view, in: window, root: nil, id: id) }
 
     fileprivate func push(view: NSView?, in window: NSWindow?, root: NSView?, id: UUID = UUID()) -> UUID {
-        entries.removeAll { entry in entry.id == id }
+        entries.remove(id: id)
         entries.append(WeakEntry(id: id, view: view, window: window, root: root))
         return id
     }
@@ -96,12 +56,7 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
     @discardableResult public func popAndRestore(id: UUID? = nil, requireKeyWindow: Bool = true) -> Bool { pop(id: id, restoresFocus: true, requireKeyWindow: requireKeyWindow) }
 
     fileprivate func pop(id: UUID?, restoresFocus: Bool, requireKeyWindow: Bool) -> Bool {
-        let index =
-            switch id {
-            case let id?: entries.lastIndex { entry in entry.id == id }
-            case nil: entries.indices.last
-            }
-        return index.map { index in
+        (id ?? entries.ids.last).flatMap(entries.index(id:)).map { index in
             let removed = entries.remove(at: index)
             switch (entries.indices.contains(index), removed.root) {
             case (true, let root?) where FocusTrap.containsResponder(entries[index].view, inside: root):
@@ -142,28 +97,21 @@ private struct FocusTrapModifier: ViewModifier {
 }
 
 private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
-    struct HostedContent: View {
-        let root: Root
-        let environment: EnvironmentValues
-
-        var body: some View { root.environment(\.self, environment) }
-    }
-
     let content: Root
     let isActive: Bool
     let restoreStack: FocusRestoreStack?
     let allowsRestoration: @MainActor () -> Bool
 
-    func makeNSView(context: Context) -> Host { Host(rootView: HostedContent(root: content, environment: context.environment)) }
+    func makeNSView(context: Context) -> Host { Host(rootView: HostedContent(content, environment: context.environment)) }
 
     func updateNSView(_ view: Host, context: Context) {
-        view.rootView = HostedContent(root: content, environment: context.environment)
+        view.update(content, environment: context.environment, transaction: context.transaction)
         view.configure(isActive: isActive, restoreStack: restoreStack, allowsRestoration: allowsRestoration)
     }
 
     static func dismantleNSView(_ view: Host, coordinator _: Void) { view.deactivate() }
 
-    @MainActor final class Host: NSHostingView<HostedContent> {
+    final class Host: NSHostingView<HostedContent<Root>> {
         private struct Activation {
             enum InitialFocus { case pending, attempting, settled }
 
@@ -234,7 +182,7 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
                     case (.becameKey, _): self?.focusWhenReady()
                     case (.willClose, let closing?):
                         self?.stack?.removeEntries(in: closing)
-                        self?.deactivate()
+                        self?.activation?.initialFocus = .pending
                     default: break
                     }
                 }

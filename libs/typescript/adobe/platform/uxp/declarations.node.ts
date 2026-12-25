@@ -3,20 +3,7 @@ import base from '#/tsconfig.base.json' with { type: 'json' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const uxpDeclarations = ({
-    module,
-    type = `typeof import('${module}')`,
-    linked = true,
-    types = [],
-    ...source
-}: {
-    readonly module: string;
-    readonly root: string;
-    readonly type?: string | undefined;
-    readonly linked?: boolean | undefined;
-    readonly types?: readonly string[] | undefined;
-    readonly enumeration?: string | undefined;
-}) =>
+const uxpDeclarations = ({ module, type = `typeof import('${module}')`, linked = true, types = [], ...source }: Omit<typeof TypeScriptDeclarations.Sources.Type, 'lib' | 'preamble'> & { readonly module: string; readonly type?: string | undefined; readonly linked?: boolean | undefined }) =>
     TypeScriptDeclarations.use(({ load }) =>
         load({
             ...source,

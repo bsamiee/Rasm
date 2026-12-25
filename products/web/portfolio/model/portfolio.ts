@@ -1,61 +1,56 @@
-import { Array, Effect, Function, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, SchemaParser, Struct } from 'effect';
+import { Array, Effect, Function, Option, Result, Schema, SchemaGetter, SchemaIssue, SchemaParser, String, Struct } from 'effect';
 import isEmail from 'validator/lib/isEmail.js';
 import { Asset } from '#/model/asset';
+import { Labels } from '#/model/labels';
+import { optionalText } from '#/model/optional-text';
 import { Placement } from '#/model/placement';
-import { Prose } from '#/model/prose';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const defaulted = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: S['Type'] & S['Encoded']) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)), Schema.withConstructorDefault(Effect.succeed(value)));
+const withDefault = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: S['Type'] & S['Encoded']) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)), Schema.withConstructorDefault(Effect.succeed(value)));
 const Scale = Schema.Literals(['full', 'medium', 'small']);
 const Alignment = Schema.Literals(['left', 'center', 'right']);
-class PortfolioComposition extends Schema.Opaque<PortfolioComposition>()(
-    Schema.Struct({ id: Schema.String.check(Schema.isUUID()).pipe(Schema.brand('CompositionId')), items: Schema.Union([Schema.Tuple([Placement]), Schema.Tuple([Placement, Placement])]), scale: defaulted(Scale, 'full'), align: defaulted(Alignment, 'center') }),
-) {
-    static readonly Scale = Scale;
-    static readonly Alignment = Alignment;
-}
-const Entry = Schema.Struct({
+const composition = Schema.Struct({ id: Schema.String.check(Schema.isUUID()).pipe(Schema.brand('CompositionId')), items: Schema.Union([Schema.Tuple([Placement]), Schema.Tuple([Placement, Placement])]), scale: withDefault(Scale, 'full'), align: withDefault(Alignment, 'center') });
+const entry = Schema.Struct({
     id: Schema.String.check(Schema.isUUID()).pipe(Schema.brand('EntryId')),
     kind: Schema.Literals(['project', 'study']),
-    title: Prose,
-    year: Prose,
-    location: Prose,
-    description: Prose,
-    role: Prose,
-    credits: Prose,
+    ...Struct.Record(['title', 'year', 'location', 'description', 'role', 'credits'], optionalText()),
     cover: Schema.optionalKey(Placement),
-    compositions: defaulted(Schema.Array(PortfolioComposition), []),
+    compositions: withDefault(Schema.Array(composition), []),
 });
 const uniqueIds = Schema.makeFilter(({ entries = [] }: { readonly entries?: readonly { readonly id: string; readonly compositions?: readonly { readonly id: string }[] }[] }) =>
-    Array.filterMap([{ path: ['entries'], values: entries }, ...entries.map(({ compositions = [] }, index) => ({ path: ['entries', index, 'compositions'], values: compositions }))], ({ path, values }) =>
-        Result.map(Result.liftPredicate(Record.keys(Record.filter(Array.groupBy(values, Struct.get('id')), Predicate.not(Predicate.isTupleOf(1)))), Array.isReadonlyArrayNonEmpty, Function.constVoid), (repeated) => ({ path, issue: `IDs repeat: ${repeated.join(', ')}` })),
-    ),
+    [{ path: ['entries'], items: entries }, ...entries.map(({ compositions = [] }, index) => ({ path: ['entries', index, 'compositions'], items: compositions }))].flatMap(({ path, items }) => {
+        const repeated = new Set(items.map(Struct.get('id')).filter((id, index, ids) => ids.indexOf(id) < index));
+        return repeated.size === 0 ? [] : [{ path, issue: `IDs repeat: ${[...repeated].join(', ')}` }];
+    }),
 );
-const compact = <A, E>(schema: Schema.Codec<A, E>): Schema.Codec<A, E> => schema;
 class Portfolio extends Schema.Opaque<Portfolio>()(
-    Schema.Struct({ name: Prose, introduction: Prose, email: Prose.of(Schema.String.check(Schema.makeFilter((value) => isEmail.default(value), { expected: 'email address' }))), hero: Schema.optionalKey(Placement), entries: defaulted(Schema.Array(Entry), []) }).check(uniqueIds),
+    Schema.Struct({ ...Struct.Record(['name', 'introduction'], optionalText()), email: optionalText(Schema.String.check(Schema.makeFilter((value) => isEmail.default(value), { expected: 'email address' }))), hero: Schema.optionalKey(Placement), entries: withDefault(Schema.Array(entry), []) }).check(uniqueIds),
 ) {
-    static readonly Entry = Entry;
-    static readonly Stored = Schema.toEncoded(Portfolio).check(uniqueIds).pipe(compact);
-    static readonly Data = Schema.Struct({ portfolio: Schema.Unknown, assets: Asset.Library.schema }).pipe(
-        Schema.decodeTo(Schema.Struct({ portfolio: Schema.toType(Portfolio), assets: Schema.toType(Asset.Library.schema) }), {
-            decode: SchemaGetter.transformEffect(({ portfolio, assets }, options) =>
-                SchemaParser.decodeUnknownEffect(Portfolio)(portfolio, options).pipe(Effect.provideService(Asset.Library, assets), Effect.mapBoth({ onFailure: (issue) => new SchemaIssue.Pointer(['portfolio'], issue), onSuccess: (resolved) => ({ portfolio: resolved, assets }) })),
-            ),
-            encode: SchemaGetter.transformEffect(({ portfolio, assets }, options) => Effect.map(SchemaParser.encodeEffect(Portfolio)(portfolio, options), (stored) => ({ portfolio: stored, assets }))),
-        }),
-        compact,
+    static readonly Composition = Object.assign(composition, {
+        Scale,
+        Alignment,
+        caption: ({ items }: typeof composition.Type) => Option.liftPredicate(Labels.format.list(Array.filterMap(items, ({ caption }) => Result.fromNullishOr(caption, Function.constVoid))), String.isNonEmpty),
+        label: ({ items }: typeof composition.Type) => Labels.format.list(items.map(Placement.title)),
+    });
+    static readonly Entry = Object.assign(entry, { label: ({ title }: typeof entry.Type) => title ?? 'Untitled entry' });
+    static readonly Stored = Schema.revealCodec(Schema.toEncoded(Portfolio).check(uniqueIds));
+    static readonly Document = Schema.revealCodec(
+        Schema.Struct({ portfolio: Schema.Unknown, assets: Asset.Library.schema }).pipe(
+            Schema.decodeTo(Schema.Struct({ portfolio: Schema.toType(Portfolio), assets: Schema.toType(Asset.Library.schema) }), {
+                decode: SchemaGetter.transformEffect(({ portfolio, assets }, options) =>
+                    SchemaParser.decodeUnknownEffect(Portfolio)(portfolio, options).pipe(Effect.provideService(Asset.Library, assets), Effect.mapBoth({ onFailure: (issue) => new SchemaIssue.Pointer(['portfolio'], issue), onSuccess: (decoded) => ({ portfolio: decoded, assets }) })),
+                ),
+                encode: SchemaGetter.transformEffect(({ portfolio, assets }, options) => Effect.map(SchemaParser.encodeEffect(Portfolio)(portfolio, options), (encoded) => ({ portfolio: encoded, assets }))),
+            }),
+        ),
     );
-    static readonly assetIds = (portfolio: Portfolio) =>
+    static readonly assetIds = ({ hero, entries }: Portfolio) =>
         new Set(
-            [...Array.fromNullishOr(portfolio.hero), ...portfolio.entries.flatMap((entry) => [...Array.fromNullishOr(entry.cover), ...entry.compositions.flatMap(Struct.get('items'))])].flatMap((placement) => [
-                placement.asset.id,
-                ...(placement.kind === 'video' && placement.poster !== undefined ? [placement.poster.id] : []),
-            ]),
+            [...Array.fromNullishOr(hero), ...entries.flatMap(({ cover, compositions }) => [...Array.fromNullishOr(cover), ...compositions.flatMap(Struct.get('items'))])].flatMap((placement) => [placement.asset.id, ...(placement.kind === 'video' ? Array.fromNullishOr(placement.poster) : []).map(Struct.get('id'))]),
         );
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Portfolio, PortfolioComposition };
+export { Portfolio };

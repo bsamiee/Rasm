@@ -1,10 +1,10 @@
-import { detectPlatform, matchesKeyboardEvent, parseKeyboardEvent } from '@tanstack/hotkeys';
-import { Array, Option, Schema, Stream, Struct } from 'effect';
+import { detectPlatform, getKeyboardLayoutStore, loadKeyboardLayout, matchesKeyboardEvent, parseKeyboardEvent } from '@tanstack/hotkeys';
+import { Array, Effect, Option, Queue, Schema, Stream, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const State = Schema.TaggedUnion({ Idle: {}, Arming: {}, Holding: {}, Latched: { query: Schema.String }, Committed: {} });
+const State = Schema.TaggedUnion({ Idle: {}, Arming: {}, Holding: {}, Latched: { query: Schema.String, held: Schema.Boolean }, Committed: {} });
 
 const Event = UiSchema.TaggedEnum({ Invoked: {}, Revealed: {}, Released: {}, Typed: { text: Schema.String }, Queried: { query: Schema.String }, Closed: {} });
 
@@ -14,33 +14,57 @@ const { Idle, Arming, Holding, Latched, Committed } = State.cases;
 
 const keycaps = [...Array.makeBy(26, (at) => String.fromCodePoint(65 + at)), ...Array.makeBy(10, (digit) => `${digit}`)];
 
+const letter = (event: KeyboardEvent): Option.Option<string> => {
+    const held = Struct.omit(parseKeyboardEvent(event), ['code', 'key']);
+    const keycap = () =>
+        Option.fromNullishOr(getKeyboardLayoutStore().state?.get(event.code)).pipe(
+            Option.orElse(() => Array.findFirst(keycaps, (name) => matchesKeyboardEvent(event, { ...held, key: name }))),
+            Option.getOrElse(() => event.key),
+        );
+    return Option.some(held.alt && detectPlatform() === 'mac' ? keycap() : event.key).pipe(
+        Option.map((text) => text.toLowerCase()),
+        Option.filter((text) => event.altKey && !(event.isComposing || event.defaultPrevented || event.ctrlKey || event.metaKey) && /^(?:[^\p{C}\p{Z}]|\P{ASCII}+)$/v.test(text)),
+    );
+};
+
+const isHeld = (state: typeof State.Type): boolean => State.matchOrElse(state, { Arming: () => true, Holding: () => true, Latched: ({ held }) => held }, () => false);
+
 const SwitcherSession = {
     State,
     Event,
     initial: Idle.make({}),
+    isHeld,
     transition: (state: typeof State.Type, event: typeof Event.Type): typeof State.Type =>
         Event.match(event, {
             Closed: () => Idle.make({}),
-            Queried: ({ query }) => Latched.make({ query }),
+            Queried: ({ query }) => Latched.make({ query, held: isHeld(state) }),
             Invoked: () => State.matchOrElse(state, { Idle: () => Arming.make({}), Committed: () => Arming.make({}), Latched: () => Holding.make({}) }, () => state),
             Revealed: () => (State.guards.Arming(state) ? Holding.make({}) : state),
-            Released: () => (State.isAnyOf(['Arming', 'Holding'])(state) ? Committed.make({}) : state),
-            Typed: ({ text }) => State.matchOrElse(state, { Arming: () => Latched.make({ query: text }), Holding: () => Latched.make({ query: text }), Latched: ({ query }) => Latched.make({ query: query + text }) }, () => state),
+            Released: () => State.matchOrElse(state, { Arming: () => Committed.make({}), Holding: () => Committed.make({}), Latched: ({ query }) => Latched.make({ query, held: false }) }, () => state),
+            Typed: ({ text }) => State.matchOrElse(state, { Arming: () => Latched.make({ query: text, held: true }), Holding: () => Latched.make({ query: text, held: true }), Latched: ({ query, held }) => Latched.make({ query: query + text, held }) }, () => state),
         }),
-    released: (document: Document): Stream.Stream<KeyboardEvent | PointerEvent> =>
+    modifierRelease: (document: Document): Stream.Stream<KeyboardEvent | PointerEvent> =>
         Stream.merge(Stream.fromEventListener<KeyboardEvent>(document, 'keyup', { capture: true }), Stream.fromEventListener<PointerEvent>(document, 'pointermove', { capture: true })).pipe(
-            Stream.filter(({ altKey, ctrlKey, metaKey }) => !(altKey || ctrlKey || metaKey)),
+            Stream.filter((event) => !(event.altKey || event.ctrlKey || event.metaKey) && (event.type === 'keyup' || ('movementX' in event && (event.movementX !== 0 || event.movementY !== 0)))),
             Stream.take(1),
         ),
-    typed: (event: KeyboardEvent): Option.Option<string> => {
-        const held = Struct.omit(parseKeyboardEvent(event), ['code', 'key']);
-        const keycap = held.alt && detectPlatform() === 'mac' ? Array.findFirst(keycaps, (letter) => matchesKeyboardEvent(event, { ...held, key: letter })) : Option.none();
-        return keycap.pipe(
-            Option.map((letter) => letter.toLowerCase()),
-            Option.orElseSome(() => event.key),
-            Option.filter((text) => !event.isComposing && /^\P{C}$/v.test(text)),
-        );
-    },
+    letters: (document: Document): Stream.Stream<string> =>
+        Stream.callback<string>((queue) =>
+            Effect.gen(function* () {
+                yield* Effect.acquireRelease(Effect.sync(loadKeyboardLayout), (release) => Effect.sync(release));
+                const signal = yield* Effect.abortSignal;
+                document.addEventListener(
+                    'keydown',
+                    (event) => {
+                        Option.map(letter(event), (text) => {
+                            event.preventDefault();
+                            return Queue.offerUnsafe(queue, text);
+                        });
+                    },
+                    { capture: true, signal },
+                );
+            }),
+        ),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

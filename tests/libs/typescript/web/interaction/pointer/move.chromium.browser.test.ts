@@ -1,46 +1,53 @@
-import { assert, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { DeviceInput } from '@rasm/testing/web/device-input';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Effect, Number, Stream } from 'effect';
+import { Effect } from 'effect';
 import { page } from 'vitest/browser';
 import { MoveCases } from '#/pointer/move.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const settled = Stream.runHead(Stream.fromEventListener(document, 'scrollend'));
-
 const finger = DeviceInput.touch(page.getByTestId('board'));
+
+const scroll = Effect.all([finger.press, finger.travel({ x: 0, y: -90 }), Effect.sleep('100 millis'), finger.release], { discard: true });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.live(
-    'leaves a finger moving across its axis to the page, and drags along it',
-    Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(MoveCases.inline);
-        yield* Effect.all([settled, finger.swipe({ x: 0, y: -90 })], { concurrency: 'unbounded' });
-        assert.isAbove(window.scrollY, 0);
-        yield* reads('Reports', '');
-        yield* Effect.sleep('200 millis');
-        const scrolled = window.scrollY;
-        yield* finger.swipe({ x: 120, y: 0 });
+it.live.each([
+    { finger: 'moving across the axis of every pointer', state: MoveCases.inline },
+    { finger: 'moving across the axis of a finger alone', state: MoveCases.touchInline },
+    { finger: 'that moves at once, where a drag asks it to rest', state: MoveCases.gripped },
+])('leaves a finger $finger to the page', ({ state }) =>
+    Effect.gen(function* () {
+        const { reads } = yield* openCase(state);
+        yield* scroll;
 
-        yield* reads('Reports', /^from .* to 120,0$/v);
-        assert.isBelow(Number.max(window.scrollY - scrolled, scrolled - window.scrollY), 1);
+        yield* Effect.promise(() => expect.poll(() => window.scrollY).toBeGreaterThan(0));
+        yield* reads('Reports', '');
+    }),
+);
+
+it.live.each([
+    { finger: 'along the axis of every pointer', state: MoveCases.inline, offset: { x: 120, y: 0 }, rested: 0 },
+    { finger: 'along the axis of a finger alone', state: MoveCases.touchInline, offset: { x: 120, y: 0 }, rested: 0 },
+    { finger: 'that rested first', state: MoveCases.held, offset: { x: 0, y: -60 }, rested: '300 millis' },
+] as const)('drags with a finger $finger and keeps the page still', ({ state, offset, rested }) =>
+    Effect.gen(function* () {
+        const { reads } = yield* openCase(state);
+        yield* finger.swipe(offset, rested);
+
+        yield* reads('Reports', new RegExp(`^from .* to ${offset.x},${offset.y}$`, 'v'));
+        assert.strictEqual(window.scrollY, 0);
     }),
 );
 
 it.live(
-    'scrolls under a finger that moves at once, and drags under one that rested first',
+    'drags at once by the grip of an element that asks a finger to rest elsewhere',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(MoveCases.held);
-        yield* Effect.all([settled, finger.swipe({ x: 0, y: -90 })], { concurrency: 'unbounded' });
-        assert.isAbove(window.scrollY, 0);
-        yield* reads('Reports', '');
-        yield* Effect.sleep('200 millis');
-        const scrolled = window.scrollY;
-        yield* finger.swipe({ x: 0, y: -60 }, '300 millis');
+        const { reads } = yield* openCase(MoveCases.gripped);
+        yield* DeviceInput.touch(page.getByRole('button', { name: 'Rotate sheet' })).swipe({ x: 0, y: 60 });
 
-        yield* reads('Reports', /^from .* to 0,-60$/v);
-        assert.strictEqual(window.scrollY, scrolled);
+        yield* reads('Reports', /^from .* to 0,60$/v);
+        assert.strictEqual(window.scrollY, 0);
     }),
 );

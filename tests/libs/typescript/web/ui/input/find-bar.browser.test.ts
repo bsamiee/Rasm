@@ -1,0 +1,112 @@
+import 'virtual:@rasm/web-ui/theme.css';
+import '@rasm/web-ui/styles/ui.css';
+import { assert, expect, it } from '@effect/vitest';
+import { openCase } from '@rasm/testing/web/open-case';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
+import { Array, Effect } from 'effect';
+import { vi } from 'vitest';
+import { page } from 'vitest/browser';
+import { FindBarCases } from '#/input/find-bar.cases';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const pattern = page.getByRole('textbox', { name: 'Find', exact: true });
+
+const hasStatus = (text: string) => Effect.promise(() => expect.element(page.getByRole('status').first()).toHaveTextContent(text));
+
+const click = (name: string) => Effect.promise(() => page.getByRole('button', { name, exact: true }).click());
+
+const readHighlight = (name: string) => Array.fromIterable(CSS.highlights.get(name) ?? []).flatMap((range) => (range instanceof Range ? [range.cloneContents().textContent] : []));
+
+const highlights = (name: string, texts: readonly string[]) => Effect.promise(() => vi.waitFor(() => expect(readHighlight(name)).toStrictEqual(texts)));
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+it.live(
+    'marks each match in the text it reads, also over elements, and brings the active one into view',
+    Effect.fnUntraced(function* () {
+        const { keys, focused } = yield* openCase(FindBarCases.prose);
+        yield* focused(pattern);
+        yield* keys('wall');
+        yield* hasStatus('3 results');
+        yield* highlights('find', ['wall', 'wall', 'wall']);
+        yield* keys('{Enter}');
+        yield* hasStatus('1 of 3');
+        yield* keys('{Shift>}{Enter}{/Shift}');
+        yield* hasStatus('3 of 3');
+        yield* highlights('find-active', ['wall']);
+        const article = page.getByRole('article').element().getBoundingClientRect();
+        const [active] = CSS.highlights.get('find-active') ?? [];
+        assert.instanceOf(active, Range);
+        const { top, bottom } = active.getBoundingClientRect();
+        assert.isAtLeast(top, article.top);
+        assert.isAtMost(bottom, article.bottom);
+
+        yield* click('Revise');
+        yield* hasStatus('3 of 4');
+        yield* click('Match case');
+        yield* click('Whole word');
+        yield* hasStatus('2 of 3');
+    }),
+);
+
+it.live(
+    'empties its field on the first Escape, closes on the second and leaves no mark',
+    Effect.fnUntraced(function* () {
+        const { keys, reads } = yield* openCase(FindBarCases.prose);
+        yield* keys('wall{Escape}');
+        yield* Effect.promise(() => expect.element(pattern).toHaveValue(''));
+        yield* highlights('find', []);
+        yield* reads('State', 'open');
+        yield* keys('{Escape}');
+        yield* reads('State', 'closed');
+    }),
+);
+
+it.live(
+    'replaces one match, then all, and keeps focus on the button that has nothing left to do',
+    Effect.fnUntraced(function* () {
+        const { keys, reads, focused } = yield* openCase(FindBarCases.draft);
+        yield* keys('wall{Enter}');
+        yield* hasStatus('1 of 2');
+        yield* Effect.promise(() => page.getByRole('textbox', { name: 'Replace with' }).fill('partition'));
+        yield* keys('{Enter}');
+        yield* reads('Text', 'partition A, wall B, floor');
+        yield* hasStatus('1 of 1');
+        yield* click('Replace all');
+        yield* reads('Text', 'partition A, partition B, floor');
+        yield* hasStatus('No results');
+        yield* focused(page.getByRole('button', { name: 'Replace all' }));
+    }),
+);
+
+it.live(
+    'shows the count of another engine, and asks it for the next match',
+    Effect.fnUntraced(function* () {
+        const { keys } = yield* openCase(FindBarCases.remote);
+        yield* keys('wall');
+        yield* hasStatus('1 of 7');
+        yield* click('Next match');
+        yield* hasStatus('2 of 7');
+        yield* keys('{Shift>}{Tab}{/Shift}');
+        yield* click('Next match');
+        yield* hasStatus('Searching…');
+    }),
+);
+
+it.live(
+    'passes the accessibility rules with matches and with a broken expression',
+    Effect.fnUntraced(function* () {
+        const { keys } = yield* openCase(FindBarCases.draft);
+        yield* keys('wall{Enter}');
+        yield* hasStatus('1 of 2');
+
+        expect(yield* Effect.promise(() => scanAccessibility(document.body))).toStrictEqual([]);
+
+        yield* click('Regular expression');
+        yield* Effect.promise(() => pattern.fill('('));
+        yield* Effect.promise(() => expect.element(pattern).toBeInvalid());
+
+        expect(yield* Effect.promise(() => scanAccessibility(document.body))).toStrictEqual([]);
+    }),
+);

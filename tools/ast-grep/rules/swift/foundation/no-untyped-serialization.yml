@@ -1,0 +1,7 @@
+language: swift
+severity: error
+rule:
+    kind: navigation_expression
+    regex: '^(Foundation(\.|::))?(JSONSerialization|PropertyListSerialization[\t-\r ]*\.[\t-\r ]*propertyList$)'
+    has: { field: target, regex: 'Serialization$', pattern: $SERIALIZATION }
+message: '`$SERIALIZATION` hands over an untyped `Any` tree, code typed values with `JSONDecoder` and `JSONEncoder`, or read them with `PropertyListDecoder`'

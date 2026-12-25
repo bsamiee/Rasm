@@ -15,26 +15,36 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./activity-calendar": "./activity-calendar.ts",
+        "./cartesian": "./cartesian.ts",
         "./chart": "./chart.ts",
         "./charts.css": "./charts.css",
-        "./context": "./context.ts",
+        "./provider": "./provider.ts",
         "./downsample": "./downsample.ts",
         "./inspection": "./inspection.ts",
+        "./scene/redraw": "./scene/redraw.ts",
+        "./series": "./series.ts",
+        "./sound": "./sound.ts",
+        "./packed-scale": "./packed-scale.ts",
         "./sparkline": "./sparkline.ts",
+        "./spectrogram": "./spectrogram.ts",
         "./theme": "./theme.ts",
-        "./with-symbol": "./with-symbol.ts",
+        "./with-minimum-length": "./with-minimum-length.ts",
+        "./waveform": "./waveform.ts",
+        "./with-dots": "./with-dots.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rasm/web-effects": "workspace:*",
         "@rasm/web-interaction": "workspace:*",
         "@rasm/web-motion": "workspace:*",
+        "@types/d3-array": "catalog:",
         "@types/d3-shape": "catalog:",
+        "d3-array": "catalog:",
         "d3-shape": "catalog:"
     },
     "devDependencies": {
-        "@rasm/web-ui": "workspace:*",
         "@tanstack/charts": "catalog:",
         "effect": "catalog:"
     },

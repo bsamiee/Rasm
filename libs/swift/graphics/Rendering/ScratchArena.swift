@@ -92,7 +92,7 @@ public struct ScratchArena: ~Copyable, Sendable {
         let effectiveAlignment =
             switch nextPowerOfTwo(max(alignment, Self.minimumConstantBufferAlignment)) {
             case let rounded? where max(alignedSize, rounded) <= maximumCapacity: rounded
-            default: throw .init(.unmet(.capacity(max(alignedSize, alignment), limit: maximumCapacity)))
+            default: throw .unmet(.capacity(max(alignedSize, alignment), limit: maximumCapacity))
             }
         let available = slabs.indices.dropFirst(activeIndex).firstNonNil { index -> (Int, Int)? in
             let start = index == activeIndex ? activeOffset : 0
@@ -114,7 +114,7 @@ public struct ScratchArena: ~Copyable, Sendable {
             offset =
                 switch slab.offset(forByteCount: alignedSize, alignment: effectiveAlignment, startingAt: 0) {
                 case let start?: start
-                case nil: throw .init(.unmet(.capacity(alignedSize, limit: slab.length)))
+                case nil: throw .unmet(.capacity(alignedSize, limit: slab.length))
                 }
             slabs.append(slab)
         }
@@ -137,7 +137,7 @@ public struct ScratchArena: ~Copyable, Sendable {
             case let heap?:
                 modelHeap = heap
                 return heap
-            case nil: throw .init(.unavailable(.heap(bytes: requested)))
+            case nil: throw .unavailable(.heap(bytes: requested))
             }
         }
     }
@@ -145,6 +145,13 @@ public struct ScratchArena: ~Copyable, Sendable {
     public mutating func consumeUnregisteredBuffers() -> ArraySlice<any MTLBuffer> {
         let registered = exchange(&registeredSlabCount, with: slabs.count)
         return slabs[registered...].map(\.buffer)[...]
+    }
+
+    mutating func discardUnregisteredBuffers() {
+        slabs.removeSubrange(registeredSlabCount...)
+        modelHeap = nil
+        activeIndex = 0
+        activeOffset = 0
     }
 
     public mutating func reset() {

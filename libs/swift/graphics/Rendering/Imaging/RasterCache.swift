@@ -1,13 +1,15 @@
+internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
-internal import Containers
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
 public import Foundation
+public import Host
 internal import IOSurface
 public import ImageIO
 internal import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
 
@@ -56,10 +58,10 @@ public struct RasterRevision: Hashable, Sendable {
     let layout: StreamingPixelLayout
     private let renderRegion: @Sendable (CGRect) -> CIImage
 
-    public init(_ image: CIImage, metadata: CGImageMetadata? = nil, layout: StreamingPixelLayout? = nil) throws(RenderingError) {
+    public init(_ image: CIImage, metadata: CGImageMetadata? = nil, layout: StreamingPixelLayout? = nil, colorSpace: CGColorSpace? = nil) throws(RenderingError) {
         let (bounds, _, _) = try image.extent.finitePixelExtent()
-        self.init(id: ID(value: UUID()), bounds: bounds, colorSpace: image.colorSpace, layout: layout ?? (image.contentHeadroom > 1 ? .rgba16Float : .rgba8), metadata: metadata) { region in
-            image.cropped(to: region)
+        self.init(id: ID(value: UUID()), bounds: bounds, colorSpace: colorSpace ?? image.colorSpace, layout: layout ?? (image.contentHeadroom > 1 ? .rgba16Float : .rgba8), metadata: metadata) {
+            region in image.cropped(to: region)
         }
     }
 
@@ -96,16 +98,10 @@ public struct RasterRevision: Hashable, Sendable {
     func pixelBounds(in region: CGRect?) -> CGRect { region.map { $0.hasFinitePixels ? bounds.intersection($0.integral) : .null } ?? bounds }
 }
 
-public struct TileCoordinate: Hashable, Sendable {
+@MemberwiseInit(.public) public struct TileCoordinate: Hashable, Sendable {
     public let x: Int32
     public let y: Int32
-    public let level: UInt16
-
-    public init(x: Int32, y: Int32, level: UInt16 = 0) {
-        self.x = x
-        self.y = y
-        self.level = level
-    }
+    public var level: UInt16 = 0
 
     fileprivate var topLeftOrigin: (x: Int, y: Int) { (Int(x) * RasterSnapshot.tileDimension, Int(y) * RasterSnapshot.tileDimension) }
 }
@@ -158,7 +154,7 @@ public struct RasterSnapshot: Equatable, Sendable {
             let space = colorSpace ?? CGColorSpace(name: pixelFormat == .rgba16Float || pixelFormat == .rgba32Float ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.sRGB)
             let snapshot = Self(width: pixelWidth, height: pixelHeight, format: pixelFormat, bytesPerPixel: layout.bytes, colorSpace: space, tiles: [:])
             self = try snapshot.applying(tiles.mapValues(Patch.replace))
-        default: throw .init(.unmet(.parameters))
+        default: throw .unmet(.parameters)
         }
     }
 
@@ -198,7 +194,7 @@ public struct RasterSnapshot: Equatable, Sendable {
         let format: CIFormat =
             switch pixelFormat.bitmapFormat {
             case let format?: format
-            case nil: throw .init(.unmet(.pixelFormat(pixelFormat)))
+            case nil: throw .unmet(.pixelFormat(pixelFormat))
             }
         let size = extent(at: level)
         let (bounds, _, _) = try CGRect(x: 0, y: 0, width: size.width, height: size.height).finitePixelExtent()
@@ -224,11 +220,9 @@ public struct RasterSnapshot: Equatable, Sendable {
         let lastRow = Int32(exactly: ceil(topLeftRegion.maxY / dimension) - 1)
         return switch (firstColumn, lastColumn, firstRow, lastRow) {
         case (let left?, let right?, let top?, let bottom?) where right >= left && bottom >= top && Double(Int(right) - Int(left) + 1) * Double(Int(bottom) - Int(top) + 1) < Double(tiles.count):
-            (top...bottom).flatMap { y in
-                (left...right).compactMap { x in
-                    let coordinate = TileCoordinate(x: x, y: y, level: level)
-                    return tiles[coordinate].map { (coordinate, $0) }
-                }
+            product(top...bottom, left...right).compactMap { y, x in
+                let coordinate = TileCoordinate(x: x, y: y, level: level)
+                return tiles[coordinate].map { (coordinate, $0) }
             }
         default: tiles.compactMap { coordinate, tile in coordinate.level == level ? (coordinate, tile) : nil }
         }
@@ -300,7 +294,7 @@ public struct RasterSnapshot: Equatable, Sendable {
         case (true, true) where width == pixelWidth && height == pixelHeight && topLeftAligned.tiles.allSatisfy({ tiles[$0.key] == $0.value }): self
         case (true, true):
             Self(width: width, height: height, format: pixelFormat, bytesPerPixel: bytesPerPixel, colorSpace: colorSpace, tiles: tiles.merging(topLeftAligned.tiles) { _, incoming in incoming })
-        default: throw .init(.unmet(pixelFormat == topLeftAligned.pixelFormat ? .parameters : .pixelFormat(pixelFormat)))
+        default: throw .unmet(pixelFormat == topLeftAligned.pixelFormat ? .parameters : .pixelFormat(pixelFormat))
         }
     }
 
@@ -310,9 +304,9 @@ public struct RasterSnapshot: Equatable, Sendable {
         let count = data?.count ?? 0
         let capacity = Self.tileDimension * Self.tileDimension * bytesPerPixel
         return switch count {
-        case _ where !(0..<dimensions.width).contains(x) || !(0..<dimensions.height).contains(y): throw .init(.unmet(.region))
-        case (capacity + 1)...: throw .init(.unmet(.capacity(count, limit: capacity)))
-        case _ where !count.isMultiple(of: bytesPerPixel): throw .init(.unmet(.parameters))
+        case _ where !(0..<dimensions.width).contains(x) || !(0..<dimensions.height).contains(y): throw .unmet(.region)
+        case (capacity + 1)...: throw .unmet(.capacity(count, limit: capacity))
+        case _ where !count.isMultiple(of: bytesPerPixel): throw .unmet(.parameters)
         default: CGRect(x: 0, y: 0, width: min(Self.tileDimension, dimensions.width - x), height: min(Self.tileDimension, dimensions.height - y))
         }
     }
@@ -349,14 +343,18 @@ public struct RasterSnapshot: Equatable, Sendable {
         let rebased = Dictionary(grouping: tileSlices, by: \.coordinate).mapValues { fragments in
             let length = fragments.lazy.map { (Int($0.destination.maxY) - 1) * rowStride + Int($0.destination.maxX) * bytesPerPixel }.max() ?? 0
             var data = Data(count: length)
-            fragments.forEach { fragment in
-                let sourceStart = fragment.data.startIndex + Int(fragment.source.minY) * rowStride + Int(fragment.source.minX) * bytesPerPixel
-                let targetStart = Int(fragment.destination.minY) * rowStride + Int(fragment.destination.minX) * bytesPerPixel
-                let byteCount = Int(fragment.source.width) * bytesPerPixel
-                (0..<Int(fragment.source.height)).forEach { row in
-                    let source = sourceStart + row * rowStride
-                    let target = targetStart + row * rowStride
-                    data.replaceSubrange(target..<(target + byteCount), with: fragment.data[source..<(source + byteCount)])
+            unsafe data.withUnsafeMutableBytes { target in
+                fragments.forEach { fragment in
+                    let (width, height) = (Int(fragment.source.width) * bytesPerPixel, Int(fragment.source.height))
+                    let sourceStart = Int(fragment.source.minY) * rowStride + Int(fragment.source.minX) * bytesPerPixel
+                    let targetStart = Int(fragment.destination.minY) * rowStride + Int(fragment.destination.minX) * bytesPerPixel
+                    let (runs, length) = width == rowStride ? (1, width * height) : (height, width)
+                    unsafe fragment.data.withUnsafeBytes { source in
+                        (0..<runs).forEach { run in
+                            let bytes = unsafe source[(sourceStart + run * rowStride)...].prefix(length)
+                            unsafe UnsafeMutableRawBufferPointer(rebasing: target[(targetStart + run * rowStride)...].prefix(length)).copyMemory(from: UnsafeRawBufferPointer(rebasing: bytes))
+                        }
+                    }
                 }
             }
             return Tile(data: data, topLeftCoverage: fragments.map(\.destination))
@@ -374,14 +372,12 @@ public struct RasterSnapshot: Equatable, Sendable {
             case let overlap where overlap.hasFinitePixels:
                 let columns = (Int(overlap.minX) / dimension)...((Int(overlap.maxX) - 1) / dimension)
                 let rows = (Int(overlap.minY) / dimension)...((Int(overlap.maxY) - 1) / dimension)
-                return rows.flatMap { row in
-                    columns.map { column in
-                        let bounds = CGRect(x: column * dimension, y: row * dimension, width: dimension, height: dimension)
-                        let fragment = overlap.intersection(bounds)
-                        return TileSlice(
-                            coordinate: TileCoordinate(x: Int32(column), y: Int32(row), level: coordinate.level), source: fragment.offsetBy(dx: -shift.x, dy: -shift.y),
-                            destination: fragment.offsetBy(dx: -bounds.minX, dy: -bounds.minY), data: tile.data)
-                    }
+                return product(rows, columns).map { row, column in
+                    let bounds = CGRect(x: column * dimension, y: row * dimension, width: dimension, height: dimension)
+                    let fragment = overlap.intersection(bounds)
+                    return TileSlice(
+                        coordinate: TileCoordinate(x: Int32(column), y: Int32(row), level: coordinate.level), source: fragment.offsetBy(dx: -shift.x, dy: -shift.y),
+                        destination: fragment.offsetBy(dx: -bounds.minX, dy: -bounds.minY), data: tile.data)
                 }
             default: return []
             }
@@ -415,154 +411,92 @@ public final class RasterCache: Sendable {
         }
     }
 
-    private struct CacheEntry: Sendable {
-        let texture: any MTLTexture
-        let allocatedSize: Int
-        var pinned: Bool
-        var lastFrame: UInt64
-        var lastElapsed: Duration
-    }
-
-    private struct InFlightPrepare: Sendable {
+    private struct Preparation: Hashable, Sendable {
+        let key: RasterCacheKey
         let id: UUID
-        var pinned: Bool
-        var publishes: Bool = true
-        let task: Task<Result<any MTLTexture, RenderingError>, Never>
     }
 
-    private enum Preparation: Sendable {
-        case cached(any MTLTexture)
-        case pending(Task<Result<any MTLTexture, RenderingError>, Never>)
+    private struct Waiter: Sendable {
+        let preparation: Preparation
+        let pinned: Bool
+        let publishes: Bool
     }
 
     private struct CacheState {
-        var currentFrame: UInt64 = 0
-        var entries: [CacheTier: BoundedCache<RasterCacheKey, CacheEntry>]
-        var inFlightPrepares: [RasterCacheKey: InFlightPrepare] = [:]
-
-        var count: Int { entries.values.reduce(0) { count, tier in count + tier.count } }
-
-        mutating func removeEntries(where predicate: (RasterCacheKey, CacheEntry) -> Bool) { CacheTier.allCases.forEach { entries[$0]?.removeAll(where: predicate) } }
-
-        mutating func discardPublications(where predicate: (RasterCacheKey, InFlightPrepare) -> Bool) {
-            inFlightPrepares.keys.filter { key in inFlightPrepares[key].map { predicate(key, $0) } == true }.forEach { key in
-                inFlightPrepares[key]?.pinned = false
-                inFlightPrepares[key]?.publishes = false
-            }
-        }
-
-        mutating func touch(_ key: RasterCacheKey, at now: Duration, pinning: Bool = false) -> (any MTLTexture)? {
-            let frame = currentFrame
-            return entries[key.tier]?.touch(
-                key,
-                updating: { existing in
-                    var entry = existing
-                    entry.lastFrame = frame
-                    entry.lastElapsed = now
-                    entry.pinned = entry.pinned || pinning
-                    return entry
-                })?.texture
-        }
+        var textures: TieredCache<RasterCacheKey, any MTLTexture>
+        var waiters: [UUID: Waiter] = [:]
 
         mutating func insert(_ texture: any MTLTexture, for key: RasterCacheKey, pinned: Bool, at now: Duration) {
             let root = storage(of: texture) as? any MTLResource
             let surface = (root as? any MTLTexture)?.iosurface
             let cost = max(texture.allocatedSize, root?.allocatedSize ?? 0, root?.heap?.allocatedSize ?? 0, surface.map(IOSurfaceGetAllocSize) ?? 0)
-            entries[key.tier]?[key] = CacheEntry(texture: texture, allocatedSize: cost, pinned: pinned, lastFrame: currentFrame, lastElapsed: now)
+            textures.insert(texture, for: key, in: key.tier, cost: cost, isPinned: pinned, at: now)
         }
     }
 
-    private let frameTTL: UInt64
-    private let idleDuration: Duration
     private let editBakeDimensionLimit: Int
     private let elapsed: @Sendable () -> Duration
     private let state: Mutex<CacheState>
+    private let preparations = SharedTasks<Preparation, any MTLTexture, RenderingError>()
     private let pressure = PressureSubscription()
 
     public init<C: Clock<Duration>>(configuration: Configuration = .standard, clock: C = ContinuousClock()) {
         let start = clock.now
-        self.frameTTL = configuration.frameTTL
-        self.idleDuration = configuration.idleDuration
         self.editBakeDimensionLimit = configuration.maxEditBakeDimension
         self.elapsed = { start.duration(to: clock.now) }
-        let tier = BoundedCache<RasterCacheKey, CacheEntry>(capacity: configuration.maxEntriesPerTier, costLimit: configuration.maxBytesPerTier) { _, entry in (entry.allocatedSize, entry.pinned) }
-        self.state = Mutex(CacheState(entries: Dictionary(uniqueKeysWithValues: CacheTier.allCases.map { ($0, tier) })))
+        self.state = Mutex(CacheState(textures: TieredCache(configuration)))
         switch configuration.pressurePolicy {
         case .manual: ()
         case .automatic: observeSystemPressure()
         }
     }
 
-    public var count: Int { state.withLock { held in held.count } }
+    public var count: Int { state.withLock { held in held.textures.count } }
 
     // --- [LOOKUPS]
 
-    public func count(in tier: CacheTier) -> Int { state.withLock { held in held.entries[tier]?.count ?? 0 } }
+    public func count(in tier: CacheTier) -> Int { state.withLock { held in held.textures.count(in: tier) } }
 
     public func texture(for key: RasterCacheKey) -> (any MTLTexture)? {
         let now = elapsed()
-        return state.withLock { held in held.touch(key, at: now) }
+        return state.withLock { held in held.textures.read(key, in: key.tier, at: now) }
     }
 
     // --- [POPULATION]
 
     public func prepare(_ key: RasterCacheKey, pinned: Bool = false, commit: @escaping @Sendable () async throws(RenderingError) -> any MTLTexture) async throws(RenderingError) -> any MTLTexture {
         try RenderingError.checkCancellation()
-        let now = elapsed()
-        let preparation: Preparation = state.withLock { held in
-            switch held.touch(key, at: now, pinning: pinned) {
-            case let existing?: return .cached(existing)
-            case nil:
-                switch held.inFlightPrepares[key] {
-                case var existing?:
-                    existing.pinned = existing.pinned || pinned
-                    existing.publishes = true
-                    held.inFlightPrepares[key] = existing
-                    return .pending(existing.task)
-                case nil:
-                    let id = UUID()
-                    let task = Task {
-                        let outcome = await Result { () async throws(RenderingError) in
-                            let texture = try await commit()
-                            try Self.validate(texture, for: key)
-                            return texture
-                        }
-                        return finishPrepare(outcome, key: key, id: id)
-                    }
-                    held.inFlightPrepares[key] = InFlightPrepare(id: id, pinned: pinned, task: task)
-                    return .pending(task)
-                }
-            }
+        let (now, waiter) = (elapsed(), UUID())
+        let (cached, preparation) = state.withLock { held in
+            let cached = held.textures.read(key, in: key.tier, at: now, pinning: pinned)
+            let preparation = held.waiters.values.lazy.map(\.preparation).first { $0.key == key } ?? Preparation(key: key, id: waiter)
+            held.waiters[waiter] = cached == nil ? Waiter(preparation: preparation, pinned: pinned, publishes: true) : nil
+            return (cached, preparation)
         }
-        switch preparation {
-        case .cached(let texture): return texture
-        case .pending(let task):
-            let outcome = await task.value
-            try RenderingError.checkCancellation()
-            return try outcome.get()
+        defer { state.withLock { held in held.waiters[waiter] = nil } }
+        @Sendable func render() async throws(RenderingError) -> any MTLTexture {
+            let texture = try await commit()
+            try Self.validate(texture, for: key)
+            return publish(texture, from: preparation)
+        }
+        return switch cached {
+        case let cached?: cached
+        case nil: try await preparations.value(for: preparation, render)
         }
     }
 
-    private func finishPrepare(_ outcome: Result<any MTLTexture, RenderingError>, key: RasterCacheKey, id: UUID) -> Result<any MTLTexture, RenderingError> {
+    private func publish(_ texture: any MTLTexture, from preparation: Preparation) -> any MTLTexture {
         let now = elapsed()
-        let cached: (any MTLTexture)? = state.withLock { held in
-            switch held.inFlightPrepares[key] {
-            case let pending? where pending.id == id:
-                held.inFlightPrepares[key] = nil
-                switch outcome {
-                case .success(let texture) where pending.publishes:
-                    switch held.touch(key, at: now, pinning: pending.pinned) {
-                    case let existing?: return existing
-                    case nil:
-                        held.insert(texture, for: key, pinned: pending.pinned, at: now)
-                        return texture
-                    }
-                default: return nil
-                }
-            default: return nil
+        return state.withLock { held in
+            let publishing = held.waiters.values.filter { waiter in waiter.publishes && waiter.preparation == preparation }
+            let pinned = publishing.contains(where: \.pinned)
+            switch publishing.isEmpty ? texture : held.textures.read(preparation.key, in: preparation.key.tier, at: now, pinning: pinned) {
+            case let existing?: return existing
+            case nil:
+                held.insert(texture, for: preparation.key, pinned: pinned, at: now)
+                return texture
             }
         }
-        return cached.map(Result.success) ?? outcome
     }
 
     public func buildLanczosPyramid(from revision: RasterRevision, levels: Int, using queue: ImagingQueue) async throws(RenderingError) -> [any MTLTexture] {
@@ -573,20 +507,22 @@ public final class RasterCache: Sendable {
         var textures: [any MTLTexture] = []
         try await (0..<min(levels, descriptor.mipmapLevelCount)).async.forEach { level async throws(RenderingError) in
             let key = RasterCacheKey(tier: .lanczosPyramid, revision: revision.id, on: queue.device, color: queue.colorContract, level: level)
+            let larger = textures.last
             let texture = try await prepare(key) { () async throws(RenderingError) in
                 let width = max(1, baseWidth >> level)
                 let height = max(1, baseHeight >> level)
                 let scaled: CIImage
-                switch level {
-                case 0: scaled = source
-                default:
+                switch larger {
+                case nil: scaled = source
+                case let larger?:
+                    let space = try queue.colorContract.colorSpace(for: .working)
                     let filter = CIFilter.lanczosScaleTransform()
-                    filter.inputImage = source.clampedToExtent()
-                    filter.scale = Float(height) / Float(baseHeight)
-                    filter.aspectRatio = Float(width) / Float(baseWidth) / filter.scale
+                    filter.inputImage = try ImageTexture(larger, colorSpace: space, orientation: .downMirrored, alpha: .premultiplied).image().clampedToExtent()
+                    filter.scale = Float(height) / Float(larger.height)
+                    filter.aspectRatio = Float(width) / Float(larger.width) / filter.scale
                     switch filter.outputImage {
                     case let output?: scaled = output
-                    case nil: throw .init(.renderFailed(nil))
+                    case nil: throw .renderFailed(nil)
                     }
                 }
                 let target = try queue.makeTexture(width: width, height: height, role: .working)
@@ -621,35 +557,25 @@ public final class RasterCache: Sendable {
 
     @discardableResult public func advanceFrame() -> Int {
         let now = elapsed()
-        return state.withLock { held in
-            held.currentFrame &+= 1
-            return evictExpired(in: &held, now: now)
-        }
+        return state.withLock { held in held.textures.advanceFrame(at: now) }
     }
 
     @discardableResult public func sweepExpired() -> Int {
         let now = elapsed()
-        return state.withLock { held in evictExpired(in: &held, now: now) }
-    }
-
-    private func evictExpired(in held: inout CacheState, now: Duration) -> Int {
-        let currentFrame = held.currentFrame
-        let before = held.count
-        held.removeEntries { _, entry in !entry.pinned && (currentFrame &- entry.lastFrame >= frameTTL || now - entry.lastElapsed >= idleDuration) }
-        return before - held.count
+        return state.withLock { held in held.textures.removeExpired(at: now) }
     }
 
     public func invalidate(_ revision: RasterRevision, tier: CacheTier? = nil) {
         state.withLock { held in
             let matches: (RasterCacheKey) -> Bool = { key in key.revision == revision.id && (tier == nil || key.tier == tier) }
-            held.removeEntries { key, _ in matches(key) }
-            held.inFlightPrepares = held.inFlightPrepares.filter { key, _ in !matches(key) }
+            held.textures.removeAll(where: matches)
+            held.waiters = held.waiters.filter { _, waiter in !matches(waiter.preparation.key) }
         }
     }
 
     // --- [MEMORY_PRESSURE]
 
-    public func observeSystemPressure() { observePressure(MemoryPressure.systemLevels()) }
+    public func observeSystemPressure() { observePressure(MemoryPressure.levels().filter { level in level > .normal }) }
 
     @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
         pressure.observe(levels) { [weak self] level in self?.applyMemoryPressure(level) }
@@ -657,17 +583,10 @@ public final class RasterCache: Sendable {
 
     @discardableResult public func applyMemoryPressure(_ level: MemoryPressure) -> Int {
         state.withLock { held in
-            let initialCount = held.count
-            held.removeEntries { key, entry in !Self.shouldRetain(tier: key.tier, pinned: entry.pinned, under: level) }
-            held.discardPublications { key, entry in !Self.shouldRetain(tier: key.tier, pinned: entry.pinned, under: level) }
-            return initialCount - held.count
-        }
-    }
-
-    private static func shouldRetain(tier: CacheTier, pinned: Bool, under level: MemoryPressure) -> Bool {
-        switch level {
-        case .critical: pinned
-        case .warning: pinned || (tier != .viewportLayer && tier != .postCrop)
+            held.waiters = held.waiters.mapValues { waiter in
+                Waiter(preparation: waiter.preparation, pinned: waiter.pinned, publishes: waiter.publishes && waiter.preparation.key.tier.isKept(under: level, isPinned: waiter.pinned))
+            }
+            return held.textures.release(under: level)
         }
     }
 

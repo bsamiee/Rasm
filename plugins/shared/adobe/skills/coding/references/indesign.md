@@ -102,25 +102,14 @@ Throws inside an undo step roll back every change across open documents and reco
 |  [05]   | Rolled-back read       | ExtendScript source text around throwing function `doScript`        |
 |  [06]   | Write from script      | Top-level function `doScript` under `ENTIRE_SCRIPT`                 |
 
-`runInUndoStep` takes a synchronous body inside a UXP script, a nested step, or a plugin callback an ExtendScript `doScript` call wraps. Its throw triggers host rollback, `outcome` keeps the typed failure, and documents the body opened close on failure:
+`commitStep` takes a synchronous body inside a UXP script, a nested step, or a plugin callback an ExtendScript `doScript` call wraps. Its throw triggers host rollback, `commit` keeps the typed failure the host replaces with its own, and documents the body opened close on failure:
 
 ```ts
-const runInUndoStep = Effect.fn('InDesign.runInUndoStep')(function* <A, E, R>(label: string, body: Effect.Effect<A, E, R>) {
+const commitStep = Effect.fn('InDesign.commitStep')(function* <A, E, R>(label: string, body: Effect.Effect<A, E, R>) {
     const { app, SaveOptions, ScriptLanguage, UndoModes, UserInteractionLevels } = yield* InDesign;
-    const services = yield* Effect.context<R>();
-    const outcome = yield* Deferred.make<A, E>();
-    const refused = HostError.refused(label);
     const opened = app.documents.everyItem().id;
-    const settle = (error: HostError) =>
-        Effect.flatMap(Deferred.poll(outcome), (done) => Effect.flatten(Effect.fromOption(done, () => error)));
-    const step = body.pipe(Deferred.into(outcome), Effect.andThen(Deferred.await(outcome)), Effect.asVoid);
     yield* preserve(app.scriptPreferences, { userInteractionLevel: UserInteractionLevels.NEVER_INTERACT });
-    return yield* Effect.try({
-        try: () => app.doScript(() => Effect.runSyncWith(services)(step), ScriptLanguage.UXPSCRIPT, [], UndoModes.ENTIRE_SCRIPT, label),
-        catch: refused,
-    }).pipe(
-        Effect.catch((error) => Effect.andThen(settle(error), Effect.fail(error))),
-        Effect.andThen(() => settle(refused())),
+    return yield* commit(label, (run) => app.doScript(run, ScriptLanguage.UXPSCRIPT, [], UndoModes.ENTIRE_SCRIPT, label), body).pipe(
         Effect.onError(() =>
             Effect.forEach(
                 Array.difference(app.documents.everyItem().id, opened),
@@ -132,7 +121,7 @@ const runInUndoStep = Effect.fn('InDesign.runInUndoStep')(function* <A, E, R>(la
 }, Effect.scoped);
 ```
 
-- Bodies that await throw `Cause.AsyncFiberError` out of `Effect.runSyncWith` while their fiber runs on, so interrupt `error.fiber` before it edits outside the step
+- `commit` interrupts a body that awaits and refuses it, so no edit lands after its step closed
 - Nested `doScript` calls act as savepoints inside their outer step, where `document.undo()` throws
 - `document.undoHistory` lists step names newest first
 - Throws rolling back plugin steps log `Uncaught JS Exception` at error in UXP logs; script steps log none

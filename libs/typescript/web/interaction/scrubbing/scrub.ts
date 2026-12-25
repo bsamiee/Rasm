@@ -1,147 +1,212 @@
-import { Array, Duration, Option, Record, Schema, Stream } from 'effect';
+import { Array, Data, Duration, Option, Record, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Move } from '#/pointer/move';
-import { NumericScale } from '#/scrubbing/scale';
+import { Wheel } from '#/scroll/wheel';
+import { NumericScale } from '#/scrubbing/numeric-scale';
 import { track } from '#/track';
 import { withLatest } from '#/with-latest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const settle = Duration.millis(100);
-
-const arrows: Record.ReadonlyRecord<string, readonly [steps: number, along?: 'text']> = { ArrowRight: [1, 'text'], ArrowLeft: [-1, 'text'], ArrowUp: [1], ArrowDown: [-1], PageUp: [10], PageDown: [-10] };
+const keys: Record.ReadonlyRecord<string, { readonly axis: typeof Wheel.Axis.Type; readonly sign: number; readonly to?: 'page' | 'end' }> = {
+    ArrowRight: { axis: 'inline', sign: 1 },
+    ArrowLeft: { axis: 'inline', sign: -1 },
+    ArrowUp: { axis: 'block', sign: 1 },
+    ArrowDown: { axis: 'block', sign: -1 },
+    PageUp: { axis: 'block', sign: 1, to: 'page' },
+    PageDown: { axis: 'block', sign: -1, to: 'page' },
+    End: { axis: 'inline', sign: 1, to: 'end' },
+    Home: { axis: 'inline', sign: -1, to: 'end' },
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Args = Schema.Struct({
-    value: Schema.Finite,
-    scale: NumericScale,
-    axis: Schema.optional(Schema.Literals(['inline', 'block'])),
-    travel: Schema.optional(Schema.Finite),
+const Channel = { value: Schema.Finite, scale: NumericScale };
+
+const Feel = Schema.Struct({
+    pixelSensitivity: Schema.optional(Schema.Finite),
+    threshold: Schema.optional(Schema.Finite),
     fine: Schema.optional(Schema.Finite),
     coarse: Schema.optional(Schema.Finite),
-    wheel: Schema.optional(Schema.Boolean),
+    inverted: Schema.optional(Schema.Boolean),
+    wheel: Schema.optional(Schema.Literals([...Wheel.Axis.literals, 'both'])),
+    settle: Schema.optional(Schema.Duration),
     disabled: Schema.optional(Schema.Boolean),
 });
 
-const Event = UiSchema.TaggedEnum({ Changed: { value: Schema.Finite }, Committed: { value: Schema.Finite, from: Schema.Finite }, Reverted: { value: Schema.Finite } });
+const Args = Schema.Struct({ ...Channel, axis: Schema.optional(Wheel.Axis), ...Feel.fields });
 
-interface Edit {
-    readonly from: number;
-    readonly sent: readonly [number, ...number[]];
-    readonly base: number;
-    readonly anchor: number;
-    readonly along: number;
-    readonly rate: number;
-    readonly lost: boolean;
+const PlaneArgs = Schema.Struct({ ...Struct.Record(Wheel.Axis.literals, Schema.Struct(Channel)), ...Feel.fields });
+
+const Values = Schema.Struct(Struct.Record(Wheel.Axis.literals, Schema.Finite));
+
+const Event = UiSchema.TaggedEnum({ Updated: { value: Schema.Finite }, Committed: { value: Schema.Finite, from: Schema.Finite }, Reverted: { value: Schema.Finite } });
+
+const PlaneEvent = UiSchema.TaggedEnum({ Updated: Values.fields, Committed: { ...Values.fields, from: Values }, Reverted: Values.fields });
+
+type Channels<Key extends string> = Record.ReadonlyRecord<Key, { readonly value: number; readonly scale: NumericScale; readonly axis: typeof Wheel.Axis.Type }>;
+
+interface Report<Key extends string, Out> {
+    readonly Updated: (values: Record.ReadonlyRecord<Key, number>) => Out;
+    readonly Committed: (values: Record.ReadonlyRecord<Key, number>, from: Record.ReadonlyRecord<Key, number>) => Out;
+    readonly Reverted: (values: Record.ReadonlyRecord<Key, number>) => Out;
 }
 
-interface Turn {
-    readonly sent: readonly number[];
-    readonly rest: number;
-    readonly from?: number | undefined;
+class Edit extends Data.Class<{ readonly origin: number; readonly sentValues: readonly number[]; readonly base: number; readonly anchor: number; readonly along: number; readonly rate: number; readonly isOverridden: boolean }> {
+    static readonly begin = (value: number, rate = 1): Edit => new Edit({ origin: value, sentValues: [value], base: value, anchor: 0, along: 0, rate, isOverridden: false });
+
+    shown(value: number): number {
+        return this.sentValues.includes(value) ? (this.sentValues.at(-1) ?? value) : value;
+    }
+
+    from(value: number): number {
+        return this.isOverridden || !this.sentValues.includes(value) ? value : this.origin;
+    }
+
+    write(value: number, next: number): Edit {
+        return new Edit({ ...this, sentValues: [value, ...this.sentValues.slice(this.sentValues.indexOf(value) + 1), next] });
+    }
+
+    drag(along: number, rate: number, { value, scale }: { readonly value: number; readonly scale: NumericScale }): Edit {
+        const { base, anchor } = rate === this.rate ? this : { base: this.shown(value), anchor: this.along };
+        const steps = (along - anchor) * rate;
+        const next = rate < 1 ? scale.advance(base, steps) : scale.drag(base, steps);
+        return this.isOverridden || !this.sentValues.includes(value) ? new Edit({ ...this, isOverridden: true }) : new Edit({ ...this.write(value, next), base, anchor, along, rate });
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rateOf = ({ fine = 0.1, coarse = 10 }: typeof Args.Type, { shift, alt }: { readonly shift: boolean; readonly alt: boolean }) => (shift === alt ? 1 : Number(shift) * coarse + Number(alt) * fine);
+const rateOf = ({ fine = 0.1, coarse = 10 }: typeof Feel.Type, { shift, alt }: { readonly shift: boolean; readonly alt: boolean }) => (shift === alt ? 1 : Number(shift) * coarse + Number(alt) * fine);
 
-const latest = (sent: readonly number[], value: number) => (sent.includes(value) ? (sent.at(-1) ?? value) : value);
+const settleOf = ({ settle = Duration.millis(100) }: typeof Feel.Type) => settle;
 
-const pending = (sent: readonly number[], value: number, next: number): readonly [number, ...number[]] => [value, ...sent.slice(sent.indexOf(value) + 1), next];
+const limitOf = ({ highest, lowest }: NumericScale, sign: number) => (sign > 0 ? highest : lowest);
 
-const begin = (value: number, rate: number): Edit => ({ from: value, sent: [value], base: value, anchor: 0, along: 0, rate, lost: false });
+const isSame = Record.makeEquivalence<string, number>(Object.is);
 
-const drag = (edit: Edit, along: number, rate: number, { value, scale }: typeof Args.Type) => {
-    const shown = latest(edit.sent, value);
-    const { base, anchor } = rate === edit.rate ? edit : { base: shown, anchor: edit.along };
-    const steps = (along - anchor) * rate;
-    const next = rate < 1 ? scale.advance(base, steps) : scale.drag(base, steps);
-    const lost = edit.lost || !edit.sent.includes(value);
-    return lost ? { edit: { ...edit, lost }, emit: [] } : { edit: { ...edit, base, anchor, along, rate, sent: pending(edit.sent, value, next) }, emit: next === shown ? [] : [Event.Changed({ value: next })] };
-};
+const scrub = <Now extends typeof Feel.Type, Key extends string, Out>(node: HTMLElement, args: Now, changes: Stream.Stream<Now>, channelsOf: (now: Now) => Channels<Key>, report: Report<Key, Out>): Stream.Stream<Out> => {
+    interface Held {
+        readonly edits: Record.ReadonlyRecord<Key, Edit>;
+        readonly at: number;
+        readonly turning: boolean;
+    }
+    type Step = (held: Held, now: Now) => readonly [Held, readonly Out[]];
+    const step = (held: Held, emit: readonly Out[] = []): readonly [Held, readonly Out[]] => [held, emit];
+    const aimed = (now: Now, axis: typeof Wheel.Axis.Type) => {
+        const channels = Record.values(channelsOf(now));
+        return Array.findFirst(channels, (channel) => channels.length === 1 || channel.axis === axis);
+    };
+    const begin = (now: Now, at: number, rate?: number): Held => ({ edits: Record.map(channelsOf(now), ({ value }) => Edit.begin(value, rate)), at, turning: false });
+    const shown = ({ edits }: Held, now: Now) => Record.map(channelsOf(now), ({ value }, key) => edits[key].shown(value));
+    const edited = (held: Held, now: Now, edit: (edit: Edit, channel: Channels<Key>[Key]) => Edit): Held => ({ ...held, edits: Record.map(channelsOf(now), (channel, key) => edit(held.edits[key], channel)) });
+    const moved = (held: Held, next: Held, now: Now) => {
+        const values = shown(next, now);
+        return isSame(values, shown(held, now)) ? [] : [report.Updated(values)];
+    };
+    const ended = (held: Held, now: Now, write: Report<Key, Out>['Committed']) => {
+        const values = shown(held, now);
+        const from = Record.map(channelsOf(now), ({ value }, key) => held.edits[key].from(value));
+        return isSame(values, from) ? [] : [write(values, from)];
+    };
+    const written = (held: Held, now: Now, axis: typeof Wheel.Axis.Type, next: (value: number, scale: NumericScale) => number) => {
+        const aim = aimed(now, axis);
+        return edited(held, now, (edit, channel) => (Option.exists(aim, (other) => other.axis === channel.axis) ? edit.write(channel.value, next(edit.shown(channel.value), channel.scale)) : edit));
+    };
 
-const press = (node: Element, turn: Turn, { key, shiftKey, altKey }: KeyboardEvent, args: typeof Args.Type) => {
-    const { scale, value } = args;
-    const sign = node.matches(':dir(rtl)') ? -1 : 1;
-    const from = latest(turn.sent, value);
-    return Record.get(arrows, key).pipe(
-        Option.map(([steps, along]) => scale.advance(from, steps * (along === undefined ? 1 : sign) * rateOf(args, { shift: shiftKey, alt: altKey }))),
-        Option.orElse(() => Option.flatMap(Record.get<string, number | undefined>({ Home: scale.minimum, End: scale.maximum }, key), Option.fromUndefinedOr)),
-        Option.map((next) => ({ state: { ...turn, sent: pending(turn.sent, value, next) }, emit: next === from ? [] : [Event.Changed({ value: next }), Event.Committed({ value: next, from })], take: true, after: settle })),
-        Option.getOrUndefined,
-    );
-};
+    const pressed = (event: KeyboardEvent, latest: Now) => {
+        const { key, shiftKey, altKey, timeStamp } = event;
+        const mirrored = node.matches(':dir(rtl)') ? -1 : 1;
+        const isOurs = latest.disabled !== true && event.composedPath()[0] === node && !(event.ctrlKey || event.metaKey);
+        return Record.get(keys, key).pipe(
+            Option.filter(({ axis, sign, to }) => isOurs && (to !== 'end' || Option.exists(aimed(latest, axis), ({ scale }) => Number.isFinite(limitOf(scale, sign))))),
+            Option.map(({ axis, sign, to }) => {
+                const press: Step = (last, now) => {
+                    const held = timeStamp - last.at > Duration.toMillis(settleOf(now)) ? begin(now, timeStamp) : { ...last, at: timeStamp };
+                    const steps = sign * (to === 'page' ? (now.coarse ?? 10) : 1) * (axis === 'inline' ? mirrored : 1) * rateOf(now, { shift: shiftKey, alt: altKey });
+                    const next = written(held, now, axis, (value, scale) => (to === 'end' ? limitOf(scale, sign) : scale.advance(value, steps)));
+                    const values = shown(next, now);
+                    const from = shown(held, now);
+                    return step(next, isSame(values, from) ? [] : [report.Updated(values), report.Committed(values, from)]);
+                };
+                return { state: undefined, emit: [press], consume: true };
+            }),
+            Option.getOrUndefined,
+        );
+    };
 
-const notches = (event: WheelEvent, delta: number) => {
-    const reported = Math.abs(Number(Reflect.get(event, delta === event.deltaX ? 'wheelDeltaX' : 'wheelDeltaY') ?? 0)) / 120;
-    return event.deltaMode === WheelEvent.DOM_DELTA_PIXEL && !(Number.isInteger(reported) && reported > 0) ? 0 : Math.max(1, reported);
-};
-
-const roll = (node: Element, turn: Turn, event: WheelEvent, args: typeof Args.Type) => {
-    const { scale, value, travel = 4 } = args;
-    const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY);
-    const delta = sideways ? event.deltaX : event.deltaY;
-    const notched = notches(event, delta);
-    const direction = sideways && !node.matches(':dir(rtl)') ? 1 : -1;
-    const steps = Math.sign(delta) * direction * (notched === 0 ? Math.abs(delta) / (travel * 4) : notched) * (event.altKey ? rateOf(args, { shift: false, alt: true }) : 1);
-    const from = latest(turn.sent, value);
-    const total = turn.rest + steps;
-    const whole = event.altKey ? total : Math.trunc(total);
-    const next = scale.advance(from, whole);
-    const moves = turn.from !== undefined || scale.canMove(from, steps);
-    return moves && steps !== 0 ? { state: { sent: pending(turn.sent, value, next), rest: total - whole, from: turn.from ?? from }, emit: next === from ? [] : [Event.Changed({ value: next })], take: true, after: settle } : undefined;
-};
-
-const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<typeof Event.Type> => {
-    const options = ({ axis = 'inline', disabled }: typeof Args.Type) => ({ axis, threshold: 3, disabled });
-    const drags = withLatest(args, changes, Move.stream(node, options(args), Stream.map(changes, options))).pipe(
-        Stream.mapAccum(
-            () => begin(args.value, 1),
-            (edit, [event, now]) =>
-                Move.Event.matchOrElse(
-                    event,
-                    {
-                        Started: (held) => [begin(now.value, rateOf(now, held)), Array.empty<typeof Event.Type>()] as const,
-                        Moved: ({ offset, ...held }) => {
-                            const next = drag(edit, (now.axis === 'block' ? -offset.block : offset.inline) / (now.travel ?? 4), rateOf(now, held), now);
-                            return [next.edit, next.emit] as const;
+    const moveOf = (now: Now): typeof Move.Args.Type => {
+        const [only, ...others] = Record.values(channelsOf(now));
+        return { axis: others.length === 0 ? only?.axis : undefined, threshold: now.threshold, disabled: now.disabled };
+    };
+    const drags = Move.stream(node, moveOf(args), Stream.map(changes, moveOf)).pipe(
+        Stream.map(
+            (event): Step =>
+                (held, now) =>
+                    Move.Event.matchOrElse(
+                        event,
+                        {
+                            Started: ({ time, ...by }) => step(begin(now, time, rateOf(now, by))),
+                            Moved: ({ offset, time, ...by }) => {
+                                const along = { inline: offset.inline, block: -offset.block };
+                                const next = edited({ ...held, at: time }, now, (edit, channel) => edit.drag(((now.inverted === true ? -1 : 1) * along[channel.axis]) / (now.pixelSensitivity ?? 4), rateOf(now, by), channel));
+                                return step(next, moved(held, next, now));
+                            },
+                            Ended: () => step(held, ended(held, now, report.Committed)),
+                            Cancelled: () =>
+                                step(
+                                    held,
+                                    ended(held, now, (_, from) => report.Reverted(from)),
+                                ),
                         },
-                        Ended: () => {
-                            const value = latest(edit.sent, now.value);
-                            return [edit, edit.lost || value === edit.from ? [] : [Event.Committed({ value, from: edit.from })]] as const;
-                        },
-                        Cancelled: () => [edit, edit.lost ? [] : [Event.Reverted({ value: edit.from })]] as const,
-                    },
-                    () => [edit, []] as const,
-                ),
+                        () => step(held),
+                    ),
         ),
     );
-    const turns = track<typeof Args.Type, Turn, typeof Event.Type>(
-        {
-            initial: { sent: [], rest: 0 },
-            listeners: [
-                [
-                    node,
-                    {
-                        keydown: (turn, event, now) => (now.disabled !== true && event.target === node && !(event.ctrlKey || event.metaKey) ? press(node, turn, event, now) : undefined),
-                        wheel: (turn, event, now) => (now.wheel === true && now.disabled !== true && !event.ctrlKey && node.matches(':focus-within') ? roll(node, turn, event, now) : undefined),
-                    },
-                    { capture: true, passive: false },
-                ],
-            ],
-            elapsed: ({ sent, from }, { value }) => {
-                const reached = latest(sent, value);
-                return { state: { sent: [], rest: 0 }, emit: from === undefined || from === reached ? [] : [Event.Committed({ value: reached, from })] };
-            },
-        },
-        args,
-        changes,
+
+    const wheelOf = (now: Now): typeof Wheel.Args.Type => {
+        const axes = Wheel.Axis.literals.filter((axis) => now.disabled !== true && (now.wheel === 'both' || now.wheel === axis));
+        const towards = axes.flatMap((axis) =>
+            Option.match(aimed(now, axis), { onNone: () => [], onSome: ({ value, scale }) => [...(scale.canMove(value, 1) ? [axis === 'inline' ? ('inline-end' as const) : ('block-start' as const)] : []), ...(scale.canMove(value, -1) ? [axis === 'inline' ? ('inline-start' as const) : ('block-end' as const)] : [])] }),
+        );
+        return { towards, gap: settleOf(now), focused: true };
+    };
+    const turns = Wheel.stream(node, wheelOf(args), Stream.map(changes, wheelOf)).pipe(
+        Stream.map(
+            (event): Step =>
+                (last, now) =>
+                    Wheel.Event.match(event, {
+                        Moved: ({ axis, steps, by, alt, time }) => {
+                            const held = last.turning ? { ...last, at: time } : { ...begin(now, time), turning: true };
+                            const count = (axis === 'block' ? -1 : 1) * (alt ? steps * rateOf(now, { shift: false, alt }) : by);
+                            const next = written(held, now, axis, (value, scale) => scale.advance(value, count));
+                            return step(next, moved(held, next, now));
+                        },
+                        Ended: () => step({ ...last, turning: false }, last.turning ? ended(last, now, report.Committed) : []),
+                    }),
+        ),
     );
-    return Stream.merge(drags, turns);
+
+    const presses = track<Now, undefined, Step>({ initial: undefined, listeners: [[node, { keydown: (_, event, now) => pressed(event, now) }, { capture: true }]] }, args, changes);
+    return withLatest(args, changes, Stream.mergeAll<Step, never, never>([drags, turns, presses], { concurrency: 'unbounded' })).pipe(
+        Stream.mapAccum(
+            () => begin(args, -Infinity),
+            (held, [apply, now]) => apply(held, now),
+        ),
+    );
 };
 
-const Scrub = Object.assign(Mount.makeStream('Scrub', { args: Args }, stream), { Args, Event, stream });
+const line = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<typeof Event.Type> =>
+    scrub<typeof Args.Type, 'value', typeof Event.Type>(node, args, changes, ({ value, scale, axis = 'inline' }) => ({ value: { value, scale, axis } }), { Updated: Event.Updated, Committed: ({ value }, { value: from }) => Event.Committed({ value, from }), Reverted: Event.Reverted });
+
+const plane = (node: HTMLElement, args: typeof PlaneArgs.Type, changes: Stream.Stream<typeof PlaneArgs.Type> = Stream.succeed(args)): Stream.Stream<typeof PlaneEvent.Type> =>
+    scrub<typeof PlaneArgs.Type, typeof Wheel.Axis.Type, typeof PlaneEvent.Type>(node, args, changes, ({ inline, block }) => ({ inline: { ...inline, axis: 'inline' }, block: { ...block, axis: 'block' } }), {
+        Updated: PlaneEvent.Updated,
+        Committed: (values, from) => PlaneEvent.Committed({ ...values, from }),
+        Reverted: PlaneEvent.Reverted,
+    });
+
+const Scrub = Object.assign(Mount.makeStream('Scrub', { args: Args }, line), { Args, Event, rate: rateOf, stream: line, Plane: Object.assign(Mount.makeStream('Scrub.Plane', { args: PlaneArgs }, plane), { Args: PlaneArgs, Event: PlaneEvent, stream: plane }) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

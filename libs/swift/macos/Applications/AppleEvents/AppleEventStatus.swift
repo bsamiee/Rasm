@@ -1,10 +1,18 @@
 public import CoreServices.AE
 public import Encoding
-internal import Foundation
+public import Foundation
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@ErrorStorage(OSStatus.self, domain: NSOSStatusErrorDomain) public struct AppleEventStatus: StatusCode {
+@MemberwiseInit(.public) public struct AppleEventStatus: StatusCode {
+    public static let errorDomain = NSOSStatusErrorDomain
+
+    @Init(label: "_") public let code: OSStatus
+    @Init(default: nil) public let cause: NSError?
+
+    public var errorUserInfo: [String: Any] { [NSLocalizedDescriptionKey: name].merging(cause.map { [NSUnderlyingErrorKey: $0] } ?? [:]) { name, _ in name } }
+
     public var name: String {
         switch code {
         case noErr: "noErr"

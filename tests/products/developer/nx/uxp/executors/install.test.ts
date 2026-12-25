@@ -38,7 +38,7 @@ const it = Workspace.it
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('installs the plugin, registers it with each host it names that UXP serves, and removes its earlier UXP and CEP folders', async ({ workspace, adobe }) => {
-    vi.spyOn(console, 'log').mockReturnValue(undefined);
+    const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
     const oldExternal = join(adobe, 'UXP', 'Plugins', 'External', 'com.example.suite_1.0.0');
     const oldCep = join(adobe, 'CEP', 'extensions', 'com.example.suite');
     const neighbor = join(adobe, 'UXP', 'Plugins', 'External', 'com.example.suite_extra_1.0.0');
@@ -58,10 +58,11 @@ it('installs the plugin, registers it with each host it names that UXP serves, a
 
     expect([readFileSync(join(installedTarget, 'main.js'), 'utf-8'), existsSync(oldExternal), existsSync(oldCep), existsSync(illustratorRegistry), existsSync(neighbor)]).toStrictEqual(['module.exports = 2;\n', false, false, false, true]);
     expect(Schema.decodeSync(Registry)(readFileSync(indesignRegistry, 'utf-8')).plugins).toStrictEqual([{ pluginId: 'com.example.suite', path: '$localPlugins/External/com.example.suite_2.0.0', status: 'enabled', versionString: '2.0.0', hostMinVersion: '20.0.0' }]);
+    expect(log.mock.calls).toStrictEqual([[`installed: ${join(workspace.root, 'suite')} -> ${installedTarget}`]]);
 });
 
 it('installs the .uxpaddon its build writes beside the plugin at the root of the installed folder', async ({ workspace, adobe }) => {
-    vi.spyOn(console, 'log').mockReturnValue(undefined);
+    const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
     const graph = await workspace
         .write({
             '.gitignore': '.artifacts\n',
@@ -78,4 +79,5 @@ it('installs the .uxpaddon its build writes beside the plugin at the root of the
     const installedTarget = join(adobe, 'UXP', 'Plugins', 'External', 'com.example.panel_1.2.3');
 
     expect(readFileSync(join(installedTarget, 'native.uxpaddon', 'bin.node'), 'utf-8')).toBe('binary');
+    expect(log.mock.calls).toStrictEqual([[`installed: ${join(workspace.root, '.artifacts/vite/panel')} -> ${installedTarget}`]]);
 });

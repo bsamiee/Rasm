@@ -1,8 +1,7 @@
 import { join, parse } from 'node:path';
-import { Array, Cause, Codegen, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Codegen, Effect, FileSystem, Function, Option, Order, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Xml, Yaml } from 'effect/encoding';
 import type { PatternData } from 'justif/hyphenate/liang';
-import { type DefaultTreeAdapterTypes, defaultTreeAdapter, parseFragment } from 'parse5';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -93,8 +92,8 @@ const hyphenation = Effect.fnUntraced(function* ({ data }: { readonly data: stri
     const keys = new Map(chosen.map(({ tag, key }) => [tag, key]));
     const taken = new Set(keys.values());
     const named = yield* fs.readFileString(at('mappings', 'codemapping.xml')).pipe(
-        Effect.flatMap((xml) => Stream.make(xml).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['code-mappings', 'code-mapping'])), Stream.runCollect)),
-        Effect.flatMap(Effect.forEach(({ attributes }) => decodeCodeMapping(attributes))),
+        Effect.flatMap((xml) => Effect.fromResult(Xml.parse(xml))),
+        Effect.flatMap((root) => Effect.forEach(Xml.children(root, 'code-mapping'), ({ attributes }) => decodeCodeMapping(attributes))),
         Effect.flatMap(
             Effect.filterMapEffect(
                 Effect.fnUntraced(function* ({ code, 'fop-code': fop }) {
@@ -138,48 +137,24 @@ const codePoints = (text: string) =>
 
 const character = (text: string) => String.fromCodePoint(...codePoints(text));
 
-const descendants = (node: DefaultTreeAdapterTypes.ParentNode): readonly DefaultTreeAdapterTypes.Element[] => defaultTreeAdapter.getChildNodes(node).flatMap((child) => (defaultTreeAdapter.isElementNode(child) ? [child, ...descendants(child)] : []));
-
-const text = (node: DefaultTreeAdapterTypes.ParentNode): string => defaultTreeAdapter.getChildNodes(node).map(childText).join('');
-
-const childText = Match.type<DefaultTreeAdapterTypes.ChildNode>().pipe(
-    Match.when(defaultTreeAdapter.isTextNode, defaultTreeAdapter.getTextNodeContent),
-    Match.when(defaultTreeAdapter.isElementNode, text),
-    Match.orElse(() => ''),
-);
-
 const entry = ({ lspace: [lspace], rspace: [rspace], properties }: typeof Row.Type) => ({ lspace, rspace, ...Record.fromIterableWith(OPERATOR_PROPERTIES, (property) => [property, properties.split(' ').includes(property)] as const) });
 
 const table = <Fields extends Schema.Struct.Fields>(data: string, file: string, row: Schema.Struct<Fields>) =>
     read(data, 'mathml-core', 'tables', file).pipe(
         Effect.flatMap((html) =>
             Effect.fromOption(
-                Array.findFirst(
-                    descendants(parseFragment(html))
-                        .filter((element) => defaultTreeAdapter.getTagName(element) === 'table')
-                        .map((found) =>
-                            descendants(found)
-                                .filter((element) => defaultTreeAdapter.getTagName(element) === 'tr')
-                                .map((tr) => defaultTreeAdapter.getChildNodes(tr).filter(defaultTreeAdapter.isElementNode).map(text))
-                                .filter(Array.isArrayNonEmpty<string>),
-                        )
-                        .filter(Array.isArrayNonEmpty),
-                    (rows) => Struct.keys(row.fields).every((field) => Array.headNonEmpty(rows).some((name) => name.toLowerCase() === field)),
-                ),
-            ),
-        ),
-        Effect.flatMap((rows) =>
-            Effect.forEach(Array.tailNonEmpty(rows), (cells) =>
-                Schema.decodeUnknownEffect(row)(
-                    Record.fromEntries(
-                        Array.zip(
-                            Array.headNonEmpty(rows).map((name) => name.toLowerCase()),
-                            cells,
-                        ),
+                Array.findFirst(html.matchAll(/<table.+?<\/table>/gsv), ([markup]) =>
+                    Xml.parse(markup.replaceAll(/[&<](?![#\/a-z])/gv, (mark) => `&#${mark.charCodeAt(0)};`)).pipe(
+                        Result.getSuccess,
+                        Option.map((root) => Xml.children(root, 'tr').map((tr) => Xml.children(tr, '*').map(Xml.text))),
+                        Option.filter(Array.isArrayNonEmpty),
+                        Option.map(([names, ...rows]) => ({ names: names.map((name) => name.toLowerCase()), rows })),
+                        Option.filter(({ names }) => Struct.keys(row.fields).every((field) => names.includes(field))),
                     ),
                 ),
             ),
         ),
+        Effect.flatMap(({ names, rows }) => Effect.forEach(rows, (cells) => Schema.decodeUnknownEffect(row)(Record.fromEntries(Array.zip(names, cells))))),
     );
 
 const operatorDictionary = Effect.fnUntraced(function* ({ data }: { readonly data: string }) {
@@ -238,4 +213,4 @@ const macEncodings = Effect.fnUntraced(function* ({ data }: { readonly data: str
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default Record.map({ hyphenation, 'composition/operator-dictionary.ts': operatorDictionary, 'font/mac-encodings.ts': macEncodings, 'text/italic-mappings.ts': italicMappings }, (make) => ({ sources: { data: { package: 'typography-data', inputs: ['flake'], system: 'x86_64-linux' } }, make }));
+export default Record.map({ hyphenation, 'composition/operator-dictionary.ts': operatorDictionary, 'font/mac-encodings.ts': macEncodings, 'text/italic-mappings.ts': italicMappings }, (make) => ({ sources: { data: { package: 'typesetting-data', inputs: ['flake'], system: 'x86_64-linux' } }, make }));

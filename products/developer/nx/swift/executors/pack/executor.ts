@@ -1,6 +1,6 @@
 import { basename, extname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Config, Effect, FileSystem, Option, Schema, UndefinedOr } from 'effect';
 import { runSanitized } from '#/run-sanitized';
 
@@ -27,7 +27,7 @@ const pack = executor(
     }).annotate({ description: 'Packages Xcode apps and SwiftPM executables using ditto (.zip by default, Developer ID .dmg under release) and notarizes release archives with ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID' }),
     function* ({ exports, products, release, exportOptions, __unparsed__: words }, { root }) {
         const fs = yield* FileSystem.FileSystem;
-        const inherit = (argv: Array.NonEmptyReadonlyArray<string>) => run(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' });
+        const inherit = (argv: Array.NonEmptyReadonlyArray<string>) => runProcess(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' });
         const releaseContext = yield* release
             ? Effect.asSome(
                   Effect.gen(function* () {
@@ -52,7 +52,7 @@ const pack = executor(
             exports,
             Effect.fnUntraced(function* ({ archive, outputDir }) {
                 const archivePath = resolve(root, archive);
-                const application = (yield* run(['plutil', '-extract', 'ApplicationProperties.ApplicationPath', 'raw', '-n', '-o', '-', join(archivePath, 'Info.plist')], { cwd: root })).stdout.trim();
+                const application = (yield* runProcess(['plutil', '-extract', 'ApplicationProperties.ApplicationPath', 'raw', '-n', '-o', '-', join(archivePath, 'Info.plist')], { cwd: root })).stdout.trim();
                 const folder = resolve(root, outputDir);
                 const bundle = basename(application);
                 const name = basename(application, extname(application));
@@ -65,7 +65,7 @@ const pack = executor(
                     onNone: () => inherit(['ditto', '-c', '-k', '--keepParent', join(archivePath, 'Products', application), output, ...words]),
                     onSome: ({ plist, submit }) =>
                         runSanitized(['xcodebuild', '-exportArchive', '-archivePath', archivePath, '-exportPath', exported, '-exportOptionsPlist', plist], { cwd: root, stdout: 'inherit', stderr: 'inherit' }).pipe(
-                            Effect.andThen(run(['ditto', join(exported, bundle), join(volume, bundle)], { cwd: root })),
+                            Effect.andThen(runProcess(['ditto', join(exported, bundle), join(volume, bundle)], { cwd: root })),
                             Effect.andThen(fs.symlink('/Applications', join(volume, 'Applications'))),
                             Effect.andThen(inherit(['diskutil', 'image', 'create', 'from', '--volumeName', name, volume, output])),
                             Effect.andThen(inherit(['codesign', '--force', '--sign', 'Developer ID Application', '--timestamp', output])),
@@ -80,15 +80,15 @@ const pack = executor(
         );
         yield* Effect.forEach(
             products,
-            Effect.fnUntraced(function* ({ run: buildRun, executable, sign, folder }) {
-                yield* Effect.forEach(Array.fromNullishOr(buildRun), (argv) => runSanitized(argv, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+            Effect.fnUntraced(function* ({ run, executable, sign, folder }) {
+                yield* Effect.forEach(Array.fromNullishOr(run), (argv) => runSanitized(argv, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
                 const outDir = resolve(root, folder);
                 const base = basename(executable);
                 yield* fs.makeDirectory(outDir, { recursive: true });
                 const stage = yield* fs.makeTempDirectoryScoped({ directory: outDir });
                 const signed = join(stage, base);
                 const zip = join(stage, `${base}.zip`);
-                yield* run(['ditto', resolve(root, executable), signed], { cwd: root });
+                yield* runProcess(['ditto', resolve(root, executable), signed], { cwd: root });
                 yield* inherit([...sign, '--sign', ...(Option.isNone(releaseContext) ? (['Apple Development'] as const) : (['Developer ID Application', '--timestamp'] as const)), signed]);
                 yield* inherit(['ditto', '-c', '-k', signed, zip, ...words]);
                 yield* Option.match(releaseContext, { onNone: () => Effect.void, onSome: ({ submit }) => inherit([...submit, zip]) });

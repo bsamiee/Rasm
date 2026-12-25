@@ -7,7 +7,7 @@ import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { PlacementFields } from '#/editor/placement-fields';
 import type { EditorState } from '#/editor/state';
-import { MediaFigure } from '#/media/figure';
+import { PlacementFigure } from '#/media/placement-figure';
 import type { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
 import type { Portfolio } from '#/model/portfolio';
@@ -31,9 +31,10 @@ const Profile = <Msg>(
         readonly onField: (name: typeof EditorState.ProfileField.Type, value: string) => Msg;
         readonly onHero: (placement: typeof Placement.Type | undefined) => Msg;
         readonly onChooseHero: Msg;
+        readonly onSignOut: Msg | undefined;
     },
 ) => {
-    const { portfolio, assets, issue, heroHeadingRef, onField, onHero, onChooseHero } = options;
+    const { portfolio, assets, issue, heroHeadingRef, onField, onHero, onChooseHero, onSignOut } = options;
     return [
         ...Record.collect(profileFields, (name, row) => {
             const path = [name];
@@ -46,7 +47,7 @@ const Profile = <Msg>(
                   h.div
                       .class('profile-hero')
                       .attr('data-center', '')
-                      .children(MediaFigure(h, { key: `profile-hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'full', priority: false, renderMedia: true } })),
+                      .children(PlacementFigure(h, { key: `profile-hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'full' } })),
                   PlacementFields(h, {
                       prefix: 'hero',
                       assets,
@@ -57,7 +58,11 @@ const Profile = <Msg>(
                           .children('Clear hero'),
                   }),
               ],
-        h.a.class('quiet-link').attrs({ href: Session.paths.signOut, target: '_top' }).children('Sign out'),
+        h.a
+            .class('quiet-link')
+            .attrs({ href: Session.paths.signOut, rel: 'external' })
+            .on('click', () => onSignOut, { preventDefault: true })
+            .children('Sign out'),
     ];
 };
 

@@ -23,6 +23,20 @@ struct LocatorTests {
         expectNoDifference(try locators.map { locator in try locator.text() }, Array(repeating: #"[{"key":{"document":{"type":"public.plain-text"}},"role":"AXWindow"}]"#, count: 2))
     }
 
+    @Test func keysTextHoldingAFileNameOrAnAccountNameByItsOwner() throws {
+        let home = URL(filePath: "/Users/jane", directoryHint: .isDirectory)
+        let (report, revision) = (URL(filePath: "/Users/jane/report.txt"), URL(filePath: "/Users/jane/report 2.md"))
+        let page = try #require(URL(string: "https://example.com/edit"))
+        let names = Locator.PrivateNames(documents: [report, revision, page], account: [("Jané Doe", home), ("jane", home)])
+        let texts = ["Do you want to keep “report.txt”?", "Save REPORT as…", "Close report 2.md", "Log Out Jane Doe…", "/Users/jane/Desktop", "Reporting", "Log Out…", "Doe", "Edit", "…"]
+        expectNoDifference(
+            texts.map { text in Locator.Step.Key.label(folding: text, withholding: names) },
+            [
+                .document(at: report), .document(at: report), .document(at: revision), .document(at: home), .document(at: home), .label(value: "reporting"), .label(value: "logout…"),
+                .label(value: "doe"), .label(value: "edit"), .label(value: "…")
+            ])
+    }
+
     @Test func roundTripsStoredLocatorStringsThroughCodable() throws {
         let stored: [String] = [
             #"[{"key":{"identifier":{"value":"toolbar"}},"role":"AXWindow"},{"key":{"document":{"type":"public.plain-text"}},"role":"AXTextArea"}]"#,

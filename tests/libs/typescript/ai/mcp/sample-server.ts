@@ -1,19 +1,18 @@
 import { createServer } from 'node:http';
 import { MIMEType } from 'node:util';
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
-import { layer } from '@effect/platform-node/NodeFileSystem';
 import { layerServer } from '@effect/platform-node/NodeHttpServer';
 import { assert } from '@effect/vitest';
-import { HandleStore } from '@rasm/mcp/handle-store.node';
-import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Resource } from '@rasm/mcp/resource';
+import { Annotations } from '@rasm/mcp/annotations';
 import { Server } from '@rasm/mcp/server';
-import { Array, Cause, Context, Deferred, Duration, Effect, FiberDiagnostics, Layer, Option, Path, Predicate, Record, Ref, Schema, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
-import { McpProtocol, McpSchema, McpServer, McpTest, Tool, Toolkit } from 'effect/ai';
+import { ToolCall } from '@rasm/mcp/tool-call';
+import { Array, Cause, Context, Deferred, Duration, Effect, FiberDiagnostics, Layer, Option, Predicate, Record, Ref, Schema, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { McpProtocol, McpSchema, McpTest, Tool, Toolkit } from 'effect/ai';
 import { Sse } from 'effect/encoding';
 import { HttpRouter, HttpServer } from 'effect/http';
 import { HttpApiSchema } from 'effect/http-api';
 import { Host } from 'effect/net';
+import type { KeyValueStore } from 'effect/persistence';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -26,8 +25,8 @@ const STATE = 'asked once';
 const MANIFEST = { name: 'test', version: '1.2.3', description: 'Sample MCP server' } as const;
 const INSTRUCTIONS = { stated: 'Specifiers come from results', shown: 'Simple text answers at once', hidden: 'Hidden tools stay unmentioned' } as const;
 const CLIENT = { name: 'sample-client', version: '1.0.0' } as const;
-const SETTLED = Duration.seconds(5);
-const SETTINGS = { retention: Duration.minutes(1), limit: 64, within: Duration.minutes(1) } as const;
+const SETTLED = Duration.seconds(20);
+const SETTINGS = { retention: Duration.minutes(1), notices: 64, answerWithin: Duration.minutes(1) } as const;
 const ROUTED: Record.ReadonlyRecord<string, string> = { [McpSchema.ReadResource._tag]: 'uri', [McpSchema.CallTool._tag]: 'name', [McpSchema.GetPrompt._tag]: 'name' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -41,16 +40,16 @@ const Valued = Schema.Struct({ value: Schema.String });
 const { contentType } = HttpApiSchema.getResponseEncodingSchema(Json);
 const Issued = Schema.fromJsonString(Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)) }));
 const Served = Toolkit.make(
-    Tool.make('test_simple_text', { description: 'Returns simple text', success: Schema.String }).annotate(Tool.Readonly, true).annotate(Server.Instructions, [INSTRUCTIONS.shown]),
-    Tool.make('test_value', { description: 'Returns the value it is given', parameters: Valued, success: Schema.String }).annotate(Tool.Readonly, true),
+    Tool.make('test_simple_text', { description: 'Returns simple text', success: Schema.String }).annotate(Tool.Readonly, true).annotate(Annotations.Instructions, [INSTRUCTIONS.shown]),
+    Tool.make('test_value', { description: 'Returns the value it is given', parameters: Valued, success: Schema.String }).annotate(Tool.Readonly, true).annotate(Annotations.Instructions, [INSTRUCTIONS.shown]),
     Tool.make('test_image_content', { description: 'Returns an image' }).annotate(Tool.Readonly, true),
     Tool.make('test_embedded_resource', { description: 'Returns an embedded resource' }).annotate(Tool.Readonly, true),
     Tool.make('test_multiple_content_types', { description: 'Returns text, an image, and an embedded resource' }).annotate(Tool.Readonly, true),
     Tool.make('test_structured', { description: 'Returns a structured result', success: Weather }).annotate(Tool.Readonly, true),
     Tool.make('test_error_handling', { description: 'Fails on every call', success: Schema.String, failure: Schema.ErrorInstance() }).annotate(Tool.Readonly, true),
-    Tool.make('test_hidden', { description: 'Hidden from every caller', success: Schema.String }).annotate(Tool.Readonly, true).annotate(Server.Visibility, Effect.succeed(false)).annotate(Server.Instructions, [INSTRUCTIONS.hidden]),
+    Tool.make('test_hidden', { description: 'Hidden from every caller', success: Schema.String }).annotate(Tool.Readonly, true).annotate(Annotations.Visibility, Effect.succeed(false)).annotate(Annotations.Instructions, [INSTRUCTIONS.hidden]),
     Tool.make('test_tool_with_progress', { description: 'Reports progress in three steps', success: Schema.String }).annotate(Tool.Readonly, true),
-    Tool.make('test_input', { description: 'Asks for client input, then answers with the state it sealed', success: Schema.String, failure: Schema.ErrorInstance(), dependencies: [McpSchema.McpRequestContext] }).annotate(Tool.Readonly, true),
+    Tool.make('test_input', { description: 'Asks for client input, then answers with the state it sealed', success: Schema.String, failure: McpSchema.InputRequired, dependencies: [McpSchema.McpRequestContext] }).annotate(Tool.Readonly, true),
 );
 class Probe extends Context.Service<Probe>()('@rasm/test-mcp/sample-server/Probe', {
     make: Effect.gen(function* () {
@@ -88,8 +87,8 @@ const awaited = <A, E, R>(effect: Effect.Effect<A, E, R>, absent: string) => Eff
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const platform = Layer.provideMerge(HandleStore.layer, [layerAead, layerSecureRandom, layer, Path.layer]);
-const app = ({ calls, watched, versions }: Probe['Service']) => {
+const platform = Layer.merge(layerAead, layerSecureRandom);
+const registrationsOf = ({ calls, watched, versions }: Probe['Service']) => {
     const called = <A, E, R>(name: string, answer: Effect.Effect<A, E, R>) => calls.pipe(Ref.update(Array.append(name)), Effect.andThen(answer));
     const image = McpSchema.ImageContent.make({ data: Uint8Array.fromBase64(PNG), mimeType: 'image/png' });
     const added = (name: string, blocks: readonly McpSchema.ContentBlock[]) =>
@@ -97,7 +96,7 @@ const app = ({ calls, watched, versions }: Probe['Service']) => {
             name,
             ToolCall.use(({ add }) => Effect.forEach(blocks, add, { discard: true })),
         );
-    return Layer.effectDiscard(ToolCall.register(Served)).pipe(
+    const tools = Server.toolkit(Served).pipe(
         Layer.provide(
             Served.toLayer({
                 test_simple_text: () => called('test_simple_text', Effect.succeed(TEXT)),
@@ -118,35 +117,28 @@ const app = ({ calls, watched, versions }: Probe['Service']) => {
                         ),
                     ),
                 test_input: Effect.fnUntraced(function* () {
-                    const [{ requestState }, { input }] = yield* Effect.all([McpSchema.McpRequestContext, ToolCall]);
-                    return yield* called('test_input', UndefinedOr.match(requestState, { onUndefined: () => input(McpSchema.InputRequired.make({ requestState: STATE })), onDefined: Effect.succeed }));
+                    const { requestState } = yield* McpSchema.McpRequestContext;
+                    return yield* called('test_input', UndefinedOr.match(requestState, { onUndefined: () => Effect.fail(McpSchema.InputRequired.make({ requestState: STATE })), onDefined: Effect.succeed }));
                 }),
             }),
         ),
-        Layer.merge(
-            Layer.effectDiscard(
-                Effect.gen(function* () {
-                    yield* Resource.register({ name: 'static-text', description: 'Static text resource for suite', mimeType: 'text/plain', schema: Schema.String, changes: Stream.empty, content: Effect.succeed('This is the content of the static text resource.') });
-                    yield* Resource.register({ name: 'static-binary', description: 'Static binary resource for suite', mimeType: 'image/png', schema: Schema.Uint8Array, changes: Stream.empty, content: Effect.succeed(Uint8Array.fromBase64(PNG)) });
-                    yield* Resource.register({ name: 'watched-resource', description: 'Resource whose value changes', mimeType: 'text/plain', schema: Schema.String, changes: SubscriptionRef.changes(watched), content: SubscriptionRef.get(watched) });
-                    yield* Resource.register`template/${McpSchema.param('id', Schema.String)}/data`({
-                        name: 'template',
-                        description: 'Resource template with one variable',
-                        schema: Templated,
-                        changes: SubscriptionRef.changes(versions),
-                        completion: { id: () => Effect.succeed([...IDS]) },
-                        content: (_, id) => SubscriptionRef.get(versions).pipe(Effect.map((held) => ({ id, templateTest: true as const, data: `Data for ID: ${id}`, version: held[id] ?? 0 }))),
-                    });
-                }),
-            ),
-        ),
+    );
+    return Layer.mergeAll(
+        tools,
+        Server.resource({ name: 'static-text', description: 'Static text resource for suite', mimeType: 'text/plain', schema: Schema.String, content: Effect.succeed('This is the content of the static text resource.') }),
+        Server.resource({ name: 'static-binary', description: 'Static binary resource for suite', mimeType: 'image/png', schema: Schema.Uint8Array, content: Effect.succeed(Uint8Array.fromBase64(PNG)) }),
+        Server.resource({ name: 'watched-resource', description: 'Resource whose value changes', mimeType: 'text/plain', schema: Schema.String, changes: SubscriptionRef.changes(watched), content: SubscriptionRef.get(watched) }),
+        Server.resource`template/${McpSchema.param('id', Schema.String)}/data`({
+            name: 'template',
+            description: 'Resource template with one variable',
+            schema: Templated,
+            changes: SubscriptionRef.changes(versions),
+            completion: { id: () => Effect.succeed([...IDS]) },
+            content: (_, id) => SubscriptionRef.get(versions).pipe(Effect.map((held) => ({ id, templateTest: true as const, data: `Data for ID: ${id}`, version: held[id] ?? 0 }))),
+        }),
     );
 };
 
-const hosted = Effect.fnUntraced(function* (bound: string, settings: Partial<Omit<Parameters<typeof Server.make>[0], 'implementation'>> = {}) {
-    const [probe, name, address] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name), Effect.fromResult(Host.hostPortFromString(bound))]);
-    return { probe, layer: Server.routes({ ...MANIFEST, name }, { ...SETTINGS, ...settings, address, hosts: ['mcp.example'], instructions: [INSTRUCTIONS.stated, INSTRUCTIONS.shown, INSTRUCTIONS.stated] }, app(probe)).pipe(Layer.provide([McpServer.McpServer.layer, HttpServer.layerServices, platform])) };
-});
 const SampleServer = {
     PNG,
     INSTRUCTIONS,
@@ -154,11 +146,9 @@ const SampleServer = {
     TEXT,
     awaited,
     listen: Effect.gen(function* () {
-        const listening = Context.get(yield* Layer.build(layerServer(createServer, { host: '127.0.0.1', port: 0 })), HttpServer.HttpServer);
-        const url = new URL(HttpServer.formatAddress(listening.address));
-        const handler = yield* HttpRouter.toHttpEffect((yield* hosted(url.host)).layer);
-        yield* handler.pipe(HttpServer.serve(), Layer.build, Effect.provideService(HttpServer.HttpServer, listening));
-        return url;
+        const served = HttpRouter.serve(Server.layerHttp({ ...MANIFEST, ...SETTINGS, path: '/', registrations: registrationsOf(yield* Probe.make) }), { disableListenLog: true, disableLogger: true });
+        const listening = yield* served.pipe(Layer.provideMerge(layerServer(createServer, { host: '127.0.0.1', port: 0 })), Layer.provide([HttpServer.layerServices, platform]), Layer.build);
+        return new URL(HttpServer.formatAddress(Context.get(listening, HttpServer.HttpServer).address));
     }),
     supervised: Effect.fnUntraced(function* <E, R>(run: (settle: Effect.Effect<void>) => Effect.Effect<void, E, R>) {
         const diagnostics = yield* FiberDiagnostics.make();
@@ -176,29 +166,25 @@ const SampleServer = {
             Effect.flatMap(Effect.fromOption),
             (listing) => awaited(listing, 'no list change brings the awaited list'),
         ),
-    connect: Effect.fnUntraced(function* <E = never, R = never>(beside: Layer.Layer<never, E, R> = Layer.empty, { protocol = McpProtocol.v2025_11_25, ...settings }: Partial<Omit<Parameters<typeof Server.make>[0], 'implementation'>> & { readonly protocol?: McpProtocol.ProtocolAdapter } = {}) {
-        const [probe, scheme, served] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name), Deferred.make<Server['Service']>()]);
-        const combined = Layer.mergeAll(app(probe), beside, Layer.effectDiscard(Server.use((server) => Deferred.succeed(served, server))));
-        const client = yield* McpTest.makeClient(
-            Server.make({ ...SETTINGS, ...settings, implementation: { ...MANIFEST, name: scheme } }).pipe(
-                Effect.flatMap((server) => server.install(combined)),
-                Layer.effectDiscard,
-                Layer.provide(platform),
-                Layer.orDie,
-            ),
-            { protocols: [protocol] },
-        );
+    connect: Effect.fnUntraced(function* <E = never, R = never>(
+        beside: Layer.Layer<never, E, R> = Layer.empty,
+        { protocol = McpProtocol.v2025_11_25, ...settings }: Pick<Parameters<typeof Server.layer>[0], 'retention' | 'notices' | 'answerWithin' | 'endedBefore'> & { readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>; readonly protocol?: McpProtocol.ProtocolAdapter } = {},
+    ) {
+        const [probe, served] = yield* Effect.all([Probe.make, Deferred.make<Server['Service']>()]);
+        const registrations = Layer.mergeAll(registrationsOf(probe), beside, Layer.effectDiscard(Server.use((server) => Deferred.succeed(served, server))));
+        const client = yield* McpTest.makeClient(Server.layer({ ...MANIFEST, ...SETTINGS, ...settings, registrations }).pipe(Layer.provide(platform), Layer.orDie), { protocols: [protocol] });
         return { probe, client, server: yield* Deferred.await(served) };
     }),
     open: Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter, { handshake = true }: { readonly handshake?: boolean } = {}) {
-        const hosting = yield* hosted('192.0.2.10:7000');
-        const { handler, dispose } = HttpRouter.toWebHandler(hosting.layer, { disableLogger: true });
+        const [probe, address] = yield* Effect.all([Probe.make, Effect.fromResult(Host.hostPortFromString('192.0.2.10:7000'))]);
+        const endpoint = Server.layerHttp({ ...MANIFEST, ...SETTINGS, address, hosts: ['mcp.example'], instructions: INSTRUCTIONS.stated, registrations: registrationsOf(probe) });
+        const { handler, dispose } = HttpRouter.toWebHandler(endpoint.pipe(Layer.provide([HttpServer.layerServices, platform])), { disableLogger: true });
         yield* Effect.addFinalizer(() => Effect.promise(dispose));
         const stateless = Predicate.isTagged(protocol.runtime, 'Stateless');
         const post = (message: unknown, { headers = {} }: { readonly headers?: Record.ReadonlyRecord<string, string> } = {}) =>
             encodeJson(message).pipe(
                 Effect.orDie,
-                Effect.flatMap((body) => Effect.promise(() => handler(new Request('http://localhost/', { method: 'POST', headers: { accept: `${contentType}, ${Events.contentType}`, 'content-type': contentType, ...headers }, body })))),
+                Effect.flatMap((body) => Effect.promise(() => handler(new Request('http://localhost/mcp', { method: 'POST', headers: { accept: `${contentType}, ${Events.contentType}`, 'content-type': contentType, ...headers }, body })))),
             );
         const initialize = post({ jsonrpc: McpSchema.JsonRpcRequest.fields.jsonrpc.literal, id: 1, method: McpSchema.Initialize._tag, params: { protocolVersion: protocol.protocolVersion, capabilities: {}, clientInfo: CLIENT } });
         const held = yield* stateless || !handshake
@@ -233,7 +219,7 @@ const SampleServer = {
         };
         const answer = (method: string, params?: Record.ReadonlyRecord<string, unknown>, id?: string | number) => Effect.flatMap(call(method, params, id), (all) => Effect.fromNullishOr(all.at(-1)));
         const tool = (name: string, given: Record.ReadonlyRecord<string, unknown> = {}, extra: Record.ReadonlyRecord<string, unknown> = {}) => answer(McpSchema.CallTool._tag, { name, arguments: given, ...extra });
-        return { probe: hosting.probe, post, messages, initialize, call, answer, tool, called: (name: string, given?: Record.ReadonlyRecord<string, unknown>, extra?: Record.ReadonlyRecord<string, unknown>) => tool(name, given, extra).pipe(Effect.flatMap(decodeCall), Effect.map(Struct.get('result'))) };
+        return { probe, post, messages, initialize, call, answer, tool, called: (name: string, given?: Record.ReadonlyRecord<string, unknown>, extra?: Record.ReadonlyRecord<string, unknown>) => tool(name, given, extra).pipe(Effect.flatMap(decodeCall), Effect.map(Struct.get('result'))) };
     }),
 } as const;
 

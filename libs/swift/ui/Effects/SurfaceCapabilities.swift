@@ -45,18 +45,17 @@ public struct SurfaceDisplayMetrics: Equatable, Hashable, Sendable {
     public let minimumRefreshInterval: TimeInterval
     public let maximumRefreshInterval: TimeInterval
     public let updateGranularity: TimeInterval
-    public let currentEDRHeadroom: Float
     public let potentialEDRHeadroom: Float
     public let referenceEDRHeadroom: Float
     public let backingScaleFactor: CGFloat
 
     public static let standard = Self(
-        maximumFramesPerSecond: 60, minimumRefreshInterval: 1.0 / 60.0, maximumRefreshInterval: 1.0 / 60.0, updateGranularity: 1.0 / 60.0, currentEDRHeadroom: 1.0, potentialEDRHeadroom: 1.0,
-        referenceEDRHeadroom: 0, backingScaleFactor: 1.0)
+        maximumFramesPerSecond: 60, minimumRefreshInterval: 1.0 / 60.0, maximumRefreshInterval: 1.0 / 60.0, updateGranularity: 1.0 / 60.0, potentialEDRHeadroom: 1.0, referenceEDRHeadroom: 0,
+        backingScaleFactor: 1.0)
 
     public init(
-        maximumFramesPerSecond: Int, minimumRefreshInterval: TimeInterval, maximumRefreshInterval: TimeInterval, updateGranularity: TimeInterval, currentEDRHeadroom: Float,
-        potentialEDRHeadroom: Float, referenceEDRHeadroom: Float, backingScaleFactor: CGFloat
+        maximumFramesPerSecond: Int, minimumRefreshInterval: TimeInterval, maximumRefreshInterval: TimeInterval, updateGranularity: TimeInterval, potentialEDRHeadroom: Float,
+        referenceEDRHeadroom: Float, backingScaleFactor: CGFloat
     ) {
         let hz = max(1, maximumFramesPerSecond)
         let fallbackInterval = 1.0 / Double(hz)
@@ -66,7 +65,6 @@ public struct SurfaceDisplayMetrics: Equatable, Hashable, Sendable {
         self.minimumRefreshInterval = minInterval
         self.maximumRefreshInterval = maxInterval
         self.updateGranularity = updateGranularity.isFinite && updateGranularity >= 0 ? updateGranularity : 0
-        self.currentEDRHeadroom = currentEDRHeadroom.isFinite ? max(1.0, currentEDRHeadroom) : 1.0
         self.potentialEDRHeadroom = potentialEDRHeadroom.isFinite ? max(1.0, potentialEDRHeadroom) : 1.0
         self.referenceEDRHeadroom = referenceEDRHeadroom.isFinite && referenceEDRHeadroom >= 0 ? referenceEDRHeadroom : 0
         self.backingScaleFactor = backingScaleFactor.isFinite && backingScaleFactor > 0 ? backingScaleFactor : 1.0
@@ -75,14 +73,13 @@ public struct SurfaceDisplayMetrics: Equatable, Hashable, Sendable {
     @MainActor public init(screen: NSScreen) {
         self.init(
             maximumFramesPerSecond: screen.maximumFramesPerSecond, minimumRefreshInterval: screen.minimumRefreshInterval, maximumRefreshInterval: screen.maximumRefreshInterval,
-            updateGranularity: screen.displayUpdateGranularity, currentEDRHeadroom: Float(screen.maximumExtendedDynamicRangeColorComponentValue),
-            potentialEDRHeadroom: Float(screen.maximumPotentialExtendedDynamicRangeColorComponentValue), referenceEDRHeadroom: Float(screen.maximumReferenceExtendedDynamicRangeColorComponentValue),
-            backingScaleFactor: screen.backingScaleFactor)
+            updateGranularity: screen.displayUpdateGranularity, potentialEDRHeadroom: Float(screen.maximumPotentialExtendedDynamicRangeColorComponentValue),
+            referenceEDRHeadroom: Float(screen.maximumReferenceExtendedDynamicRangeColorComponentValue), backingScaleFactor: screen.backingScaleFactor)
     }
 
     public var supportsExtendedDynamicRange: Bool { potentialEDRHeadroom > 1.0 }
 
-    public var supportsVariableRefreshRate: Bool { maximumRefreshInterval > minimumRefreshInterval || updateGranularity == 0 }
+    public var supportsVariableRefreshRate: Bool { maximumRefreshInterval > minimumRefreshInterval }
 }
 
 public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
@@ -124,14 +121,17 @@ public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
 
     public var supportsInteractiveMetalSurface: Bool { supportsMetal4 }
 
-    public func resolvedPixels(for requested: PixelContract) -> PixelContract {
-        let format: MTLPixelFormat = requested.drawablePixelFormat == .rgba32Float && !supports32BitFloatFiltering ? .rgba16Float : requested.drawablePixelFormat
+    public func resolvedPixels(for requested: PixelContract, isOpaque: Bool = false) -> PixelContract {
         let range: DynamicRangeMode =
             switch (requested.dynamicRange, display.supportsExtendedDynamicRange) {
             case (.edr(let headroom), true): .edr(headroom: min(max(1.0, headroom), display.potentialEDRHeadroom))
             case (.edr, false), (.sdr, _): .sdr
             }
-        return PixelContract(drawablePixelFormat: format, colorSpace: requested.drawableColorSpace, dynamicRange: range)
+        return switch (requested.drawablePixelFormat, requested.dynamicRange.isExtended && !range.isExtended && isOpaque) {
+        case (.rgba16Float, true): PixelContract(dynamicRange: range, prefersDisplayP3: requested.prefersDisplayP3, isOpaque: isOpaque)
+        case (.rgba32Float, _): PixelContract(drawablePixelFormat: .rgba16Float, colorSpace: requested.drawableColorSpace, dynamicRange: range)
+        case (let format, _): PixelContract(drawablePixelFormat: format, colorSpace: requested.drawableColorSpace, dynamicRange: range)
+        }
     }
 
     public func preferredDynamicRange(for requested: PixelContract, preference: SurfaceDynamicRange?, budget: EffectBudget, isFocused: Bool = true) -> SurfaceDynamicRange {
@@ -158,22 +158,11 @@ public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
         return CAFrameRateRange(minimum: minimum, maximum: cap, preferred: preferred)
     }
 
-    public func resolvedFrameLatency(for configuration: MetalSurfaceConfiguration, cadence: EffectPass.Cadence) -> Float {
-        let depth = Float(configuration.ringDepth.rawValue)
-        let defaultLatency: Float =
-            switch (cadence, configuration.presentsWithTransaction) {
-            case (.display, false): depth
-            case (.display, true), (.demand, _), (.request, _): 1
-            }
-        let requested = configuration.preferredFrameLatency.flatMap { value in value.isFinite && value > 0 ? value : nil } ?? defaultLatency
-        return min(max(1, requested), depth)
-    }
-
     public func fallbacks(for configuration: MetalSurfaceConfiguration) -> [SurfaceFallback] {
         let screenHz = display.maximumFramesPerSecond
         return [
             supportsMetal4 ? nil : SurfaceFallback.metal4Unavailable, configuration.pixels.dynamicRange.isExtended && !display.supportsExtendedDynamicRange ? .standardDynamicRange : nil,
-            configuration.pixels.drawablePixelFormat == .rgba32Float && !supports32BitFloatFiltering ? .reducedPrecisionIntermediate : nil, supportsResidencySets ? nil : .perSubmissionResidency,
+            configuration.pixels.drawablePixelFormat == .rgba32Float ? .reducedPrecisionIntermediate : nil, supportsResidencySets ? nil : .perSubmissionResidency,
             configuration.preferredFrameRateRange.maximum > Float(screenHz) ? .clampedFrameRate(maximumHz: screenHz) : nil
         ].compactMap(\.self)
     }

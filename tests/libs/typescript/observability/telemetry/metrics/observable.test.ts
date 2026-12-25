@@ -51,7 +51,7 @@ layer(
                     instruments,
                     pools.pipe(
                         Ref.get,
-                        Effect.map((held) => Object.entries(held).map(([pool, connections]) => ['pool.connections', connections, { pool }] as const)),
+                        Effect.map((connectionsByPool) => Object.entries(connectionsByPool).map(([pool, connections]) => ['pool.connections', connections, { pool }] as const)),
                     ),
                 ),
             );
@@ -59,7 +59,14 @@ layer(
             assert.sameMembers(yield* seen, ['primary', 'replica']);
             yield* Ref.set(pools, { primary: 1, replica: undefined, archive: 3 });
             yield* snapshot;
-            assert.sameMembers(yield* seen, ['primary', 'archive']);
+            yield* Ref.set(pools, { archive: 5, primary: 2 });
+            assert.sameDeepMembers(
+                (yield* snapshot).map(({ attributes, state }) => [attributes?.['pool'], state]),
+                [
+                    ['primary', { count: 2, incremental: false }],
+                    ['archive', { count: 5, incremental: false }],
+                ],
+            );
         }),
     );
 

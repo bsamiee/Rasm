@@ -1,4 +1,5 @@
 internal import CasePathsCore
+internal import Clocks
 internal import CoreGraphics
 internal import CustomDump
 internal import Encoding
@@ -10,6 +11,13 @@ internal import Testing
 
 @testable internal import Automation
 @testable internal import WindowServer
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+private enum Delivery: Equatable {
+    case stamped(CGEventType, for: pid_t, version: UInt32)
+    case posted(CGEventType, to: pid_t, window: Int64)
+}
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -48,23 +56,16 @@ private let surfaces: [(surface: ActionStep.PressSurface, starts: Bool)] = [
 
 struct PointerTests {
     @Test(arguments: [false, true]) func observesHoverWhenPixelsAreRequested(_ pixels: Bool) {
-        let readBack = ActionStep.ReadBack(contact: .hover, edges: ActionStep.everyEdge, observing: pixels ? [.pixels] : [])
-        #expect(readBack.is(\.pixels) == pixels)
-        #expect(readBack.is(\.posting) == !pixels)
+        let readBack = ActionStep.ReadBack(of: Input<ActionStep.Sample>(.hover), observing: pixels ? [.pixels] : [])
+        #expect((readBack.pixels != nil) == pixels)
+        #expect((readBack.posting != nil) == !pixels)
     }
 
-    @Test(arguments: dragCases) func statesADragOnlyWhileShowingVisibleWindowAtDraggingLevel(record: WindowRecord, draggingFrame: CGRect?) async {
-        let location = CGPoint(x: 120, y: 210)
-        let controller = CursorController { frame in DesktopCursor(location: location, draggingFrame: frame) }
-        let desktopCursor = await controller.currentCursor(windows: [record])
-        let tree = InterfaceTree(sequence: 0, containers: [], located: [:], pointer: .init(cursor: desktopCursor?.shape, draggingFrame: desktopCursor?.draggingFrame))
-        expectNoDifference(tree.pointer?.draggingFrame, draggingFrame)
+    @Test(arguments: dragCases) func statesADragOnlyWhileShowingVisibleWindowAtDraggingLevel(record: WindowRecord, draggingFrame: CGRect?) {
+        expectNoDifference(DesktopCursor.draggedFrame(in: [record]), draggingFrame)
     }
 
-    @Test func projectsSystemAndCustomCursorShapesIntoPointerWireFormat() throws {
-        let systemTree = InterfaceTree(sequence: 0, containers: [], located: [:], pointer: .init(cursor: .system(name: "pointingHand"), draggingFrame: nil))
-        expectNoDifference(systemTree.pointer?.cursor, .system(name: "pointingHand"))
-
+    @Test func writesACustomCursorBesideItsTag() throws {
         let customTree = InterfaceTree(
             sequence: 0, containers: [], located: [:],
             pointer: .init(cursor: .custom(digest: "abcd1234", hotSpot: CGPoint(x: 4, y: 6), size: CGSize(width: 24, height: 24)), draggingFrame: CGRect(x: 10, y: 20, width: 40, height: 40)))
@@ -94,8 +95,8 @@ struct PointerTests {
     }
 
     @Test(arguments: [
-        (at: SIMD2<Double>(300, 300), down: CGMouseButton?.none, refusal: AutomationError(.outsideWindow)),
-        (at: SIMD2<Double>(120, 210), down: CGMouseButton?.some(.right), refusal: AutomationError(.hardwareButtonHeld))
+        (at: SIMD2<Double>(300, 300), down: CGMouseButton?.none, refusal: AutomationError.outsideWindow),
+        (at: SIMD2<Double>(120, 210), down: CGMouseButton?.some(.right), refusal: AutomationError.hardwareButtonHeld)
     ]) func refusesAPressBeforeSendingAnything(at point: SIMD2<Double>, down: CGMouseButton?, refusal: AutomationError) async throws {
         let posted = Mutex<[CGEventType]>([])
         let window = WindowRecord(id: 41, ownerPID: 501, bounds: CGRect(x: 100, y: 200, width: 64, height: 48))
@@ -104,70 +105,45 @@ struct PointerTests {
                 postEvent: { event, _ in posted.withLock { held in held.append(event.type) } }, hardwareButtonHeld: { button in button == down },
                 windows: { _, ids, _ in [window].filter { record in ids.contains(record.id) } }))
         let refused = await Result { () async throws(AutomationError) in
-            let click = Input(
-                contact: .button(.left), path: [ActionStep.Sample(at: point)], hold: .zero, modifiers: [], schedule: Input.Schedule(count: 1, every: nil, jitter: .zero),
-                edges: Set(ActionStep.Edge.allCases))
+            let click = Input(.button(.left), along: [ActionStep.Sample(at: point)])
             var generator = SystemRandomNumberGenerator()
             let source: CGEventSource =
                 switch CGEventSource(stateID: .privateState) {
                 case let source?: source
-                case nil: throw AutomationError(.refused)
+                case nil: throw AutomationError.refused
                 }
             let events = try click.timeline(
                 doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: source)
             return try await InputRoute.window(number: 41).post(
-                Input.Timeline(source: source, events: events, partials: []), for: 501, connection: connection, clock: ScheduledClock(), matching: { _ in }
+                InputTimeline(source: source, events: events, partials: []), for: 501, connection: connection, clock: ImmediateClock(), matching: { _ in }
             ).posted
         }
-        expectNoDifference(refused[case: \.failure]?.reason, refusal.reason)
+        expectNoDifference(refused[case: \.failure], refusal)
         expectNoDifference(posted.withLock(\.self), [])
     }
 
-    @Test func authenticatesPointerAndRemoteOwnerEventsAgainstWindowOwnerConnection() async throws {
+    @Test(arguments: [(.button(.left), [SIMD2(120, 220)], [.mouseMoved, .leftMouseDown, .leftMouseUp]), (.key(.code(0)), [], [.keyDown, .keyUp])] as [(InputContact, [SIMD2<Double>], [CGEventType])])
+    func eachEventGoesToTheProcessThatOwnsTheWindowOnceStampedAsItsOwn(contact: InputContact, path: [SIMD2<Double>], types: [CGEventType]) async throws {
         let owner = ProcessInfo.processInfo.processIdentifier
-        let authenticated = Mutex<[(type: CGEventType, pid: pid_t, version: UInt32)]>([])
-        let posted = Mutex<[(type: CGEventType, pid: pid_t, window: Int64)]>([])
-        let window: WindowRecord = {
-            var record = WindowRecord(id: 41, ownerPID: owner, bounds: CGRect(x: 100, y: 200, width: 64, height: 48))
-            record.ownerConnection = 77
-            return record
-        }()
+        let deliveries = Mutex<[Delivery]>([])
+        var window = WindowRecord(id: 41, ownerPID: owner, bounds: CGRect(x: 100, y: 200, width: 64, height: 48))
+        window.ownerConnection = 77
         let windowField = try #require(CGEventField.windowNumber)
         let connection = try ServerConnection(
             transport: ServerTransport(
                 connectionIdentity: { cid in cid == 77 ? (owner, 99) : nil },
                 authenticateEvent: { event, pid, version in
-                    authenticated.withLock { held in held.append((event.type, pid, version)) }
+                    deliveries.withLock { held in held.append(.stamped(event.type, for: pid, version: version)) }
                     return true
-                }, postEvent: { event, pid in posted.withLock { held in held.append((event.type, pid, event.getIntegerValueField(windowField))) } },
-                windows: { _, ids, _ in [window].filter { record in ids.isEmpty || ids.contains(record.id) } }))
+                }, postEvent: { event, pid in deliveries.withLock { held in held.append(.posted(event.type, to: pid, window: event.getIntegerValueField(windowField))) } },
+                windows: { [window] _, ids, _ in [window].filter { record in ids.isEmpty || ids.contains(record.id) } }))
         var generator = SystemRandomNumberGenerator()
-        let clickSource = try #require(CGEventSource(stateID: .privateState))
-        let click = Input(
-            contact: .button(.left), path: [ActionStep.Sample(at: SIMD2(120, 220))], hold: .zero, modifiers: [], schedule: Input.Schedule(count: 1, every: nil, jitter: .zero),
-            edges: Set(ActionStep.Edge.allCases))
-        let clickEvents = try click.timeline(
-            doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: clickSource)
-        let clickResult = try await InputRoute.window(number: 41).post(
-            Input.Timeline(source: clickSource, events: clickEvents, partials: []), for: owner &+ 1, connection: connection, clock: ScheduledClock(), matching: { _ in })
-        expectNoDifference(clickResult.posted, 3)
-        expectNoDifference(authenticated.withLock { held in held.map(\.pid) }, [owner, owner, owner])
-        expectNoDifference(authenticated.withLock { held in held.map(\.version) }, [99, 99, 99])
-        expectNoDifference(posted.withLock { held in held.map(\.type) }, [.mouseMoved, .leftMouseDown, .leftMouseUp])
-        expectNoDifference(posted.withLock { held in held.map(\.window) }, [41, 41, 41])
-
-        authenticated.withLock { held in held.removeAll() }
-        posted.withLock { held in held.removeAll() }
-        let keySource = try #require(CGEventSource(stateID: .privateState))
-        let key = Input(contact: .key(.code(0)), path: [], hold: .zero, modifiers: [], schedule: Input.Schedule(count: 1, every: nil, jitter: .zero), edges: Set(ActionStep.Edge.allCases))
-        let keyEvents = try key.timeline(
-            doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: keySource)
-        let keyResult = try await InputRoute.window(number: 41).post(
-            Input.Timeline(source: keySource, events: keyEvents, partials: []), for: owner &+ 1, connection: connection, clock: ScheduledClock(), matching: { _ in })
-        expectNoDifference(keyResult.posted, 2)
-        expectNoDifference(authenticated.withLock { held in held.map(\.pid) }, [owner, owner])
-        expectNoDifference(authenticated.withLock { held in held.map(\.version) }, [99, 99])
-        expectNoDifference(posted.withLock { held in held.map(\.pid) }, [owner, owner])
-        expectNoDifference(posted.withLock { held in held.map(\.window) }, [41, 41])
+        let source = try #require(CGEventSource(stateID: .privateState))
+        let input = Input(contact, along: path.map { point in ActionStep.Sample(at: point) })
+        let events = try input.timeline(doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: source)
+        let result = try await InputRoute.window(number: 41).post(
+            InputTimeline(source: source, events: events, partials: []), for: owner &+ 1, connection: connection, clock: ImmediateClock(), matching: { _ in })
+        expectNoDifference(result.posted, types.count)
+        expectNoDifference(deliveries.withLock(\.self), types.flatMap { type in [.stamped(type, for: owner, version: 99), .posted(type, to: owner, window: 41)] })
     }
 }

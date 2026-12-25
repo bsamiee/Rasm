@@ -1,372 +1,200 @@
-import { Array, Data, Effect, Number, Option, Order, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
-import { Blob } from 'harfbuzzjs';
-import { hb_untag } from 'harfbuzzjs/engine/helpers';
-import { Face } from 'harfbuzzjs/face';
-import { TypographyError } from '#/errors';
-import { Names } from '#/font/names';
+import { Blob } from '@rasm/harfbuzz/blob';
+import { Face } from '@rasm/harfbuzz/face';
+import { type Decoder, Endian, fixDecoderSize, getArrayDecoder, getI16Decoder, getI32Decoder, getStructDecoder, getTupleDecoder, getU16Decoder, getU32Decoder, getUtf8Decoder, transformDecoder } from '@solana/codecs';
+import { Array, Effect, Number, Option, Record, String, Struct } from 'effect';
+import { TypesettingError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const TYPES = {
-    uint8: { size: 1, read: (view: DataView, at: number) => view.getUint8(at) },
-    int16: { size: 2, read: (view: DataView, at: number) => view.getInt16(at) },
-    uint16: { size: 2, read: (view: DataView, at: number) => view.getUint16(at) },
-    uint32: { size: 4, read: (view: DataView, at: number) => view.getUint32(at) },
-    fixed: { size: 4, read: (view: DataView, at: number) => view.getInt32(at) / 0x1_00_00 },
-    tag: { size: 4, read: (view: DataView, at: number) => view.getUint32(at) },
-    longDateTime: { size: 8, read: (view: DataView, at: number) => view.getInt32(at) * 2 ** 32 + view.getUint32(at + 4) },
-} as const;
-const RECORDS = {
-    os2: {
-        version: 'uint16',
-        xAvgCharWidth: 'int16',
-        usWeightClass: 'uint16',
-        usWidthClass: 'uint16',
-        fsType: 'uint16',
-        ySubscriptXSize: 'int16',
-        ySubscriptYSize: 'int16',
-        ySubscriptXOffset: 'int16',
-        ySubscriptYOffset: 'int16',
-        ySuperscriptXSize: 'int16',
-        ySuperscriptYSize: 'int16',
-        ySuperscriptXOffset: 'int16',
-        ySuperscriptYOffset: 'int16',
-        yStrikeoutSize: 'int16',
-        yStrikeoutPosition: 'int16',
-        sFamilyClass: 'int16',
-        bFamilyType: 'uint8',
-        bSerifStyle: 'uint8',
-        bWeight: 'uint8',
-        bProportion: 'uint8',
-        bContrast: 'uint8',
-        bStrokeVariation: 'uint8',
-        bArmStyle: 'uint8',
-        bLetterform: 'uint8',
-        bMidline: 'uint8',
-        bXHeight: 'uint8',
-        ulUnicodeRange1: 'uint32',
-        ulUnicodeRange2: 'uint32',
-        ulUnicodeRange3: 'uint32',
-        ulUnicodeRange4: 'uint32',
-        achVendID: 'tag',
-        fsSelection: 'uint16',
-        usFirstCharIndex: 'uint16',
-        usLastCharIndex: 'uint16',
-    },
-    typo: { sTypoAscender: 'int16', sTypoDescender: 'int16' },
-    post: { version: 'uint32', italicAngle: 'fixed', underlinePosition: 'int16', underlineThickness: 'int16', isFixedPitch: 'uint32' },
-    head: { majorVersion: 'uint16', minorVersion: 'uint16', fontRevision: 'fixed', checksumAdjustment: 'uint32', magicNumber: 'uint32', flags: 'uint16', unitsPerEm: 'uint16', created: 'longDateTime', modified: 'longDateTime', xMin: 'int16', yMin: 'int16', xMax: 'int16', yMax: 'int16' },
-    fvar: { majorVersion: 'uint16', minorVersion: 'uint16', axesArrayOffset: 'uint16', reserved: 'uint16', axisCount: 'uint16', axisSize: 'uint16', instanceCount: 'uint16', instanceSize: 'uint16' },
-    instanceRecord: { subfamilyNameID: 'uint16', flags: 'uint16' },
-    coordinate: { coordinate: 'fixed' },
-    postScriptName: { postScriptNameID: 'uint16' },
-    aat: { version: 'fixed', format: 'uint16' },
-    lookup: { format: 'uint16' },
-    binarySearch: { format: 'uint16', unitSize: 'uint16', nUnits: 'uint16', searchRange: 'uint16', entrySelector: 'uint16', rangeShift: 'uint16' },
-    segment: { lastGlyph: 'uint16', firstGlyph: 'uint16', value: 'uint16' },
-    single: { glyph: 'uint16', value: 'uint16' },
-    trimmed: { format: 'uint16', firstGlyph: 'uint16', glyphCount: 'uint16' },
-    extended: { format: 'uint16', unitSize: 'uint16', firstGlyph: 'uint16', glyphCount: 'uint16' },
-    opticalBounds: { left: 'int16', top: 'int16', right: 'int16', bottom: 'int16' },
-    ligatureCarets: { count: 'uint16' },
-    stat: { majorVersion: 'uint16', minorVersion: 'uint16', designAxisSize: 'uint16', designAxisCount: 'uint16', designAxesOffset: 'uint32', axisValueCount: 'uint16', offsetToAxisValueOffsets: 'uint32' },
-    elidedFallback: { elidedFallbackNameID: 'uint16' },
-    axisRecord: { axisTag: 'tag', axisNameID: 'uint16', axisOrdering: 'uint16' },
-    axisValue: { format: 'uint16', axisIndex: 'uint16', flags: 'uint16', valueNameID: 'uint16' },
-    pointValue: { format: 'uint16', axisIndex: 'uint16', flags: 'uint16', valueNameID: 'uint16', value: 'fixed' },
-    rangeValue: { format: 'uint16', axisIndex: 'uint16', flags: 'uint16', valueNameID: 'uint16', nominalValue: 'fixed', rangeMinValue: 'fixed', rangeMaxValue: 'fixed' },
-    linkedValue: { format: 'uint16', axisIndex: 'uint16', flags: 'uint16', valueNameID: 'uint16', value: 'fixed', linkedValue: 'fixed' },
-    combinedValue: { format: 'uint16', axisCount: 'uint16', flags: 'uint16', valueNameID: 'uint16' },
-    axisValueRecord: { axisIndex: 'uint16', value: 'fixed' },
-    name: { version: 'uint16', count: 'uint16', storageOffset: 'uint16' },
-    nameRecord: { platformID: 'uint16', encodingID: 'uint16', languageID: 'uint16', nameID: 'uint16', length: 'uint16', stringOffset: 'uint16' },
-} as const satisfies Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, keyof typeof TYPES>>;
+const BIG = { endian: Endian.Big } as const;
+const uint16 = getU16Decoder(BIG);
+const int16 = getI16Decoder(BIG);
+const fixed = transformDecoder(getI32Decoder(BIG), (value) => value / 2 ** 16);
+const word = { size: uint16.fixedSize } as const;
+const STAT = getStructDecoder([
+    ['major', uint16],
+    ['minor', uint16],
+    ['axisSize', uint16],
+    ['axisCount', uint16],
+    ['axes', getU32Decoder(BIG)],
+    ['valueCount', uint16],
+    ['values', getU32Decoder(BIG)],
+]);
+const AXIS = getStructDecoder([
+    ['tag', fixDecoderSize(getUtf8Decoder(), 4)],
+    ['nameId', uint16],
+    ['ordering', uint16],
+]);
+const AXIS_VALUE = getStructDecoder([
+    ['format', uint16],
+    ['index', uint16],
+    ['flags', uint16],
+    ['nameId', uint16],
+]);
+const NAME = getStructDecoder([
+    ['platformId', uint16],
+    ['encodingId', uint16],
+    ['languageId', uint16],
+    ['nameId', uint16],
+    ['length', uint16],
+    ['start', uint16],
+]);
+const SEGMENT = getStructDecoder([
+    ['last', uint16],
+    ['first', uint16],
+    ['value', uint16],
+]);
+const BOUNDS = getStructDecoder([
+    ['minX', int16],
+    ['minY', int16],
+    ['maxX', int16],
+    ['maxY', int16],
+]);
+const EDGES = getStructDecoder([
+    ['left', int16],
+    ['top', int16],
+    ['right', int16],
+    ['bottom', int16],
+]);
 const USAGE = { editable: 0x00_08, preview: 0x00_04, restricted: 0x00_02 } as const;
-const NO_SUBSETTING = 0x01_00;
-const BITMAP_ONLY = 0x02_00;
-const OLDER_SIBLING_FONT_ATTRIBUTE = 0x00_01;
-const ELIDABLE_AXIS_VALUE_NAME = 0x00_02;
-const FONT_SPECIFIC_NAMES = { minimum: 256, maximum: 32_767 } as const;
-const INWARD = { left: 1, right: -1 } as const;
-const LANGUAGES = { design: 'dlng', supported: 'slng' } as const;
+const OUTLINES = ['glyf', 'CFF ', 'CFF2'] as const;
 const UTF8 = new TextDecoder();
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Outlines = Schema.Literals(['glyf', 'CFF ', 'CFF2']);
-const Embedding = Schema.Struct({ permission: Schema.Literals(['installable', ...Record.keys(USAGE)]), subsetting: Schema.Boolean, outlines: Schema.Boolean });
-const Os2 = Schema.Struct({ embedding: Embedding, typo: Schema.OptionFromOptionalKey(Schema.Struct(Struct.Record(['ascender', 'descender'], Schema.Int))) });
-const Bounds = Schema.Struct(Struct.Record(['minX', 'minY', 'maxX', 'maxY'], Schema.Finite));
-const Location = Schema.TaggedUnion({ Point: { value: Schema.Finite, linked: Schema.OptionFromOptionalKey(Schema.Finite) }, Range: Struct.Record(['min', 'nominal', 'max'], Schema.Finite) });
-const AxisValue = Schema.Struct({ values: Schema.Record(Schema.String, Location), nameId: Schema.Int, ordering: Schema.Int, ...Struct.Record(['elidable', 'olderSibling'], Schema.Boolean) });
-const Stat = Schema.Struct({ values: Schema.Array(AxisValue), fallbackNameId: Schema.OptionFromOptionalKey(Schema.Int) });
-
-const NamedInstance = Schema.Struct({ subfamilyNameId: Schema.Int, postscriptNameId: Schema.OptionFromOptionalKey(Schema.Int), coordinates: Schema.Array(Schema.Finite) });
-const Bytes = Schema.Struct({ data: Schema.Uint8Array });
-const NameRecord = Schema.Struct({ ...Struct.Record(['platformId', 'encodingId', 'languageId', 'nameId'], Schema.Int), data: Schema.Uint8Array });
-const decodeTable = <To extends Schema.Constraint, From extends Schema.Constraint & { readonly Type: typeof Bytes.Type }>(to: To, expected: string, parse: (view: DataView, input: NoInfer<From['Type']>) => To['Encoded']) =>
-    Schema.decodeTo<To, From>(to, { decode: SchemaGetter.transformEffect((input) => Effect.try({ try: () => parse(new DataView(input.data.buffer, input.data.byteOffset, input.data.byteLength), input), catch: () => new SchemaIssue.InvalidValue({ expected }) })), encode: SchemaGetter.forbiddenEncoding });
-const Os2Table = Bytes.pipe(
-    decodeTable(Os2, 'OS/2 fsType inside the table', (view) => {
-        const { fsType } = read(RECORDS.os2, view, 0);
-        return {
-            embedding: {
-                permission: Option.match(
-                    Record.findFirst(USAGE, (bit) => (fsType & bit) !== 0),
-                    { onNone: () => 'installable' as const, onSome: ([permission]) => permission },
-                ),
-                subsetting: (fsType & NO_SUBSETTING) === 0,
-                outlines: (fsType & BITMAP_ONLY) === 0,
-            },
-            ...Record.getSomes({
-                typo: Option.map(
-                    Option.liftPredicate(size(RECORDS.os2), (at) => at + size(RECORDS.typo) <= view.byteLength),
-                    (at) => {
-                        const { sTypoAscender, sTypoDescender } = read(RECORDS.typo, view, at);
-                        return { ascender: sTypoAscender, descender: sTypoDescender };
-                    },
-                ),
-            }),
-        };
-    }),
-);
-const PostTable = Bytes.pipe(decodeTable(Schema.Boolean, 'post isFixedPitch inside the table', (view) => read(RECORDS.post, view, 0).isFixedPitch !== 0));
-const HeadTable = Bytes.pipe(decodeTable(Bounds, 'head bounds inside the table', (view) => Struct.renameKeys(Struct.pick(read(RECORDS.head, view, 0), ['xMin', 'yMin', 'xMax', 'yMax']), { xMin: 'minX', yMin: 'minY', xMax: 'maxX', yMax: 'maxY' })));
-const FvarTable = Bytes.pipe(
-    decodeTable(Schema.Array(NamedInstance), 'fvar instance records inside the table', (view) => {
-        const { axesArrayOffset, axisCount, axisSize, instanceCount, instanceSize } = read(RECORDS.fvar, view, 0);
-        const named = size(RECORDS.instanceRecord) + axisCount * size(RECORDS.coordinate) + size(RECORDS.postScriptName) <= instanceSize;
-        return positions(instanceCount, axesArrayOffset + axisCount * axisSize, instanceSize).map((at) => {
-            const coordinates = at + size(RECORDS.instanceRecord);
-            const postscriptNameId = named ? read(RECORDS.postScriptName, view, coordinates + axisCount * size(RECORDS.coordinate)).postScriptNameID : undefined;
-            return {
-                subfamilyNameId: read(RECORDS.instanceRecord, view, at).subfamilyNameID,
-                ...(postscriptNameId !== undefined && (Names.ids.postscriptName.some((id) => id === postscriptNameId) || Number.between(postscriptNameId, FONT_SPECIFIC_NAMES)) && { postscriptNameId }),
-                coordinates: positions(axisCount, coordinates, size(RECORDS.coordinate)).map((coordinate) => read(RECORDS.coordinate, view, coordinate).coordinate),
-            };
-        });
-    }),
-);
-const Distances = Bytes.mapFields(Struct.assign({ glyphs: Schema.Int }));
-const OpbdTable = Distances.pipe(
-    decodeTable(Schema.Struct(Struct.Record(Record.keys(INWARD), Schema.ReadonlyMap(Schema.Int, Schema.Int))), 'opbd offsets inside the table', (view, { glyphs }) => {
-        const bounds = distances(view, glyphs).map(([glyph, offset]) => [glyph, read(RECORDS.opticalBounds, view, offset)] as const);
-        return Record.map(INWARD, (inward, side) => new Map(bounds.map(([glyph, sides]) => [glyph, inward * sides[side]] as const).filter(([, adjustment]) => adjustment !== 0)));
-    }),
-);
-const LcarTable = Distances.pipe(
-    decodeTable(
-        Schema.ReadonlyMap(Schema.Int, Schema.Array(Schema.Int)),
-        'lcar offsets inside the table',
-        (view, { glyphs }) => new Map(distances(view, glyphs).map(([glyph, offset]) => [glyph, positions(read(RECORDS.ligatureCarets, view, offset).count, offset + size(RECORDS.ligatureCarets), TYPES.int16.size).map((at) => TYPES.int16.read(view, at))] as const)),
-    ),
-);
-const StatTable = Bytes.pipe(
-    decodeTable(Stat, 'STAT axis value offsets inside the table', (view) => {
-        const header = read(RECORDS.stat, view, 0);
-        const axes = positions(header.designAxisCount, header.designAxesOffset, header.designAxisSize).map((at) => read(RECORDS.axisRecord, view, at));
-        return {
-            values: positions(header.axisValueCount, header.offsetToAxisValueOffsets, TYPES.uint16.size).flatMap((at) => {
-                const value = header.offsetToAxisValueOffsets + TYPES.uint16.read(view, at);
-                const { format, flags, valueNameID } = read(RECORDS.axisValue, view, value);
-                return Option.fromUndefinedOr(AXIS_VALUES.get(format)).pipe(
-                    Option.map((located) => located(view, value).map(([axis, location]) => [Array.getUnsafe(axes, axis), location] as const)),
-                    Option.filter(Array.isArrayNonEmpty),
-                    Option.map((located) => ({
-                        values: Record.fromEntries(located.map(([{ axisTag }, location]) => [hb_untag(axisTag), location] as const)),
-                        nameId: valueNameID,
-                        ordering: Array.min(
-                            Array.map(located, ([{ axisOrdering }]) => axisOrdering),
-                            Order.Number,
-                        ),
-                        elidable: (flags & ELIDABLE_AXIS_VALUE_NAME) !== 0,
-                        olderSibling: (flags & OLDER_SIBLING_FONT_ATTRIBUTE) !== 0,
-                    })),
-                    Option.toArray,
-                );
-            }),
-            ...Record.getSomes({
-                fallbackNameId: Option.map(
-                    Option.liftPredicate(header.minorVersion, (minor) => minor >= 1),
-                    () => read(RECORDS.elidedFallback, view, size(RECORDS.stat)).elidedFallbackNameID,
-                ),
-            }),
-        };
-    }),
-);
-const NameTable = Bytes.pipe(
-    decodeTable(Schema.Array(NameRecord), 'name records inside the table', (view, { data }) => {
-        const { count, storageOffset } = read(RECORDS.name, view, 0);
-        return positions(count, size(RECORDS.name), size(RECORDS.nameRecord)).flatMap((at) => {
-            const { platformID, encodingID, languageID, nameID, length, stringOffset } = read(RECORDS.nameRecord, view, at);
-            const start = storageOffset + stringOffset;
-            return start + length <= data.byteLength ? [{ platformId: platformID, encodingId: encodingID, languageId: languageID, nameId: nameID, data: data.subarray(start, start + length) }] : [];
-        });
-    }),
-);
-class Tables extends Data.Class<{
-    readonly fsType: Option.Option<typeof Embedding.Type>;
-    readonly typo: (typeof Os2.Type)['typo'];
-    readonly fixedPitch: boolean;
-    readonly bounds: typeof Bounds.Type;
-    readonly opticalBounds: Record.ReadonlyRecord<keyof typeof INWARD, ReadonlyMap<number, number>>;
-    readonly carets: ReadonlyMap<number, readonly number[]>;
-    readonly stat: typeof Stat.Type;
-    readonly outlines: Option.Option<typeof Outlines.Type>;
-    readonly languages: typeof Tables.Languages.Type;
-}> {
-    static readonly Outlines = Outlines;
-    static readonly Embedding = Embedding;
-    static readonly AxisValue = AxisValue;
-    static readonly Languages = Schema.Struct(Struct.Record(Record.keys(LANGUAGES), Schema.Array(Schema.String)));
-    static readonly NamedInstance = NamedInstance;
-    static readonly NameRecord = NameRecord;
-    static readonly members = (data: Uint8Array, subject: string) => {
-        const blob = new Blob(data);
-        return Effect.fromOption(
-            Option.liftPredicate(
-                positions(Face.count(blob), 0, 1).map((index) => new Face(blob, index)),
-                Array.isArrayNonEmpty,
-            ),
-            () => TypographyError.of({ _tag: 'Unreadable' }, subject),
-        );
-    };
-    static readonly instances = (handle: Face) => Effect.map(optional(FvarTable, table(handle, 'fvar')), Option.getOrElse(Array.empty));
-    static readonly names = (handle: Face) => Effect.map(optional(NameTable, table(handle, 'name')), Option.getOrElse(Array.empty));
-    static readonly of = Effect.fnUntraced(function* (handle: Face, subject: string) {
-        const required = <A>(tag: string, schema: Schema.Codec<A, typeof Bytes.Type>) =>
-            Effect.flatMap(
-                Effect.fromOption(table(handle, tag), () => TypographyError.of({ _tag: 'Unreadable' }, `${tag} table of ${subject}`)),
-                Schema.decodeEffect(schema),
-            );
-        const counted = (tag: string) => Option.map(table(handle, tag), ({ data }) => ({ data, glyphs: handle.glyphCount() }));
-        const tags = new Set(handle.tableTags());
-        const { os2, ...decoded } = yield* Effect.all({
-            os2: optional(Os2Table, table(handle, 'OS/2')),
-            fixedPitch: required('post', PostTable),
-            bounds: required('head', HeadTable),
-            opticalBounds: Effect.map(
-                optional(OpbdTable, counted('opbd')),
-                Option.getOrElse(() => Record.map(INWARD, () => new Map<number, number>())),
-            ),
-            carets: Effect.map(
-                optional(LcarTable, counted('lcar')),
-                Option.getOrElse(() => new Map<number, readonly number[]>()),
-            ),
-            stat: Effect.map(
-                optional(StatTable, table(handle, 'STAT')),
-                Option.getOrElse(() => ({ values: [], fallbackNameId: Option.none() })),
-            ),
-        });
-        return new Tables({
-            ...decoded,
-            fsType: Option.map(os2, Struct.get('embedding')),
-            typo: Option.flatMap(os2, Struct.get('typo')),
-            outlines: Array.findFirst(Outlines.literals, (tag) => tags.has(tag)),
-            languages: Record.map(LANGUAGES, (tag) =>
-                Option.fromUndefinedOr(handle.meta(tag)).pipe(
-                    Option.map((data) =>
-                        UTF8.decode(data)
-                            .split(',')
-                            .map((language) => language.trim())
-                            .filter(String.isNonEmpty),
-                    ),
-                    Option.getOrElse(Array.empty<string>),
-                ),
-            ),
-        });
-    });
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const measure = (entries: readonly (readonly [string, keyof typeof TYPES])[]) => {
-    const [total, offsets] = Array.mapAccum(entries, 0, (offset, [name, type]) => [offset + TYPES[type].size, [name, offset] as const] as const);
-    return { size: total, offsets: Record.fromEntries(offsets) };
-};
-const LAYOUTS: ReadonlyMap<object, { readonly size: number; readonly offsets: Record.ReadonlyRecord<string, number> }> = new Map(Record.values(RECORDS).map((record: Record.ReadonlyRecord<string, keyof typeof TYPES>) => [record, measure(Record.toEntries(record))] as const));
-const offsets = <K extends string>(record: Record.ReadonlyRecord<K, keyof typeof TYPES>) => LAYOUTS.get(record) ?? measure(Record.toEntries(record));
-const size = <K extends string>(record: Record.ReadonlyRecord<K, keyof typeof TYPES>) => offsets(record).size;
-const read = <K extends string>(record: Record.ReadonlyRecord<K, keyof typeof TYPES>, view: DataView, at: number) => {
-    const tableOffsets = offsets(record).offsets;
-    return Record.map(record, (type, name) => TYPES[type].read(view, at + (tableOffsets[name] ?? 0)));
-};
-const table = (handle: Face, tag: string) => Option.map(Option.fromUndefinedOr(handle.referenceTable(tag)), (data) => ({ data }));
-const optional = <A, I>(schema: Schema.Codec<A, I>, input: Option.Option<I>) => input.pipe(Option.map(Schema.decodeEffect(schema)), Effect.transposeOption);
-const positions = (count: number, start: number, stride: number) =>
-    Array.allocate(count)
-        .keys()
-        .map((index) => start + index * stride)
-        .toArray();
-const values = (view: DataView, { start, first, count, stride }: { readonly start: number; readonly first: number; readonly count: number; readonly stride: number }) => positions(count, start, stride).map((position, index) => [first + index, TYPES.uint16.read(view, position)] as const);
-const units = <K extends string>(view: DataView, at: number, unit: Record.ReadonlyRecord<K, keyof typeof TYPES>) => {
-    const { unitSize, nUnits } = read(RECORDS.binarySearch, view, at);
-    return positions(nUnits, at + size(RECORDS.binarySearch), unitSize).map((position) => read(unit, view, position));
-};
-const LOOKUPS = new Map<number, (view: DataView, at: number, glyphs: number) => readonly (readonly [glyph: number, value: number])[]>([
-    [0, (view, at, glyphs) => values(view, { start: at + size(RECORDS.lookup), first: 0, count: glyphs, stride: TYPES.uint16.size })],
-    [2, (view, at) => units(view, at, RECORDS.segment).flatMap(({ lastGlyph, firstGlyph, value }) => positions(lastGlyph - firstGlyph + 1, firstGlyph, 1).map((glyph) => [glyph, value] as const))],
-    [4, (view, at) => units(view, at, RECORDS.segment).flatMap(({ lastGlyph, firstGlyph, value }) => values(view, { start: at + value, first: firstGlyph, count: lastGlyph - firstGlyph + 1, stride: TYPES.uint16.size }))],
-    [6, (view, at) => units(view, at, RECORDS.single).map(({ glyph, value }) => [glyph, value] as const)],
+const along = <A>(count: number, start: number, stride: number, decode: (at: number) => A): readonly A[] => globalThis.Array.from({ length: count }, (_, index) => decode(start + index * stride));
+const point = (value: number, linked = Option.none<number>()) => ({ min: value, nominal: value, max: value, linked });
+const AXIS_LOCATIONS = new Map<number, (bytes: Uint8Array, at: number, index: number) => readonly (readonly [axis: number, location: ReturnType<typeof point>])[]>([
+    [1, (bytes, at, axis) => [[axis, point(fixed.decode(bytes, at))]]],
+    [
+        2,
+        (bytes, at, axis) => {
+            const [nominal, min, max] = getTupleDecoder([fixed, fixed, fixed]).decode(bytes, at);
+            return [[axis, { ...point(nominal), min, max }]];
+        },
+    ],
+    [3, (bytes, at, axis) => [[axis, point(fixed.decode(bytes, at), Option.some(fixed.decode(bytes, at + fixed.fixedSize)))]]],
+    [
+        4,
+        (bytes, at, size) =>
+            getArrayDecoder(getTupleDecoder([uint16, fixed]), { size })
+                .decode(bytes, at)
+                .map(([axis, value]) => [axis, point(value)]),
+    ],
+]);
+const LOOKUPS = new Map<number, (bytes: Uint8Array, at: number, glyphs: number) => readonly (readonly [glyph: number, value: number])[]>([
+    [0, (bytes, at, glyphs) => run(bytes, { start: at, first: 0, count: glyphs, stride: word.size })],
+    [2, (bytes, at) => segments(bytes, at, SEGMENT).flatMap(({ first, last, value }) => along(last - first + 1, first, 1, (glyph) => [glyph, value] as const))],
+    [4, (bytes, at) => segments(bytes, at, SEGMENT).flatMap(({ first, last, value }) => run(bytes, { start: at - word.size + value, first, count: last - first + 1, stride: word.size }))],
+    [6, (bytes, at) => segments(bytes, at, getTupleDecoder([uint16, uint16])).map(([glyph, value]) => [glyph, value] as const)],
     [
         8,
-        (view, at) => {
-            const { firstGlyph, glyphCount } = read(RECORDS.trimmed, view, at);
-            return values(view, { start: at + size(RECORDS.trimmed), first: firstGlyph, count: glyphCount, stride: TYPES.uint16.size });
+        (bytes, at) => {
+            const [first, count] = getTupleDecoder([uint16, uint16]).decode(bytes, at);
+            return run(bytes, { start: at + 2 * word.size, first, count, stride: word.size });
         },
     ],
     [
         10,
-        (view, at) => {
-            const { unitSize, firstGlyph, glyphCount } = read(RECORDS.extended, view, at);
-            return values(view, { start: at + size(RECORDS.extended), first: firstGlyph, count: glyphCount, stride: unitSize });
+        (bytes, at) => {
+            const [stride, first, count] = getTupleDecoder([uint16, uint16, uint16]).decode(bytes, at);
+            return run(bytes, { start: at + 3 * word.size, first, count, stride });
         },
     ],
 ]);
-const distances = (view: DataView, glyphs: number) => {
-    const { version, format } = read(RECORDS.aat, view, 0);
-    const lookup = size(RECORDS.aat);
-    const located =
-        version === 1 && format === 0
-            ? Option.fromUndefinedOr(LOOKUPS.get(read(RECORDS.lookup, view, lookup).format)).pipe(
-                  Option.map((entries) => entries(view, lookup, glyphs)),
-                  Option.getOrElse(Array.empty),
-              )
-            : [];
-    return located.filter(([glyph, offset]) => glyph < glyphs && offset !== 0);
+const run = (bytes: Uint8Array, { start, first, count, stride }: { readonly start: number; readonly first: number; readonly count: number; readonly stride: number }) => along(count, start, stride, (at) => uint16.decode(bytes, at)).map((value, index) => [first + index, value] as const);
+const segments = <A>(bytes: Uint8Array, at: number, unit: Decoder<A>): readonly A[] => {
+    const [stride, count] = getTupleDecoder([uint16, uint16]).decode(bytes, at);
+    return along(count, at + 5 * word.size, stride, (position) => unit.decode(bytes, position));
 };
-const AXIS_VALUES = new Map<number, (view: DataView, at: number) => readonly (readonly [axis: number, location: typeof Location.Encoded])[]>([
-    [
-        1,
-        (view, at) => {
-            const { axisIndex, value } = read(RECORDS.pointValue, view, at);
-            return [[axisIndex, { _tag: 'Point', value }]];
-        },
-    ],
-    [
-        2,
-        (view, at) => {
-            const { axisIndex, nominalValue, rangeMinValue, rangeMaxValue } = read(RECORDS.rangeValue, view, at);
-            return [[axisIndex, { _tag: 'Range', min: rangeMinValue, nominal: nominalValue, max: rangeMaxValue }]];
-        },
-    ],
-    [
-        3,
-        (view, at) => {
-            const { axisIndex, value, linkedValue } = read(RECORDS.linkedValue, view, at);
-            return [[axisIndex, { _tag: 'Point', value, linked: linkedValue }]];
-        },
-    ],
-    [
-        4,
-        (view, at) =>
-            positions(read(RECORDS.combinedValue, view, at).axisCount, at + size(RECORDS.combinedValue), size(RECORDS.axisValueRecord)).map((record) => {
-                const { axisIndex, value } = read(RECORDS.axisValueRecord, view, record);
-                return [axisIndex, { _tag: 'Point', value }] as const;
+const distances = (bytes: Uint8Array, glyphs: number) => {
+    const [version, format, lookup] = getTupleDecoder([fixed, uint16, uint16]).decode(bytes);
+    return (version === 1 && format === 0 ? (LOOKUPS.get(lookup)?.(bytes, 8, glyphs) ?? []) : []).filter(([glyph, offset]) => glyph < glyphs && offset !== 0);
+};
+const table =
+    (handle: Face, subject: string) =>
+    <A>(tag: string, decode: (bytes: Uint8Array, glyphs: number) => A) =>
+        Option.fromUndefinedOr(handle.referenceTable(tag)).pipe(
+            Option.map((bytes) => Effect.try({ try: () => decode(bytes, handle.glyphCount()), catch: TypesettingError.from({ _tag: 'Unreadable' }, `${tag} table of ${subject}`) })),
+            Effect.transposeOption,
+        );
+
+const FontTables = {
+    members: (data: Uint8Array, subject: string) => {
+        const blob = new Blob(data);
+        const members = along(Face.count(blob), 0, 1, (index) => new Face(blob, index));
+        return Effect.fromOption(Option.liftPredicate(members, Array.isReadonlyArrayNonEmpty), () => TypesettingError.of({ _tag: 'Unreadable' }, subject));
+    },
+    names: (handle: Face, subject: string) =>
+        table(handle, subject)('name', (bytes) => {
+            const [, count, storage] = getTupleDecoder([uint16, uint16, uint16]).decode(bytes);
+            return along(count, 3 * word.size, NAME.fixedSize, (at) => NAME.decode(bytes, at))
+                .filter(({ start, length }) => storage + start + length <= bytes.byteLength)
+                .map(({ start, length, ...record }) => ({ ...record, data: bytes.subarray(storage + start, storage + start + length) }));
+        }),
+    read: (handle: Face, subject: string) => {
+        const stated = table(handle, subject);
+        const required = Effect.fromOption(() => TypesettingError.of({ _tag: 'Unreadable' }, `required table of ${subject}`));
+        return Effect.all({
+            embedding: stated('OS/2', (bytes) => {
+                const fsType = uint16.decode(bytes, 8);
+                const permission = Option.match(
+                    Record.findFirst(USAGE, (bit) => (fsType & bit) !== 0),
+                    { onNone: () => 'installable' as const, onSome: ([held]) => held },
+                );
+                return { permission, subsetting: (fsType & 0x01_00) === 0, outlines: (fsType & 0x02_00) === 0 };
             }),
-    ],
-]);
+            typo: Effect.map(
+                stated('OS/2', (bytes) => (bytes.byteLength < 72 ? Option.none() : Option.some({ ascender: int16.decode(bytes, 68), descender: int16.decode(bytes, 70) }))),
+                Option.flatten,
+            ),
+            classified: Effect.map(
+                stated('GDEF', (bytes) => bytes.byteLength >= 6 && uint16.decode(bytes, 4) !== 0),
+                Option.exists(Boolean),
+            ),
+            monospace: Effect.flatMap(
+                stated('post', (bytes) => getU32Decoder(BIG).decode(bytes, 12) !== 0),
+                required,
+            ),
+            bounds: Effect.flatMap(
+                stated('head', (bytes) => BOUNDS.decode(bytes, 36)),
+                required,
+            ),
+            styles: stated('STAT', (bytes) => {
+                const { minor, axisSize, axisCount, axes, valueCount, values } = STAT.decode(bytes);
+                const design = along(axisCount, axes, axisSize, (at) => AXIS.decode(bytes, at));
+                return {
+                    fallbackId: minor < 1 ? Option.none() : Option.some(uint16.decode(bytes, STAT.fixedSize)),
+                    values: along(valueCount, values, word.size, (at) => values + uint16.decode(bytes, at)).flatMap((at) => {
+                        const { format, index, flags, nameId } = AXIS_VALUE.decode(bytes, at);
+                        const located = (AXIS_LOCATIONS.get(format)?.(bytes, at + AXIS_VALUE.fixedSize, index) ?? []).map(([axis, location]) => ({ ...Array.getUnsafe(design, axis), location }));
+                        return Array.isReadonlyArrayNonEmpty(located) ? [{ axes: Record.fromIterableWith(located, ({ tag, location }) => [tag, location]), nameId, ordering: Number.ReducerMin.combineAll(located.map(Struct.get('ordering'))), elidable: (flags & 0x02) !== 0, olderSibling: (flags & 0x01) !== 0 }] : [];
+                    }),
+                };
+            }),
+            opticalBounds: Effect.map(
+                stated('opbd', (bytes, glyphs) => distances(bytes, glyphs).map(([glyph, at]) => ({ glyph, ...EDGES.decode(bytes, at) }))),
+                Option.match({ onNone: () => ({ left: new Map<number, number>(), right: new Map<number, number>() }), onSome: (rows) => ({ left: new Map(rows.map(({ glyph, left }) => [glyph, left])), right: new Map(rows.map(({ glyph, right }) => [glyph, 0 - right])) }) }),
+            ),
+            ligatureCarets: Effect.map(
+                stated('lcar', (bytes, glyphs) => new Map(distances(bytes, glyphs).map(([glyph, at]) => [glyph, getArrayDecoder(int16, { size: uint16 }).decode(bytes, at)] as const))),
+                Option.getOrElse(() => new Map<number, readonly number[]>()),
+            ),
+        });
+    },
+    outlines: (handle: Face) => {
+        const tags = new Set(handle.tableTags());
+        return Array.findFirst(OUTLINES, (tag) => tags.has(tag));
+    },
+    languages: (handle: Face) =>
+        Record.map({ design: 'dlng', supported: 'slng' }, (tag) =>
+            UTF8.decode(handle.meta(tag))
+                .split(',')
+                .map((language) => language.trim())
+                .filter(String.isNonEmpty),
+        ),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Tables };
+export { FontTables };

@@ -1,8 +1,9 @@
+import { local } from '@pulumi/command';
 import doppler from '@pulumi/doppler';
 import github from '@pulumi/github';
-import { type Input, jsonStringify, runtime, secret } from '@pulumi/pulumi';
-import { run } from '@rasm/process/child/run';
-import { Array, Cause, Config, Effect, Record, Schema, Struct } from 'effect';
+import { type Input, jsonStringify, type Output } from '@pulumi/pulumi';
+import { runProcess } from '@rasm/process/run';
+import { Array, Cause, Config, Effect, Option, Record, Schema } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { Inventory } from '#/inventory';
 
@@ -11,25 +12,25 @@ import { Inventory } from '#/inventory';
 const main = { branchPattern: 'main' };
 const pins = { policy: main, secrets: ['PINS_APP_CLIENT_ID', 'PINS_APP_PRIVATE_KEY'] };
 const deploy = { policy: main, secrets: ['NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN'] };
-const configs = {
+const secretsByConfig = {
     dev: ['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY', 'CLOUDFLARE_API_TOKEN', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME'],
     release: ['APPLE_DEVELOPMENT_P12', 'APPLE_DEVELOPMENT_P12_PASSWORD', 'ASC_API_ISSUER_ID', 'ASC_API_KEY_ID', 'ASC_API_KEY_P8', 'BLENDER_EXTENSIONS_TOKEN', 'DEVELOPER_ID_P12', 'DEVELOPER_ID_P12_PASSWORD', 'SPARKLE_ED_PRIVATE_KEY', 'YAK_TOKEN'],
     deploy: ['CLOUDFLARE_API_TOKEN', 'DOPPLER_IAC_TOKEN', 'GITHUB_TOKEN', 'OP_SERVICE_ACCOUNT_TOKEN', 'PULUMI_ACCESS_TOKEN', 'TAILSCALE_OAUTH_CLIENT_ID', 'TAILSCALE_OAUTH_CLIENT_SECRET'],
 };
 const sandbox = { credentials: { BOAT_API_KEY: 'BOAT_API_KEY' }, shared: { DOCKER_AUTH_CONFIG: 'DOCKER_AUTH_CONFIG', SCCACHE_WEBDAV_PASSWORD: 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN' }, own: { NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN', RHINO_TOKEN: 'RHINO_TOKEN' } };
-const names = Array.dedupe([...pins.secrets, ...deploy.secrets, ...Record.values(configs).flat(), ...Record.values({ ...sandbox.credentials, ...sandbox.shared, ...sandbox.own })]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeIntegrations = HttpClientResponse.schemaBodyJson(Schema.Struct({ integrations: Schema.Array(Schema.Struct({ slug: Schema.NonEmptyString, name: Schema.String, type: Schema.String })) }));
 
-const readSecrets = Effect.gen(function* () {
+const decodeItems = Schema.decodeEffect(Schema.fromJsonString(Schema.NonEmptyArray(Schema.Struct({ id: Schema.NonEmptyString, title: Schema.String, version: Schema.Int, vault: Schema.Struct({ id: Schema.NonEmptyString }) }))));
+
+const listItems = Effect.gen(function* () {
     const { onePasswordVault } = yield* Inventory.read;
     const OP_SERVICE_ACCOUNT_TOKEN = yield* Config.NonEmptyString('OP_SERVICE_ACCOUNT_TOKEN');
-    const template = names.map((name) => `{{ op://${onePasswordVault}/${name}/token }}\f`).join('');
-    const { stdout } = yield* run(['sh', '-c', 'printf %s "$0" | op inject', template], { env: { OP_SERVICE_ACCOUNT_TOKEN }, extendEnv: true });
-    return Record.fromEntries(Array.zip(names, stdout.split('\f')));
-}).pipe(Effect.cached, Effect.runSync);
+    const { stdout } = yield* runProcess(['op', 'item', 'list', '--vault', onePasswordVault, '--format', 'json'], { env: { OP_SERVICE_ACCOUNT_TOKEN } });
+    return yield* decodeItems(stdout);
+});
 const findIntegration = Effect.fnUntraced(function* (owner: string) {
     const token = yield* Config.NonEmptyString('DOPPLER_IAC_TOKEN');
     const { integrations } = yield* HttpClientRequest.get('https://api.doppler.com/v3/integrations').pipe(
@@ -51,12 +52,18 @@ const findIntegration = Effect.fnUntraced(function* (owner: string) {
 const createRepositories = Effect.fnUntraced(function* ({ owner, name, project, description }: Readonly<Record<'owner' | 'name' | 'project' | 'description', string>>) {
     const inventory = yield* Inventory.read;
     const { slug: integration } = yield* findIntegration(owner);
-    const isPreview = runtime.isDryRun();
-    const values = secret(isPreview ? Record.fromIterableWith(names, (secretName) => [secretName, secretName]) : yield* readSecrets);
-    const read = (item: string) => values.apply(Struct.get(item));
-    const written = { ignoreChanges: isPreview ? ['value'] : [] };
-    const resource = { provider: new github.Provider(owner, { owner }) };
-    const describe = (settings: { readonly description?: Input<string | undefined> }) => ({ protect: true, ignoreChanges: settings.description === undefined ? ['description'] : [] });
+    const items = yield* listItems;
+    const values = new Map<string, Output<string>>();
+    const secretValue = (title: string) =>
+        values.getOrInsertComputed(title, () => {
+            const { id, version, vault } = Option.getOrThrowWith(
+                Array.findFirst(items, (item) => item.title === title),
+                () => new Cause.NoSuchElementError(`1Password item ${title} is missing`),
+            );
+            return new local.Command(title, { create: `op read --no-newline op://${vault.id}/${id}/token`, logging: local.Logging.None, triggers: [version] }, { additionalSecretOutputs: ['stdout'] }).stdout;
+        });
+    const resourceOptions = { provider: new github.Provider(owner, { owner }) };
+    const descriptionOptions = (settings: { readonly description?: Input<string | undefined> }) => ({ protect: true, ignoreChanges: settings.description === undefined ? ['description'] : [] });
 
     // --- [GITHUB]
 
@@ -82,36 +89,36 @@ const createRepositories = Effect.fnUntraced(function* ({ owner, name, project, 
                 ...(settings.visibility === undefined && { visibility: 'public', securityAndAnalysis: { secretScanning: { status: 'disabled' }, secretScanningPushProtection: { status: 'disabled' } } }),
                 ...settings,
             },
-            { ...resource, ...describe(settings) },
+            { ...resourceOptions, ...descriptionOptions(settings) },
         );
         return {
             key,
-            ...resource,
+            ...resourceOptions,
             repository,
             fullName,
             repoId,
             environments: Record.map(environments, ({ policy, secrets }, environment) => {
-                const { environment: created } = new github.RepositoryEnvironment(`${key}-${environment}`, { repository, environment, deploymentBranchPolicy: { protectedBranches: false, customBranchPolicies: true } }, resource);
+                const { environment: createdEnvironment } = new github.RepositoryEnvironment(`${key}-${environment}`, { repository, environment, deploymentBranchPolicy: { protectedBranches: false, customBranchPolicies: true } }, resourceOptions);
                 return {
-                    environment: new github.RepositoryEnvironmentDeploymentPolicy(`${key}-${environment}-${'tagPattern' in policy ? 'tag' : policy.branchPattern}`, { repository, environment: created, ...policy }, resource).environment,
-                    secrets: secrets.map((secretName) => new github.ActionsEnvironmentSecret(`${prefix}-${environment}-${secretName}`, { repository, environment: created, secretName, value: read(secretName) }, { ...resource, ...written })),
+                    environment: new github.RepositoryEnvironmentDeploymentPolicy(`${key}-${environment}-${'tagPattern' in policy ? 'tag' : policy.branchPattern}`, { repository, environment: createdEnvironment, ...policy }, resourceOptions).environment,
+                    secrets: secrets.map((secretName) => new github.ActionsEnvironmentSecret(`${prefix}-${environment}-${secretName}`, { repository, environment: createdEnvironment, secretName, value: secretValue(secretName) }, resourceOptions)),
                 };
             }),
-            variables: Record.map<string, Input<string>, github.ActionsVariable>(variables, (value, variableName) => new github.ActionsVariable(`${prefix}-${variableName}`, { repository, variableName, value }, resource)),
-            vulnerabilityAlerts: new github.RepositoryVulnerabilityAlerts(`${key}-vulnerability-alerts`, { repository, enabled: false }, resource),
-            workflowPermissions: new github.WorkflowRepositoryPermissions(`${key}-workflow-permissions`, { repository, defaultWorkflowPermissions: 'read', canApprovePullRequestReviews: true }, resource),
+            variables: Record.map<string, Input<string>, github.ActionsVariable>(variables, (value, variableName) => new github.ActionsVariable(`${prefix}-${variableName}`, { repository, variableName, value }, resourceOptions)),
+            vulnerabilityAlerts: new github.RepositoryVulnerabilityAlerts(`${key}-vulnerability-alerts`, { repository, enabled: false }, resourceOptions),
+            workflowPermissions: new github.WorkflowRepositoryPermissions(`${key}-workflow-permissions`, { repository, defaultWorkflowPermissions: 'read', canApprovePullRequestReviews: true }, resourceOptions),
         };
     };
 
     // --- [DOPPLER]
 
     const createProject = <K extends string>(slug: string, projectConfigs: Record.ReadonlyRecord<K, readonly string[]>, settings: { readonly description?: string } = {}) => {
-        const { name: dopplerProject } = new doppler.Project(slug, { name: slug, ...settings }, describe(settings));
+        const { name: dopplerProject } = new doppler.Project(slug, { name: slug, ...settings }, descriptionOptions(settings));
         return {
             dopplerProject,
             configs: Record.map(projectConfigs, (secrets, environment) => {
                 const config = new doppler.Environment(`${slug}-${environment}`, { project: dopplerProject, slug: environment, name: environment }).slug;
-                return { config, secrets: secrets.map((secretName) => new doppler.Secret(`${slug}-${environment}-${secretName}`, { project: dopplerProject, config, name: secretName, value: read(secretName) }, written)) };
+                return { config, secrets: secrets.map((secretName) => new doppler.Secret(`${slug}-${environment}-${secretName}`, { project: dopplerProject, config, name: secretName, value: secretValue(secretName) })) };
             }),
         };
     };
@@ -126,21 +133,22 @@ const createRepositories = Effect.fnUntraced(function* ({ owner, name, project, 
         zirbana: createRepository('zirbana', { environments: { pins, registry: { policy: main, secrets: [] }, release: { policy: { tagPattern: 'v*' }, secrets: [] } }, variables }),
         'mazan-group': createRepository('mazan-group', { ...unrestricted, visibility: 'private' }),
     };
-    const projects = Record.collect(inventory.repositories, (key, { doppler: local }) =>
-        Array.fromNullishOr(key === name ? null : local).map(({ project: slug, config }) => {
-            const { dopplerProject, configs: created } = createProject(slug, { dev: [] });
-            return config in created ? created : new doppler.Config(`${slug}-${config}`, { project: dopplerProject, environment: created.dev.config, name: config }, { protect: true });
+    const projects = Record.collect(inventory.repositories, (key, { doppler: dopplerConfig }) =>
+        Array.fromNullishOr(key === name ? null : dopplerConfig).map(({ project: slug, config }) => {
+            const { dopplerProject, configs } = createProject(slug, { dev: [] });
+            return config in configs ? configs : new doppler.Config(`${slug}-${config}`, { project: dopplerProject, environment: configs.dev.config, name: config }, { protect: true });
         }),
     );
     const repository = createRepository(name, { environments: { release: { policy: main, secrets: [] }, deploy }, variables: { ...variables, NX_SELF_HOSTED_REMOTE_CACHE_SERVER: inventory.nxCacheUrl }, description });
-    const secretsProject = createProject(project, configs, { description });
+    const secretsProject = createProject(project, secretsByConfig, { description });
     return {
+        vault: Array.headNonEmpty(items).vault.id,
         ...repository,
         ...secretsProject,
         project,
         repositories,
         projects,
-        sandbox: { credentials: Record.map(sandbox.credentials, read), environments: { [project]: Record.map({ ...sandbox.shared, ...sandbox.own }, read), zirbana: Record.map(sandbox.shared, read) } },
+        sandbox: { credentials: Record.map(sandbox.credentials, secretValue), environments: { [project]: Record.map({ ...sandbox.shared, ...sandbox.own }, secretValue), zirbana: Record.map(sandbox.shared, secretValue) } },
         releaseSync: new doppler.SecretsSyncGithubActions(`${project}-release`, {
             integration,
             syncTarget: 'repo',

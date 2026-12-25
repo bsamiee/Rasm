@@ -98,7 +98,7 @@ rule:
 constraints:
     NEW: { regex: '^new_(auto|lstm|dictionary)$' }
 transform:
-    MODEL: { replace: { source: $NEW, replace: '^new_auto$', by: new_lstm } }
+    MODEL: { replace: { source: $NEW, replace: '^new_auto$', by: new_dictionary } }
     LOAD: { replace: { source: $MODEL, replace: '^new', by: load } }
 fix: |-
     {
@@ -120,7 +120,7 @@ rule:
 constraints:
     NEW: { regex: '^try_new_(auto|lstm|dictionary)_with_buffer_provider$' }
 transform:
-    MODEL: { replace: { source: $NEW, replace: '^try_new_auto_', by: try_new_lstm_ } }
+    MODEL: { replace: { source: $NEW, replace: '^try_new_auto_', by: try_new_dictionary_ } }
     LOAD: { replace: { source: $MODEL, replace: '^try_new', by: load } }
 fix: |-
     {
@@ -128,6 +128,69 @@ fix: |-
         icu_segmenter::LineSegmenter::try_new_17_for_non_complex_script_unstable(&icu_provider::buf::AsDeserializingBufferProvider::as_deserializing(provider), $OPTIONS)
             .and_then(|mut segmenter| segmenter.$LOAD(provider).map(|()| segmenter))
     }
+---
+id: word-models
+language: Rust
+rule:
+    pattern: icu_segmenter::WordSegmenter::$NEW($OPTIONS)
+constraints:
+    NEW: { regex: '^(try_)?new_auto$' }
+transform:
+    MODEL: { replace: { source: $NEW, replace: auto, by: dictionary } }
+fix: icu_segmenter::WordSegmenter::$MODEL($OPTIONS)
+---
+id: word-models-provider
+language: Rust
+rule:
+    pattern: icu_segmenter::WordSegmenter::try_new_auto_with_buffer_provider($PROVIDER, $OPTIONS)
+fix: |-
+    icu_segmenter::WordSegmenter::try_new_dictionary_with_buffer_provider($PROVIDER, $OPTIONS)
+        .and_then(|mut segmenter| segmenter.load_dictionary_unstable(&icu_segmenter::provider::Baked).map(|()| segmenter))
+---
+id: loaded-dictionary
+language: Rust
+rule:
+    kind: expression_statement
+    has: { pattern: self.ja = $LOAD }
+    inside: { stopBy: end, kind: function_item, has: { field: name, regex: '^with_japanese_dictionary$' } }
+    not: { inside: { stopBy: end, kind: if_expression } }
+fix: |-
+    if self.ja.is_none() {
+        self.ja = $LOAD;
+    }
+---
+id: absent-models
+language: JavaScript
+rule:
+    kind: method_definition
+    has: { field: name, regex: '^(createLstm(WithContentLocale)?|lstmWithOptions)$' }
+fix: { template: '', expandStart: { kind: comment } }
+---
+id: absent-models-declaration
+language: TypeScript
+rule:
+    kind: method_signature
+    has: { field: name, regex: '^(createLstm(WithContentLocale)?|lstmWithOptions)$' }
+fix: { template: '', expandStart: { kind: comment }, expandEnd: { regex: '^;$' } }
+---
+id: dictionary-comments
+language: TypeScript
+rule:
+    kind: comment
+    pattern: $COMMENT
+    precedes: { kind: method_signature, has: { field: name, regex: '(?i)^(create)?(auto|dictionary)' } }
+    inside: { stopBy: end, kind: class_declaration, has: { field: name, regex: '^(Line|Word)Segmenter$' } }
+transform:
+    MODELS: { replace: { source: $COMMENT, replace: 'LSTM(\s+\*\s+or dictionary)?', by: dictionary } }
+    DATA: { replace: { source: $MODELS, replace: 'using compiled data', by: 'using compiled data (the Chinese and Japanese dictionary alone, as `dictionaries` holds the others)' } }
+    PROVIDED: { replace: { source: $DATA, replace: 'best available dictionary payload data, using a particular data source', by: '$0, and compiled data for Chinese and Japanese where it holds none' } }
+fix: $PROVIDED
+---
+id: wrong-class
+language: JavaScript
+rule:
+    pattern: typeError($$$ARGS)
+fix: diplomatRuntime.typeError($$$ARGS)
 ---
 id: declaration-modules
 language: TypeScript

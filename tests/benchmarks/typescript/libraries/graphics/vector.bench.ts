@@ -33,7 +33,7 @@ const plan = (rooms: number) =>
         return `M ${x} ${y} h 18 q 6 0 6 6 v 8 c 0 4 -2 4 -6 4 h -18 q -2 0 -2 -4 v -10 q 0 -4 2 -4 z M ${x + 6} ${y} v 7 q 7 0 7 -7`;
     }).join(' ');
 
-const wave = (points: number, height: number) => Path.fromPolygons([Array.makeBy(points, (index) => Point.of(index, height * Math.sin(index / 9)))], false);
+const wave = (points: number, height: number) => Path.fromPolygons([Array.makeBy(points, (index) => Point.of(index, height * Math.sin(index / 9)))], { closed: false });
 
 const rect = (x: number, y: number, size: { readonly width: number; readonly height: number }) => Path.fromShape({ _tag: 'Rect', x, y, ...size });
 
@@ -66,7 +66,7 @@ describe('@rasm/vector', () => {
         await Workload.measure(
             bench,
             [100, 1000].map((points) => [points, { points, morph: Result.getOrThrow(Path.morph(wave(points, 40), wave(points, -20))) }] as const),
-            (workload) => [workload('Path.morph frame points', { work: ({ morph }) => morph(0.25).toSvg(2), verify: (data, { points }) => assert.closeTo(Option.getOrThrow(Schema.decodeSync(Path.Svg)(data).bounds()).width, points - 1, 1e-9) })],
+            (workload) => [workload('Path.morph frame points', { work: ({ morph }) => morph(0.25).toSvg({ digits: 2 }), verify: (data, { points }) => assert.closeTo(Option.getOrThrow(Schema.decodeSync(Path.Svg)(data).bounds()).width, points - 1, 1e-9) })],
         );
     });
 
@@ -77,7 +77,7 @@ describe('@rasm/vector', () => {
             [100, 10_000].map((count) => {
                 const centers = Array.makeBy(count, () => Point.of(source.float(0, 1000), source.float(0, 1000)));
                 const target = Point.of(source.float(0, 1000), source.float(0, 1000));
-                return [count, { target, marks: HitTest.of(centers.map((center) => HitTest.Mark.cases.Disk.make({ center, radius: 2 }))), least: Number.ReducerMin.combineAll(centers.map((center) => Math.max(0, Point.distance(center, target) - 2))) }] as const;
+                return [count, { target, marks: HitTest.of(centers, (center) => HitTest.Mark.cases.Disk.make({ center, radius: 2 })), least: Number.ReducerMin.combineAll(centers.map((center) => Math.max(0, Point.distance(center, target) - 2))) }] as const;
             }),
             (workload) => [workload('marks.nearest disks', { work: ({ marks, target }) => marks.nearest(target), verify: (hit, { least }) => assert.closeTo(Option.getOrThrow(hit).distance, least, 1e-9) })],
         );
@@ -115,7 +115,7 @@ describe('@rasm/vector', () => {
                 return [holes, { holes, region: Region.of(path, 'evenodd'), area: size.width * size.height - holes * 100, swept: (size.width + 2) * (size.height + 2) - holes * (10 - 2) ** 2 }] as const;
             }),
             (workload) => [
-                workload('minkowski holes', { work: ({ region }) => minkowski(region, pattern, { tolerance: TOLERANCE }).area(), verify: (output, { swept }) => assert.closeTo(output, swept, 1e-5) }),
+                workload('minkowski holes', { work: ({ region }) => Result.getOrThrow(minkowski(region, pattern, { tolerance: TOLERANCE })).area(), verify: (output, { swept }) => assert.closeTo(output, swept, 1e-5) }),
                 workload('Triangulation.of holes', {
                     work: ({ region }) => Triangulation.of(region, TOLERANCE),
                     verify: ({ vertices, indices, deviation }, { holes, area }) => {

@@ -1,6 +1,6 @@
 import type { SshReader } from '@peculiar/ssh';
-import { Signal } from '@rasm/process/posix/signal';
-import { Array, type Cause, Deferred, type Duration, Effect, Function, Number, Option, Queue, Ref, Result, Semaphore, Stream, String, SynchronizedRef, TxRef } from 'effect';
+import { Signal } from '@rasm/process/signal';
+import { Array, type Cause, Deferred, type Duration, Effect, Function, Number, Option, Queue, Ref, Result, Schema, Semaphore, Stream, String, SynchronizedRef, TxRef } from 'effect';
 import { type ChildProcess, ChildProcessSpawner } from 'effect/process';
 import type { Socket } from 'effect/socket';
 import { SshError } from '#/errors';
@@ -26,6 +26,7 @@ interface Link {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeSignal = Schema.decodeOption(Signal);
 const encode = (type: number, ...body: Fields) => Wire.pack([[{ raw: Uint8Array.of(0, type) }, ...body]]);
 
 const receive = <A, E>(wire: Link['wire'], frame: Uint8Array, handlers: Readonly<Record<number, (reader: SshReader) => Effect.Effect<A, E>>>) =>
@@ -39,20 +40,20 @@ const receive = <A, E>(wire: Link['wire'], frame: Uint8Array, handlers: Readonly
         .pipe(Effect.flatten);
 
 const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }: Link, kind: string, fields: Fields) {
-    const lost = (detail: string) => SshError.from({ _tag: 'Disconnected', detail }, wire.subject);
+    const toDisconnected = (detail: string) => SshError.from({ _tag: 'Disconnected', detail }, wire.subject);
     const unreachable = SshError.from({ _tag: 'Unreachable' }, wire.subject);
-    const [opening, tail] = yield* writer.write(encode(MESSAGE.open, kind, 0, INITIAL_WINDOW_SIZE, MAXIMUM_PACKET_SIZE, ...fields)).pipe(Effect.andThen(wire.next(rest)), Effect.timeout(timeout), Effect.catchTags({ SocketError: unreachable, TimeoutError: unreachable }));
-    const peer = yield* receive(wire, opening, {
+    const [openReply, tail] = yield* writer.write(encode(MESSAGE.open, kind, 0, INITIAL_WINDOW_SIZE, MAXIMUM_PACKET_SIZE, ...fields)).pipe(Effect.andThen(wire.next(rest)), Effect.timeout(timeout), Effect.catchTags({ SocketError: unreachable, TimeoutError: unreachable }));
+    const peer = yield* receive(wire, openReply, {
         [MESSAGE.openConfirmation]: (reader) => Effect.succeed({ senderChannel: reader.readUint32(), windowSize: reader.readUint32(), maximumPacketSize: Math.max(1, reader.readUint32()) }),
         [MESSAGE.openFailure]: (reader) => SshError.of({ _tag: 'Refused', detail: `${reader.readUint32()} ${reader.readString()}`.trim() }, wire.subject),
     });
 
     // --- [SENDING]
 
-    const live = SynchronizedRef.makeUnsafe(true);
-    const put = (frames: Array.NonEmptyReadonlyArray<Uint8Array>) => Effect.mapError(writer.writeAll(frames), lost('connection lost'));
-    const emit = (...frames: Array.NonEmptyReadonlyArray<Uint8Array>) => SynchronizedRef.updateEffect(live, (open) => (open ? Effect.as(put(frames), true) : lost('channel closed')()));
-    const close = SynchronizedRef.updateEffect(live, (open) => Effect.as(open ? Effect.ignore(put([encode(MESSAGE.close, peer.senderChannel)])) : Effect.void, false));
+    const openRef = SynchronizedRef.makeUnsafe(true);
+    const put = (frames: Array.NonEmptyReadonlyArray<Uint8Array>) => Effect.mapError(writer.writeAll(frames), toDisconnected('connection lost'));
+    const emit = (...frames: Array.NonEmptyReadonlyArray<Uint8Array>) => SynchronizedRef.updateEffect(openRef, (isOpen) => (isOpen ? Effect.as(put(frames), true) : toDisconnected('channel closed')()));
+    const close = SynchronizedRef.updateEffect(openRef, (open) => Effect.as(open ? Effect.ignore(put([encode(MESSAGE.close, peer.senderChannel)])) : Effect.void, false));
 
     const initial: Result.Result<number, SshError> = Result.succeed(peer.windowSize);
     const credit = TxRef.makeUnsafe(initial);
@@ -74,7 +75,7 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }
 
     // --- [RECEIVING]
 
-    const [stdout, stderr, replies, unread] = yield* Effect.all([Queue.unbounded<Uint8Array, SshError | Cause.Done>(), Queue.unbounded<Uint8Array, SshError | Cause.Done>(), Queue.unbounded<boolean, SshError>(), Ref.make(0)]);
+    const [stdout, stderr, replies, consumedBytes] = yield* Effect.all([Queue.unbounded<Uint8Array, SshError | Cause.Done>(), Queue.unbounded<Uint8Array, SshError | Cause.Done>(), Queue.unbounded<boolean, SshError>(), Ref.make(0)]);
     const status = Deferred.makeUnsafe<ChildProcessSpawner.ExitStatus, SshError>();
     const halt = (error: SshError) =>
         Effect.all(
@@ -92,16 +93,20 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }
         );
     const finish = Effect.andThen(Queue.end(stdout), Queue.end(stderr));
     const read = (output: Queue.Dequeue<Uint8Array, SshError | Cause.Done>) =>
-        Stream.tap(Stream.fromQueue(output), ({ length }) => Ref.modify(unread, (held) => (held + length < INITIAL_WINDOW_SIZE / 2 ? [0, held + length] : [held + length, 0])).pipe(Effect.flatMap((due) => (due > 0 ? Effect.ignore(emit(encode(MESSAGE.windowAdjust, peer.senderChannel, due))) : Effect.void))));
+        Stream.tap(Stream.fromQueue(output), ({ length }) =>
+            Ref.modify(consumedBytes, (previousBytes) => (previousBytes + length < INITIAL_WINDOW_SIZE / 2 ? [0, previousBytes + length] : [previousBytes + length, 0])).pipe(
+                Effect.flatMap((adjustment) => (adjustment > 0 ? Effect.ignore(emit(encode(MESSAGE.windowAdjust, peer.senderChannel, adjustment))) : Effect.void)),
+            ),
+        );
     const notices: Readonly<Record<string, (reader: SshReader) => Effect.Effect<unknown>>> = {
         'exit-status': (reader) => Deferred.succeed(status, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(reader.readUint32()) }),
-        'exit-signal': (reader) => Deferred.succeed(status, { _tag: 'Signaled', signal: Option.getOrElse(Signal.parse(Array.headNonEmpty(String.split(reader.readString(), '@'))), (): ChildProcess.Signal => 'SIGTERM') }),
+        'exit-signal': (reader) => Deferred.succeed(status, { _tag: 'Signaled', signal: Option.getOrElse(decodeSignal(Array.headNonEmpty(String.split(reader.readString(), '@'))), (): ChildProcess.Signal => 'SIGTERM') }),
     };
     const handlers: Readonly<Record<number, (reader: SshReader) => Effect.Effect<unknown, SshError>>> = {
         [MESSAGE.windowAdjust]: (reader) => {
-            const added = reader.readUint32();
-            return TxRef.modify(credit, (held) => [Result.match(held, { onFailure: Function.constFalse, onSuccess: (bytes) => bytes + added > MAX_UINT32 }), Result.map(held, Number.sum(added))]).pipe(
-                Effect.flatMap((overflown) => (overflown ? SshError.of({ _tag: 'Protocol', detail: 'window overflow' }, wire.subject) : Effect.void)),
+            const bytesToAdd = reader.readUint32();
+            return TxRef.modify(credit, (windowResult) => [Result.match(windowResult, { onFailure: Function.constFalse, onSuccess: (bytes) => bytes + bytesToAdd > MAX_UINT32 }), Result.map(windowResult, Number.sum(bytesToAdd))]).pipe(
+                Effect.flatMap((isOverflown) => (isOverflown ? SshError.of({ _tag: 'Protocol', detail: 'window overflow' }, wire.subject) : Effect.void)),
             );
         },
         [MESSAGE.data]: (reader) => Queue.offer(stdout, reader.readMpInt()),
@@ -122,28 +127,29 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }
     yield* Stream.unfold(tail, wire.next).pipe(
         Stream.takeUntil((frame) => frame[1] === MESSAGE.close),
         Stream.runForEach((frame) => receive(wire, frame, handlers)),
-        Effect.catchTag('SocketError', (cause) => lost('connection lost')(cause)),
+        Effect.catchTag('SocketError', (cause) => toDisconnected('connection lost')(cause)),
         Effect.catch(halt),
-        Effect.ensuring(halt(lost('channel closed without exit status')())),
+        Effect.ensuring(halt(toDisconnected('channel closed without exit status')())),
         Effect.forkScoped,
     );
 
     const order = Semaphore.makeUnsafe(1);
+    const endInput = TxRef.modify(credit, (current) => [Result.isSuccess(current), Result.flatMap(current, () => Result.fail(SshError.from({ _tag: 'Protocol', detail: 'write after eof' }, wire.subject)()))]).pipe(Effect.flatMap((writable) => (writable ? emit(encode(MESSAGE.eof, peer.senderChannel)) : Effect.void)));
     return {
+        window: { size: INITIAL_WINDOW_SIZE, packet: MAXIMUM_PACKET_SIZE },
         status,
         stdout: read(stdout),
         stderr: read(stderr),
         close,
         send: (chunks: readonly Uint8Array[]) => Effect.forEach(chunks, transmit, { discard: true }).pipe(order.withPermit),
-        eof: TxRef.modify(credit, (current) => [Result.isSuccess(current), Result.flatMap(current, () => Result.fail(SshError.from({ _tag: 'Protocol', detail: 'write after eof' }, wire.subject)()))]).pipe(
-            Effect.flatMap((writable) => (writable ? emit(encode(MESSAGE.eof, peer.senderChannel)) : Effect.void)),
-            order.withPermit,
-        ),
+        endInput,
+        eof: order.withPermit(endInput),
         request: (name: string, ...body: Fields) => emit(encode(MESSAGE.request, peer.senderChannel, name, false, ...body)),
         ask: (requests: readonly (readonly [name: string, ...body: Fields])[]) =>
             Array.match(requests, {
                 onEmpty: () => Effect.succeed(Array.empty<boolean>()),
-                onNonEmpty: (stated) => emit(...Array.map(stated, ([name, ...body]) => encode(MESSAGE.request, peer.senderChannel, name, true, ...body))).pipe(Effect.andThen(Queue.takeN(replies, stated.length)), Effect.timeout(timeout), Effect.catchTag('TimeoutError', lost('timed out awaiting channel reply'))),
+                onNonEmpty: (requestList) =>
+                    emit(...Array.map(requestList, ([name, ...body]) => encode(MESSAGE.request, peer.senderChannel, name, true, ...body))).pipe(Effect.andThen(Queue.takeN(replies, requestList.length)), Effect.timeout(timeout), Effect.catchTag('TimeoutError', toDisconnected('timed out awaiting channel reply'))),
             }),
     };
 });

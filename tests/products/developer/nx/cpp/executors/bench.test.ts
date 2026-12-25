@@ -4,7 +4,7 @@ import { runBench } from '@rasm/nx-cpp/executors/bench/executor';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Formatter, Schema } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 import { test } from '#/tree';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -47,7 +47,7 @@ int main(int count, char** words) {
     const log = join(fileWorkspace.root, 'restored.txt');
     fileWorkspace.committed();
     await fileWorkspace.execute(runCmake, { ...task, target: 'build' });
-    const { outputDir } = await fileWorkspace.targetOptions(runBench.options, task);
+    const { outputPath } = await fileWorkspace.targetOptions(runBench.options, task);
     return {
         run: (files: Readonly<Record<string, string>> = {}) =>
             fileWorkspace
@@ -58,7 +58,7 @@ int main(int count, char** words) {
             readFileSync(log, 'utf-8')
                 .split('\n')
                 .filter((line) => line.includes('run-many')),
-        published: () => Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(readFileSync(join(fileWorkspace.root, outputDir ?? '', 'kernels.bench.json'), 'utf-8')),
+        published: () => Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(readFileSync(join(fileWorkspace.root, outputPath ?? '', 'kernels.bench.json'), 'utf-8')),
     };
 });
 
@@ -66,7 +66,7 @@ int main(int count, char** words) {
 
 describe('bench executor', () => {
     it('builds the merge base through the bench task graph and lets a head matching it pass', async ({ measured }) => {
-        const rows: unknown = expect.arrayContaining([expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'wall_ns', baseMedian: 1000, headMedian: 1000, status: 'unchanged' }), expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'alloc_count', baseMedian: 0, headMedian: 0, status: 'unchanged' })]);
+        const rows: unknown = expect.arrayContaining([expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'wall_ns', base: 1000, head: 1000, status: 'unchanged' }), expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'alloc_count', base: 0, head: 0, status: 'unchanged' })]);
 
         await expect(measured.run()).resolves.toStrictEqual({ success: true });
 
@@ -84,11 +84,5 @@ describe('bench executor', () => {
         { case: 'a report without cases', files: report(false), refusal: /benchmark entries/v },
     ])('refuses $case', async ({ files, refusal }, { measured }) => {
         await expect(measured.run(files)).rejects.toSatisfy(matchError(refusal));
-    });
-
-    it('refuses to measure under Metal validation', async ({ measured }) => {
-        vi.stubEnv('MTL_DEBUG_LAYER', '1');
-
-        await expect(measured.run()).rejects.toSatisfy(matchError(/MTL_DEBUG_LAYER/v));
     });
 });

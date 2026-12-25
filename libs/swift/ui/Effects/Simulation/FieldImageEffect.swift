@@ -3,6 +3,7 @@ public import CoreGraphics
 public import EffectsLayout
 internal import ImagingLayout
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -20,12 +21,13 @@ public enum FieldImageEffect: ComputeEffect {
         case .signedDistance(let threshold) where threshold.isFinite: try distance(threshold: min(max(0, threshold), 1), mask: source, output: destination, session: session, into: &graph)
         case .radiance(let interval, let spacing, let count, let falloff) where interval.isFinite && interval > 0 && spacing > 0 && count > 0 && falloff.isFinite && falloff >= 0:
             try radiance(interval: interval, spacing: spacing, levelLimit: count, falloff: falloff, scene: source, output: destination, session: session, into: &graph)
-        case .signedDistance, .radiance: throw .init(.unmet(.parameters))
+        case .signedDistance, .radiance: throw .unmet(.parameters)
         }
     }
 
     private func distance(threshold: Float, mask: any MTLTexture, output: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
-        try output.validateField(inputs: [mask], device: session.device, formats: [.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
+        try output.requireExtent(of: [mask])
+        try output.requireFormat(in: [.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
         let (field, passes) = try Self.distanceSeeds(from: mask, threshold: threshold, session: session, in: graph)
         let resolve = Pass("flood_distance", bindings: Pass.bindings([output, field]), library: .rendering)
         try EffectLibrary.encode(passes + [resolve], into: &graph)
@@ -45,7 +47,6 @@ public enum FieldImageEffect: ComputeEffect {
     private func radiance(
         interval: Float, spacing: Int, levelLimit: Int, falloff: Float, scene: any MTLTexture, output: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try output.validateField(inputs: [scene], device: session.device, matchingSize: false)
         let baseProbes = SIMD2((scene.width - 1) / spacing + 1, (scene.height - 1) / spacing + 1)
         let atlasLevels = Int.bitWidth - min(baseProbes.x, baseProbes.y).leadingZeroBitCount
         let diagonal = hypot(Float(scene.width), Float(scene.height))
@@ -82,7 +83,7 @@ public enum FieldImageEffect: ComputeEffect {
     }
 }
 
-public struct AlphaOutline: ComputeEffect, Equatable {
+@MemberwiseInit(.public) public struct AlphaOutline: ComputeEffect, Equatable {
     private struct Frame: DrawnEffect {
         let outline: AlphaOutline
         let distance: Image
@@ -99,19 +100,11 @@ public struct AlphaOutline: ComputeEffect, Equatable {
         }
     }
 
-    public let width: Varying
-    public let maxDistance: CGFloat
-    public let position: StrokePosition
-    public let alphaThreshold: Float
-    public let color: Color?
-
-    public init(width: Varying = 2, maxDistance: CGFloat = 8, position: StrokePosition = .outside, alphaThreshold: Float = 0.5, color: Color? = nil) {
-        self.width = width
-        self.maxDistance = maxDistance
-        self.position = position
-        self.alphaThreshold = alphaThreshold
-        self.color = color
-    }
+    public var width: Varying = 2
+    public var maxDistance: CGFloat = 8
+    public var position: StrokePosition = .outside
+    public var alphaThreshold: Float = 0.5
+    public var color: Color? = nil
 
     public var drivers: EffectDriver { width.follows?.drivers ?? [] }
     public var authoredColors: Set<Color> { Set([color].compactMap(\.self)) }
@@ -119,7 +112,7 @@ public struct AlphaOutline: ComputeEffect, Equatable {
     public func frame(distance: Image, range: CGFloat) throws(RenderingError) -> some DrawnEffect {
         try validate()
         try RenderingError.require(Float(range).isFinite && Float(range) > 0, .parameters)
-        try RenderingError.require(width.follows?.picture == nil, .parameters)
+        try RenderingError.require(width.follows?.readsPicture != true, .parameters)
         return Frame(outline: self, distance: distance, range: Float(range))
     }
 
@@ -130,10 +123,8 @@ public struct AlphaOutline: ComputeEffect, Equatable {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, widthImage: (any MTLTexture)?, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let device = graph.commandQueue.device
-        try destination.validateWrite(inputs: [source, widthImage].compactMap(\.self), device: device, matchingSize: false)
-        try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
-        try RenderingError.require((width.follows?.picture == nil) == (widthImage == nil), .requiredInput)
+        try destination.requireExtent(of: [source])
+        try RenderingError.require((width.follows?.readsPicture == true) == (widthImage != nil), .requiredInput)
         try validate()
         let input = context.destination.stored(in: source.pixelFormat).displayEncoding
         let destinationSpace = context.destination.stored(in: destination.pixelFormat).linear

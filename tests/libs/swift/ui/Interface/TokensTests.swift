@@ -1,9 +1,11 @@
-internal import CasePathsCore
+internal import AppKit
 internal import Color
+internal import CoreText
 internal import CustomDump
-internal import Files
+internal import Fixtures
 internal import Foundation
 internal import SwiftUI
+internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
@@ -11,28 +13,36 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TokensTests {
-    @Test func typographyRolesAndJsonValidationEnforceKnownKeysAndFiniteScales() throws {
-        let scale = try #require(Typography.Scale(rawValue: 1.15))
-        let typography = Typography(faces: [.code: .custom(postScriptName: "Menlo-Regular")], scale: scale)
-        let resolved = typography.font(for: .code)
-        let encoded = try JSONEncoder().encode(typography)
-        let decoded = try JSONDecoder().decode(Typography.self, from: encoded)
-        let unknownKeyJSON = Data(#"{"scale":1.0,"extra":"invalid"}"#.utf8)
-        let unknownFaceJSON = Data(#"{"unknown":{}}"#.utf8)
-        let invalidScaleJSON = Data(#"{"scale":9.0}"#.utf8)
-        let missingFontFallback = Typography(faces: [.body: .custom(postScriptName: "NonExistentFontXYZ-Regular")])
+    @Test(arguments: [
+        #"{"scale":1.0,"extra":"invalid"}"#, #"{"scale":0.849}"#, #"{"scale":3.001}"#, #"{"styles":{"body":{"face":{"unknown":{}}}}}"#, #"{"styles":{"body":{"face":{}}}}"#,
+        #"{"styles":{"body":{"weight":450}}}"#, #"{"styles":{"body":{"size":12}}}"#
+    ]) func storedTypographyRefusesWhatNoTextCanUse(json: String) { #expect(throws: DecodingError.self) { try JSONDecoder().decode(Typography.self, from: Data(json.utf8)) } }
 
-        expectNoDifference(decoded, typography)
-        let resolvedDiffers = resolved != typography.font(for: .body)
-        #expect(resolvedDiffers)
-        expectNoDifference(missingFontFallback.font(for: .body), Font.system(.body))
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(Typography.self, from: unknownKeyJSON) }
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(Typography.Face.self, from: unknownFaceJSON) }
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(Typography.self, from: invalidScaleJSON) }
+    @Test(arguments: [0.85, 3]) func aScaleAtItsLimitReadsBack(scale: Double) throws {
+        let limit = try #require(Typography.Scale(rawValue: scale))
+        let typography = Typography(styles: [.code: .init(face: .custom(postScriptName: "Menlo-Regular"), weight: .bold, tracking: -0.02, lineHeight: .multiple(factor: 1.4))], scale: limit)
+        expectNoDifference(try JSONDecoder().decode(Typography.self, from: JSONEncoder().encode(typography)), typography)
+    }
+
+    @Test func aFontThatIsNotInstalledFallsBackToTheSystems() {
+        expectNoDifference(Typography(styles: [.body: .init(face: .custom(postScriptName: "NonExistentFontXYZ-Regular"))]).font(for: .body), Font.system(.body))
+    }
+
+    @Test func aStoredTypographyKeepsItsLimitsAndTakesTheRestFromItsParent() throws {
+        let own = Typography(stackingScale: 1.6, largeControlScale: 1.3, minimumPointSize: 12)
+        expectNoDifference(try JSONDecoder().decode(Typography.self, from: JSONEncoder().encode(own)), own)
+        expectNoDifference(Typography(minimumPointSize: 14).merging(over: own), Typography(stackingScale: 1.6, largeControlScale: 1.3, minimumPointSize: 14))
+    }
+
+    @Test func aThemeCanChangeTheWeightOfARoleAndKeepTheRestOfItsParentsStyle() {
+        let parent = Typography(styles: [.title: .init(face: .system, weight: .light, tracking: -0.02, lineHeight: .tight)])
+        let merged = Typography(styles: [.title: .init(weight: .heavy)]).merging(over: parent)
+        expectNoDifference(merged.styles, [.title: .init(face: .system, weight: .heavy, tracking: -0.02, lineHeight: .tight)])
+        expectNoDifference(merged.font(for: .title), Font.system(.title).weight(.heavy))
     }
 
     @Test func customFontValidationPreservesFixedPitchRequirementAcrossRoles() {
-        let typography = Typography(faces: [.body: .custom(postScriptName: "Helvetica"), .code: .custom(postScriptName: "Helvetica")])
+        let typography = Typography(styles: [.body: .init(face: .custom(postScriptName: "Helvetica")), .code: .init(face: .custom(postScriptName: "Helvetica"))])
         let customBody = Font.custom("Helvetica", size: 13, relativeTo: .body)
         let systemCode = Font.system(.body, design: .monospaced)
 
@@ -41,119 +51,119 @@ struct TokensTests {
         expectNoDifference(typography.font(for: .body), customBody)
     }
 
-    @Test func surfaceInteractivityInheritsConfigurationOnlyInAutomaticMode() {
-        let enabled = SurfaceConfiguration(interactiveGlassByDefault: true)
-        let disabled = SurfaceConfiguration(interactiveGlassByDefault: false)
-        #expect(SurfaceInteractivity.automatic.isInteractive(in: enabled, isEnabled: true))
-        #expect(!SurfaceInteractivity.automatic.isInteractive(in: disabled, isEnabled: true))
-        #expect(SurfaceInteractivity.interactive.isInteractive(in: disabled, isEnabled: true))
-        #expect(!SurfaceInteractivity.passive.isInteractive(in: enabled, isEnabled: true))
-        #expect(!SurfaceInteractivity.automatic.isInteractive(in: enabled, isEnabled: false))
-        #expect(!SurfaceInteractivity.interactive.isInteractive(in: enabled, isEnabled: false))
+    @Test(arguments: [#"{"itemSpacing":-4}"#, #"{"radii":{"card":-1}}"#, #"{"density":"compact","bogus":12}"#, #"{"density":"tight"}"#]) func storedMetricsRefuseWhatNoThemeCanUse(json: String) {
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(MetricsOverride.self, from: Data(json.utf8)) }
     }
 
-    @Test func metricsDensitiesAreMonotonicAndHairlineScalesWithContrast() throws {
-        let compact = Density.compact
-        let regular = Density.regular
-        let comfortable = Density.comfortable
-        let standardHairline = hairlineStrokeWidth(pixelLength: 0.5, contrast: .standard)
-        let increasedHairline = hairlineStrokeWidth(pixelLength: 0.5, contrast: .increased)
-        let negativeSpacingJSON = Data(#"{"itemSpacing":-4}"#.utf8)
-        let unknownMetricKeyJSON = Data(#"{"density":"compact","bogus":12}"#.utf8)
-        let spacingMonotonic = compact.spacingScale.md <= regular.spacingScale.md && regular.spacingScale.md <= comfortable.spacingScale.md
-        let radiiMonotonic = compact.cornerRadii.panel <= regular.cornerRadii.panel && regular.cornerRadii.panel <= comfortable.cornerRadii.panel
-        let hairlineExact = abs(standardHairline - 0.5) < 1e-6 && abs(increasedHairline - 1.0) < 1e-6
-
-        #expect(spacingMonotonic)
-        #expect(radiiMonotonic)
-        #expect(hairlineExact)
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(MetricsOverride.self, from: negativeSpacingJSON) }
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(MetricsOverride.self, from: unknownMetricKeyJSON) }
+    @Test(arguments: [(ColorSchemeContrast.standard, 0.5), (.increased, 1)]) func hairlineCoversOneDevicePixelAndTwoUnderIncreasedContrast(contrast: ColorSchemeContrast, width: CGFloat) {
+        expectNoDifference(ControlMetrics().hairlineWidth(pixelLength: 0.5, contrast: contrast), width)
     }
 
-    @Test func themeUniformsMatchShaderLayoutAndProjectDisplayP3ChannelsAndMetrics() {
-        let theme = Theme.default
-        let darkUniforms = theme.uniforms(colorScheme: .dark, contrast: .standard, pixelLength: 0.5)
-        let lightIncreasedUniforms = theme.uniforms(colorScheme: .light, contrast: .increased, pixelLength: 0.5)
-        let layoutMatchesABI =
-            MemoryLayout<ThemeUniforms>.size == 224 && MemoryLayout<ThemeUniforms>.stride == 224 && MemoryLayout<ThemeUniforms>.alignment == 16 && MemoryLayout<ThemeUniforms>.offset(of: \.canvas) == 0
-            && MemoryLayout<ThemeUniforms>.offset(of: \.shadow) == 192 && MemoryLayout<ThemeUniforms>.offset(of: \.cornerRadius) == 208
-            && MemoryLayout<ThemeUniforms>.offset(of: \.hairlineWidth) == 212 && MemoryLayout<ThemeUniforms>.offset(of: \.contrastScale) == 216
-            && MemoryLayout<ThemeUniforms>.offset(of: \.pixelScale) == 220
-        let colorsAdapt = darkUniforms.canvas != lightIncreasedUniforms.canvas && darkUniforms.primaryInk != darkUniforms.canvas
-        let metricsMatch =
-            darkUniforms.cornerRadius == Float(theme.radii.panel) && darkUniforms.hairlineWidth == Float(0.5) && lightIncreasedUniforms.hairlineWidth == Float(1.0)
-            && darkUniforms.contrastScale == Float(1.0) && lightIncreasedUniforms.contrastScale == Float(1.5) && darkUniforms.pixelScale == Float(2.0)
-
-        #expect(layoutMatchesABI)
-        #expect(colorsAdapt)
-        #expect(metricsMatch)
+    @MainActor @Test func aChangeOfTheThemeSolvesItsPaletteOnceHoweverOftenItsViewUpdates() {
+        let changed = ChangedTheme()
+        let revisions = (0..<3).map { _ in changed.applying({ $0.colors.accentSource = .fixed(AdaptiveColor(.orange)) }, to: .default).colors.resolved(for: .dark).revision }
+        expectNoDifference(Set(revisions).count, 1)
     }
 
-    @Test func themeErrorCoversAllReasonsWithLocalizedRecoveryAndUnderlyingCause() {
-        let sampleID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
-        let otherID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2))
-        let sampleURL = URL(filePath: "/tmp/theme.json")
-        let underlying = NSError(domain: "AppearanceTests", code: 42)
-        let allReasons: [InterfaceError.Reason] = [
-            .unsupportedVersion(2), .invalidName(sampleID), .invalidColor(sampleID), .missingParent(document: otherID, parent: sampleID), .inheritanceCycle(document: otherID, ancestor: sampleID),
-            .duplicateDocument(sampleID), .mismatchedReplacement(original: sampleID, replacement: otherID), .staleDocument(sampleID), .staleFile(sampleURL),
-            .oversizedDocument(sampleID, bytes: 2_000_000), .oversizedFile(sampleURL, bytes: 2_000_000), .invalidFileURL(sampleURL), .invalidDirectory(sampleURL), .notRegularFile(sampleURL),
-            .decoding(sampleURL, .dataCorrupted(.init(codingPath: [], debugDescription: "", underlyingError: underlying))),
-            .encoding(sampleID, .invalidValue(2, .init(codingPath: [], debugDescription: ""))), .file(sampleURL, FileError(.foundation(underlying))),
-            .coordination(directory: sampleURL, file: sampleURL, cause: underlying),
-            .colorScheme(sampleID, ColorError(.unverified(.gamut(mode: .light, target: .role(.canvas), gamut: .sRGB, excursion: 0.25))))
-        ]
-        let allHaveRecovery = allReasons.allSatisfy { reason in !(InterfaceError(reason).recoverySuggestion?.isEmpty ?? true) }
-        let missing = InterfaceError(.missingParent(document: otherID, parent: sampleID))
-        let engine = InterfaceError(.audioEngine(underlying))
-        let hasMissingCase = missing.reason.is(\.missingParent)
-        let hasDecodingCase = allReasons.contains { reason in reason.is(\.decoding) }
-        let exposesCause = (engine.errorUserInfo[NSUnderlyingErrorKey] as? NSError) == underlying
-
-        #expect(allHaveRecovery)
-        #expect(hasMissingCase)
-        #expect(hasDecodingCase)
-        #expect(exposesCause)
+    @Test func aStoredDensityReplacesSpacingAndRadiiAheadOfStatedLengthsAndShadows() {
+        var theme = Theme(spacing: .comfortable, radii: .comfortable)
+        theme.apply(MetricsOverride(density: .compact, itemSpacing: 7, radii: [.control: 3], shadows: [.modal: []]))
+        expectNoDifference(theme.spacing, SpacingScale(sm: 6, md: 8, lg: 12, xl: 16, xxl: 24, item: 7, section: 12, contentPadding: 8))
+        expectNoDifference(theme.radii, CornerRadii(control: 3, card: 8, panel: 10, sheet: 14))
+        expectNoDifference(theme.elevation.shadows, Elevation().shadows.merging([.modal: []]) { _, own in own })
     }
 
-    @Test func paletteSolvesBothModesAndRetainsCustomSeeds() throws {
-        let seeds = SchemeSeeds(dark: PerceptualColor(oklchLightness: 0.42, chroma: 0.01, hue: 260), accent: PerceptualColor(oklchLightness: 0.60, chroma: 0.11, hue: 165))
-        let palette = try Palette(seeds: seeds)
-        #expect(palette.standardScheme.verify().isEmpty)
-        #expect(palette.highContrastScheme.verify().isEmpty)
-        expectNoDifference(palette.standardScheme.seeds.accent, seeds.accent)
-        expectNoDifference(palette.highContrastScheme.seeds.accent, seeds.accent)
-        expectNoDifference(palette.highContrastScheme.contrast, .high)
-        expectNoDifference(palette.standardScheme.contrast, .standard)
+    @Test(arguments: [(0.85, .caption2, 10), (0.85, .title, 0.85 * 22), (2, .caption2, 20)] as [(Double, Typography.Role, CGFloat)]) func smallTextNeverShrinksBelowTheSmallestLegibleSize(
+        scale: Double, role: Typography.Role, size: CGFloat
+    ) throws {
+        let chosen = try #require(Typography.Scale(rawValue: scale))
+        let typography = Typography(scale: chosen)
+        #expect(abs(typography.font(for: role).resolve(in: EnvironmentValues().fontResolutionContext).pointSize - size) < 0.5)
     }
 
-    @Test func paletteCoversAllNineteenRolesWithJndWashesAndPromotesForegroundContrast() {
-        let palette = Palette.default
-        let resolvedDark = palette.resolved(for: .dark, contrast: .standard)
-        let resolvedLightHigh = palette.resolved(for: .light, contrast: .increased)
-        let darkHover = resolvedDark[.hover].composited(over: resolvedDark[.surface])
-        let darkPressed = resolvedDark[.pressed].composited(over: resolvedDark[.surface])
-        let surfaceHoverGap = darkHover.deltaE(to: resolvedDark[.surface], method: .ok)
-        let surfacePressedGap = darkPressed.deltaE(to: resolvedDark[.surface], method: .ok)
-        let hoverPressedGap = darkPressed.deltaE(to: darkHover, method: .ok)
-        let weakText = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.55, 0.55, 0.60))
-        let solvedHighInk = palette.foreground(weakText, on: resolvedLightHigh[.panel], requirement: .text, contrast: .increased)
-        let measured = solvedHighInk.contrast(against: resolvedLightHigh[.panel], algorithm: .wcag21)
-        let roles = Set(Palette.Role.allCases)
-        let washes = Set(Palette.InteractionWash.allCases)
-        let resolvedDarkFull = Set(resolvedDark.colors.keys) == roles
-        let resolvedLightFull = Set(resolvedLightHigh.colors.keys) == roles
-        let washesComplete = Set(resolvedDark.washes.keys) == washes
-        let hasChartSeries = !resolvedDark.chartSeries.isEmpty
-        let jndSeparated = surfaceHoverGap >= PerceptualColor.jnd && surfacePressedGap >= PerceptualColor.jnd && hoverPressedGap >= PerceptualColor.jnd
-        let promotedContrast = measured.map { $0 >= 7.0 } == true
+    @Test(arguments: [(1.1, .regular, .regular), (1.2, .regular, .large), (2, .small, .small)] as [(Double, ControlSize, ControlSize)]) func controlsGrowWithLargeTextUnlessTheirSizeWasChosen(
+        scale: Double, size: ControlSize, expected: ControlSize
+    ) throws {
+        let chosen = try #require(Typography.Scale(rawValue: scale))
+        expectNoDifference(Typography(scale: chosen).controlSize(for: size), expected)
+    }
 
-        #expect(resolvedDarkFull)
-        #expect(resolvedLightFull)
-        #expect(washesComplete)
-        #expect(hasChartSeries)
-        #expect(jndSeparated)
-        #expect(promotedContrast)
+    // --- [PALETTE]
+
+    @Test(arguments: [ColorScheme.light, .dark], [SolvedColorScheme.Role.hover, .pressed]) func aFillUnderThePointerIsSeenOnEverySurface(scheme: ColorScheme, role: SolvedColorScheme.Role) {
+        let colors = Palette.default.resolved(for: scheme)
+        [SolvedColorScheme.Role.canvas, .surface, .panel].forEach { ground in #expect(colors[role].composited(over: colors[ground]).deltaE(to: colors[ground]) >= PerceptualColor.jnd) }
+    }
+
+    @Test(arguments: [ColorScheme.light, .dark], [SIMD3(1, 0.85, 0), SIMD3(0.05, 0.08, 0.35), .one, .zero]) func aLabelReadsOnAnyAccentWhateverThePointerDoes(
+        scheme: ColorScheme, accent: SIMD3<Double>
+    ) {
+        var palette = Palette.default
+        palette.accentSource = .fixed(AdaptiveColor(uniform: PerceptualColor(gamut: .sRGB, encoded: accent)))
+        let colors = palette.resolved(for: scheme)
+        let fills = [colors[.accent], colors[.accentHover], colors[.accentPressed]]
+        #expect(colors[.accentForeground].meets(.text, against: fills))
+        #expect(fills.dropFirst().allSatisfy { fill in fill.deltaE(to: fills[0]) >= PerceptualColor.jnd })
+    }
+
+    @Test(arguments: [ColorScheme.light, .dark], [SIMD3(1, 0.85, 0), SIMD3(0.05, 0.08, 0.35)]) func contentOnAFillIsSolvedForThatFill(scheme: ColorScheme, fill: SIMD3<Double>) {
+        let ground = PerceptualColor(gamut: .sRGB, encoded: fill)
+        let colors = Palette.default.grounded(on: ground).resolved(for: scheme)
+        #expect(colors[.secondary].meets(.text, against: [ground]))
+        #expect(colors[.accent].meets(.text, against: [ground]))
+        #expect(colors[.controlBorder].meets(.ui, against: [ground]))
+    }
+
+    @Test func aPaletteStatesTheColorItDrewInPlaceOfAnUnreadableOneAndNothingForTheRest() throws {
+        let pale = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.95, 0.95, 0.95))
+        var palette = Palette.default
+        palette.overrides = [.secondary: AdaptiveColor(uniform: pale), .primary: AdaptiveColor(uniform: .black)]
+        let resolved = palette.resolved(for: .light)
+        let adjustment = try #require(resolved.adjustments[.secondary])
+        expectNoDifference(adjustment.authored, pale)
+        expectNoDifference(adjustment.solution.color, resolved[.secondary])
+        #expect(!pale.meets(adjustment.requirement, against: [resolved[.canvas]]))
+        expectNoDifference(resolved.adjustments[.primary], nil)
+    }
+
+    @Test func aColorOfAnAppIsMadeReadableOnItsGroundAndStatesWhatItReplaced() throws {
+        let label = ColorToken(name: "note.label", source: .hue(90), ground: .token(ColorToken(name: "note.paper", source: .hue(90, lightness: 0.9...0.9, chroma: 0.05), requirement: nil)))
+        let pale = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.95, 0.95, 0.95))
+        var palette = Palette.default
+        let standard = palette.resolved(for: .dark)
+        #expect(standard[label].meets(.text, against: [standard.ground(of: label)]))
+        palette[label] = AdaptiveColor(uniform: pale)
+        let changed = palette.resolved(for: .dark)
+        expectNoDifference(changed.adjustment(of: label)?.authored, pale)
+        #expect(changed[label].meets(.text, against: [changed.ground(of: label)]))
+    }
+
+    @Test func aStoredColorOfAnAppReadsBackByNameAndLeavesOtherAppearancesAlone() throws {
+        let mark = ColorToken(name: "note.mark", source: .role(.success), requirement: nil)
+        let ink = PerceptualColor(gamut: .sRGB, encoded: SIMD3(1, 0, 0))
+        let document = ThemeDocument(name: "Paper", tokens: [.dark: [mark.name: ink]])
+        let stored = try JSONDecoder().decode(ThemeDocument.self, from: document.encoded())
+        let colors = try stored.resolve { _ in nil }.applying(to: .default).colors
+        #expect(colors.resolved(for: .dark)[mark].deltaE(to: ink) < PerceptualColor.jnd)
+        expectNoDifference(colors.resolved(for: .light)[mark], Palette.default.resolved(for: .light)[.success])
+    }
+
+    @Test(arguments: [ColorScheme.light, .dark]) func aSystemColorFollowsTheContrastChosenForAView(scheme: ColorScheme) {
+        let color = AdaptiveColor(SwiftUI.Color(nsColor: .secondaryLabelColor))
+        #expect(color.color(for: scheme) != color.color(for: scheme, contrast: .increased))
+    }
+
+    @Test(arguments: [ColorScheme.light, .dark]) func increasedContrastRaisesTheTextOfASchemeThatStatesNone(scheme: ColorScheme) throws {
+        let palette = try Palette(seeds: SolvedColorScheme.Seeds(accent: PerceptualColor(oklch: .init(lightness: 0.60, chroma: 0.11, hue: 165))))
+        let (standard, increased) = (palette.resolved(for: scheme), palette.resolved(for: scheme, contrast: .increased))
+        #expect(increased[.muted].meets(.body, against: [increased[.canvas]]))
+        #expect(increased[.muted].margin(.body, against: [increased[.canvas]]) > standard[.muted].margin(.body, against: [standard[.canvas]]))
+    }
+
+    @MainActor @Test(arguments: [(.all, true), ([.top, .horizontal], false)] as [(Edge.Set, Bool)]) func aSurfaceCastsNoShadowOverTheEdgeAnotherStandsAt(edges: Edge.Set, reachesBelow: Bool) throws {
+        let piece = Color.clear.frame(width: 80, height: 80).surface(.opaque(), in: Rectangle(), elevation: .overlay).environment(\.surfaceShadowEdges, edges)
+        let drawn = try Offscreen(scale: 1).raster(of: piece, size: CGSize(width: 160, height: 160))
+        #expect((drawn[80, 130].w > 4) == reachesBelow)
+        #expect(drawn[30, 80].w > 4)
     }
 }

@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { layerUndici } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
-import { ServerConfig } from '@rasm/mcp/client/server-config.node';
+import { ServerConfig } from '@rasm/mcp/server-config';
 import { SearchError } from '@rasm/search/errors';
 import { Context, Effect, Layer, Record, Schema, Struct } from 'effect';
 import { McpClient, McpProtocol } from 'effect/ai';
@@ -27,7 +27,9 @@ class AtelierSession extends Context.Service<AtelierSession>()('@rasm/testing-ad
             view: (id: string) => client.callTool({ tool: view, arguments: { handle, of: 'object', id } }),
         };
     }),
-}) {}
+}) {
+    static readonly layer = (application: string) => Layer.effect(AtelierSession, AtelierSession.make(application));
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

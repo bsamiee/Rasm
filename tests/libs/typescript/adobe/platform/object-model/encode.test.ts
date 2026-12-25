@@ -1,6 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
 import { encode } from '@rasm/object-model/encode.es5';
-import { watchedReads } from '@rasm/testing-adobe/watched-reads';
 import { Arbitrary, Schema } from 'effect';
 import { vi } from 'vitest';
 
@@ -33,11 +32,11 @@ describe(encode, () => {
     });
 
     it.each([
-        { held: 'nonfinite numbers', value: { ratio: Number.NaN, bounds: [Infinity, -Infinity, 0.5] }, expected: { ratio: null, bounds: [null, null, 0.5] } },
-        { held: 'an undefined field', value: { first: undefined, last: 7 }, expected: { last: 7 } },
-        { held: 'undefined alone', value: undefined, expected: undefined },
-        { held: 'a sparse array with an explicit undefined', value: Object.assign([], { 1: 'Ink', 2: undefined, length: 4 }), expected: [null, 'Ink', null, null] },
-    ])('writes $held as native JSON does', ({ value, expected }) => {
+        { subject: 'nonfinite numbers', value: { ratio: Number.NaN, bounds: [Infinity, -Infinity, 0.5] }, expected: { ratio: null, bounds: [null, null, 0.5] } },
+        { subject: 'an undefined field', value: { first: undefined, last: 7 }, expected: { last: 7 } },
+        { subject: 'undefined alone', value: undefined, expected: undefined },
+        { subject: 'a sparse array with an explicit undefined', value: Object.assign([], { 1: 'Ink', 2: undefined, length: 4 }), expected: [null, 'Ink', null, null] },
+    ])('writes $subject as native JSON does', ({ value, expected }) => {
         assert.deepStrictEqual(encode(value), expected);
     });
 
@@ -98,10 +97,20 @@ describe(encode, () => {
     });
 
     it('reads each field and list item of a host value once', () => {
+        const fields = ['title', 'swatches', '0', 'tint', '1', 'ink'];
         const read = vi.fn<(field: string) => void>();
-        const swatches = watchedReads([], { 0: watchedReads({}, { tint: 40 }, read), 1: watchedReads({}, { ink: 'Teal' }, read) }, read);
-        encode(watchedReads({}, { title: 'Cover', swatches }, read));
-        assert.sameMembers(read.mock.calls.flat(), ['title', 'swatches', '0', 'tint', '1', 'ink']);
+        const watched = <T extends object>(target: T): T =>
+            new Proxy(target, {
+                get: (held, field, receiver) => {
+                    read(String(field));
+                    return Reflect.get(held, field, receiver);
+                },
+            });
+        encode(watched({ title: 'Cover', swatches: watched([watched({ tint: 40 }), watched({ ink: 'Teal' })]) }));
+        assert.sameMembers(
+            read.mock.calls.flat().filter((field) => fields.includes(field)),
+            fields,
+        );
     });
 
     it('omits a property that throws when read', () => {

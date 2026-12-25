@@ -6,6 +6,7 @@ internal import Encoding
 internal import Files
 internal import Foundation
 internal import Hosting
+internal import IdentifiedCollections
 internal import Logging
 internal import Processes
 internal import Subprocess
@@ -26,7 +27,7 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
             let model: Model?
         }
 
-        let kind: Lenient<Meter>
+        let kind: OpenEnum<Meter>
         let percent: Double
         let resetsAt: Date?
         let scope: Scope?
@@ -34,7 +35,7 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
         var rateLimitKind: RateLimitKind? {
             switch (kind, scope?.model) {
             case (.known(.weeklyAll), _): .weekly
-            case (.known(.weeklyScoped), .some(let model)): .model(model.displayName)
+            case (.known(.weeklyScoped), .some(let model)): RateLimitKind(.model(model.displayName))
             case (.known(.weeklyScoped), .none), (.unknown, _): nil
             }
         }
@@ -48,10 +49,11 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
     func usage(observedAt: Date, signInExpiresAt: Date?) throws(AccountError) -> AccountUsage {
         switch rateLimits?.limits?.compactMap({ limit in limit.rateLimitKind.map { kind in (kind: kind, limit: limit) } }) {
         case let windows? where rateLimitsAvailable != false && !windows.isEmpty:
-            return try AccountUsage(windows: windows, ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: signInExpiresAt) { entry throws(AccountError) in
-                try RateLimitWindow(kind: entry.kind, percent: entry.limit.percent, resetsAt: entry.limit.resetsAt)
+            let reported = try windows.mapCollectingErrors { entry throws(AccountError) in
+                try RateLimitWindow(kind: entry.kind, percent: entry.limit.percent, resetsAt: entry.limit.resetsAt, observedAt: observedAt)
             }
-        default: throw AccountError(.usageUnavailable(.claude))
+            return AccountUsage(windows: IdentifiedArray(tightest: reported), observedAt: observedAt, signInExpiresAt: signInExpiresAt)
+        default: throw AccountError.usageUnavailable(.claude)
         }
     }
 }
@@ -71,14 +73,14 @@ actor ClaudeClient: ProviderClient {
     private var lockedItems: [LoginStore: JSONDocument<ClaudeCredentialItem>?] = [:]
     private nonisolated let active: ClaudeCredentialStore
     private nonisolated let locations: FileLocations
-    private let environment: [Environment.Key: String]
+    private let tool: ProviderTool
     private nonisolated let username: String
-    private let children = TurnQueue<Provider>()
+    private let children = AsyncLock()
     private let logger = Logger(label: String(reflecting: ClaudeClient.self))
 
     init(locations: FileLocations, environment: [Environment.Key: String]) {
         self.locations = locations
-        self.environment = environment
+        tool = ProviderTool(.claude, .name("claude"), environment: environment, withholding: ["ANTHROPIC_", "CLAUDE_", "CCR_"])
         let candidate = environment["USER"].flatMap { value in value.isEmpty ? nil : value } ?? NSUserName()
         username = candidate.contains(#/^[a-zA-Z0-9._-]+$/#) ? candidate : "claude-code-user"
         active = ClaudeCredentialStore(home: locations.home, environment: environment, username: username)
@@ -123,7 +125,7 @@ actor ClaudeClient: ProviderClient {
     }
 
     func locking<Value: Sendable>(_ stores: [LoginStore], _ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
-        do throws(AccountError) { return try await holding(stores, work) } catch where error.cause.reason.is(\.accountEntryMissing) {
+        do throws(AccountError) { return try await holding(stores, work) } catch where error.cause.is(\.accountEntryMissing) {
             try await identify(stores)
             return try await holding(stores, work)
         }
@@ -139,7 +141,7 @@ actor ClaudeClient: ProviderClient {
                 case .failure(let error): self.logger.error("saved copy of the active Claude login not deleted", error: error)
                 }
                 return value
-            case .failure(let error): throw error.releasing(await withTaskCancellationShield { await self.finish(stores, rereading: stores) })
+            case .failure(let error): return try AccountError.combine(Result<Value, _>.failure(error), await withTaskCancellationShield { await self.finish(stores, rereading: stores) }).0
             }
         }
     }
@@ -183,11 +185,12 @@ actor ClaudeClient: ProviderClient {
     func releaseStore(id: UUID) async throws(AccountError) { try await credentials(in: .saved(id)).deleteItem() }
 
     func activeLoginChanges() -> [any AsyncSequence<Void, any Error> & Sendable] {
-        [
+        let storageLock = ClaudeCredentialStore.storageWriteLockfile(in: active.directory)
+        return [
             FileEvent.changes(of: [active.configFile]) { [active] () throws(AccountError) in try active.identity() },
-            FileEvent.presence(of: ClaudeCredentialStore.storageWriteLockfile(in: active.directory), selfEvents: .ignore).map { present in try present.get() }.filter { present in !present }.map { _ in
-                ()
-            }
+            FileEvent.values(of: [storageLock], selfEvents: .ignore) { () throws(FileError) in try storageLock.status(followingLinks: false) != nil }.map { held in try held.get() }.filter { held in
+                !held
+            }.map { _ in () }
         ]
     }
 
@@ -197,7 +200,7 @@ actor ClaudeClient: ProviderClient {
         let moved = await Array((previous == nil ? [] : accounts).async.map { @Sendable [self] account in await moveStore(of: account, from: previous) }).allSatisfy(\.self)
         let (shown, items) = await (readItem(of: .active), accounts.concurrentMap { account in await self.readItem(of: .saved(account.id)) })
         let token = accessToken(in: shown)
-        let current = shown[case: \.success].flatMap { item in Result { () throws(AccountError) in try active.login(in: item) }[case: \.success]?.login?.identity }
+        let current = shown[case: \.success].flatMap { item in Result { () throws(AccountError) in try active.login(in: item) }[case: \.success]?.held?.identity }
         zip(accounts, items).forEach { account, saved in
             let isActive = current?.isSameAccount(as: account.identity) == true
             log(isActive ? shown : saved, in: isActive ? .active : .saved(account.id), of: account)
@@ -266,9 +269,7 @@ actor ClaudeClient: ProviderClient {
     // --- [USAGE]
 
     func usage(of account: Account, in store: LoginStore) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
-        { () async throws(AccountError) in
-            try await self.children.perform(for: .claude, cancelled: AccountError(.cancelled)) { () async throws(AccountError) in try await self.readUsage(of: account, in: store) }
-        }
+        { () async throws(AccountError) in try await self.children.withLock { () async throws(AccountError) in try await self.readUsage(of: account, in: store) } }
     }
 
     private func readUsage(of account: Account, in store: LoginStore) async throws(AccountError) -> (AccountIdentity, AccountUsage) {
@@ -277,20 +278,18 @@ actor ClaudeClient: ProviderClient {
             let usage = try await report(from: store, holding: held.token).usage(observedAt: .now, signInExpiresAt: held.token.loginEnds)
             switch try credentials(in: store).identity() {
             case let current? where current.isSameAccount(as: account.identity): return (held.identity, usage)
-            case .some, nil: throw AccountError(.activeAccountChanged(.claude))
+            case .some, nil: throw AccountError.activeAccountChanged(.claude)
             }
         } catch where !error.isCancellation {
             switch await Result(catching: { () async throws(AccountError) in try await stored(in: store).login(of: account, in: store) }) {
-            case .failure(let ended) where ended.signIn != nil || ended.cause.reason.is(\.activeAccountChanged): throw ended
+            case .failure(let ended) where ended.signIn != nil || ended.cause.is(\.activeAccountChanged): throw ended
             case .success, .failure: throw error
             }
         }
     }
 
     private func identify(_ stores: [LoginStore]) async throws(AccountError) {
-        try await children.perform(for: .claude, cancelled: AccountError(.cancelled)) { () async throws(AccountError) in
-            try await stores.async.forEach { store async throws(AccountError) in _ = try await identified(store) }
-        }
+        try await children.withLock { () async throws(AccountError) in try await stores.async.forEach { store async throws(AccountError) in _ = try await identified(store) } }
     }
 
     private func identified(_ store: LoginStore) async throws(AccountError) -> StoredLogin<ClaudeCredential> {
@@ -318,7 +317,7 @@ actor ClaudeClient: ProviderClient {
         }
         switch reports.firstNonNil(\.self) {
         case let report?: return report
-        case nil: throw AccountError(.usageUnavailable(.claude))
+        case nil: throw AccountError.usageUnavailable(.claude)
         }
     }
 
@@ -327,12 +326,6 @@ actor ClaudeClient: ProviderClient {
     ) async throws(AccountError) -> Output.OutputType {
         let credentials = credentials(in: store)
         try credentials.directory.createDirectory()
-        let invocation = Configuration(
-            executable: .name("claude"), arguments: arguments,
-            environment: .custom(environment.filter { key, _ in !["ANTHROPIC_", "CLAUDE_", "CCR_"].contains(where: key.rawValue.hasPrefix) }).updating(credentials.variables),
-            platformOptions: .session(shutDownWithin: .seconds(2)))
-        do throws(ProcessError) {
-            return try await invocation.run(input: input, output: output, error: .string(limit: Configuration.outputByteLimit), within: timeout, clock: SuspendingClock()) { _ in }.standardOutput
-        } catch { throw AccountError(.claude, child: error) }
+        return try await tool.run(arguments, credentials.variables, within: timeout, output: output, input: input)
     }
 }

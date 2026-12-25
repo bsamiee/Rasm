@@ -11,17 +11,17 @@ import { SvgFilterCases } from '#/svg-filter.cases';
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.live.each([
-    { state: 'unchanged', middle: 104, between: 255, beside: 255 },
-    { state: 'joined', middle: 104, between: 0, beside: 255 },
-    { state: 'haloed', middle: 120, between: 200, beside: 200 },
+    { state: 'unchanged', greens: [[70, 0], [104, 255], [30, 255]] },
+    { state: 'joined', greens: [[70, 0], [104, 0], [30, 255]] },
+    { state: 'haloed', greens: [[70, 0], [120, 200], [30, 200]] },
+    { state: 'outlined', greens: [[70, 255], [36, 0], [30, 255]] },
 ] as const)(
     'draws two dots as $state',
-    Effect.fnUntraced(function* ({ state, middle, between, beside }) {
+    Effect.fnUntraced(function* ({ state, greens }) {
         yield* attachElement('style', { textContent: ':root { --color-accent-fill: rgb(255 0 0); }' });
         const { container } = yield* openCase(SvgFilterCases[state]);
         const { at } = yield* pixelsOf(container);
-        assert.approximately(at(middle, 70)[1], between, 45);
-        assert.approximately(at(30, 70)[1], beside, 45);
+        greens.forEach(([x, green]) => assert.approximately(at(x, 70)[1], green, 45, `at ${x}`));
     }, Effect.scoped),
 );
 

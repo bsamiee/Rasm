@@ -1,5 +1,5 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { problem } from '@rasm/http/message/problem';
+import { problemResponse } from '@rasm/http/message/problem-response';
 import { Effect, Schema } from 'effect';
 import { HttpServerRespondable } from 'effect/http';
 
@@ -11,7 +11,7 @@ class WebhookError extends ReasonError.tagged<WebhookError>()(
     { severity: { UnsupportedMediaType: 'Info', DisallowedOrigin: 'Warn', DisallowedRate: 'Warn', DisallowedCallback: 'Warn', DisallowedMethod: 'Warn' } },
 ) {
     [HttpServerRespondable.symbol]() {
-        return Effect.succeed(problem(this.reason._tag === 'UnsupportedMediaType' ? 'UnsupportedMediaType' : 'Forbidden', { detail: this.message }));
+        return Effect.succeed(problemResponse(this.reason._tag === 'UnsupportedMediaType' ? 'UnsupportedMediaType' : 'Forbidden', { detail: this.message }));
     }
 }
 

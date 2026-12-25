@@ -1,6 +1,6 @@
 import { assert } from '@effect/vitest';
 import { InDesignTools } from '@rasm/indesign/tools';
-import { Effect, Option, Stream, Struct } from 'effect';
+import { Array, Effect, Option, Predicate, Schema, Stream, Struct } from 'effect';
 import { vi } from 'vitest';
 import { FakeInDesign } from '#/fake-indesign';
 
@@ -62,6 +62,67 @@ FakeInDesign.suite('InDesignTools', (it) => {
             assert.deepStrictEqual(searched.mock.calls, [[['needle', '', true]]]);
             assert.deepStrictEqual([find.findWhat, change.changeTo, options.caseSensitive], ['old query', 'old replacement', false]);
             assert.deepStrictEqual(outcome, expected);
+        }),
+    );
+
+    it.effect(
+        'counts as changed the matches InDesign can change, and not those in locked text the search was told to find',
+        Effect.fnUntraced(function* () {
+            const { app } = yield* FakeInDesign;
+            const stories = [
+                { locked: false, contents: 'lot 1, lot 2' },
+                { locked: true, contents: 'lot 3' },
+            ];
+            const options = FakeInDesign.domObject('FindChangeGrepOption', '/findChangeGrepOptions', { includeLockedStoriesForFind: false, includeLockedLayersForFind: false });
+            const search = () => stories.filter(({ locked }) => !locked || options.includeLockedStoriesForFind).flatMap(({ contents }) => contents.match(/lot \d/gv) ?? []);
+            const scope = FakeInDesign.domObject('Document', '/document[0]', {
+                createTOC: () => undefined,
+                windows: { length: 0 },
+                findGrep: () => search().map((contents, index) => FakeInDesign.domObject('Text', `/document[0]/text[${index}]`, { contents, parentTextFrames: [] })),
+                changeGrep: () => {
+                    stories
+                        .filter(({ locked }) => !locked)
+                        .forEach((story) => {
+                            Object.assign(story, { contents: story.contents.replaceAll('lot', 'plot') });
+                        });
+                    return [];
+                },
+            });
+            const find = FakeInDesign.domObject('FindGrepPreference', '/findGrepPreferences', { findWhat: '' });
+            const change = FakeInDesign.domObject('ChangeGrepPreference', '/changeGrepPreferences', { changeTo: '' });
+            Object.defineProperties(app, {
+                findGrepPreferences: {
+                    get: () => find,
+                    set: () => {
+                        Object.assign(find, { findWhat: '' });
+                    },
+                },
+                changeGrepPreferences: {
+                    get: () => change,
+                    set: () => {
+                        Object.assign(change, { changeTo: '' });
+                    },
+                },
+                findChangeGrepOptions: {
+                    get: () => options,
+                    set: () => {
+                        Object.assign(options, { includeLockedStoriesForFind: false, includeLockedLayersForFind: false });
+                    },
+                },
+            });
+            const { doScript } = app;
+            Object.assign(app, { doScript: (body: unknown) => (Predicate.isFunction(body) ? doScript(body) : scope) });
+            const { count } = yield* InDesignTools.pipe(
+                Effect.flatMap((tools) => tools.handle('find_change', { mode: 'Grep', scope: '/document[0]', find: { findWhat: String.raw`lot (\d)` }, change: { changeTo: 'plot $1' }, options: { includeLockedStoriesForFind: true } })),
+                Stream.unwrap,
+                Stream.runHead,
+                Effect.flatMap(Effect.fromOption),
+                Effect.map(Struct.get('result')),
+                Effect.filterOrFail(Schema.is(InDesignTools.tools.find_change.successSchema)),
+                Effect.provide(InDesignTools.layer),
+            );
+            assert.deepStrictEqual(count, { matches: 3, changes: Option.some(2) });
+            assert.deepStrictEqual(Array.map(stories, Struct.get('contents')), ['plot 1, plot 2', 'lot 3']);
         }),
     );
 });

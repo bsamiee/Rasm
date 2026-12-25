@@ -14,9 +14,8 @@ public struct PlotStroke: Sendable {
         public let radius: Float
 
         public init(_ location: SIMD2<Float>, radius: Float) {
-            precondition(location.x.isFinite && location.y.isFinite && radius.isFinite && radius >= 0)
             self.location = location
-            self.radius = radius
+            self.radius = max(radius, 0)
         }
     }
 
@@ -51,7 +50,11 @@ public struct PlotStroke: Sendable {
         self.init(nodes, location: \.self) { _, fraction in max(0, startRadius + (endRadius - startRadius) * fraction) }
     }
 
-    private init<Sample>(_ samples: [Sample], location: KeyPath<Sample, SIMD2<Float>>, radius: (Sample, Float) -> Float) {
+    private init<Sample>(_ given: [Sample], location: KeyPath<Sample, SIMD2<Float>>, radius: (Sample, Float) -> Float) {
+        let samples = given.filter { sample in
+            let position = sample[keyPath: location]
+            return position.x.isFinite && position.y.isFinite && radius(sample, 0).isFinite
+        }
         let distances = samples.adjacentPairs().lazy.map { first, second in simd_distance(first[keyPath: location], second[keyPath: location]) }
         let arc: [Float] = distances.reductions(Float.zero, +)
         let total = max(arc.last ?? 0, Float.leastNormalMagnitude)
@@ -121,11 +124,10 @@ public enum PathVisualization: Sendable {
     }
 
     public static func draw(_ tracks: [Track], into target: any MTLTexture, substrate: DryMedium.Substrate? = nil, load: MTLLoadAction = .load) throws(RenderingError) -> Pass {
-        try target.validateWrite(inputs: [substrate?.height].compactMap(\.self), matchingSize: false, usage: .renderTarget)
         let active = tracks.filter { track in !track.geometry.vertices.isEmpty && track.geometry.length.isFinite }
         let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
         switch active.first {
-        case nil: return .render(descriptor: descriptor, label: "Strokes", [])
+        case nil: return .render(descriptor: descriptor, label: "Strokes")
         case .some: ()
         }
         let points = active.map(\.geometry.vertices)
@@ -148,6 +150,6 @@ public enum PathVisualization: Sendable {
             .primitives(.triangleStrip, vertexCount: 4, instances: pieces.count),
             vertexBindings: [.buffer(1): .value(RasterVisualization.extent(target)), .buffer(3): .buffer(try target.device.buffer(copying: pieces.span, label: "StrokePieces"))],
             fragmentBindings: substrate.map { [.texture(0): .texture($0.height), .buffer(3): $0.bounds, .buffer(4): $0.scale] } ?? [:], sharedBindings: [.buffer(0): paths, .buffer(2): vertices])
-        return .render(descriptor: descriptor, label: "Strokes", [draw])
+        return .render(descriptor: descriptor, label: "Strokes") { draw }
     }
 }

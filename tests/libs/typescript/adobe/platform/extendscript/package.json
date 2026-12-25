@@ -3,6 +3,9 @@
     "private": true,
     "description": "@rasm/extendscript suites over host runtime replies and settings, ES3 lowering, OMV dictionaries, and debug adapter sessions",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",

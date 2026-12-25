@@ -7,7 +7,7 @@ Themes are the session's look (ground, colors, glass, sound, style), set through
 `Ui.theme` holds one theme per session, whoever set it:
 - `set(attributes)` replaces the whole theme, each attribute typed by the engine:
   - `backdrop` (a scene by name with its `glass`, or a ground), `overrideColorScheme`, `colors`, `sound`, `style`
-- `clear` removes the session's theme, any plugin's, answering `isDrawn: false` with a reason
+- `clear()` removes the session's theme, any plugin's, answering `isDrawn: false` with a reason
 - `preview(attributes)` is scoped: closing the scope restores what stood when the first open preview began, and nested previews restore one by one
 - Sets or clears by anyone during a preview stand at the scope's close
 - Another plugin's theme with a scene fails `preview`, as this plugin cannot draw that plugin's scene again
@@ -27,7 +27,7 @@ Themes are the session's look (ground, colors, glass, sound, style), set through
 
 `render.Underlay` is a layer under the whole terminal window in fullscreen, raised for each plugin's own layer:
 - Main screens never ask it, and a dialog, question, picker, or exit flow hides it
-- `Raster` elements in it repaint by `Ui.placed.blit({ requestId: 'site:underlay', key, ...cells })` without a redraw
+- `Raster` elements in it repaint by `Engine.ui.blit({ requestId: 'site:underlay', key, ...cells })` without a redraw
 - `UnderlayList` orders plugins' layers, first on top
 - Underlays and backdrops stay rare: ambient visuals with no fact the person must read
 

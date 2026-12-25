@@ -1,18 +1,17 @@
 import { join } from 'node:path';
-import { Declaration } from '@rasm/object-model/declaration';
+import { ObjectModel } from '@rasm/object-model/model';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { Codegen, Effect, Schema } from 'effect';
-import { InDesignDeclarations } from '#/declarations.node';
+import { inDesignDeclarations } from '#/declarations.node';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeModel = Schema.encodeEffect(Declaration.ModelJson);
+const encodeModel = Schema.encodeEffect(Schema.fromJsonString(ObjectModel));
 const model = () =>
-    TypeScriptDeclarations.make({ modules: join(import.meta.dirname, 'node_modules') }).pipe(
-        Effect.flatMap(({ load }) => load(InDesignDeclarations)),
+    inDesignDeclarations.pipe(
         Effect.flatMap((declared) => encodeModel(declared.model())),
         Effect.map((text) => ({ 'object-model.js': `const objectModel = ${Codegen.literal(text)};\n\nexport { objectModel };\n`, 'object-model.d.ts': 'declare const objectModel: string;\n\nexport { objectModel };\n' })),
-        Effect.scoped,
+        Effect.provide(TypeScriptDeclarations.layer({ modules: join(import.meta.dirname, 'node_modules') })),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

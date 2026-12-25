@@ -1,0 +1,11 @@
+id: no-unchained-optional
+valid:
+    - 'func close() { switch session { case let session?: end(session); case nil: () } }'
+    - 'func close() { switch session { case let session?: session.move(to: session.home); case nil: () } }'
+    - 'func close() { switch session { case let session? where session.isOpen: session.close(); case nil, .some: () } }'
+    - 'func close() { switch session { case let session?: session.close(); case nil: open() } }'
+    - 'func close() { switch session { case let session?: session.close(); case nil: return }; open() }'
+invalid:
+    - 'func close() { switch session { case let session?: session.close(); case nil: () } }'
+    - 'func close() async throws { switch session { case let session?: try await session.link.close(); case nil: break } }'
+    - 'func close() { switch find(id) { case .some(let session): session.isOpen = false; case .none: () } }'

@@ -34,6 +34,8 @@ Workspace configuration and operations for Nx plugins.
 - Rows state the systems of a configuration only some run in `configurations`, written to `metadata.configurations.<name>.platforms`
 - Tasks naming such a configuration elsewhere end as kept rows do, in place of Nx's fall back to the default configuration
 - Runs fail only where every row a command names is one no system of that run takes, and each run lists rows it did not run
+- Commands naming a project end with `unchecked: <project>:<target> (<systems>)`, listing each row they name that their own system did not run
+- Rows handed to another machine run after that line, and a machine that gave no result has the call end with it again
 - Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
 - Sandbox runs read their caller's system from `CALLER_PLATFORM` and hand rows only that system can run back to it as their original call
 - `REMOTE_PLATFORMS` names systems the caller reaches with `run-on`, which takes rows of such a system that a call names by project and target
@@ -67,8 +69,8 @@ Workspace configuration and operations for Nx plugins.
 - Configuration options merge over target defaults, and outputs vary per configuration only through `{options.<name>}`
 - Add custom runners to `dependsOn` for `test` or `bench` while preserving inferred dependencies with `"..."`
 - Nx skips dependencies whose targets are absent
-- Run `nx conformance:check` for graph rules and `ast-grep test` for rule fixtures
-- TypeScript conformance reports missing package export files. TypeScript reports compiler configuration and program errors
+- Run `nx conformance:check` for graph rules and `nx test @rasm/test-ast-grep` for the samples of ast-grep rules
+- Conformance rule `package-exports` reports `exports` rows naming a file nobody has or writes
 
 ## [02]-[HASHING]
 
@@ -79,6 +81,8 @@ Workspace configuration and operations for Nx plugins.
 - Use `{projectRoot}` for the project’s files and `{workspaceRoot}` for files elsewhere in the checkout
 - Use JSON field inputs for commands that read specific manifest fields
 - Nx includes the root ignore files and `nx.json` in task hashes. Keep runtime options in the configs their tools read
+- Rows naming a path of one project sit in a `.gitignore` of that project, as one line of the root file changes the key of every task
+- Generated folders outside `dist` get their row beside their `codegen.ts`, and conformance refuses it in the root file
 - Root `nx.json` holds `extends` alone, and `.config/nx.json` holds every setting, so an edit there changes the keys of tasks it configures
 - Targets with a launch policy hash `pluginsConfig` of that file, which `@rasm/nx/launch` reads for host channels
 - Nx hashes the root `tsconfig.json` into every task of every language, which holds references alone
@@ -107,7 +111,7 @@ Workspace configuration and operations for Nx plugins.
 - Runtime and environment values change cache keys. Nx compares package and lockfile changes to find tasks that use the changed external dependencies
 - `pnpm-lock.yaml` alone decides what an edited override moved
 - Dependencies moved between installed versions or peer variants select their readers
-- Importers dropping a dependency select the readers of that package
+- Dependencies one project adds or drops select tasks by the edit of its `package.json`
 - Edits of `nx.json`, the file it extends or an ignore file select every task, and tasks whose key stays the same hit
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
 - Markdown is outside the default task inputs
@@ -143,6 +147,10 @@ Workspace configuration and operations for Nx plugins.
 - Playwright targets set `parallelism: false` where Playwright starts the `webServer` itself, as its address belongs to the whole machine
 - Playwright targets take `-c headed` for browsers on the display, a channel their default run keeps closed
 - SwiftPM locks its scratch directory, and Swift executors lock the DerivedData of each `xcodebuild` run
+- Tasks waiting 5 seconds for a file lock another task holds print its path once
+- `--verbose` lists the fibers of a task once none of them moved for 5 seconds, each with its `Effect.fn` name and what it waits on
+- Commands of a cancelled task end at `SIGTERM` in their own time, until Nx kills the task's process tree after `NX_PROCESS_KILL_GRACE_PERIOD`
+- Tool caches go in the folder `cacheDirectory` names in `pluginsConfig["@rasm/nx"]`, then in `CACHE_DIR`, then in `.cache`
 - `clean` removes outputs of every configuration and patterns a plugin states, tracked files excepted. Other files in shared folders stay
 - After `nx clean rasm -c cache` succeeds, `nx reset` clears this checkout's workspace data and daemon state
 - Task results, package stores and compiler servers serve every checkout and stay, as Forge maintains them
@@ -157,7 +165,7 @@ Workspace configuration and operations for Nx plugins.
 export default {
     dist: { source: { package: 'icu4x', inputs: ['rustWasm', '{projectRoot}/rewrites.yml'], system: 'x86_64-linux' } },
     types: { source: { file: 'schema' }, commands: [['tsc', '--project', 'types']] },
-    tables: { sources: { data: { package: 'typography-data', inputs: ['flake'], system: 'x86_64-linux' } }, make: ({ data }) => render(data) },
+    tables: { sources: { data: { package: 'typesetting-data', inputs: ['flake'], system: 'x86_64-linux' } }, make: ({ data }) => render(data) },
 };
 ```
 
@@ -185,7 +193,7 @@ export default {
 - `flake` covers the root flake, package recipes and lock entries outside the development shell. `rustWasm` adds the Rust toolchain
 - Add patches and data beside the named input in `codegen.ts` so editing one recipe leaves other packages cached
 - Nix decides reuse of the flake package itself
-- Packages with an `os` field have a `codegen` target on those systems alone
+- Packages with an `os` field run `codegen` on those systems alone, and the row states them everywhere else
 - Generators import nothing from `@rasm/nx`, as a manifest dependency keys each consumer of the generated package on the plugin SDK
 - Plugin modules (`@rasm/nx-pulumi/sdks`) export a function from options to the same record, and `context.codegen` derives their row
 

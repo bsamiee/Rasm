@@ -1,0 +1,119 @@
+public import AppKit
+public import Foundation
+internal import MemberwiseInit
+public import QuartzCore
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct FrameTick: Equatable, Sendable {
+    public let timestamp: TimeInterval
+    public let targetTimestamp: TimeInterval
+    public let duration: TimeInterval
+    public let elapsed: TimeInterval
+    public let targetHz: Int
+}
+
+struct FramePacerState: Equatable, Sendable {
+    var activity = RenderActivity.active { didSet { previousTarget = isResting ? nil : previousTarget } }
+    var preferredFrameRateRange: CAFrameRateRange?
+    var isPaused = false { didSet { previousTarget = isResting ? nil : previousTarget } }
+    private var elapsed: TimeInterval = 0
+    private var previousTarget: TimeInterval?
+
+    init(activity: RenderActivity = .active, preferredFrameRateRange: CAFrameRateRange? = nil, isPaused: Bool = false) {
+        (self.activity, self.preferredFrameRateRange, self.isPaused) = (activity, preferredFrameRateRange, isPaused)
+    }
+
+    var isResting: Bool { activity.isPaused || isPaused }
+
+    var frameRateRange: CAFrameRateRange? {
+        switch activity.effectiveHz {
+        case nil: preferredFrameRateRange
+        case 0: nil
+        case let hz?: CAFrameRateRange(minimum: Float(hz), maximum: Float(hz), preferred: Float(hz))
+        }
+    }
+
+    mutating func recordFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) -> FrameTick? {
+        let duration = targetTimestamp - (previousTarget ?? timestamp)
+        let advanced = elapsed + duration
+        let isDue = !isResting && targetTimestamp > timestamp && duration > 0 && advanced.isFinite
+        (elapsed, previousTarget) = isDue ? (advanced, targetTimestamp) : (elapsed, previousTarget)
+        let requested = frameRateRange.map { range in Double(range.preferred ?? range.maximum) } ?? 0
+        let cadence = requested > 0 ? requested : 1 / (targetTimestamp - timestamp)
+        return isDue ? FrameTick(timestamp: timestamp, targetTimestamp: targetTimestamp, duration: duration, elapsed: elapsed, targetHz: Int(exactly: cadence.rounded()) ?? .max) : nil
+    }
+
+    mutating func reset() { (elapsed, previousTarget) = (0, nil) }
+}
+
+@MainActor public final class FramePacer {
+    private var state: FramePacerState
+    private var displayLink: CADisplayLink?
+    private let onTick: @MainActor (FrameTick) -> Void
+
+    public init(activity: RenderActivity = .active, preferredFrameRateRange: CAFrameRateRange? = nil, isPaused: Bool = false, onTick: @escaping @MainActor (FrameTick) -> Void) {
+        state = FramePacerState(activity: activity, preferredFrameRateRange: preferredFrameRateRange, isPaused: isPaused)
+        self.onTick = onTick
+    }
+
+    isolated deinit { displayLink?.invalidate() }
+
+    public var isAttached: Bool { displayLink != nil }
+
+    public var activity: RenderActivity {
+        get { state.activity }
+        set {
+            state.activity = newValue
+            settle()
+        }
+    }
+
+    public var isPaused: Bool {
+        get { state.isPaused }
+        set {
+            state.isPaused = newValue
+            settle()
+        }
+    }
+
+    public var preferredFrameRateRange: CAFrameRateRange? {
+        get { state.preferredFrameRateRange }
+        set {
+            state.preferredFrameRateRange = newValue
+            settle()
+        }
+    }
+
+    public func attach(to view: NSView) { install { proxy, selector in view.displayLink(target: proxy, selector: selector) } }
+
+    public func attach(to screen: NSScreen) { install { proxy, selector in screen.displayLink(target: proxy, selector: selector) } }
+
+    private func install(_ makeLink: (DisplayLinkTarget, Selector) -> CADisplayLink) {
+        stop()
+        let proxy = DisplayLinkTarget { [weak self] link in self?.receiveFrame(timestamp: link.timestamp, targetTimestamp: link.targetTimestamp) }
+        let link = makeLink(proxy, #selector(DisplayLinkTarget.handle(_:)))
+        displayLink = link
+        settle()
+        link.add(to: .main, forMode: .common)
+    }
+
+    public func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) { state.recordFrame(timestamp: timestamp, targetTimestamp: targetTimestamp).map { tick in onTick(tick) } }
+
+    private func settle() {
+        displayLink?.isPaused = state.isResting
+        displayLink?.preferredFrameRateRange = state.frameRateRange ?? .default
+    }
+
+    public func stop() {
+        displayLink?.invalidate()
+        displayLink = nil
+        state.reset()
+    }
+}
+
+@MemberwiseInit @MainActor private final class DisplayLinkTarget: NSObject {
+    @Init(.internal) private let handler: @MainActor (CADisplayLink) -> Void
+
+    @objc func handle(_ link: CADisplayLink) { handler(link) }
+}

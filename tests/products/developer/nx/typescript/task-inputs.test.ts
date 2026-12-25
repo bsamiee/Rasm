@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import plugin from '@rasm/nx-typescript';
 import { build } from '@rasm/nx-typescript/executors/build/executor';
+import { runCommands } from '@rasm/nx/executors/run/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
@@ -38,6 +39,7 @@ const LAYERED = {
     'libs/apart/package.json': '{ "name": "apart" }',
     'libs/apart/index.ts': 'export const apart = 1;\n',
 };
+const listing = (...exclude: readonly string[]) => Formatter.formatJson({ extends: ['./tsconfig.base.json', 'preset/tsconfig.preset.json'], include: ['libs'], exclude });
 const RULES = ['x', 'y', 'z'].map((name) => `eslint-plugin-${name}`);
 const PLUGINS = Record.fromEntries(
     RULES.flatMap((name) => [
@@ -83,6 +85,10 @@ it.for<{ readonly edit: string; readonly file: keyof typeof LAYERED; readonly te
     { edit: 'a body two packages up', file: 'libs/base/index.ts', text: "import size from './size.json';\n\nexport const width: number = size.width * 2;\n", changes: false },
     { edit: 'an exported type two packages up', file: 'libs/base/index.ts', text: "import size from './size.json';\n\nexport const width: number | undefined = size.width;\n", changes: true },
     { edit: 'the editor settings of the compiler plugin', file: 'libs/preset/tsconfig.preset.json', text: '{ "compilerOptions": { "allowUnreachableCode": false, "plugins": [{ "name": "service" }] } }', changes: false },
+    { edit: 'the files a config lists of a project apart', file: 'tsconfig.node.json', text: listing('libs/apart/index.ts'), changes: false },
+    { edit: 'the files a config lists of the project', file: 'tsconfig.node.json', text: listing('libs/lib/client.d.ts'), changes: true },
+    { edit: 'the files a config lists of a project two packages up', file: 'tsconfig.node.json', text: listing('libs/base/client.d.ts'), changes: true },
+    { edit: 'the files a config lists by their names in every project', file: 'tsconfig.node.json', text: listing('**/client.d.ts'), changes: true },
     { edit: 'a compiler option', file: 'libs/preset/tsconfig.preset.json', text: '{ "compilerOptions": { "allowUnreachableCode": false, "strict": false } }', changes: true },
     { edit: 'the description of an upstream manifest, which the manifest named input leaves out', file: 'libs/up/package.json', text: Formatter.formatJson({ ...UP, description: './edited.js' }), changes: false },
     { edit: 'the exports of an upstream manifest', file: 'libs/up/package.json', text: Formatter.formatJson({ ...UP, exports: './edited.js' }), changes: true },
@@ -173,12 +179,15 @@ it('refuses the graph when the jscpd configuration file is malformed, naming it'
     await expect(workspace.write({ ...ROOT, '.jscpd.json': '{not json' }).graph(plugin, { jscpdConfig: '.jscpd.json' })).rejects.toSatisfy(matchError(/^\.jscpd\.json: undecodable/v));
 });
 
-it('hashes the files Knip reads, and no file of a framework Knip never loads', async ({ workspace }) => {
+it.for([
+    { config: '.config/knip.json', text: '{"ignoreBinaries":["uv"]}', stylesheets: [] },
+    { config: '.config/knip.config.ts', text: "export default { ignoreBinaries: ['uv'] };\n", stylesheets: ['site/page.css'] },
+])('hashes the files Knip reads under $config, its stylesheets ($stylesheets) where a compiler of the config can read them, and no file of a framework Knip never loads', async ({ config, text, stylesheets }, { workspace }) => {
     const graph = await workspace
         .install(Workspace.typescript, new URL('../package.json', import.meta.resolve('knip')).href)
         .write({
             ...ROOT,
-            '.config/knip.json': '{"ignoreBinaries":["uv"]}',
+            [config]: text,
             '.github/workflows/ci.yml': 'on: push\n',
             'libs/lib/package.json': '{"name":"lib"}',
 
@@ -188,9 +197,24 @@ it('hashes the files Knip reads, and no file of a framework Knip never loads', a
             'crates/core/Cargo.toml': '[package]\nname = "core"\n',
             'libs/lib/pyproject.toml': '[project]\nname = "lib"\n',
         })
-        .graph(plugin, { knipConfig: '.config/knip.json' });
+        .graph(plugin, { knipConfig: config });
 
     const { files } = await workspace.planned({ graph, target: 'check--knip', project: 'root' });
 
-    expect(files.toSorted()).toStrictEqual(['.config/knip.json', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'package-lock.json', 'package.json']);
+    expect(files.toSorted()).toStrictEqual([config, '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'package-lock.json', 'package.json', ...stylesheets]);
+});
+
+it('lets Knip load a configuration through a CommonJS package that holds the source of a module as text', async ({ workspace }) => {
+    const graph = await workspace
+        .install(Workspace.typescript, ...['knip', 'vitest'].map((name) => new URL('../package.json', import.meta.resolve(name)).href))
+        .write({
+            ...ROOT,
+            'package.json': '{ "name": "root", "type": "module", "scripts": { "test": "vitest run" }, "devDependencies": { "runtime": "1.0.0", "vitest": "1.0.0" } }',
+            'node_modules/runtime/package.json': '{ "name": "runtime", "version": "1.0.0" }',
+            'node_modules/runtime/index.js': "const from = (loaded) => Object.assign(Object.create(Object.getPrototypeOf(loaded)), loaded.__esModule ? {} : { default: loaded });\nexports.folder = from(require('node:path')).default.join('a', 'b');\nexports.worker = `\nexport default {};\n`;\n",
+            'vitest.config.ts': "import { folder } from 'runtime';\n\nexport default { test: { dir: folder } };\n",
+        })
+        .graph(plugin, {});
+
+    await expect(workspace.execute(runCommands, { graph, project: 'root', target: 'check--knip' })).resolves.toMatchObject({ success: true });
 });

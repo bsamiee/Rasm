@@ -1,16 +1,15 @@
 import { assert, it } from '@effect/vitest';
 import { validateHtml } from '@rasm/testing/web/validate-html';
-import { Overlay, OverlayChoose, OverlayConfirm, OverlayPrompt } from '@rasm/web-ui/overlay/host';
+import { Overlay } from '@rasm/web-ui/overlay/host';
 import { Effect, Fiber, Layer, Option } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { HtmlServer } from 'effect/ui/html';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
-import { Toaster } from 'effect/ui/kit';
 import { Locator, TestHost } from 'effect/ui/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const runtime = Overlay.make.pipe(Layer.effectContext, Layer.merge(Toaster.layer), Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()));
+const runtime = Overlay.make.pipe(Layer.effectContext, Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -21,7 +20,7 @@ it.effect.each([
     'returns $expected for $action and removes the finished confirmation',
     Effect.fnUntraced(function* ({ action, expected }) {
         const play = yield* HtmlPlay.make(Overlay.Host, {});
-        const result = yield* Effect.forkChild(OverlayConfirm.open({ title: 'Remove project?', body: 'This cannot be undone', accept: 'Delete', reject: 'Keep', destructive: true }));
+        const result = yield* Effect.forkChild(Overlay.Confirm.open({ title: 'Remove project?', body: 'This cannot be undone', accept: 'Delete', reject: 'Keep', destructive: true }));
         yield* Effect.yieldNow;
         yield* play.expect(HtmlLocator.role('alertdialog', { name: 'Remove project?' })).toExist();
         yield* play.expect(HtmlLocator.role('button', { name: 'Keep' })).toHaveAttribute('autofocus', '');
@@ -37,7 +36,7 @@ it.effect(
     'keeps a required prompt open until validation succeeds and returns the edited text',
     Effect.fnUntraced(function* () {
         const play = yield* HtmlPlay.make(Overlay.Host, {});
-        const result = yield* Effect.forkChild(OverlayPrompt.open({ title: 'Name drawing', label: 'Drawing name', submit: 'Save', reject: 'Cancel', required: 'Enter a name' }));
+        const result = yield* Effect.forkChild(Overlay.Prompt.open({ title: 'Name drawing', label: 'Drawing name', submit: 'Save', reject: 'Cancel', required: 'Enter a name' }));
         yield* Effect.yieldNow;
         const input = HtmlLocator.role('textbox', { name: 'Drawing name' });
         yield* play.expect(input).toHaveValue('');
@@ -55,7 +54,7 @@ it.effect(
     'opens a prompt despite an invalid pattern and closes it when its caller is interrupted',
     Effect.fnUntraced(function* () {
         const play = yield* HtmlPlay.make(Overlay.Host, {});
-        const invalidPattern = yield* Effect.forkChild(OverlayPrompt.open({ title: 'Tag', label: 'Tag', submit: 'Save', reject: 'Cancel', pattern: { source: '[unclosed', message: 'Bad regex' } }));
+        const invalidPattern = yield* Effect.forkChild(Overlay.Prompt.open({ title: 'Tag', label: 'Tag', submit: 'Save', reject: 'Cancel', pattern: { source: '[unclosed', message: 'Bad regex' } }));
         yield* Effect.yieldNow;
         yield* play.expect(HtmlLocator.role('dialog', { name: 'Tag' })).toExist();
         yield* Fiber.interrupt(invalidPattern);
@@ -68,7 +67,7 @@ it.effect(
     'returns the original position of an enabled choice rather than renumbering disabled entries',
     Effect.fnUntraced(function* () {
         const play = yield* HtmlPlay.make(Overlay.Host, {});
-        const result = yield* Effect.forkChild(OverlayChoose.open({ title: 'Sheet', items: [{ label: 'A0', disabled: true }, { label: 'A1' }, { label: 'A2', description: 'Standard detail' }] }));
+        const result = yield* Effect.forkChild(Overlay.Choose.open({ title: 'Sheet', items: [{ label: 'A0', disabled: true }, { label: 'A1' }, { label: 'A2', description: 'Standard detail' }] }));
         yield* Effect.yieldNow;
         yield* play.expect(HtmlLocator.role('dialog', { name: 'Sheet' })).toExist();
         yield* play.expect(HtmlLocator.role('button', { name: 'A0' })).toBeDisabled();
@@ -84,9 +83,9 @@ it.effect(
     'correlates concurrent replies to exactly their own deferred request',
     Effect.fnUntraced(function* () {
         const play = yield* HtmlPlay.make(Overlay.Host, {});
-        const first = yield* Effect.forkChild(OverlayChoose.open({ title: 'First sheet', items: [{ label: 'A1' }] }));
+        const first = yield* Effect.forkChild(Overlay.Choose.open({ title: 'First sheet', items: [{ label: 'A1' }] }));
         yield* Effect.yieldNow;
-        const second = yield* Effect.forkChild(OverlayChoose.open({ title: 'Second sheet', items: [{ label: 'B1' }, { label: 'B2' }] }));
+        const second = yield* Effect.forkChild(Overlay.Choose.open({ title: 'Second sheet', items: [{ label: 'B1' }, { label: 'B2' }] }));
         yield* Effect.yieldNow;
         yield* play.expect(HtmlLocator.role('dialog', { name: 'Second sheet' })).toExist();
         yield* Overlay.use((overlay) => overlay.resolve(Overlay.Outcome.Dismissed({ id: 27 })));
@@ -97,19 +96,6 @@ it.effect(
         assert.isUndefined(first.pollUnsafe());
         yield* Overlay.use((overlay) => overlay.resolve(Overlay.Outcome.Dismissed({ id: 0 })));
         assert.deepStrictEqual(yield* Fiber.join(first), Option.none());
-    }, Effect.provide(runtime)),
-);
-
-it.effect(
-    'relays a posted toast and closes it from the overlay viewport',
-    Effect.fnUntraced(function* () {
-        const play = yield* HtmlPlay.make(Overlay.Host, {});
-        const toaster = yield* Toaster;
-        yield* toaster.add({ id: 'save', title: 'Drawing saved', description: 'A-102.pdf' });
-        yield* play.expect(Locator.text('Drawing saved')).toExist();
-        yield* play.expect(Locator.text('A-102.pdf')).toExist();
-        yield* play.click(HtmlLocator.role('button', { name: 'Close' }));
-        yield* play.expect(HtmlLocator.role('dialog', { name: 'Drawing saved' })).toHaveAttribute('data-ending-style', '');
     }, Effect.provide(runtime)),
 );
 

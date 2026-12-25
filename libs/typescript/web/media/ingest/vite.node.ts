@@ -17,7 +17,7 @@ const ingestVite: Plugin = {
     config: () => ({
         worker: { format: 'es', plugins: () => [ingestVite] },
         optimizeDeps: {
-            exclude: ['@6over3/zeroperl-ts', '@uswriting/exiftool'],
+            exclude: ['@6over3/zeroperl-ts'],
             rolldownOptions: { plugins: [{ name: '@rasm/web-media/ingest/vite.node:scan', transform: { filter: { id: exactRegex(locate('#/ingest/worker')) }, handler: (code) => `${code}\nimport ${Codegen.literal('#/ingest/runner.worker')};` } }] },
         },
     }),

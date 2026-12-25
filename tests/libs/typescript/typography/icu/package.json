@@ -5,9 +5,9 @@
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
+        "@rasm/icu": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "icu": "catalog:",
         "vitest": "catalog:"
     }
 }

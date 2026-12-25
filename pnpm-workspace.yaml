@@ -13,7 +13,6 @@ packages:
 
 catalogMode: strict
 minimumReleaseAge: 0 # Allows pnpm to select same-day prereleases during resolution
-modulesCacheMaxAge: 0 # Reclaims orphaned packages from the modules directory on install
 saveExact: true
 verifyDepsBeforeRun: error
 virtualStoreType: global # One copy of each package per machine, linked into every checkout
@@ -44,17 +43,18 @@ catalog:
 
     # --- [BUILD]
 
+    '@rgrove/parse-xml': 5.2.0
     '@rolldown/pluginutils': 1.1.2
     '@vitejs/devtools': 0.9.2
     '@vitejs/devtools-oxc': 0.9.2
     '@vitejs/devtools-rolldown': 0.9.2
     '@vitejs/devtools-vite': 0.9.2
-    lightningcss: 1.33.0 # Custom media lowering in stylesheets processed by ThemePlugin
+    lightningcss: 1.33.0 # Names of the features `uiVite` has Vite compile and leave alone
     postcss: 8.5.35
     tsdown: 0.23.12
     unplugin-macros: 0.23.6
     unplugin-typegpu: 0.12.9 # Reads `'use gpu'` functions as Node loads them, so a generator can resolve them
-    vite: 8.4.6
+    vite: 8.5.0-beta.0
 
     # --- [CHARTS]
 
@@ -66,7 +66,6 @@ catalog:
 
     '@effect/chat-discord': 4.2.2
     '@effect/chat-slack': 4.2.2
-    '@effect/chat-teams': 4.2.2
     '@effect/chat-telegram': 4.2.2
     '@effect/chat-whatsapp': 4.2.2
     dfx: 1.1.2
@@ -80,6 +79,7 @@ catalog:
     culori: 4.0.2 # Spline interpolators and hue fixups
     jscolorengine: 1.7.3 # ICC profile decode, rendering intents, black point, proofing
     ml-fcnnls: 3.2.0 # Non-negative least squares seeding pigment recipe concentrations
+    ml-matrix: 6.15.1 # Eigenvalues of the covariance of two color distributions
     ml-levenberg-marquardt: 5.1.0 # Bounded refinement of pigment recipe concentrations on OKLab residuals
     spectral.js: 3.0.0 # Reflectance upsampled from sRGB through seven base spectra, with its luminance and tinting strength
 
@@ -116,10 +116,9 @@ catalog:
     # --- [DOCUMENTS]
 
     '@libpdf/core': 0.5.4 # PDF encryption, PAdES signing, and page embedding for imposition
+    '@mssio/qpdf-wasm': 1.1.0 # qpdf linearization, encryption and structural check on Node and in browsers
     '@myriaddreamin/typst-ts-node-compiler': 0.8.0-rc4 # Typst 0.15.1 typesetting to tagged PDF, PDF/A, and PDF/UA-1 on Node
-    '@neslinesli93/qpdf-wasm': 0.3.1 # qpdf linearization and structural check on Node and in browsers
     '@u1f992/gs-wasm': 0.5.0 # Ghostscript separations, trapping, and pdfwrite distilling on Node and in browsers
-    asn1js: 4.1.0 # ASN.1 structures used by the signature fixtures
     kura-pdf: 1.4.1 # PDF/X and PDF/A conversion and preflight
     kura-pdf-wasm: 1.4.1
     mupdf: 1.28.6 # PDF painted object walk and bounds
@@ -127,7 +126,7 @@ catalog:
     onnxruntime-web: 1.33.0-dev.20261112-74f861c52 # ONNX Runtime on WebAssembly and WebGPU running the PaddleOCR models in browsers and workers
     papersizes-guide: 1.1.1 # Named paper formats with their standards
     pdfjs-dist: 6.5.438
-    pdfnative: 1.9.0 # PDF/X-4 check, page boxes, printer marks
+    pdfnative: 1.9.0 # Page boxes and printer marks
     pkijs: 4.0.1 # CMS signature and RFC 3161 timestamp verification with certificate path building
     playwright-core: 1.67.0-alpha-2026-12-24 # Chromium printing HTML, SVG, and web pages to tagged PDF with an outline, at the @playwright/test release
     ppu-paddle-ocr: 6.12.0 # PaddleOCR page orientation, layout, tables, formulas, and script readers recognizing scanned pages
@@ -179,6 +178,7 @@ catalog:
     '@typegpu/color': 0.12.2 # Conversions between RGB and OKLab as shader functions
     '@typegpu/gl': 0.12.11 # GLSL ES 3.0 generator for shader functions written in TypeGPU
     '@typegpu/sdf': 0.12.2 # Distance fields of lines, boxes and smooth unions as shader functions
+    '@types/three': 0.188.0 # Its node language and addons, which `three` ships without declarations
     three: 0.188.0
     twgl.js: 7.0.6 # WebGL 2 programs linked in the background, nested uniforms, textures and framebuffers
     typegpu: 0.12.12 # Typed shader functions in TypeScript, resolved to WGSL or GLSL
@@ -210,13 +210,15 @@ catalog:
 
     # --- [IMAGING]
 
-    '@6over3/zeroperl-ts': 1.0.10 # Perl interpreter compiled to WebAssembly that ExifTool runs in
+    '@6over3/zeroperl-ts': 1.0.10 # Perl interpreter with ExifTool on WebAssembly, reading and rewriting metadata of images and video without touching pixel data
     '@jsquash/avif': 2.1.1 # AVIF encoding through libavif on WebAssembly where a canvas returns PNG for image/avif
     '@jsquash/jxl': 1.3.0 # JPEG XL encoding through libjxl on WebAssembly, as no canvas encodes image/jxl
     '@jsquash/webp': 1.5.0 # WebP encoding through libwebp on WebAssembly where a canvas returns PNG for image/webp
-    '@mediabunny/mp3-encoder': 1.66.8 # MP3 writing for mediabunny through LAME on WebAssembly, as no browser encodes MP3
+    '@mediabunny/aac-encoder': 1.66.8 # AAC writing for mediabunny on WebAssembly where a browser encodes none (Firefox, Chromium on Linux)
+    '@mediabunny/flac-encoder': 1.66.8 # FLAC writing for mediabunny on WebAssembly, as Chromium and Firefox encode none and WebKit writes one no reader opens
+    '@mediabunny/mp3-encoder': 1.66.8 # MP3 writing for mediabunny through LAME on WebAssembly, as Chromium and Firefox encode none and WebKit drops the end
     '@napi-rs/canvas': 1.2.1 # Skia-backed Node canvas for image test fixtures
-    '@uswriting/exiftool': 1.0.9 # ExifTool on WebAssembly, rewriting image and video metadata without touching pixel data
+    '@uswriting/exiftool': 1.0.9 # Command line of ExifTool on WebAssembly, tagging test photographs and reading them back apart from the library
     fast-png: 8.0.0 # PNG signature test, encoding, and decoding with CRC checks
     mediabunny: 1.66.8 # Media container tracks, codecs, extents, and durations parsed in plain TypeScript, so workers read them where no media element exists
     pixelmatch: 8.0.0 # Pixel difference of two equal-size RGBA images by OKLab HyAB distance, skipping anti-aliased pixels and drawing a diff mask
@@ -249,13 +251,14 @@ catalog:
     '@csstools/selector-resolve-nested': 4.0.2 # Spec-compliant CSS Nesting selector resolution
     '@csstools/stylelint-no-invalid-at-import-rules-when-bundling': 5.0.0
     '@double-great/stylelint-a11y': 3.8.4 # Stylelint accessibility rules for focus, reduced motion, and readable typography
-    '@e18e/eslint-plugin': 0.8.1
+    '@e18e/eslint-plugin': 0.9.0-pre.0
     '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown': 4.0.0
     '@oxlint/plugins': 1.99.0
     '@projectwallace/stylelint-plugin': 1.1.1
     eslint: 10.17.0 # Peer of the oxlint jsPlugins
     eslint-plugin-playwright: 2.12.3
     eslint-plugin-regexp: 3.3.3
+    globals: 17.15.1 # Global names of each JavaScript host
     refa: 0.12.1
     knip: 6.58.0 # Unused files, internal exports, and dependencies per package, catalog rows never reported
     oxlint: 1.99.0
@@ -312,6 +315,7 @@ catalog:
     css-tree: 3.2.1
     detect-indent: 8.0.0 # Indentation a text states, for edits inserting in its style
     jsonc-parser: 4.0.0-next.2 # JSON edits keeping layout
+    magic-string: 1.5.0 # Edits of a source by position
     oxc-parser: 0.164.0
     sh-syntax: 0.8.7 # mvdan/sh shell parser compiled to WebAssembly, typed syntax trees of POSIX, Bash, mksh, Bats, and Zsh
     whatwg-mimetype: 5.0.0 # WHATWG MIME type parser, the algorithm Node MIMEType implements, for runtimes with no node:util
@@ -393,10 +397,9 @@ catalog:
     '@fontsource-variable/noto-naskh-arabic': 5.3.1
     '@fontsource-variable/noto-nastaliq-urdu': 5.3.1
     '@fontsource-variable/source-serif-4': 5.3.2
+    '@ot-builder/io-bin-sfnt': 1.8.1 # Tables of an OpenType file read and written with their checksums
     '@types/emscripten': 1.41.6
     '@types/opentype.js': 1.3.10
-    harfbuzzjs: 'workspace:@rasm/harfbuzz@*' # HarfBuzz text shaping and glyph extents compiled to WebAssembly, AAT and legacy kern included
-    icu: 'workspace:@rasm/icu@*' # ICU4X properties, segmenters, locales, and case mapping compiled to WebAssembly over baked data, Southeast Asian dictionaries in a blob loaded on first import
     justif: 0.10.0 # Justified total-fit line breaking with protrusion, expansion, and tracking
     opentype.js: 2.0.2 # OpenType CFF font writing with COLRv0 layers, CPAL palettes, and GSUB ligatures
     utopia-core: 1.6.0 # Fluid viewport type and space scales
@@ -409,10 +412,32 @@ catalog:
     '@effect/ui-opentui': 4.2.2
     '@opentui/core': 0.9.19
     '@opentui/keymap': 0.9.19
+    '@codemirror/autocomplete': 6.20.4 # Brackets that close themselves
+    '@codemirror/commands': 6.11.2 # Editing commands and history
+    '@codemirror/lang-markdown': 6.5.3 # Lists and quotes that go on, for an editor of Markdown
+    '@codemirror/language': 6.13.1 # Folds, indentation and matching brackets
+    '@codemirror/search': 6.7.3 # Find and replace panel
+    '@codemirror/state': 6.7.6 # Text, selection and changes of an editor
+    '@codemirror/view': 6.44.5 # Editor that draws the lines in view alone
+    '@shikijs/core': 4.8.2 # Languages a Markdown or HTML text embeds
+    '@shikijs/engine-javascript': 4.8.2 # Oniguruma patterns as native ones, so no WebAssembly loads
+    '@shikijs/langs': 4.8.2 # One module per grammar
+    '@shikijs/primitive': 4.8.2 # TextMate grammars read line by line
+    '@shikijs/themes': 4.8.2 # Published themes, read for their colors
     '@tanstack/hotkeys': 1.1.0 # Shortcut matching across layouts, Caps Lock and AltGr, with scopes and labels per system
+    '@xterm/headless': 6.0.0 # Terminal without a window, what shown output is held against
+    anser: 2.4.0 # Colors, styles and links of terminal output
     focus-trap: 8.2.6 # Tab order inside a region drawn in place, shadow roots and nested regions included
     motion-dom: 15.0.3 # Springs, inertia, press, pan and pinch
     motion-utils: 15.0.0 # Bezier curves evaluated in script
+    prosemirror-commands: 1.7.3
+    prosemirror-history: 1.5.3
+    prosemirror-inputrules: 1.7.0
+    prosemirror-keymap: 1.2.3
+    prosemirror-model: 1.26.0 # Document model of the rich text editor, with rules for pasted HTML
+    prosemirror-schema-list: 1.6.1
+    prosemirror-state: 1.4.4
+    prosemirror-view: 1.45.0
     tabbable: 6.5.3 # Elements the Tab key reaches in a region, in its order
 
     # --- [VERSIONING]
@@ -441,7 +466,6 @@ catalogs:
         '@confluentinc/schemaregistry': ^1.11.0
         '@effect/chat-discord': ^4.2.2
         '@effect/chat-slack': ^4.2.2
-        '@effect/chat-teams': ^4.2.2
         '@effect/chat-telegram': ^4.2.2
         '@effect/chat-whatsapp': ^4.2.2
         '@effect/opentelemetry': ^4.2.2
@@ -458,13 +482,15 @@ catalogs:
         '@effect/sql-sqlite-node': ^4.2.2
         '@effect/sql-sqlite-wasm': ^4.2.2
         '@effect/ui-opentui': ^4.2.2
-        '@effect/vitest': ^4.2.2
         '@electric-sql/pglite': ^0.6.4
         '@google-cloud/storage': ^9.1.0
         '@google/model-viewer': ^4.4.0
         '@jsquash/avif': ^2.1.1
         '@jsquash/jxl': ^1.3.0
         '@jsquash/webp': ^1.5.0
+        '@mediabunny/aac-encoder': ^1.66.8
+        '@mediabunny/flac-encoder': ^1.66.8
+        '@mediabunny/mp3-encoder': ^1.66.8
         '@myriaddreamin/typst-ts-node-compiler': ^0.8.0-0
         '@nx/devkit': ~24.2.0
         '@nx/js': ~24.2.0
@@ -483,14 +509,29 @@ catalogs:
         '@pulumi/docker': ^5.4.0-0
         '@pulumi/docker-build': ^0.1.0-0
         '@pulumi/pulumi': ^3.284.0-0
+        '@codemirror/autocomplete': ^6.20.4
+        '@codemirror/commands': ^6.11.2
+        '@codemirror/language': ^6.13.1
+        '@codemirror/search': ^6.7.3
+        '@codemirror/state': ^6.7.6
+        '@codemirror/view': ^6.44.5
+        '@shikijs/core': ^4.8.2
+        '@shikijs/engine-javascript': ^4.8.2
+        '@shikijs/primitive': ^4.8.2
         '@tanstack/charts': ^1.6.1
         '@typegpu/gl': ^0.12.11
         '@types/chrome': ^0.3.10
         '@types/node': ^26.6.12
         '@types/photoshop': ^27.11.0
-        '@uswriting/exiftool': ^1.0.9
+        '@types/three': ^0.188.0
+        '@typescript/native': npm:typescript@^7.2.0-0
         '@videojs/html': ^10.10.0
         '@vitest/browser-playwright': ^5.2.0-0
+        anser: ^2.4.0
+        ag-psd: ^34.2.9
+        '@vscode/debugadapter': ^1.68.0
+        '@vscode/debugprotocol': ^1.68.0
+        acorn-loose: ^8.5.2
         avsc: ^6.0.0-0
         axe-core: ^4.14.1
         dfx: ^1.1.2
@@ -506,14 +547,24 @@ catalogs:
         nx: ~24.2.0
         onnxruntime-node: ^1.33.0-0
         onnxruntime-web: ^1.33.0-0
+        opentype.js: ^2.0.2
         oxlint: ^1.99.0
         parse5: ^8.1.1
         pdfjs-dist: ^6.0.0
         playwright-core: ^1.67.0-0
         postcss: ^8.5.35
         ppu-paddle-ocr: ^6.12.0
+        prosemirror-commands: ^1.7.3
+        prosemirror-history: ^1.5.3
+        prosemirror-inputrules: ^1.7.0
+        prosemirror-keymap: ^1.2.3
+        prosemirror-model: ^1.26.0
+        prosemirror-schema-list: ^1.6.1
+        prosemirror-state: ^1.4.4
+        prosemirror-view: ^1.45.0
         publint: ^0.3.25
         sharp: ^0.35.6
+        resvg-napi: ^0.15.2
         stylelint: ^18.0.0
         three: ^0.188.0
         tinybench: ^6.2.6
@@ -532,23 +583,28 @@ catalogs:
 
 patchesDir: .config/patches/pnpm
 patchedDependencies:
+    '@6over3/zeroperl-ts@1.0.10': .config/patches/pnpm/@6over3__zeroperl-ts@1.0.10.patch # `index.d.ts` importing the declarations of `MemoryFileSystem` by a path Node's resolution finds, where the class had no type at all, until the package writes extensions
     '@effect/platform-node-shared@4.2.2': .config/patches/pnpm/@effect__platform-node-shared@4.2.2.patch # `ENAMETOOLONG` mapped to the `BadResource` reason `ENOTDIR` and `ELOOP` take, until `handleErrnoException` maps it in a release
     '@effect/tsgo@0.80.0': .config/patches/pnpm/@effect__tsgo@0.80.0.patch # `patch` staging each replacement beside its target and swapping it in one rename, so installs of several checkouts patch a package they share at once, until upstream does
-    '@google/model-viewer@4.4.0': .config/patches/pnpm/@google__model-viewer@4.4.0.patch # A failed glTF load dropped from the loader cache instead of kept as an empty model, so a retry of its URL fetches again, until a release ships merged google/model-viewer#5212
+    '@google/model-viewer@4.4.0': .config/patches/pnpm/@google__model-viewer@4.4.0.patch # A failed glTF load dropped from the loader cache instead of kept as an empty model, so a retry of its URL fetches again, until a release ships merged google/model-viewer#5212. `load` fired once a frame is drawn, however long its shaders compile, until a release drops the limit of 500 ms. Decoders of Draco, KTX2 and Meshopt taken from the installed Three.js where a page names no address, in place of gstatic.com, which a content policy of `connect-src 'self'` refuses, until a release does so
     '@grpc/proto-loader@0.8.1': .config/patches/pnpm/@grpc__proto-loader@0.8.1.patch # `build/src/index.d.ts` without its reference to Node's types, which gave every importer Node globals, until the package drops the directive
     '@libpdf/core@0.5.4': .config/patches/pnpm/@libpdf__core@0.5.4.patch # `SignOptions.certification` writing the DocMDP signature reference (ISO 32000-2 Table 257) and the catalog `/Perms /DocMDP` entry, refusing a document already signed, until `sign()` certifies upstream; `ContentStreamParser` exported with its token and operation types and the `Op` type, its tokenizer position marking each operation's end, until the package exports the parser its text extraction and flattening read
     '@projectwallace/stylelint-plugin@1.1.1': .config/patches/pnpm/@projectwallace__stylelint-plugin@1.1.1.patch # `no-unused-custom-properties` counts `style()` queries (values and `@container` preludes), names `transition` and `will-change` list, and `@property` shorthand/list names, and `no-unused-layers` resolves nested `@layer` paths and caches reference roots, until a release handles style queries, listed names, `@property` syntax, and nested layers upstream
     '@types/node@26.6.12': .config/patches/pnpm/@types__node@26.6.12.patch # `ListenOptions.fd`, number arguments for 64-bit FFI types, and `ZipFile` disposal, until the declarations reach Node 27
     '@types/opentype.js@1.3.10': .config/patches/pnpm/@types__opentype.js@1.3.10.patch # Members of opentype.js 2.0 the icon font writer and its suites read (`Font.palettes`, `Font.layers`, `Path.fromSVG`, ligature substitution), without the reference to the DOM library, until the declarations reach the 2.0 sources
+    '@types/whatwg-mimetype@5.0.0': .config/patches/pnpm/@types__whatwg-mimetype@5.0.0.patch # `MIMEType.toString`, which serializes the type, until the declarations state the member their own example calls
     '@vitest/browser@5.2.0-beta.3': .config/patches/pnpm/@vitest__browser@5.2.0-beta.3.patch # Custom benchmark providers need `TestRunner.moduleRunner` until `BrowserTestRunner` assigns it upstream
+    avsc@5.7.9: .config/patches/pnpm/avsc@5.7.9.patch # Entries of a map named `__proto__` read and cloned as data in the release `@confluentinc/schemaregistry` loads, where assignment handed them to the prototype setter and lost them, until that client loads a release that defines them
+    avsc@6.0.0-alpha.15: .config/patches/pnpm/avsc@6.0.0-alpha.15.patch # Entries of a map named `__proto__` read and cloned as data, where assignment handed them to the prototype setter and lost them, until upstream defines them
     axe-core@4.14.1: .config/patches/pnpm/axe-core@4.14.1.patch # Content a frame cuts off (`overflow: hidden` or `clip`) covers nothing outside that frame, and elements beside `<body>` have a background, where axe left the contrast of text by a zoomed drawing and in an extension's toast undecided, until a release maps both
     clipper2-ts@3.0.1: .config/patches/pnpm/clipper2-ts@3.0.1.patch # `InternalClipper` value read without the deprecation the `UInt128Struct` type namespace merged into it, until the declarations tag only the namespace member
     colorjs.io@0.7.1: .config/patches/pnpm/colorjs.io@0.7.1.patch # `ColorSpace` `hueId` and `hueIndex` getters, until the package's `ColorSpace.d.ts` declares the getters its source defines, and `types.d.ts` without its reference to the DOM library
-    effect@4.2.2: .config/patches/pnpm/effect@4.2.2.patch # Single-pass O(n) `Array.chunksOf` and `Array.groupWith`, and `Schema.isPattern` exporting JSON Schema `pattern` for u-compatible `/v` regexes, until upstream fixes the quadratic loops and `/v` pattern export
+    effect@4.2.2: .config/patches/pnpm/effect@4.2.2.patch # Single-pass O(n) `Array.chunksOf` and `Array.groupWith`, `Schema.isPattern` exporting JSON Schema `pattern` for u-compatible `/v` regexes, and `HttpTraceContext.toHeaders` declared over the external spans its code takes, until upstream fixes the quadratic loops, `/v` pattern export and that type. `dist/ui` with the faults a person meets in `effect/ui/kit` mended (focus, dismissal, hover, touch, typing and placement of its popups, fields and sliders), `Select` reporting the item it highlights and `NumberField` the text it refuses, until a release holds the cases of `tests/libs/typescript/web/ui/kit/`
     jscolorengine@1.7.3: .config/patches/pnpm/jscolorengine@1.7.3.patch # Declarations of the embedded profile reader and of `Spectral`'s illuminant, observer and integration members, until the package declares them
     kura-pdf-wasm@1.4.1: .config/patches/pnpm/kura-pdf-wasm@1.4.1.patch # `engine/kura.d.ts` declaring the raw engine module and its `convert` member, until the package ships types beside its `./engine/kura.js` export
+    mediabunny@1.66.8: .config/patches/pnpm/mediabunny@1.66.8.patch # An ID3 frame that is too short or names an unknown text encoding skipped, as compressed and encrypted ones are, where it refused the whole sound, until a release skips it
     nx@24.2.1: .config/patches/pnpm/nx@24.2.1.patch # Commit scopes (nrwl/nx#36427), pnpm edge changes (#36929), prerequisites of filtered publishing, sync in noninteractive shells, shared DB lifetime, batch slots (#37804), results and order of batch members, uploads to the self-hosted cache beside and after a run, tried once and only with its token, pnpm's version read for npm scripts alone, a configuration a `dependsOn` entry names, an edit of the file `nx.json` extends as an edit of `nx.json` in `nx affected`, one part of a run's tasks by `--shard`
-    paper@1.0.0-rc.8: .config/patches/pnpm/paper@1.0.0-rc.8.patch # Arcs and ellipses split into the fewest cubics whose 2/27 sin^6(φ/4) / cos^2(φ/4) error stays within 2^-24 of their radius, in place of one cubic per 90° straying 2.7e-4 of it, so stroke and offset round caps, joins and dots hold to binary32 rounding of the circle, until paper bounds the error of its arcs upstream
+    paper@1.0.0-rc.8: .config/patches/pnpm/paper@1.0.0-rc.8.patch # Arcs and ellipses split into the fewest cubics whose 2/27 sin^6(φ/4) / cos^2(φ/4) error stays within 2^-24 of their radius, in place of one cubic per 90° straying 2.7e-4 of it, so stroke and offset round caps, joins and dots hold to binary32 rounding of the circle, until paper bounds the error of its arcs upstream. Round caps overlap their line, as one in a hundred short wide lines lost half a cap
     playwright-core@1.67.0-alpha-2026-12-24: .config/patches/pnpm/playwright-core@1.67.0-alpha-2026-12-24.patch # Clean up temporary directories on synchronous `amendEnvironment`/`spawn` errors and kill the launched process on cancellation during `launchProcess` (microsoft/playwright#44744 already covers `_prepareToLaunch`), until upstream covers `launchProcess` cleanup and cancellation
     ppu-paddle-ocr@6.12.0: .config/patches/pnpm/ppu-paddle-ocr@6.12.0.patch # Table cells keep the recognized items `fillCells` placed in them as `lines`, moved to the source image beside each cell box, so a cell's words keep their boxes; `readWithScripts` keeps each script reader's words holding letters the default dictionary lacks and fills the rest from the default reading at the same CTC position along the box, so the Arabic reader dropping `123` and script readers reading noise as Latin letters replace no default reading; until `TableCell` carries its items and script readings merge upstream
     spectral.js@3.0.0: .config/patches/pnpm/spectral.js@3.0.0.patch # `spectral.d.ts` declaring the reflectance, luminance and tinting strength of a `Color`, until the package includes declarations
@@ -575,15 +631,14 @@ packageExtensions:
     '@confluentinc/schemaregistry':
         dependencies:
             '@hapi/wreck': ^18.1.3 # `dist/oauth/oauth-client-azure-imds.js` requires it undeclared, which a store without hoisting refuses, until the package declares it
+    '@shikijs/themes':
+        dependencies:
+            '@shikijs/core': 4.8.2 # Its declarations import it undeclared, so a theme has no type without it, until the package declares it
 
 # --- [BUILDS] ---------------------------------------------------------------------------
 
 dangerouslyAllowAllBuilds: true
 permissions:
-    '@pulumi/docker':
-        build: false
-    '@pulumi/docker-build':
-        build: false
     core-js:
         build: false
     cpu-features:

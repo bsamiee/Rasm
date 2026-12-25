@@ -1,19 +1,22 @@
 public import CasePaths
 public import CoreFoundation
+internal import Darwin
 public import Encoding
 public import Processes
 public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum HostQuery: Hashable, Sendable, ErrorFactFormattable {
+@CaseDescription public enum HostQuery: Hashable, Sendable {
+    case audioOutput
+    case audioProcesses
+    case batteryPower
     case sysctl(String)
-    case mib([Int32])
+    case loadAdvisory
     case loadAverage
     case processorLoad
     case vmStatistics
     case hostUUID
-    case uname
     case powerSources
     case powerSourceList
     case powerSourceDescription
@@ -30,50 +33,51 @@ public enum HostQuery: Hashable, Sendable, ErrorFactFormattable {
     case cancelPowerChange
     case notification(String)
     case process(pid_t)
+}
 
-    public func formattedFact() -> String? {
-        switch self {
-        case .sysctl(let name): "sysctl \(name)"
-        case .mib(let numbers): "mib \(numbers.map(String.init).joined(separator: "."))"
-        case .loadAverage: "loadAverage"
-        case .processorLoad: "processorLoad"
-        case .vmStatistics: "vmStatistics"
-        case .hostUUID: "hostUUID"
-        case .uname: "uname"
-        case .powerSources: "powerSources"
-        case .powerSourceList: "powerSourceList"
-        case .powerSourceDescription: "powerSourceDescription"
-        case .powerSourceField(let field): "powerSourceField \(field)"
-        case .timeRemaining: "timeRemaining"
-        case .providingSource: "providingSource"
-        case .assertion(let reason): "assertion \(reason)"
-        case .assertionsStatus: "assertionsStatus"
-        case .assertionsByProcess: "assertionsByProcess"
-        case .powerManagement: "powerManagement"
-        case .sleepSystem: "sleepSystem"
-        case .systemPowerRegistration: "systemPowerRegistration"
-        case .allowPowerChange: "allowPowerChange"
-        case .cancelPowerChange: "cancelPowerChange"
-        case .notification(let name): "notification \(name)"
-        case .process(let pid): "process \(pid)"
+@CasePathable @DomainError public enum HostError: Hashable {
+    case absent(HostQuery)
+    case audio(HostQuery, AudioStatus)
+    case unsupported(HostQuery)
+    case size(HostQuery, expected: Int, read: Int)
+    case mistyped(HostQuery, CFTypeID)
+    case unrecognized(HostQuery, String)
+    case outOfRange(HostQuery, Double)
+    case system(HostQuery, Errno)
+    case mach(HostQuery, MachStatus)
+    case notify(HostQuery, NotifyStatus)
+    case readBack(HostQuery, UInt64)
+    case reserved(HostQuery, uid_t)
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension HostQuery {
+    func require<Value>(_ answer: Value?) throws(HostError) -> Value {
+        switch answer {
+        case let value?: value
+        case nil: throw .absent(self)
+        }
+    }
+
+    func decode<Value>(_ answer: Any) throws(HostError) -> Value {
+        switch answer as? Value {
+        case let value?: value
+        case nil: throw .mistyped(self, CFGetTypeID(answer as CFTypeRef))
+        }
+    }
+
+    func check(_ status: kern_return_t) throws(HostError) {
+        switch status {
+        case KERN_SUCCESS: ()
+        case let failure: throw .mach(self, MachStatus(failure))
+        }
+    }
+
+    func check(size: Int, expected: Int) throws(HostError) {
+        switch size {
+        case expected: ()
+        case let read: throw .size(self, expected: expected, read: read)
         }
     }
 }
-
-@DomainError public struct HostError: Equatable, Hashable {
-    @CasePathable public enum Reason: Equatable, Hashable {
-        case absent(HostQuery)
-        case unsupported(HostQuery)
-        case size(HostQuery, expected: Int, read: Int)
-        case mistyped(HostQuery, CFTypeID)
-        case unrecognized(HostQuery, String)
-        case outOfRange(HostQuery, Double)
-        case system(HostQuery, Errno)
-        case mach(HostQuery, MachStatus)
-        case notify(HostQuery, NotifyStatus)
-        case readBack(HostQuery, UInt64)
-        case reserved(HostQuery, uid_t)
-    }
-}
-
-extension HostError { static func system(_ query: HostQuery) -> (Errno) -> Reason { { code in .system(query, code) } } }

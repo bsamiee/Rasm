@@ -1,8 +1,8 @@
 import { join, posix } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { Release } from '@rasm/nx/release';
+import { newestRelease } from '@rasm/nx/release/newest-release';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Console, DateTime, Effect, FileSystem, Record, Result, Schema, SemVer, String, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { PulumiProject } from '#/project';
@@ -26,7 +26,7 @@ const decodeReleases = Schema.decodeEffect(
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
+const upgrade = executor(Options, function* ({ dryRun }, { parallel, project, root }) {
     const [fs, http] = yield* Effect.all([FileSystem.FileSystem, Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk)]);
     const files = { project: posix.join(project.data.root, PulumiProject.file), manifest: posix.join(project.data.root, 'package.json') };
     const [{ packages }, { nx }] = yield* Effect.all([NxWorkspace.decodeFile(PulumiProject.Document, files.project, { root }), NxWorkspace.decodeFile(Manifest, files.manifest, { root })]);
@@ -42,7 +42,7 @@ const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
         })),
     ].map((pin) => ({
         ...pin,
-        listing: run(['gh', 'api', '--paginate', '--jq', '.[] | select(.draft | not) | (.assets |= map(select(.digest)))', `repos/${pin.subject}/releases?per_page=100`], { cwd: root }).pipe(
+        listing: runProcess(['gh', 'api', '--paginate', '--jq', '.[] | select(.draft | not) | (.assets |= map(select(.digest)))', `repos/${pin.subject}/releases?per_page=100`], { cwd: root }).pipe(
             Effect.map(Struct.get('stdout')),
             Effect.flatMap((stdout) => decodeReleases(String.split(stdout.trim(), '\n').filter(String.isNonEmpty))),
             Effect.map((entries) => entries.map((entry) => ({ ...entry, version: entry.version.replace(/^v/v, '') }))),
@@ -64,11 +64,11 @@ const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
     );
     const pins = Array.filterMap([...github, ...terraform], (pin) => Result.map(SemVer.parse(pin.from), (current) => ({ ...pin, current })));
     const sources = Record.fromIterableWith(pins, ({ subject, listing }) => [subject, listing]);
-    const [listings, failures] = Record.separate(yield* Effect.all(sources, { mode: 'result', concurrency: 16 }));
+    const [listings, failures] = Record.separate(yield* Effect.all(sources, { mode: 'result', concurrency: parallel }));
     const moves = pins.flatMap(({ file, path, subject, from, current, edits }) => {
         const versions = listings[subject] ?? [];
         const releases = Array.filterMap(versions, (release) => Result.map(SemVer.parse(release.version), (version) => ({ version, published: release.discovered, edits: edits(release.version, release.assets) }))).filter((release) => release.edits.length > 0);
-        return Array.fromOption(Release.selectNewest(current, releases)).map((to) => ({ file, path, subject, from, ...to }));
+        return Array.fromOption(newestRelease(releases, current)).map((to) => ({ file, path, subject, from, ...to }));
     });
     yield* Effect.forEach(moves, ({ file, path, subject, from, version, published }) => Console.log([path.join('.'), subject, from, '->', SemVer.format(version), ...Array.fromNullishOr(published).map((at) => `published ${DateTime.formatIso(at)}`), 'in', file].join(' ')), { discard: true });
     yield* Effect.forEach(

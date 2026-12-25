@@ -48,6 +48,14 @@ describe(Homography, () => {
         assert.isAtMost(Option.getOrThrow(measure.closest(Point.of(x / (1 + 0.05 * x), (12 * t * (1 - t)) / (1 + 0.05 * x)))).distance, 1e-3);
     });
 
+    it('maps a curve at no tolerance to the precision of binary32', () => {
+        const arch = Path.fromCommands([Path.Command.Move({ to: Point.zero }), Path.Command.Quadratic({ control: Point.of(5, 10), to: Point.of(10, 0) })]);
+        const { contours } = Option.getOrThrow(projection.applyPath(arch, 0));
+        const middle = Option.getOrThrow(projection.apply(Point.of(5, 5)));
+        assert.isBelow(contours.flatMap(({ segments }) => segments).length, 2 ** 13);
+        assert.isAtMost(Option.getOrThrow(PathMeasure.of(Path.make({ contours })).closest(middle)).distance, Path.Tolerance.binary32(12));
+    });
+
     it('maps onto no quadrilateral that crosses itself', () => {
         const bowtie = Quad.make({ upperLeft: Point.zero, upperRight: Point.of(10, 10), lowerLeft: Point.of(0, 10), lowerRight: Point.of(10, 0) });
         assert.deepStrictEqual(Homography.between(SQUARE, bowtie), Option.none());

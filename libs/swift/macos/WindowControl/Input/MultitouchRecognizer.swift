@@ -1,72 +1,21 @@
 internal import Algorithms
-public import AppKit
+internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
 internal import Encoding
 internal import Foundation
+internal import Pointer
 internal import Synchronization
-internal import Trackpad
+public import Trackpad
 internal import WindowServer
+internal import os
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum GestureActivationRegion: Codable, Hashable, Sendable {
     case anywhere
     case titlebar(height: Double = MultitouchPolicy.Defaults.standard.titlebarHeight)
-}
-
-public struct HapticActuation: Hashable, Codable, Sendable {
-    private enum CodingKeys: String, CodingKey {
-        case actuationID
-        case flags
-        case intensity
-        case duration
-        case fallback
-    }
-
-    public static let generic = Self(fallback: .generic)
-    public static let alignment = Self()
-    public static let levelChange = Self(actuationID: 6, fallback: .levelChange)
-
-    public var actuationID: Int32
-    public var flags: UInt32
-    public var intensity: Float
-    public var duration: Float
-    public var fallback: NSHapticFeedbackManager.FeedbackPattern
-
-    public init(actuationID: Int32 = 1, flags: UInt32 = 0, intensity: Float = 1, duration: Float = 0.01, fallback: NSHapticFeedbackManager.FeedbackPattern = .alignment) {
-        self.actuationID = actuationID
-        self.flags = flags
-        self.intensity = intensity
-        self.duration = duration
-        self.fallback = fallback
-    }
-
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        let container = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
-        actuationID = try container.decodeField(forKey: .actuationID, as: Int32.self)
-        flags = try container.decodeField(forKey: .flags, as: UInt32.self)
-        intensity = try container.decodeField(forKey: .intensity, as: Float.self)
-        duration = try container.decodeField(forKey: .duration, as: Float.self)
-        let rawFallback = try container.decodeField(forKey: .fallback, as: Int.self)
-        fallback =
-            switch NSHapticFeedbackManager.FeedbackPattern(rawValue: rawFallback) {
-            case let pattern?: pattern
-            case nil: throw DecodingError.dataCorruptedError(forKey: .fallback, in: container, debugDescription: "Unknown feedback pattern rawValue \(rawFallback)")
-            }
-    }
-
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var container = encoder.container(keyedBy: CodingKeys.self)
-            try container.encode(actuationID, forKey: .actuationID)
-            try container.encode(flags, forKey: .flags)
-            try container.encode(intensity, forKey: .intensity)
-            try container.encode(duration, forKey: .duration)
-            try container.encode(fallback.rawValue, forKey: .fallback)
-        }
-    }
 }
 
 public struct MultitouchPolicy: Codable, Equatable, Sendable {
@@ -87,7 +36,6 @@ public struct MultitouchPolicy: Codable, Equatable, Sendable {
         public var axisLockThreshold = 0.03
         public var minimumAxisLockThreshold = 0.005
         public var requiredStabilityFrames = 1
-        public var deviceRefreshInterval = Duration.seconds(2)
         public var minimumSpanEpsilon = 1e-4
         public var minimumElapsedSeconds = 1e-4
 
@@ -108,14 +56,13 @@ public struct MultitouchPolicy: Codable, Equatable, Sendable {
     public var pinchThreshold = Defaults.standard.pinchThreshold
     public var maximumPinchRing = Defaults.standard.maximumPinchRing
     public var rotationThresholdRadians = Defaults.standard.rotationThresholdRadians
-    public var haptic: HapticActuation? = .alignment
+    public var haptic: MultitouchDevice.Haptic? = .alignment
     public var builtInTrackpadOnly = false
     public var maxContactMajorAxis = Defaults.standard.maxContactMajorAxis
     public var edgeExclusionMargin = Defaults.standard.edgeExclusionMargin
     public var axisLockThreshold = Defaults.standard.axisLockThreshold
     public var requiredStabilityFrames = Defaults.standard.requiredStabilityFrames
     public var activationRegion = GestureActivationRegion.anywhere
-    public var deviceRefreshInterval = Defaults.standard.deviceRefreshInterval
 
     mutating func clamp() {
         let defaults = Defaults.standard
@@ -129,25 +76,14 @@ public struct MultitouchPolicy: Codable, Equatable, Sendable {
         edgeExclusionMargin = min(max(0, edgeExclusionMargin), defaults.maximumEdgeExclusionMargin)
         axisLockThreshold = max(defaults.minimumAxisLockThreshold, axisLockThreshold)
         requiredStabilityFrames = max(1, requiredStabilityFrames)
-        deviceRefreshInterval = max(.zero, deviceRefreshInterval)
     }
 
     fileprivate func differsInRecognition(from previous: Self) -> Bool {
         var previous = previous
         previous.haptic = haptic
         previous.builtInTrackpadOnly = builtInTrackpadOnly
-        previous.deviceRefreshInterval = deviceRefreshInterval
         return previous != self
     }
-}
-
-struct MultitouchFrame: Equatable, Sendable {
-    let deviceID: UInt64
-    let contacts: [MultitouchContact]
-    let timestamp: Duration
-    var frameNumber: UInt64?
-    var cursorDistanceFromWindowTop: Double?
-    var senderID: UInt64?
 }
 
 struct MultitouchStateMachine: Sendable {
@@ -169,22 +105,21 @@ struct MultitouchStateMachine: Sendable {
         var pinchRing = 0
         var axis: LayoutAxis?
 
-        static func begin(_ contacts: [MultitouchContact], at frame: MultitouchFrame) -> Self {
+        static func begin(_ contacts: [MultitouchContact], at frame: MultitouchDevice.Frame, senderID: UInt64?) -> Self {
             let shape = Self.shape(of: contacts)
-            return Self(
-                session: .init(id: UUID(), senderID: frame.senderID, startedAt: frame.timestamp), identities: contacts.map(Identity.init), anchor: shape, last: (shape.centroid, frame.timestamp))
+            return Self(session: .init(id: UUID(), senderID: senderID, startedAt: frame.timestamp), identities: contacts.map(Identity.init), anchor: shape, last: (shape.centroid, frame.timestamp))
         }
 
         private static func shape(of contacts: [MultitouchContact]) -> (centroid: CGPoint, span: Double, angle: Double?) {
             let count = Double(max(1, contacts.count))
-            let sum = contacts.reduce(CGPoint.zero) { sum, contact in CGPoint(x: sum.x + contact.x, y: sum.y + contact.y) }
+            let sum = contacts.reduce(CGPoint.zero) { sum, contact in CGPoint(x: sum.x + contact.position.x, y: sum.y + contact.position.y) }
             let centroid = CGPoint(x: sum.x / count, y: sum.y / count)
-            let span = contacts.reduce(0.0) { span, contact in span + hypot(contact.x - centroid.x, contact.y - centroid.y) } / count
-            return (centroid, span, contacts.adjacentPairs().first.map { first, second in atan2(second.y - first.y, second.x - first.x) })
+            let span = contacts.reduce(0.0) { span, contact in span + hypot(contact.position.x - centroid.x, contact.position.y - centroid.y) } / count
+            return (centroid, span, contacts.adjacentPairs().first.map { first, second in atan2(second.position.y - first.position.y, second.position.x - first.position.x) })
         }
 
         func advance(
-            to contacts: [MultitouchContact], at frame: MultitouchFrame, gesture: TrackpadGestureEvent.Kind?, policy: MultitouchPolicy, admitting: (TrackpadGestureEvent.Kind) -> Bool
+            to contacts: [MultitouchContact], at frame: MultitouchDevice.Frame, gesture: TrackpadGestureEvent.Kind?, policy: MultitouchPolicy, admitting: (TrackpadGestureEvent.Kind) -> Bool
         ) -> (Phase, TrackpadGestureEvent?) {
             let defaults = MultitouchPolicy.Defaults.standard
             let shape = Self.shape(of: contacts)
@@ -196,7 +131,7 @@ struct MultitouchStateMachine: Sendable {
             let scale = anchor.span > defaults.minimumSpanEpsilon ? shape.span / anchor.span : 1
             let rotation: Double? = anchor.angle.flatMap { anchor in shape.angle.map { angle in atan2(sin(angle - anchor), cos(angle - anchor)) } }
             let pinchThreshold = policy.pinchThreshold
-            let direction: DisplayDirection =
+            let direction: Direction =
                 switch locked ?? dominant {
                 case .horizontal: dx >= 0 ? .right : .left
                 case .vertical: dy >= 0 ? .up : .down
@@ -237,7 +172,7 @@ struct MultitouchStateMachine: Sendable {
             return (.tracking(next, gesture: kind ?? gesture), event)
         }
 
-        func terminal(_ phase: InputTriggerPhase, deviceID: UInt64, kind: TrackpadGestureEvent.Kind, timestamp: Duration) -> TrackpadGestureEvent {
+        func terminal(_ phase: GesturePhase, deviceID: UInt64, kind: TrackpadGestureEvent.Kind, timestamp: Duration) -> TrackpadGestureEvent {
             TrackpadGestureEvent(deviceID: deviceID, kind: kind, phase: phase, centroid: last.centroid, timestamp: timestamp, session: session)
         }
     }
@@ -251,7 +186,7 @@ struct MultitouchStateMachine: Sendable {
 
     private var phase = Phase.idle
     private var excludedContacts: Set<Identity> = []
-    private var lastFrame: (timestamp: Duration, sequence: UInt64?)?
+    private var lastFrame: (timestamp: Duration, number: UInt64)?
 
     func recognizes(_ sessionID: UUID) -> Bool {
         switch phase {
@@ -260,28 +195,29 @@ struct MultitouchStateMachine: Sendable {
         }
     }
 
-    mutating func process(_ frame: MultitouchFrame, policy: MultitouchPolicy, titlebarDistance: () -> Double?, admitting: (TrackpadGestureEvent.Kind) -> Bool) -> TrackpadGestureEvent? {
+    mutating func process(
+        _ frame: MultitouchDevice.Frame, senderID: UInt64?, policy: MultitouchPolicy, titlebarDistance: () -> Double?, admitting: (TrackpadGestureEvent.Kind) -> Bool
+    ) -> TrackpadGestureEvent? {
         switch lastFrame {
-        case let previous? where frame.timestamp < previous.timestamp: return nil
-        case (let timestamp, let sequence?)? where frame.timestamp == timestamp && frame.frameNumber.map({ $0 <= sequence }) == true: return nil
-        case .some, nil: lastFrame = (frame.timestamp, frame.frameNumber)
+        case let previous? where (frame.timestamp, frame.number) <= previous: return nil
+        case .some, nil: lastFrame = (frame.timestamp, frame.number)
         }
         let touching = frame.contacts.lazy.filter(\.state.isTouching)
         let margin = policy.edgeExclusionMargin
         let excluded = excludedContacts
         let (admitted, ignored) = touching.partitioned { contact in
-            excluded.contains(Identity(contact)) || contact.state == .makeTouch && margin > 0 && min(contact.x, contact.y, 1 - contact.x, 1 - contact.y) <= margin
+            let (x, y) = (contact.position.x, contact.position.y)
+            return excluded.contains(Identity(contact)) || contact.state == .makeTouch && margin > 0 && min(x, y, 1 - x, 1 - y) <= margin
         }
         excludedContacts = Set(ignored.map(Identity.init))
-        let contacts = admitted.filter { $0.x.isFinite && $0.y.isFinite && $0.majorAxis.isFinite && $0.majorAxis <= policy.maxContactMajorAxis }.sorted { first, second in
+        let contacts = admitted.filter { $0.position.x.isFinite && $0.position.y.isFinite && $0.majorAxis.isFinite && $0.majorAxis <= policy.maxContactMajorAxis }.sorted { first, second in
             Identity(first) < Identity(second)
         }
         let accepted = policy.supportedFingerCounts.contains(contacts.count)
         func begin() -> Phase {
-            let track = Track.begin(contacts, at: frame)
+            let track = Track.begin(contacts, at: frame, senderID: senderID)
             return switch (policy.activationRegion, contacts.count) {
-            case (.titlebar(let height), 2):
-                (frame.cursorDistanceFromWindowTop ?? titlebarDistance()).map { (0...max(0, height)).contains($0) } == true ? .tracking(track, gesture: nil) : .rejected(track.identities)
+            case (.titlebar(let height), 2): titlebarDistance().map { (0...max(0, height)).contains($0) } == true ? .tracking(track, gesture: nil) : .rejected(track.identities)
             case (.anywhere, _), (.titlebar, _): .tracking(track, gesture: nil)
             }
         }
@@ -311,29 +247,16 @@ struct MultitouchStateMachine: Sendable {
 }
 
 struct MultitouchClient: Sendable {
-    var attachedDevices: @Sendable (_ builtInOnly: Bool) -> [MultitouchDevice.Attachment]? = { _ in nil }
-    var startDevice: @Sendable (MultitouchDevice.Attachment, @escaping @Sendable (MultitouchFrame) -> Void) throws(WindowControlError) -> @Sendable () -> Void = { _, _ in {} }
-    var actuateHaptic: @Sendable (HapticActuation, UInt64) -> Void = { _, _ in }
+    var attachedDevices: @Sendable () throws(TrackpadError) -> [MultitouchDevice] = { () throws(TrackpadError) in throw TrackpadError.unavailable }
+    var startDevice: @Sendable (MultitouchDevice, @escaping @Sendable (MultitouchDevice.Frame) -> Void) throws(WindowControlError) -> @Sendable () -> Void = { _, _ in {} }
+    var actuateHaptic: @Sendable (MultitouchDevice.Haptic, MultitouchDevice) -> Void = { _, _ in }
     var windowDistanceAtCursor: @Sendable () -> Double? = { nil }
 
     static func live(connection: ServerConnection) -> Self {
         Self(
-            attachedDevices: { builtInOnly in MultitouchDevice.attachedDevices(builtInOnly: builtInOnly) },
-            startDevice: { attachment, handler throws(WindowControlError) in
-                try WindowControlError.catching(as: WindowControlError.Reason.trackpad) { () throws(TrackpadError) in
-                    try MultitouchDevice.startStream(for: attachment) { contacts, timestamp, frameNumber in
-                        handler(MultitouchFrame(deviceID: attachment.id, contacts: contacts, timestamp: timestamp, frameNumber: frameNumber))
-                    }
-                }
-            },
-            actuateHaptic: { actuation, deviceID in
-                let actuated = MultitouchDevice.actuateHaptic(
-                    deviceID: deviceID, actuationID: actuation.actuationID, flags: actuation.flags, intensity: actuation.intensity, duration: actuation.duration)
-                switch actuated ? nil : actuation.fallback {
-                case let pattern?: Task { @MainActor in NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now) }
-                case nil: ()
-                }
-            }, windowDistanceAtCursor: { (CGEvent(source: nil)?.location).flatMap { point in connection.window(at: point).map { window in Double(point.y - window.bounds.minY) } } })
+            attachedDevices: MultitouchDevice.attached, startDevice: { device, handler throws(WindowControlError) in try WindowControlError.catching { try device.subscribe(handler).cancel } },
+            actuateHaptic: { haptic, device in do throws(TrackpadError) { try device.actuate(haptic) } catch { Logger().error("A trackpad played no haptic: \(error.localizedDescription)") } },
+            windowDistanceAtCursor: { (CGEvent(source: nil)?.location).flatMap { point in (try? connection.window(at: point)).map { window in Double(point.y - window.bounds.minY) } } })
     }
 }
 
@@ -344,17 +267,14 @@ final class MultitouchRecognizer: Sendable {
             var machine = MultitouchStateMachine()
         }
 
-        private let attachment: MultitouchDevice.Attachment
+        private let device: MultitouchDevice
         private let client: MultitouchClient
         private let broadcast: Broadcast<InputEvent>
         private let admitting: @Sendable (TrackpadGestureEvent.Kind) -> Bool
         private let active: Mutex<Active?>
 
-        init(
-            attachment: MultitouchDevice.Attachment, policy: MultitouchPolicy, client: MultitouchClient, broadcast: Broadcast<InputEvent>,
-            admitting: @escaping @Sendable (TrackpadGestureEvent.Kind) -> Bool
-        ) {
-            self.attachment = attachment
+        init(device: MultitouchDevice, policy: MultitouchPolicy, client: MultitouchClient, broadcast: Broadcast<InputEvent>, admitting: @escaping @Sendable (TrackpadGestureEvent.Kind) -> Bool) {
+            self.device = device
             self.client = client
             self.broadcast = broadcast
             self.admitting = admitting
@@ -365,7 +285,7 @@ final class MultitouchRecognizer: Sendable {
             active.withLock { active in
                 switch (active?.policy, policy) {
                 case (let previous?, let next?) where next.differsInRecognition(from: previous):
-                    switch active?.machine.cancel(deviceID: attachment.id) {
+                    switch active?.machine.cancel(deviceID: device.id) {
                     case let cancelled?: broadcast.yield(.trackpadGesture(cancelled))
                     case nil: ()
                     }
@@ -373,7 +293,7 @@ final class MultitouchRecognizer: Sendable {
                 case (_?, let next?): active?.policy = next
                 case (nil, let next?): active = Active(policy: next)
                 case (_, nil):
-                    switch active?.machine.cancel(deviceID: attachment.id) {
+                    switch active?.machine.cancel(deviceID: device.id) {
                     case let cancelled?: broadcast.yield(.trackpadGesture(cancelled))
                     case nil: ()
                     }
@@ -384,12 +304,11 @@ final class MultitouchRecognizer: Sendable {
 
         func recognizes(_ sessionID: UUID) -> Bool { active.withLock { $0?.machine.recognizes(sessionID) == true } }
 
-        func process(_ frame: consuming MultitouchFrame) {
-            var frame = frame
-            frame.senderID = frame.senderID ?? attachment.senderID
-            let haptic: HapticActuation? = active.withLock { active in
-                let policy = frame.deviceID == attachment.id ? active?.policy : nil
-                let event = policy.flatMap { policy in active?.machine.process(frame, policy: policy, titlebarDistance: client.windowDistanceAtCursor, admitting: admitting) }
+        func process(_ frame: MultitouchDevice.Frame) {
+            let haptic: MultitouchDevice.Haptic? = active.withLock { active in
+                let policy = frame.deviceID == device.id ? active?.policy : nil
+                let event = policy.flatMap { policy in active?.machine.process(frame, senderID: device.senderID, policy: policy, titlebarDistance: client.windowDistanceAtCursor, admitting: admitting)
+                }
                 switch event {
                 case let emitted?: broadcast.yield(.trackpadGesture(emitted))
                 case nil: ()
@@ -397,7 +316,7 @@ final class MultitouchRecognizer: Sendable {
                 return event?.phase == .began ? policy?.haptic : nil
             }
             switch haptic {
-            case let actuation?: client.actuateHaptic(actuation, attachment.id)
+            case let haptic?: client.actuateHaptic(haptic, device)
             case nil: ()
             }
         }
@@ -410,7 +329,7 @@ final class MultitouchRecognizer: Sendable {
 
     private struct State {
         var policy: MultitouchPolicy
-        var streams: [MultitouchDevice.Attachment: Stream] = [:]
+        var streams: [MultitouchDevice: Stream] = [:]
         var gestureSenders: [UInt64: UInt64] = [:]
     }
 
@@ -462,10 +381,10 @@ final class MultitouchRecognizer: Sendable {
             let previous = state.policy
             state.policy = configured ?? previous
             let builtInOnly = state.policy.builtInTrackpadOnly
-            let available = client.attachedDevices(builtInOnly)
-            let all = builtInOnly ? client.attachedDevices(false) : available
-            let byDevice = Dictionary(grouping: all ?? [], by: \.id)
-            let bySender = Dictionary(grouping: all ?? [], by: \.senderID)
+            let listed = Result(catching: client.attachedDevices)
+            let attached = listed[case: \.success] ?? []
+            let byDevice = Dictionary(grouping: attached, by: \.id)
+            let bySender = Dictionary(grouping: attached, by: \.senderID)
             state.gestureSenders = Dictionary(
                 uniqueKeysWithValues: bySender.compactMap { sender, devices in
                     switch (sender, devices.first) {
@@ -473,39 +392,41 @@ final class MultitouchRecognizer: Sendable {
                     default: nil
                     }
                 })
-            let devices: Set<MultitouchDevice.Attachment>
-            switch available {
-            case let current?:
-                let ordered = current.sorted { lhs, rhs in (lhs.registryID == nil ? 1 : 0, lhs.registryID ?? 0) < (rhs.registryID == nil ? 1 : 0, rhs.registryID ?? 0) }
+            let devices: Set<MultitouchDevice>
+            switch listed {
+            case .success(let attached):
+                let ordered = attached.filter { device in !builtInOnly || device.isBuiltIn }.sorted { lhs, rhs in
+                    (lhs.registryID == nil ? 1 : 0, lhs.registryID ?? 0) < (rhs.registryID == nil ? 1 : 0, rhs.registryID ?? 0)
+                }
                 devices = Set(ordered.uniqued(on: \.id))
-            case nil where builtInOnly && !previous.builtInTrackpadOnly:
+            case .failure(let failure) where builtInOnly && !previous.builtInTrackpadOnly:
                 retire(Set(state.streams.keys), from: &state)
-                throw .init(.trackpad(TrackpadError(.unavailable)))
-            case nil:
+                throw .trackpad(failure)
+            case .failure(let failure):
                 state.streams.values.forEach { $0.session.update(state.policy) }
-                throw .init(.trackpad(TrackpadError(.unavailable)))
+                throw .trackpad(failure)
             }
             retire(Set(state.streams.keys).subtracting(devices), from: &state)
             switch configured {
             case let policy? where policy != previous: state.streams.values.forEach { $0.session.update(policy) }
             case .some, nil: ()
             }
-            let failures = devices.subtracting(state.streams.keys).sorted(using: KeyPathComparator(\.id)).compactMap { attachment -> WindowControlError? in
-                let session = DeviceSession(attachment: attachment, policy: state.policy, client: client, broadcast: broadcast, admitting: admitting)
+            let failures = devices.subtracting(state.streams.keys).sorted(using: KeyPathComparator(\.id)).compactMap { device -> WindowControlError? in
+                let session = DeviceSession(device: device, policy: state.policy, client: client, broadcast: broadcast, admitting: admitting)
                 do throws(WindowControlError) {
-                    let close = try client.startDevice(attachment) { frame in session.process(frame) }
-                    state.streams[attachment] = Stream(session: session, close: close)
+                    let close = try client.startDevice(device) { frame in session.process(frame) }
+                    state.streams[device] = Stream(session: session, close: close)
                     return nil
                 } catch {
                     session.update(nil)
                     return error
                 }
             }
-            try WindowControlError.joined(failures).map(Result<Void, WindowControlError>.failure)?.get()
+            try WindowControlError(failures).map(Result<Void, WindowControlError>.failure)?.get()
         }
     }
 
-    private func retire(_ devices: Set<MultitouchDevice.Attachment>, from state: inout State) {
+    private func retire(_ devices: Set<MultitouchDevice>, from state: inout State) {
         let retired = devices.sorted(using: KeyPathComparator(\.id)).compactMap { state.streams.removeValue(forKey: $0) }
         retired.forEach { $0.session.update(nil) }
         retired.forEach { $0.close() }

@@ -1,112 +1,94 @@
-import { Array, Data, Match, Number, Option, Order, pipe, Struct } from 'effect';
-import { CodePointSetData } from 'icu';
-import { Face } from '#/font/face';
-import { Variations } from '#/font/variations';
+import { StyleTag } from '@rasm/harfbuzz/types';
+import { CodePointSetData } from '@rasm/icu/icu4x';
+import { Array, Data, Function, Match, Number, Option, Order, type Record } from 'effect';
+import type { FontFace } from '#/font/face';
+import type { FontInstance } from '#/font/instance';
 import { CharacterStyle } from '#/style/character';
 import { Span } from '#/text/span';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const THRESHOLDS = { weight: { min: 400, max: 500 }, width: 100, oblique: 11, bold: 600 } as const;
-const SHEARS = { auto: { Normal: false, Italic: true, Oblique: true }, 'oblique-only': { Normal: false, Italic: false, Oblique: true }, none: { Normal: false, Italic: false, Oblique: false } } as const satisfies Record<CharacterStyle['synthesis']['style'], Record<CharacterStyle['slope']['_tag'], boolean>>;
-const PRESENTATIONS: Record<CharacterStyle['emoji'], { readonly presented: Presentation; readonly pictographic: Option.Option<Presentation> }> = {
-    normal: { presented: 'emoji', pictographic: Option.none() },
-    unicode: { presented: 'emoji', pictographic: Option.some('text') },
-    emoji: { presented: 'emoji', pictographic: Option.some('emoji') },
-    text: { presented: 'text', pictographic: Option.some('text') },
+const SHEARS = { auto: ['Italic', 'Oblique'], 'oblique-only': ['Oblique'], none: [] } as const satisfies Record<CharacterStyle['synthesis']['style'], readonly CharacterStyle['slope']['_tag'][]>;
+const PRESENTATIONS: Record<CharacterStyle['emoji'], { readonly presented: Presentation; readonly pictographic: readonly Presentation[] }> = {
+    normal: { presented: 'emoji', pictographic: [] },
+    unicode: { presented: 'emoji', pictographic: ['text'] },
+    emoji: { presented: 'emoji', pictographic: ['emoji'] },
+    text: { presented: 'text', pictographic: ['text'] },
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Range = { readonly min: number; readonly max: number };
 type Search = { readonly from: number; readonly up: boolean; readonly bound: number; readonly open: boolean };
-type Descriptor = { readonly face: Face; readonly width: Range; readonly weight: Range; readonly italic: Option.Option<Range>; readonly oblique: Option.Option<Range>; readonly lean: number };
+type Descriptor = { readonly face: FontFace; readonly width: Range; readonly weight: Range; readonly italic: Option.Option<Range>; readonly oblique: Option.Option<Range>; readonly lean: number };
 type Stage = { readonly read: (descriptor: Descriptor) => Option.Option<Range>; readonly search: Search; readonly sloped: boolean };
-type Presentation = NonNullable<Parameters<Face['covers']>[1]>;
-type Matched = { readonly face: Face; readonly synthesis: typeof Face.Synthesis.Type };
+type Presentation = NonNullable<Parameters<FontFace['covers']>[1]>;
+type Piece = { readonly length: number; readonly chosen: Option.Option<FontInstance> };
 
-class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<Face>> }> {
-    static readonly of = (...families: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<Face>>) => new FontStack({ families });
+class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<FontFace>> }> {
+    readonly #settings = Function.memoize((style: CharacterStyle) => {
+        const matched = this.match(style);
+        const aspect = Option.map(style.sizeAdjust, ({ metric, value }) => ({ metric, ratio: Match.valueTags(value, { FromFont: () => Array.headNonEmpty(matched).face.aspect(metric), Number: ({ ratio }) => ratio }) }));
+        const chosen = Option.match(aspect, { onNone: () => matched, onSome: ({ metric, ratio }) => Array.map(matched, ({ face, synthesis }) => face.at(CharacterStyle.make({ ...style, size: (style.size * ratio) / face.aspect(metric) }), synthesis)) });
+        return { chosen, pieces: new Map<string, readonly Piece[]>() };
+    });
 
-    match(style: Pick<CharacterStyle, 'weight' | 'width' | 'slope' | 'synthesis' | 'angle'>): Array.NonEmptyReadonlyArray<Matched> {
-        const { stages, shear } = CharacterStyle.fields.slope.schema.match(style.slope, {
+    match(settings?: Parameters<typeof CharacterStyle.of>[0]): Array.NonEmptyReadonlyArray<FontInstance> {
+        const style = CharacterStyle.of(settings);
+        const { stages, shear } = CharacterStyle.Slope.match(style.slope, {
             Normal: () => {
                 const italic = slanted('italic', 1);
                 const oblique = slanted('oblique', 1);
-                return { stages: [oblique(up(0)), italic(up(0)), oblique(down(0)), italic(down(0))], shear: Option.none<number>() };
+                return { stages: [oblique(up(0)), italic(up(0)), oblique(down(0)), italic(down(0))], shear: 0 };
             },
             Italic: ({ slant }) => {
                 const angle = style.angle();
                 const italic = slanted('italic', 1, Option.as(slant, Math.sign(angle)));
                 const oblique = slanted('oblique', Math.sign(angle));
-                return { stages: [italic(up(1)), italic(down(1, 0, true)), oblique(up(THRESHOLDS.oblique)), oblique(down(THRESHOLDS.oblique, 0, true)), italic(down(0), false), oblique(down(0), false)], shear: Option.some(angle) };
+                return { stages: [italic(up(1)), italic(down(1, 0, true)), oblique(up(THRESHOLDS.oblique)), oblique(down(THRESHOLDS.oblique, 0, true)), italic(down(0), false), oblique(down(0), false)], shear: angle };
             },
             Oblique: ({ angle }) => {
                 const italic = slanted('italic', angle < 0 ? -1 : 1);
                 const oblique = slanted('oblique', angle < 0 ? -1 : 1);
                 const magnitude = Math.abs(angle);
                 const near = magnitude >= THRESHOLDS.oblique ? [oblique(up(magnitude)), oblique(down(magnitude, 0, true)), italic(up(1)), italic(down(1, 0, true))] : [oblique(up(magnitude, magnitude)), oblique(down(magnitude, 0, true)), oblique(up(magnitude)), italic(down(1, 0, true)), italic(up(1))];
-                return { stages: [...near, oblique(down(0), false), italic(down(0), false)], shear: angle === 0 ? Option.none() : Option.some(angle) };
+                return { stages: [...near, oblique(down(0), false), italic(down(0), false)], shear: angle };
             },
         });
-        const widths = style.width <= THRESHOLDS.width ? [down(style.width), up(style.width)] : [up(style.width), down(style.width)];
-        const weights = Match.value(style.weight).pipe(
-            Match.when(
-                (weight) => weight < THRESHOLDS.weight.min,
-                (weight) => [down(weight), up(weight)],
-            ),
-            Match.when(
-                (weight) => weight > THRESHOLDS.weight.max,
-                (weight) => [up(weight), down(weight)],
-            ),
-            Match.orElse((weight) => [up(weight, THRESHOLDS.weight.max), down(weight), up(THRESHOLDS.weight.max)]),
-        );
+        const { weight, width } = style;
+        const widths = width <= THRESHOLDS.width ? [down(width), up(width)] : [up(width), down(width)];
+        const lighter = weight < THRESHOLDS.weight.min ? [down(weight), up(weight)] : [up(weight), down(weight)];
+        const weights = Number.between(weight, { minimum: THRESHOLDS.weight.min, maximum: THRESHOLDS.weight.max }) ? [up(weight, THRESHOLDS.weight.max), down(weight), up(THRESHOLDS.weight.max)] : lighter;
         return Array.map(this.families, (faces) => {
-            const described = Array.map(faces, (face): Descriptor => {
-                const axis = (tag: string) =>
-                    Option.map(
-                        Array.findFirst(face.axes, (entry) => entry.tag === tag),
-                        Struct.pick(['min', 'max']),
-                    );
-                const lean = -face.metrics.italicAngle;
-                const italic = face.italic > 0 || lean > 0;
-                return {
-                    face,
-                    width: Option.getOrElse(axis(Variations.registered.width), () => ({ min: face.width, max: face.width })),
-                    weight: Option.getOrElse(axis(Variations.registered.weight), () => ({ min: face.weight, max: face.weight })),
-                    italic: Option.orElse(axis(Variations.registered.italic), () => (italic ? Option.some({ min: 1, max: 1 }) : Option.none())),
-                    oblique: axis(Variations.registered.slant).pipe(
-                        Option.map(({ min, max }) => ({ min: -max, max: -min })),
-                        Option.orElse(() => (italic ? Option.none() : Option.some({ min: lean, max: lean }))),
-                    ),
-                    lean,
-                };
-            });
-            const sloped = narrow(narrow(described, widths.map(dimension('width'))).descriptors, stages);
-            const { face, weight } = Array.headNonEmpty(narrow(sloped.descriptors, weights.map(dimension('weight'))).descriptors);
-            return { face, synthesis: Face.Synthesis.make({ bold: style.synthesis.weight === 'auto' && style.weight >= THRESHOLDS.bold && weight.max < THRESHOLDS.bold, slant: !sloped.sloped && SHEARS[style.synthesis.style][style.slope._tag] ? shear : Option.none() }) };
+            const sloped = narrow(narrow(Array.map(faces, describe), widths.map(dimension('width'))).descriptors, stages);
+            const { face, weight: held } = Array.headNonEmpty(narrow(sloped.descriptors, weights.map(dimension('weight'))).descriptors);
+            return face.at(style, { bold: style.synthesis.weight === 'auto' && weight >= THRESHOLDS.bold && held.max < THRESHOLDS.bold, slant: !sloped.sloped && SHEARS[style.synthesis.style].some((tag) => tag === style.slope._tag) ? shear : 0 });
         });
     }
-    runs(text: string, style: CharacterStyle, within: Span = Span.of(text)) {
-        const matched = this.match(style);
-        const first = Array.headNonEmpty(matched);
-        const target = Option.map(style.sizeAdjust, ({ metric, value }) => ({ metric, aspect: Match.valueTags(value, { FromFont: () => first.face.aspect(metric), Number: ({ ratio }) => ratio }) }));
+    runs(text: string, settings?: Parameters<typeof CharacterStyle.of>[0], within: Span = Span.of(text)): Array.NonEmptyReadonlyArray<{ readonly span: Span; readonly font: FontInstance }> {
+        const style = CharacterStyle.of(settings);
+        const first = Array.headNonEmpty(this.#settings(style).chosen);
         return Array.map(
             Array.match(
-                resolve({ matched, text, emoji: style.emoji, within }).map(({ span, matched: choice }) => ({ span, matched: Option.getOrElse(choice, () => first) })),
-                { onEmpty: () => Array.of(Array.of({ span: within, matched: first })), onNonEmpty: Array.groupWith((left, right) => left.matched === right.matched) },
+                this.#pieces(text, style, within).map(({ span, chosen }) => ({ span, chosen: Option.getOrElse(chosen, () => first) })),
+                { onEmpty: () => Array.of(Array.of({ span: within, chosen: first })), onNonEmpty: Array.groupWith((left, right) => left.chosen === right.chosen) },
             ),
-            (group) => {
-                const { face, synthesis } = Array.headNonEmpty(group).matched;
-                return { span: Span.make({ start: Array.headNonEmpty(group).span.start, end: Array.lastNonEmpty(group).span.end }), face, synthesis, scale: Option.match(target, { onNone: () => 1, onSome: ({ metric, aspect }) => aspect / face.aspect(metric) }) };
-            },
+            (group) => ({ font: Array.headNonEmpty(group).chosen, span: Span.between(Array.headNonEmpty(group).span.start, Array.lastNonEmpty(group).span.end) }),
         );
     }
-    missing(text: string, style: CharacterStyle) {
-        return Array.dedupe(
-            resolve({ matched: this.match(style), text, emoji: style.emoji, within: Span.of(text) })
-                .filter(({ matched }) => Option.isNone(matched))
-                .map(({ span }) => span.slice(text)),
+    missing(text: string, settings?: Parameters<typeof CharacterStyle.of>[0]) {
+        return Array.dedupe(this.#pieces(text, CharacterStyle.of(settings), Span.of(text)).flatMap(({ span, chosen }) => (Option.isNone(chosen) ? [span.slice(text)] : [])));
+    }
+    #pieces(text: string, style: CharacterStyle, within: Span) {
+        const { chosen, pieces } = this.#settings(style);
+        return Span.graphemes(text, within).flatMap(
+            ({ start, ...unit }) =>
+                Array.mapAccum(
+                    pieces.getOrInsertComputed(text.slice(start, unit.end), (grapheme) => resolve(chosen, style.emoji, grapheme)),
+                    start,
+                    (at, { length, chosen: held }) => [at + length, { span: Span.between(at, at + length), chosen: held }] as const,
+                )[1],
         );
     }
 }
@@ -115,64 +97,65 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
 
 const up = (from: number, bound = Infinity, open = false): Search => ({ from, up: true, bound, open });
 const down = (from: number, bound = -Infinity, open = false): Search => ({ from, up: false, bound, open });
+const mirrored = ({ min, max }: Range): Range => ({ min: -max, max: -min });
 const dimension =
     (key: 'width' | 'weight') =>
     (search: Search): Stage => ({ read: (descriptor) => Option.some(descriptor[key]), search, sloped: true });
 const slanted =
     (key: 'italic' | 'oblique', sign: number, side: Option.Option<number> = Option.none()) =>
-    (search: Search, sloped = true): Stage => ({ read: (descriptor) => (Option.exists(side, (direction) => descriptor.lean * direction < 0) ? Option.none() : descriptor[key]).pipe(Option.map(({ min, max }) => (sign > 0 ? { min, max } : { min: -max, max: -min }))), search, sloped });
-const narrow = (descriptors: Array.NonEmptyReadonlyArray<Descriptor>, stages: readonly Stage[]) =>
-    pipe(
-        Array.findFirst(stages, (stage) =>
-            pipe(
-                descriptors.flatMap((descriptor) =>
-                    stage.read(descriptor).pipe(
-                        Option.flatMap(({ min, max }) => {
-                            const { from, up: rising, bound, open } = stage.search;
-                            const value = rising ? Math.max(from, min) : Math.min(from, max);
-                            return Option.liftPredicate(value, (candidate) => (!open || candidate !== bound) && Number.between(candidate, { minimum: Math.max(rising ? from : bound, min), maximum: Math.min(rising ? bound : from, max) }));
-                        }),
-                        Option.toArray,
-                    ),
-                ),
-                Array.match({ onEmpty: Option.none, onNonEmpty: (values) => Option.some({ stage, value: Array.min(values, stage.search.up ? Order.Number : Order.flip(Order.Number)) }) }),
-            ),
+    (search: Search, sloped = true): Stage => ({ read: (descriptor) => Option.map(Option.exists(side, (direction) => descriptor.lean * direction < 0) ? Option.none() : descriptor[key], (range) => (sign > 0 ? range : mirrored(range))), search, sloped });
+const describe = (face: FontFace): Descriptor => {
+    const axis = (tag: string) => Array.findFirst(face.axes, (entry) => entry.tag === tag);
+    const lean = -face.metrics.italicAngle;
+    const italic = face.italic > 0 || lean > 0;
+    return {
+        face,
+        width: Option.getOrElse(axis(StyleTag.WIDTH), () => ({ min: face.width, max: face.width })),
+        weight: Option.getOrElse(axis(StyleTag.WEIGHT), () => ({ min: face.weight, max: face.weight })),
+        italic: Option.orElse(axis(StyleTag.ITALIC), () => (italic ? Option.some({ min: 1, max: 1 }) : Option.none())),
+        oblique: axis(StyleTag.SLANT_ANGLE).pipe(
+            Option.map(mirrored),
+            Option.orElse(() => (italic ? Option.none() : Option.some({ min: lean, max: lean }))),
         ),
-        Option.match({
-            onNone: () => ({ descriptors, sloped: true }),
-            onSome: ({ stage, value }) => ({
-                descriptors: Array.match(
-                    descriptors.filter((descriptor) => Option.exists(stage.read(descriptor), ({ min, max }) => Number.between(value, { minimum: min, maximum: max }))),
-                    { onEmpty: () => descriptors, onNonEmpty: (kept) => kept },
-                ),
-                sloped: stage.sloped,
-            }),
-        }),
-    );
-const resolve = ({ matched, text, emoji, within }: { readonly matched: Array.NonEmptyReadonlyArray<Matched>; readonly text: string; readonly emoji: CharacterStyle['emoji']; readonly within: Span }) => {
-    const covering = (unit: string) => {
-        const points = Iterator.from(unit).toArray();
-        const point = unit.codePointAt(0) ?? 0;
-        const { presented, pictographic } = PRESENTATIONS[emoji];
-        const tiers: readonly ((face: Face) => boolean)[] = [
-            ...(CodePointSetData.emojiPresentationForChar(point) ? Option.some(presented) : Option.flatMap(pictographic, (value) => (CodePointSetData.extendedPictographicForChar(point) ? Option.some(value) : Option.none()))).pipe(
-                Option.map((presentation) => (face: Face) => face.covers(unit, presentation)),
-                Option.toArray,
-            ),
-            (face) => face.covers(unit),
-            ...Array.get(points, 1).pipe(
-                Option.filter((selector) => CodePointSetData.variationSelectorForChar(selector.codePointAt(0) ?? 0)),
-                Option.map(() => (face: Face) => face.covers(points.toSpliced(1, 1).join(''))),
-                Option.toArray,
-            ),
-        ];
-        return Array.findFirst(tiers, (covered) => Array.findFirst(matched, ({ face }) => covered(face)));
+        lean,
     };
-    return Span.graphemes(text, within).flatMap((span) => {
-        const [, units] = Array.mapAccum(Iterator.from(span.slice(text)).toArray(), span.start, (at, point) => [at + point.length, Span.make({ start: at, end: at + point.length })] as const);
-        const prefix = Array.findFirst(units.toReversed(), (unit) => Option.map(covering(text.slice(span.start, unit.end)), (choice) => ({ span: Span.make({ start: span.start, end: unit.end }), matched: Option.some(choice) })));
-        return [...Option.toArray(prefix), ...units.filter((unit) => !Option.exists(prefix, (covered) => covered.span.contains(unit.start))).map((unit) => ({ span: unit, matched: covering(unit.slice(text)) }))];
+};
+const narrow = (descriptors: Array.NonEmptyReadonlyArray<Descriptor>, stages: readonly Stage[]) => {
+    const found = Array.findFirst(stages, ({ read, search: { from, up: rising, bound, open }, sloped }) => {
+        const reached = descriptors.flatMap((descriptor) =>
+            Option.toArray(read(descriptor)).flatMap(({ min, max }) => {
+                const value = rising ? Math.max(from, min) : Math.min(from, max);
+                return (!open || value !== bound) && Number.between(value, { minimum: Math.max(rising ? from : bound, min), maximum: Math.min(rising ? bound : from, max) }) ? [value] : [];
+            }),
+        );
+        return Array.match(reached, {
+            onEmpty: Option.none,
+            onNonEmpty: (values) => {
+                const nearest = Array.min(values, rising ? Order.Number : Order.flip(Order.Number));
+                const kept = descriptors.filter((descriptor) => Option.exists(read(descriptor), ({ min, max }) => Number.between(nearest, { minimum: min, maximum: max })));
+                return Option.map(Option.liftPredicate(kept, Array.isArrayNonEmpty), (held) => ({ descriptors: held, sloped }));
+            },
+        });
     });
+    return Option.getOrElse(found, () => ({ descriptors, sloped: true }));
+};
+const resolve = (chosen: Array.NonEmptyReadonlyArray<FontInstance>, emoji: CharacterStyle['emoji'], grapheme: string): readonly Piece[] => {
+    const covering = (unit: string) => {
+        const [first = '', selector = '', ...rest] = unit;
+        const point = first.codePointAt(0) ?? 0;
+        const { presented, pictographic } = PRESENTATIONS[emoji];
+        const pictured = CodePointSetData.extendedPictographicForChar(point) ? pictographic : [];
+        const tiers = [
+            ...(CodePointSetData.emojiPresentationForChar(point) ? [presented] : pictured).map((presentation) => (face: FontFace) => face.covers(unit, presentation)),
+            (face: FontFace) => face.covers(unit),
+            ...(CodePointSetData.variationSelectorForChar(selector.codePointAt(0) ?? 0) ? [(face: FontFace) => face.covers([first, ...rest].join(''))] : []),
+        ];
+        return Array.findFirst(tiers, (covers) => Array.findFirst(chosen, ({ face }) => covers(face)));
+    };
+    const [, prefixes] = Array.mapAccum(grapheme, '', (held, character) => [held + character, held + character]);
+    const prefix = Array.findFirst(prefixes.toReversed(), (unit) => Option.map(covering(unit), (held): Piece => ({ length: unit.length, chosen: Option.some(held) })));
+    const covered = Option.match(prefix, { onNone: () => 0, onSome: ({ length }) => length });
+    return [...Option.toArray(prefix), ...Array.fromIterable(grapheme.slice(covered)).map((unit) => ({ length: unit.length, chosen: covering(unit) }))];
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-cpp",
     "version": "0.1.0",
-    "description": "Nx plugin inferring C, C++, and Objective-C++ CMake projects, vcpkg overlay ports, dependencies, and CMake, CTest, CPack, clang-tidy, and vcpkg targets from the CMake File API",
+    "description": "Nx plugin inferring C, C++, and Objective-C++ CMake projects, vcpkg overlay ports, dependencies, and CMake, CTest, CPack, clang-tidy, and vcpkg targets from CMake list files and presets",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -19,7 +19,7 @@
         "./cmake-tree": "./cmake-tree.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
-        "./executors/bench/report": "./executors/bench/report.ts",
+        "./executors/bench/google-benchmark": "./executors/bench/google-benchmark.ts",
         "./version-actions": "./version-actions.ts",
         "./package.json": "./package.json"
     },

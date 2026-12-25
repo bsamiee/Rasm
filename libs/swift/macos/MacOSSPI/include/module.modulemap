@@ -5,6 +5,7 @@ module MacOSSPI {
     // --- [PUBLIC]
 
     header "accessibility.h"
+    header "display_services.h"
     header "launch_services.h"
     header "layer_surface.h"
     header "multitouch.h"

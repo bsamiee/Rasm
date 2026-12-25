@@ -6,9 +6,12 @@ public import CoreGraphics
 internal import Desktop
 internal import Encoding
 public import Foundation
+internal import Host
 internal import MacOSSPI
+internal import MemberwiseInit
 internal import Processes
 internal import Synchronization
+public import Tagged
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -17,20 +20,17 @@ extension CGEventField {
     package static let compoundSubtype = Self(rawValue: 83)
 }
 
-extension CGEventType {
-    package static let appKitDefined = Self(rawValue: UInt32(NSEvent.EventType.appKitDefined.rawValue))
-    package static let dockControl = Self(rawValue: 30)
-}
+extension CGEventType { package static let appKitDefined = Self(rawValue: UInt32(NSEvent.EventType.appKitDefined.rawValue)) }
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package enum WindowOrderPlacement: Int32, Hashable, Sendable {
+public enum WindowOrderPlacement: Int32, Hashable, Sendable {
     case above = 1
     case below = -1
     case out = 0
 }
 
-package enum WindowTransactionOperation: Sendable {
+public enum WindowTransactionOperation: Sendable {
     case alpha(CGWindowID, Float)
     case transform(CGWindowID, CGAffineTransform, flags: Int32 = 0)
     case order(CGWindowID, relativeTo: CGWindowID = kCGNullWindowID, placement: WindowOrderPlacement)
@@ -57,49 +57,57 @@ public enum WindowServerNotification: UInt32, CaseIterable, Sendable {
     case missionControlStateChanged = 1327
     case activeSpaceChanged = 1401
     case frontmostApplicationChanged = 1508
+
+    public static let windows: Set<Self> = [
+        .windowDestroyed, .windowMoved, .windowResized, .windowReordered, .windowCreated, .windowShown, .windowHidden, .windowTitleChanged, .windowAddedToSpace, .windowRemovedFromSpace
+    ]
 }
 
 public enum WindowServerEvent: Hashable, Sendable {
-    case windowDestroyed(CGWindowID)
-    case windowMoved(CGWindowID)
-    case windowResized(CGWindowID)
-    case windowReordered(CGWindowID)
-    case windowCreated(CGWindowID)
-    case windowShown(CGWindowID)
-    case windowHidden(CGWindowID)
-    case windowTitleChanged(CGWindowID)
-    case windowAddedToSpace(spaceID: UInt64, windowID: CGWindowID)
-    case windowRemovedFromSpace(spaceID: UInt64, windowID: CGWindowID)
-    case missionControlChanged(active: Bool)
-    case activeSpaceChanged
+    public enum Change: Hashable, Sendable {
+        case created
+        case destroyed
+        case moved
+        case resized
+        case reordered
+        case shown
+        case hidden
+        case titleChanged
+        case addedToSpace(SpaceRecord.ID)
+        case removedFromSpace(SpaceRecord.ID)
+    }
+
+    case window(CGWindowID, Change)
+    case application(pid_t, isResponsive: Bool)
     case frontmostApplicationChanged(pid: pid_t)
-    case applicationUnresponsive(pid: pid_t)
-    case applicationResponsive(pid: pid_t)
+    case activeSpaceChanged
+    case missionControlChanged(active: Bool)
     case secureInputChanged(enabled: Bool)
 }
 
 extension WindowServerEvent {
     fileprivate static func decoded(_ notification: WindowServerNotification, _ payload: RawSpan) -> Self? {
-        let window = payload.loadUnaligned(fromByteOffset: 0, as: CGWindowID.self)
-        let space = payload.loadUnaligned(fromByteOffset: 0, as: UInt64.self)
-        let spaceWindow = payload.loadUnaligned(fromByteOffset: 8, as: CGWindowID.self)
+        let number = payload.loadUnaligned(fromByteOffset: 0, as: CGWindowID.self)
+        let space = payload.loadUnaligned(fromByteOffset: 0, as: UInt64.self).map(SpaceRecord.ID.init(rawValue:))
+        let member = payload.loadUnaligned(fromByteOffset: 8, as: CGWindowID.self)
         let pid = payload.loadUnaligned(fromByteOffset: 12, as: pid_t.self)
+        let window = { (change: Change) -> Self? in number.map { number in .window(number, change) } }
         return switch notification {
-        case .windowDestroyed: window.map(Self.windowDestroyed)
-        case .windowMoved: window.map(Self.windowMoved)
-        case .windowResized: window.map(Self.windowResized)
-        case .windowReordered: window.map(Self.windowReordered)
-        case .windowCreated: window.map(Self.windowCreated)
-        case .windowShown: window.map(Self.windowShown)
-        case .windowHidden: window.map(Self.windowHidden)
-        case .windowTitleChanged: window.map(Self.windowTitleChanged)
-        case .windowAddedToSpace: space.flatMap { space in spaceWindow.map { window in .windowAddedToSpace(spaceID: space, windowID: window) } }
-        case .windowRemovedFromSpace: space.flatMap { space in spaceWindow.map { window in .windowRemovedFromSpace(spaceID: space, windowID: window) } }
+        case .windowDestroyed: window(.destroyed)
+        case .windowMoved: window(.moved)
+        case .windowResized: window(.resized)
+        case .windowReordered: window(.reordered)
+        case .windowCreated: window(.created)
+        case .windowShown: window(.shown)
+        case .windowHidden: window(.hidden)
+        case .windowTitleChanged: window(.titleChanged)
+        case .windowAddedToSpace: space.flatMap { space in member.map { number in .window(number, .addedToSpace(space)) } }
+        case .windowRemovedFromSpace: space.flatMap { space in member.map { number in .window(number, .removedFromSpace(space)) } }
         case .missionControlStateChanged: nil
         case .activeSpaceChanged: .activeSpaceChanged
         case .frontmostApplicationChanged: pid.map(Self.frontmostApplicationChanged)
-        case .applicationUnresponsive: pid.map(Self.applicationUnresponsive)
-        case .applicationResponsive: pid.map(Self.applicationResponsive)
+        case .applicationUnresponsive: pid.map { pid in .application(pid, isResponsive: false) }
+        case .applicationResponsive: pid.map { pid in .application(pid, isResponsive: true) }
         case .secureInputEnabled: .secureInputChanged(enabled: true)
         case .secureInputDisabled: .secureInputChanged(enabled: false)
         }
@@ -111,21 +119,17 @@ public enum SpaceLayout: Equatable, Sendable {
     case shared(primary: UUID?)
 }
 
-package struct ProcessSerial: Hashable, Sendable {
-    package struct FrontOptions: OptionSet, Hashable, Sendable {
+@MemberwiseInit(.package) package struct ProcessSerial: Hashable, Sendable {
+    @MemberwiseInit(.package) package struct FrontOptions: OptionSet, Hashable, Sendable {
         package static let allWindows = Self(rawValue: 1 << 8)
         package static let causedByUser = Self(rawValue: 1 << 9)
         package static let noWindows = Self(rawValue: 1 << 10)
         package static let dontUnhide = Self(rawValue: 1 << 11)
 
         package let rawValue: UInt32
-
-        package init(rawValue: UInt32) { self.rawValue = rawValue }
     }
 
     package let number: UInt64
-
-    package init(number: UInt64) { self.number = number }
 
     private init(_ psn: ProcessSerialNumber) { number = UInt64(psn.highLongOfPSN) << 32 | UInt64(psn.lowLongOfPSN) }
 
@@ -158,15 +162,23 @@ package struct ProcessSerial: Hashable, Sendable {
 
     package static func keyFocusProcess() throws(WindowServerError) -> pid_t? { try keyFocus()?.owner()?.process }
 
-    package static func permittedFrontCount() throws(WindowServerError) -> Int {
-        switch unsafe _LSCopyMetaApplicationInformationItem {
-        case nil: throw WindowServerError(.absent)
-        case let read?:
-            switch unsafe read(kLSDefaultSessionID, "LSPermittedFrontASNs" as CFString)?.takeRetainedValue() {
-            case nil: 0
-            case let listed as [AnyObject]: listed.count
-            case _?: throw WindowServerError(.refused)
+    package static func permittedFront() throws(WindowServerError) -> [Self] {
+        switch unsafe (_LSCopyMetaApplicationInformationItem, _LSASNExtractHighAndLowParts) {
+        case (let copy?, let extract?):
+            switch unsafe copy(kLSDefaultSessionID, "LSPermittedFrontASNs" as CFString)?.takeRetainedValue() {
+            case nil: return []
+            case let listed as [AnyObject]:
+                return try listed.map { entry throws(WindowServerError) in
+                    var psn = ProcessSerialNumber()
+                    let isExtracted = unsafe extract(entry, &psn.highLongOfPSN, &psn.lowLongOfPSN).boolValue
+                    return switch isExtracted {
+                    case true: Self(psn)
+                    case false: throw .refused
+                    }
+                }
+            case _?: throw .refused
             }
+        case (nil, _), (_, nil): throw .absent
         }
     }
 
@@ -209,28 +221,33 @@ package struct ProcessSerial: Hashable, Sendable {
 
     // --- [EVENTS]
 
-    func postFocusHandoff() throws(WindowServerError) { try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x0D, [(0x8A, [0x01])]))) }
+    func postKeyFocus(_ windowID: CGWindowID, gained isGained: Bool) throws(WindowServerError) {
+        let fields: [(offset: Int, bytes: [UInt8])] = [(0x8A, [isGained ? 0x01 : 0x02]), (0x3C, unsafe withUnsafeBytes(of: windowID, Array.init))]
+        try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x0D, fields)))
+    }
 
-    package func focusKeyWindow(_ windowID: CGWindowID, options: FrontOptions = .causedByUser) throws(WindowServerError) {
+    package func focusKeyWindow(_ windowID: CGWindowID, options: FrontOptions = .causedByUser, clicking: Bool = true) throws(WindowServerError) {
         let fields: [(offset: Int, bytes: [UInt8])] = [
             (0x20, unsafe withUnsafeBytes(of: CGPoint(x: 300_000, y: 300_000), Array.init)), (0x3A, [0x10]), (0x3C, unsafe withUnsafeBytes(of: windowID, Array.init))
         ]
         try setFront(windowID: windowID, options: options)
-        try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x01, fields)))
-        try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x02, fields)))
+        _ = try (clicking ? [0x01, 0x02] : []).map { kind throws(WindowServerError) in try WindowServerError.check(unsafe post(Self.eventRecord(kind: kind, fields))) }
+    }
+
+    static func windowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(WindowServerError) -> CGEvent {
+        switch (CGEventField.windowNumber, CGEventField.compoundSubtype, CGEventType.appKitDefined, CGEvent(source: nil)) {
+        case (let window?, let subtype?, let type?, let event?):
+            let kind = active ? NSEvent.EventSubtype.applicationActivated : .applicationDeactivated
+            let values: [(field: CGEventField, value: Int64)] = [(subtype, Int64(kind.rawValue)), (.eventSourceUnixProcessID, Int64(receiver)), (window, Int64(windowID))]
+            event.type = type
+            values.forEach { entry in event.setIntegerValueField(entry.field, value: entry.value) }
+            return event
+        case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): throw .absent
+        }
     }
 
     package func postWindowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(WindowServerError) {
-        let record =
-            switch (CGEventField.windowNumber, CGEventField.compoundSubtype, CGEventType.appKitDefined, CGEvent(source: nil)) {
-            case (let window?, let subtype?, let type?, let event?): (window: window, subtype: subtype, type: type, event: event)
-            case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): throw WindowServerError(.absent)
-            }
-        let subtype = active ? NSEvent.EventSubtype.applicationActivated : .applicationDeactivated
-        let values: [(field: CGEventField, value: Int64)] = [(record.subtype, Int64(subtype.rawValue)), (.eventSourceUnixProcessID, Int64(receiver)), (record.window, Int64(windowID))]
-        record.event.type = record.type
-        values.forEach { entry in record.event.setIntegerValueField(entry.field, value: entry.value) }
-        try WindowServerError.check(postEventRecord(record.event))
+        try WindowServerError.check(postEventRecord(Self.windowActivation(windowID: windowID, receiver: receiver, active: active)))
     }
 
     package func postEventRecord(_ event: CGEvent) -> CGError {
@@ -264,6 +281,7 @@ package struct ServerTransport: Sendable {
         }
     package var processDisplayName: @Sendable (pid_t, Int32) -> String? = { _, _ in nil }
     package var isExposeShieldVisible: @Sendable (Int32) -> Bool = { _ in false }
+    package var stageManagerWindows: @Sendable (Int32) -> [CGRect] = { _ in [] }
     package var authenticateEvent: @Sendable (CGEvent, pid_t, UInt32) -> Bool = { _, _, _ in false }
     package var postEvent: @Sendable (CGEvent, pid_t) -> Void = { _, _ in }
     package var hardwareButtonHeld: @Sendable (CGMouseButton) -> Bool = { _ in false }
@@ -271,11 +289,11 @@ package struct ServerTransport: Sendable {
     package var windows: @Sendable (Int32, [CGWindowID], WindowRecord.Fields) -> [WindowRecord]? = { _, _, _ in nil }
     package var managedDisplays: @Sendable (Int32) -> [ManagedDisplayRecord] = { _ in [] }
     package var windowAt: @Sendable (CGPoint, Int32) -> WindowHit? = { _, _ in nil }
-    package var windowSpaces: @Sendable (Int32, CGWindowID, UInt32) -> [UInt64]? = { _, _, _ in nil }
+    package var windowSpaces: @Sendable (Int32, CGWindowID, UInt32) -> [SpaceRecord.ID]? = { _, _, _ in nil }
     var spaceLayout: @MainActor @Sendable () -> SpaceLayout = { .separate }
     var spaceChanges: @Sendable () -> AsyncStream<Void> = { AsyncStream(unfolding: { nil }) }
-    package var setCurrentSpace: @Sendable (Int32, UUID, UInt64) -> Bool = { _, _, _ in true }
-    package var setSpacesVisible: @Sendable (Int32, [UInt64], Bool) -> Bool = { _, _, _ in true }
+    package var setCurrentSpace: @Sendable (Int32, UUID, SpaceRecord.ID) -> Bool = { _, _, _ in true }
+    package var setSpacesVisible: @Sendable (Int32, [SpaceRecord.ID], Bool) -> Bool = { _, _, _ in true }
 }
 
 extension ServerTransport {
@@ -285,7 +303,7 @@ extension ServerTransport {
             var created: Int32 = 0
             let status = SLSReleaseConnection == nil ? CGError.notImplemented : unsafe SLSNewConnection?(0, &created) ?? .notImplemented
             return switch (status, created) {
-            case (.success, 0): throw WindowServerError(.notOpen)
+            case (.success, 0): throw WindowServerError.notOpen
             case (.success, _): created
             case (let failed, _): throw WindowServerError(failed)
             }
@@ -295,22 +313,17 @@ extension ServerTransport {
             try WindowServerError.check(unsafe SLSRequestNotificationsForWindows?(connection, windows, Int32(windows.count)) ?? .notImplemented)
         }, subscribeNotifications: { kinds, connection, missionControl, event throws(WindowServerError) in try SkyLightRegistry.subscribe(kinds, on: connection, (missionControl, event)) },
         processDisplayName: { pid, _ in ServerConnection.processDisplayName(of: pid) }, isExposeShieldVisible: SkyLightRegistry.exposeShieldVisible(on:),
-        authenticateEvent: authenticateSkyLightEvent(_:pid:version:), postEvent: { event, pid in event.postToPid(pid) },
+        stageManagerWindows: SkyLightRegistry.stageManagerWindows(on:), authenticateEvent: authenticateSkyLightEvent(_:pid:version:), postEvent: { event, pid in event.postToPid(pid) },
         hardwareButtonHeld: { button in CGEventSource.buttonState(.hidSystemState, button: button) }, setWindowCaptureIgnored: SkyLightRegistry.ignoreCapture(_:of:on:),
         windows: { connection, ids, fields in SkyLightRegistry.windows(ids, reading: fields, on: connection) }, managedDisplays: SkyLightRegistry.managedDisplays(on:),
         windowAt: SkyLightRegistry.window(at:on:),
         windowSpaces: { connection, window, options in
-            (copySkyLightWindowSpaces(connection: connection, windows: [window].span, options: options, backend: .preferred) as? [NSNumber])?.map(\.uint64Value)
-        }, spaceLayout: { NSScreen.screensHaveSeparateSpaces ? .separate : .shared(primary: Display.main.uuid) },
-        spaceChanges: {
-            let workspace = NSWorkspace.shared
-            let center = workspace.notificationCenter
-            let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-            let token = center.addObserver(of: workspace, for: NSWorkspace.ActiveSpaceDidChangeMessage.self) { _ in continuation.yield() }
-            continuation.onTermination = { _ in center.removeObserver(token) }
-            return stream
-        }, setCurrentSpace: { connection, display, space in setSkyLightCurrentSpace(connection: connection, display: display.uuidString as CFString, space: space) },
-        setSpacesVisible: { connection, spaces, visible in setSkyLightSpacesVisibility(connection: connection, spaces: spaces.span, visible: visible) })
+            (copySkyLightWindowSpaces(connection: connection, windows: [window].span, options: options, backend: .preferred) as? [NSNumber])?.map { space in SpaceRecord.ID(rawValue: space.uint64Value)
+            }
+        }, spaceLayout: { NSScreen.screensHaveSeparateSpaces ? .separate : .shared(primary: Display.ID.main.uuid) },
+        spaceChanges: { NSWorkspace.shared.notificationCenter.signals(of: NSWorkspace.self, for: .activeSpaceDidChange) },
+        setCurrentSpace: { connection, display, space in setSkyLightCurrentSpace(connection: connection, display: display.uuidString as CFString, space: space.rawValue) },
+        setSpacesVisible: { connection, spaces, visible in setSkyLightSpacesVisibility(connection: connection, spaces: spaces.map(\.rawValue).span, visible: visible) })
 }
 
 private struct OwnedConnection: ~Copyable {
@@ -342,37 +355,42 @@ private final class ServerTransaction: Sendable {
 
 public final class ServerConnection: Sendable {
     private struct State {
-        var observed: Set<CGWindowID> = []
+        var notified: Set<CGWindowID> = []
         var submitted: Result<Set<CGWindowID>, WindowServerError> = .success([])
         var missionControl: Bool?
-        var subscribers: [UUID: (stop: @Sendable () -> Void, continuation: ResultStream<WindowServerEvent, WindowServerError>.Continuation)] = [:]
+        var missionControlRevision = 0
+        var subscribers: [UUID: (kinds: Set<WindowServerNotification>, stop: @Sendable () -> Void, continuation: ThrowingStream<WindowServerEvent, WindowServerError>.Continuation)] = [:]
+
+        var followsMissionControl: Bool { subscribers.values.contains { subscriber in subscriber.kinds.contains(.missionControlStateChanged) } }
     }
 
     @TaskLocal private static var activeTransactions: [ObjectIdentifier: ServerTransaction] = [:]
 
     let transport: ServerTransport
-    package let workers: ProcessAXWorkerPool
+    public let accessibility: AccessibilityService
     package let windowAccess: AXWindowAccess
     package let frameWriter: FrameWriter
     private let eventThread: DedicatedRunLoopThread
     private let state = Mutex(State())
     private let queryConnection: Mutex<OwnedConnection>
+    private let captureConnection: Mutex<OwnedConnection>
     private let eventConnection: OwnedConnection
     package let sharedConnectionID: Int32
 
-    public convenience init() throws(WindowServerError) { try self.init(transport: .live) }
+    public convenience init(accessibility policy: AccessibilityService.Policy = .init()) throws(WindowServerError) { try self.init(transport: .live, accessibility: policy) }
 
-    package init(transport: ServerTransport, eventThread: DedicatedRunLoopThread = RunLoopPool.notifications) throws(WindowServerError) {
+    package init(transport: ServerTransport, accessibility policy: AccessibilityService.Policy = .init(), eventThread: DedicatedRunLoopThread = .notifications) throws(WindowServerError) {
         self.transport = transport
         self.eventThread = eventThread
         let mainConnection = try transport.mainConnectionID()
         sharedConnectionID = mainConnection
-        workers = ProcessAXWorkerPool(connectionID: mainConnection)
-        windowAccess = .live(in: workers)
-        frameWriter = FrameWriter(accessor: windowAccess, policy: .verified)
+        accessibility = AccessibilityService(connectionID: mainConnection, policy: policy)
+        windowAccess = .live(in: accessibility)
+        frameWriter = FrameWriter(accessor: windowAccess)
         queryConnection = Mutex(OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection))
         eventConnection = OwnedConnection(
             id: try eventThread.runLoop.run(transport.openConnection), release: { [eventThread] connection in eventThread.runLoop.run { transport.releaseConnection(connection) } })
+        captureConnection = Mutex(OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection))
     }
 
     deinit {
@@ -395,17 +413,21 @@ public final class ServerConnection: Sendable {
         try queryConnection.withLock { connection throws(Failure) in try body(connection.id) }
     }
 
+    package func withCaptureConnection<Value, Failure: Error>(_ body: (Int32) throws(Failure) -> Value) throws(Failure) -> Value {
+        try captureConnection.withLock { connection throws(Failure) in try body(connection.id) }
+    }
+
     package func connectionIdentity(of connectionID: Int32? = nil) throws(WindowServerError) -> (process: pid_t, version: UInt32)? {
         try transport.connectionIdentity(connectionID ?? sharedConnectionID)
     }
 
-    package static func processDisplayName(of pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.localizedName ?? ProcessInstance.name(of: pid) }
+    public static func processDisplayName(of pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.localizedName ?? ProcessInstance.name(of: pid) }
 
-    package func processDisplayName(of pid: pid_t) -> String? { withQueryConnection { queryID in transport.processDisplayName(pid, queryID) } }
+    public func processDisplayName(of pid: pid_t) -> String? { withQueryConnection { queryID in transport.processDisplayName(pid, queryID) } }
 
     // --- [TRANSACTIONS]
 
-    package func withTransaction<Value>(synchronous: Bool = false, _ body: () throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
+    public func withTransaction<Value>(synchronous: Bool = false, _ body: () throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
         let key = ObjectIdentifier(self)
         let parent = Self.activeTransactions[key]
         let scope = ServerTransaction(synchronous: synchronous)
@@ -421,7 +443,7 @@ public final class ServerConnection: Sendable {
         return result
     }
 
-    package func performTransaction(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
+    public func performTransaction(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
         switch (operations.isEmpty, Self.activeTransactions[ObjectIdentifier(self)]) {
         case (true, _): ()
         case (false, let scope?): scope.stage(operations, synchronous: synchronous)
@@ -429,48 +451,39 @@ public final class ServerConnection: Sendable {
         }
     }
 
-    package func setWindowCaptureIgnored(_ ignored: Bool, for windowID: CGWindowID) throws(WindowServerError) {
+    public func setWindowCaptureIgnored(_ ignored: Bool, for windowID: CGWindowID) throws(WindowServerError) {
         try WindowServerError.check(transport.setWindowCaptureIgnored(ignored, windowID, sharedConnectionID))
     }
 
     // --- [NOTIFICATIONS]
 
-    public var observedWindowIDs: Set<CGWindowID> { state.withLock(\.observed) }
-
-    public func setObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { _ in Set(windowIDs) } }
-
-    @discardableResult package func addObservedWindows(_ windowIDs: some Sequence<CGWindowID>) -> Set<CGWindowID> { observe { observed in observed.union(windowIDs) } }
-
-    package func removeObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { observed in observed.subtracting(windowIDs) } }
+    public func updateNotifiedWindows<Value: Sendable>(_ change: (inout Set<CGWindowID>) -> Value) -> Value {
+        let value = state.withLock { held in change(&held.notified) }
+        eventThread.runLoop.perform { [weak self] in _ = self?.submit() }
+        return value
+    }
 
     package func flushScheduledWindowNotifications() throws(WindowServerError) { _ = try eventThread.runLoop.run { [self] () throws(WindowServerError) -> Set<CGWindowID> in try submit().get() } }
 
     public func notifications(for kinds: Set<WindowServerNotification>) throws(WindowServerError) -> some AsyncSequence<WindowServerEvent, WindowServerError> & Sendable {
-        try eventThread.runLoop.run { [self] () throws(WindowServerError) -> ResultStream<WindowServerEvent, WindowServerError> in
+        try eventThread.runLoop.run { [self] () throws(WindowServerError) -> ThrowingStream<WindowServerEvent, WindowServerError> in
             _ = try submit().get()
-            let (stream, continuation) = ResultStream<WindowServerEvent, WindowServerError>.makeStream()
+            let (stream, continuation) = ThrowingStream<WindowServerEvent, WindowServerError>.makeStream()
             let id = UUID()
             let stop = try transport.subscribeNotifications(
                 kinds, eventConnection.id, { [weak self] in self?.deliver(to: continuation) { server in .missionControlChanged(active: server.exposeShieldVisible) } },
                 { [weak self] event in self?.deliver(to: continuation) { _ in event } })
-            state.withLock { held in held.subscribers[id] = (stop, continuation) }
+            state.withLock { held in
+                (held.missionControl, held.missionControlRevision) = held.followsMissionControl ? (held.missionControl, held.missionControlRevision) : (nil, held.missionControlRevision + 1)
+                held.subscribers[id] = (kinds, stop, continuation)
+            }
             continuation.onTermination = { [weak self] _ in self?.eventThread.runLoop.perform { [weak self] in self?.state.withLock { held in held.subscribers.removeValue(forKey: id) }?.stop() } }
             return stream
         }
     }
 
-    @discardableResult private func observe(_ change: (Set<CGWindowID>) -> Set<CGWindowID>) -> Set<CGWindowID> {
-        let added = state.withLock { held in
-            let prior = held.observed
-            held.observed = change(prior)
-            return held.observed.subtracting(prior)
-        }
-        eventThread.runLoop.perform { [weak self] in _ = self?.submit() }
-        return added
-    }
-
     private func submit() -> Result<Set<CGWindowID>, WindowServerError> {
-        let (prior, wanted) = state.withLock { held in (held.submitted, held.observed) }
+        let (prior, wanted) = state.withLock { held in (held.submitted, held.notified) }
         let outcome: Result<Set<CGWindowID>, WindowServerError> =
             switch prior {
             case .success(wanted): prior
@@ -489,7 +502,7 @@ public final class ServerConnection: Sendable {
         return outcome
     }
 
-    private func deliver(to continuation: ResultStream<WindowServerEvent, WindowServerError>.Continuation, _ event: @escaping @Sendable (ServerConnection) -> WindowServerEvent) {
+    private func deliver(to continuation: ThrowingStream<WindowServerEvent, WindowServerError>.Continuation, _ event: @escaping @Sendable (ServerConnection) -> WindowServerEvent) {
         eventThread.runLoop.perform { [weak owner = self] in
             switch owner {
             case let server?:
@@ -503,30 +516,35 @@ public final class ServerConnection: Sendable {
 
     // --- [MISSION_CONTROL]
 
-    public var isMissionControlActive: Bool { state.withLock(\.missionControl) ?? exposeShieldVisible }
+    public var isMissionControlActive: Bool {
+        let (known, revision) = state.withLock { held in (held.followsMissionControl ? held.missionControl : nil, held.missionControlRevision) }
+        let active = known ?? exposeShieldVisible
+        state.withLock { held in held.missionControl = held.missionControlRevision == revision ? active : held.missionControl }
+        return active
+    }
 
     private var exposeShieldVisible: Bool { withQueryConnection(transport.isExposeShieldVisible) }
 
+    var stageManagerWindows: [CGRect] { withQueryConnection(transport.stageManagerWindows) }
+
     func recordNotificationState(_ event: WindowServerEvent) {
-        let known = state.withLock(\.missionControl)
-        let next: Bool? =
+        state.withLock { held in
             switch event {
-            case .missionControlChanged(let active): active
-            case .frontmostApplicationChanged where known == true, .windowCreated, .windowDestroyed, .windowShown, .windowHidden, .activeSpaceChanged: exposeShieldVisible
-            case .frontmostApplicationChanged, .windowMoved, .windowResized, .windowReordered, .windowTitleChanged, .windowAddedToSpace, .windowRemovedFromSpace, .applicationUnresponsive,
-                .applicationResponsive, .secureInputChanged:
-                nil
+            case .missionControlChanged(let active): (held.missionControl, held.missionControlRevision) = (active, held.missionControlRevision + 1)
+            case .window(_, .created), .window(_, .destroyed), .window(_, .shown), .window(_, .hidden), .activeSpaceChanged, .frontmostApplicationChanged:
+                (held.missionControl, held.missionControlRevision) = (nil, held.missionControlRevision + 1)
+            case .window, .application, .secureInputChanged: ()
             }
-        state.withLock { held in held.missionControl = next ?? held.missionControl }
+        }
     }
 
     // --- [EVENTS]
 
     package func authenticateEvent(_ event: CGEvent, pid: pid_t, version: UInt32) -> Bool { transport.authenticateEvent(event, pid, version) }
 
-    package func post(_ event: CGEvent, to pid: pid_t) { transport.postEvent(event, pid) }
+    public func post(_ event: CGEvent, to pid: pid_t) { transport.postEvent(event, pid) }
 
-    package func holdsHardwareButton(_ button: CGMouseButton) -> Bool { transport.hardwareButtonHeld(button) }
+    public func holdsHardwareButton(_ button: CGMouseButton) -> Bool { transport.hardwareButtonHeld(button) }
 
     package static func setEventWindowLocation(_ event: CGEvent, _ location: CGPoint) { _ = SLEventSetWindowLocation?(event, location) }
 }
@@ -539,8 +557,8 @@ enum SkyLightRegistry {
 
     static func connectionID(_ given: Int32? = nil) throws(WindowServerError) -> Int32 {
         switch given ?? SLSMainConnectionID?() {
-        case nil: throw WindowServerError(.absent)
-        case 0: throw WindowServerError(.notOpen)
+        case nil: throw WindowServerError.absent
+        case 0: throw WindowServerError.notOpen
         case let resolved?: resolved
         }
     }
@@ -599,7 +617,7 @@ enum SkyLightRegistry {
             switch (unsafe handlers[context], WindowServerNotification(rawValue: raw)) {
             case (let handler?, .missionControlStateChanged?): handler.missionControl
             case (let handler?, let notification?):
-                unsafe WindowServerEvent.decoded(notification, RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : max(0, length)))).map {
+                unsafe WindowServerEvent.decoded(notification, UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : max(0, length)).bytes).map {
                     (event: WindowServerEvent) -> @Sendable () -> Void in { handler.event(event) }
                 }
             case (nil, _), (_, nil): nil
@@ -613,7 +631,7 @@ enum SkyLightRegistry {
         let operations: (register: SLSConnectionNotifyProcRegistration, remove: SLSConnectionNotifyProcRegistration) =
             switch unsafe (SLSRegisterConnectionNotifyProc, SLSRemoveConnectionNotifyProc) {
             case (let register?, let remove?): unsafe (register, remove)
-            case (nil, _), (_, nil): throw .init(.absent)
+            case (nil, _), (_, nil): throw .absent
             }
         let registration = handlers.register(handler)
         let ordered = kinds.sorted { lhs, rhs in lhs.rawValue < rhs.rawValue }
@@ -633,11 +651,18 @@ enum SkyLightRegistry {
 
     // --- [MISSION_CONTROL]
 
+    private static func processes(of bundleIdentifier: String) -> Set<pid_t> { Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).map(\.processIdentifier)) }
+
+    static func stageManagerWindows(on connection: Int32) -> [CGRect] {
+        let windowManager = processes(of: "com.apple.WindowManager")
+        let records = windowManager.isEmpty ? [] : windows([], reading: .onscreen, on: connection) ?? []
+        return records.filter { record in windowManager.contains(record.ownerPID) && record.alpha > 0 }.map(\.bounds)
+    }
+
     static func exposeShieldVisible(on connection: Int32) -> Bool {
-        let dock = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").map(\.processIdentifier))
-        let windowManager = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").map(\.processIdentifier))
+        let (dock, windowManager) = (processes(of: "com.apple.dock"), processes(of: "com.apple.WindowManager"))
         let displays: [CGRect] =
-            switch Result(catching: { () throws(DesktopError) in try Display.ids(.online).map(CGDisplayBounds) }) {
+            switch Result(catching: { () throws(DesktopError) in try Display.ids(.online).map(\.bounds) }) {
             case .success(let bounds): bounds
             case .failure: []
             }

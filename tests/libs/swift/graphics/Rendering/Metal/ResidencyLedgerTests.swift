@@ -1,4 +1,5 @@
-internal import CustomDump
+internal import Fixtures
+internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import QuartzCore
 internal import TestSupport
@@ -8,100 +9,80 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func layer(on device: any MTLDevice) -> CAMetalLayer {
-    let layer = CAMetalLayer()
-    layer.device = device
-    return layer
-}
+extension MTLDevice { fileprivate func residencySets(_ count: Int) throws -> [any MTLResidencySet] { try (0..<count).map { _ in try makeResidencySet(descriptor: MTLResidencySetDescriptor()) } } }
 
-private func residencySet(on device: any MTLDevice) throws -> any MTLResidencySet { try device.makeResidencySet(descriptor: MTLResidencySetDescriptor()) }
+extension ResidencyLedger {
+    fileprivate var freePlaces: Int { Self.maximumQueueResidencySets - activeQueueSetCount }
+
+    fileprivate func attached(among sets: [any MTLResidencySet], on queue: any MTL4CommandQueue) -> [Int] {
+        sets.indices.filter { index in
+            let count = activeQueueSetCount
+            detachSet(sets[index], from: queue)
+            return activeQueueSetCount < count
+        }
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.metal4) struct ResidencyLedgerTests {
-
-    // --- [QUEUE_SETS]
-
-    @Test func theOldestLayerLeavesAFullQueue() throws {
-        let device = try MetalDevice.current
-        let ring = try FrameRing(device: device, depth: .double)
-        let layers = (ring.residency.activeQueueSetCount...32).map { _ in layer(on: device) }
-        try layers.forEach { try ring.residency.attachLayer($0, to: ring.commandQueue) }
-        expectNoDifference(ring.residency.activeQueueSetCount, 32)
-
-        ring.residency.detachLayer(layers[0], from: ring.commandQueue)
-        expectNoDifference(ring.residency.activeQueueSetCount, 32)
-        ring.residency.detachLayer(layers[1], from: ring.commandQueue)
-        expectNoDifference(ring.residency.activeQueueSetCount, 31)
+@Suite(.gpu) struct ResidencyLedgerTests {
+    @Test func aFrameHoldsATextureAndItsViewsOnceAndTileMemoryNever() throws {
+        let device = try GPU.current.device
+        let texture = try device.output(.rgba8, 16, 16)
+        let view = try #require(texture.makeTextureView(pixelFormat: .rgba8Unorm_srgb))
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 16, height: 16, mipmapped: false)
+        (descriptor.storageMode, descriptor.usage) = (.memoryless, .renderTarget)
+        let tile = try #require(device.makeTexture(descriptor: descriptor))
+        var recording = RecordingResidency()
+        recording.retain([view, texture, texture, tile])
+        let retentions = recording.finalize()
+        #expect(retentions.allocations.map(ObjectIdentifier.init) == [ObjectIdentifier(texture)])
+        #expect(retentions.memorylessTextures.map(ObjectIdentifier.init) == [ObjectIdentifier(tile)])
     }
 
-    @Test func aFullQueueOfPinnedSetsRefusesOneMore() throws {
-        let device = try MetalDevice.current
-        let ring = try FrameRing(device: device, depth: .double)
-        try (ring.residency.activeQueueSetCount..<32).forEach { _ in try ring.residency.attachSet(residencySet(on: device), to: ring.commandQueue, evictable: false) }
-        #expect(throws: RenderingError(.unmet(.capacity(33, limit: 32)))) { try ring.residency.attachLayer(layer(on: device), to: ring.commandQueue) }
+    @Test func aFullQueueGivesUpTheSetUsedLongestAgo() throws {
+        let queue = try GPU.current.queue
+        let ledger = try ResidencyLedger(device: queue.device, queue: queue)
+        let places = ledger.freePlaces
+        let sets = try queue.device.residencySets(places + 1)
+        try sets.dropLast().forEach { set in try ledger.attachSet(set, to: queue) }
+        try ledger.attachSet(sets[0], to: queue)
+        try ledger.attachSet(sets[places], to: queue)
+        #expect(ledger.attached(among: sets, on: queue) == [0] + Array(2...places))
     }
 
-    @Test func aSetLeavesTheQueueAfterItsOwner() throws {
-        final class Owner {}
-        let device = try MetalDevice.current
-        let ring = try FrameRing(device: device, depth: .double)
-        let owned = ring.residency.activeQueueSetCount + 1
+    @Test func aQueueFullOfPinnedSetsRefusesAnother() throws {
+        let queue = try GPU.current.queue
+        let ledger = try ResidencyLedger(device: queue.device, queue: queue)
+        let sets = try queue.device.residencySets(ledger.freePlaces + 1)
+        try sets.dropLast().forEach { set in try ledger.attachSet(set, to: queue, evictable: false) }
+        #expect(throws: RenderingError.unmet(.capacity(33, limit: 32))) { try ledger.attachSet(sets[sets.count - 1], to: queue) }
+    }
+
+    @Test func aSetLeavesTheQueueOnceItsOwnerIsGone() throws {
+        let queue = try GPU.current.queue
+        let ledger = try ResidencyLedger(device: queue.device, queue: queue)
+        let sets = try queue.device.residencySets(3)
+        let owner = NSObject()
+        try ledger.attachSet(sets[0], to: queue, owner: owner, evictable: false)
         do {
-            let owner = Owner()
-            try ring.residency.attachSet(residencySet(on: device), to: ring.commandQueue, owner: owner, evictable: false)
-            withExtendedLifetime(owner) { expectNoDifference(ring.residency.activeQueueSetCount, owned) }
+            let closed = NSObject()
+            try ledger.attachSet(sets[1], to: queue, owner: closed, evictable: false)
         }
-        try ring.residency.attachSet(residencySet(on: device), to: ring.commandQueue)
-        expectNoDifference(ring.residency.activeQueueSetCount, owned)
+        try ledger.attachSet(sets[2], to: queue)
+        withExtendedLifetime(owner) { #expect(ledger.attached(among: sets, on: queue) == [0, 2]) }
     }
 
-    // --- [FRAME_RESOURCES]
-
-    @Test func argumentTablesAreSharedBetweenFramesAndNeverWithinOne() throws {
-        let device = try MetalDevice.current
-        let texture = try device.makeTexture(width: 16, height: 16)
-        var pool = ArgumentTablePool(device: device)
-        var residency = RecordingResidency()
-        let first = try pool.acquire(residency: &residency, textures: [texture, nil])
-        let second = try pool.acquire(residency: &residency, textures: [nil, texture])
-        #expect(first !== second)
-        pool.reset()
-        let recycled = try pool.acquire(residency: &residency, textures: [nil, texture])
-        #expect(recycled === first)
-    }
-
-    @Test func scratchMemoryAlignsGrowsAndReturnsToItsFirstSlab() throws {
-        var arena = ScratchArena(device: try MetalDevice.current, initialCapacity: 4_096)
-        let first = try arena.allocate(SIMD4<Float>(1, 2, 3, 4))
-        let aligned = try arena.allocate(UInt32(42), alignment: 24)
-        expectNoDifference(aligned.gpuAddress % 32, 0)
-        #expect(aligned.gpuAddress >= first.gpuAddress + 16)
-
-        let large = try arena.allocate([SIMD4<Float>](repeating: .one, count: 512).span)
-        expectNoDifference(large.byteCount, 8_192)
-        #expect(large.buffer !== first.buffer)
-        expectNoDifference(arena.consumeUnregisteredBuffers().count, 2)
-        expectNoDifference(arena.consumeUnregisteredBuffers().count, 0)
-
-        arena.reset()
-        let reused = try arena.allocate(SIMD4<Float>(5, 6, 7, 8))
-        expectNoDifference(reused.gpuAddress, first.gpuAddress)
-        arena.reset()
-        let released = arena.trimUnusedSlabs(afterIdleFrames: 2)
-        #expect(released.map(ObjectIdentifier.init) == [ObjectIdentifier(large.buffer)])
-        #expect(arena.buffers.map(ObjectIdentifier.init) == [ObjectIdentifier(first.buffer)])
-    }
-
-    @Test func aCounterHeapReleasedTwiceIsHandedOutOnce() throws {
-        let pool = CounterHeapPool(device: try MetalDevice.current, configuration: .init(maxLiveHeaps: 2))
-        let kept = try pool.acquire()
-        let released = try pool.acquire()
-        #expect(throws: RenderingError(.unmet(.capacity(3, limit: 2)))) { _ = try pool.acquire() }
-        pool.release(released)
-        pool.release(released)
-        let recycled = try pool.acquire()
-        #expect(recycled === released && recycled !== kept)
-        #expect(throws: RenderingError(.unmet(.capacity(3, limit: 2)))) { _ = try pool.acquire() }
+    @Test func aLayerTakesOnePlaceUntilItIsDetached() throws {
+        let queue = try GPU.current.queue
+        let ledger = try ResidencyLedger(device: queue.device, queue: queue)
+        let layer = CAMetalLayer()
+        layer.device = queue.device
+        let places = ledger.freePlaces
+        try ledger.attachLayer(layer, to: queue)
+        try ledger.attachLayer(layer, to: queue)
+        #expect(ledger.freePlaces == places - 1)
+        ledger.detachLayer(layer, from: queue)
+        #expect(ledger.freePlaces == places)
     }
 }

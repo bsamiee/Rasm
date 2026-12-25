@@ -42,14 +42,6 @@ public enum EffectPass: Sendable {
         case request(UUID?)
 
         func resolved(in budget: EffectBudget) -> Self { self == .display && budget.isPaused ? .demand : self }
-
-        func residencyPolicy(isActive: Bool) -> ComputeEffectSession.ResidencyPolicy {
-            switch (isActive, self) {
-            case (false, _): .dormant
-            case (true, .demand), (true, .request): .onDemand
-            case (true, .display): .resident
-            }
-        }
     }
 
     case inline(@Sendable (CGSize) -> InlinePass)
@@ -74,6 +66,14 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
     let id: ID
     let pass: EffectPass
     let isEnabled: Bool
+    let isClocked: Bool
+
+    var isInline: Bool {
+        switch pass {
+        case .inline: true
+        case .surface: false
+        }
+    }
 }
 
 // --- [PROTOCOLS]
@@ -82,9 +82,14 @@ public protocol Effect: Sendable {
     var drivers: EffectDriver { get }
     var authoredColors: Set<Color> { get }
     var degradesOnReduceTransparency: Bool { get }
+    var withoutFlashes: Self { get }
 }
 
-public protocol SurfaceEffect: Effect, Equatable { func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] }
+public protocol SurfaceEffect: Effect, Equatable {
+    var resolvesOverTime: Bool { get }
+
+    func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass]
+}
 
 public protocol InlineSurfaceEffect: SurfaceEffect { func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass }
 
@@ -99,10 +104,20 @@ extension Effect {
     public var authoredColors: Set<Color> { [] }
     public var degradesOnReduceTransparency: Bool { false }
 
+    public func with(_ edit: (inout Self) -> Void) -> Self {
+        var copy = self
+        edit(&copy)
+        return copy
+    }
+
     internal func isEnabled(context: EffectContext, budget: EffectBudget) -> Bool { budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency) }
 }
 
-extension SurfaceEffect { fileprivate func matches(_ other: any SurfaceEffect) -> Bool { self == other as? Self } }
+extension SurfaceEffect {
+    public var resolvesOverTime: Bool { false }
+
+    fileprivate func matches(_ other: any SurfaceEffect) -> Bool { self == other as? Self }
+}
 
 extension InlineSurfaceEffect { public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { [.inline { size in inlinePass(in: size, context: context, budget: budget) }] } }
 
@@ -121,6 +136,8 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
 
     private let entries: [(effect: any SurfaceEffect, key: ResolvedEffectPass.EffectKey, occurrence: Int)]
     public let metadata: Metadata
+
+    public init(@EffectChain _ build: () -> Self) { self = build() }
 
     public init(_ effect: some SurfaceEffect, id: some Hashable & Sendable) {
         let key = ConcurrencyExtras.AnyHashableSendable(id)
@@ -142,9 +159,14 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
             reducedTransparencyAllClockEffectsAreFinite: !reducedClock.isEmpty && reducedClock.allSatisfy { $0 is any FiniteSurfaceEffect })
     }
 
+    func map(_ change: (any SurfaceEffect) -> any SurfaceEffect) -> Self { Self(entries.map { entry in (change(entry.effect), entry.key) }) }
+
     public var drivers: EffectDriver { metadata.drivers }
     public var authoredColors: Set<Color> { metadata.authoredColors }
     public var degradesOnReduceTransparency: Bool { metadata.degradesOnReduceTransparency }
+    public var resolvesOverTime: Bool { entries.contains { entry in entry.effect.resolvesOverTime } }
+
+    public var steps: [Self] { entries.indices.map { last in Self(entries.prefix(through: last).map { entry in (entry.effect, entry.key) }) } }
 
     private func active(in context: EffectContext, budget: EffectBudget) -> some Sequence<any SurfaceEffect> { entries.lazy.map(\.effect).filter { $0.isEnabled(context: context, budget: budget) } }
 
@@ -173,8 +195,9 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
     internal func resolvedPasses(context: EffectContext, budget: EffectBudget) -> [ResolvedEffectPass] {
         entries.flatMap { effect, key, occurrence in
             let enabled = effect.isEnabled(context: context, budget: budget)
+            let clocked = effect.drivers.contains(.clock)
             return effect.passes(context: context, budget: budget).enumerated().map { offset, pass in
-                ResolvedEffectPass(id: .init(effect: key, occurrence: occurrence, passIndex: offset), pass: pass, isEnabled: enabled)
+                ResolvedEffectPass(id: .init(effect: key, occurrence: occurrence, passIndex: offset), pass: pass, isEnabled: enabled, isClocked: clocked)
             }
         }
     }
@@ -198,20 +221,22 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
     public static func buildLimitedAvailability(_ chain: Self) -> Self { chain }
 }
 
-@resultBuilder public struct ImageEffectChain: ComputeEffect {
+public struct ImageEffectChain: ComputeEffect {
     private let effects: [any ComputeEffect]
     public let drivers: EffectDriver
     public let authoredColors: Set<Color>
     public let degradesOnReduceTransparency: Bool
 
-    public init(@ImageEffectChain _ build: () -> Self) { self = build() }
+    public init(@ListBuilder<any ComputeEffect> _ effects: () -> [any ComputeEffect]) { self.init(effects()) }
 
-    private init(_ effects: [any ComputeEffect]) {
-        self.effects = effects
+    public init(_ effects: [any ComputeEffect]) {
+        self.effects = effects.flatMap { effect in (effect as? Self)?.effects ?? [effect] }
         drivers = EffectDriver(effects.lazy.map(\.drivers))
         authoredColors = Set(effects.lazy.flatMap(\.authoredColors))
         degradesOnReduceTransparency = effects.contains(where: \.degradesOnReduceTransparency)
     }
+
+    public var withoutFlashes: Self { Self(effects.map { effect in effect.withoutFlashes }) }
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
@@ -231,7 +256,7 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
         let aliases = StorageIdentity.overlaps(source, destination)
         let renderOnly = destination.isFramebufferOnly || destination.usage.contains(.renderTarget) && !destination.usage.contains(.shaderWrite)
         try RenderingError.require(source.device === graph.commandQueue.device && destination.device === source.device && session.device === source.device, .sameDevice)
-        try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
+        try destination.requireExtent(of: [source])
 
         switch active.first {
         case nil where source === destination && input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil: return
@@ -259,46 +284,35 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
             let working = context.withTime(context.time, destination: context.destination.linear)
             let firstEffect = prepare ? 1 : 0
             let lastEffect = firstEffect + active.count - 1
-            let preparation: Pass? = prepare ? try ImagePresentation.copy(source, into: links[0], color: ImagePresentation.ColorMapping(from: sourceColor, to: workingColor)) : nil
-            switch preparation {
-            case let pass?: try graph.encode(pass)
-            case nil: ()
-            }
+            try graph.encode(prepare ? ImagePresentation.copy(source, into: links[0], color: ImagePresentation.ColorMapping(from: sourceColor, to: workingColor)) : [])
             _ = try active.enumerated().map { index, entry throws(RenderingError) in
                 let step = firstEffect + index
                 let from = step == 0 ? source : links[(step - 1) % count]
                 let to = step == lastEffect && !finish ? destination : links[step % count]
                 try entry.element.encode(source: from, destination: to, context: working, budget: budget, session: session.instance(entry.offset), into: &graph)
             }
-            let completion: Pass? =
+            let completion =
                 finish
                 ? try Self.transfer(
                     links[max(0, lastEffect) % count], into: destination, color: ImagePresentation.ColorMapping(from: workingColor, to: finalColor, highlights: highlights), renderOnly: renderOnly)
-                : nil
-            switch completion {
-            case let pass?: try graph.encode(pass)
-            case nil: ()
-            }
+                : []
+            try graph.encode(completion)
         }
     }
 
-    private static func transfer(_ source: any MTLTexture, into target: any MTLTexture, color: ImagePresentation.ColorMapping, renderOnly: Bool) throws(RenderingError) -> Pass {
-        try renderOnly ? ImagePresentation(blend: .disabled).pass(source, into: target, color: color) : ImagePresentation.copy(source, into: target, color: color)
+    private static func transfer(_ source: any MTLTexture, into target: any MTLTexture, color: ImagePresentation.ColorMapping, renderOnly: Bool) throws(RenderingError) -> [Pass] {
+        try renderOnly ? ImagePresentation(blend: .disabled).passes(source, into: target, color: color) : ImagePresentation.copy(source, into: target, color: color)
     }
+}
 
-    public static func buildExpression(_ effect: some ComputeEffect) -> Self { effect as? Self ?? Self([effect]) }
-
-    public static func buildBlock(_ chains: Self...) -> Self { buildArray(chains) }
-
-    public static func buildArray(_ chains: [Self]) -> Self { Self(chains.flatMap(\.effects)) }
-
-    public static func buildOptional(_ chain: Self?) -> Self { chain ?? buildBlock() }
-
-    public static func buildEither(first chain: Self) -> Self { chain }
-
-    public static func buildEither(second chain: Self) -> Self { chain }
-
-    public static func buildLimitedAvailability(_ chain: Self) -> Self { chain }
+extension EffectChain: ComputeEffect {
+    public func encode(
+        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        let drawn = entries.compactMap { entry in entry.effect as? any ComputeEffect }
+        try RenderingError.require(drawn.count == entries.count, .effectCase)
+        try ImageEffectChain(drawn).encode(source: source, destination: destination, context: context, budget: budget, session: session, into: &graph)
+    }
 }
 
 // --- [EFFECTS]
@@ -322,7 +336,7 @@ public struct ShaderEffect: InlineSurfaceEffect {
             case .value(let argument): argument
             case .theme(let token): .color(context.themeColor(token))
             case .time: .float(context.time)
-            case .pointer: .float2(context.interaction.normalizedLocation)
+            case .pointer: .float2(context.interaction.location().x, context.interaction.location().y)
             case .pixelLength: .float(context.pixelLength)
             }
         }
@@ -359,37 +373,6 @@ public struct ShaderEffect: InlineSurfaceEffect {
     }
 }
 
-public struct SurfaceMotionEffect<Input: Equatable & Sendable>: MotionEffect {
-    public let input: Input
-    public let kind: MotionEffectKind
-    public let requiresSpatialMotion: Bool
-    private let build: @Sendable (Input, MotionEffectPhase) -> EffectChain
-
-    public init(input: Input, kind: MotionEffectKind = .conditional, requiresSpatialMotion: Bool = false, @EffectChain build: @escaping @Sendable (Input, MotionEffectPhase) -> EffectChain) {
-        self.input = input
-        self.kind = kind
-        self.requiresSpatialMotion = requiresSpatialMotion
-        self.build = build
-    }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool { (lhs.input, lhs.kind, lhs.requiresSpatialMotion) == (rhs.input, rhs.kind, rhs.requiresSpatialMotion) }
-
-    public func makeModifier(phase: MotionEffectPhase) -> some ViewModifier { SurfaceMotionModifier(effect: build(input, phase), isEnabled: phase.isActive) }
-}
-
-extension SurfaceMotionEffect where Input == EmptyAnimatableData {
-    public init(kind: MotionEffectKind = .conditional, requiresSpatialMotion: Bool = false, @EffectChain build: @escaping @Sendable (MotionEffectPhase) -> EffectChain) {
-        self.init(input: EmptyAnimatableData(), kind: kind, requiresSpatialMotion: requiresSpatialMotion) { _, phase in build(phase) }
-    }
-}
-
-private struct SurfaceMotionModifier: ViewModifier {
-    let effect: EffectChain
-    let isEnabled: Bool
-
-    func body(content: Content) -> some View { content.surfaceEffect(isEnabled: isEnabled) { effect } }
-}
-
 public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceEffect {
     public let input: Input
     public let start: Double
@@ -399,7 +382,7 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
     public let degradesOnReduceTransparency: Bool
     private let duration: Double
     private let initialHasClockDriver: Bool
-    private let chain: @Sendable (Double) -> EffectChain
+    private var chain: @Sendable (Double) -> EffectChain
 
     public init<Value: Sendable>(
         input: Input, initialValue: Value, start: Double = 0, plays: Double = .infinity, @EffectChain effects: @escaping @Sendable (Value) -> EffectChain,
@@ -419,7 +402,15 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
         chain = { time in effects(timeline().value(time: time)) }
     }
 
+    public var resolvesOverTime: Bool { true }
+
     public static func == (lhs: Self, rhs: Self) -> Bool { (lhs.input, lhs.start, lhs.plays, lhs.duration) == (rhs.input, rhs.start, rhs.plays, rhs.duration) }
+
+    public var withoutFlashes: Self {
+        var steady = self
+        steady.chain = { [chain] time in chain(time).withoutFlashes }
+        return steady
+    }
 
     internal func animationWindows(in _: CGSize, budget _: EffectBudget) -> [Range<Double>]? {
         let end = start + duration * plays
@@ -442,28 +433,48 @@ extension SurfaceKeyframeEffect where Input == EmptyAnimatableData {
 
 // --- [RENDERING]
 
-struct EffectPassModifier: ViewModifier {
-    let chain: EffectChain
-    let passes: [ResolvedEffectPass]
+@Animatable struct InlineEffects: ViewModifier {
+    var interaction: SurfaceInteraction
     let isEnabled: Bool
-    let context: EffectContext
-    let clock: SurfaceEffectClock
+    let slots: Int
+    let resolve: (SurfaceInteraction) -> [ResolvedEffectPass]
 
     func body(content: Content) -> some View {
-        let inline = passes.compactMap { pass in
+        let passes = resolve(interaction).compactMap { pass -> ((@Sendable (CGSize) -> InlinePass), Bool)? in
             switch pass.pass {
-            case .inline(let resolve): Optional((resolve, isEnabled && pass.isEnabled))
+            case .inline(let draw): (draw, isEnabled && pass.isEnabled)
             case .surface: nil
             }
         }
-        content.modifier(InlinePassModifier(passes: inline[...], groupsSource: true)).background { surfaces(.background) }.overlay { surfaces(.overlay).allowsHitTesting(false) }
+        let empty: ((@Sendable (CGSize) -> InlinePass), Bool) = ({ _ in .disabled }, false)
+        content.modifier(InlinePassModifier(passes: (passes + repeatElement(empty, count: max(0, slots - passes.count)))[...], groupsSource: true))
+    }
+}
+
+struct EffectSurfaces: View {
+    let placement: EffectPass.Placement
+    let chain: EffectChain
+    let isEnabled: Bool
+    let context: EffectContext
+    let clock: SurfaceEffectClock
+    let budget: EffectBudget
+    let isTicking: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !(isTicking && chain.resolvesOverTime))) { _ in
+            layers(in: isTicking && chain.resolvesOverTime ? context.withTime(clock.time(at: CACurrentMediaTime())) : context)
+        }
     }
 
-    private func surfaces(_ placement: EffectPass.Placement) -> some View {
-        let layers = passes.compactMap { pass in
+    private func layers(in context: EffectContext) -> some View {
+        let layers = chain.resolvedPasses(context: context, budget: budget).compactMap { pass in
             switch pass.pass {
             case .surface(placement, let configuration, let cadence, let pipelines, let limit, let encode):
-                Optional((id: pass.id, configuration: configuration, cadence: cadence, pipelines: pipelines, limit: limit, encode: encode, enabled: isEnabled && pass.isEnabled))
+                Optional(
+                    (
+                        id: pass.id, configuration: configuration, cadence: pass.isClocked && !isTicking && cadence == .display ? EffectPass.Cadence.demand : cadence, pipelines: pipelines,
+                        limit: limit, encode: encode, enabled: isEnabled && pass.isEnabled
+                    ))
             case .inline, .surface: nil
             }
         }
@@ -471,10 +482,16 @@ struct EffectPassModifier: ViewModifier {
             ForEach(layers, id: \.id) { layer in
                 let surface = ProceduralSurface(
                     id: layer.id, chain: chain, configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, encode: layer.encode
-                ).renderActivity(layer.enabled ? .active : .paused).opacity(layer.enabled ? layer.limit?.mix ?? 1 : 0)
+                ).environment(\.showsSurfaces, layer.enabled).opacity(layer.enabled ? layer.limit?.mix ?? 1 : 0)
                 switch layer.limit?.coverage {
                 case nil: surface
-                case let coverage?: surface.mask { Rectangle().visualEffect { [context] view, proxy in view.surfaceEffect(coverage, in: proxy, context: context) } }
+                case let coverage?:
+                    surface.mask {
+                        ZStack {
+                            Rectangle().opacity(layer.limit?.least ?? 0)
+                            Rectangle().visualEffect { [context] view, proxy in view.surfaceEffect(coverage, in: proxy, context: context) }
+                        }
+                    }
                 }
             }
         }
@@ -505,10 +522,10 @@ private struct ProceduralSurface: View {
         let program: MetalSurfaceProgram<ProceduralSurfaceState> = .main(
             .session { graph, drawable, size, time, surfaceState, frame, budget, session throws(RenderingError) in
                 let renderedTime = liveClock ? clock.time(at: frame.frameTiming?.presentationTimestamp ?? time) : (surfaceState.staticTime ?? frame.time)
-                let rendered = context.withTime(renderedTime, destination: frame.destination, frameTiming: frame.frameTiming, pixelLength: frame.pixelLength)
+                let rendered = context.withTime(renderedTime, destination: frame.destination, frameTiming: frame.frameTiming, pixelLength: frame.pixelLength, headroom: frame.headroom)
                 try encode(&graph, drawable, size, time, rendered, budget, session)
             })
-        MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, authoredColors: chain.authoredColors, pipelines: pipelines)
+        MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, pipelines: pipelines)
     }
 }
 

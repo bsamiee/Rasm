@@ -1,28 +1,68 @@
 import { assert, describe, it } from '@effect/vitest';
-import { AfterEffectsDeclarations } from '@rasm/aftereffects/declarations.node';
+import { readAfterEffectsDeclarations } from '@rasm/aftereffects/declarations.node';
 import { Declaration } from '@rasm/object-model/declaration';
-import { Array, Effect, Option, Struct } from 'effect';
+import { Effect, Option, Struct } from 'effect';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const PAGES = {
+    overview: '---\ntitle: Overview\n---\n# Overview\n\n| Area | Use it to |\n| --- | --- |\n| [Marker](marker.md) | Mark a time. |\n',
+    marker: [
+        '---\nid: "marker"\ntitle: Marker\ndescription: "Note at a time: seconds."\nkeywords:\n  - UXP\n---\n\n# Marker  \n\n```javascript\nconst marker = new aftereffects.Marker();\n```',
+        '## Properties\n\n| Name | Type | Access | Min Version | Description |\n| :-- | :-- | :-- | :-- | :-- |\n| comment | *string* | RW | 27.0 | Text of up to `255` bytes, or [none](none.md). |\n| parent | *Layer \\| null* | R | 27.1 |  |',
+    ].join('\n\n'),
+    layer: [
+        '---\ntitle: Layer\n---\n\n# Layer\n\n## Instance Methods',
+        '### log\n\nReturns: *boolean*\n\nSince: **27.0**\n\nWrites a line.\n\nReturns nothing in a render engine.\n\n#### Parameters\n\n| Name | Type | Description |\n| :-- | :-- | :-- |\n| text | *string* | The line. |\n| level | *number* | Severity. Optional; defaults to 0. |\n| label | *string* | An optional label. |\n| parent | *object* | Required, unlike the optional parent of ExtendScript. |\n\n<HorizontalLine />',
+        '### remove\n\n<HorizontalLine />\n',
+    ].join('\n\n'),
+};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('AfterEffectsDeclarations', () => {
+describe('readAfterEffectsDeclarations', () => {
     it.effect(
-        "states a class as its page in Adobe's reference does: access, version and prose of a property, and each parameter of a method",
+        'reads a table of properties into fields, an empty cell as none, and a class its page constructs as constructible',
         Effect.fnUntraced(function* () {
-            const { declaration } = yield* AfterEffectsDeclarations;
-            const { fields, methods } = yield* Effect.filterOrFail(declaration('CompItem'), Declaration.guards.Class);
-            assert.deepStrictEqual(fields.filter(({ name }) => ['activeCamera', 'bgColor'].includes(name)).map(Struct.pick(['name', 'type', 'readonly', 'version', 'description'])), [
-                { name: 'activeCamera', type: Option.some('CameraLayer | null'), readonly: true, version: Option.some('27.0'), description: Option.some('The active camera, which is the front-most camera layer that is enabled. The value is null if the composition contains no enabled camera layers.') },
-                { name: 'bgColor', type: Option.some('number[]'), readonly: false, version: Option.some('27.0'), description: Option.some('The background color of the composition. The three array values specify the red, green, and blue components of the color.') },
-            ]);
-            const template = yield* Effect.fromOption(Array.findFirst(methods, ({ name }) => name === 'exportAsMotionGraphicsTemplate'));
-            assert.deepStrictEqual([template.type, template.version, Option.map(template.description, (prose) => prose.split('.')[0])], [Option.some('boolean'), Option.some('27.0'), Option.some('Exports the composition as a Motion Graphics template')]);
-            assert.deepStrictEqual(template.parameters.map(Struct.pick(['name', 'type', 'description'])), [
-                { name: 'overwrite_existing_file', type: Option.some('boolean'), description: Option.some('Whether to overwrite an existing file of the same name.') },
-                { name: 'destination_path', type: Option.some('string'), description: Option.some('Optional. Path to the folder where the file will be saved.') },
+            const { index, declaration } = yield* readAfterEffectsDeclarations([PAGES.overview, PAGES.marker]);
+            assert.deepStrictEqual(index.classes, ['Marker']);
+            const marker = yield* Effect.filterOrFail(declaration('Marker'), Declaration.guards.Class);
+            assert.deepStrictEqual([marker.description, marker.constructible], [Option.some('Note at a time: seconds.'), true]);
+            assert.deepStrictEqual(marker.fields.map(Struct.pick(['name', 'type', 'readonly', 'version', 'description'])), [
+                { name: 'comment', type: Option.some('string'), readonly: false, version: Option.some('27.0'), description: Option.some('Text of up to 255 bytes, or none.') },
+                { name: 'parent', type: Option.some('Layer | null'), readonly: true, version: Option.some('27.1'), description: Option.none() },
             ]);
         }),
     );
 
-    it.effect('leaves out the overview page, which documents no property and no method', () => Effect.map(AfterEffectsDeclarations, ({ index }) => assert.deepStrictEqual([index.classes.includes('AVLayer'), index.classes.some((name) => name.startsWith('After Effects'))], [true, false])));
+    it.effect(
+        'reads a section of a method into its result, version, whole prose and parameters, telling which a caller may leave out',
+        Effect.fnUntraced(function* () {
+            const { declaration } = yield* readAfterEffectsDeclarations([PAGES.layer]);
+            const { constructible, methods } = yield* Effect.filterOrFail(declaration('Layer'), Declaration.guards.Class);
+            assert.isFalse(constructible);
+            assert.deepStrictEqual(methods.map(Struct.pick(['name', 'type', 'version', 'description'])), [
+                { name: 'log', type: Option.some('boolean'), version: Option.some('27.0'), description: Option.some('Writes a line.\nReturns nothing in a render engine.') },
+                { name: 'remove', type: Option.none(), version: Option.none(), description: Option.none() },
+            ]);
+            assert.deepStrictEqual(
+                methods.flatMap(({ parameters }) => parameters.map(({ name, type, optional }) => [name, type, optional])),
+                [
+                    ['text', Option.some('string'), false],
+                    ['level', Option.some('number'), true],
+                    ['label', Option.some('string'), true],
+                    ['parent', Option.some('object'), false],
+                ],
+            );
+        }),
+    );
+
+    it.effect(
+        'refuses a page whose table lacks a column it reads',
+        Effect.fnUntraced(function* () {
+            const failed = yield* Effect.flip(readAfterEffectsDeclarations([PAGES.marker.replaceAll('Access', 'Mode')]));
+            assert.strictEqual(failed._tag, 'SchemaError');
+            assert.include(failed.message, 'Access');
+        }),
+    );
 });

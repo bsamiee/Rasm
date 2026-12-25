@@ -1,61 +1,38 @@
 internal import EffectsLayout
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import QuartzCore
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
+@MemberwiseInit(.public) public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
     private static let functions = (vertex: "celebration_burst", fragment: "celebration_paper")
     private static let pipeline = EffectLibrary.Pipeline.render(vertex: functions.vertex, fragment: functions.fragment, blend: .additive)
 
     public let startTime: Double
-    public let origin: SIMD2<Float>
-    public let duration: Float
-    public let colors: [SIMD4<Float>]
-    public let count: Int
-    public let size: Float
-    public let speed: Float
-    public let speedSpread: Float
-    public let aspect: Float
-    public let sizeSpread: Float
-    public let sway: Float
-    public let fadeStart: Float
-    public let gravity: Float
-    public let drag: Float
-    public let spread: Float
-    public let seed: UInt32
-
-    public init(
-        startTime: Double, origin: SIMD2<Float> = SIMD2(0.5, 0.7), duration: Float = 1.2, colors: [SIMD4<Float>] = [], count: Int = 96, size: Float = 0.007, speed: Float = 0.49,
-        gravity: Float = 0.625, drag: Float = 1.4, spread: Float = .pi, seed: UInt32 = 42, speedSpread: Float = 0.6, aspect: Float = 0.65, sizeSpread: Float = 0.7, sway: Float = 0.007,
-        fadeStart: Float = 0.64
-    ) {
-        self.startTime = startTime
-        self.origin = origin
-        self.duration = duration
-        self.colors = colors
-        self.count = count
-        self.size = size
-        self.speed = speed
-        self.speedSpread = speedSpread
-        self.aspect = aspect
-        self.sizeSpread = sizeSpread
-        self.sway = sway
-        self.fadeStart = fadeStart
-        self.gravity = gravity
-        self.drag = drag
-        self.spread = spread
-        self.seed = seed
-    }
+    public var origin: SIMD2<Float> = SIMD2(0.5, 0.7)
+    public var duration: Float = 1.2
+    public var colors: [SIMD4<Float>] = []
+    public var count: Int = 96
+    public var size: Float = 0.007
+    public var speed: Float = 0.49
+    public var gravity: Float = 0.625
+    public var drag: Float = 1.4
+    public var spread: Float = .pi
+    public var seed: UInt32 = 42
+    public var speedSpread: Float = 0.6
+    public var aspect: Float = 0.65
+    public var sizeSpread: Float = 0.7
+    public var sway: Float = 0.007
+    public var fadeStart: Float = 0.64
 
     public var drivers: EffectDriver { .clock }
 
     private func lifetime(in budget: EffectBudget) -> Range<Double>? {
-        let length = budget.prefersTransitionCrossfade ? min(budget.transitionDuration, Double(duration)) : Double(duration)
-        let end = startTime + length
-        return budget.permitsShaders && startTime.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
+        let end = startTime + Double(duration)
+        return budget.permitsShaders && !budget.prefersTransitionCrossfade && startTime.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
     }
 
     internal func animationWindows(in _: CGSize, budget: EffectBudget) -> [Range<Double>]? { lifetime(in: budget).map { [$0] } ?? [] }
@@ -63,8 +40,8 @@ public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         lifetime(in: budget)?.contains(context.time) == true
             ? [
-                .surface(.overlay, configuration: .init(drawableAccess: .renderAttachment), cadence: .demand, pipelines: [Self.pipeline]) {
-                    graph, drawable, _, _, _, budget, _ throws(RenderingError) in try encode(at: context.time, destination: drawable.texture, context: context, budget: budget, into: &graph)
+                .surface(.overlay, pipelines: [Self.pipeline]) { graph, drawable, _, _, live, budget, _ throws(RenderingError) in
+                    try encode(at: live.time, destination: drawable.texture, context: live, budget: budget, into: &graph)
                 }
             ] : []
     }
@@ -72,11 +49,10 @@ public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
     public func encode(at time: Double, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
         try RenderingError.require(
             [origin.x, origin.y, duration, size, speed, gravity, drag, spread, sway].allSatisfy(\.isFinite) && startTime.isFinite && time.isFinite && duration > 0 && size > 0 && speed >= 0
-                && drag >= 0 && spread >= 0 && sway >= 0 && 0...1 ~= speedSpread && 0...1 ~= sizeSpread && 0...1 ~= fadeStart && aspect.isFinite && aspect > 0 && 1...Int(UInt32.max) ~= count,
-            .parameters)
+                && drag >= 0 && spread >= 0 && sway >= 0 && 0...1 ~= speedSpread && 0...1 ~= sizeSpread && 0...1 ~= fadeStart && aspect.isFinite && aspect > 0 && count >= 1, .parameters)
+        try RenderingError.require(count <= 1 << 16, .capacity(count, limit: 1 << 16))
         let interval = lifetime(in: budget)
         let visible = interval?.contains(time) == true
-        let reduced = budget.prefersTransitionCrossfade
         let lifetime = interval.map { Float($0.upperBound - $0.lowerBound) } ?? 0
         let elapsed = min(Float(max(0, time - startTime)), lifetime)
         let age = lifetime > 0 ? elapsed / lifetime : 1
@@ -86,14 +62,11 @@ public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
         let drop = dragTime > Float.ulpOfOne.squareRoot() ? gravity * (elapsed - decay) / drag : gravity * elapsed * elapsed / 2
         let tint = (colors.isEmpty ? [context.theme.accent] : colors).map { EffectContext.convertLinearDisplayP3($0, to: context.destination.stored(in: destination.pixelFormat)) }
         try RenderingError.require(UInt32(exactly: tint.count) != nil, .capacity(tint.count, limit: Int(UInt32.max)))
-        let layout = try graph.scratch.allocate(SIMD4(origin.x, origin.y, Float(destination.width), Float(destination.height))).binding
-        let launch = try graph.scratch.allocate(SIMD4(side * speed * decay, spread, side * drop, side * sway * age)).binding
-        let shape = try graph.scratch.allocate(SIMD4(side * size, aspect, sizeSpread, speedSpread)).binding
-        let motion = try graph.scratch.allocate(SIMD4(elapsed, age, reduced ? 0 : fadeStart, reduced ? 1 : 0)).binding
-        let palette = try graph.scratch.allocate(tint.span).binding
-        let paletteKey = try graph.scratch.allocate(SIMD2(UInt32(tint.count), seed)).binding
-        try ParticleLayers.draw(
-            Self.functions, destination: destination, vertices: 4, instances: visible ? (reduced ? 1 : count) : 0, buffers: [layout, launch, shape, motion, palette, paletteKey], into: &graph)
+        let buffers: [Pass.Argument] = [
+            .value(SIMD4(origin.x, origin.y, Float(destination.width), Float(destination.height))), .value(SIMD4(side * speed * decay, spread, side * drop, side * sway * age)),
+            .value(SIMD4(side * size, aspect, sizeSpread, speedSpread)), .value(SIMD4(elapsed, age, fadeStart, 0)), .array(tint), .value(SIMD2(UInt32(tint.count), seed))
+        ]
+        try ParticleLayers.draw(Self.functions, destination: destination, vertices: 4, instances: visible ? count : 0, buffers: buffers, into: &graph)
     }
 }
 
@@ -105,14 +78,9 @@ public enum ParticleLayers: Sendable {
         case luminance
     }
 
-    public struct ImagePointPair: Sendable {
+    @MemberwiseInit(.public) public struct ImagePointPair: Sendable {
         public let sourceUV: SIMD2<Float>?
         public let targetUV: SIMD2<Float>?
-
-        public init(sourceUV: SIMD2<Float>?, targetUV: SIMD2<Float>?) {
-            self.sourceUV = sourceUV
-            self.targetUV = targetUV
-        }
     }
 
     public enum ImageCorrespondence: Sendable {
@@ -143,14 +111,18 @@ public enum ParticleLayers: Sendable {
         let drawOffset: Int
         let dispatchOffset: Int
 
-        init(count: UInt64, device: any MTLDevice, options: MTLResourceOptions) throws(RenderingError) {
+        static func length(for count: UInt64) throws(RenderingError) -> Int {
             try RenderingError.require(1...(UInt64(1) << (UInt32.bitWidth - 2)) ~= count, .parameters)
-            halfSlots = Int(count)
+            let indirect = MemoryLayout<MTLDrawPrimitivesIndirectArguments>.stride + MemoryLayout<SIMD2<UInt32>>.stride + MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride
+            return 2 * DescendingKeySort.paddedLength(for: Int(count)) * MemoryLayout<SIMD2<UInt32>>.stride + indirect
+        }
+
+        init(count: UInt64, buffer: any MTLBuffer) {
+            self.buffer = buffer
+            halfSlots = DescendingKeySort.paddedLength(for: Int(count))
             drawOffset = 2 * halfSlots * MemoryLayout<SIMD2<UInt32>>.stride
             countsOffset = drawOffset + MemoryLayout<MTLDrawPrimitivesIndirectArguments>.stride
             dispatchOffset = countsOffset + MemoryLayout<SIMD2<UInt32>>.stride
-            let length = dispatchOffset + MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride
-            buffer = try device.buffer(of: UInt8.self, count: length, options: options, label: "ImageParticles.Order")
         }
     }
 
@@ -206,53 +178,14 @@ public enum ParticleLayers: Sendable {
     private static let imageParticleVertices = 4
 
     fileprivate static func draw(
-        _ functions: (vertex: String, fragment: String), destination: any MTLTexture, vertices: Int, instances: Int, buffers: [BufferBinding], into graph: inout PassGraph,
+        _ functions: (vertex: String, fragment: String), destination: any MTLTexture, vertices: Int, instances: Int, buffers: [Pass.Argument], into graph: inout PassGraph,
         primitive: MTLPrimitiveType = .triangleStrip, constants: FunctionConstants = [:], indirect: (buffer: any MTLBuffer, offset: Int)? = nil
     ) throws(RenderingError) {
-        let device = graph.commandQueue.device
-        try RenderingError.require(destination.device === device, .sameDevice)
-        try RenderingError.require(destination.textureType == .type2D, .textureType(destination.textureType))
-        try RenderingError.require(destination.usage.contains(.renderTarget), .textureUsage(destination.usage))
-        let drawing: (any MTLRenderPipelineState, any MTL4ArgumentTable)? =
-            switch instances {
-            case 0: nil
-            default:
-                (
-                    try EffectLibrary.additivePipeline(vertex: functions.vertex, fragment: functions.fragment, pixelFormat: destination.pixelFormat, device: device, constants: constants),
-                    try graph.argumentTable(buffers: buffers)
-                )
-            }
-        let descriptor = MTL4RenderPassDescriptor.color(destination, load: .clear)
-        let usages = buffers.compactMap(\.allocation).map { PassResourceUsage(resource: $0, access: .read(stages: .vertex)) }
-        let indirectUsage = indirect.map { PassResourceUsage(resource: $0.buffer, access: .read(stages: .vertex)) }
-        try graph.renderPass(descriptor: descriptor, label: functions.vertex, usages: usages + [indirectUsage].compactMap(\.self)) { scope throws(RenderingError) in
-            switch drawing {
-            case nil: ()
-            case (let pipeline, let table)?:
-                scope.setRenderPipelineState(pipeline)
-                scope.setArgumentTable(table, atStages: .vertex)
-                switch indirect {
-                case let arguments?: try scope.drawPrimitives(primitiveType: primitive, indirectBuffer: arguments.buffer, indirectOffset: arguments.offset)
-                case nil: scope.encoder.drawPrimitives(primitiveType: primitive, vertexStart: 0, vertexCount: vertices, instanceCount: instances)
-                }
-            }
-        }
-    }
-
-    private static func validateImageTextures(_ images: [any MTLTexture], device: any MTLDevice) throws(RenderingError) {
-        try RenderingError.require(images.allSatisfy { image in image.device === device }, .sameDevice)
-        switch images.first(where: { $0.textureType != .type2D }) {
-        case let invalid?: throw .init(.unmet(.textureType(invalid.textureType)))
-        case nil: ()
-        }
-        switch images.first(where: { $0.storageMode == .memoryless }) {
-        case let invalid?: throw .init(.unmet(.storageMode(invalid.storageMode)))
-        case nil: ()
-        }
-        switch images.first(where: { $0.isFramebufferOnly || (!$0.usage.isEmpty && !$0.usage.contains(.shaderRead)) }) {
-        case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
-        case nil: ()
-        }
+        let geometry = indirect.map { arguments in Pass.Draw.indirect(primitive, arguments: arguments.buffer, offset: arguments.offset) }
+        let command = Pass.RenderCommand.draw(
+            .functions(vertex: functions.vertex, fragment: functions.fragment, library: .bundle(EffectLibrary.bundle), vertexConstants: constants, blendModes: [.additive]),
+            geometry ?? .primitives(primitive, vertexCount: vertices, instances: instances), vertexBindings: Pass.bindings(buffers: buffers))
+        try EffectLibrary.encode([Pass.render(into: destination, label: functions.vertex) { instances == 0 ? [] : [command] }], into: &graph)
     }
 
     // --- [IMAGES]
@@ -262,13 +195,13 @@ public enum ParticleLayers: Sendable {
         minimumAlpha: Float = 0, after producers: [GPUSubmission] = []
     ) async throws(RenderingError) -> CoveredImageCorrespondence {
         let images = [source, target]
-        try validateImageTextures(images, device: ring.device)
         try RenderingError.require(0...1 ~= spacing && spacing > 0 && 1...Int(UInt32.max) ~= extent.x && 1...Int(UInt32.max) ~= extent.y && 0...1 ~= minimumAlpha, .parameters)
         let spacing = max(1, Int((spacing * Float(min(extent.x, extent.y))).rounded()))
         let layout = ImageLattice(images: images, extent: extent, spacing: spacing, aligned: false)
-        let keys = try ImageKeys(count: layout.count, device: ring.device, options: .storageModeShared)
+        let keys = ImageKeys(
+            count: layout.count, buffer: try ring.device.buffer(of: UInt8.self, count: ImageKeys.length(for: layout.count), options: .storageModeShared, label: "ImageParticles.Order"))
         let ticket = try await ring.submit(label: "Image particle correspondence", after: producers) { graph throws(RenderingError) in
-            let passes = try sortImagePoints(images, keys: keys, order: order, minimumAlpha: minimumAlpha, layout: layout, groupWidth: 1)
+            let passes = sortImagePoints(images, keys: keys, order: order, minimumAlpha: minimumAlpha, layout: layout, groupWidth: 1)
             try EffectLibrary.encode(passes, into: &graph, label: "Image particle correspondence")
         }
         _ = try await ticket.completion()
@@ -285,9 +218,6 @@ public enum ParticleLayers: Sendable {
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
         let images = [source, target]
-        try destination.validateField(inputs: images, device: device, matchingSize: false)
-        try validateImageTextures(images, device: device)
-        try RenderingError.require(destination.usage.contains(.renderTarget), .textureUsage(destination.usage))
         try RenderingError.require(
             0...1 ~= spacing && spacing > 0 && 0...1 ~= radius && radius > 0 && progress.isFinite && turbulence.isFinite && 0...1 ~= shrink && turbulenceScale.isFinite && turbulenceScale > 0,
             .parameters)
@@ -302,9 +232,14 @@ public enum ParticleLayers: Sendable {
             where source === prepared.source && target === prepared.target && prepared.sourceRevision == sourceRevision && prepared.targetRevision == targetRevision && prepared.extent == extent
                 && prepared.spacing == spacing:
                 prepared.layout
-            case .preparedCoverage: throw RenderingError(.unmet(.parameters))
+            case .preparedCoverage: throw RenderingError.unmet(.parameters)
             }
         let limit = particleLimit(on: device)
+        let sorted: ImageKeys? =
+            switch correspondence {
+            case .covered: ImageKeys(count: layout.count, buffer: try graph.buffer(of: UInt8.self, count: ImageKeys.length(for: layout.count), label: "ImageParticles.Order"))
+            case .aligned, .preparedCoverage, .authored: nil
+            }
         let pairing: (count: Int, mode: ImagePairing, halfSlots: UInt32, argument: Pass.Argument, dynamic: (keys: ImageKeys, order: ImageOrder, minimumAlpha: Float)?) =
             switch correspondence {
             case .aligned:
@@ -316,8 +251,10 @@ public enum ParticleLayers: Sendable {
                 try { () throws(RenderingError) in
                     try RenderingError.require(layout.count <= UInt64(limit), .capacity(Int(clamping: layout.count), limit: limit))
                     try RenderingError.require(0...1 ~= minimumAlpha, .parameters)
-                    let keys = try ImageKeys(count: layout.count, device: device, options: .storageModePrivate)
-                    return (Int(layout.count), .covered, UInt32(keys.halfSlots), .buffer(keys.buffer), (keys, order, minimumAlpha))
+                    return switch sorted {
+                    case let keys?: (Int(layout.count), .covered, UInt32(keys.halfSlots), .buffer(keys.buffer), (keys, order, minimumAlpha))
+                    case nil: throw RenderingError.unmet(.requiredInput)
+                    }
                 }()
             case .preparedCoverage(let prepared, _, _): (max(prepared.sourcePointCount, prepared.targetPointCount), .covered, UInt32(prepared.keys.halfSlots), .buffer(prepared.keys.buffer), nil)
             case .authored(let pairs):
@@ -341,35 +278,34 @@ public enum ParticleLayers: Sendable {
         switch pairing.count {
         case 0: try draw(functions, destination: destination, vertices: imageParticleVertices, instances: 0, buffers: [], into: &graph)
         default:
-            let particles = try device.buffer(of: SIMD4<Float>.self, count: 2 * pairing.count, label: "ImageParticles.Points")
+            let particles = try graph.buffer(of: SIMD4<Float>.self, count: 2 * pairing.count, label: "ImageParticles.Points")
             let motion = ImageParticleMotionRecord(
                 progress: min(max(0, progress), 1), excursion: turbulence * side, radius: radius * side, shrink: shrink, turbulenceScale: turbulenceScale, slots: pairing.halfSlots, seed: seed)
-            let viewport = try graph.scratch.allocate(layout.pixels).binding
             let function = "image_particles"
             let pipeline = try EffectLibrary.computePipeline(function, device: device, constants: [2: .uint32(pairing.mode.rawValue)])
             let grid = MTLSize(width: pairing.count, height: 1, depth: 1)
             let group = try Renderer.threadgroupSize(for: .threads(grid), pipeline: pipeline)
-            let sortPasses = try pairing.dynamic.map { dynamic throws(RenderingError) in try sortImagePoints(images, keys: dynamic.keys, order: dynamic.order, minimumAlpha: dynamic.minimumAlpha, layout: layout, groupWidth: UInt32(group.width)) } ?? []
+            let sortPasses = pairing.dynamic.map { sortImagePoints(images, keys: $0.keys, order: $0.order, minimumAlpha: $0.minimumAlpha, layout: layout, groupWidth: UInt32(group.width)) } ?? []
             let dispatchGrid: Pass.Grid = pairing.dynamic.map { .indirect(arguments: $0.keys.buffer, offset: $0.keys.dispatchOffset) } ?? .threads(grid)
             let evaluate = Pass(
                 pipeline: pipeline, bindings: Pass.bindings(images, buffers: [.buffer(particles), .value(layout.grids), .value(layout.bounds), .value(motion), pairing.argument]), grid: dispatchGrid)
             try EffectLibrary.encode(sortPasses + [evaluate], into: &graph, label: function)
             try draw(
-                functions, destination: destination, vertices: imageParticleVertices, instances: pairing.count, buffers: [.buffer(particles), viewport], into: &graph,
+                functions, destination: destination, vertices: imageParticleVertices, instances: pairing.count, buffers: [.buffer(particles), .value(layout.pixels)], into: &graph,
                 indirect: pairing.dynamic.map { ($0.keys.buffer, $0.keys.drawOffset) })
         }
     }
 
     private static func particleLimit(on device: any MTLDevice) -> Int { min(Int(UInt32.max), device.maxBufferLength / particleStride) }
 
-    private static func sortImagePoints(_ images: [any MTLTexture], keys: ImageKeys, order: ImageOrder, minimumAlpha: Float, layout: ImageLattice, groupWidth: UInt32) throws(RenderingError) -> [Pass] {
+    private static func sortImagePoints(_ images: [any MTLTexture], keys: ImageKeys, order: ImageOrder, minimumAlpha: Float, layout: ImageLattice, groupWidth: UInt32) -> [Pass] {
         let halfSlots = keys.halfSlots
         let ordering = SIMD4(UInt32(halfSlots), order.rawValue, UInt32(imageParticleVertices), groupWidth)
         let threshold = SIMD4(layout.pixels.x, layout.pixels.y, minimumAlpha, 0)
         let evaluate = EffectLibrary.pass(
             "image_particle_keys", textures: images, buffers: [.buffer(keys.buffer), .value(layout.grids), .value(layout.bounds), .value(ordering), .value(threshold)],
             grid: .threads(MTLSize(width: 2 * halfSlots, height: 1, depth: 1)))
-        let passes = try ImageSorting.pairs(in: keys.buffer, at: [0, halfSlots * MemoryLayout<SIMD2<UInt32>>.stride], count: halfSlots, descending: true)
+        let passes = DescendingKeySort.passes(keys.buffer, length: halfSlots, runs: 2) { kernel, buffers, grid in EffectLibrary.pass(kernel.function, buffers: buffers, grid: grid) }
         let coverageBindings: [Pass.Argument] = [
             .buffer(keys.buffer), .value(ordering), .buffer(keys.buffer, offset: keys.drawOffset), .buffer(keys.buffer, offset: keys.countsOffset), .buffer(keys.buffer, offset: keys.dispatchOffset)
         ]
@@ -389,15 +325,13 @@ public enum ParticleLayers: Sendable {
         let domain: (minimum: SIMD3<Float>, extent: SIMD3<Float>, velocity: (any MTLTexture)?, camera: ViewportCamera?, curlScale: Float) =
             switch flow {
             case .curl(let scale) where scale.isFinite && scale > 0: (.zero, canvas, nil, nil, scale * pixels.min())
-            case .curl: throw RenderingError(.unmet(.parameters))
-            case .planar(let velocity) where velocity.textureType != .type2D: throw RenderingError(.unmet(.textureType(velocity.textureType)))
-            case .planar(let velocity) where ![.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(velocity.pixelFormat): throw RenderingError(.unmet(.pixelFormat(velocity.pixelFormat)))
+            case .curl: throw RenderingError.unmet(.parameters)
+            case .planar(let velocity) where ![.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(velocity.pixelFormat): throw RenderingError.unmet(.pixelFormat(velocity.pixelFormat))
             case .planar(let velocity): (.zero, canvas, velocity, nil, 0)
-            case .volume(let velocity, _, _, _) where velocity.textureType != .type3D: throw RenderingError(.unmet(.textureType(velocity.textureType)))
-            case .volume(let velocity, _, _, _) where ![.rgba16Float, .rgba32Float].contains(velocity.pixelFormat): throw RenderingError(.unmet(.pixelFormat(velocity.pixelFormat)))
+            case .volume(let velocity, _, _, _) where ![.rgba16Float, .rgba32Float].contains(velocity.pixelFormat): throw RenderingError.unmet(.pixelFormat(velocity.pixelFormat))
             case .volume(let velocity, let minimum, let maximum, let camera) where (0..<3).allSatisfy({ axis in (maximum - minimum)[axis].isFinite && (maximum - minimum)[axis] > 0 }):
                 (minimum, maximum - minimum, velocity, camera, 0)
-            case .volume: throw RenderingError(.unmet(.parameters))
+            case .volume: throw RenderingError.unmet(.parameters)
             }
         let volume = domain.camera != nil
         let width: (amount: Float, worldSpace: Bool) =
@@ -405,31 +339,20 @@ public enum ParticleLayers: Sendable {
             case .fraction(let fraction): (fraction * pixels.min(), false)
             case .pixels(let amount): (amount, false)
             case .world(let amount) where volume: (amount, true)
-            case .world: throw RenderingError(.unmet(.parameters))
+            case .world: throw RenderingError.unmet(.parameters)
             }
         let interval: Float =
             switch step {
             case .authored(let seconds): seconds
             case .elapsed(let seconds, let maximum) where seconds.isFinite && seconds >= 0 && maximum.isFinite && maximum > 0: Float(min(seconds, maximum))
-            case .elapsed: throw RenderingError(.unmet(.parameters))
+            case .elapsed: throw RenderingError.unmet(.parameters)
             }
         let flowTextures = [domain.velocity].compactMap(\.self)
         let stride = 2 * MemoryLayout<SIMD4<Float>>.stride
         let capacity = min(Int(UInt32.max), device.maxBufferLength / stride)
         let verticesPerSegment = 6
-        try RenderingError.require(destination.device === device && flowTextures.allSatisfy { texture in texture.device === device }, .sameDevice)
-        try RenderingError.require(destination.textureType == .type2D, .textureType(destination.textureType))
-        try RenderingError.require(destination.usage.contains(.renderTarget), .textureUsage(destination.usage))
-        switch flowTextures.first(where: { $0.storageMode == .memoryless }) {
-        case let invalid?: throw .init(.unmet(.storageMode(invalid.storageMode)))
-        case nil: ()
-        }
-        switch flowTextures.first(where: { $0.isFramebufferOnly || (!$0.usage.isEmpty && !$0.usage.contains(.shaderRead)) }) {
-        case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
-        case nil: ()
-        }
         switch flowTextures.first(where: { !device.supports32BitFloatFiltering && ![.rg16Float, .rgba16Float].contains($0.pixelFormat) }) {
-        case let invalid?: throw .init(.unmet(.pixelFormat(invalid.pixelFormat)))
+        case let invalid?: throw .unmet(.pixelFormat(invalid.pixelFormat))
         case nil: ()
         }
         try RenderingError.require(
@@ -438,16 +361,8 @@ public enum ParticleLayers: Sendable {
         let side = Double(pixels.min())
         let spacing = max(1, (Double(destination.width) * Double(destination.height) / Double(count)).squareRoot()) / side
         let starts = starts ?? Scatter(spacing: spacing, size: Varying(spacing / 2), density: 1, seed: seed)
-        func needsGuide(_ coverage: Coverage) -> Bool {
-            switch coverage {
-            case .image, .light: true
-            case .inverse(let value): needsGuide(value)
-            default: false
-            }
-        }
         let follows = [starts.density.follows, starts.size.follows, starts.brightness.follows].compactMap(\.self)
-        try RenderingError.require(startGuide != nil || !follows.contains(where: needsGuide), .requiredInput)
-        try validateImageTextures([startGuide].compactMap(\.self), device: device)
+        try RenderingError.require(startGuide != nil || !follows.contains { coverage in coverage.readsPicture || coverage.needsLight }, .requiredInput)
         try RenderingError.require(starts.spacing.isFinite && starts.spacing * side >= 1 && starts.size.value.isFinite && starts.size.value > 0, .parameters)
         let drawOffset = MemoryLayout<SIMD4<UInt32>>.stride
         let shape = (domain.minimum, domain.extent, count, length, seed)
@@ -472,13 +387,10 @@ public enum ParticleLayers: Sendable {
                 grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
             try EffectLibrary.encode([advance, turn], into: &graph)
         }
-        let settingsBinding = try graph.scratch.allocate(settings).binding
-        let ring: [BufferBinding] = [.buffer(cache.samples), .buffer(cache.head), settingsBinding]
         let style = RibbonStyleRecord(viewport: SIMD4(pixels.x, pixels.y, width.amount, width.worldSpace ? 1 : 0), root: root, tip: tip, softness: softness)
-        let layout = try graph.scratch.allocate(style).binding
-        let view = try domain.camera.map { camera throws(RenderingError) in try graph.scratch.allocate(camera.uniforms).binding }
+        let buffers: [Pass.Argument?] = [.buffer(cache.samples), .buffer(cache.head), .value(settings), .value(style), domain.camera.map { camera in .value(camera.uniforms) }]
         try draw(
-            ("curl_ribbons", "curl_ribbons_ink"), destination: destination, vertices: (length - 1) * verticesPerSegment, instances: count, buffers: ring + [layout] + [view].compactMap(\.self),
-            into: &graph, primitive: .triangle, constants: constants, indirect: (cache.head, drawOffset))
+            ("curl_ribbons", "curl_ribbons_ink"), destination: destination, vertices: (length - 1) * verticesPerSegment, instances: count, buffers: buffers.compactMap(\.self), into: &graph,
+            primitive: .triangle, constants: constants, indirect: (cache.head, drawOffset))
     }
 }

@@ -2,6 +2,8 @@ internal import Algorithms
 internal import Encoding
 public import Foundation
 internal import OrderedCollections
+public import SwiftUI
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,11 +14,11 @@ public enum WorkbenchTabKind: String, Codable, Sendable {
 }
 
 public struct WorkbenchTab<Document: Hashable & Sendable>: Identifiable, Equatable, Sendable {
-    public let id: UUID
+    public let id: Tagged<Self, UUID>
     public let document: Document
     public let kind: WorkbenchTabKind
 
-    public init(_ document: Document, id: UUID = UUID(), kind: WorkbenchTabKind = .regular) {
+    public init(_ document: Document, id: ID = ID(), kind: WorkbenchTabKind = .regular) {
         self.id = id
         self.document = document
         self.kind = kind
@@ -26,10 +28,10 @@ public struct WorkbenchTab<Document: Hashable & Sendable>: Identifiable, Equatab
 extension WorkbenchTab: Codable where Document: Codable {}
 
 public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Sendable {
-    private let entries: OrderedDictionary<UUID, WorkbenchTab<Document>>
-    private let history: NavigationHistory<UUID>
+    private let entries: OrderedDictionary<WorkbenchTab<Document>.ID, WorkbenchTab<Document>>
+    private let history: NavigationHistory<WorkbenchTab<Document>.ID>
 
-    public init(_ tabs: [WorkbenchTab<Document>] = [], selected: UUID? = nil) {
+    public init(_ tabs: [WorkbenchTab<Document>] = [], selected: WorkbenchTab<Document>.ID? = nil) {
         let entries = OrderedDictionary(tabs.map { tab in (tab.id, tab) }, uniquingKeysWith: { first, _ in first })
         let latestPreview = entries.values.last { tab in tab.kind == .preview }?.id
         self.init(
@@ -37,23 +39,27 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
             history: NavigationHistory(path: selected.map { [$0] } ?? []))
     }
 
-    private init(entries: OrderedDictionary<UUID, WorkbenchTab<Document>>, history: NavigationHistory<UUID>) {
+    private init(entries: OrderedDictionary<WorkbenchTab<Document>.ID, WorkbenchTab<Document>>, history: NavigationHistory<WorkbenchTab<Document>.ID>) {
         self.entries = entries
         let retained = history.path.filter(entries.keys.contains)
-        let path = retained.isEmpty ? Array(entries.keys.prefix(1)) : Array(retained.prefix(1)) + retained.adjacentPairs().compactMap { prior, next in prior == next ? nil : next }
+        let path = retained.isEmpty ? Array(entries.keys.prefix(1)) : retained.chunked(by: ==).compactMap(\.first)
         let following = Array(path.suffix(1)) + history.forward.filter(entries.keys.contains)
-        self.history = NavigationHistory(path: path, forward: following.adjacentPairs().compactMap { prior, next in prior == next ? nil : next })
+        self.history = NavigationHistory(path: path, forward: following.chunked(by: ==).dropFirst().compactMap(\.first))
     }
 
     public var tabs: [WorkbenchTab<Document>] { Array(entries.values) }
     public var selected: WorkbenchTab<Document>? { history.path.last.flatMap { entries[$0] } }
-    public subscript(id: UUID) -> WorkbenchTab<Document>? { entries[id] }
+    public subscript(id: WorkbenchTab<Document>.ID) -> WorkbenchTab<Document>? { entries[id] }
 
-    public func selecting(_ id: UUID) -> Self { entries[id] == nil || selected?.id == id ? self : Self(entries: entries, history: history.replacingPath(history.path + [id])) }
+    func closable(besides id: WorkbenchTab<Document>.ID, following: Bool = false) -> [WorkbenchTab<Document>] {
+        (following ? Array(tabs.drop { $0.id != id }) : tabs).filter { tab in tab.id != id && tab.kind != .pinned }
+    }
+
+    public func selecting(_ id: WorkbenchTab<Document>.ID) -> Self { entries[id] == nil || selected?.id == id ? self : Self(entries: entries, history: history.replacingPath(history.path + [id])) }
 
     public func stepping(_ direction: NavigationDirection) -> Self? { history.stepping(direction).flatMap { next in next.path.isEmpty ? nil : Self(entries: entries, history: next) } }
 
-    func inserting(_ tab: WorkbenchTab<Document>, before anchor: UUID?, replacingPreview: Bool) -> Self {
+    func inserting(_ tab: WorkbenchTab<Document>, before anchor: WorkbenchTab<Document>.ID?, replacingPreview: Bool) -> Self {
         let prepared: Self =
             switch (tab.kind, entries.values.first { entry in entry.kind == .preview }) {
             case (.preview, let existing?) where existing.id != tab.id && replacingPreview: removing(existing.id)
@@ -67,7 +73,12 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
         return Self(entries: updated, history: prepared.history).selecting(tab.id)
     }
 
-    func settingKind(_ kind: WorkbenchTabKind, of id: UUID) -> Self {
+    func arranging(_ tabs: [WorkbenchTab<Document>]) -> Self {
+        let arranged = Self(entries: OrderedDictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }), history: history)
+        return tabs.last { entries[$0.id] == nil }.map { arranged.selecting($0.id) } ?? arranged
+    }
+
+    func settingKind(_ kind: WorkbenchTabKind, of id: WorkbenchTab<Document>.ID) -> Self {
         entries[id].map { tab in
             let updated = entries.mapValues { entry in
                 switch (entry.id == id, kind, entry.kind) {
@@ -80,7 +91,7 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
         } ?? self
     }
 
-    func removing(_ id: UUID) -> Self { retaining { tab in tab.id != id } }
+    func removing(_ id: WorkbenchTab<Document>.ID) -> Self { retaining { tab in tab.id != id } }
 
     func retaining(_ admits: (WorkbenchTab<Document>) -> Bool) -> Self {
         let remaining = entries.filter { _, tab in admits(tab) }
@@ -99,51 +110,62 @@ extension WorkbenchTabGroup: Codable where Document: Codable {
         case forward
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let tabs = try fields.decode([WorkbenchTab<Document>].self, forKey: .tabs)
-            let path = try fields.decode([UUID].self, forKey: .path)
-            let forward = try fields.decode([UUID].self, forKey: .forward)
-            return Self(entries: Self(tabs).entries, history: NavigationHistory(path: path, forward: forward))
-        }
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let tabs = try fields.decode([WorkbenchTab<Document>].self, forKey: .tabs)
+        let path = try fields.decode([WorkbenchTab<Document>.ID].self, forKey: .path)
+        let forward = try fields.decode([WorkbenchTab<Document>.ID].self, forKey: .forward)
+        self = Self(entries: Self(tabs).entries, history: NavigationHistory(path: path, forward: forward))
     }
 
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(tabs, forKey: .tabs)
-            try fields.encode(history.path, forKey: .path)
-            try fields.encode(history.forward, forKey: .forward)
-        }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(tabs, forKey: .tabs)
+        try fields.encode(history.path, forKey: .path)
+        try fields.encode(history.forward, forKey: .forward)
     }
 }
 
 public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable & Sendable>: Equatable, Sendable {
     public enum Destination: Sendable {
-        case group(Pane, before: UUID? = nil)
-        case split(Pane, beside: Pane, placement: SplitPlacement)
+        case group(Pane, before: WorkbenchTab<Document>.ID? = nil)
+        case split(Pane, beside: Pane, placement: Edge)
     }
 
-    public let window: WorkbenchWindowState<Pane>
-    public let groups: [Pane: WorkbenchTabGroup<Document>]
+    public struct ClosedTab: Equatable, Sendable {
+        public let tab: WorkbenchTab<Document>
+        public let pane: Pane
+        let following: WorkbenchTab<Document>.ID?
+    }
 
-    public init?(window: WorkbenchWindowState<Pane>, groups: [Pane: WorkbenchTabGroup<Document>]) {
+    struct Arrangement: Equatable, Sendable {
+        let tree: SplitTree<Pane>
+        let tabs: [Pane: [WorkbenchTab<Document>.ID]]
+
+        func holdsTheTabs(of other: Self) -> Bool { Set(tabs.values.joined()) == Set(other.tabs.values.joined()) }
+    }
+
+    public let window: WorkbenchLayout<Pane>
+    public let groups: [Pane: WorkbenchTabGroup<Document>]
+    public let closed: [ClosedTab]
+
+    public init?(window: WorkbenchLayout<Pane>, groups: [Pane: WorkbenchTabGroup<Document>]) {
         let mounts = groups.values.flatMap { group in group.tabs.map(\.id) }
         switch (mounts.count, Set(mounts).count) {
-        case (let count, let unique) where count == unique: self.init(admitted: window, groups: groups)
+        case (let count, let unique) where count == unique: self.init(admitted: window, groups: groups, closed: [])
         default: return nil
         }
     }
 
-    public init(pane: Pane, tabs: [WorkbenchTab<Document>] = []) { self.init(admitted: WorkbenchWindowState(SplitTree(pane: pane)), groups: [pane: WorkbenchTabGroup(tabs)]) }
+    public init(pane: Pane, tabs: [WorkbenchTab<Document>] = []) { self.init(admitted: WorkbenchLayout(SplitTree(pane: pane)), groups: [pane: WorkbenchTabGroup(tabs)], closed: []) }
 
-    private init(admitted window: WorkbenchWindowState<Pane>, groups: [Pane: WorkbenchTabGroup<Document>]) {
+    private init(admitted window: WorkbenchLayout<Pane>, groups: [Pane: WorkbenchTabGroup<Document>], closed: [ClosedTab]) {
         self.window = window.replacingTree(window.tree.retaining { groups[$0] != nil })
         self.groups = groups
+        self.closed = closed.filter { entry in !groups.values.contains { $0[entry.tab.id] != nil } }
     }
 
-    public func replacingWindow(_ update: WorkbenchWindowState<Pane>) -> Self { Self(admitted: update, groups: groups) }
+    public func replacingWindow(_ update: WorkbenchLayout<Pane>) -> Self { Self(admitted: update, groups: groups, closed: closed) }
 
     public func opening(_ tab: WorkbenchTab<Document>, in pane: Pane, canReplacePreview: (WorkbenchTab<Document>) -> Bool = { _ in false }) -> Self {
         switch (owner(of: tab.id), groups[pane]) {
@@ -155,19 +177,35 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
         }
     }
 
-    public func selecting(_ tab: UUID, in pane: Pane) -> Self { groups[pane].flatMap { group in group[tab].map { _ in updating(group.selecting(tab), in: pane, activating: true) } } ?? self }
-
-    public func closing(_ tab: UUID, in pane: Pane) -> Self {
-        groups[pane].flatMap { group in group[tab].flatMap { entry in entry.kind == .pinned ? nil : updating(group.removing(tab), in: pane, activating: false) } } ?? self
+    public func selecting(_ tab: WorkbenchTab<Document>.ID, in pane: Pane) -> Self {
+        groups[pane].flatMap { group in group[tab].map { _ in updating(group.selecting(tab), in: pane, activating: true) } } ?? self
     }
 
-    public func settingKind(_ kind: WorkbenchTabKind, of tab: UUID, in pane: Pane) -> Self {
+    public func closing(_ tab: WorkbenchTab<Document>.ID, in pane: Pane, remembering limit: Int = 20) -> Self {
+        groups[pane].flatMap { group in
+            group[tab].flatMap { entry in
+                let following = group.tabs.drop { $0.id != tab }.dropFirst().first?.id
+                let remembered = (closed + [ClosedTab(tab: entry, pane: pane, following: following)]).suffix(max(0, limit))
+                return entry.kind == .pinned ? nil : Self(admitted: window, groups: groups.merging([pane: group.removing(tab)]) { _, updated in updated }, closed: Array(remembered))
+            }
+        } ?? self
+    }
+
+    public func reopening() -> Self? {
+        closed.last.flatMap { entry in
+            (groups[entry.pane] == nil ? window.activePane : entry.pane).flatMap { pane in
+                groups[pane].map { group in updating(group.inserting(entry.tab, before: entry.following, replacingPreview: false), in: pane, activating: true) }
+            }
+        }
+    }
+
+    public func settingKind(_ kind: WorkbenchTabKind, of tab: WorkbenchTab<Document>.ID, in pane: Pane) -> Self {
         groups[pane].map { group in updating(group.settingKind(kind, of: tab), in: pane, activating: false) } ?? self
     }
 
     public func stepping(_ direction: NavigationDirection, in pane: Pane) -> Self? { groups[pane]?.stepping(direction).map { updating($0, in: pane, activating: true) } }
 
-    public func moving(_ tab: UUID, to destination: Destination, allowsSplit: (Pane, SplitPlacement) -> Bool = { _, _ in true }) -> Self {
+    public func moving(_ tab: WorkbenchTab<Document>.ID, to destination: Destination, allowsSplit: (Pane, Edge) -> Bool = { _, _ in true }) -> Self {
         switch (owner(of: tab), destination) {
         case (let source?, .group(let pane, let anchor)):
             let target = groups[pane]
@@ -177,7 +215,7 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
                     let retained = source == pane ? groups : groups.merging([source: origin.removing(tab)]) { _, updated in updated }
                     let moved = target.inserting(entry, before: anchor, replacingPreview: false)
                     let window = activated(pane, allows: allowsSplit)
-                    return window.activePane == pane ? Self(admitted: window, groups: retained.merging([pane: moved]) { _, updated in updated }) : self
+                    return window.activePane == pane ? Self(admitted: window, groups: retained.merging([pane: moved]) { _, updated in updated }, closed: closed) : self
                 } ?? self
             default: self
             }
@@ -187,7 +225,7 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
             case (nil, let origin?, true) where window.tree.contains(target):
                 origin[tab].map { entry in
                     let moved = groups.merging([source: origin.removing(tab), pane: WorkbenchTabGroup([entry])]) { _, updated in updated }
-                    return Self(admitted: window.replacingTree(tree, activating: pane), groups: moved)
+                    return Self(admitted: window.replacingTree(tree, activating: pane), groups: moved, closed: closed)
                 } ?? self
             default: self
             }
@@ -195,16 +233,33 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
         }
     }
 
-    public func retainingDocuments(_ admits: (Document) -> Bool) -> Self { Self(admitted: window, groups: groups.mapValues { group in group.retaining { tab in admits(tab.document) } }) }
+    public func retainingDocuments(_ admits: (Document) -> Bool) -> Self {
+        Self(admitted: window, groups: groups.mapValues { group in group.retaining { tab in admits(tab.document) } }, closed: closed.filter { admits($0.tab.document) })
+    }
 
-    func owner(of tab: UUID) -> Pane? { groups.first { _, group in group[tab] != nil }?.key }
+    var arrangement: Arrangement { Arrangement(tree: window.tree, tabs: groups.mapValues { group in group.tabs.map(\.id) }) }
 
-    private func activated(_ pane: Pane, allows: (Pane, SplitPlacement) -> Bool = { _, _ in true }) -> WorkbenchWindowState<Pane> {
+    func restoring(_ arrangement: Arrangement) -> Self {
+        let present = groups.values.flatMap(\.tabs)
+        let known = Set(arrangement.tabs.values.joined())
+        let refuge = arrangement.tree.leaves.first { arrangement.tabs[$0] != nil }
+        let opened = Dictionary(grouping: present.filter { !known.contains($0.id) }) { tab in owner(of: tab.id).flatMap { arrangement.tabs[$0] == nil ? nil : $0 } ?? refuge }
+        let restored = Dictionary(
+            uniqueKeysWithValues: arrangement.tabs.map { pane, ids in
+                (pane, (groups[pane] ?? WorkbenchTabGroup()).arranging(ids.compactMap { id in present.first { $0.id == id } } + (opened[pane] ?? [])))
+            })
+        let arrived = arrangement.tree.visiblePanes.first { pane in restored[pane]?.selected.map { owner(of: $0.id) != pane } == true }
+        return refuge == nil ? self : Self(admitted: window.replacingTree(arrangement.tree, activating: arrived), groups: restored, closed: closed)
+    }
+
+    func owner(of tab: WorkbenchTab<Document>.ID) -> Pane? { groups.first { _, group in group[tab] != nil }?.key }
+
+    private func activated(_ pane: Pane, allows: (Pane, Edge) -> Bool = { _, _ in true }) -> WorkbenchLayout<Pane> {
         window.replacingTree(window.tree.revealing(pane, beside: window.activePane, allows: allows), activating: pane)
     }
 
     private func updating(_ group: WorkbenchTabGroup<Document>, in pane: Pane, activating shouldActivate: Bool) -> Self {
-        Self(admitted: shouldActivate ? activated(pane) : window, groups: groups.merging([pane: group]) { _, updated in updated })
+        Self(admitted: shouldActivate ? activated(pane) : window, groups: groups.merging([pane: group]) { _, updated in updated }, closed: closed)
     }
 }
 
@@ -214,15 +269,14 @@ extension WorkbenchTabLayout: Codable where Pane: Codable, Document: Codable {
         case groups
     }
 
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        self = try DecodingError.converting(at: decoder.codingPath) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let window = try fields.decode(WorkbenchWindowState<Pane>.self, forKey: .window)
-            let groups = try fields.decode([Pane: WorkbenchTabGroup<Document>].self, forKey: .groups)
-            return switch Self(window: window, groups: groups) {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let window = try fields.decode(WorkbenchLayout<Pane>.self, forKey: .window)
+        let groups = try fields.decode([Pane: WorkbenchTabGroup<Document>].self, forKey: .groups)
+        self =
+            switch Self(window: window, groups: groups) {
             case let restored?: restored
             case nil: throw DecodingError.dataCorruptedError(forKey: .groups, in: fields, debugDescription: "A tab presentation belongs to more than one group.")
             }
-        }
     }
 }

@@ -1,57 +1,39 @@
-import { Array, Context, Effect, Function, Option, Record, Schema, String, Struct } from 'effect';
-import { Buffer, shape } from 'harfbuzzjs';
-import source subsetModule from 'harfbuzzjs/engine/harfbuzz-subset.wasm';
-import { SubsetFlags, SubsetSets } from 'harfbuzzjs/engine/types';
-import { Subsetter } from 'harfbuzzjs/subsetter';
-import { GeneralCategory, GeneralCategoryGroup, Script, ScriptWithExtensions } from 'icu';
-import { type Woff2Codec, createWoff2Codec } from 'woff2-codec';
-import { TypographyError } from '#/errors';
-import type { Face } from '#/font/face';
-import { Tag } from '#/font/tag';
-import { initial } from '#/style/initial';
+import { Buffer } from '@rasm/harfbuzz/buffer';
+import { shape } from '@rasm/harfbuzz/shape';
+import { Subsetter } from '@rasm/harfbuzz/subsetter';
+import { SubsetFlags, SubsetSets } from '@rasm/harfbuzz/types';
+import { Array, Effect, Function, Match, Option, Record, Schema, String, Struct } from 'effect';
+import { createWoff2Codec, type Woff2Codec } from 'woff2-codec';
+import { TypesettingError } from '#/errors';
+import { FontFace } from '#/font/face';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const GLYPH_IDS = { renumber: SubsetFlags.DEFAULT, retain: SubsetFlags.RETAIN_GIDS } as const;
 const SHAPED = { substitution: ['morx', 'mort'], positioning: ['kerx', 'kern'] } as const;
 const CONTAINERS = { sfnt: (sfnt: Uint8Array) => sfnt, woff2: (sfnt: Uint8Array, codec: Woff2Codec): Uint8Array => codec.encode(sfnt).data } as const;
-const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
-const LETTERS = GeneralCategoryGroup.letter();
-const SHARED = new Set([Script.Common, Script.Inherited]);
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Codepoints = Schema.Array(Schema.Finite.check(Schema.isUint32())).pipe(initial(Effect.succeed([])));
-const Unicodes = Schema.TaggedUnion({ All: {}, Text: { text: Schema.String }, Set: { codePoints: Codepoints } });
-const Axis = Schema.TaggedUnion({ Pinned: { value: Schema.Finite }, Range: Struct.Record(['min', 'default', 'max'], Schema.OptionFromOptionalKey(Schema.Finite)) });
-const Features = Schema.TaggedUnion({ Default: { added: Schema.Array(Tag).pipe(initial(Effect.succeed([]))) }, Retain: {}, Only: { tags: Schema.Array(Tag) } });
-
-class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
-    make: Effect.all({ subsetter: Effect.tryPromise({ try: () => Subsetter.instantiate(subsetModule), catch: TypographyError.from({ _tag: 'Unsupported' }, 'HarfBuzz subsetter') }), codec: Effect.tryPromise({ try: () => createWoff2Codec(), catch: TypographyError.from({ _tag: 'Unsupported' }, 'WOFF2 encoder') }) }),
-}) {
-    static readonly Plan = Schema.Struct({
-        unicodes: Unicodes,
-        glyphs: Codepoints,
-        glyphIds: Schema.Literals(Record.keys(GLYPH_IDS)).pipe(initial(Effect.succeed('renumber'))),
-        axes: Schema.Record(Tag, Axis).pipe(initial(Effect.succeed({}))),
-        features: Features.pipe(initial(Effect.succeed(Features.cases.Default.make({})))),
-        container: Schema.Literals(Record.keys(CONTAINERS)),
-    });
-    static readonly file = Effect.fn('Subset.file')(function* (face: Face, plan: typeof Subset.Plan.Type) {
-        const { subsetter, codec } = yield* Subset;
+const decodePlan = Schema.decodeEffect(FontFace.SubsetPlan);
+const FontSubset = Effect.gen(function* () {
+    const subsetter = yield* Effect.tryPromise({ try: () => Subsetter.instantiate(), catch: TypesettingError.from({ _tag: 'Unsupported' }, 'HarfBuzz subsetter') });
+    const codec = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => createWoff2Codec(), catch: TypesettingError.from({ _tag: 'Unsupported' }, 'WOFF2 encoder') }));
+    return Effect.fnUntraced(function* (face: FontFace, given: (typeof FontFace.SubsetPlan)['Encoded']) {
+        const plan = yield* decodePlan(given);
         const subject = face.name();
         const tables = new Set(face.font.face.tableTags());
         const sfnt = yield* Effect.scoped(
             Effect.gen(function* () {
                 const source = yield* Effect.acquireDisposable(Effect.sync(() => subsetter.createFace(face.sfnt.data, face.sfnt.index)));
-                const input = yield* Effect.acquireDisposable(Effect.fromOption(Option.fromUndefinedOr(subsetter.createInput()), () => TypographyError.of({ _tag: 'Unsupported' }, subject)));
+                const input = yield* Effect.acquireDisposable(Effect.fromOption(Option.fromUndefinedOr(subsetter.createInput()), () => TypesettingError.of({ _tag: 'Unsupported' }, subject)));
                 const unicodes = input.set(SubsetSets.UNICODE);
                 const glyphs = input.set(SubsetSets.GLYPH_INDEX);
                 const features = input.set(SubsetSets.LAYOUT_FEATURE_TAG);
                 const drops = input.set(SubsetSets.DROP_TABLE_TAG);
                 const kept = Record.map(SHAPED, (tags) => tags.filter((tag) => tables.has(tag)));
                 const passed = Record.values(kept).flat();
-                Unicodes.match(plan.unicodes, {
+                Match.valueTags(plan.unicodes, {
                     All: () => unicodes.invert(),
                     Text: ({ text }) => {
                         const buffer = new Buffer();
@@ -63,7 +45,7 @@ class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
                     },
                     Set: ({ codePoints }) => unicodes.add(codePoints),
                 });
-                yield* Array.isArrayNonEmpty(kept.substitution) && !Unicodes.guards.Text(plan.unicodes)
+                yield* Array.isArrayNonEmpty(kept.substitution) && plan.unicodes._tag !== 'Text'
                     ? Effect.sync(() => {
                           glyphs.clear();
                           glyphs.invert();
@@ -72,7 +54,7 @@ class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
                       })
                     : Effect.void;
                 glyphs.add(plan.glyphs);
-                Features.match(plan.features, {
+                Match.valueTags(plan.features, {
                     Default: ({ added }) => features.add(added),
                     Retain: () => {
                         features.clear();
@@ -89,59 +71,19 @@ class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
                     Record.toEntries(plan.axes),
                     ([tag, axis]) =>
                         Effect.filterOrFail(
-                            Effect.sync(() => Axis.match(axis, { Pinned: ({ value }) => input.pinAxisLocation(source, tag, value), Range: (range) => input.setAxisRange(source, tag, Option.getOrUndefined(range.min), Option.getOrUndefined(range.max), Option.getOrUndefined(range.default)) })),
+                            Effect.sync(() => Match.valueTags(axis, { Pinned: ({ value }) => input.pinAxisLocation(source, tag, value), Range: (range) => input.setAxisRange(source, tag, Record.map(Struct.pick(range, ['min', 'default', 'max']), Option.getOrUndefined)) })),
                             Function.identity,
-                            () => TypographyError.of({ _tag: 'Unsupported' }, `${String.trimEnd(tag)} axis of ${subject}`),
+                            () => TypesettingError.of({ _tag: 'Unsupported' }, `${String.trimEnd(tag)} axis of ${subject}`),
                         ),
                     { discard: true },
                 );
-                return yield* Effect.fromOption(Option.fromUndefinedOr(subsetter.subset(source, input)), () => TypographyError.of({ _tag: 'Unsupported' }, subject));
+                return yield* Effect.fromOption(Option.fromUndefinedOr(source.subset(input)), () => TypesettingError.of({ _tag: 'Unsupported' }, subject));
             }),
         );
-        return yield* Effect.try({ try: () => CONTAINERS[plan.container](sfnt, codec), catch: TypographyError.from({ _tag: 'Unsupported' }, `${plan.container} encoding of ${subject}`) });
+        return yield* Effect.try({ try: () => CONTAINERS[plan.container](sfnt, codec), catch: TypesettingError.from({ _tag: 'Unsupported' }, `${plan.container} encoding of ${subject}`) });
     });
-    static readonly slices = (face: Face) => {
-        const codePoints = Array.fromIterable(face.codePoints);
-        const owners = [
-            ...new Set(
-                codePoints
-                    .values()
-                    .filter((codePoint) => LETTERS.contains(GeneralCategory.forChar(codePoint)))
-                    .map((codePoint) => Script.forChar(codePoint)),
-            ).difference(SHARED),
-        ].flatMap((script) =>
-            Option.fromNullishOr(script.shortName()).pipe(
-                Option.map((code) => ({ code, value: script.toIntegerValue() })),
-                Option.toArray,
-            ),
-        );
-        const shared = Option.toArray(Option.fromNullishOr(Script.Common.shortName()));
-        return Record.collect(
-            Array.groupBy(
-                codePoints.flatMap((codePoint) => {
-                    const held = owners.flatMap(({ value, code }) => (EXTENSIONS.hasScript(codePoint, value) ? [code] : []));
-                    return (Array.isArrayNonEmpty(held) ? held : shared).map((script) => ({ script, codePoint }));
-                }),
-                Struct.get('script'),
-            ),
-            (script, held) => {
-                const points = Array.map(held, Struct.get('codePoint'));
-                return {
-                    script,
-                    unicodeRange: Array.groupWith(
-                        Array.map(points, (codePoint, position) => ({ codePoint, run: codePoint - position })),
-                        (left, right) => left.run === right.run,
-                    )
-                        .map((run) => [Array.headNonEmpty(run).codePoint, Array.lastNonEmpty(run).codePoint].map((point) => point.toString(16).toUpperCase().padStart(4, '0')))
-                        .map(([first, last]) => (first === last ? `U+${first}` : `U+${first}-${last}`))
-                        .join(', '),
-                    codePoints: points,
-                };
-            },
-        );
-    };
-}
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Subset };
+export { FontSubset };

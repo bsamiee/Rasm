@@ -1,0 +1,12 @@
+language: swift
+severity: error
+utils:
+    limited: { all: [{ matches: { swift-labelled-call: { label: { regex: '^on$' }, value: { regex: '' } } } }, { has: { nthChild: 1, kind: navigation_expression, regex: '\.run$' } }] }
+rule:
+    pattern: $WAIT
+    not: { inside: { stopBy: { kind: function_declaration }, any: [{ matches: limited }, { kind: call_expression, has: { nthChild: 1, any: [{ matches: limited }, { kind: 'try_expression, await_expression', has: { field: expr, stopBy: { not: { kind: await_expression } }, matches: limited } }] } }] } }
+    any:
+        - { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, regex: '\.waitUntil(?:Completed|Scheduled)$' } }
+        - matches: { swift-labelled-call: { label: { regex: '^timeoutMS$' }, value: { regex: '^(?:U?Int(?:64)?)?\.max$' } } }
+          has: { nthChild: 1, kind: navigation_expression, regex: '\.wait$' }
+message: '`$WAIT` blocks its thread until the GPU answers, and a command that never ends leaves its caller waiting for good. Await a completion handler under a deadline (`addCompletedHandler`, `MTL4CommitOptions.addFeedbackHandler`), call `wait(untilSignaledValue:timeoutMS:)` with a time, or stand the wait in the closure of a schedule that answers its caller at a limit (`run(on:)`)'

@@ -1,10 +1,14 @@
-import { Schema, SchemaTransformation, Struct } from 'effect';
+import { Option, Schema, Tuple } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Kinds = Schema.TaggedUnion({
-    Standard: {
-        type: Schema.Literals([
+type Role = typeof Role.Type;
+
+const decodeHeading = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['H', Schema.Int]));
+
+const Role = Object.assign(
+    Schema.Union([
+        Schema.Literals([
             'Document',
             'DocumentFragment',
             'Part',
@@ -57,18 +61,10 @@ const Kinds = Schema.TaggedUnion({
             'BibEntry',
             'Code',
         ]),
-    },
-    Heading: { level: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) },
-});
-
-type Role = typeof Role.Type;
-
-const Role = Object.assign(Kinds, {
-    Name: Schema.Union([
-        Kinds.cases.Standard.fields.type.pipe(Schema.decodeTo(Kinds.cases.Standard, SchemaTransformation.transform({ decode: (type) => ({ _tag: 'Standard', type }) as const, encode: Struct.get('type') }))),
-        Schema.TemplateLiteralParser(['H', Kinds.cases.Heading.fields.level]).pipe(Schema.decodeTo(Kinds.cases.Heading, SchemaTransformation.transform({ decode: ([, level]) => ({ _tag: 'Heading', level }) as const, encode: ({ level }) => ['H', level] as const }))),
+        Schema.TemplateLiteral(['H', Schema.Int.check(Schema.isGreaterThan(0))]),
     ]),
-});
+    { level: (role: string): Option.Option<number> => Option.map(decodeHeading(role), Tuple.get(1)) },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

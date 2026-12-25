@@ -2,16 +2,17 @@ import { assert, describe, it } from '@effect/vitest';
 import { IconFamily } from '@rasm/iconography/family';
 import { Master } from '@rasm/iconography/source/master';
 import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
-import { Array, Effect, Option, Record, Struct } from 'effect';
+import { Array, Effect, Option, Predicate, Record, Result, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const icons = Record.map((svg: string) => Effect.map(Master.parse(svg), (master) => IconFamily.of(master)));
+const descendants = (element: Xml.Element): readonly Xml.Element[] => [element, ...element.children.flatMap((child) => (Predicate.isString(child) ? [] : descendants(child)))];
 
-const drawn = Effect.fnUntraced(function* (drawings: Record.ReadonlyRecord<string, string>, options?: Parameters<typeof SpriteSheet.build>[1]) {
-    const sheet = yield* SpriteSheet.build(yield* Effect.all(icons(drawings)), options);
-    return { ...sheet, elements: Master.descendants(yield* Xml.parse(sheet.svg, { namespaces: 'strict' }).pipe(Effect.fromResult, Effect.orDie)) };
+const drawn = Effect.fnUntraced(function* (drawings: Record.ReadonlyRecord<string, string>, options?: Parameters<typeof SpriteSheet.create>[1]) {
+    const icons = yield* Effect.all(Record.map(drawings, (svg) => Effect.fromResult(IconFamily.parse(svg))));
+    const sheet = yield* SpriteSheet.create(icons, options);
+    return { ...sheet, elements: descendants(Result.getOrThrow(Xml.parse(sheet.svg, { namespaces: 'strict' }))) };
 });
 
 const attributesOf = (elements: readonly Xml.Element[], name: string) => elements.filter(({ localName }) => localName === name).map(Struct.get('attributes'));
@@ -98,6 +99,42 @@ describe(SpriteSheet, () => {
         Effect.fnUntraced(function* () {
             const [inline, served] = yield* Effect.all([drawn({ mark: BLUE }), drawn({ mark: BLUE }, { url: '/icons.svg' })]);
             assert.deepStrictEqual([inline.symbols['mark']?.href, served.symbols['mark']?.href], ['#mark', '/icons.svg#mark']);
+        }),
+    );
+
+    it.effect(
+        'leaves out what runs a script, and keeps attributes a rule selects by',
+        Effect.fnUntraced(function* () {
+            const { elements } = yield* drawn({ mark: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" onclick="boom()" data-state="on"><script>boom()</script><a href="javascript:boom()"><rect onload="boom()" data-part="lid"/></a></svg>' });
+            const contents = elements.filter(({ localName }) => localName !== 'svg').map(({ localName, attributes }) => ({ localName, attributes: Struct.omit(attributes, ['id', 'viewBox']) }));
+            assert.deepStrictEqual(contents, [
+                { localName: 'symbol', attributes: { 'data-state': 'on' } },
+                { localName: 'a', attributes: {} },
+                { localName: 'rect', attributes: { 'data-part': 'lid' } },
+            ]);
+        }),
+    );
+
+    it.effect(
+        'draws each icon from the optical size its width asks for, the largest without one',
+        Effect.fnUntraced(function* () {
+            const parseSquare = (side: number) => Master.parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}"/>`);
+            const mark = yield* Effect.fromResult(Result.map(Result.all([parseSquare(16), parseSquare(24)]), ([small, large]) => IconFamily.of(small, large)));
+            const [small, largest] = yield* Effect.all([SpriteSheet.create({ mark }, { targetWidth: 16 }), SpriteSheet.create({ mark })]);
+            assert.deepStrictEqual(
+                [small, largest].map(({ symbols }) => symbols['mark']?.viewBox),
+                [
+                    [0, 0, 16, 16],
+                    [0, 0, 24, 24],
+                ],
+            );
+        }),
+    );
+
+    it.effect(
+        'refuses a sheet of no icons',
+        Effect.fnUntraced(function* () {
+            assert.deepStrictEqual((yield* Effect.flip(drawn({}))).reason, { _tag: 'Missing', names: ['symbol'] });
         }),
     );
 

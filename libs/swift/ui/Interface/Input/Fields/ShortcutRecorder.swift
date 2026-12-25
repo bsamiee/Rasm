@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Color
 internal import Concurrency
 internal import CoreGraphics
 public import Foundation
@@ -83,9 +84,10 @@ private enum ShortcutDestination {
         var candidate: PhysicalShortcut?
     }
 
-    @ObservationIgnored private var monitors: (monitor: EventMonitor, suspension: GlobalHotKey.Suspension, center: CommandCenter?)?
+    @ObservationIgnored private var monitors: (monitor: EventMonitor, suspensions: (GlobalHotKey.Suspension, SystemShortcut.Suspension), center: CommandCenter?)?
     private var capture: Capture?
     private(set) var validation: ShortcutRecorderValidation = .valid
+    private(set) var isRefused = false
 
     isolated deinit { stop() }
 
@@ -93,35 +95,38 @@ private enum ShortcutDestination {
 
     var preview: String? {
         capture.flatMap { state in
-            let preview = state.candidate.map(ShortcutDisplayFormatter.format) ?? ShortcutDisplayFormatter.modifierPrefix(for: state.keys.modifiers)
+            let preview = state.candidate.map(ShortcutDisplayFormatter.format) ?? CGEventFlags(state.keys.modifiers).modifiers.symbols
             return preview.isEmpty ? nil : preview
         }
     }
 
-    private var canMonitor: Bool { RunLoop.current.currentMode != .eventTracking && !isSecureInputEnabled() }
+    private var canMonitor: Bool { RunLoop.current.currentMode != .eventTracking }
 
     func start(windowNumber: Int, destination: ShortcutDestination, requiresPrimaryModifier: Bool, commandCenter: CommandCenter?) {
         stop()
-        switch canMonitor ? windowNumber : nil {
-        case let targetWindow?:
+        let window = NSApp.window(withWindowNumber: windowNumber)
+        window?.makeKey()
+        isRefused = window?.isKeyWindow != true
+        switch canMonitor && !isRefused {
+        case true:
             let monitor = EventMonitor.local(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
                 switch self {
                 case let session? where !session.canMonitor:
                     session.stop()
                     return event
-                case let session? where event.windowNumber == targetWindow: return session.receive(event, destination: destination, requiresPrimaryModifier: requiresPrimaryModifier) ? nil : event
+                case let session? where event.windowNumber == windowNumber: return session.receive(event, destination: destination, requiresPrimaryModifier: requiresPrimaryModifier) ? nil : event
                 default: return event
                 }
             }
-            switch monitor.isActive ? monitor : nil {
-            case let installed?:
+            switch monitor.isActive {
+            case true:
                 commandCenter?.setShortcutSuspended(true, by: self)
-                monitors = (installed, GlobalHotKey.Suspension(), commandCenter)
+                monitors = (monitor, (GlobalHotKey.Suspension(), SystemShortcut.Suspension()), commandCenter)
                 capture = Capture(keys: PhysicalKeys(modifiers: PhysicalKeys.heldModifiers))
                 validation = .valid
-            case nil: ()
+            case false: ()
             }
-        case nil: ()
+        case false: ()
         }
     }
 
@@ -191,7 +196,7 @@ private enum ShortcutDestination {
         let primaryFlags: NSEvent.ModifierFlags = [.command, .control, .option]
         let needsModifier = requiresPrimaryModifier && candidate.modifiers.isDisjoint(with: primaryFlags) && !candidate.keyCodes.allSatisfy(ShortcutDisplayFormatter.isFunctionKey)
         let reserved: Set<SystemShortcut> =
-            switch Result(catching: { () throws(KeyboardError) in try KeyboardLayout.reservedShortcuts }) {
+            switch Result(catching: { () throws(KeyboardError) in try SystemShortcut.reserved }) {
             case .success(let shortcuts): shortcuts
             case .failure: []
             }
@@ -234,22 +239,8 @@ public struct ShortcutRecorder: View {
     ) { self.init(title, destination: .system(shortcut, validate), requiresPrimaryModifier: requiresPrimaryModifier) }
 
     public init(
-        _ title: LocalizedStringResource, shortcut: Binding<PhysicalShortcut?>, requiresPrimaryModifier: Bool = true, validate: (@MainActor (SystemShortcut) -> ShortcutRecorderValidation)? = nil,
-        validateChord: (@MainActor (PhysicalShortcut) -> ShortcutRecorderValidation)? = nil
-    ) {
-        self.init(
-            title,
-            destination: .physical(shortcut) { physical in
-                let chordOutcome = validateChord?(physical) ?? .valid
-                let systemOutcome = physical.systemShortcut.map { validate?($0) ?? .valid } ?? .valid
-                return switch (chordOutcome, systemOutcome) {
-                case (.requiresModifier, _), (.reservedBySystem, _): chordOutcome
-                case (_, .requiresModifier), (_, .reservedBySystem): systemOutcome
-                case (.conflict, _): chordOutcome
-                case (.valid, _): systemOutcome
-                }
-            }, requiresPrimaryModifier: requiresPrimaryModifier)
-    }
+        _ title: LocalizedStringResource, shortcut: Binding<PhysicalShortcut?>, requiresPrimaryModifier: Bool = true, validate: (@MainActor (PhysicalShortcut) -> ShortcutRecorderValidation)? = nil
+    ) { self.init(title, destination: .physical(shortcut, validate), requiresPrimaryModifier: requiresPrimaryModifier) }
 
     public var body: some View {
         _ = layoutGeneration
@@ -269,15 +260,12 @@ public struct ShortcutRecorder: View {
             } label: {
                 display.font(theme.typography.code).foregroundStyle(theme.colors[recording ? .accent : label == nil ? .secondary : .primary]).padding(.horizontal, theme.spacing.sm)
             }.buttonStyle(.plain).focused($isFocused).focusEffectDisabled().accessibilityLabel(Text(title)).accessibilityValue(display).accessibilityHint(
-                recording ? Text("Press a shortcut or Escape to cancel", bundle: .module) : Text("Activate to record a shortcut", bundle: .module))
+                recording ? Text(.pressAShortcutOrEscapeToCancel) : Text(.activateToRecordAShortcut))
 
-            switch (recording, label) {
-            case (false, _?): FieldClearButton(label: LocalizedStringResource("Clear shortcut", bundle: .module)) { session.clear(destination) }
-            default: EmptyView()
-            }
-        }.modifier(FieldChromeModifier(validation: session.validation.fieldValidation, isFocused: isFocused || recording, alwaysShowsFocus: recording, pointerStyle: nil)).task {
-            await KeyboardLayout.inputSourceChanges().forEach { _ in layoutGeneration &+= 1 }
-        }.observeWindow(onEvent: { event, _ in
+            FieldClearButton(LocalizedStringResource.clearShortcut, isVisible: !recording && label != nil) { session.clear(destination) }
+        }.fieldFrame(isActive: recording, pointerStyle: nil).fieldValidation(
+            session.isRefused ? .invalid(Text("This window cannot take the keyboard.", bundle: .module)) : session.validation.fieldValidation
+        ).task { await KeyboardLayout.inputSourceChanges().forEach { _ in layoutGeneration &+= 1 } }.observeWindow(onEvent: { event, _ in
             switch event {
             case .resignedKey, .applicationDeactivated, .willClose, .miniaturized: session.stop()
             default: ()
@@ -293,31 +281,18 @@ public struct ShortcutRecorder: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 enum ShortcutDisplayFormatter: Sendable {
-    private static let modifierOrder: [(layout: Keyboard::Modifier, event: NSEvent.ModifierFlags, swiftUI: EventModifiers?, symbol: String)] = [
-        (.control, .control, .control, "⌃"), (.option, .option, .option, "⌥"), (.shift, .shift, .shift, "⇧"), (.command, .command, .command, "⌘"), (.function, .function, nil, "fn")
-    ]
-
     private static let specialSymbols: [CGKeyCode: (label: String, isFunctionKey: Bool)] = Dictionary(
         uniqueKeysWithValues: Key.Special.allCases.map { special in (special.codes.key, specialDisplay(for: special)) })
 
-    static func modifierPrefix(for modifiers: Set<Keyboard::Modifier>) -> String { modifierOrder.compactMap { entry in modifiers.contains(entry.layout) ? entry.symbol : nil }.joined() }
+    static let equivalents: [KeyEquivalent: Key.Special] = [
+        .return: .return, .tab: .tab, .space: .space, .delete: .delete, .backspace: .delete, .deleteForward: .forwardDelete, .escape: .escape, .clear: .clear, .home: .home, .end: .end,
+        .pageUp: .pageUp, .pageDown: .pageDown, .leftArrow: .left, .rightArrow: .right, .upArrow: .up, .downArrow: .down
+    ]
 
-    static func modifierPrefix(for flags: NSEvent.ModifierFlags) -> String {
-        let normalized = PhysicalShortcut.normalizedModifiers(flags)
-        return modifierOrder.compactMap { entry in normalized.contains(entry.event) ? entry.symbol : nil }.joined()
-    }
-
-    static func modifierPrefix(for modifiers: EventModifiers) -> String {
-        modifierOrder.compactMap { entry in entry.swiftUI.flatMap { flag in modifiers.contains(flag) ? entry.symbol : nil } }.joined()
-    }
-
-    @MainActor static func keyLabel(for keyCode: CGKeyCode, charactersIgnoringModifiers: String? = nil) -> String {
-        specialSymbols[keyCode]?.label
-            ?? (charactersIgnoringModifiers ?? CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true).flatMap(NSEvent.init(cgEvent:))?.charactersIgnoringModifiers).flatMap {
-                candidate in
-                let label = candidate.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                return label.isEmpty ? nil : label
-            } ?? String(localized: "Key \(keyCode)", bundle: .module)
+    @MainActor static func keyLabel(for keyCode: CGKeyCode) -> String {
+        let printed = KeyboardLayout.current(from: .asciiCapable)?.legend(for: keyCode)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return specialSymbols[keyCode]?.label ?? printed.flatMap { label in label.isEmpty ? nil : Key.keypad.contains(keyCode) ? "\(label)\u{20E3}" : label }
+            ?? String(localized: "Key \(Int(keyCode))", bundle: .module)
     }
 
     @MainActor static func format(_ shortcut: SystemShortcut) -> String { format(shortcut.chord) }
@@ -329,15 +304,24 @@ enum ShortcutDisplayFormatter: Sendable {
             case .character(let character): String(character).uppercased()
             case .code(let code): keyLabel(for: code)
             }
-        return modifierPrefix(for: chord.modifiers) + key
+        return chord.modifiers.symbols + key
     }
 
     @MainActor static func format(_ shortcut: PhysicalShortcut) -> String {
         let keys = shortcut.keyCodes.sorted().map { code in keyLabel(for: CGKeyCode(code)) }.joined(separator: "+")
-        return modifierPrefix(for: shortcut.modifiers) + keys
+        return CGEventFlags(shortcut.modifiers).modifiers.symbols + keys
     }
 
-    static func format(_ shortcut: KeyboardShortcut) -> String { modifierPrefix(for: shortcut.modifiers) + String(shortcut.key.character).uppercased() }
+    @MainActor static func format(_ shortcut: CommandShortcut) -> String {
+        switch shortcut {
+        case .keyboard(let shortcut): format(shortcut)
+        case .physical(let shortcut): format(shortcut)
+        }
+    }
+
+    static func format(_ shortcut: KeyboardShortcut) -> String {
+        shortcut.modifiers.modifiers.symbols + (equivalents[shortcut.key].map { special in specialDisplay(for: special).label } ?? String(shortcut.key.character).uppercased())
+    }
 
     fileprivate static func isFunctionKey(_ keyCode: CGKeyCode) -> Bool { specialSymbols[keyCode]?.isFunctionKey == true }
 
@@ -346,7 +330,7 @@ enum ShortcutDisplayFormatter: Sendable {
         case .return: ("↩", false)
         case .enter: ("⌤", false)
         case .tab: ("⇥", false)
-        case .space: (String(localized: "Space", bundle: .module), false)
+        case .space: (String(localized: LocalizedStringResource.space), false)
         case .delete: ("⌫", false)
         case .forwardDelete: ("⌦", false)
         case .escape: ("⎋", false)
@@ -364,6 +348,10 @@ enum ShortcutDisplayFormatter: Sendable {
         case .eisu: ("英数", false)
         case .kana: ("かな", false)
         case .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12, .f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20: (special.rawValue.uppercased(), true)
+        case .missionControl: (String(localized: LocalizedStringResource.missionControl), false)
+        case .spotlight: (String(localized: LocalizedStringResource.spotlight), false)
+        case .dictation: (String(localized: LocalizedStringResource.dictation), false)
+        case .doNotDisturb: (String(localized: LocalizedStringResource.doNotDisturb), false)
         case .globe: ("🌐", false)
         case .fn: ("fn", false)
         case .capsLock: ("⇪", false)

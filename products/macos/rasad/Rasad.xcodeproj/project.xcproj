@@ -14,7 +14,7 @@
     },
   ],
   "files": [
-    { "path": "../../../libs/typescript/macos/darwin/sdk/libDarwinExports.dylib", "target-membership": [ { "build-phase": "Rasad/copy/Embed Libraries", "code-sign-on-copy": true } ] },
+    { "path": "../../../libs/typescript/macos/darwin/native/libDarwinExports.dylib", "target-membership": [ { "build-phase": "Rasad/copy/Embed Libraries", "code-sign-on-copy": true } ] },
     { "path": "../../../.artifacts/swift/Rasad/AppIcon.icon", "target-membership": [ "Rasad/resources" ] },
     { "path": "../../../.artifacts/vite/@rasm/rasad/Rasad Server", "target-membership": [ "Rasad/copy/Embed Server" ] },
     { "path": "<PROJECT>/../../../.config/xcode/app.xcconfig" },

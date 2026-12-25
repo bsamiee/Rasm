@@ -1,74 +1,113 @@
 import AppKit
-import Applications
 import CasePathsCore
+import CustomDump
 import Foundation
 import TestSupport
 import Testing
 
+@testable import Applications
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func writePlist(_ dictionary: [String: Any], to url: URL) throws {
-    let data = try PropertyListSerialization.data(fromPropertyList: dictionary, format: .xml, options: 0)
-    try data.write(to: url)
+private struct Claim: Codable, Equatable {
+    let server: String
+    let scope: String
+}
+
+private struct Facts: Equatable {
+    let identifier: String
+    let name: String
+    let version: String?
+    let build: String?
+    let policy: NSApplication.ActivationPolicy
+    let schemes: [String]?
+    let extensions: [[String]]?
+    let intents: [String]
+    let title: String?
+}
+
+private func write(_ plist: [String: Any], to file: URL) throws {
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: file)
+}
+
+private func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, information: [String] = ["Contents", "Info.plist"]) throws -> URL {
+    let bundle = folder.appending(component: "\(name).app", directoryHint: .isDirectory)
+    try write(
+        ["CFBundleIdentifier": "com.example.\(name.lowercased())", "CFBundlePackageType": "APPL"].merging(plist) { _, stated in stated },
+        to: information.reduce(bundle) { joined, next in joined.appending(component: next) })
+    return bundle
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.temporaryDirectory) struct InstallationTests {
-    @Test func readsBundleMetadataDocumentTypesURLSchemesAndEmbeddedAppIntents() throws {
-        let bundle = try #require(TemporaryDirectory.current).appending(component: "Fixture.app", directoryHint: .isDirectory)
-        let contents = bundle.appending(component: "Contents", directoryHint: .isDirectory)
-        let resources = contents.appending(component: "Resources", directoryHint: .isDirectory)
-        let intentsDir = resources.appending(component: "Metadata.appintents", directoryHint: .isDirectory)
-        let frameworks = contents.appending(component: "Frameworks", directoryHint: .isDirectory)
-        let helperFramework = frameworks.appending(component: "HelperKit.framework", directoryHint: .isDirectory)
-        let helperIntents = helperFramework.appending(components: "Resources", "Metadata.appintents", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: intentsDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: helperIntents, withIntermediateDirectories: true)
+@Suite(.temporaryFolder) struct InstallationTests {
 
-        let info: [String: Any] = [
-            "CFBundleIdentifier": "com.rasm.fixture", "CFBundleName": "Fixture", "CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "45", "LSUIElement": true,
-            "AutomationServerClaim": ["prefixes": ["com.rasm."], "server": "fixture", "scope": "all"], "CFBundleURLTypes": [["CFBundleURLSchemes": ["rasm-fix", "rasm-fix"]]],
-            "CFBundleDocumentTypes": [["CFBundleTypeRole": "Editor", "LSItemContentTypes": ["com.rasm.doc"]]],
-            "UTExportedTypeDeclarations": [["UTTypeIdentifier": "com.rasm.doc", "UTTypeTagSpecification": ["public.filename-extension": ["RASM", "rasm"]]]]
+    // --- [READING]
+
+    @Test func readsWhatABundleStates() throws {
+        let types: [[String: Any]] = [["UTTypeIdentifier": "com.example.doc", "UTTypeTagSpecification": ["public.filename-extension": ["FIX", "fix"]]]]
+        let bundle = try application(
+            "Fixture",
+            [
+                "CFBundleName": "Fixture", "CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "45", "LSUIElement": true, "ServerClaim": ["server": "fixture", "scope": "all"],
+                "CFBundleURLTypes": [["CFBundleURLSchemes": ["fix", "fix"]]], "CFBundleDocumentTypes": [["CFBundleTypeRole": "Editor", "LSItemContentTypes": ["com.example.doc"]]],
+                "UTExportedTypeDeclarations": types
+            ], in: TemporaryFolder.current.url)
+        let intents: [([String], String)] = [
+            (["Resources", "Metadata.appintents", "extract.actionsdata"], #"{"actions":{"run":{"identifier":"run","title":{"key":"Run"},"openAppWhenRun":true,"parameters":[]}}}"#),
+            (["Resources", "Metadata.appintents", "extract.packagedata"], #"{"includes":["9HelperKit"]}"#),
+            (
+                ["Frameworks", "HelperKit.framework", "Resources", "Metadata.appintents", "extract.actionsdata"],
+                #"{"actions":{"inspect":{"identifier":"inspect","openAppWhenRun":false,"parameters":[]}}}"#
+            )
         ]
-        try writePlist(info, to: contents.appending(component: "Info.plist"))
-
-        let appActions = #"{"actions":{"run":{"identifier":"run","title":{"key":"Run"},"openAppWhenRun":true,"parameters":[{"name":"target","isOptional":false}]}}}"#
-        try Data(appActions.utf8).write(to: intentsDir.appending(component: "extract.actionsdata"))
-        let packageData = #"{"includes":["9HelperKit"]}"#
-        try Data(packageData.utf8).write(to: intentsDir.appending(component: "extract.packagedata"))
-
-        let helperActions = #"{"actions":{"inspect":{"identifier":"inspect","openAppWhenRun":false,"parameters":[]}}}"#
-        try Data(helperActions.utf8).write(to: helperIntents.appending(component: "extract.actionsdata"))
-
-        let installation = try Installation(at: bundle)
-        let matchesMetadata =
-            installation.identifier == "com.rasm.fixture" && installation.bundleName == "Fixture" && installation.version == "1.2.3" && installation.build == "45"
-            && installation.activationPolicy == .accessory && installation.urlSchemes == ["rasm-fix"] && installation.documentTypes?.map(\.role) == ["Editor"]
-            && installation.documentTypes?.map(\.extensions) == [["rasm"]]
-        #expect(matchesMetadata)
-
-        struct Claim: Decodable, Equatable {
-            let server: String
-            let scope: String
+        try intents.forEach { path, text in
+            let file = path.reduce(bundle.appending(component: "Contents")) { joined, next in joined.appending(component: next) }
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
         }
-        let claim = try installation.infoPlistValue(Claim.self, forKey: "AutomationServerClaim")
-        let intents = try installation.appIntents
-        let matchesDetails = claim == Claim(server: "fixture", scope: "all") && intents.map(\.identifier) == ["run", "inspect"] && intents.first?.title == "Run"
-        #expect(matchesDetails)
-
-        let mismatch = NSPredicate(format: "%K == %@", NSMetadataItemCFBundleIdentifierKey, "com.other.app")
-        let error = #expect(throws: ApplicationError.self) { try Installation(at: bundle, matching: mismatch) }
-        let outsideScope = error?.reason.is(\.outsideScope) == true
-        #expect(outsideScope)
+        let installation = try Installation(at: bundle)
+        let facts = try Facts(
+            identifier: installation.identifier, name: installation.name, version: installation.version, build: installation.build, policy: installation.activationPolicy,
+            schemes: installation.urlSchemes, extensions: installation.documentTypes?.map(\.extensions), intents: installation.appIntents.map(\.identifier), title: installation.appIntents.first?.title
+        )
+        expectNoDifference(
+            facts,
+            Facts(
+                identifier: "com.example.fixture", name: "Fixture", version: "1.2.3", build: "45", policy: .accessory, schemes: ["fix"], extensions: [["fix"]], intents: ["run", "inspect"],
+                title: "Run"))
+        expectNoDifference(try installation.infoPlistValue(Claim.self, forKey: "ServerClaim"), Claim(server: "fixture", scope: "all"))
     }
 
-    @Test func throwsAbsentWhenBundleHasNoInfoPlist() throws {
-        let bundle = try #require(TemporaryDirectory.current).appending(component: "Fixture.app", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: bundle.appending(component: "Contents", directoryHint: .isDirectory), withIntermediateDirectories: true)
-        let error = #expect(throws: ApplicationError.self) { try Installation(at: bundle) }
-        let absent = error?.reason.is(\.absent) == true
-        #expect(absent)
+    @Test func readsAnApplicationWrappedForAnotherDevice() throws {
+        let folder = try TemporaryFolder.current.url
+        let wrapped = try application("Reader", in: folder.appending(component: "Reader.app").appending(component: "Wrapper"), information: ["Info.plist"])
+        try FileManager.default.createSymbolicLink(at: folder.appending(component: "Reader.app").appending(component: "WrappedBundle"), withDestinationURL: wrapped)
+        expectNoDifference(try Installation(at: folder.appending(component: "Reader.app")).identifier, "com.example.reader")
+    }
+
+    @Test(arguments: [("café", true), ("CAFE", true), ("Coffee.app", true), ("tea", false)]) func findsAnApplicationByItsNameOrItsFile(text: String, found: Bool) throws {
+        let bundle = try application("Coffee", ["CFBundleDisplayName": "Café"], in: TemporaryFolder.current.url)
+        #expect(try Installation(at: bundle).isNamed(text) == found)
+    }
+
+    @Test func refusesABundleWithoutAnInfoPlist() throws {
+        let bundle = try TemporaryFolder.current.url.appending(component: "Empty.app", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: bundle.appending(component: "Contents"), withIntermediateDirectories: true)
+        #expect(throws: ApplicationError.absent) { try Installation(at: bundle) }
+    }
+
+    // --- [LISTING]
+
+    @Test func namesTheFolderASearchCannotRead() async throws {
+        let folder = try TemporaryFolder.current.url
+        let readable = try application("Readable", in: folder)
+        let closed = folder.appending(component: "Closed", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: closed, withIntermediateDirectories: false, attributes: [.posixPermissions: 0])
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed.path(percentEncoded: false)) }
+        let found = await Installation.applicationsOnDisk(in: [folder])
+        expectNoDifference(found.compactMap { entry in try? entry.get().lastPathComponent }, [readable.lastPathComponent])
+        expectNoDifference(found.compactMap { entry in entry[case: \.failure]?.url?.lastPathComponent }, ["Closed"])
     }
 }

@@ -1,6 +1,7 @@
 public import CoreImage
 internal import CoreImage.CIFilterBuiltins
 public import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import ShadingLayout
 
@@ -26,7 +27,7 @@ public enum ImageEdges: Sendable {
         filter.hysteresisPasses = hysteresisPasses ?? filter.hysteresisPasses
         return switch filter.outputImage {
         case let contours?: contours.cropped(to: source.extent)
-        case nil: throw .init(.renderFailed(nil))
+        case nil: throw .renderFailed(nil)
         }
     }
 
@@ -51,7 +52,7 @@ public enum ImageEdges: Sendable {
             let stages = try operators.enumerated().map { index, operation throws(RenderingError) in
                 let record = EdgeFoldParameters(strongest: strongest, first: index == 0 ? 1 : 0)
                 let prior = index == 0 ? response : totals[(index - 1) % 2]
-                return [try operation.pass(from: source, into: response), ImageGPU.kernel("edge_fold", into: totals[index % 2], reading: [response, prior], buffers: [.value(record)])]
+                return try operation.passes(from: source, into: response) + [ImageGPU.kernel("edge_fold", into: totals[index % 2], reading: [response, prior], buffers: [.value(record)])]
             }
             return stages.flatMap(\.self) + [ImageGPU.kernel("edge_response", into: target, reading: [totals[(stages.count - 1) % 2]], buffers: [.value(resolved)])]
         }
@@ -89,20 +90,12 @@ public enum ImageContours: Sendable {
         }
     }
 
-    public struct Stroke: Sendable {
+    @MemberwiseInit(.public) public struct Stroke: Sendable {
         public var marks: [Mark]
         public var color: SIMD4<Float>
         public var width: OutlineParameters
-        public var taper: ImageColorTable?
-        public var widthCoverage: (any MTLTexture)?
-
-        public init(marks: [Mark], color: SIMD4<Float>, width: OutlineParameters, taper: ImageColorTable? = nil, widthCoverage: (any MTLTexture)? = nil) {
-            self.marks = marks
-            self.color = color
-            self.width = width
-            self.taper = taper
-            self.widthCoverage = widthCoverage
-        }
+        public var taper: ImageColorTable? = nil
+        public var widthCoverage: (any MTLTexture)? = nil
     }
 
     public static func layers(_ strokes: [Stroke], depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {

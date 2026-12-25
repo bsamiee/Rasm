@@ -1,32 +1,24 @@
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
 public import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum PlatformImagePass: Sendable {
     private struct BounceHistory: Sendable {
-        struct Frame: Sendable {
-            let mean: any MTLTexture
-            let state: any MTLTexture
-            let distance: any MTLTexture
-            var eye: SIMD3<Float>
-        }
-
-        let frames: AlternatingFrames<Frame>
+        let light: TextureExchange
+        let position: any MTLTexture
         let sample: any MTLTexture
         let seeds: any MTLBuffer
     }
 
     public static func imagePyramid(
-        source: any MTLTexture, levels: Int, session: ComputeEffectSession, into graph: inout PassGraph, reduction: PyramidReduction = .average, pixelFormat: MTLPixelFormat = .rgba16Float
+        source: any MTLTexture, levels: Int = .max, session: ComputeEffectSession, into graph: inout PassGraph, reduction: MipPyramid.Reduction = .average, pixelFormat: MTLPixelFormat = .rgba16Float
     ) throws(RenderingError) -> any MTLTexture {
-        let pyramid = try session.pyramid(of: Self.self, width: source.width, height: source.height, pixelFormat: pixelFormat, levels: levels, in: &graph)
-        let base = pyramid.levels[0]
-        try base.validateField(inputs: [source], device: graph.commandQueue.device)
-        try EffectLibrary.encode(ImagePyramid.passes(of: source, into: pyramid.levels, reduction: reduction), into: &graph)
+        let pyramid = try session.pyramid(of: Self.self, width: source.width, height: source.height, pixelFormat: pixelFormat, levels: levels, in: graph)
+        let decode = source.pixelFormat.proceduralDepth ? "image_pyramid_depth" : "field_copy"
+        try EffectLibrary.encode(pyramid.passes(reducing: reduction) { base in EffectLibrary.pass(decode, textures: [base, source]) }, into: &graph)
         return pyramid.texture
     }
 
@@ -34,13 +26,13 @@ public enum PlatformImagePass: Sendable {
         depth: any MTLTexture, objectIDs: any MTLTexture, motion: any MTLTexture, reactive: any MTLTexture, inverseViewProjection: simd_float4x4, previousViewProjection: simd_float4x4,
         previousFromCurrent: [simd_float4x4], reactivity: [Float], into graph: inout PassGraph, currentJitterPixels: SIMD2<Float> = .zero
     ) throws(RenderingError) {
-        let device = graph.commandQueue.device
-        try motion.validateField(inputs: [depth, objectIDs, reactive], device: device, formats: [.rg16Float, .rg32Float])
-        try reactive.validateField(inputs: [depth, objectIDs], device: device, formats: [.r8Unorm, .r16Float, .r32Float])
+        try motion.requireExtent(of: [depth, objectIDs, reactive])
+        try motion.requireFormat(in: [.rg16Float, .rg32Float])
+        try reactive.requireFormat(in: [.r8Unorm, .r16Float, .r32Float])
         try RenderingError.require(objectIDs.pixelFormat == .r32Uint, .pixelFormat(objectIDs.pixelFormat))
         try RenderingError.require(
             previousFromCurrent.count == reactivity.count && UInt32(exactly: reactivity.count) != nil && currentJitterPixels.x.isFinite && currentJitterPixels.y.isFinite, .parameters)
-        let function = depth.pixelFormat.isDepth ? "frame_inputs_depth" : "frame_inputs"
+        let function = depth.pixelFormat.proceduralDepth ? "frame_inputs_depth" : "frame_inputs"
         let inputs = EffectLibrary.pass(
             function, textures: [motion, reactive, depth, objectIDs],
             buffers: [
@@ -58,9 +50,9 @@ public enum PlatformImagePass: Sendable {
             switch frame.reactiveMask {
             case let reactive? where !frame.motionIncludesJitter && frame.motionScale == SIMD2(repeating: 1) && frame.motion.width == frame.color.width && frame.motion.height == frame.color.height:
                 reactive
-            default: throw .init(.unmet(.parameters))
+            default: throw .unmet(.parameters)
             }
-        try frame.color.validateField(inputs: [frame.motion, reactive], device: graph.commandQueue.device)
+        try frame.color.requireExtent(of: [frame.motion, reactive])
         try frameInputs(
             depth: frame.depth, objectIDs: objectIDs, motion: frame.motion, reactive: reactive, inverseViewProjection: unjitteredInverseViewProjection,
             previousViewProjection: previousUnjitteredViewProjection, previousFromCurrent: previousFromCurrent, reactivity: reactivity, into: &graph, currentJitterPixels: frame.jitter)
@@ -68,11 +60,11 @@ public enum PlatformImagePass: Sendable {
     }
 
     public static func bounceLight(
-        lighting: any MTLTexture, position: any MTLTexture, normals: any MTLTexture, motion: any MTLTexture, destination: any MTLTexture, eye: SIMD3<Float>, frame: UInt32, radiusPixels: Float, radiusWorld: Float,
+        lighting: any MTLTexture, position: any MTLTexture, normals: any MTLTexture, motion: any MTLTexture, destination: any MTLTexture, frame: UInt32, radiusPixels: Float, radiusWorld: Float,
         positionTolerance: Float, session: ComputeEffectSession, into graph: inout PassGraph, historyWeight: Float = 0.86,
         reprojection: (objectIDs: any MTLTexture, previousFromCurrent: [simd_float4x4])? = nil
     ) throws(RenderingError) {
-        try destination.validateField(inputs: [lighting, position, normals, motion] + [reprojection?.objectIDs].compactMap(\.self), device: graph.commandQueue.device)
+        try destination.requireExtent(of: [lighting, position, normals, motion] + [reprojection?.objectIDs].compactMap(\.self))
         let transforms = reprojection?.previousFromCurrent ?? []
         try RenderingError.require(reprojection.map { $0.objectIDs.pixelFormat == .r32Uint } ?? true, .parameters)
         try RenderingError.require(UInt32(exactly: transforms.count) != nil, .capacity(transforms.count, limit: Int(UInt32.max)))
@@ -80,27 +72,22 @@ public enum PlatformImagePass: Sendable {
         let width = destination.width
         let height = destination.height
         let cache = try session.resources(of: BounceHistory.self, for: (width, height, radiusPixels, radiusWorld), in: graph) { allocator throws(RenderingError) in
-            try BounceHistory(
-                frames: AlternatingFrames { () throws(RenderingError) in
-                    BounceHistory.Frame(
-                        mean: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Mean"),
-                        state: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.State"),
-                        distance: try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Bounce.Distance"), eye: eye)
-                },
+            BounceHistory(
+                light: TextureExchange(
+                    try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.History"),
+                    try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Resolve")),
+                position: try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Bounce.WorldPosition"),
                 sample: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Sample"),
                 seeds: try allocator.seedArguments(MTLSize(width: width, height: height, depth: 1), label: "Bounce.Seeds"))
         }
-        let (held, next) = cache.frames.advance { $0.eye = eye }
+        let (previous, resolved) = graph.exchange(cache.light)
         let passes = [
-            EffectLibrary.seed("field_zero", arguments: cache.seeds, textures: [held.distance]),
+            EffectLibrary.seed("field_zero", arguments: cache.seeds, textures: [cache.position]),
             EffectLibrary.pass("bounce_light", textures: [cache.sample, lighting, position, normals], buffers: [.value(SIMD2(radiusPixels, radiusWorld)), .value(frame)]),
             EffectLibrary.pass(
-                "bounce_light_resolve",
-                textures: [destination, next.mean, next.state, next.distance, cache.sample, motion, position, held.mean, held.state, held.distance, reprojection?.objectIDs],
-                buffers: [
-                    .value(AccumulationParameters(historyWeight: historyWeight, response: 3)), .array(transforms.isEmpty ? [matrix_identity_float4x4] : transforms),
-                    .value(UInt32(transforms.count)), .value(positionTolerance), .value(eye), .value(held.eye)
-                ])
+                "bounce_light_resolve", textures: [destination, resolved, cache.sample, motion, position, previous, cache.position, reprojection?.objectIDs],
+                buffers: [.value(SIMD2(min(max(0, historyWeight), 1), positionTolerance)), .array(transforms.isEmpty ? [matrix_identity_float4x4] : transforms), .value(UInt32(transforms.count))]),
+            EffectLibrary.pass("field_copy", textures: [cache.position, position])
         ]
         try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds)
     }
@@ -111,9 +98,7 @@ public enum PlatformImagePass: Sendable {
         source: any MTLTexture, thumbnail: any MTLTexture, destination: any MTLTexture, weights: [Float], session: ComputeEffectSession, into graph: inout PassGraph,
         grid: SIMD3<UInt32> = SIMD3(16, 16, 8), strength: Float = 1, gainStops: ClosedRange<Float> = -8...8, thumbnailRadius: Float = 0.5, luminance: ClosedRange<Float> = 0...1
     ) throws(RenderingError) {
-        let device = graph.commandQueue.device
-        try destination.validateField(inputs: [source], device: device)
-        try destination.validateField(inputs: [thumbnail], device: device, matchingSize: false)
+        try destination.requireExtent(of: [source])
         try RenderingError.require(
             weights.count == learnedToneWeightCount && weights.allSatisfy(\.isFinite) && strength.isFinite && gainStops.lowerBound.isFinite && gainStops.upperBound.isFinite && thumbnailRadius.isFinite
                 && thumbnailRadius >= 0 && grid.x > 0 && grid.y > 0 && grid.z > 1 && luminance.lowerBound.isFinite && luminance.upperBound.isFinite
@@ -138,8 +123,11 @@ public enum PlatformImagePass: Sendable {
     }
 }
 
-extension AccumulationParameters {
-    internal init(historyWeight: Float, response: Float = 0, clip: Float = 1.25) {
-        self.init(interval: 1, halfLife: historyWeight < 1 ? -1 / log2(max(0, historyWeight)) : .infinity, response: response, clip: clip, certainty: 3, separation: 0, turn: .infinity)
+extension MTLPixelFormat {
+    fileprivate var proceduralDepth: Bool {
+        switch self {
+        case .depth16Unorm, .depth24Unorm_stencil8, .depth32Float, .depth32Float_stencil8: true
+        default: false
+        }
     }
 }

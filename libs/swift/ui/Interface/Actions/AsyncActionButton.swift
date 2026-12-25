@@ -1,6 +1,7 @@
-public import ConcurrencyExtras
+internal import Accessibility
+public import Color
 public import Foundation
-internal import Observation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,141 +15,127 @@ public enum ControlProminence: Hashable, CaseIterable, Sendable {
     case destructive
 }
 
-public enum ControlShape: Hashable, CaseIterable, Sendable {
-    case automatic
-    case rounded
-    case capsule
-    case circle
-}
-
-public struct ControlFeedback: Hashable, Sendable {
-    public var hovered: SurfaceTier?
-    public var pressed: SurfaceTier?
-    public var release: MotionScale.Token
-
-    public init(hovered: SurfaceTier? = .selection(strength: .hover), pressed: SurfaceTier? = .selection(strength: .pressed), release: MotionScale.Token = .micro) {
-        self.hovered = hovered
-        self.pressed = pressed
-        self.release = release
+@MemberwiseInit(.public) public struct ControlFeedback: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Shake: Hashable, Sendable {
+        public var amplitude: CGFloat = 6
+        public var cycles: Int = 3
+        public var duration: TimeInterval = 0.32
     }
+
+    public var hovered: SurfaceStyle.Tier? = .wash(.hover)
+    public var pressed: SurfaceStyle.Tier? = .wash(.pressed)
+    public var release: Motion.Timing = .micro
+    public var failure: Shake? = Shake()
 }
 
-public struct ActionPresentation: Equatable, Hashable, Sendable {
+@MemberwiseInit(.public) public struct ActionPresentation: Equatable, Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Indicator: Hashable, Sendable {
+        public enum Placement: Hashable, Sendable {
+            case beside(HorizontalEdge)
+            case inPlaceOfLabel(keepsWidth: Bool = true)
+        }
+
+        public var placement: Placement = .inPlaceOfLabel()
+        public var controlSize: ControlSize = .mini
+        public var delay: Duration = .milliseconds(200)
+        public var minimumDuration: Duration = .milliseconds(300)
+        public var stopSymbol: String = "xmark"
+    }
+
     public static let standard = Self()
-    public static let icon = Self(prominence: .subtle, shape: .circle)
+    public static let icon = Self(prominence: .subtle, failureSymbol: nil)
 
-    public var prominence: ControlProminence
-    public var shape: ControlShape
-    public var surface: SurfaceTier?
-    public var feedback: ControlFeedback
-    public var preservesWidthWhileLoading: Bool
-    public var showsProgress: Bool
-
-    public init(
-        prominence: ControlProminence = .standard, shape: ControlShape = .automatic, surface: SurfaceTier? = nil, feedback: ControlFeedback = ControlFeedback(),
-        preservesWidthWhileLoading: Bool = true, showsProgress: Bool = true
-    ) {
-        self.prominence = prominence
-        self.shape = shape
-        self.surface = surface
-        self.feedback = feedback
-        self.preservesWidthWhileLoading = preservesWidthWhileLoading
-        self.showsProgress = showsProgress
-    }
+    public var prominence: ControlProminence = .standard
+    public var surface: SurfaceStyle.Tier? = nil
+    public var feedback: ControlFeedback = ControlFeedback()
+    public var indicator: Indicator? = Indicator()
+    public var failureSymbol: String? = "exclamationmark.triangle"
 }
 
-public struct ButtonMetrics: Equatable, Sendable {
+@MemberwiseInit(.public) public struct ButtonMetrics: Equatable, Sendable {
     public let font: Font
     public let padding: CGSize
     public let minimumDimension: CGFloat
-
-    public init(font: Font, padding: CGSize, minimumDimension: CGFloat) {
-        self.font = font
-        self.padding = padding
-        self.minimumDimension = minimumDimension
-    }
 }
 
-public struct SurfaceButtonStyle: ButtonStyle {
-    private let explicitTier: SurfaceTier?
-    private let explicitShape: ControlShape?
+public struct SurfaceButtonStyle<Outline: Shape>: ButtonStyle {
+    private let explicitTier: SurfaceStyle.Tier?
+    private let outline: Outline?
 
     @Environment(\.theme) private var theme
     @Environment(\.actionExecution) private var actionExecution
     @Environment(\.actionPresentation) private var presentation
     @Environment(\.buttonMetrics) private var metrics
+    @Environment(\.buttonSizing) private var sizing
+    @Environment(\.accessibilityShowBorders) private var showsBorders
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.keyboardShortcut) private var shortcut
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.motionPolicy) private var motionPolicy
     @State private var isHovered = false
 
-    public init(tier: SurfaceTier? = nil, shape: ControlShape? = nil) {
+    public init(tier: SurfaceStyle.Tier? = nil, in outline: Outline) {
         explicitTier = tier
-        explicitShape = shape
+        self.outline = outline
     }
 
     @ContentBuilder public func makeBody(configuration: Configuration) -> some View {
-        switch explicitShape ?? presentation.shape {
-        case .automatic, .rounded: button(configuration, in: theme.surfaceShape(.control))
-        case .capsule: button(configuration, in: Capsule())
-        case .circle: button(configuration, in: Circle(), square: true)
+        switch outline {
+        case let outline?: button(configuration, in: outline)
+        case nil: button(configuration, in: theme.surfaceShape(.control))
         }
     }
 
-    private func button(_ configuration: Configuration, in outline: some Shape, square: Bool = false) -> some View {
+    private func button(_ configuration: Configuration, in outline: some Shape) -> some View {
+        let fitted = outline.sizeThatFits(ProposedViewSize(width: 2, height: 1))
+        let isSquare = fitted.width == fitted.height
         let appearance = self.appearance(for: configuration)
         let target = metrics.minimumDimension
         let isPressed = isEnabled && configuration.isPressed
-        let layout = square ? AnyLayout(SquareControlLayout()) : AnyLayout(ZStackLayout())
-        let label = layout { configuration.label }.font(metrics.font).foregroundStyle(appearance.foreground).padding(.horizontal, square ? metrics.padding.height : metrics.padding.width).padding(
-            .vertical, metrics.padding.height
-        ).frame(minWidth: target, minHeight: target)
+        let layout = isSquare ? AnyLayout(SquareControlLayout()) : AnyLayout(ZStackLayout())
+        let label = layout { configuration.label }.font(metrics.font).foregroundStyle(.theme(appearance.foreground)).padding(.horizontal, isSquare ? metrics.padding.height : metrics.padding.width)
+            .padding(.vertical, metrics.padding.height).frame(minWidth: target, maxWidth: sizing == .flexible && !isSquare ? .infinity : nil, minHeight: target)
         return Group {
             switch appearance.resting {
-            case nil, .some(.selection):
+            case nil, .some(.wash):
                 label.background { (appearance.wash ?? appearance.resting).map { tier in SwiftUI.Color.clear.surface(tier, in: outline).allowsHitTesting(false).accessibilityHidden(true) } }
             case let tier?: label.surface(tier, in: outline)
             }
         }.contentShape([.interaction, .focusEffect], outline).surfaceInteractionScope(phase: isPressed ? .pressed : .idle, followsPress: false) { isHovered = $0 }.focusEffectDisabled()
-            .focusVisibleRing(isFocused: isFocused, in: outline).scaleEffect(isPressed && motionPolicy.permitsSpatialMotion ? theme.controls.pressScaleFactor : 1.0).motionAnimation(
+            .focusVisibleRing(isFocused: isFocused, in: outline).scaleEffect(isPressed && motionPolicy.permitsMotion ? theme.controls.pressScaleFactor : 1.0).motionAnimation(
                 configuration.isPressed ? .instant : presentation.feedback.release, value: configuration.isPressed)
     }
 
-    private func appearance(for configuration: Configuration) -> (resting: SurfaceTier?, wash: SurfaceTier?, foreground: SwiftUI.Color) {
+    private func appearance(for configuration: Configuration) -> (resting: SurfaceStyle.Tier?, wash: SurfaceStyle.Tier?, foreground: SolvedColorScheme.Role) {
         let prominence: ControlProminence =
             switch (configuration.role, presentation.prominence) {
             case (.some(.destructive), _): .destructive
             case (.some(.confirm), .standard): .prominent
+            case (_, .standard) where shortcut == .defaultAction: .prominent
             default: presentation.prominence
             }
-        let resting: SurfaceTier? =
+        let resting: SurfaceStyle.Tier? =
             switch (explicitTier ?? presentation.surface, isEnabled, prominence) {
             case (let explicit?, _, _): explicit
-            case (nil, _, .subtle): nil
-            case (nil, false, _): .control(interactivity: .passive)
+            case (nil, _, .subtle): showsBorders ? .control(isInteractive: isEnabled) : nil
+            case (nil, false, _): .control(isInteractive: false)
             case (nil, true, .destructive): .accent(theme.colors.destructive)
-            case (nil, true, .prominent): .accent(theme.colors.accent)
+            case (nil, true, .prominent): appearsActive ? .accent(theme.colors.accent) : .control()
             case (nil, true, .standard): .control()
             }
-        let wash: SurfaceTier? =
+        let wash: SurfaceStyle.Tier? =
             switch (resting, isEnabled, configuration.isPressed, isHovered) {
             case (nil, true, true, _): presentation.feedback.pressed
             case (nil, true, false, true): presentation.feedback.hovered
             default: nil
             }
-        let ink =
+        let foreground: SolvedColorScheme.Role =
             switch (isEnabled, actionExecution, prominence) {
-            case (false, _, _): theme.colors.disabled
-            case (true, .failed, _): theme.colors.destructive
-            case (true, _, .subtle): theme.colors.secondary
-            case (true, _, _): appearsActive ? theme.colors.primary : theme.colors.secondary
-            }
-        let foreground =
-            switch resting {
-            case .some(.accent(let tint)): SwiftUI.Color(theme.colors.foreground(ink, on: tint ?? theme.colors.accent))
-            case .some(.opaque(let role)): SwiftUI.Color(theme.colors.foreground(ink, on: theme.colors[role]))
-            default: ink.swiftUIColor
+            case (false, _, _): .disabled
+            case (true, .failed, _): .destructive
+            case (true, _, .subtle): .secondary
+            case (true, _, _): appearsActive ? .primary : .secondary
             }
         return (resting, wash, foreground)
     }
@@ -170,171 +157,98 @@ private struct SquareControlLayout: Layout {
     }
 }
 
-// --- [EXECUTION]
-
-public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
-    case ignoreWhileRunning
-    case restartLatest
-}
-
-@MainActor @Observable public final class ActionProgress {
-    public private(set) var fractionCompleted: Double?
-    public private(set) var statusMessage: String?
-
-    public init(fractionCompleted: Double? = nil, statusMessage: String? = nil) { update(fraction: fractionCompleted, message: statusMessage) }
-
-    public func update(fraction: Double?, message: String? = nil) {
-        fractionCompleted = fraction.flatMap { value in value.isFinite ? min(max(value, 0), 1) : nil }
-        statusMessage = message
-    }
-
-    public func reset() { update(fraction: nil) }
-}
-
-@MainActor @Observable final class AsyncActionRunner<Failure: Error & Sendable> {
-    private enum Phase {
-        case idle
-        case running(ActionProgress, Task<Void, Never>)
-        case succeeded
-        case failed(Failure)
-    }
-
-    private var phase: Phase = .idle
-    @ObservationIgnored var triggerAction: (@MainActor () -> Bool)?
-
-    isolated deinit { cancel() }
-
-    private var task: Task<Void, Never>? {
-        switch phase {
-        case .running(_, let task): task
-        case .idle, .succeeded, .failed: nil
-        }
-    }
-
-    var presentation: (execution: ExecutionState<any Error>, statusMessage: String?) {
-        switch phase {
-        case .idle: (.idle, nil)
-        case .running(let progress, _): (.running(progress: progress.fractionCompleted), progress.statusMessage)
-        case .succeeded: (.succeeded, nil)
-        case .failed(let failure): (.failed(failure), nil)
-        }
-    }
-
-    func canStart(isEnabled: Bool, policy: ActionConcurrencyPolicy = .ignoreWhileRunning) -> Bool { isEnabled && (task == nil || policy == .restartLatest) }
-
-    @discardableResult func start(
-        isEnabled: Bool, policy: ActionConcurrencyPolicy = .ignoreWhileRunning, action: @escaping @MainActor (ActionProgress) async throws(Failure) -> Void,
-        onCompletion: @escaping @MainActor (Result<Void, Failure>?) -> Void
-    ) -> Bool {
-        switch (isEnabled, task, policy) {
-        case (false, _, _), (true, .some, .ignoreWhileRunning): return false
-        case (true, let previous, _):
-            let progress = ActionProgress()
-            let next = Task { @MainActor in
-                switch phase {
-                case .running(let current, _) where current === progress && !Task.isCancelled:
-                    let outcome = await Result { () async throws(Failure) in try await action(progress) }
-                    settle(outcome, for: progress, onCompletion: onCompletion)
-                default: break
-                }
-            }
-            phase = .running(progress, next)
-            previous?.cancel()
-            return true
-        }
-    }
-
-    private func settle(_ outcome: Result<Void, Failure>, for progress: ActionProgress, onCompletion: @MainActor (Result<Void, Failure>?) -> Void) {
-        switch phase {
-        case .running(let current, _) where current === progress:
-            let (terminal, completion): (Phase, Result<Void, Failure>?) =
-                switch (outcome, Task.isCancelled) {
-                case (_, true), (.failure(is CancellationError), false): (.idle, nil)
-                case (.success, false): (.succeeded, outcome)
-                case (.failure(let failure), false): (.failed(failure), outcome)
-                }
-            phase = terminal
-            onCompletion(completion)
-        default: break
-        }
-    }
-
-    func cancel() {
-        switch phase {
-        case .running(_, let task):
-            phase = .idle
-            task.cancel()
-        case .idle, .succeeded, .failed: break
-        }
-    }
-}
-
-// --- [TRIGGERS]
-
-public struct ActionTriggerID: Hashable, Sendable {
-    public let id: ConcurrencyExtras.AnyHashableSendable
-    public let namespace: Namespace.ID
-
-    public init<ID: Hashable & Sendable>(_ id: ID, in namespace: Namespace.ID) {
-        self.id = ConcurrencyExtras.AnyHashableSendable(id)
-        self.namespace = namespace
-    }
-}
-
-@MainActor public final class ActionTriggerCenter {
-    private var handlers: [ActionTriggerID: (owner: ObjectIdentifier?, action: @MainActor () -> Bool)] = [:]
-
-    public init() {}
-
-    public func register(_ key: ActionTriggerID, action: @escaping @MainActor () -> Bool) { register(key, owner: nil, action: action) }
-
-    fileprivate func register(_ key: ActionTriggerID, owner: ObjectIdentifier?, action: @escaping @MainActor () -> Bool) { handlers[key] = (owner, action) }
-
-    public func unregister(_ key: ActionTriggerID) { handlers.removeValue(forKey: key) }
-
-    fileprivate func unregister(_ key: ActionTriggerID, owner: ObjectIdentifier) {
-        switch handlers[key] {
-        case .some(let registration) where registration.owner == owner: unregister(key)
-        default: break
-        }
-    }
-
-    @discardableResult public func trigger(_ key: ActionTriggerID) -> Bool { handlers[key]?.action() ?? false }
-
-    @discardableResult public func trigger<ID: Hashable & Sendable>(_ id: ID, in namespace: Namespace.ID) -> Bool { trigger(ActionTriggerID(id, in: namespace)) }
-}
-
 // --- [BUTTONS]
 
-public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
-    private struct TriggerRegistration: Equatable {
-        let id: ActionTriggerID?
-        let center: ActionTriggerCenter?
-        let isEnabled: Bool
+private struct ActionLabel<Title: View>: View {
+    let run: ActionRun
+    let isIndicated: Bool
+    let isStoppable: Bool
+    let isHovered: Bool
+    let title: Title
 
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && lhs.center === rhs.center && lhs.isEnabled == rhs.isEnabled }
+    @Environment(\.actionPresentation) private var presentation
+    @Environment(\.buttonMetrics) private var metrics
+    @Environment(\.configuredTheme.spacing) private var spacing
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        switch presentation.indicator?.placement {
+        case .beside(let edge)?:
+            HStack(spacing: spacing.xs) {
+                place(isMarked: edge == .leading)
+                title
+                place(isMarked: edge == .trailing)
+            }
+        case .inPlaceOfLabel(false)? where isIndicated: indicator
+        case .inPlaceOfLabel?, nil:
+            HStack(spacing: spacing.xs) {
+                warning
+                title
+            }.opacity(isIndicated ? 0 : 1).overlay { isIndicated ? indicator : nil }
+        }
     }
 
+    private func place(isMarked: Bool) -> some View {
+        let extent = metrics.minimumDimension - 2 * metrics.padding.height
+        return SwiftUI.Color.clear.frame(width: extent, height: extent).overlay {
+            switch (isMarked, isIndicated) {
+            case (true, true): indicator
+            case (true, false): warning
+            case (false, _): EmptyView()
+            }
+        }
+    }
+
+    private var indicator: some View {
+        let reached = run.progress?.determinateFraction
+        let fraction =
+            switch run.execution {
+            case .succeeded: reached.map { _ in 1.0 }
+            case .idle, .running, .failed: reached
+            }
+        return presentation.indicator.map { look in
+            ZStack {
+                switch isStoppable && (isHovered || isFocused) {
+                case true: SystemSymbol(look.stopSymbol).resolved
+                case false: ProgressView(value: fraction).progressViewStyle(.circular).controlSize(look.controlSize)
+                }
+            }.accessibilityHidden(true)
+        }
+    }
+
+    private var warning: some View {
+        let symbol: String? =
+            switch run.execution {
+            case .failed: presentation.failureSymbol
+            case .idle, .running, .succeeded: nil
+            }
+        return symbol.map { name in SystemSymbol(name).resolved.accessibilityHidden(true) }
+    }
+}
+
+public struct AsyncActionButton<Label: View, Failure: Error>: View {
     private let role: ButtonRole?
     private let concurrency: ActionConcurrencyPolicy
-    private let triggerID: ActionTriggerID?
+    private let given: ActionRun?
     private let cancelsOnDisappear: Bool
-    private let action: @MainActor (ActionProgress) async throws(Failure) -> Void
+    private let action: @MainActor (ProgressManager) async throws(Failure) -> Void
     private let onFailure: (@MainActor (Failure) -> Void)?
     private let label: Label
 
-    @Environment(\.actionTriggerCenter) private var triggerCenter
     @Environment(\.actionPresentation) private var presentation
+    @Environment(\.reportActionFailure) private var reportActionFailure
     @Environment(\.isEnabled) private var isEnabled
-    @State private var runner = AsyncActionRunner<Failure>()
+    @State private var held = ActionRun()
+    @State private var indicatedSince: ContinuousClock.Instant?
+    @State private var isHovered = false
 
     public init(
-        role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, triggerID: ActionTriggerID? = nil, cancelsOnDisappear: Bool = false,
-        onFailure: (@MainActor (Failure) -> Void)? = nil, action: @escaping @MainActor (ActionProgress) async throws(Failure) -> Void, @ContentBuilder label: () -> Label
+        role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, run: ActionRun? = nil, cancelsOnDisappear: Bool = false, onFailure: (@MainActor (Failure) -> Void)? = nil,
+        action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Void, @ContentBuilder label: () -> Label
     ) {
         self.role = role
         self.concurrency = concurrency
-        self.triggerID = triggerID
+        given = run
         self.cancelsOnDisappear = cancelsOnDisappear
         self.action = action
         self.onFailure = onFailure
@@ -342,118 +256,76 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
     }
 
     public init(
-        role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, triggerID: ActionTriggerID? = nil, cancelsOnDisappear: Bool = false,
-        onFailure: (@MainActor (Failure) -> Void)? = nil, action: @escaping @MainActor () async throws(Failure) -> Void, @ContentBuilder label: () -> Label
+        role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, run: ActionRun? = nil, cancelsOnDisappear: Bool = false, onFailure: (@MainActor (Failure) -> Void)? = nil,
+        action: @escaping @MainActor () async throws(Failure) -> Void, @ContentBuilder label: () -> Label
     ) {
-        self.init(
-            role: role, concurrency: concurrency, triggerID: triggerID, cancelsOnDisappear: cancelsOnDisappear, onFailure: onFailure, action: { _ async throws(Failure) in try await action() },
-            label: label)
+        self.init(role: role, concurrency: concurrency, run: run, cancelsOnDisappear: cancelsOnDisappear, onFailure: onFailure, action: { _ async throws(Failure) in try await action() }, label: label)
     }
 
     public var body: some View {
-        let state = runner.presentation
-        let registration = TriggerRegistration(id: triggerID, center: triggerCenter, isEnabled: isEnabled)
-        let owner = ObjectIdentifier(runner)
-        let progress: (running: Bool, fraction: Double?) =
-            switch state.execution {
-            case .running(let fraction): (true, fraction)
-            case .idle, .succeeded, .failed: (false, nil)
-            }
-        let showsProgress = progress.running && presentation.showsProgress
-        let indicator = ProgressView(value: progress.fraction).progressViewStyle(.circular).controlSize(.mini).accessibilityHidden(true)
+        let run = given ?? held
+        let owner = ObjectIdentifier(held)
+        let execution = run.execution
+        let isIndicated = indicatedSince != nil && presentation.indicator != nil
+        let isStoppable = concurrency == .cancelWhileRunning && run.isRunning
         let value: Text? =
-            switch (state.execution, state.statusMessage) {
+            switch (execution, run.statusMessage) {
             case (.idle, _), (.succeeded, _): nil
-            case (.running, let message?): Text(verbatim: message)
-            case (.running(let fraction?), nil): Text(fraction, format: .percent)
-            case (.running(nil), nil): Text("In progress", bundle: .module)
-            case (.failed(let failure), _): Text(verbatim: failure.localizedDescription)
+            case (.running, let message?), (.failed, let message?): Text(verbatim: message)
+            case (.running(let fraction?), nil): Text(fraction, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))
+            case (.running(nil), nil): Text(.inProgress)
+            case (.failed, nil): nil
             }
-        let start: @MainActor () -> Bool = { [weak runner, isEnabled, concurrency, action, onFailure] in
-            runner?.start(isEnabled: isEnabled, policy: concurrency, action: action) { outcome in
-                switch outcome {
-                case .some(.success), nil: break
-                case .some(.failure(let failure)): onFailure?(failure)
-                }
-            } ?? false
+        let start: @MainActor () -> Bool = { [weak run, isEnabled, concurrency, action, onFailure, reportActionFailure] in
+            isEnabled
+                && run?.start(concurrency, action: action) { outcome in
+                    switch outcome {
+                    case .some(.success), nil: break
+                    case .some(.failure(let failure)):
+                        AccessibilityNotification.Announcement(AttributedString(failure.localizedDescription, attributes: AttributeContainer.accessibilitySpeechAnnouncementPriority(.high))).post()
+                        (onFailure ?? reportActionFailure)?(failure)
+                    }
+                } == true
         }
-        runner.triggerAction = start
+        let shake = presentation.feedback.failure ?? .init(amplitude: 0, cycles: 0)
+        run.attach(owner, action: start)
         return Button(role: role) {
-            _ = start()
+            _ = isStoppable ? run.cancel() : start()
         } label: {
-            switch (presentation.preservesWidthWhileLoading, showsProgress) {
-            case (true, _): label.opacity(showsProgress ? 0 : 1).overlay { showsProgress ? indicator : nil }
-            case (false, false): label
-            case (false, true): indicator
+            ActionLabel(run: run, isIndicated: isIndicated, isStoppable: isStoppable, isHovered: isHovered, title: label)
+        }.accessibilityAddTraits(run.isRunning ? .updatesFrequently : []).accessibilityLabel { existing in
+            isStoppable ? Text(.stop) : nil
+            switch presentation.indicator?.placement {
+            case .inPlaceOfLabel? where isIndicated: label
+            case .inPlaceOfLabel?, .beside?, nil: existing
             }
-        }.disabled(!runner.canStart(isEnabled: isEnabled, policy: concurrency)).accessibilityLabel { existing in
-            switch state.execution {
-            case .running where showsProgress: label
-            default: existing
+        }.shake(shake.amplitude, cycles: shake.cycles, duration: shake.duration, trigger: run.failures).onHoverIntent { isInside in isHovered = isInside }.accessibilityValue(
+            value ?? Text(verbatim: ""), isEnabled: value != nil
+        ).environment(\.actionExecution, execution).environment(\.actionStatusMessage, run.statusMessage).task(id: run.isRunning) {
+            let look = presentation.indicator ?? .init()
+            let now = ContinuousClock.now
+            let due = run.isRunning ? now + look.delay : indicatedSince.map { since in since + look.minimumDuration } ?? now
+            switch await Result(catching: { try await Task.sleep(until: due, clock: .continuous) }) {
+            case .success: indicatedSince = run.isRunning ? indicatedSince ?? .now : nil
+            case .failure: break
             }
-        }.accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).environment(\.actionExecution, state.execution).environment(\.actionStatusMessage, state.statusMessage).onChange(
-            of: registration, initial: true
-        ) { [weak runner] previous, current in
-            let released = previous.center !== current.center || previous.id != current.id ? previous.id : nil
-            switch (released, previous.center) {
-            case (let id?, let center?): center.unregister(id, owner: owner)
-            default: break
-            }
-            switch (current.id, current.center) {
-            case (let id?, let center?): center.register(id, owner: owner) { runner?.triggerAction?() ?? false }
-            default: break
-            }
-        }.onDisappear {
-            switch (triggerID, triggerCenter) {
-            case (let id?, let center?): center.unregister(id, owner: owner)
-            default: break
-            }
-            (cancelsOnDisappear ? runner : nil)?.cancel()
-        }
+        }.onAppear { run.attach(owner, action: start) }.onDisappear {
+            run.detach(owner)
+            (cancelsOnDisappear ? run : nil)?.cancel()
+        }.id(ObjectIdentifier(run))
     }
 }
 
 extension AsyncActionButton where Label == Text {
     public init(
-        _ title: LocalizedStringResource, role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, triggerID: ActionTriggerID? = nil, cancelsOnDisappear: Bool = false,
+        _ title: LocalizedStringResource, role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, run: ActionRun? = nil, cancelsOnDisappear: Bool = false,
         onFailure: (@MainActor (Failure) -> Void)? = nil, action: @escaping @MainActor () async throws(Failure) -> Void
-    ) { self.init(role: role, concurrency: concurrency, triggerID: triggerID, cancelsOnDisappear: cancelsOnDisappear, onFailure: onFailure, action: action) { Text(title) } }
-}
+    ) { self.init(role: role, concurrency: concurrency, run: run, cancelsOnDisappear: cancelsOnDisappear, onFailure: onFailure, action: action) { Text(title) } }
 
-struct CopyFeedbackButton: View {
-    let title: Text
-    let feedbackDuration: Duration
-    let action: @MainActor () -> Bool
-
-    @Environment(\.configuredTheme.typography) private var typography
-    @State private var copied: UUID?
-
-    init(_ title: Text, feedbackDuration: Duration = .seconds(2), action: @escaping @MainActor () -> Bool) {
-        self.title = title
-        self.feedbackDuration = feedbackDuration
-        self.action = action
-    }
-
-    var body: some View {
-        Button {
-            copied = action() ? UUID() : nil
-        } label: {
-            Label {
-                title
-            } icon: {
-                SystemSymbol(copied == nil ? "doc.on.doc" : "checkmark").resolved.image
-            }.labelStyle(.iconOnly).font(typography.caption)
-        }.buttonStyle(.surface).actionPresentation(.icon).help(title).accessibilityValue(Text("Copied", bundle: .module), isEnabled: copied != nil).task(id: copied) {
-            switch copied {
-            case let token?:
-                switch await Result(catching: { try await Task.sleep(for: feedbackDuration) }) {
-                case .success where copied == token: copied = nil
-                case .success, .failure: break
-                }
-            case nil: break
-            }
-        }
-    }
+    public init(
+        _ title: LocalizedStringResource, role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, run: ActionRun? = nil, cancelsOnDisappear: Bool = false,
+        onFailure: (@MainActor (Failure) -> Void)? = nil, action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Void
+    ) { self.init(role: role, concurrency: concurrency, run: run, cancelsOnDisappear: cancelsOnDisappear, onFailure: onFailure, action: action) { Text(title) } }
 }
 
 struct ActionIconLabel: View {
@@ -466,18 +338,24 @@ struct ActionIconLabel: View {
         Label {
             title
         } icon: {
-            SystemSymbol(systemImage).resolved.image
+            SystemSymbol(systemImage).resolved
         }.labelStyle(.iconOnly).frame(minWidth: target, minHeight: target).contentShape(.interaction, Rectangle())
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+private struct ActionFailureKey: EnvironmentKey { static var defaultValue: (@MainActor (any Error) -> Void)? { nil } }
+
 extension EnvironmentValues {
     @Entry public var actionExecution: ExecutionState<any Error> = .idle
     @Entry public var actionStatusMessage: String?
     @Entry public var actionPresentation: ActionPresentation = .standard
-    @Entry public var actionTriggerCenter: ActionTriggerCenter?
+
+    var reportActionFailure: (@MainActor (any Error) -> Void)? {
+        get { self[ActionFailureKey.self] }
+        set { self[ActionFailureKey.self] = newValue }
+    }
 
     public var buttonMetrics: ButtonMetrics {
         let spacing = configuredTheme.spacing
@@ -490,7 +368,7 @@ extension EnvironmentValues {
             case .extraLarge: (spacing.lg + spacing.xs, spacing.sm + spacing.xxs, typography.title3)
             case .regular, _: (spacing.md, spacing.xs + spacing.xxs, typography.body)
             }
-        let height = VerticalTextMetrics.snappedToPixel(Typography.lineHeight(of: font, in: fontResolutionContext), pixelLength: pixelLength)
+        let height = Typography.lineHeight(of: font, in: fontResolutionContext).rounded(toPixel: pixelLength)
         return ButtonMetrics(font: font, padding: CGSize(width: horizontal, height: vertical), minimumDimension: max(spacing.xl, height + 2 * vertical))
     }
 }
@@ -498,11 +376,22 @@ extension EnvironmentValues {
 extension View {
     public func actionPresentation(_ presentation: ActionPresentation) -> some View { environment(\.actionPresentation, presentation) }
 
-    public func actionTriggerCenter(_ center: ActionTriggerCenter) -> some View { environment(\.actionTriggerCenter, center) }
+    public func onActionFailure(perform report: @escaping @MainActor (any Error) -> Void) -> some View { environment(\.reportActionFailure, report) }
 }
 
-extension ButtonStyle where Self == SurfaceButtonStyle {
+extension SurfaceButtonStyle where Outline == ConcentricRectangle {
+    public init(tier: SurfaceStyle.Tier? = nil) {
+        explicitTier = tier
+        outline = nil
+    }
+}
+
+extension ButtonStyle where Self == SurfaceButtonStyle<ConcentricRectangle> {
     public static var surface: Self { Self() }
 
-    public static func surface(_ tier: SurfaceTier, shape: ControlShape = .automatic) -> Self { Self(tier: tier, shape: shape) }
+    public static func surface(_ tier: SurfaceStyle.Tier) -> Self { Self(tier: tier) }
+}
+
+extension ButtonStyle {
+    public static func surface<Outline: Shape>(_ tier: SurfaceStyle.Tier? = nil, in outline: Outline) -> Self where Self == SurfaceButtonStyle<Outline> { Self(tier: tier, in: outline) }
 }

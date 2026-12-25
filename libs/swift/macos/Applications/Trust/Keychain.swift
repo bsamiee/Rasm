@@ -1,0 +1,183 @@
+public import Foundation
+public import LocalAuthentication
+public import Security
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum Keychain: Equatable, Sendable {
+    public enum Accessibility: CaseIterable, Hashable, Sendable {
+        public enum Synchronized: CaseIterable, Hashable, Sendable {
+            case whenUnlocked
+            case afterFirstUnlock
+
+            var attribute: CFString {
+                switch self {
+                case .whenUnlocked: kSecAttrAccessibleWhenUnlocked
+                case .afterFirstUnlock: kSecAttrAccessibleAfterFirstUnlock
+                }
+            }
+        }
+
+        case whenUnlocked
+        case afterFirstUnlock
+        case whenUnlockedThisDeviceOnly
+        case afterFirstUnlockThisDeviceOnly
+        case whenPasscodeSetThisDeviceOnly
+
+        var attribute: CFString {
+            switch self {
+            case .whenUnlocked: kSecAttrAccessibleWhenUnlocked
+            case .afterFirstUnlock: kSecAttrAccessibleAfterFirstUnlock
+            case .whenUnlockedThisDeviceOnly: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            case .afterFirstUnlockThisDeviceOnly: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            case .whenPasscodeSetThisDeviceOnly: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+            }
+        }
+
+        public func accessControl(_ flags: SecAccessControlCreateFlags = .userPresence) throws(ApplicationError) -> SecAccessControl {
+            switch try obtain({ unsafe SecAccessControlCreateWithFlags(nil, attribute, flags, $0) }) {
+            case let control?: control
+            case nil: throw .init(security: errSecParam)
+            }
+        }
+    }
+
+    public struct InternetProtocol: RawRepresentable, Hashable, Sendable {
+        public static let ftp = Self(kSecAttrProtocolFTP)
+        public static let ftps = Self(kSecAttrProtocolFTPS)
+        public static let http = Self(kSecAttrProtocolHTTP)
+        public static let https = Self(kSecAttrProtocolHTTPS)
+        public static let httpProxy = Self(kSecAttrProtocolHTTPProxy)
+        public static let httpsProxy = Self(kSecAttrProtocolHTTPSProxy)
+        public static let imap = Self(kSecAttrProtocolIMAP)
+        public static let imaps = Self(kSecAttrProtocolIMAPS)
+        public static let ldap = Self(kSecAttrProtocolLDAP)
+        public static let ldaps = Self(kSecAttrProtocolLDAPS)
+        public static let pop3 = Self(kSecAttrProtocolPOP3)
+        public static let pop3s = Self(kSecAttrProtocolPOP3S)
+        public static let smb = Self(kSecAttrProtocolSMB)
+        public static let smtp = Self(kSecAttrProtocolSMTP)
+        public static let socks = Self(kSecAttrProtocolSOCKS)
+        public static let ssh = Self(kSecAttrProtocolSSH)
+
+        public let rawValue: String
+
+        public init(rawValue: String) { self.rawValue = rawValue }
+
+        public init(_ attribute: CFString) { rawValue = attribute as String }
+    }
+
+    public enum Scope: Hashable, Sendable {
+        case service(String)
+        case server(String, protocol: InternetProtocol? = nil, port: Int? = nil)
+
+        var attributes: [CFString: Any?] {
+            switch self {
+            case .service(let name): [kSecClass: kSecClassGenericPassword, kSecAttrService: name]
+            case .server(let name, let proto, let port): [kSecClass: kSecClassInternetPassword, kSecAttrServer: name, kSecAttrProtocol: proto?.rawValue, kSecAttrPort: port]
+            }
+        }
+    }
+
+    case dataProtection(accessGroup: String? = nil, accessibility: Accessibility = .afterFirstUnlock, authorization: SecAccessControlCreateFlags = [])
+    case synchronized(accessGroup: String? = nil, accessibility: Accessibility.Synchronized = .afterFirstUnlock)
+    case fileBased
+}
+
+extension Keychain {
+
+    // --- [ITEMS]
+
+    public func read(_ account: String, in scope: Scope, context: LAContext? = nil) async throws(ApplicationError) -> Data? {
+        try await asking(context) { context throws(ApplicationError) in try matching(query(scope, account: account, context: context), [kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne]) }
+    }
+
+    public func accounts(in scope: Scope, context: LAContext? = nil) async throws(ApplicationError) -> [String] {
+        try await asking(context) { context throws(ApplicationError) in
+            let items: [[String: Any]]? = try matching(query(scope, context: context), [kSecReturnAttributes: true, kSecMatchLimit: kSecMatchLimitAll])
+            return Set((items ?? []).compactMap { item in item[kSecAttrAccount as String] as? String }).sorted()
+        }
+    }
+
+    @discardableResult public func save(_ secret: Data, for account: String, in scope: Scope, context: LAContext? = nil) async throws(ApplicationError) -> Bool {
+        try await asking(context) { context throws(ApplicationError) in
+            let match = query(scope, account: account, context: context)
+            let changes = try protection().merging([kSecValueData: secret]) { _, value in value }
+            let item = match.merging(changes) { _, value in value }
+            return try Self.stored(add: { SecItemAdd(item as CFDictionary, nil) }, update: { SecItemUpdate(match as CFDictionary, changes as CFDictionary) })
+        }
+    }
+
+    @discardableResult public func delete(_ account: String, in scope: Scope, context: LAContext? = nil) async throws(ApplicationError) -> Bool {
+        try await asking(context) { context throws(ApplicationError) in
+            switch SecItemDelete(query(scope, account: account, context: context) as CFDictionary) {
+            case errSecSuccess: true
+            case errSecItemNotFound: false
+            case let status: throw .init(security: status)
+            }
+        }
+    }
+
+    private func asking<Value: Sendable>(_ context: LAContext?, _ call: @Sendable (LAContext?) throws(ApplicationError) -> Value) async throws(ApplicationError) -> Value {
+        nonisolated(unsafe) let context = context
+        return try await blocking { () throws(ApplicationError) in try unsafe call(context) }
+    }
+
+    static func stored(add: () -> OSStatus, update: () -> OSStatus) throws(ApplicationError) -> Bool {
+        let (status, replaced): (OSStatus, Bool) =
+            switch add() {
+            case errSecDuplicateItem:
+                switch update() {
+                case errSecItemNotFound: (add(), false)
+                case let updated: (updated, true)
+                }
+            case let added: (added, false)
+            }
+        return switch status {
+        case errSecSuccess: replaced
+        case let failure: throw .init(security: failure)
+        }
+    }
+
+    private func matching<Value>(_ query: [CFString: Any], _ request: [CFString: Any]) throws(ApplicationError) -> Value? {
+        switch copied({ (result: UnsafeMutablePointer<CFTypeRef?>) in unsafe SecItemCopyMatching(query.merging(request) { _, value in value } as CFDictionary, result) }) {
+        case (errSecSuccess, let value as Value): value
+        case (errSecSuccess, _): throw .invalidData
+        case (errSecItemNotFound, _): nil
+        case (let status, _): throw .init(security: status)
+        }
+    }
+
+    // --- [ATTRIBUTES]
+
+    func query(_ scope: Scope, account: String? = nil, context: LAContext? = nil) -> [CFString: Any] {
+        let keychain: [CFString: Any?] =
+            switch self {
+            case .dataProtection(let group, _, _): [kSecUseDataProtectionKeychain: true, kSecAttrAccessGroup: group]
+            case .synchronized(let group, _): [kSecAttrSynchronizable: true, kSecAttrAccessGroup: group]
+            case .fileBased: [:]
+            }
+        return [scope.attributes, [kSecAttrAccount: account, kSecUseAuthenticationContext: context], keychain].reduce(into: [:]) { query, part in
+            query.merge(part.compactMapValues(\.self)) { _, value in value }
+        }
+    }
+
+    func protection() throws(ApplicationError) -> [CFString: Any] {
+        switch self {
+        case .dataProtection(_, let accessibility, []): [kSecAttrAccessible: accessibility.attribute]
+        case .dataProtection(_, let accessibility, let flags): [kSecAttrAccessControl: try accessibility.accessControl(flags)]
+        case .synchronized(_, let accessibility): [kSecAttrAccessible: accessibility.attribute]
+        case .fileBased: [:]
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension LAContext {
+    public static var nonInteractive: LAContext {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        return context
+    }
+}

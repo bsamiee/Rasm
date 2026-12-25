@@ -14,14 +14,11 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
     public let encoder: any MTL4RenderCommandEncoder
     var residency: RecordingResidency
     private let queue: BarrierTracker
-    private let attachments: [(StorageIdentity, StorageIdentity.Region)]
+    private let attachments: [StorageIdentity.Region]
     private var commands = BarrierTracker()
     private(set) var accesses: BarrierTracker.Accesses
 
-    init(
-        encoder: any MTL4RenderCommandEncoder, residency: consuming RecordingResidency, queue: BarrierTracker, accesses: BarrierTracker.Accesses,
-        attachments: [(StorageIdentity, StorageIdentity.Region)]
-    ) {
+    init(encoder: any MTL4RenderCommandEncoder, residency: consuming RecordingResidency, queue: BarrierTracker, accesses: BarrierTracker.Accesses, attachments: [StorageIdentity.Region]) {
         self.encoder = encoder
         self.residency = residency
         self.queue = queue
@@ -41,14 +38,6 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
         encoder.setDepthStencilState(state)
     }
 
-    public func configure(_ state: Pass.Rasterization) {
-        _ = state.viewport.map(encoder.setViewport)
-        _ = state.scissor.map(encoder.setScissorRect)
-        _ = state.cullMode.map(encoder.setCullMode)
-        _ = state.frontFacing.map(encoder.setFrontFacing)
-        _ = state.triangleFill.map(encoder.setTriangleFillMode)
-    }
-
     public mutating func setArgumentTable(_ table: (any MTL4ArgumentTable)?, atStages stages: MTLRenderStages) {
         _ = table.map { residency.retain(table: $0) }
         encoder.setArgumentTable(table, stages: stages)
@@ -58,10 +47,8 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
 
     package mutating func prepareDraw(_ usages: [PassResourceUsage]) throws(RenderingError) {
         switch usages.first(where: { StorageIdentity.overlaps($0.storageRegions, attachments) }) {
-        case .some: throw .init(.unmet(.disjointStorage))
-        case nil:
-            let access = try commands.prepareCommand(usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
-            commands.record(access, source: .encoder)
+        case .some: throw .unmet(.disjointStorage)
+        case nil: try commands.prepareCommand(usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
         }
     }
 
@@ -103,11 +90,11 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
             switch type {
             case .uint16: MemoryLayout<UInt16>.stride
             case .uint32: MemoryLayout<UInt32>.stride
-            @unknown default: throw .init(.unmet(.parameters))
+            @unknown default: throw .unmet(.parameters)
             }
         return switch indices.lowerBound {
         case 0... where indices.upperBound <= buffer.length / stride && buffer.gpuAddress.isMultiple(of: UInt64(stride)): (indices.lowerBound * stride)..<(indices.upperBound * stride)
-        default: throw .init(.unmet(.region))
+        default: throw .unmet(.region)
         }
     }
 
@@ -186,9 +173,8 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
     }
 
     private mutating func record(accessing usages: [PassResourceUsage], _ command: (inout Self) -> Void) throws(RenderingError) {
-        let access = try commands.prepareCommand(usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
+        try commands.prepareCommand(usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
         command(&self)
-        commands.record(access, source: .encoder)
     }
 
     public mutating func copy(from sourceBuffer: any MTLBuffer, sourceOffset: Int, to destinationBuffer: any MTLBuffer, destinationOffset: Int, size: Int) {
@@ -197,7 +183,7 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
             let target = try PassResourceUsage(buffer: destinationBuffer, offset: destinationOffset, length: size, access: .write(stages: .blit))
             switch size {
             case 0: ()
-            case _ where StorageIdentity.overlaps(source.storageRegions, target.storageRegions): throw .init(.unmet(.disjointStorage))
+            case _ where StorageIdentity.overlaps(source.storageRegions, target.storageRegions): throw .unmet(.disjointStorage)
             default:
                 encode(accessing: [source, target]) { scope in
                     scope.encoder.copy(sourceBuffer: sourceBuffer, sourceOffset: sourceOffset, destinationBuffer: destinationBuffer, destinationOffset: destinationOffset, size: size)
@@ -211,7 +197,7 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         case let source where source.canCopy(to: destinationTexture):
             let usages = [PassResourceUsage(resource: source, access: .read(stages: .blit)), PassResourceUsage(resource: destinationTexture, access: .write(stages: .blit))]
             encode(accessing: usages) { $0.encoder.copy(sourceTexture: source, destinationTexture: destinationTexture) }
-        default: recordingFailure = recordingFailure ?? .init(.unmet(.parameters))
+        default: recordingFailure = recordingFailure ?? .unmet(.parameters)
         }
     }
 
@@ -220,7 +206,7 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         case (0...buffer.length, 0...buffer.length) where range.isEmpty: ()
         case (0...buffer.length, 0...buffer.length):
             encode(accessing: [PassResourceUsage(buffer: buffer, bytes: range, access: .write(stages: .blit))]) { $0.encoder.fill(buffer: buffer, range: range, value: value) }
-        default: recordingFailure = recordingFailure ?? .init(.unmet(.region))
+        default: recordingFailure = recordingFailure ?? .unmet(.region)
         }
     }
 

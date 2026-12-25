@@ -211,6 +211,7 @@ Catalog rules (`Directory.Packages.props`):
 - `Workspace.slnx` becomes Nx project `rasm`, which owns `upgrade` and a `restore` of every member
 - Builds, packs, formatters, tests and benchmarks restore the projects of their run and what those reference. Cache hits skip it
 - Runs skip a restore while the inputs of its `restore` target, the SDK and the assets file match the last one. `nx restore` always restores
+- Restores inside a suite or benchmark run outside its private home, as NuGet writes the package folder path into each project's assets
 
 ## [04]-[SETTINGS]
 
@@ -390,6 +391,8 @@ Rhino host harness:
 - Rhino on Linux opens headless documents alone, so every configuration runs it headless there and suites default to `Headless`
 - Rhino on Linux runs in-process suites that reference no plug-in, licensed by `RHINO_TOKEN`, and benchmarks stay on macOS
 - Suites on Linux filter out tests with trait `UnsupportedOSPlatformAttribute=Linux`, which marks what Rhino cannot run there
+- Rhino on Linux has no Eto application and no main-thread dispatch, so library code reaches the main thread through `OnMainThread` alone
+- Marks name what Rhino on Linux lacks: C++ SDK, `Skin`, Eto application and fonts, named state saves, `.rimage` writes, `Mesh.QuadRemesh`
 - Builds on Linux keep no runtime identifier, so locks hold no Linux target
 - `Interface`, `Headless`, and `guard-malloc` build workspace libraries as `Release`, and host modes share one build of each library
 - `Headless` suites filter out tests with trait `RhinoMode=Interface`, and `Interface` benchmarks run `--anyCategories Interface`
@@ -506,6 +509,7 @@ Cases that cost sessions time:
 - `NUGET_PACKAGES` in the shell -> activate a Forge generation without it, as it overrides `globalPackagesFolder` and splits the package folder
 - `dev-setup workloads` fails writing into `/nix/store` -> update `flake.lock` to a Forge SDK holding a `userlocal` marker
 - `NETSDK1064` for a package removed from the NuGet store -> run `nx restore <project>`, as runs skip a restore whose inputs still match
+- `dotnet test` lists a test project under the VSTest test runner -> its assets name a deleted package folder, so run `nx restore <project>`
 - `NETSDK1147` or `XCODE_27_0_PREVIEW` on a macOS app project -> run `dev-setup workloads`, which installs the pinned macOS workload
 - Package needing assemblies of the next .NET major on `RepoTargetFramework` -> add a `Runtime Line` row at `DotNetRuntimeLineMinimum`
 - `AnalysisLevel` `preview-all` -> keep `latest`, as the SDK holds no `all` configuration for the preview level

@@ -1,9 +1,26 @@
+import { execFileSync } from 'node:child_process';
 import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
+import { AdobeSwatches } from '@rasm/color/formats/adobe-swatches';
+import { Dtcg } from '@rasm/color/formats/dtcg';
 import { Palette } from '@rasm/color/theme/palette';
-import { spaces } from 'colorjs.io/fn';
-import { Array } from 'effect';
+import { ColorSpace, spaces } from 'colorjs.io/fn';
+import { Array, Function, Record, Result, Schema } from 'effect';
 import { deviations } from '#/deviations';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const SPACES = Record.values(spaces);
+
+const inInk = (color: Color) => (color.space === spaces.Lab ? color : color.toGamut({ space: spaces.sRGB }));
+
+const FORMATS = [
+    { codec: AdobeSwatches(), step: 2 ** -23, held: inInk, allows: Function.constTrue },
+    { codec: AdobeSwatches({ format: 'aco' }), step: 1 / 20_000, held: inInk, allows: Function.constTrue },
+    { codec: Dtcg(), step: 1e-9, held: Function.identity<Color>, allows: (name: string) => name !== '' && !/^\$|[.\{\}]/v.test(name) },
+];
+
+const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -23,5 +40,22 @@ describe(Palette, () => {
             ),
             [],
         );
+    });
+
+    it('names the swatches of a harmony alike on every machine', () => {
+        const script = "import { Color } from '@rasm/color/color'; import { Palette } from '@rasm/color/theme/palette'; console.log(Palette.fromHarmony(Color.white, { _tag: 'Analogous', angle: 22.5 }).swatches.map(({ name }) => name).join());";
+        assert.strictEqual(execFileSync(process.execPath, ['--input-type=module', '--eval', script], { cwd: import.meta.dirname, env: { LC_ALL: 'fa_IR.UTF-8' }, encoding: 'utf-8' }), '-22.5\u00B0,0\u00B0,+22.5\u00B0\n');
+    });
+
+    it.prop('comes back from each file format within its step and under its name, or is refused for a name the format forbids', { space: Schema.Literals(SPACES.map(({ id }) => id)), wide: Schema.Tuple([Share, Share, Share]), turns: Schema.Literals([-1, 0, 1]), name: Schema.String }, ({ space, wide, turns, name }) => {
+        const { coords, ...plain } = Color.of(spaces.REC_2020, wide).to(ColorSpace.get(space));
+        const [first, second, third] = coords.map((coord, axis) => (axis === plain.space.hueIndex && coord !== null ? coord + 360 * turns : coord));
+        const color = Color.of(plain.space, [first ?? null, second ?? null, third ?? null]);
+        FORMATS.forEach(({ codec, step, held, allows }) => {
+            const back = Result.flatMap(Schema.encodeUnknownResult(codec)(Palette.make({ swatches: [Palette.Swatch.make({ name, value: { _tag: 'Color', color } })] })), Schema.decodeUnknownResult(codec));
+            const [basis, unit] = color.space === spaces.Lab ? ([spaces.Lab, 100] as const) : ([spaces.sRGB, 1] as const);
+            const seen = Result.match(back, { onFailure: () => [], onSuccess: ({ swatches }) => swatches.map((swatch) => [swatch.name, swatch.value._tag === 'Color' ? deviations(swatch.value.color.to(basis).coords, held(color).to(basis).coords, step * unit) : swatch.value]) });
+            assert.deepStrictEqual(seen, allows(name) ? [[name, []]] : []);
+        });
     });
 });

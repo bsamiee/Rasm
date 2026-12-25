@@ -1,13 +1,13 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Suite } from '@rasm/benchmark/suite';
-import { Array, Effect, Schema } from 'effect';
-import { suiteOf } from '#/suite-builders';
+import { Array, Effect, Record, Schema, Struct } from 'effect';
+import { suiteOf } from '#/suite-of';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Suite, () => {
     it.each([
-        { metric: 'p_core_ratio', series: { samples: [1], budget: 'residency' }, regime: 'residency' },
+        { metric: 'placement', series: { samples: [1], budget: 'residency' }, regime: 'context' },
         { metric: 'p_core_ratio', series: { samples: [1] }, regime: 'context' },
         { metric: 'bytes', series: { samples: [900], unit: 'B/s' }, regime: 'context' },
         { metric: 'jit_ns', series: { samples: [5], unit: 'ns', sampling: 'context' }, regime: 'context' },
@@ -24,10 +24,13 @@ describe(Suite, () => {
     });
 
     it('infers polarity from camelCase, acronym, and snake_case metric names', () => {
-        const higher = Array.make('throughputMB', 'peakGBps', 'memoryBW', 'items_per_second', 'bytes_per_sec', 'IPC');
-        const lower = Array.make('wallClock', 'cpu_time', 'allocs_per_iter', 'errors_per_second', 'ExceptionFrequency', 'alloc_ops', 'gc_ops', 'error_bps');
+        const polarities = { ...Struct.Record(['throughputMB', 'peakGBps', 'memoryBW', 'items_per_second', 'bytes_per_sec', 'IPC'], 'higher' as const), ...Struct.Record(['wallClock', 'cpu_time', 'allocs_per_iter', 'errors_per_second', 'ExceptionFrequency', 'alloc_ops', 'gc_ops', 'error_bps'], 'lower' as const) };
+        const { benchmarks } = suiteOf([{ name: 'hot', metrics: Record.map(polarities, () => ({ samples: [1] as const })) }]);
 
-        assert.deepStrictEqual(Array.groupBy([...higher, ...lower], Suite.inferPolarity), { higher, lower });
+        assert.deepStrictEqual(
+            benchmarks.map(({ metrics }) => Record.map(metrics, Struct.get('polarity'))),
+            [polarities],
+        );
     });
 
     it.effect(

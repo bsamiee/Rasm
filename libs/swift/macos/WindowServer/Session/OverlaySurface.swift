@@ -1,16 +1,18 @@
-package import AppKit
-package import CoreGraphics
-package import Desktop
+public import AppKit
+public import CoreGraphics
+public import Desktop
 internal import MacOSSPI
-package import QuartzCore
+public import QuartzCore
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package enum OverlayCapability: CaseIterable, Sendable {
+public enum OverlayCapability: CaseIterable, Sendable {
     case layerRim
     case layerContext
     case glassVariant
     case sdfLayer
+    case backdrop
+    case backdropLuminance
 
     fileprivate var isPresent: Bool {
         switch self {
@@ -19,26 +21,34 @@ package enum OverlayCapability: CaseIterable, Sendable {
                 && [#selector(setter: CALayer.cornerRadii), #selector(setter: CALayer.rimColor), #selector(setter: CALayer.rimWidth), #selector(setter: CALayer.rimOpacity)].allSatisfy(
                     CALayer.instancesRespond(to:))
         case .layerContext:
-            SLSSetWindowLayerContext != nil && isLayerContextAvailable() && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
+            unsafe SLSSetWindowLayerContext != nil && SLSSetWindowTags != nil && isLayerContextAvailable() && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
                 && [#selector(setter: CAContext.layer), #selector(setter: CAContext.colorSpace), #selector(CAContext.invalidate)].allSatisfy(CAContext.instancesRespond(to:))
         case .glassVariant: [#selector(getter: NSGlassEffectView._variant), #selector(setter: NSGlassEffectView._variant)].allSatisfy(NSGlassEffectView.instancesRespond(to:))
         case .sdfLayer: isSDFLayerAvailable()
+        case .backdrop: isBackdropLayerAvailable() && [#selector(setter: CABackdropLayer.scale), #selector(setter: CABackdropLayer.windowServerAware)].allSatisfy(CABackdropLayer.instancesRespond(to:))
+        case .backdropLuminance:
+            Self.backdrop.isPresent
+                && [
+                    #selector(setter: CABackdropLayer.enabled), #selector(setter: CABackdropLayer.groupName), #selector(setter: CABackdropLayer.allowsFilteredLuma),
+                    #selector(setter: CABackdropLayer.tracksLuma), #selector(setter: CABackdropLayer.lumaUpdateRate), #selector(setter: CABackdropLayer.lumaSubrect)
+                ].allSatisfy(CABackdropLayer.instancesRespond(to:))
         }
     }
 }
 
-@MainActor package final class OverlaySurface {
-    package nonisolated static let capabilities = Set(OverlayCapability.allCases.filter(\.isPresent))
+@MainActor public final class OverlaySurface {
+    public nonisolated static let capabilities = Set(OverlayCapability.allCases.filter(\.isPresent))
 
-    package let windowID: CGWindowID
-    package let layer: CALayer
-    package private(set) var frame: CGRect
+    public let windowID: CGWindowID
+    public let layer: CALayer
+    public private(set) var frame: CGRect
     private let connectionID: Int32
     private let context: CAContext
     private let releaseWindow: (Int32, CGWindowID) -> Void
 
-    package init(
-        frame: CGRect, connectionID: Int32? = nil, backingScale: CGFloat = 2, ignoreForScreenCapture: Bool = true, colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
+    public init(
+        frame: CGRect, connectionID: Int32? = nil, backingScale: CGFloat = 2, ignoreForScreenCapture: Bool = true, tags: WindowTags = [.floating, .ignoreEvents],
+        colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
     ) throws(WindowServerError) {
         let connection = try SkyLightRegistry.connectionID(connectionID)
         let (create, release) =
@@ -67,6 +77,7 @@ package enum OverlayCapability: CaseIterable, Sendable {
         let region = try SkyLightRegistry.region(frame)
         let status = unsafe create(connection, Int32(NSWindow.BackingStoreType.buffered.rawValue), 0, 0, region, &window)
         try WindowServerError.check(status == .success && window == kCGNullWindowID ? .failure : status)
+        try WindowServerError.check(withUnsafePointer(to: tags.rawValue) { bits in unsafe SLSSetWindowTags?(connection, window, bits, Int32(UInt64.bitWidth)) } ?? .notImplemented)
         let layer = CALayer()
         (layer.frame, layer.contentsScale, context.colorSpace, context.layer) = (CGRect(origin: .zero, size: frame.size), backingScale, colorSpace, layer)
         try WindowServerError.check(SLSSetWindowLayerContext?(connection, window, context) ?? .notImplemented)
@@ -82,22 +93,19 @@ package enum OverlayCapability: CaseIterable, Sendable {
         releaseWindow(connectionID, windowID)
     }
 
-    package func updateFrame(_ nextFrame: CGRect, backingScale: CGFloat? = nil, synchronous: Bool = false) throws(WindowServerError) {
+    public func updateFrame(_ nextFrame: CGRect, backingScale: CGFloat? = nil, synchronous: Bool = false) throws(WindowServerError) {
         let scale = backingScale ?? layer.contentsScale
-        switch (frame, layer.contentsScale) == (nextFrame, scale) ? nil : nextFrame {
-        case let updated?:
-            try commit([.shape(windowID, updated)], synchronous: synchronous)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            (layer.frame, layer.contentsScale, frame) = (CGRect(origin: .zero, size: updated.size), scale, updated)
-            CATransaction.commit()
-        case nil: ()
+        switch (frame, layer.contentsScale) == (nextFrame, scale) {
+        case false:
+            try commit([.shape(windowID, nextFrame)], synchronous: synchronous)
+            CATransaction.withoutActions { (layer.frame, layer.contentsScale, frame) = (CGRect(origin: .zero, size: nextFrame.size), scale, nextFrame) }
+        case true: ()
         }
     }
 
-    package func setIgnoreForScreenCapture(_ ignored: Bool) throws(WindowServerError) { try WindowServerError.check(SkyLightRegistry.ignoreCapture(ignored, of: windowID, on: connectionID)) }
+    public func setIgnoreForScreenCapture(_ ignored: Bool) throws(WindowServerError) { try WindowServerError.check(SkyLightRegistry.ignoreCapture(ignored, of: windowID, on: connectionID)) }
 
-    package func commit(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
+    public func commit(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
         try SkyLightRegistry.commit(operations, on: connectionID, synchronous: synchronous)
     }
 }
@@ -105,7 +113,7 @@ package enum OverlayCapability: CaseIterable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CALayer {
-    @discardableResult package func applyRim(cornerRadii radii: BezelRadii, color: CGColor?, width: Double, opacity: Float = 1, softRim: Bool = false) -> Bool {
+    @discardableResult public func applyRim(cornerRadii radii: BezelRadii, color: CGColor?, width: Double, opacity: Float = 1, softRim: Bool = false) -> Bool {
         let corner = { (radius: Double) in CGSize(width: radius, height: radius) }
         switch OverlaySurface.capabilities.contains(.layerRim) ? self : nil {
         case let layer?:
@@ -117,17 +125,32 @@ extension CALayer {
         case nil: return false
         }
     }
+
+    public func keepBackdropsWithinWindow() { backdrops.forEach { backdrop in backdrop.windowServerAware = false } }
+
+    var backdrops: [CABackdropLayer] {
+        let nested = (sublayers ?? []).flatMap(\.backdrops)
+        return OverlaySurface.capabilities.contains(.backdrop) ? [self as? CABackdropLayer].compactMap(\.self) + nested : []
+    }
+}
+
+extension CATransaction {
+    static func withoutActions(_ change: () -> Void) {
+        begin()
+        setDisableActions(true)
+        change()
+        commit()
+    }
 }
 
 extension NSGlassEffectView {
     private static let variantRange = 0...21
 
-    package var overlayVariant: Int? { OverlaySurface.capabilities.contains(.glassVariant) ? _variant : nil }
+    public var overlayVariant: Int? { OverlaySurface.capabilities.contains(.glassVariant) ? _variant : nil }
 
-    @discardableResult package func applyVariant(_ variant: Int) -> Bool {
-        let clamped = min(max(variant, Self.variantRange.lowerBound), Self.variantRange.upperBound)
-        let varied = OverlaySurface.capabilities.contains(.glassVariant) ? self : nil
-        varied?._variant = clamped
-        return varied?._variant == clamped
+    @discardableResult public func applyVariant(_ variant: Int) -> Bool {
+        let varied = OverlaySurface.capabilities.contains(.glassVariant) && Self.variantRange.contains(variant) ? self : nil
+        varied?._variant = variant
+        return varied?._variant == variant
     }
 }

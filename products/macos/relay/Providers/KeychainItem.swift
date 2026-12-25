@@ -8,7 +8,7 @@ internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-nonisolated struct KeychainItem: Sendable {
+nonisolated struct KeychainItem: Equatable, Sendable {
     let service: String
     let account: String
 
@@ -23,7 +23,7 @@ nonisolated struct KeychainItem: Sendable {
     func read() async throws(AccountError) -> Data? {
         try await Self.security(["find-generic-password", "-a", account, "-s", service, "-w"]).map { printed in
             let text = printed.hasSuffix("\n") ? printed.dropLast() : printed[...]
-            return switch Result(catching: { try Hex.decode(text, as: Data.self) }) {
+            return switch Result(catching: { try Data(hexEncoded: text) }) {
             case .success(let decoded): decoded
             case .failure: Data(text.utf8)
             }
@@ -31,7 +31,7 @@ nonisolated struct KeychainItem: Sendable {
     }
 
     func write(_ password: Data, updating: Bool = true) async throws(AccountError) {
-        let arguments = ["add-generic-password"] + (updating ? ["-U"] : []) + ["-a", account, "-s", service, "-X", Hex.encode(password)]
+        let arguments = ["add-generic-password"] + (updating ? ["-U"] : []) + ["-a", account, "-s", service, "-X", password.hexEncodedString()]
         let line = arguments.map { argument in "\"" + argument.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\"" }.joined(separator: " ") + "\n"
         let result =
             switch line.utf8.count {
@@ -39,7 +39,7 @@ nonisolated struct KeychainItem: Sendable {
             default: try await Self.security(Arguments(arguments))
             }
         switch result {
-        case nil: throw AccountError(.keychainItemMissing(self))
+        case nil: throw AccountError.keychainItemMissing(self)
         case .some: break
         }
     }
@@ -51,14 +51,11 @@ nonisolated struct KeychainItem: Sendable {
         let invocation = Configuration(
             executable: .path("/usr/bin/security"), arguments: arguments, environment: .custom([:]), workingDirectory: URL.homeDirectory.filePath,
             platformOptions: .session(shutDownWithin: .seconds(2)))
-        do throws(ProcessError) {
-            return try await invocation.run(input: input, output: .string(limit: Configuration.outputByteLimit), error: .string(limit: Configuration.outputByteLimit), within: .seconds(15)) { _ in }
-                .standardOutput
-        } catch {
-            return switch error.reason {
+        do throws(ProcessError) { return try await invocation.output(input: input, within: .seconds(15)) } catch {
+            return switch error {
             case .exit(_, .exited(code(errSecItemNotFound)), _): nil
-            case .exit(_, .exited(code(errSecInteractionNotAllowed)), _): throw AccountError(.keychain(errSecInteractionNotAllowed))
-            default: throw AccountError(AccountError.reason(classifying: error))
+            case .exit(_, .exited(code(errSecInteractionNotAllowed)), _): throw AccountError.keychain(errSecInteractionNotAllowed)
+            default: throw AccountError(error)
             }
         }
     }

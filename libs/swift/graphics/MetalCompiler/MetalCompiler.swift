@@ -82,11 +82,8 @@ private struct Library: Codable, Equatable, Sendable {
     private func build() async throws(CompilerError) -> Bool {
         let manager = FileManager.default
         try CompilerError.catching { try manager.createDirectory(at: cache, withIntermediateDirectories: true) }
-        let lock = try CompilerError.catching {
-            try FileDescriptor.open(FilePath(cache.appending(component: "Library.lock").path(percentEncoded: false)), .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite)
-        }
+        let lock = try await lock(cache.appending(component: "Library.lock"))
         defer { _ = try? lock.close() }
-        do throws(Errno) { try await lock.lock(.exclusive) } catch { throw .underlying(error) }
 
         let manifest = cache.appending(component: "Library.plist")
         let previous = try? PropertyListDecoder().decode(Library.self, from: Data(contentsOf: manifest))
@@ -122,43 +119,20 @@ private struct Library: Codable, Equatable, Sendable {
         previous: Library.Probe?, developerDirectory: String?, environment: Environment
     ) async throws(CompilerError) -> (version: String, sdk: String, resources: String, cached: Library.Probe?)? {
         let stamp = sdkStamp(developerDirectory: developerDirectory)
-        switch (previous, stamp) {
-        case (let cached?, let currentStamp?) where cached.stamp == currentStamp && FileManager.default.fileExists(atPath: cached.resources):
-            let versionProbe = try await invoke(["metal", "--version"], environment: environment)
-            try emit(versionProbe.diagnostics)
-            return switch versionProbe.output {
-            case let version? where version == cached.version: (version, cached.sdk, cached.resources, cached)
-            case let version?:
-                try await { () async throws(CompilerError) -> (version: String, sdk: String, resources: String, cached: Library.Probe?)? in
-                    let remainder = try await [["--show-sdk-build-version"], ["metal", "-print-resource-dir"]].concurrentMap { arguments async throws(CompilerError) in
-                        try await invoke(arguments, environment: environment)
-                    }
-                    try emit(remainder.map(\.diagnostics).joined())
-                    return switch (remainder[0].output, remainder[1].output?.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                    case (let sdk?, let resources?) where !resources.isEmpty:
-                        {
-                            let normalized = URL(filePath: resources).standardizedFileURL.path(percentEncoded: false)
-                            return (version, sdk, normalized, Library.Probe(stamp: currentStamp, version: version, sdk: sdk, resources: normalized))
-                        }()
-                    default: nil
-                    }
-                }()
-            case nil: nil
-            }
-        default:
-            let probes = try await [["metal", "--version"], ["--show-sdk-build-version"], ["metal", "-print-resource-dir"]].concurrentMap { arguments async throws(CompilerError) in
-                try await invoke(arguments, environment: environment)
-            }
-            try emit(probes.map(\.diagnostics).joined())
-            return switch (probes[0].output, probes[1].output, probes[2].output?.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            case (let version?, let sdk?, let resources?) where !resources.isEmpty:
+        switch (try await outputs(of: [["metal", "--version"]], environment: environment)[0], previous) {
+        case (let version?, let cached?) where cached.stamp == stamp && cached.version == version && FileManager.default.fileExists(atPath: cached.resources):
+            return (version, cached.sdk, cached.resources, cached)
+        case (let version?, _):
+            let described = try await outputs(of: [["--show-sdk-build-version"], ["metal", "-print-resource-dir"]], environment: environment)
+            return switch (described[0], described[1]?.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            case (let sdk?, let resources?) where !resources.isEmpty:
                 {
                     let normalized = URL(filePath: resources).standardizedFileURL.path(percentEncoded: false)
-                    let cached = stamp.map { Library.Probe(stamp: $0, version: version, sdk: sdk, resources: normalized) }
-                    return (version, sdk, normalized, cached)
+                    return (version, sdk, normalized, stamp.map { Library.Probe(stamp: $0, version: version, sdk: sdk, resources: normalized) })
                 }()
             default: nil
             }
+        case (nil, _): return nil
         }
     }
 
@@ -204,9 +178,8 @@ private struct Library: Codable, Equatable, Sendable {
         let unchanged: Set<String>
         switch (declaredHeaders.isSubset(of: previous?.headers ?? []), candidates.isEmpty) {
         case (false, false):
-            let report = try await invoke(["metal"] + compile + ["-M", "-MG"] + dependencyOptions + candidates, environment: environment)
-            try emit(report.diagnostics)
-            let entries = report.output?.split(separator: /(?m)^shader:/).map { dependencies($0, excluding: resources) } ?? []
+            let report = try await outputs(of: [["metal"] + compile + ["-M", "-MG"] + dependencyOptions + candidates], environment: environment)[0]
+            let entries = report?.split(separator: /(?m)^shader:/).map { dependencies($0, excluding: resources) } ?? []
             let matching = zip(candidates, entries).compactMap { source, headers in reusable[source]?.headers == headers ? source : nil }
             unchanged = entries.count == candidates.count ? Set(matching) : []
         default: unchanged = Set(candidates)
@@ -225,15 +198,16 @@ private struct Library: Codable, Equatable, Sendable {
         try CompilerError.catching { try manager.createDirectory(at: pending, withIntermediateDirectories: false) }
         defer { _ = try? manager.removeItem(at: pending) }
         let pendingSources = sourceKeys.filter { !unchanged.contains($0) }
-        let objects = try await pendingSources.concurrentMap { source async throws(CompilerError) -> (object: Library.Object?, diagnostics: String) in
-            let id = UUID()
+        let ids = pendingSources.map { _ in UUID() }
+        let commands = zip(ids, pendingSources).map { id, source in
             let file = pending.appending(component: id.uuidString).appendingPathExtension("air")
-            let arguments = ["metal"] + compile + ["-c", source, "-o", file.path(percentEncoded: false), "-MD", "-MF", "-"] + dependencyOptions
-            let result = try await invoke(arguments, environment: environment)
-            return (result.output.map { Library.Object(id: id, headers: dependencies($0[...], excluding: resources)) }, result.diagnostics)
+            return ["metal"] + compile + ["-c", source, "-o", file.path(percentEncoded: false), "-MD", "-MF", "-"] + dependencyOptions
         }
-        try emit(objects.map(\.diagnostics).joined())
-        let rebuilt = objects.compactMap(\.object)
+        let turn = try await commands.isEmpty ? nil : lock(manager.temporaryDirectory.appending(component: "metal-compiler.lock"))
+        defer { _ = try? turn?.close() }
+        let rebuilt = zip(ids, try await outputs(of: commands, environment: environment)).compactMap { id, report in
+            report.map { Library.Object(id: id, headers: dependencies($0[...], excluding: resources)) }
+        }
         switch rebuilt.count {
         case pendingSources.count: ()
         default: return false
@@ -255,9 +229,8 @@ private struct Library: Codable, Equatable, Sendable {
         default:
             let binaries = zip(sourceKeys, compiled).map { source, object in object.file(in: reusable[source]?.id == object.id ? cache : pending) }
             let target = pending.appending(component: output.lastPathComponent)
-            let linked = try await invoke(["metal"] + link + binaries.map { $0.path(percentEncoded: false) } + ["-o", target.path(percentEncoded: false)], environment: environment)
-            try emit(linked.diagnostics)
-            switch linked.output {
+            let linked = ["metal"] + link + binaries.map { $0.path(percentEncoded: false) } + ["-o", target.path(percentEncoded: false)]
+            switch try await outputs(of: [linked], environment: environment)[0] {
             case .some:
                 signature = try CompilerError.catching {
                     let library = try Data(contentsOf: target, options: .mappedIfSafe)
@@ -334,14 +307,26 @@ private struct Library: Codable, Equatable, Sendable {
 
     private func digest(_ url: URL) throws(CompilerError) -> Data { try CompilerError.catching { Data(SHA256.hash(data: try Data(contentsOf: url, options: .mappedIfSafe))) } }
 
-    private func emit(_ diagnostics: String) throws(CompilerError) { try CompilerError.catching { try FileHandle.standardError.write(contentsOf: Data(diagnostics.utf8)) } }
+    private func lock(_ file: URL) async throws(CompilerError) -> FileDescriptor {
+        let descriptor = try CompilerError.catching { try FileDescriptor.open(FilePath(file.path(percentEncoded: false)), .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite) }
+        do throws(Errno) {
+            try await descriptor.lock(.exclusive)
+            return descriptor
+        } catch {
+            _ = try? descriptor.close()
+            throw .underlying(error)
+        }
+    }
 
-    private func invoke(_ arguments: [String], environment: Environment) async throws(CompilerError) -> (output: String?, diagnostics: String) {
-        let result = try await Result { () async throws(any Error) in
-            try await Subprocess.run(
-                .name("xcrun"), arguments: Arguments(["--sdk", "macosx"] + arguments), environment: environment, workingDirectory: .init(directory.path(percentEncoded: false)),
-                output: .string(limit: .max), error: .string(limit: .max))
-        }.mapError(CompilerError.underlying).get()
-        return (result.terminationStatus.isSuccess ? result.standardOutput : nil, result.standardError)
+    private func outputs(of commands: [[String]], environment: Environment) async throws(CompilerError) -> [String?] {
+        try await commands.concurrentMap(maxConcurrent: 1) { arguments async throws(CompilerError) in
+            let result = try await Result { () async throws(any Error) in
+                try await Subprocess.run(
+                    .name("xcrun"), arguments: Arguments(["--sdk", "macosx"] + arguments), environment: environment, workingDirectory: .init(directory.path(percentEncoded: false)),
+                    output: .string(limit: .max), error: .string(limit: .max))
+            }.mapError(CompilerError.underlying).get()
+            try CompilerError.catching { try FileHandle.standardError.write(contentsOf: Data(result.standardError.utf8)) }
+            return result.terminationStatus.isSuccess ? result.standardOutput : nil
+        }
     }
 }

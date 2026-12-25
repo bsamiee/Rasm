@@ -1,4 +1,5 @@
 import { assert, layer } from '@effect/vitest';
+import { assertNone, assertSome } from '@effect/vitest/utils';
 import { ThreadRunner } from '@rasm/chat/thread-runner';
 import { Array, Deferred, Effect, Fiber, Ref } from 'effect';
 import { ChatThread } from 'effect/chat';
@@ -34,13 +35,13 @@ layer(ThreadRunner.layer, { buildPerTest: true })('ThreadRunner', (methods) => {
     );
 
     methods.effect(
-        'cancelPrevious stops the running turn and every one waiting before it, not its own',
+        'cancelPrevious stops the running turn and starts none of those waiting before it',
         Effect.fnUntraced(function* () {
             const { run } = yield* ThreadRunner;
             yield* start(({ stopSignal }) => stopSignal, Effect.void);
-            const waiting = yield* run(thread, ({ isStopped }) => isStopped).pipe(Effect.forkChild({ startImmediately: true }));
-            assert.isFalse(yield* run(thread, ({ isStopped }) => isStopped, { cancelPrevious: true }));
-            assert.isTrue(yield* Fiber.join(waiting));
+            const waiting = yield* run(thread, () => Effect.die('superseded turn started')).pipe(Effect.forkChild({ startImmediately: true }));
+            assertSome(yield* run(thread, ({ isStopped }) => isStopped, { cancelPrevious: true }), false);
+            assertNone(yield* Fiber.join(waiting));
         }),
     );
 
@@ -54,7 +55,7 @@ layer(ThreadRunner.layer, { buildPerTest: true })('ThreadRunner', (methods) => {
                 Fiber.interrupt,
             );
             assert.isFalse(yield* isRunning(thread));
-            assert.strictEqual(yield* run(thread, () => Effect.succeed('next')), 'next');
+            assertSome(yield* run(thread, () => Effect.succeed('next')), 'next');
         }),
     );
 });

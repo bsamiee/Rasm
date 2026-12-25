@@ -1,79 +1,51 @@
-public import AppKit
-internal import Concurrency
+internal import AppKit
 public import CoreGraphics
 internal import Desktop
 internal import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct TrackpadTouchInput: Equatable, Sendable {
-    public let id: Int
-    public let deviceID: Int?
-    public let normalizedPosition: CGPoint
-    public let deviceSize: CGSize
-    public let isBegan: Bool
-    public let isTouching: Bool
-    public let isResting: Bool
-    public let isEndedOrCancelled: Bool
-
-    public init(
-        id: Int, normalizedPosition: CGPoint, deviceSize: CGSize, deviceID: Int? = nil, isBegan: Bool = false, isTouching: Bool = true, isResting: Bool = false, isEndedOrCancelled: Bool = false
-    ) {
-        self.id = id
-        self.deviceID = deviceID
-        self.normalizedPosition = normalizedPosition
-        self.deviceSize = deviceSize
-        self.isBegan = isBegan
-        self.isTouching = isTouching
-        self.isResting = isResting
-        self.isEndedOrCancelled = isEndedOrCancelled
-    }
+struct TrackpadTouchInput: Equatable, Sendable {
+    let id: Int
+    let normalizedPosition: CGPoint
+    let deviceSize: CGSize
+    var deviceID: Int? = nil
+    var isBegan: Bool = false
+    var isTouching: Bool = true
+    var isResting: Bool = false
+    var isEndedOrCancelled: Bool = false
 }
 
-public struct TrackpadContact: Equatable, Sendable {
+@MemberwiseInit(.public) public struct TrackpadContact: Equatable, Sendable {
     public let id: Int
     public let normalizedPosition: CGPoint
     public let position: CGPoint
     public let isBegan: Bool
-
-    public init(id: Int, normalizedPosition: CGPoint, position: CGPoint, isBegan: Bool) {
-        self.id = id
-        self.normalizedPosition = normalizedPosition
-        self.position = position
-        self.isBegan = isBegan
-    }
 }
 
-public struct TrackpadFrame: Equatable, Sendable {
-    public let deviceID: Int?
+@MemberwiseInit(.public) public struct TrackpadFrame: Equatable, Sendable {
     public let deviceSize: CGSize
     public let contacts: [TrackpadContact]
     public let centroid: CGPoint
     public let origin: CGPoint
-
-    public init(deviceSize: CGSize, contacts: [TrackpadContact], centroid: CGPoint, origin: CGPoint, deviceID: Int? = nil) {
-        self.deviceID = deviceID
-        self.deviceSize = deviceSize
-        self.contacts = contacts
-        self.centroid = centroid
-        self.origin = origin
-    }
+    public var deviceID: Int? = nil
 
     public var centroidDisplacement: CGFloat { hypot(centroid.x - origin.x, centroid.y - origin.y) }
 }
 
-public struct TrackpadTouchReducer: Equatable, Sendable {
-    public private(set) var current: TrackpadFrame?
+struct TrackpadTouchReducer: Equatable, Sendable {
+    private(set) var current: TrackpadFrame?
 
-    public init(current: TrackpadFrame? = nil) { self.current = current }
+    init(current: TrackpadFrame? = nil) { self.current = current }
 
-    @discardableResult public mutating func receive(_ touches: [TrackpadTouchInput]) -> TrackpadFrame? {
+    @discardableResult mutating func receive(_ touches: [TrackpadTouchInput]) -> TrackpadFrame? {
         current = evaluating(touches)
         return current
     }
 
-    public func evaluating(_ touches: [TrackpadTouchInput]) -> TrackpadFrame? {
+    func evaluating(_ touches: [TrackpadTouchInput]) -> TrackpadFrame? {
         let eligible = touches.lazy.filter { touch in !touch.isEndedOrCancelled && !touch.isResting && touch.isTouching && touch.deviceSize.isPositiveFinite && touch.normalizedPosition.isFinite }
         switch current {
         case let current?:
@@ -106,7 +78,7 @@ public struct TrackpadTouchReducer: Equatable, Sendable {
         }
     }
 
-    public mutating func reset() { current = nil }
+    mutating func reset() { current = nil }
 }
 
 public enum TrackpadTermination: Equatable, Sendable {
@@ -131,12 +103,8 @@ private struct TrackpadIdentity: Hashable {
     private var touchIDs: [TrackpadIdentity: Int] = [:]
     private var deviceIDs: [TrackpadIdentity: Int] = [:]
     private var nextIdentifier = 1
-    private let frames = Broadcast<TrackpadFrame?>()
-    private let terminations = Broadcast<TrackpadTermination>()
     private weak var window: NSWindow?
     private var observation: WindowObservation?
-
-    var currentFrame: TrackpadFrame? { reducer.current }
 
     // --- [WINDOW]
 
@@ -217,74 +185,9 @@ private struct TrackpadIdentity: Hashable {
     }
 
     private func publish(_ frame: TrackpadFrame?, termination: TrackpadTermination?) {
-        switch termination {
-        case let event?:
-            terminations.yield(event)
-            onTermination?(event)
-        case nil: break
-        }
-        frames.yield(frame)
+        termination.map { event in onTermination?(event) }
         onFrame?(frame)
     }
-
-    // --- [STREAMS]
-
-    func snapshots() -> AsyncStream<TrackpadFrame?> { frames.stream(initial: [reducer.current], bufferingPolicy: .bufferingNewest(1)) }
-
-    func terminalEvents() -> AsyncStream<TrackpadTermination> { terminations.stream() }
-}
-
-@MainActor public final class TrackpadTouchView: NSView {
-    private let contacts = TrackpadContacts()
-
-    public override init(frame: NSRect = .zero) {
-        super.init(frame: frame)
-        configure()
-    }
-
-    public required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        configure()
-    }
-
-    private func configure() {
-        allowedTouchTypes = .indirect
-        wantsRestingTouches = true
-        setAccessibilityElement(false)
-    }
-
-    public var onFrame: (@MainActor (TrackpadFrame?) -> Void)? {
-        get { contacts.onFrame }
-        set { contacts.onFrame = newValue }
-    }
-
-    public var currentFrame: TrackpadFrame? { contacts.currentFrame }
-
-    public func frames() -> AsyncStream<TrackpadFrame?> { contacts.snapshots() }
-
-    public func terminations() -> AsyncStream<TrackpadTermination> { contacts.terminalEvents() }
-
-    public func clearContacts() { contacts.cancel() }
-
-    public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        contacts.detach(unless: newWindow)
-        super.viewWillMove(toWindow: newWindow)
-    }
-
-    public override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        contacts.observe(unsafe window)
-    }
-
-    public override func viewDidHide() {
-        contacts.cancel()
-        super.viewDidHide()
-    }
-
-    public override func touchesBegan(with event: NSEvent) { contacts.receive(event, in: self) }
-    public override func touchesMoved(with event: NSEvent) { contacts.receive(event, in: self) }
-    public override func touchesEnded(with event: NSEvent) { contacts.receive(event, in: self) }
-    public override func touchesCancelled(with event: NSEvent) { contacts.receive(event, in: self) }
 }
 
 private final class TrackpadHostingView<Content: View>: NSHostingView<Content> {
@@ -335,29 +238,22 @@ private final class TrackpadHostingView<Content: View>: NSHostingView<Content> {
 }
 
 private struct TrackpadTouchRepresentable<Content: View>: NSViewRepresentable {
-    struct Root: View {
-        let content: Content
-        let environment: EnvironmentValues
-
-        var body: some View { content.environment(\.self, environment) }
-    }
-
     let content: Content
     let onFrame: @MainActor (TrackpadFrame?) -> Void
     let onTermination: (@MainActor (TrackpadTermination) -> Void)?
 
     @Environment(\.suppressesPointerHover) private var isSuppressed
 
-    func makeNSView(context: Context) -> TrackpadHostingView<Root> { TrackpadHostingView(rootView: Root(content: content, environment: context.environment)) }
+    func makeNSView(context: Context) -> TrackpadHostingView<HostedContent<Content>> { TrackpadHostingView(rootView: HostedContent(content, environment: context.environment)) }
 
-    func updateNSView(_ view: TrackpadHostingView<Root>, context: Context) {
-        view.rootView = Root(content: content, environment: context.environment)
+    func updateNSView(_ view: TrackpadHostingView<HostedContent<Content>>, context: Context) {
+        view.update(content, environment: context.environment, transaction: context.transaction)
         view.contacts.onFrame = onFrame
         view.contacts.onTermination = onTermination
         view.contacts.isEnabled = context.environment.isEnabled && !isSuppressed
     }
 
-    static func dismantleNSView(_ view: TrackpadHostingView<Root>, coordinator _: Void) {
+    static func dismantleNSView(_ view: TrackpadHostingView<HostedContent<Content>>, coordinator _: Void) {
         view.contacts.detach()
         view.contacts.onFrame = nil
         view.contacts.onTermination = nil

@@ -1,0 +1,74 @@
+id: no-endless-loop
+snapshots:
+  "func run() async { repeat { await step() } while true }":
+    labels:
+    - source: repeat { await step() } while true
+      style: primary
+      start: 19
+      end: 53
+    - source: "true"
+      style: secondary
+      start: 49
+      end: 53
+  "func run() async { while !isDone { try? await Task.sleep(for: .seconds(1)) } }":
+    labels:
+    - source: "while !isDone { try? await Task.sleep(for: .seconds(1)) }"
+      style: primary
+      start: 19
+      end: 76
+    - source: Task.sleep
+      style: secondary
+      start: 46
+      end: 56
+    - source: "Task.sleep(for: .seconds(1))"
+      style: secondary
+      start: 46
+      end: 74
+    - source: "await Task.sleep(for: .seconds(1))"
+      style: secondary
+      start: 40
+      end: 74
+    - source: try?
+      style: secondary
+      start: 35
+      end: 39
+    - source: "try? await Task.sleep(for: .seconds(1))"
+      style: secondary
+      start: 35
+      end: 74
+  "func run() async { while true { await step() } }":
+    labels:
+    - source: while true { await step() }
+      style: primary
+      start: 19
+      end: 46
+    - source: "true"
+      style: secondary
+      start: 25
+      end: 29
+  "func run() { Task { [weak self] in while !Task.isCancelled { await self?.poll() } } }":
+    labels:
+    - source: while !Task.isCancelled { await self?.poll() }
+      style: primary
+      start: 35
+      end: 81
+    - source: weak self
+      style: secondary
+      start: 21
+      end: 30
+    - source: weak self
+      style: secondary
+      start: 21
+      end: 30
+    - source: "{ [weak self] in while !Task.isCancelled { await self?.poll() } }"
+      style: secondary
+      start: 18
+      end: 83
+    - source: self
+      style: secondary
+      start: 67
+      end: 71
+    - source: self?.poll
+      style: secondary
+      start: 67
+      end: 77

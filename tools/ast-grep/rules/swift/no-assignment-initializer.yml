@@ -1,0 +1,30 @@
+language: swift
+severity: error
+utils:
+    through: { pattern: self.$NAME = $NAME, inside: { stopBy: end, kind: class_body, has: { kind: property_declaration, all: [{ has: { field: name, has: { field: bound_identifier, pattern: $NAME } } }, { has: { kind: computed_property } }] } } }
+    copy:
+        any:
+            - pattern: self.$NAME = $NAME
+            - kind: assignment
+              all:
+                  - has: { field: target, has: { kind: tuple_expression, not: { has: { pattern: $_, not: { pattern: self.$_ } } } } }
+                  - has: { field: result, kind: tuple_expression, not: { has: { pattern: $_, not: { kind: simple_identifier } } } }
+    assigned: { kind: property_declaration, not: { any: [{ has: { field: value, pattern: $_ } }, { has: { kind: computed_property } }, { has: { kind: modifiers, has: { kind: property_modifier, regex: '^(static|class)$' } } }] } }
+    hidden: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(private|fileprivate)\b' } } }
+    attributed: { has: { kind: modifiers, has: { kind: attribute } } }
+    wrapped: { kind: property_declaration, has: { kind: modifiers, has: { kind: attribute, not: { regex: '^@Init\b' } } } }
+rule:
+    kind: init_declaration
+    all:
+        - has: { field: body, has: { kind: statements, not: { has: { pattern: $_, not: { matches: copy } } } } }
+        - has: { kind: parameter, nthChild: { position: 2, ofRule: { kind: parameter } } }
+        - has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(public|package)$', pattern: $LEVEL } }
+        - not: { inside: { kind: class_body, has: { matches: wrapped } } }
+        - inside: { kind: class_body, inside: { kind: class_declaration, has: { field: declaration_kind, regex: '^struct$' } }, not: { has: { matches: assigned, any: [{ matches: hidden }, { matches: attributed }, { not: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(public|package)$' } } } }] } } }
+    not:
+        any:
+            - has: { kind: 'attribute, type_parameters' }
+            - has: { field: body, has: { kind: statements, has: { matches: through } } }
+            - has: { kind: modifiers, has: { any: [{ kind: attribute }, { regex: '^nonisolated$' }] } }
+            - has: { kind: parameter, any: [{ has: { field: external_name, pattern: $_ } }, { has: { kind: parameter_modifiers, regex: '\b(borrowing|consuming|inout|isolated|sending)\b' } }] }
+message: 'Initializer copies its parameters into stored properties and does nothing else. Delete it and generate it with `@MemberwiseInit(.$LEVEL)` on the type, a default of a `var` as its initial value and one of a `let` as `@Init(default: <value>)`'

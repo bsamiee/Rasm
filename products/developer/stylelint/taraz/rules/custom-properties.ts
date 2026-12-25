@@ -1,44 +1,55 @@
 import { type ColorData, SyntaxFlag } from '@csstools/css-color-parser';
-import { type ComponentValue, type FunctionNode, isFunctionNode, isSimpleBlockNode, isTokenNode, parseListOfComponentValues, stringify } from '@csstools/css-parser-algorithms';
-import { isTokenDimension, isTokenIdent } from '@csstools/css-tokenizer';
-import { parseDashedFunctionArguments } from '@csstools/custom-function-parser';
+import { type ComponentValue, type FunctionNode, isFunctionNode, isSimpleBlockNode, isTokenNode, parseListOfComponentValues } from '@csstools/css-parser-algorithms';
+import { isTokenDimension, isTokenIdent, isTokenString } from '@csstools/css-tokenizer';
+import { type FunctionParameter, parseDashedFunctionArguments, parseFunctionParameters } from '@csstools/custom-function-parser';
 import { isMediaFeatureBoolean, type MediaFeature } from '@csstools/media-query-list-parser';
 import type { Lexer } from 'css-tree';
-import { Array, Effect, Function, Graph, HashSet, Match, Number, Option, Record, Schema, Struct } from 'effect';
-import type { AtRule } from 'postcss';
+import { Array, Effect, Equal, Function, Number, Option, Result, Schema, Struct } from 'effect';
+import type { Node } from 'postcss';
 import { Nodes } from '#/ast/nodes';
 import { Selector } from '#/ast/selector';
 import { Stylesheet } from '#/ast/stylesheet';
 import { Template } from '#/ast/template';
 import { Value } from '#/ast/value';
 import { defineRule } from '#/define-rule';
+import { groups } from '#/groups';
 import { Patterns } from '#/patterns';
+import { reachable } from '#/reachable';
 
-// --- [VALUES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const COLOR = 'color';
-const EASING = 'easing-function';
-const NATIVE = { hex: ['color-no-hex', true], named: ['color-named', 'never'] } as const;
-const SYNTAXES = { combinator: [SyntaxFlag.ColorMix, SyntaxFlag.ColorMixVariadic, SyntaxFlag.ContrastColor], relative: [SyntaxFlag.RelativeColorSyntax, SyntaxFlag.RelativeAlphaSyntax], hex: [SyntaxFlag.Hex], named: [SyntaxFlag.NamedColor], keyword: [SyntaxFlag.ColorKeyword] } as const;
+const NATIVE = { hex: { flag: SyntaxFlag.Hex, rule: 'color-no-hex', enabled: true }, named: { flag: SyntaxFlag.NamedColor, rule: 'color-named', enabled: 'never' } } as const;
 
-// --- [TYPES] -------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-type Kind = keyof typeof SYNTAXES | 'literal';
+type Definition = Stylesheet['functions'][number];
 
-// --- [OPERATIONS] --------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [REGISTRATIONS]
+
+const registrations = Function.memoize((sheet: Stylesheet) =>
+    sheet.at('property').flatMap((node) => {
+        const prelude = Value.of(node);
+        const [syntax, initial] = ['syntax', 'initial-value'].map((name) => Nodes.winner(Nodes.declarations(node), name)).map((decl) => decl && Value.of(decl));
+        const text = syntax?.nodes.flatMap((part) => Value.token(part, isTokenString)?.[4].value.trim() ?? [])[0];
+        const parsed = node.nodes === undefined ? parseFunctionParameters([...prelude.nodes]) : false;
+        const [parameter, ...others] = parsed === false ? [] : parsed;
+        const block = { node, names: prelude.nodes.flatMap((part) => Value.dashed(part)?.name ?? []), type: text ?? '*', syntax: text === undefined ? undefined : syntax, initial: initial && { value: initial, nodes: initial.nodes } };
+        const shorthand = parameter && { node, names: [parameter.getName()], type: parameter.getParameterType(), syntax: undefined, initial: parameter.colon === null ? undefined : { value: prelude, nodes: parseListOfComponentValues(parameter.defaultValue) } };
+        return node.nodes === undefined ? Array.fromNullishOr(others.length === 0 ? shorthand : undefined) : [block];
+    }),
+);
+
+const known = Function.memoize((sheet: Stylesheet): ReadonlySet<string> => new Set([...sheet.declarations.filter((decl) => Nodes.isCustom(decl) && !Nodes.guards(decl).some(Nodes.isAt('function'))).map(Nodes.property), ...registrations(sheet).flatMap(({ names }) => names)]));
+
+const typed = Function.memoize((sheet: Stylesheet): ReadonlySet<string> => new Set(registrations(sheet).flatMap(({ names, type }) => (type === '*' || type === '' ? [] : names))));
 
 // --- [NO_RAW_TOKEN_LITERALS]
 
 const decodeTypes = Schema.decodeUnknownOption(Schema.TupleWithRest(Schema.Tuple([Schema.ArrayEnsure(Schema.String)]), [Schema.Unknown]));
 
-const colorKind = ({ syntaxFlags }: ColorData): Kind => Record.keys(SYNTAXES).find((kind) => SYNTAXES[kind].some((flag) => syntaxFlags.has(flag))) ?? 'literal';
-
-const written = (node: ComponentValue): readonly (readonly ComponentValue[])[] => {
-    const inner = isFunctionNode(node) || isSimpleBlockNode(node) ? [node.value] : [];
-    const branches = Value.isCall('if')(node) ? Value.branches(node).map(({ value }) => value) : inner;
-    const fallbacks = Value.isCall('attr', 'env', 'var')(node) ? Value.args(node).slice(1) : branches;
-    return Value.isCall('url')(node) ? [] : fallbacks;
-};
+const isFlagged = (color: ColorData | false, kinds: readonly (keyof typeof NATIVE)[]): boolean => color !== false && kinds.some((kind) => color.syntaxFlags.has(NATIVE[kind].flag));
 
 // --- [NO_REDUNDANT_REFERENCES]
 
@@ -47,94 +58,72 @@ const repeated = Template.table([
     { message: 'repeatedFallback', find: 'var(@custom-property-name, var(@custom-property-name, @declaration-value))', replace: 'var(@custom-property-name, @declaration-value)' },
 ]);
 
-const forwarded = ([part, ...rest]: readonly ComponentValue[]) => {
-    const { target, fallback } = rest.length === 0 && Value.isCall('var')(part) ? Value.variable(part) : { target: Option.none(), fallback: undefined };
-    return fallback === undefined ? target : Option.none();
+const forwarded = ({ parts: [only, ...others] }: Value) => {
+    const { target, fallback } = others.length === 0 && Value.isCall('var')(only) ? Value.variable(only) : { target: undefined, fallback: undefined };
+    return fallback === undefined ? target : undefined;
+};
+
+const forwards = ({ body, parameters }: Definition) => {
+    const values = body.map(Value.of);
+    const isDynamic = values.some(({ calls }) => calls.some((call) => Value.isCustomCall(call) || Value.isCall('style')(call) || (Value.isCall('var')(call) && Value.variable(call).target === undefined)));
+    const uses = values.flatMap((value) => Value.reads(value.nodes).map((read) => ({ ...read, value })));
+    const assigned = (name: string) => body.filter((decl) => Nodes.property(decl) === name);
+    const isSource = (name: string): boolean => (assigned(name).length === 0 ? parameters.has(name) : assigned(name).length === 1 && !assigned(name).some((decl) => Value.of(decl).calls.some(Value.isCall('var'))));
+    return (isDynamic ? [] : body.filter(Nodes.isCustom)).flatMap((decl) => {
+        const name = Nodes.property(decl);
+        const target = forwarded(Value.of(decl));
+        const reads = uses.filter((read) => read.name === name);
+        return target !== undefined && isSource(target.name) && assigned(name).length === 1 && reads.length > 0 && !parameters.has(name) ? [{ name, decl, target, reads }] : [];
+    });
 };
 
 // --- [NO_UNKNOWN_REFERENCES]
 
-const mayReference = (text: string): boolean => text.includes('--') || text.includes('\\');
+const isMismatch = (lexer: Lexer, syntax: string, value: readonly ComponentValue[]): boolean => Value.significant(value).length > 0 && Value.mismatches(lexer, syntax, value) && lexer.matchProperty('all', Value.text(value)).error !== null;
 
-const isMismatch = (lexer: Lexer, syntax: string, value: readonly ComponentValue[]): boolean => Value.significant(value).length > 0 && Value.mismatches(lexer, syntax, value) && lexer.matchProperty('all', stringify([[...value]])).error !== null;
-
-const linked = <A>(entries: readonly { readonly name: string; readonly edges: readonly (readonly [target: string, data: A])[] }[]): { readonly graph: Graph.DirectedGraph<string, A>; readonly indices: ReadonlyMap<string, number> } => {
-    const indices = new Map([...new Set(entries.map(({ name }) => name))].map((name, index) => [name, index]));
-    const graph = Graph.directed<string, A>((mutable) => {
-        indices.forEach((_, name) => {
-            Graph.addNode(mutable, name);
-        });
-        entries.forEach(({ name, edges }) => {
-            edges.forEach(([target, data]) => {
-                Array.fromNullishOr(indices.get(target)).forEach((index) => {
-                    Graph.addEdge(mutable, indices.get(name) ?? index, index, data);
-                });
-            });
-        });
-    });
-    return { graph, indices };
+const required = ({ node, body, parameters }: Definition): string | undefined => {
+    const [result, ...others] = body.filter((decl) => Nodes.property(decl) === 'result');
+    const name = result?.parent === node && others.length === 0 ? forwarded(Value.of(result))?.name : undefined;
+    return name !== undefined && parameters.has(name) && !body.some((decl) => Nodes.property(decl) === name) ? name : undefined;
 };
 
-// --- [FUNCTIONS]
-
-const define = (sheet: Stylesheet) => {
-    const functions = sheet.at('function');
-    const bodies = Map.groupBy(functions.length === 0 ? [] : sheet.properties.flatMap(([, declarations]) => declarations), (decl) => Option.getOrUndefined(Stylesheet.enclosingFunction(decl)));
-    return functions.flatMap((node) =>
-        Array.fromOption(Stylesheet.signature(Value.of(node))).map((signature) => {
-            const body = bodies.get(node) ?? [];
-            const parameters = new Set(signature.parameters.map((parameter) => parameter.getName()));
-            const assigned = new Set(body.filter(Nodes.isCustom).map(Nodes.property));
-            const [result, ...results] = body.filter((decl) => Nodes.property(decl) === 'result');
-            const [only, ...rest] = result === undefined || result.parent !== node || results.length > 0 ? [] : Value.of(result).parts;
-            const lookup = rest.length === 0 && Value.isCall('var')(only) ? Value.variable(only) : undefined;
-            const passed = lookup?.fallback === undefined ? Option.getOrUndefined(lookup?.target ?? Option.none())?.name : undefined;
-            return { node, name: signature.getName(), signature, body, parameters, locals: parameters.union(assigned), required: passed === undefined || assigned.has(passed) ? undefined : passed };
-        }),
-    );
+const calls = ({ name, signature, body, parameters, locals }: Definition) => {
+    const defaults = signature.parameters.flatMap(({ defaultValue }) => Value.within(parseListOfComponentValues(defaultValue))).filter(isFunctionNode);
+    return [...defaults.map((call) => ({ caller: name, callee: call.getName(), scope: parameters })), ...body.flatMap((decl) => Value.of(decl).calls).map((call) => ({ caller: name, callee: call.getName(), scope: locals }))];
 };
 
-// --- [COMPOSITION] -------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const customProperties = [
     defineRule('no-raw-token-literals', {
         messages: { rejected: (literal: string, prop: string) => `Unexpected raw token literal "${literal}" in custom property "${prop}" outside token layers` },
         options: {
             tokenLayers: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['tokens']))),
-            types: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([COLOR, EASING]))),
+            types: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['color', 'easing-function']))),
             allowRelativeColors: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
             ignoreColorSyntaxes: Schema.Literals(Struct.keys(NATIVE)).pipe(Schema.Array, Schema.optionalKey),
         },
         check: ({ result, sheet, lexer, options: { tokenLayers, types: configured, allowRelativeColors, ignoreColorSyntaxes }, found }) => {
             const settings = result.stylelint.config?.rules ?? {};
             const types = Option.match(decodeTypes(settings['value-type-custom-property-required-list']), { onNone: () => configured, onSome: ([names]) => names });
-            const colors = types.includes(COLOR);
-            const grammar = lexer.getType('color-function')?.syntax;
+            const grammar = types.includes('color') ? lexer.getType('color-function')?.syntax : undefined;
             const colorFunctions = new Set(grammar?.type === 'Group' ? grammar.terms.flatMap((term) => (term.type === 'Type' ? [term.name.slice(0, -2)] : [])) : []);
-            const ignored: readonly Kind[] =
-                ignoreColorSyntaxes ??
-                Struct.keys(NATIVE).filter((kind) => {
-                    const [rule, enabled] = NATIVE[kind];
-                    const setting: unknown = settings[rule];
-                    return Array.isArray(setting) && setting.length === 1 && setting[0] === enabled;
-                });
+            const ignored = ignoreColorSyntaxes ?? Struct.keys(NATIVE).filter((kind) => Equal.equals(settings[NATIVE[kind].rule], [NATIVE[kind].enabled]));
+            const reported = Struct.keys(NATIVE).filter((kind) => !ignored.includes(kind));
+
             const literals = (nodes: readonly ComponentValue[], text: string): readonly ComponentValue[] =>
                 nodes.flatMap((node) => {
                     const { start, end } = Value.span(node);
-                    const kind = colors && !isSimpleBlockNode(node) ? Option.getOrUndefined(Option.map(Value.color(node), colorKind)) : undefined;
-                    const isTyped = types.some((type) => type !== COLOR && (type !== EASING || Option.isNone(Value.ident(node))) && Value.matches(lexer, type, [node]));
-                    const isMissedByHost = ignoreColorSyntaxes === undefined && (node.toString().includes('\\') || /[\[\]\{\}]/v.test(`${text[start - 1] ?? ''}${text[end] ?? ''}`));
-                    const isRawToken = isTokenNode(node) && (isTyped || (kind !== undefined && kind !== 'keyword' && (isMissedByHost || !ignored.includes(kind))));
-                    const isColorCall = colors && colorFunctions.has(Value.callee(node) ?? '');
-                    const isRelative = kind === 'relative' || (isColorCall && isFunctionNode(node) && Value.isIdent('from')(Value.significant(node.value)[0]));
-                    const isRawColor = kind === 'literal' || (isRelative ? !allowRelativeColors : isColorCall && Value.matches(lexer, 'color-function', [node]));
-                    const isRawCall = isFunctionNode(node) && !Value.isCall('attr', 'env', 'if', 'url', 'var')(node) && (isTyped || isRawColor);
-                    return isRawToken || isRawCall ? [node] : written(node).flatMap((parts) => literals(parts, text));
+                    const isMissedByHost = ignoreColorSyntaxes === undefined && (Value.text([node]).includes('\\') || /[\[\]\{\}]/v.test(`${text[start - 1] ?? ''}${text[end] ?? ''}`));
+                    const isRawToken = types.includes('color') && isTokenNode(node) && isFlagged(Value.color(node), isMissedByHost ? Struct.keys(NATIVE) : reported);
+                    const isTyped = types.some((type) => type !== 'color' && (type !== 'easing-function' || Value.ident(node) === undefined) && Value.matches(lexer, type, [node]));
+                    const isSubstitution = Value.isCall('attr', 'env', 'if', 'url', 'var')(node);
+                    const isRelative = isFunctionNode(node) && Value.isIdent('from')(Value.significant(node.value)[0]);
+                    const isRawColor = colorFunctions.has(Value.callee(node) ?? '') && (isRelative ? !allowRelativeColors : Value.matches(lexer, 'color-function', [node]));
+                    const inner = (isFunctionNode(node) && !isSubstitution) || isSimpleBlockNode(node) ? node.value : [];
+                    return isRawToken || (isTyped && !isSubstitution && !isSimpleBlockNode(node)) || isRawColor ? [node] : literals([...Value.alternatives(node).flat(), ...inner], text);
                 });
-            return sheet.customProperties
-                .filter((decl) => !Stylesheet.isWithinLayer(decl, tokenLayers))
-                .map(Value.of)
-                .flatMap((value) => literals(value.nodes, value.text).map((node) => found('rejected', value.on(node), node.toString(), value.node.type === 'decl' ? value.node.prop : '')));
+            return sheet.declarations.filter((decl) => Nodes.isCustom(decl) && !Stylesheet.isWithinLayer(decl, tokenLayers)).flatMap((decl) => literals(Value.of(decl).nodes, Value.of(decl).text).map((node) => found('rejected', Value.of(decl).on(node), Value.text([node]), decl.prop)));
         },
     }),
 
@@ -144,51 +133,27 @@ const customProperties = [
         options: {},
         check: ({ sheet, lexer, found }) => [
             ...sheet.calls('var').flatMap(({ value, call }) =>
-                Array.fromOption(repeated(value, call, lexer)).map(({ message, bindings, edits }) => {
+                Option.toArray(repeated(value, call, lexer)).map(({ message, bindings, edits }) => {
                     const [fallback = call] = Value.significant(Value.variable(call).fallback ?? []);
                     return found(message, value.on(fallback, edits), Value.canonical(bindings.get('custom-property-name')?.nodes ?? []));
                 }),
             ),
-            ...sheet
-                .at('function')
-                .filter(Nodes.isFlat)
-                .flatMap((node) => {
-                    const values = Nodes.declarations(node).map(Value.of);
-                    const parameters = new Set(Array.fromOption(Stylesheet.signature(Value.of(node))).flatMap((signature) => signature.parameters.map((parameter) => parameter.getName())));
-                    const calls = values.flatMap((value) => value.calls.map((call) => ({ value, call })));
-                    const lookups = calls.flatMap(({ value, call }) => (Value.isCall('var')(call) ? [{ value, target: Value.variable(call).target }] : []));
-                    const isDynamic = calls.some(({ call }) => Value.isCustomCall(call) || Value.isCall('style')(call)) || lookups.some(({ target }) => Option.isNone(target));
-                    const reads = Map.groupBy(
-                        lookups.flatMap(({ value, target }) => Array.fromOption(target).map((read) => ({ ...read, value }))),
-                        ({ name }) => name,
-                    );
-                    const locals = Map.groupBy(isDynamic ? [] : Nodes.declarations(node).filter(Nodes.isCustom), Nodes.property);
-                    const isSource = (name: string): boolean => {
-                        const [decl, ...others] = locals.get(name) ?? [];
-                        return decl === undefined ? parameters.has(name) : others.length === 0 && !Value.of(decl).calls.some(Value.isCall('var'));
+            ...sheet.functions
+                .filter(({ node }) => Nodes.isFlat(node))
+                .flatMap((definition) => forwards(definition).map((forward) => ({ ...forward, node: definition.node })))
+                .map(({ node, name, decl, target, reads }) => {
+                    const value = Value.of(decl);
+                    const text = value.text.slice(target.span.start, target.span.end);
+                    const fix = {
+                        node,
+                        apply: () => {
+                            reads.forEach((read) => {
+                                read.value.edit([{ ...read.span, text }]);
+                            });
+                            decl.remove();
+                        },
                     };
-                    return [...locals]
-                        .filter(([name, declarations]) => declarations.length === 1 && !parameters.has(name) && reads.has(name))
-                        .flatMap(([name, declarations]) =>
-                            declarations.flatMap((decl) => {
-                                const value = Value.of(decl);
-                                return Array.fromOption(forwarded(value.parts))
-                                    .filter((target) => isSource(target.name))
-                                    .map((target) => {
-                                        const text = value.text.slice(target.span.start, target.span.end);
-                                        const fix = {
-                                            node,
-                                            apply: () => {
-                                                reads.get(name)?.forEach((use) => {
-                                                    use.value.edit([{ ...use.span, text }]);
-                                                });
-                                                decl.remove();
-                                            },
-                                        };
-                                        return found('localForward', { ...value.on([...value.parts]), fix }, name, target.name);
-                                    });
-                            }),
-                        );
+                    return found('localForward', { ...value.on([...value.parts]), fix }, name, target.name);
                 }),
         ],
     }),
@@ -199,10 +164,7 @@ const customProperties = [
         check: ({ sheet, options, found }) => {
             const file = sheet.root.source?.input.file;
             const isShared = (file !== undefined && options.allowSharedSheets(file)) || sheet.rules.some((rule) => Selector.of(rule).has(':root'));
-            return (sheet.isShadow && !isShared ? sheet.at('property') : []).map((atRule) => {
-                const { name } = Array.findFirst(Value.of(atRule).nodes, Value.dashed).pipe(Option.getOrElse(() => ({ name: atRule.params.trim() })));
-                return found('rejected', atRule, name);
-            });
+            return (sheet.isShadow && !isShared ? sheet.at('property') : []).map((atRule) => found('rejected', atRule, Value.of(atRule).nodes.flatMap((part) => Value.dashed(part)?.name ?? [])[0] ?? atRule.params.trim()));
         },
     }),
 
@@ -220,112 +182,89 @@ const customProperties = [
             functionReturnType: (name: string, syntax: string) => `Result of "${name}()" does not match "${syntax}"`,
         },
         options: { ignoreCustomProperties: Patterns, ignoreCustomMedia: Patterns, ignoreFunctions: Patterns },
-        check: ({ lexer, sheet, references, registry, options, found }) => {
-            const sheets = [sheet, ...references];
+        check: ({ lexer, sheet, sheets, options, found }) => {
+            const definitions = sheets.flatMap(({ functions }) => functions);
+            const overloads = Map.groupBy(definitions, ({ name }) => name);
+            const functions = new Map<Node, Definition>(definitions.map((definition) => [definition.node, definition]));
+            const media = Map.groupBy(sheets.flatMap(Stylesheet.customMedia), ({ name }) => name);
 
-            // --- [CUSTOM_FUNCTIONS]
+            // --- [SCOPES]
 
-            const definitions = sheets.flatMap(define);
-            const byNode = new Map(definitions.map((definition) => [definition.node, definition]));
-            const functions = Map.groupBy(definitions, ({ name }) => name);
-            const callers = linked(
-                definitions.map(({ name, signature, body, parameters, locals }) => ({
-                    name,
-                    edges: [
-                        ...signature.parameters.flatMap((parameter) => Value.calls(parseListOfComponentValues(parameter.defaultValue)).map((call) => [call.getName(), parameters] as const)),
-                        ...body.filter(({ value }) => mayReference(value)).flatMap((decl) => Value.of(decl).calls.map((call) => [call.getName(), locals] as const)),
-                    ],
-                })),
-            );
-            const inherited = Function.memoize(({ name }: ReturnType<typeof define>[number]): ReadonlySet<string> => {
-                const reached = callers.graph.pipe(Graph.dfs({ start: Array.fromNullishOr(callers.indices.get(name)), direction: 'incoming' }), Graph.indices, Iterator.from);
-                const scopes = reached.flatMap((index) => callers.graph.pipe(Graph.incomingEdges(index))).flatMap((edge) => callers.graph.pipe(Graph.getEdge(edge), Array.fromOption));
-                return new Set(scopes.flatMap(({ data }) => [...data]));
+            const callers = Map.groupBy(definitions.flatMap(calls), ({ callee }) => callee);
+            const visible = Function.memoize((definition: Definition): ReadonlySet<string> => {
+                const reached = reachable((name) => (callers.get(name) ?? []).map(({ caller }) => caller), [definition.name]);
+                return new Set([definition.name, ...reached].flatMap((name) => callers.get(name) ?? []).flatMap(({ scope }) => [...scope]));
             });
-            const checkCall = (value: Value, call: FunctionNode): readonly ReturnType<typeof found>[] => {
+            const isLocal = (name: string, node: Value['node']): boolean => [node, ...Nodes.guards(node)].flatMap((ancestor) => functions.get(ancestor) ?? []).some((definition) => (definition.node === node ? definition.parameters : definition.locals).has(name) || visible(definition).has(name));
+
+            // --- [REFUSALS]
+
+            const checkMedia = (value: Value, features: readonly MediaFeature[]) =>
+                features
+                    .map((feature) => ({ name: feature.getName(), token: feature.getNameToken() }))
+                    .filter(({ name }) => name.startsWith('--') && !options.ignoreCustomMedia(name) && !media.has(name))
+                    .map(({ name, token }) => found('customMedia', value.at({ start: token[2], end: token[3] + 1 }), name));
+            const checkProperties = (value: Value, reads: ReturnType<typeof Value.reads>) =>
+                reads.filter(({ name, isGuarded }) => !isGuarded && !sheets.some((entry) => known(entry).has(name)) && !options.ignoreCustomProperties(name) && !isLocal(name, value.node)).map(({ name, span }) => found('customProperty', value.at(span), name));
+            const checkCall = (value: Value, call: FunctionNode) => {
                 const name = call.getName();
-                const args = parseDashedFunctionArguments(call.value) || undefined;
-                const ranges = (functions.get(name) ?? []).map(({ signature: { parameters }, required }) => ({ parameters, required, minimum: parameters.findLastIndex(({ colon }) => colon === null) + 1, maximum: parameters.length }));
-                const candidates = ranges.filter((range) => args !== undefined && Number.between(args.length, range));
-                const rejected = candidates.map(({ parameters, required }) =>
-                    Array.zip(args ?? [], parameters)
-                        .filter(([argument, parameter]) => required === parameter.getName() && parameter.colon === null && isMismatch(lexer, parameter.getParameterType(), argument))
-                        .map(([argument, parameter]) => ({ parameter: parameter.getName(), syntax: parameter.getParameterType(), argument })),
-                );
-                const distinct = Array.dedupeWith(rejected.flat(), (left, right) => left.parameter === right.parameter && left.syntax === right.syntax);
-                const expected = Array.dedupe(ranges.map(({ minimum, maximum }) => (minimum === maximum ? String(minimum) : `${minimum}..${maximum}`))).join(' or ');
-                return Match.value({ isKnown: ranges.length > 0, isParsed: args !== undefined, isAccepted: candidates.length > 0, isTyped: rejected.some(Array.isArrayEmpty) }).pipe(
-                    Match.when({ isKnown: false }, () => [found('function', value.on(call), name)]),
-                    Match.when({ isParsed: false }, () => [found('functionArguments', value.on(call), name)]),
-                    Match.when({ isAccepted: false }, () => [found('functionArity', value.on(call), name, args?.length ?? 0, expected)]),
-                    Match.when({ isTyped: true }, () => []),
-                    Match.orElse(() => (distinct.length > 1 ? [found('functionSignature', value.on(call), name)] : distinct.map(({ parameter, syntax, argument }) => found('functionArgumentType', value.on(argument), name, parameter, syntax)))),
-                );
-            };
-
-            // --- [CUSTOM_PROPERTIES]
-
-            const checkMedia = (value: Value, feature: MediaFeature) => {
-                const name = feature.getName();
-                const { 2: start, 3: end } = feature.getNameToken();
-                return name.startsWith('--') && !HashSet.has(registry.customMedia, name) && !options.ignoreCustomMedia(name) ? [found('customMedia', value.at({ start, end: end + 1 }), name)] : [];
-            };
-            const checkReads = (value: Value, kind: 'var' | 'style', nodes = value.nodes): readonly ReturnType<typeof found>[] => {
-                const owner = Nodes.isAt('function')(value.node) ? value.node : Option.getOrUndefined(Stylesheet.enclosingFunction(value.node));
-                const definition = owner && byNode.get(owner);
-                const scope = owner === value.node ? definition?.parameters : definition?.locals;
-                const isKnown = (name: string): boolean => HashSet.has(registry.customProperties, name) || options.ignoreCustomProperties(name) || scope?.has(name) === true || (definition !== undefined && inherited(definition).has(name));
-                return Value.reads(nodes, {
-                    kind,
-                    property: ({ name, span }) => (isKnown(name) ? [] : [found('customProperty', value.at(span), name)]),
-                    call: (call) => {
-                        const queried = value.node === owner && Value.isCall('media')(call) ? Value.media(call) : [];
-                        return Value.isCustomCall(call) && !options.ignoreFunctions(call.getName()) ? checkCall(value, call) : queried.flatMap((feature) => checkMedia(value, feature));
-                    },
+                const refusal = Result.gen(function* () {
+                    const declared = yield* Result.fromNullishOr(overloads.get(name), () => found('function', value.on(call), name));
+                    const args = yield* Result.liftPredicate(
+                        parseDashedFunctionArguments(call.value),
+                        (parsed) => parsed !== false,
+                        () => found('functionArguments', value.on(call), name),
+                    );
+                    const ranges = declared.map((definition) => ({ definition, minimum: definition.signature.parameters.findLastIndex(({ colon }) => colon === null) + 1, maximum: definition.signature.parameters.length }));
+                    const expected = Array.dedupe(ranges.map(({ minimum, maximum }) => (minimum === maximum ? `${minimum}` : `${minimum}..${maximum}`))).join(' or ');
+                    const fitting = yield* Result.liftPredicate(
+                        ranges.filter((range) => Number.between(args.length, range)),
+                        Array.isReadonlyArrayNonEmpty,
+                        () => found('functionArity', value.on(call), name, args.length, expected),
+                    );
+                    const refused = fitting.flatMap(({ definition }) => Array.zip(args, definition.signature.parameters).filter(([argument, parameter]) => parameter.colon === null && parameter.getName() === required(definition) && isMismatch(lexer, parameter.getParameterType(), argument)));
+                    const [first, ...others] = groups(refused, ([, parameter]) => `${parameter.getName()} ${parameter.getParameterType()}`).map(([pair]) => pair);
+                    return yield* first === undefined || refused.length < fitting.length ? Result.void : Result.fail(others.length > 0 ? found('functionSignature', value.on(call), name) : found('functionArgumentType', value.on(first[0]), name, first[1].getName(), first[1].getParameterType()));
                 });
+                return options.ignoreFunctions(name) ? [] : Option.toArray(Result.getFailure(refusal));
             };
-            const checkReturn = (decl: Value['node']) => {
-                const signature = Array.fromOption(Stylesheet.enclosingFunction(decl)).flatMap((owner) => Array.fromNullishOr(byNode.get(owner)?.signature));
-                return signature.filter((declared) => isMismatch(lexer, declared.getReturnType(), Value.of(decl).nodes)).map((declared) => found('functionReturnType', Value.of(decl).at(), declared.getName(), declared.getReturnType()));
+            const checkCalls = (value: Value, nodes: readonly ComponentValue[]) =>
+                Value.within(nodes, Value.isCall('url'))
+                    .filter(Value.isCustomCall)
+                    .flatMap((call) => checkCall(value, call));
+
+            // --- [DEFINITIONS]
+
+            const checkDefault = ({ node, name }: Definition, parameter: FunctionParameter) => {
+                const value = Value.of(node);
+                const parsed = parseDashedFunctionArguments(parseListOfComponentValues(parameter.defaultValue));
+                const [nodes = []] = parsed === false ? [] : parsed;
+                const queried = Value.within(nodes)
+                    .filter(Value.isCall('media'))
+                    .flatMap((call) => Value.features(Value.media(call)));
+                const syntax = parameter.getParameterType();
+                return [...checkProperties(value, Value.reads(nodes)), ...checkCalls(value, nodes), ...checkMedia(value, queried), ...(isMismatch(lexer, syntax, nodes) ? [found('functionDefaultType', value.on(parameter), name, parameter.getName(), syntax)] : [])];
             };
-            const checkDefaults = ({ node, name, signature }: (typeof definitions)[number]) =>
-                signature.parameters.flatMap((parameter) => {
-                    const [nodes = []] = parseDashedFunctionArguments(parseListOfComponentValues(parameter.defaultValue)) || [];
-                    const syntax = parameter.getParameterType();
-                    return [...checkReads(Value.of(node), 'var', nodes), ...(isMismatch(lexer, syntax, nodes) ? [found('functionDefaultType', Value.of(node).on(parameter), name, parameter.getName(), syntax)] : [])];
-                });
+            const checkReturns = ({ name, signature, body }: Definition) => body.filter((decl) => Nodes.property(decl) === 'result' && isMismatch(lexer, signature.getReturnType(), Value.of(decl).nodes)).map((decl) => found('functionReturnType', Value.of(decl).at(), name, signature.getReturnType()));
 
-            // --- [CUSTOM_MEDIA]
-
-            const media = Map.groupBy(
-                (sheet.at('custom-media').length === 0 ? [] : sheets).flatMap((source) => source.at('custom-media').flatMap((node) => Array.fromOption(Stylesheet.customMedia(Value.of(node))).map((definition) => ({ node, definition })))),
-                ({ definition }) => definition.getName(),
+            const effective = new Map(
+                (sheet.at('custom-media').length === 0 ? [] : [...media]).flatMap(([name, alternatives]) => {
+                    const last = alternatives.at(-1);
+                    const isCertain = last?.node.parent?.type === 'root' && alternatives.every(({ node }) => node.parent === last.node.parent);
+                    return isCertain && !options.ignoreCustomMedia(name) ? [[name, last] as const] : [];
+                }),
             );
-            const queries = [...media].flatMap(([name, alternatives]) => {
-                const last = alternatives.at(-1);
-                return last?.node.parent?.type === 'root' && !options.ignoreCustomMedia(name) && alternatives.every(({ node }) => node.parent === last.node.parent) ? [{ name, ...last }] : [];
-            });
-            const { graph } = linked(
-                queries.map(({ name, definition }) => ({
-                    name,
-                    edges: Value.media(definition)
-                        .filter(({ feature }) => isMediaFeatureBoolean(feature))
-                        .map((feature) => [feature.getName(), undefined] as const),
-                })),
-            );
-            const cyclic = new Set(Graph.stronglyConnectedComponents(graph).flatMap((component) => (component.length > 1 || component.some((index) => Graph.hasEdge(graph, index, index)) ? component : [])));
-            const cycles = queries.filter(({ node }, index) => node.parent === sheet.root && cyclic.has(index));
+            const aliases = (name: string): readonly string[] => Value.features(effective.get(name)?.queries ?? []).flatMap((feature) => (isMediaFeatureBoolean(feature.feature) ? [feature.getName()] : []));
+            const cycles = [...effective.values()].filter(({ node, name }) => node.parent === sheet.root && reachable(aliases, [name]).has(name));
 
+            const written = sheet.declarations.filter(({ value }) => value.includes('--') || value.includes('\\')).map(Value.of);
+            const containers = sheet.at('container').map(Value.of);
             return [
-                ...sheet.properties.flatMap(([, declarations]) => declarations.filter(({ value }) => mayReference(value)).flatMap((decl) => checkReads(Value.of(decl), 'var'))),
-                ...sheet
-                    .at('container')
-                    .filter(({ params }) => mayReference(params))
-                    .flatMap((node) => checkReads(Value.of(node), 'style')),
-                ...sheet.mediaFeatures.flatMap(({ value, feature }) => checkMedia(value, feature)),
-                ...sheet.declared('result').flatMap(checkReturn),
-                ...definitions.filter(({ node }) => node.root() === sheet.root).flatMap(checkDefaults),
-                ...cycles.flatMap(({ name, node, definition }) => Array.fromNullishOr(definition.getNameToken()).map(({ 2: start, 3: end }) => found('customMediaCycle', Value.of(node).at({ start, end: end + 1 }), name))),
+                ...written.flatMap((value) => [...checkProperties(value, Value.reads(value.nodes)), ...checkCalls(value, value.nodes)]),
+                ...containers.flatMap((value) => [...checkProperties(value, Value.queries(value.nodes)), ...checkCalls(value, value.nodes)]),
+                ...sheet.mediaFeatures.flatMap(({ value, feature }) => checkMedia(value, [feature])),
+                ...sheet.functions.flatMap((definition) => [...definition.signature.parameters.flatMap((parameter) => checkDefault(definition, parameter)), ...checkReturns(definition)]),
+                ...cycles.flatMap(({ name, node, token: named }) => Array.fromNullishOr(named).map((token) => found('customMediaCycle', Value.of(node).at({ start: token[2], end: token[3] + 1 }), name))),
             ];
         },
     }),
@@ -338,39 +277,32 @@ const customProperties = [
             mismatchedInitialValue: (prop: string, syntax: string) => `Initial value of @property "${prop}" does not match "${syntax}"`,
         },
         options: { registeredProperties: Patterns },
-        check: ({ sheet, registry, lexer, options, found }) => {
+        check: ({ sheet, sheets, lexer, options, found }) => {
             const isReserved = (type: string): boolean =>
                 Value.parse(type).some((term) => {
-                    const ident = isTokenNode(term) && isTokenIdent(term.value) ? term.value[4].value : '';
+                    const ident = Value.token(term, isTokenIdent)?.[4].value ?? '';
                     return /^[\-a-z]+$/iv.test(ident) && (lexer.matchType('custom-ident', ident).error?.name === 'SyntaxMatchError' || lexer.matchProperty('all', ident).error === null);
                 });
-            const register = (property: AtRule) =>
-                Array.fromOption(Stylesheet.registration(property)).flatMap(({ names: [name], initialValue, syntax }) => {
-                    const type = syntax?.text ?? '*';
-                    const reserved = isReserved(type);
-                    const isMalformed = syntax?.value !== undefined && lexer.matchType('type()', `type(${type})`).error !== null;
-                    const { value = Value.of(property), nodes = [] } = reserved || isMalformed ? {} : (initialValue ?? {});
-                    const dependent = Value.collect(nodes, (item) => {
-                        const isVariable = Value.isCall('var')(item);
-                        const isRelative = type !== '*' && isTokenNode(item) && isTokenDimension(item.value) && /^(?:r?(?:cap|ch|em|ex|ic|lh)|cq(?:[bhiw]|max|min))$/iv.test(item.value[4].unit);
-                        return { emit: isRelative || (isVariable && value.node === property) ? [item] : [], recurse: !isVariable && isFunctionNode(item) };
-                    });
-                    const isMismatched = initialValue !== undefined && !reserved && !isMalformed && dependent.length === 0 && Value.mismatches(lexer, type, nodes);
-                    const site = nodes.length === 0 ? value.at({ start: value.text.length, end: value.text.length }) : value.on([...nodes]);
-                    return name === undefined
-                        ? []
-                        : [...(reserved && syntax?.value !== undefined ? [found('invalidSyntax', syntax.value.at(), name, type)] : []), ...(isMismatched ? [found('mismatchedInitialValue', site, name, type)] : []), ...dependent.map((part) => found('dependentInitialValue', value.on(part), part.toString(), name))];
+            const checkRegistration = ({ node, names: [name], type, syntax, initial }: ReturnType<typeof registrations>[number]) => {
+                const reserved = isReserved(type);
+                const isMalformed = syntax !== undefined && lexer.matchType('type()', `type(${type})`).error !== null;
+                const { value, nodes } = reserved || isMalformed || initial === undefined ? { value: Value.of(node), nodes: [] } : initial;
+                const dependent = Value.within(nodes, (part) => !isFunctionNode(part) || Value.isCall('var')(part)).filter((part) => {
+                    const isRelative = type !== '*' && /^(?:r?(?:cap|ch|em|ex|ic|lh)|cq(?:[bhiw]|max|min))$/iv.test(Value.token(part, isTokenDimension)?.[4].unit ?? '');
+                    return isRelative || (Value.isCall('var')(part) && value.node === node);
                 });
-            const blocks = new Set(sheet.declared('transition', 'transition-property').flatMap(({ parent }) => Array.fromNullishOr(parent)));
-            const untyped = [...blocks]
-                .flatMap((block) => Stylesheet.transitions(Nodes.declarations(block)))
-                .flatMap(({ value, tokens, isDiscrete }) => (isDiscrete ? [] : Array.getSomes(tokens.map(Value.dashed)).map((read) => ({ ...read, value }))))
-                .filter(({ name }) => !options.registeredProperties(name) && !HashSet.has(registry.typedProperties, name));
-            return [...sheet.at('property').flatMap(register), ...untyped.map(({ name, span, value }) => found('untyped', value.at(span), name, value.node.type === 'decl' ? value.node.prop : value.node.name))];
+                const isMismatched = initial !== undefined && !reserved && !isMalformed && dependent.length === 0 && Value.mismatches(lexer, type, nodes);
+                const site = nodes.length === 0 ? value.at({ start: value.text.length, end: value.text.length }) : value.on([...nodes]);
+                return name === undefined
+                    ? []
+                    : [...(reserved && syntax !== undefined ? [found('invalidSyntax', syntax.at(), name, type)] : []), ...(isMismatched ? [found('mismatchedInitialValue', site, name, type)] : []), ...dependent.map((part) => found('dependentInitialValue', value.on(part), Value.text([part]), name))];
+            };
+            const untyped = sheet.transitions.flatMap(({ value, tokens, isDiscrete }) => (isDiscrete ? [] : tokens.flatMap((token) => Value.dashed(token) ?? [])).map((read) => ({ ...read, value }))).filter(({ name }) => !options.registeredProperties(name) && !sheets.some((entry) => typed(entry).has(name)));
+            return [...registrations(sheet).flatMap(checkRegistration), ...untyped.map(({ name, span, value }) => found('untyped', value.at(span), name, value.node.type === 'decl' ? value.node.prop : value.node.name))];
         },
     }),
 ];
 
-// --- [EXPORTS] -----------------------------------------------------------------------
+// --- [EXPORTS] -------------------------------------------------------------------------
 
 export { customProperties };

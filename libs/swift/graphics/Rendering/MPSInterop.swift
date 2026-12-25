@@ -21,7 +21,7 @@ extension PassGraph {
         let usages = try arrays.map { array, access throws(RenderingError) in
             switch sequence(first: array, next: \.parent).firstNonNil({ $0.userBuffer() }) {
             case let buffer?: PassResourceUsage(resource: buffer, access: access)
-            case nil: throw .init(.unmet(.requiredInput))
+            case nil: throw .unmet(.requiredInput)
             }
         }
         try computePass(label: "MPSNDArray", usages: usages) { scope in encode(scope.encoder) }

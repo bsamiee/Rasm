@@ -1,10 +1,21 @@
-import { hydrate } from '@rasm/web-hosting/html/hydrate';
+import { hydrate } from '@rasm/web-hosting/html/hydrate.browser';
 import { Effect, Layer } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
+import { BrowserRouter } from 'effect/ui/html';
+import { Labels } from '#/model/labels';
 import { Site } from '#/site/page';
+import { SiteRoute } from '#/site/route';
 import 'virtual:@rasm/web-ui/theme.css';
 import '#/site/theme.css';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-Site.pipe(hydrate, Layer.effectDiscard, Layer.provide(AtomRegistry.layer), Layer.launch, Effect.runFork);
+hydrate(Site, {
+    mount: {
+        fallback: (_, h) =>
+            h.main
+                .class('chapter-empty')
+                .attr('role', 'alert')
+                .children(h.h1(Labels.siteName), h.p('This page stopped working'), h.a.class('button').attrs({ href: '', rel: 'external' }).children('Load page again')),
+    },
+}).pipe(Layer.effectDiscard, Layer.provide([AtomRegistry.layer, BrowserRouter.layer({ routes: SiteRoute, focus: false, restore: false })]), Layer.launch, Effect.runFork);

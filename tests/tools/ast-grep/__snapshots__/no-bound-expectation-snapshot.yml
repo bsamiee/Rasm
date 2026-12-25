@@ -1,0 +1,174 @@
+id: no-bound-expectation
+snapshots:
+  "@Test func opens() throws { let differs = first != second; try #require(differs) }":
+    labels:
+    - source: let differs = first != second
+      style: primary
+      start: 28
+      end: 57
+    - source: differs
+      style: secondary
+      start: 32
+      end: 39
+    - source: differs
+      style: secondary
+      start: 32
+      end: 39
+    - source: first != second
+      style: secondary
+      start: 42
+      end: 57
+    - source: differs
+      style: secondary
+      start: 72
+      end: 79
+    - source: differs
+      style: secondary
+      start: 72
+      end: 79
+    - source: (differs)
+      style: secondary
+      start: 71
+      end: 80
+    - source: (differs)
+      style: secondary
+      start: 71
+      end: 80
+    - source: require
+      style: secondary
+      start: 64
+      end: 71
+    - source: "#require(differs)"
+      style: secondary
+      start: 63
+      end: 80
+    - source: "try #require(differs)"
+      style: secondary
+      start: 59
+      end: 80
+  "@Test func opens() { let isClose = abs(first - second) < 0.1; #expect(isClose) }":
+    labels:
+    - source: let isClose = abs(first - second) < 0.1
+      style: primary
+      start: 21
+      end: 60
+    - source: isClose
+      style: secondary
+      start: 25
+      end: 32
+    - source: isClose
+      style: secondary
+      start: 25
+      end: 32
+    - source: abs(first - second) < 0.1
+      style: secondary
+      start: 35
+      end: 60
+    - source: isClose
+      style: secondary
+      start: 70
+      end: 77
+    - source: isClose
+      style: secondary
+      start: 70
+      end: 77
+    - source: (isClose)
+      style: secondary
+      start: 69
+      end: 78
+    - source: (isClose)
+      style: secondary
+      start: 69
+      end: 78
+    - source: expect
+      style: secondary
+      start: 63
+      end: 69
+    - source: "#expect(isClose)"
+      style: secondary
+      start: 62
+      end: 78
+  "@Test func opens() { let isIdle = count == 0 && queue.isEmpty; #expect(isIdle) }":
+    labels:
+    - source: let isIdle = count == 0 && queue.isEmpty
+      style: primary
+      start: 21
+      end: 61
+    - source: isIdle
+      style: secondary
+      start: 25
+      end: 31
+    - source: isIdle
+      style: secondary
+      start: 25
+      end: 31
+    - source: count == 0 && queue.isEmpty
+      style: secondary
+      start: 34
+      end: 61
+    - source: isIdle
+      style: secondary
+      start: 71
+      end: 77
+    - source: isIdle
+      style: secondary
+      start: 71
+      end: 77
+    - source: (isIdle)
+      style: secondary
+      start: 70
+      end: 78
+    - source: (isIdle)
+      style: secondary
+      start: 70
+      end: 78
+    - source: expect
+      style: secondary
+      start: 64
+      end: 70
+    - source: "#expect(isIdle)"
+      style: secondary
+      start: 63
+      end: 78
+  "@Test func opens() { let isOpen = session.state == .open; #expect(isOpen) }":
+    labels:
+    - source: let isOpen = session.state == .open
+      style: primary
+      start: 21
+      end: 56
+    - source: isOpen
+      style: secondary
+      start: 25
+      end: 31
+    - source: isOpen
+      style: secondary
+      start: 25
+      end: 31
+    - source: session.state == .open
+      style: secondary
+      start: 34
+      end: 56
+    - source: isOpen
+      style: secondary
+      start: 66
+      end: 72
+    - source: isOpen
+      style: secondary
+      start: 66
+      end: 72
+    - source: (isOpen)
+      style: secondary
+      start: 65
+      end: 73
+    - source: (isOpen)
+      style: secondary
+      start: 65
+      end: 73
+    - source: expect
+      style: secondary
+      start: 59
+      end: 65
+    - source: "#expect(isOpen)"
+      style: secondary
+      start: 58
+      end: 73

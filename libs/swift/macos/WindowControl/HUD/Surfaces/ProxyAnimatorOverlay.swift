@@ -1,12 +1,14 @@
 internal import Algorithms
 internal import AppKit
-internal import AsyncAlgorithms
+internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
 internal import Effects
 internal import Interface
 @unsafe @preconcurrency internal import Metal
+internal import Observation
 internal import OverlayLayout
+internal import QuartzCore
 internal import SwiftUI
 internal import WindowServer
 internal import simd
@@ -19,10 +21,9 @@ enum ProxyTransitionDirection {
 }
 
 enum ProxyAnimatorStrategy {
-    case windowServerTransform(ServerConnection)
-    case metalProxyShader
-    case sampledProxy(ServerConnection)
-    case hybrid(ServerConnection)
+    case windowServerTransform
+    case sampledProxy
+    case hybrid
 }
 
 struct ProxyAnimationItem: Identifiable, Equatable {
@@ -51,6 +52,12 @@ struct ProxyAnimationItem: Identifiable, Equatable {
 
     var operations: [WindowTransactionOperation] { [.transform(id, transform), .alpha(id, alpha)] }
 
+    func at(_ progress: Double) -> Self {
+        var moved = self
+        moved.proxy.progress = Float(progress)
+        return moved
+    }
+
     func instance(in canvas: CGRect) -> WindowProxyInstanceInput {
         var placed = proxy
         (placed.bounds, placed.targetBounds, placed.progress, placed.opacity) = (
@@ -60,34 +67,41 @@ struct ProxyAnimationItem: Identifiable, Equatable {
     }
 }
 
-@MainActor final class ProxyAnimatorController {
-    private let style: WindowProxyStyle
-    private let strategy: ProxyAnimatorStrategy
-    private let overlay: SurfacePanel<ProxyAnimatorOverlayView?>?
-    private let captures: [CGWindowID: any MTLTexture]
-    private var sharedTexture: (any MTLTexture)?
-    private var proxyPresented = false
+private struct ProxyScene {
+    let items: [(item: ProxyAnimationItem, sample: (any MTLTexture)?)]
+    let canvas: CGRect
+    let style: WindowProxyStyle
+    let motion: FrameMotion
+    let started: CFTimeInterval
 
-    init(
-        strategy: ProxyAnimatorStrategy, style: WindowProxyStyle = .standard, captures: [CGWindowID: any MTLTexture] = [:],
-        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
-        presenter: SurfacePanelPresenter = .live
-    ) {
-        (self.strategy, self.style, self.captures) = (strategy, style, captures)
-        overlay =
-            switch strategy {
-            case .windowServerTransform: nil
-            case .metalProxyShader, .sampledProxy, .hybrid:
-                SurfacePanel(profile: .hudOverlay(), makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { ProxyAnimatorOverlayView?.none }
-            }
+    func passes(at time: CFTimeInterval, flags: WindowProxyFlags) -> [HUDPass] {
+        let progress = motion.progress(after: .seconds(time - started))
+        return items.map { item, sample in .windowProxies(WindowProxyPassInput(style: style, mode: item.mode, instances: [item.at(progress).instance(in: canvas)], flags: flags), texture: sample) }
+    }
+}
+
+@MainActor @Observable private final class ProxyAnimation {
+    var scene: ProxyScene?
+    var isPresented = false
+}
+
+@MainActor final class ProxyAnimatorController {
+    private let animation: ProxyAnimation
+    private let overlay: SurfacePanel<ProxyAnimationView>
+    private var moving: (items: [ProxyAnimationItem], replaced: Set<CGWindowID>, connection: ServerConnection)?
+
+    init(host: PanelHost = .live) {
+        let animation = ProxyAnimation()
+        self.animation = animation
+        overlay = SurfacePanel(profile: .hudOverlay(), host: host) { ProxyAnimationView(animation: animation) }
     }
 
     @concurrent nonisolated static func capture(_ items: [ProxyAnimationItem], on connection: ServerConnection, pixelBudget: Int?) async -> [CGWindowID: any MTLTexture] {
         let requests = items.filter(\.proxy.bounds.isFiniteNonEmpty).uniqued(on: \.id)
         switch (requests.isEmpty || (pixelBudget.map { $0 <= 0 } ?? false), MTLCreateSystemDefaultDevice()) {
         case (false, let device?):
-            let capture = CaptureService(connection: connection, method: .backingStore, includeChildSheets: false)
-            let catalog = await capture.catalog()
+            let capture = CaptureService(connection: connection, method: .backingStore, includesChildWindows: false)
+            let catalog = try? await capture.catalog()
             let area = requests.reduce(CGFloat.zero) { total, item in total + item.proxy.bounds.width * item.proxy.bounds.height }
             let budget: CGFloat =
                 switch pixelBudget {
@@ -101,90 +115,71 @@ struct ProxyAnimationItem: Identifiable, Equatable {
                     }
                 }
             let density = (budget / area).squareRoot()
-            return await withTaskGroup(of: (CGWindowID, (any MTLTexture)?).self) { group in
-                requests.forEach { item in
-                    let bounds = item.proxy.bounds.applying(.quartzToAppKit)
-                    let maximumSide = max(1, Int(exactly: (max(bounds.width, bounds.height) * density).rounded(.down)) ?? 1)
-                    group.addTask {
-                        let texture = await Result { () async throws(WindowServerError) -> (any MTLTexture)? in
-                            let image = try await capture.captureWindow(item.id, region: bounds, longestSide: maximumSide, catalog: catalog, ownerPID: item.ownerPID)
-                            return image.bounds == bounds ? try await capture.makeTexture(from: image) : nil
-                        }
-                        let matched: (any MTLTexture)? =
-                            switch texture {
-                            case .success(let sample?) where sample.device === device: sample
-                            case .success, .failure: nil
-                            }
-                        return (item.id, matched)
-                    }
+            let samples = await requests.concurrentMap(maxConcurrent: 4) { item async -> (id: CGWindowID, texture: (any MTLTexture)?) in
+                let bounds = item.proxy.bounds.applying(.quartzToAppKit)
+                let maximumSide = max(1, Int(exactly: (max(bounds.width, bounds.height) * density).rounded(.down)) ?? 1)
+                let texture = await Result { () async throws(WindowServerError) -> (any MTLTexture)? in
+                    let image = try await capture.captureWindow(item.id, region: bounds, options: CaptureOptions(longestSide: maximumSide), catalog: catalog, ownerPID: item.ownerPID)
+                    return image.bounds == bounds ? try await capture.makeTexture(from: image) : nil
                 }
-                return await Dictionary(uniqueKeysWithValues: group).compactMapValues(\.self)
+                return switch texture {
+                case .success(let sample?) where sample.device === device: (item.id, sample)
+                case .success, .failure: (item.id, nil)
+                }
             }
+            return Dictionary(uniqueKeysWithValues: samples.compactMap { id, texture in texture.map { texture in (id, texture) } })
         default: return [:]
         }
     }
 
-    func update(_ items: [ProxyAnimationItem], on canvas: CGRect, texture: (any MTLTexture)? = nil) throws(WindowServerError) {
-        sharedTexture = texture ?? sharedTexture
-        let renderable = items.compactMap { item -> (ProxyAnimationItem, (any MTLTexture)?)? in
-            let sample = captures[item.id] ?? sharedTexture
-            return sample != nil || item.mode == .edgePeek ? (item, sample) : nil
-        }
-        let server: ServerConnection?
-        let operations: [WindowTransactionOperation]
+    // --- [MOTION]
+
+    func begin(
+        _ items: [ProxyAnimationItem], by strategy: ProxyAnimatorStrategy, on connection: ServerConnection, motion: FrameMotion, style: WindowProxyStyle, captures: [CGWindowID: any MTLTexture],
+        in canvas: CGRect
+    ) {
+        let pictures = items.compactMap { item in captures[item.id] != nil || item.mode == .edgePeek ? (item: item, sample: captures[item.id]) : nil }
+        moving = (items, strategy == .sampledProxy ? Set(captures.keys) : [], connection)
+        animation.isPresented = false
         switch strategy {
-        case .windowServerTransform(let connection), .hybrid(let connection): (server, operations) = (connection, items.flatMap(\.operations))
-        case .sampledProxy(let connection):
-            let replaced: Set<CGWindowID> = proxyPresented ? Set(renderable.compactMap { $0.1 == nil ? nil : $0.0.id }) : []
-            (server, operations) = (connection, items.flatMap { item in replaced.contains(item.id) ? [.transform(item.id, .identity), .alpha(item.id, 0)] : item.operations })
-        case .metalProxyShader: (server, operations) = (nil, [])
+        case .sampledProxy where !pictures.isEmpty, .hybrid where !pictures.isEmpty:
+            animation.scene = ProxyScene(items: pictures, canvas: canvas, style: style, motion: motion, started: CACurrentMediaTime())
+            overlay.show(at: .frame(canvas))
+        case .windowServerTransform, .sampledProxy, .hybrid: animation.scene = nil
         }
-        switch (operations.isEmpty, server) {
-        case (false, let connection?): try connection.performTransaction(operations)
-        case (true, _), (false, nil): ()
-        }
-        switch (overlay, renderable.isEmpty) {
-        case (let panel?, false):
-            let present: @MainActor @Sendable () -> Void = { [weak self] in self?.proxyPresented = true }
-            panel.updateContent(ProxyAnimatorOverlayView(items: renderable, canvas: canvas, style: style, onPresentation: proxyPresented ? nil : present))
-            panel.show(at: .frame(canvas))
-        case (let panel?, true):
-            panel.dismiss(animated: false)
-            panel.updateContent(nil)
-            proxyPresented = false
-        case (nil, _): ()
+    }
+
+    func step(to progress: Double) throws(WindowServerError) {
+        switch moving {
+        case (let items, let replaced, let connection)?:
+            let drawn = animation.isPresented ? replaced : []
+            try connection.performTransaction(items.flatMap { item in drawn.contains(item.id) ? [.transform(item.id, .identity), .alpha(item.id, 0)] : item.at(progress).operations })
+        case nil: ()
         }
     }
 
     func restore(_ items: [ProxyAnimationItem]) throws(WindowServerError) {
-        switch (strategy, items.isEmpty) {
-        case (.windowServerTransform(let server), false), (.sampledProxy(let server), false), (.hybrid(let server), false):
-            try server.performTransaction(items.flatMap { item in [.transform(item.id, .identity), .alpha(item.id, item.proxy.opacity)] })
-        default: ()
-        }
+        try moving?.connection.performTransaction(items.flatMap { item in [.transform(item.id, .identity), .alpha(item.id, item.proxy.opacity)] })
     }
 
-    func dismiss() {
-        overlay?.dismiss(animated: false)
-        overlay?.updateContent(nil)
-        sharedTexture = nil
-        proxyPresented = false
+    func end() {
+        (animation.scene, animation.isPresented, moving) = (nil, false, nil)
+        overlay.dismiss(animated: false)
     }
 }
 
-private struct ProxyAnimatorOverlayView: View {
+private struct ProxyAnimationView: View {
     @Environment(\.motionPolicy) private var motionPolicy
 
-    let items: [(ProxyAnimationItem, (any MTLTexture)?)]
-    let canvas: CGRect
-    let style: WindowProxyStyle
-    let onPresentation: (@MainActor @Sendable () -> Void)?
+    let animation: ProxyAnimation
 
     var body: some View {
-        let motion: OverlayFlags = motionPolicy.permitsSpatialMotion ? [] : .reduceMotion
-        HUDMetalCanvas(onPresentation: onPresentation) { _, context, _ in
-            let flags: OverlayFlags = [.continuousCorners, motion, context.reduceTransparency ? .reduceTransparency : []]
-            return items.map { item, sample in .windowProxies(WindowProxyPassInput(style: style, mode: item.mode, instances: [item.instance(in: canvas)], flags: flags), texture: sample) }
+        let motion: WindowProxyFlags = motionPolicy.permitsMotion ? [] : .reduceMotion
+        let scene = animation.scene
+        let present: @MainActor @Sendable () -> Void = { [animation] in animation.isPresented = animation.scene != nil }
+        HUDMetalCanvas(cadence: scene == nil ? .demand : .display, onPresentation: scene == nil || animation.isPresented ? nil : present) { _, context, _ in
+            let flags: WindowProxyFlags = [.continuousCorners, motion, context.reduceTransparency ? .reduceTransparency : []]
+            return scene?.passes(at: context.frameTiming?.presentationTimestamp ?? CACurrentMediaTime(), flags: flags) ?? []
         }.allowsHitTesting(false)
     }
 }

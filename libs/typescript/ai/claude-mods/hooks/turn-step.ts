@@ -1,8 +1,8 @@
-import type { Args, Chunk, Frozen, Matcher, On, TurnStepResult } from 'claude-code';
-import { Array, type Cause, Channel, Effect, Schema } from 'effect';
+import type { Args, Chunk, Frozen, Matcher, On, StreamNext, TurnStepResult } from 'claude-code';
+import { Array, type Cause, Channel, Effect, type Option, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { streamHook } from '#/hooks/stream';
-import type { Failure, Mod, Provided } from '#/mod';
+import type { Mod } from '#/mod';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,19 +36,29 @@ const reply = ({ turnId, index }: Step, { answer = '', toolUses = [] }: Partial<
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function hookTurnStep<A, S>(
+const hookTurnStep = <A, S>(
     on: On,
     matcher: Matcher<Args<'turn.step'>>,
     mod: Mod<A, S>,
     body: (
         e: Step,
-        next: { readonly proceed: (input: Step) => Channel.Channel<Chunk<'turn.step'>, Cause.UnknownError, TurnStepResult>; readonly reply: (result: Parameters<typeof reply>[1]) => ReturnType<typeof reply> },
-    ) => Effect.Effect<Channel.Channel<Chunk<'turn.step'>, Failure, TurnStepResult, unknown, unknown, unknown, NoInfer<A> | Provided>, Failure, NoInfer<A> | Provided>,
-): void {
+        next: Pick<StreamNext<'turn.step'>, 'budget' | 'origin' | 'signal'> & { readonly proceed: (input: Step) => Channel.Channel<Chunk<'turn.step'>, Cause.UnknownError, TurnStepResult>; readonly reply: (result: Parameters<typeof reply>[1]) => ReturnType<typeof reply> },
+    ) => Effect.Effect<Option.Option<Channel.Channel<Chunk<'turn.step'>, object, TurnStepResult, unknown, unknown, unknown, Mod<A, S>['Services']>>, object, Mod<A, S>['Services']>,
+): void => {
     on('turn.step', matcher, async function* ($, e, next) {
-        return yield* streamHook($, mod, next, (proceed) => Channel.unwrap(body(e, { proceed, reply: (result) => reply(e, result) })));
+        return yield* streamHook($, mod, e, next, (proceed) =>
+            body(e, {
+                get budget() {
+                    return next.budget;
+                },
+                origin: next.origin,
+                signal: next.signal,
+                proceed,
+                reply: (result) => reply(e, result),
+            }),
+        );
     });
-}
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

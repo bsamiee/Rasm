@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-ui",
     "version": "0.1.0",
-    "description": "Accessible web component SDK over effect/ui/kit: a theme derived from rules and emitted per site by a Vite plugin, an overlay layer host awaiting results, and compositions reading the theme from the cascade",
+    "description": "Accessible interface components over effect/ui/kit, styled by named parts from one theme per site",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -15,74 +15,253 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./appearance": "./appearance.ts",
+        "./actions/button": "./actions/button.ts",
+        "./actions/menu": "./actions/menu.ts",
+        "./actions/radial-menu": "./actions/radial-menu.ts",
+        "./actions/toolbar": "./actions/toolbar.ts",
+        "./announcer": "./announcer.ts",
+        "./appearance/preference": "./appearance/preference.ts",
+        "./appearance/theme-document": "./appearance/theme-document.ts",
+        "./appearance/theme-editor": "./appearance/theme-editor.ts",
+        "./code/block": "./code/block.ts",
+        "./code/diff": "./code/diff.ts",
+        "./code/editor": "./code/editor.ts",
+        "./code/highlighter": "./code/highlighter.ts",
+        "./code/line": "./code/line.ts",
+        "./collection": "./collection.ts",
         "./collection/action-menu": "./collection/action-menu.ts",
         "./collection/focus-strip": "./collection/focus-strip.ts",
         "./collection/listbox": "./collection/listbox.ts",
         "./collection/reorderable": "./collection/reorderable.ts",
+        "./collections/carousel": "./collections/carousel.ts",
+        "./collections/hero": "./collections/hero.ts",
+        "./collections/pagination": "./collections/pagination.ts",
+        "./commands/palette": "./commands/palette.ts",
+        "./commands/registry": "./commands/registry.ts",
+        "./conversation/transcript": "./conversation/transcript.ts",
+        "./decorate": "./decorate.ts",
         "./display/avatar": "./display/avatar.ts",
+        "./display/badge": "./display/badge.ts",
         "./display/icon": "./display/icon.ts",
+        "./display/list-item": "./display/list-item.ts",
+        "./display/prose": "./display/prose.ts",
+        "./display/shortcut": "./display/shortcut.ts",
+        "./errors": "./errors.ts",
+        "./feedback/fallback": "./feedback/fallback.ts",
+        "./feedback/notice": "./feedback/notice.ts",
+        "./feedback/page-badge": "./feedback/page-badge.ts",
+        "./feedback/progress": "./feedback/progress.ts",
+        "./feedback/steps": "./feedback/steps.ts",
         "./form/choice": "./form/choice.ts",
         "./form/error-summary": "./form/error-summary.ts",
         "./form/field": "./form/field.ts",
+        "./heading-level": "./heading-level.ts",
+        "./input/checkbox": "./input/checkbox.ts",
+        "./input/choice": "./input/choice.ts",
+        "./input/combobox": "./input/combobox.ts",
+        "./input/date": "./input/date.ts",
+        "./collections/query": "./collections/query.ts",
+        "./collections/table": "./collections/table.ts",
+        "./input/field": "./input/field.ts",
+        "./input/file": "./input/file.ts",
+        "./input/inline-edit": "./input/inline-edit.ts",
+        "./input/find-bar": "./input/find-bar.ts",
+        "./input/find-query": "./input/find-query.ts",
+        "./input/one-time-code": "./input/one-time-code.ts",
+        "./input/schema-form": "./input/schema-form.ts",
+        "./input/rich-text": "./input/rich-text.ts",
+        "./input/select": "./input/select.ts",
+        "./input/slider": "./input/slider.ts",
+        "./input/text": "./input/text.ts",
+        "./input/time": "./input/time.ts",
+        "./input/unsaved-changes-guard": "./input/unsaved-changes-guard.ts",
+        "./input/xy-pad": "./input/xy-pad.ts",
+        "./input/shortcut": "./input/shortcut.ts",
         "./interaction/carousel": "./interaction/carousel.ts",
-        "./interaction/keyboard-session": "./interaction/keyboard-session.ts",
         "./interaction/resize": "./interaction/resize.ts",
         "./interaction/spatial-navigation": "./interaction/spatial-navigation.ts",
         "./interaction/viewport": "./interaction/viewport.ts",
-        "./messages": "./messages.ts",
+        "./localization": "./localization.ts",
         "./navigation/app-shell": "./navigation/app-shell.ts",
+        "./navigation/list": "./navigation/list.ts",
         "./navigation/section-nav": "./navigation/section-nav.ts",
         "./navigation/skip-link": "./navigation/skip-link.ts",
+        "./navigation/tabs": "./navigation/tabs.ts",
+        "./overflow": "./overflow.ts",
+        "./overlay": "./overlay.ts",
         "./overlay/dialog": "./overlay/dialog.ts",
         "./overlay/host": "./overlay/host.ts",
+        "./overlays/dialog": "./overlays/dialog.ts",
+        "./overlays/drawer": "./overlays/drawer.ts",
+        "./overlays/question": "./overlays/question.ts",
+        "./overlays/popover": "./overlays/popover.ts",
+        "./overlays/preview-card": "./overlays/preview-card.ts",
+        "./overlays/toasts": "./overlays/toasts.ts",
+        "./panes/split-view": "./panes/split-view.ts",
+        "./panes/workbench": "./panes/workbench.ts",
+        "./panes/workbench-layout": "./panes/workbench-layout.ts",
+        "./popup": "./popup.ts",
+        "./pan-zoom/area": "./pan-zoom/area.ts",
+        "./pan-zoom/move-handle": "./pan-zoom/move-handle.ts",
+        "./pan-zoom/overview": "./pan-zoom/overview.ts",
+        "./pan-zoom/snapping": "./pan-zoom/snapping.ts",
+        "./pan-zoom/transform": "./pan-zoom/transform.ts",
+        "./overlays/tooltip": "./overlays/tooltip.ts",
+        "./preference": "./preference.ts",
+        "./styles/actions.css": "./styles/actions.css",
         "./styles/base.css": "./styles/base.css",
+        "./styles/code.css": "./styles/code.css",
         "./styles/collection.css": "./styles/collection.css",
+        "./styles/collections.css": "./styles/collections.css",
+        "./styles/commands.css": "./styles/commands.css",
+        "./styles/conversation.css": "./styles/conversation.css",
         "./styles/display.css": "./styles/display.css",
+        "./styles/feedback.css": "./styles/feedback.css",
         "./styles/form.css": "./styles/form.css",
-        "./styles/index.css": "./styles/index.css",
+        "./styles/input.css": "./styles/input.css",
         "./styles/interaction.css": "./styles/interaction.css",
         "./styles/navigation.css": "./styles/navigation.css",
         "./styles/overlay.css": "./styles/overlay.css",
+        "./styles/overlays.css": "./styles/overlays.css",
+        "./styles/panes.css": "./styles/panes.css",
+        "./styles/pan-zoom.css": "./styles/pan-zoom.css",
+        "./styles/parts.css": "./styles/parts.css",
         "./styles/reset.css": "./styles/reset.css",
         "./styles/surface.css": "./styles/surface.css",
+        "./styles/ui.css": "./styles/ui.css",
         "./theme": "./theme.ts",
-        "./theme.node": "./theme.node.ts",
+        "./vite.node": "./vite.node.ts",
+        "./collections/filter-bar": "./collections/filter-bar.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/format": "workspace:*",
+        "@rasm/errors": "workspace:*",
         "@rasm/iconography": "workspace:*",
+        "@rasm/intl": "workspace:*",
+        "@rasm/records": "workspace:*",
+        "@rasm/search": "workspace:*",
+        "@rasm/vector": "workspace:*",
+        "@rasm/web-interaction": "workspace:*",
         "@rasm/web-motion": "workspace:*",
         "@rolldown/pluginutils": "catalog:",
+        "@tanstack/hotkeys": "catalog:",
         "lightningcss": "catalog:",
         "motion-dom": "catalog:",
-        "postcss": "catalog:",
         "utopia-core": "catalog:"
     },
     "devDependencies": {
+        "@codemirror/autocomplete": "catalog:",
+        "@codemirror/commands": "catalog:",
+        "@codemirror/language": "catalog:",
+        "@codemirror/search": "catalog:",
+        "@codemirror/state": "catalog:",
+        "@codemirror/view": "catalog:",
         "@rasm/color": "workspace:*",
-        "@rasm/typography": "workspace:*",
+        "@rasm/typesetting": "workspace:*",
+        "@shikijs/core": "catalog:",
+        "@shikijs/engine-javascript": "catalog:",
+        "@shikijs/primitive": "catalog:",
         "@types/node": "catalog:",
+        "anser": "catalog:",
         "effect": "catalog:",
         "lucide": "catalog:",
+        "prosemirror-commands": "catalog:",
+        "prosemirror-history": "catalog:",
+        "prosemirror-inputrules": "catalog:",
+        "prosemirror-keymap": "catalog:",
+        "prosemirror-model": "catalog:",
+        "prosemirror-schema-list": "catalog:",
+        "prosemirror-state": "catalog:",
+        "prosemirror-view": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
+        "@codemirror/autocomplete": "catalog:peers",
+        "@codemirror/commands": "catalog:peers",
+        "@codemirror/language": "catalog:peers",
+        "@codemirror/search": "catalog:peers",
+        "@codemirror/state": "catalog:peers",
+        "@codemirror/view": "catalog:peers",
         "@rasm/color": "workspace:^",
-        "@rasm/typography": "workspace:^",
+        "@rasm/typesetting": "workspace:^",
+        "@shikijs/core": "catalog:peers",
+        "@shikijs/engine-javascript": "catalog:peers",
+        "@shikijs/primitive": "catalog:peers",
+        "anser": "catalog:peers",
         "effect": "catalog:peers",
         "lucide": "catalog:peers",
+        "prosemirror-commands": "catalog:peers",
+        "prosemirror-history": "catalog:peers",
+        "prosemirror-inputrules": "catalog:peers",
+        "prosemirror-keymap": "catalog:peers",
+        "prosemirror-model": "catalog:peers",
+        "prosemirror-schema-list": "catalog:peers",
+        "prosemirror-state": "catalog:peers",
+        "prosemirror-view": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@codemirror/autocomplete": {
+            "optional": true
+        },
+        "@codemirror/commands": {
+            "optional": true
+        },
+        "@codemirror/language": {
+            "optional": true
+        },
+        "@codemirror/search": {
+            "optional": true
+        },
+        "@codemirror/state": {
+            "optional": true
+        },
+        "@codemirror/view": {
+            "optional": true
+        },
         "@rasm/color": {
             "optional": true
         },
-        "@rasm/typography": {
+        "@rasm/typesetting": {
+            "optional": true
+        },
+        "@shikijs/core": {
+            "optional": true
+        },
+        "@shikijs/engine-javascript": {
+            "optional": true
+        },
+        "@shikijs/primitive": {
+            "optional": true
+        },
+        "anser": {
             "optional": true
         },
         "lucide": {
+            "optional": true
+        },
+        "prosemirror-commands": {
+            "optional": true
+        },
+        "prosemirror-history": {
+            "optional": true
+        },
+        "prosemirror-inputrules": {
+            "optional": true
+        },
+        "prosemirror-keymap": {
+            "optional": true
+        },
+        "prosemirror-model": {
+            "optional": true
+        },
+        "prosemirror-schema-list": {
+            "optional": true
+        },
+        "prosemirror-state": {
+            "optional": true
+        },
+        "prosemirror-view": {
             "optional": true
         },
         "vite": {

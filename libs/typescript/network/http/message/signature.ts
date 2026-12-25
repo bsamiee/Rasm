@@ -1,13 +1,13 @@
-import { Array, Cause, type Context, DateTime, Duration, Effect, Equivalence, Function, Layer, Match, Option, Order, Predicate, Record, Redacted, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Context, DateTime, Duration, Effect, Equivalence, Function, Layer, Match, Option, Order, Predicate, Record, Redacted, Result, Schema, String, Struct } from 'effect';
 import { CryptoError, Digest, KeyFormat, Mac, Signature } from 'effect/crypto';
 import { Base64, Hex } from 'effect/encoding';
-import { Headers, type HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import { component, componentIdentity, createSignature, isSignatureError, type MessageDescriptor, type RequestDescriptor, type SignatureError, type SignatureErrorCode, verifySignature } from 'http-message-sig';
-import { isValidKeyStr, parseDictionary, serializeDictionary } from 'structured-headers';
-import { defaultField } from '#/default-field';
+import { Headers, type HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, HttpEffect, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { component, componentIdentity, createSignature, isSignatureError, type MessageDescriptor, type RequestDescriptor, type SignatureError, type SignatureErrorCode, type VerifiedSignature, verifySignature } from 'http-message-sig';
+import { type BareItem, type InnerList, isValidKeyStr, parseDictionary, serializeDictionary } from 'structured-headers';
 import { HttpError } from '#/errors';
-import { isLifetime } from '#/lifetime';
 import { bodyBytes } from '#/message/body-bytes';
+import { DeltaSeconds } from '#/message/delta-seconds';
+import { withDefault } from '#/with-default';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -22,20 +22,8 @@ const pemDecoders: Record.ReadonlyRecord<string, (spec: Signature.Algorithm, tex
     'RSA PRIVATE KEY': (spec, text) => KeyFormat.decodePrivate(KeyFormat.pem(KeyFormat.pkcs1), spec, text),
     'EC PRIVATE KEY': (spec, text) => KeyFormat.decodePrivate(KeyFormat.pem(KeyFormat.sec1), spec, text),
 };
-const refusals = {
-    MissingField: 'Unsigned',
-    MalformedField: 'Unsigned',
-    LabelRequired: 'Unsigned',
-    LabelMismatch: 'Unsigned',
-    DuplicateLabel: 'Unsigned',
-    InvalidComponent: 'Unsigned',
-    DuplicateComponent: 'Unsigned',
-    UnsupportedFeature: 'Unsigned',
-    PolicyViolation: 'Unsigned',
-    AlgorithmMismatch: 'Mismatch',
-    VerificationFailed: 'Mismatch',
-    ResolverFailed: 'Mismatch',
-} as const satisfies Record<SignatureErrorCode, 'Unsigned' | 'Mismatch'>;
+const mismatches: ReadonlySet<SignatureErrorCode> = new Set(['AlgorithmMismatch', 'VerificationFailed', 'ResolverFailed']);
+const progress: readonly HttpError['reason']['_tag'][] = ['Unsigned', 'Mismatch', 'Stale'];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,20 +31,23 @@ type Material = Signature.PrivateKey | Signature.PublicKey | Mac.Key;
 type KeyInput<Held> = Held | { readonly keyid?: string | undefined; readonly key: Held };
 type SigningKey = KeyInput<Redacted.Redacted<string> | KeyFormat.JsonWebKey | Signature.PrivateKey | Mac.Key>;
 type VerifyingKey = SigningKey | KeyInput<Signature.PublicKey>;
-type LoadedKey = { readonly keyid?: string; readonly sign?: (data: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError>; readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError> };
+type LoadedKey = { readonly keyid: string | undefined; readonly sign?: (data: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError>; readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError> };
 type KeyDecoder = { readonly name: string; readonly decodeText: (text: string) => Effect.Effect<Material, CryptoError.CryptoError>; readonly decodeJwk: (jwk: KeyFormat.JsonWebKey) => Effect.Effect<Material, CryptoError.CryptoError> };
 type Services = Mac.Mac | Signature.Signature | Digest.Digest;
 interface Tolerance {
     readonly tolerance?: Duration.Input | undefined;
 }
+interface Acceptance<E, R> {
+    readonly accept?: ((signature: VerifiedSignature) => Effect.Effect<void, E, R>) | undefined;
+}
 
 class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: unique symbol }>('MessageSignature')({
     algorithm: Schema.Literals([...Record.keys(signatureAlgorithms), 'hmac-sha256']),
     label: Schema.String.check(Schema.makeFilter(isValidKeyStr, { expected: 'RFC 8941 dictionary key' })).pipe(Schema.optionalKey),
-    components: defaultField(Schema.Array(Schema.Union([Schema.String, Schema.Struct({ name: Schema.String, parameters: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean])) })])), ['@method', '@target-uri']),
-    contentDigest: defaultField(Schema.Literals([...Record.keys(digestAlgorithms), false]), 'sha-256'),
+    components: withDefault(Schema.Array(Schema.Union([Schema.String, Schema.Struct({ name: Schema.String, parameters: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean])) })])), ['@method', '@target-uri']),
+    contentDigest: withDefault(Schema.Literals([...Record.keys(digestAlgorithms), false]), 'sha-256'),
     tag: Schema.String.pipe(Schema.optionalKey),
-    expires: Schema.DurationFromString.check(isLifetime).pipe(Schema.optionalKey),
+    expires: Schema.DurationFromString.pipe(Schema.decodeTo(Schema.toType(DeltaSeconds)), Schema.optionalKey),
 }) {
     static readonly layerClient = ({ keys, ...policy }: ConstructorParameters<typeof MessageSignature>[0] & { readonly keys: Array.NonEmptyReadonlyArray<SigningKey> }): Layer.Layer<HttpClient.HttpClient, CryptoError.CryptoError, HttpClient.HttpClient | Services> =>
         Effect.all([HttpClient.HttpClient, MessageSignature.make(policy).loadSigner(keys)]).pipe(
@@ -64,92 +55,112 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
             Layer.effect(HttpClient.HttpClient),
         );
 
-    static readonly layerRouter = ({
+    static readonly verified = Context.Service<VerifiedSignature>('@rasm/http/message/signature');
+
+    static readonly layerMiddleware = <E = never, R = never>({
         keys,
         tolerance,
+        accept,
         ...policy
-    }: ConstructorParameters<typeof MessageSignature>[0] & Tolerance & { readonly keys: Array.NonEmptyReadonlyArray<VerifyingKey> }): Layer.Layer<
-        never,
+    }: ConstructorParameters<typeof MessageSignature>[0] & Tolerance & Acceptance<E, R> & { readonly keys: Array.NonEmptyReadonlyArray<VerifyingKey> }): Layer.Layer<
+        HttpRouter.Request.From<'Requires' | 'GlobalRequires', VerifiedSignature>,
         CryptoError.CryptoError,
-        HttpRouter.HttpRouter | Services | HttpRouter.Request<'GlobalError', CryptoError.CryptoError | HttpError | HttpServerError.HttpServerError>
-    > =>
-        HttpRouter.middleware(
+        HttpRouter.HttpRouter | Services | HttpRouter.Request.From<'GlobalRequires', Exclude<R, HttpRouter.GlobalProvided>> | HttpRouter.Request.From<'GlobalError', CryptoError.CryptoError | HttpError | HttpServerError.HttpServerError | E>
+    > => {
+        const signature = MessageSignature.make(policy);
+        return HttpRouter.middleware<{ provides: VerifiedSignature }>()(
             Effect.map(
-                MessageSignature.make(policy).loadVerifier(keys),
+                signature.loadVerifier(keys, { accept }),
                 ({ verify }) =>
                     (app) =>
-                        HttpServerRequest.HttpServerRequest.use((request) => verify(request, { tolerance })).pipe(Effect.andThen(app)),
+                        Effect.provideServiceEffect(
+                            app,
+                            MessageSignature.verified,
+                            HttpServerRequest.HttpServerRequest.use((request) => verify(request, { tolerance })).pipe(Effect.tapErrorTag('HttpError', () => HttpEffect.appendPreResponseHandler((_, response) => Effect.succeed(HttpServerResponse.setHeader(response, 'accept-signature', signature.#requested))))),
+                        ),
             ),
             { global: true },
         );
+    };
 
-    readonly #covered = Array.dedupeWith([...this.components, ...(this.contentDigest === false || this.components.map(componentIdentity).includes(componentIdentity(component('content-digest', { key: this.contentDigest }))) ? [] : ['content-digest'])], Equivalence.mapInput(Equivalence.String, componentIdentity));
+    readonly #digest = Option.map(
+        Option.liftPredicate(this.contentDigest, (stated) => stated !== false),
+        (name) => ({ name, algorithm: digestAlgorithms[name] }),
+    );
 
-    readonly #digest = this.contentDigest === false ? Option.none() : Option.some({ name: this.contentDigest, algorithm: digestAlgorithms[this.contentDigest] });
+    readonly #covered = Array.dedupeWith(
+        [
+            ...this.components.map((stated) => (Predicate.isString(stated) ? component(stated) : component(stated.name, stated.parameters))),
+            ...Option.toArray(this.#digest).flatMap(({ name }) => (this.components.map(componentIdentity).includes(componentIdentity(component('content-digest', { key: name }))) ? [] : [component('content-digest')])),
+        ],
+        Equivalence.mapInput(String.Equivalence, componentIdentity),
+    );
+
+    get #requested(): string {
+        const { algorithm, label = 'sig1', tag, expires } = this;
+        const stating = (parameters: Record.ReadonlyRecord<string, BareItem | undefined>) => new Map(Record.toEntries(Record.filter(parameters, Predicate.isNotUndefined)));
+        const wanted: InnerList = [this.#covered.map(({ name, parameters }) => [name, stating(parameters)]), stating({ created: true, expires: expires && true, alg: algorithm, tag })];
+        return serializeDictionary({ [label]: wanted });
+    }
 
     loadSigner(keys: Array.NonEmptyReadonlyArray<SigningKey>) {
         const { algorithm, expires, label = 'sig1', tag } = this;
         return Effect.gen({ self: this }, function* () {
             const { digest } = yield* Digest.Digest;
-            const signers = yield* Effect.forEach(keys, (input) => Effect.flatMap(this.#load(input), ({ sign, ...key }) => (sign === undefined ? invalidKey('private or shared', 'public key') : Effect.succeed({ ...key, sign }))));
+            const signers = yield* Effect.forEach(keys, (input) => Effect.flatMap(loadKey(algorithm, input), ({ sign, keyid }) => (sign === undefined ? invalidKey('private or shared', 'public key') : Effect.succeed({ keyid, sign }))));
             const signatureHeaders = Effect.fnUntraced({ self: this }, function* ({ headers, body }: { readonly headers: Headers.Headers; readonly body: HttpBody.HttpBody }, describe: (fields: ReturnType<typeof fieldsOf>) => MessageDescriptor, nonce: string | undefined) {
-                const created = DateTime.toEpochSeconds(yield* DateTime.now);
-                const digested = yield* this.#digest.pipe(
+                const now = yield* DateTime.now;
+                const digestField = yield* this.#digest.pipe(
                     Option.map(({ name, algorithm: hash }) =>
                         bodyBytes(body).pipe(
                             Effect.flatMap((bytes) => digest(hash, bytes)),
-                            Effect.map((bytes) => serializeDictionary({ [name]: new Uint8Array(bytes) })),
+                            Effect.flatMap((bytes) => extendDictionary(headers, 'content-digest', serializeDictionary({ [name]: new Uint8Array(bytes) }))),
                         ),
                     ),
                     Effect.transposeOption,
                 );
-                const covered = Headers.fromInput({ 'content-digest': Option.getOrUndefined(digested) });
-                const descriptor = describe(fieldsOf(Headers.merge(headers, covered)));
-                const parameters = { created, ...(expires !== undefined && { expires: created + Math.floor(Duration.toSeconds(expires)) }), alg: algorithm };
-                const signed = yield* Effect.forEach(signers, ({ sign, ...identity }, index) =>
-                    attempt((run) =>
-                        createSignature(descriptor, {
-                            label: signers.length === 1 ? label : `${label}_${index + 1}`,
-                            components: this.#covered,
-                            parameters: { ...parameters, ...Struct.pick(identity, ['keyid']), ...(tag !== undefined && { tag }), ...(nonce !== undefined && { nonce }) },
-                            signer: { algorithm, sign: (data) => run(sign(data)) },
-                        }),
-                    ),
+                const digestHeaders = Headers.fromInput({ 'content-digest': Option.getOrUndefined(digestField) });
+                const descriptor = describe(fieldsOf(Headers.merge(headers, digestHeaders)));
+                const parameters = { created: DateTime.toEpochSeconds(now), ...(expires !== undefined && { expires: DateTime.toEpochSeconds(DateTime.addDuration(now, expires)) }), alg: algorithm, ...(tag !== undefined && { tag }), ...(nonce !== undefined && { nonce }) };
+                const signatures = yield* Effect.forEach(signers, ({ sign, keyid }, index) =>
+                    attempt((run) => createSignature(descriptor, { label: signers.length === 1 ? label : `${label}_${index + 1}`, components: this.#covered, parameters: { ...parameters, ...(keyid !== undefined && { keyid }) }, signer: { algorithm, sign: (data) => run(sign(data)) } })),
                 ).pipe(Effect.catchIf(isSignatureError, (error) => new Cause.IllegalArgumentError(error.message)));
-                return Headers.merge(covered, Headers.fromInput({ signature: signed.map(Struct.get('signature')).join(', '), 'signature-input': signed.map(Struct.get('signatureInput')).join(', ') }));
+                const signature = yield* extendDictionary(headers, 'signature', signatures.map(Struct.get('signature')).join(', '));
+                const input = yield* extendDictionary(headers, 'signature-input', signatures.map(Struct.get('signatureInput')).join(', '));
+                return Headers.merge(digestHeaders, Headers.fromInput({ signature, 'signature-input': input }));
             });
             return {
                 sign: (request: HttpClientRequest.HttpClientRequest, { nonce }: { readonly nonce?: string | undefined } = {}) =>
                     Effect.map(
                         signatureHeaders(request, (fields) => ({ ...requestOf(request), fields }), nonce),
-                        (added) => HttpClientRequest.setHeaders(request, added),
+                        (addedHeaders) => HttpClientRequest.setHeaders(request, addedHeaders),
                     ),
                 signResponse: (response: HttpServerResponse.HttpServerResponse, { nonce, request }: { readonly nonce?: string | undefined; readonly request?: HttpServerRequest.HttpServerRequest | undefined } = {}) =>
                     Effect.map(
                         signatureHeaders(response, (fields) => ({ kind: 'response', status: response.status, fields, ...(request !== undefined && { request: requestOf(request) }) }), nonce),
-                        (added) => HttpServerResponse.setHeaders(response, added),
+                        (addedHeaders) => HttpServerResponse.setHeaders(response, addedHeaders),
                     ),
             };
         });
     }
 
-    loadVerifier(keys: Array.NonEmptyReadonlyArray<VerifyingKey>) {
+    loadVerifier<E = never, R = never>(keys: Array.NonEmptyReadonlyArray<VerifyingKey>, { accept = () => Effect.void }: Acceptance<E, R> = {}) {
         const { algorithm, tag } = this;
         return Effect.gen({ self: this }, function* () {
             const { digest } = yield* Digest.Digest;
-            const held = yield* Effect.forEach(keys, (input) => this.#load(input));
+            const loadedKeys = yield* Effect.forEach(keys, (input) => loadKey(algorithm, input));
             const candidatesOf = (keyid: string | undefined) =>
                 keyid === undefined
-                    ? held
+                    ? loadedKeys
                     : Array.match(
-                          held.filter((key) => key.keyid === keyid),
-                          { onEmpty: () => held.filter((key) => key.keyid === undefined), onNonEmpty: Function.identity },
+                          loadedKeys.filter((key) => key.keyid === keyid),
+                          { onEmpty: () => loadedKeys.filter((key) => key.keyid === undefined), onNonEmpty: Function.identity },
                       );
-            const check = <E>({ headers, arrayBuffer }: { readonly headers: Headers.Headers; readonly arrayBuffer: Effect.Effect<ArrayBuffer, E> }, descriptor: MessageDescriptor, { tolerance = '5 minutes' }: Tolerance = {}) =>
+            const check = <EBody>({ headers, arrayBuffer }: { readonly headers: Headers.Headers; readonly arrayBuffer: Effect.Effect<ArrayBuffer, EBody> }, descriptor: MessageDescriptor, { tolerance = '5 minutes' }: Tolerance = {}) =>
                 Effect.gen({ self: this }, function* () {
                     const policy = { algorithms: [algorithm], requiredComponents: this.#covered, requiredParameters: ['created'], now: DateTime.toEpochSeconds(yield* DateTime.now), clockSkew: Number.MAX_SAFE_INTEGER };
                     const inputs = yield* dictionaryOf(headers, 'signature-input');
-                    const verified = yield* Effect.forEach(
+                    const verifications = yield* Effect.forEach(
                         Array.filter(inputs, ([label]) => this.label === undefined || (label.startsWith(this.label) && labelSuffix.test(label.slice(this.label.length)))),
                         ([label, [, claims]]) =>
                             attempt((run) =>
@@ -168,7 +179,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                                     }),
                                 }),
                             ).pipe(
-                                Effect.catchIf(isSignatureError, (error) => HttpError.of({ _tag: error.code === 'PolicyViolation' && (claims.get('alg') ?? algorithm) !== algorithm ? 'Mismatch' : refusals[error.code] }, 'signature', error)),
+                                Effect.catchIf(isSignatureError, (error) => HttpError.of({ _tag: mismatches.has(error.code) || (error.code === 'PolicyViolation' && (claims.get('alg') ?? algorithm) !== algorithm) ? 'Mismatch' : 'Unsigned' }, 'signature', error)),
                                 Effect.filterOrFail(
                                     ({ parameters }) => tag === undefined || parameters.tag === tag,
                                     () => HttpError.of({ _tag: 'Mismatch' }, 'signature'),
@@ -179,6 +190,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                                 Effect.flip,
                             ),
                     ).pipe(Effect.flip, Effect.mapError(Array.match({ onEmpty: () => HttpError.of({ _tag: 'Unsigned' }, 'signature'), onNonEmpty: Array.max(closest) })));
+                    yield* accept(verifications);
                     yield* this.#digest.pipe(
                         Option.map(
                             Effect.fnUntraced(function* (covered) {
@@ -193,7 +205,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                         ),
                         Effect.transposeOption,
                     );
-                    return Struct.pick(verified, ['label', 'components', 'parameters']);
+                    return verifications;
                 });
             return {
                 verify: (request: HttpServerRequest.HttpServerRequest, options?: Tolerance) => check(request, requestOf(request), options),
@@ -201,39 +213,17 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
             };
         });
     }
-
-    #load(input: VerifyingKey): Effect.Effect<LoadedKey, CryptoError.CryptoError, Services> {
-        const { keyid, key } = Predicate.hasProperty(input, 'key') ? input : { keyid: undefined, key: input };
-        const { name, decodeText, decodeJwk } = keyDecoders[this.algorithm];
-        return Effect.gen(function* () {
-            const [mac, signature, material] = yield* Effect.all([
-                Mac.Mac,
-                Signature.Signature,
-                Match.value(key).pipe(
-                    Match.whenOr(Mac.isKey, Signature.isPrivateKey, Signature.isPublicKey, (held): Effect.Effect<Material, CryptoError.CryptoError> => (held.algorithm.name === name ? Effect.succeed(held) : invalidKey(name, held.algorithm.name))),
-                    Match.when(Redacted.isRedacted, (secret) => decodeText(Redacted.value(secret))),
-                    Match.orElse(decodeJwk),
-                ),
-            ]);
-            const identity = keyid === undefined ? {} : { keyid };
-            return yield* Match.value(material).pipe(
-                Match.when(Mac.isKey, (secret) => Effect.succeed<LoadedKey>({ ...identity, sign: (data) => mac.sign(secret, data), verify: (signed, data) => mac.verify(secret, signed, data) })),
-                Match.when(Signature.isPrivateKey, (secret) => Effect.map(signature.publicKeyOf(secret), (shared): LoadedKey => ({ ...identity, sign: (data) => signature.sign(secret, data), verify: (signed, data) => signature.verify(shared, signed, data) }))),
-                Match.orElse((shared) => Effect.succeed<LoadedKey>({ ...identity, verify: (signed, data) => signature.verify(shared, signed, data) })),
-            );
-        });
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const closest = Order.mapInput(Order.Number, (miss: CryptoError.CryptoError | HttpError) => (CryptoError.isCryptoError(miss) ? 3 : HttpError.fields.reason.matchOrElse(miss.reason, { Mismatch: () => 1, Stale: () => 2 }, () => 0)));
+const closest = Order.mapInput(Order.Number, (miss: CryptoError.CryptoError | HttpError) => (CryptoError.isCryptoError(miss) ? progress.length : progress.indexOf(miss.reason._tag)));
 
 // --- [KEYS]
 
 const invalidKey = (expected: string, actual: string) => Effect.fail(new CryptoError.CryptoError({ module: 'MessageSignature', method: 'load', reason: new CryptoError.InvalidKey({ description: `expected ${expected} key, received ${actual}` }) }));
 
-const statesEd25519 = (der: string) =>
+const isEd25519Key = (der: string) =>
     Base64.decode(der.replaceAll(/\s/gv, '')).pipe(
         Result.getSuccess,
         Option.exists((bytes) => Hex.encode(bytes).includes('06032b6570')),
@@ -244,23 +234,49 @@ const keyDecoders: Record.ReadonlyRecord<MessageSignature['algorithm'], KeyDecod
         name: spec.name,
         decodeText: (text) => {
             const { label = 'text holding no PEM block', der = '' } = pemBlock.exec(text)?.groups ?? {};
-            return Option.match(Record.get(pemDecoders, label), { onNone: () => invalidKey(`PEM ${Record.keys(pemDecoders).join(', ')}`, label), onSome: (decode) => (spec._tag === 'Ed25519' && !statesEd25519(der) ? invalidKey(spec.name, 'PEM key of another algorithm') : decode(spec, text)) });
+            return Option.match(Record.get(pemDecoders, label), { onNone: () => invalidKey(`PEM ${Record.keys(pemDecoders).join(', ')}`, label), onSome: (decode) => (spec._tag === 'Ed25519' && !isEd25519Key(der) ? invalidKey(spec.name, 'PEM key of another algorithm') : decode(spec, text)) });
         },
         decodeJwk: (jwk) => (jwk.d === undefined ? KeyFormat.decodePublic(KeyFormat.jwk, spec, jwk) : KeyFormat.decodePrivate(KeyFormat.jwk, spec, jwk)),
     })),
     'hmac-sha256': { name: Mac.hmacSha256.name, decodeText: (text) => Mac.key(Mac.hmacSha256, encoder.encode(text)), decodeJwk: (jwk) => KeyFormat.decodeSecret(KeyFormat.jwk, Mac.hmacSha256, jwk) },
 };
 
+const loadKey = Effect.fnUntraced(function* (algorithm: MessageSignature['algorithm'], input: VerifyingKey) {
+    const { keyid, key } = Predicate.hasProperty(input, 'key') ? input : { keyid: undefined, key: input };
+    const { name, decodeText, decodeJwk } = keyDecoders[algorithm];
+    const [mac, signature] = yield* Effect.all([Mac.Mac, Signature.Signature]);
+    const material = yield* Match.value(key).pipe(
+        Match.whenOr(Mac.isKey, Signature.isPrivateKey, Signature.isPublicKey, (loaded): Effect.Effect<Material, CryptoError.CryptoError> => (loaded.algorithm.name === name ? Effect.succeed(loaded) : invalidKey(name, loaded.algorithm.name))),
+        Match.when(Redacted.isRedacted, (secret) => decodeText(Redacted.value(secret))),
+        Match.orElse(decodeJwk),
+    );
+    return yield* Match.value(material).pipe(
+        Match.when(Mac.isKey, (secret) => Effect.succeed<LoadedKey>({ keyid, sign: (data) => mac.sign(secret, data), verify: (signatureBytes, data) => mac.verify(secret, signatureBytes, data) })),
+        Match.when(Signature.isPrivateKey, (secret) => Effect.map(signature.publicKeyOf(secret), (publicKey): LoadedKey => ({ keyid, sign: (data) => signature.sign(secret, data), verify: (signatureBytes, data) => signature.verify(publicKey, signatureBytes, data) }))),
+        Match.orElse((publicKey) => Effect.succeed<LoadedKey>({ keyid, verify: (signatureBytes, data) => signature.verify(publicKey, signatureBytes, data) })),
+    );
+});
+
 // --- [MESSAGES]
 
 const fieldsOf = (headers: Headers.Headers) => Array.flatMap(Record.toEntries(headers), ([name, value]) => (Predicate.isString(value) ? [{ name, value }] : []));
 
 const requestOf = (request: HttpClientRequest.HttpClientRequest | HttpServerRequest.HttpServerRequest): RequestDescriptor => {
-    const [url, sent] = HttpClientRequest.isHttpClientRequest(request) ? [HttpClientRequest.toUrl(request), request.url] : [HttpServerRequest.toURL(request.modify({ url: request.originalUrl })), request.originalUrl];
-    return { kind: 'request', method: request.method, targetUri: Option.match(url, { onNone: () => sent, onSome: Struct.get('href') }), fields: fieldsOf(request.headers) };
+    const [url, sentUrl] = HttpClientRequest.isHttpClientRequest(request) ? [HttpClientRequest.toUrl(request), request.url] : [HttpServerRequest.toURL(request.modify({ url: request.originalUrl })), request.originalUrl];
+    const { origin, requestTarget } = Option.match(url, { onNone: () => ({ origin: '', requestTarget: sentUrl }), onSome: ({ origin: host, pathname, search }) => ({ origin: host, requestTarget: `${pathname}${search}` }) });
+    return { kind: 'request', method: request.method, targetUri: `${origin}${requestTarget}`, requestTarget, fields: fieldsOf(request.headers) };
 };
 
 const dictionaryOf = (headers: Headers.Headers, name: string) => Effect.fromOption(Headers.get(headers, name), () => HttpError.of({ _tag: 'Unsigned' }, name)).pipe(Effect.flatMap((raw) => Effect.try({ try: () => parseDictionary(raw), catch: HttpError.from({ _tag: 'Unsigned' }, name) })));
+
+const extendDictionary = (headers: Headers.Headers, name: string, members: string) =>
+    dictionaryOf(headers, name).pipe(
+        Effect.map((held) => {
+            const extended = serializeDictionary(new Map([...held, ...parseDictionary(members)]));
+            return extended === serializeDictionary(held) ? (headers[name] ?? extended) : extended;
+        }),
+        Effect.orElseSucceed(() => members),
+    );
 
 const attempt = <A>(operation: (run: <B>(effect: Effect.Effect<B, CryptoError.CryptoError>) => Promise<B>) => Promise<A>): Effect.Effect<A, CryptoError.CryptoError | SignatureError> =>
     Effect.contextWith((context: Context.Context<never>) => Effect.tryPromise({ try: (signal) => operation((effect) => Effect.runPromiseWith(context)(effect, { signal })), catch: (thrown) => new Cause.UnknownError(thrown) })).pipe(

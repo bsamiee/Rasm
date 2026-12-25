@@ -1,47 +1,61 @@
 public import CasePaths
+public import Concurrency
 public import Encoding
 public import Foundation
 public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DomainError public struct FileError {
-    @CasePathable public enum Reason {
-        case watchFailed([FilePath])
-        case exclusionFailed([FilePath])
-        case invalidPath(URL)
-        case alreadyLocked(URL)
-        case lockLost(URL)
-        case replacementCommitted(URL, Errno)
-        case copyFailed(from: FilePath, to: FilePath, cause: Errno)
-        case copyInterrupted(from: FilePath, to: FilePath)
-        case cancelled
-        case system(Errno, at: FilePath?)
-        case cocoa(CocoaError)
-        case decoding(DecodingError)
-        case encoding(Swift.EncodingError)
-        indirect case aggregate(AggregateError<FileError>)
-        case foundation(NSError)
-    }
+@CasePathable @DomainError public enum FileError: AggregateError, CancellableError, ClassifyingError {
+    case watchFailed([FilePath])
+    case exclusionFailed([FilePath])
+    case invalidPath(URL)
+    case alreadyLocked(FilePath)
+    case lockLost(FilePath)
+    case replacementCommitted(FilePath, Errno)
+    case copyFailed(from: FilePath, to: FilePath, cause: Errno)
+    case cancelled
+    case system(Errno, at: FilePath?)
+    case cocoa(CocoaError)
+    case decoding(DecodingError, at: FilePath?)
+    case encoding(Swift.EncodingError)
+    case aggregate([Self])
+    case foundation(NSError)
 
-    public static func reason(classifying error: any Error) -> Reason {
-        switch error {
-        case is CancellationError: .cancelled
-        case let code as Errno: .system(code, at: nil)
-        case let posix as POSIXError: .system(Errno(rawValue: posix.code.rawValue), at: nil)
-        case let cocoa as CocoaError: .cocoa(cocoa)
-        case let decoding as DecodingError: .decoding(decoding)
-        case let encoding as Swift.EncodingError: .encoding(encoding)
-        case let failures as AggregateError<Self>: .aggregate(failures)
-        default: .foundation(error as NSError)
-        }
+    public init(classifying error: any Error) { self.init(classifying: error, at: nil) }
+
+    private init(classifying error: any Error, at path: FilePath?) {
+        self =
+            switch error {
+            case is CancellationError: .cancelled
+            case let code as Errno: .system(code, at: path)
+            case let posix as POSIXError: .system(Errno(rawValue: posix.code.rawValue), at: path)
+            case let cocoa as CocoaError: .cocoa(cocoa)
+            case let decoding as DecodingError: .decoding(decoding, at: path)
+            case let encoding as Swift.EncodingError: .encoding(encoding)
+            default: .foundation(error as NSError)
+            }
     }
 }
 
 extension FileError {
-    public static func ifPresent<Value>(_ file: URL, _ read: () throws(any Error) -> Value) throws(Self) -> Value? { try catching { try file.ifPresent(read) } }
+    public static func catching<Value: ~Copyable>(at path: FilePath, _ body: () throws(any Error) -> Value) throws(Self) -> Value {
+        do { return try body() } catch { throw error as? Self ?? Self(classifying: error, at: path) }
+    }
 
-    public static func system(_ path: FilePath) -> (Errno) -> Reason { { code in .system(code, at: path) } }
+    public static func ifPresent<Value>(_ file: URL, _ read: () throws(any Error) -> Value) throws(Self) -> Value? { try catching(at: file.filePath) { try file.ifPresent(read) } }
+}
 
-    public static func combined(_ primary: Self, _ cleanup: Self) -> Self { Self(.aggregate(AggregateError(first: primary, remaining: [cleanup]))) }
+extension Result {
+    func joined(with cleanup: FileError?) throws(Failure) -> Success where Failure: AggregateError & ClassifyingError {
+        try Failure.combine(self, cleanup.map { failure in .failure(Failure(failure)) } ?? Result<Void, Failure>.success(())).0
+    }
+
+    @_disfavoredOverload func joined(with cleanup: FileError?) throws(any Error) -> Success {
+        switch (self, cleanup) {
+        case (.failure(let failure), let cleanup?): throw FileError(failure).adding([cleanup])
+        case (.success, let cleanup?): throw cleanup
+        case (_, nil): try get()
+        }
+    }
 }

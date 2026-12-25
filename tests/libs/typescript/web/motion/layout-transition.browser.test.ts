@@ -14,9 +14,16 @@ import { LayoutTransitionCases } from '#/layout-transition.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const QUARTER = { time: 0.26875, value: 0.15625 };
+
 const clipped = (element: Element) => {
     const { clipPath } = getComputedStyle(element);
-    const [top = 0, right = top, bottom = top] = clipPath.startsWith('inset(') ? clipPath.slice('inset('.length).split(' ').map(Number.parseFloat) : [];
+    const [top = 0, right = top, bottom = top] = clipPath.startsWith('inset(')
+        ? clipPath
+              .slice('inset('.length)
+              .split(' ')
+              .map((cut) => Math.max(0, Number.parseFloat(cut)))
+        : [];
     return { right, bottom };
 };
 
@@ -61,13 +68,46 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { box, tile, moves } = yield* open(LayoutTransitionCases.reorder, 'system');
         yield* press('Reverse');
-        yield* moves.seek({ progress: 0.25 });
+        yield* moves.seek({ progress: QUARTER.time });
         const reached = box(tile('Plan'))[0] ?? 0;
         yield* press('Reverse');
         const turned = box(tile('Plan'))[0] ?? 0;
 
-        assert.isTrue(reached > 20 && reached < 340);
+        assert.strictEqual(reached, Math.round(360 * QUARTER.value));
         assert.approximately(turned, reached, 1);
+    }),
+);
+
+it.effect(
+    'moves the marker of the chosen tile on while a copy of that tile stands in the top layer, also in a list that is a popover',
+    Effect.fnUntraced(function* () {
+        const { box, list, tile, moves } = yield* open(LayoutTransitionCases.reorder, 'system');
+        const copy = Object.assign(document.createElement('li'), { popover: 'manual', innerHTML: tile('Plan').innerHTML });
+        copy.style.cssText = 'position:fixed;inset:300px auto auto 20px;margin:0';
+        list.setAttribute('popover', 'manual');
+        Object.assign(list.style, { inset: '100px auto auto 0', border: '0' });
+        list.append(copy);
+        copy.parentElement?.showPopover();
+        copy.showPopover();
+        yield* press('Detail');
+        yield* moves.seek({ elapsed: 0 });
+
+        assert.deepStrictEqual(box(tile('Detail').querySelector('[role="img"]') ?? list), [0, 56, 100, 4]);
+        assert.deepStrictEqual(copy.getAnimations({ subtree: true }), []);
+    }),
+);
+
+it.effect(
+    'moves the marker from the tile that stays while a tile that leaves still draws one of its own',
+    Effect.fnUntraced(function* () {
+        const { box, list, tile, moves } = yield* open(LayoutTransitionCases.reorder, 'system');
+        const copy = Object.assign(document.createElement('li'), { innerHTML: tile('Plan').innerHTML });
+        copy.toggleAttribute('data-ending-style', true);
+        list.append(copy);
+        yield* press('Detail');
+        yield* moves.seek({ elapsed: 0 });
+
+        assert.deepStrictEqual(box(tile('Detail').querySelector('[role="img"]') ?? list), [0, 56, 100, 4]);
     }),
 );
 
@@ -110,30 +150,69 @@ it.effect(
 );
 
 it.effect.each([
-    { size: 'scale', state: LayoutTransitionCases.scale },
-    { size: 'clip', state: LayoutTransitionCases.clip },
+    { size: 'surface', state: LayoutTransitionCases.surface, shrinks: [200, 120] },
+    { size: 'clip', state: LayoutTransitionCases.clip, shrinks: [100, 60] },
 ] as const)(
-    'grows a tile from its old size without covering its neighbor, by $size',
-    Effect.fnUntraced(function* ({ state }) {
+    'grows and shrinks a tile without covering its neighbor, by $size, and lets its content keep its shape',
+    Effect.fnUntraced(function* ({ state, shrinks: [width, height] }) {
         const { box, tile, moves } = yield* open(state, 'system');
+        const both = () => [box(tile('Plan')), box(tile('Section'))];
+        const word = page.getByRole('button', { name: 'Plan', exact: true }).element();
+        const { width: length } = word.getBoundingClientRect();
         yield* press('Grow the plan');
         yield* moves.seek({ elapsed: 0 });
+        assert.deepStrictEqual(both(), [
+            [0, 0, 100, 60],
+            [120, 0, 100, 60],
+        ]);
+        assert.approximately(word.getBoundingClientRect().width, length, 0.5);
+        yield* moves.finish;
+        assert.deepStrictEqual(both(), [
+            [0, 0, 200, 120],
+            [220, 0, 100, 60],
+        ]);
+        yield* press('Grow the plan');
+        yield* moves.seek({ elapsed: 0 });
+
+        assert.deepStrictEqual(both(), [
+            [0, 0, width, height],
+            [220, 0, 100, 60],
+        ]);
+    }),
+);
+
+it.effect(
+    'gives a tile that comes back halfway its own place and size again',
+    Effect.fnUntraced(function* () {
+        const { box, tile, moves } = yield* open(LayoutTransitionCases.reorder, 'system');
+        yield* press('Remove the first');
+        yield* moves.seek({ progress: 0.5 });
+        yield* press('Bring all back');
+        yield* moves.finish;
+
         assert.deepStrictEqual(
-            [box(tile('Plan')), box(tile('Section'))],
+            ['Plan', 'Section'].map((name) => box(tile(name))),
             [
                 [0, 0, 100, 60],
                 [120, 0, 100, 60],
             ],
         );
+    }),
+);
+
+it.effect(
+    'leaves what another component pinned and placed inside it alone',
+    Effect.fnUntraced(function* () {
+        const { tile, moves } = yield* open(LayoutTransitionCases.reorder, 'system');
+        const tooltip = yield* attachElement('div');
+        tooltip.dataset['pinned'] = '';
+        tooltip.style.setProperty('position', 'absolute');
+        tile('Plan').append(tooltip);
+        yield* press('Reverse');
         yield* moves.finish;
 
-        assert.deepStrictEqual(
-            [box(tile('Plan')), box(tile('Section'))],
-            [
-                [0, 0, 200, 120],
-                [220, 0, 100, 60],
-            ],
-        );
+        assert.isTrue(tooltip.matches('[data-pinned]'));
+        assert.strictEqual(tooltip.style.position, 'absolute');
     }),
 );
 
@@ -145,6 +224,23 @@ it.effect(
 
         assert.deepStrictEqual(list.getAnimations({ subtree: true }), []);
         assert.strictEqual(box(tile('Plan'))[0], 360);
+    }),
+);
+
+it.effect(
+    'puts tiles in their new places at once while the list is busy, and lets them travel once it is not',
+    Effect.fnUntraced(function* () {
+        const { list, box, tile, moves } = yield* open(LayoutTransitionCases.idle, 'system');
+        list.setAttribute('aria-busy', 'true');
+        yield* press('Reverse');
+        const [busy] = box(tile('Plan'));
+        list.setAttribute('aria-busy', 'false');
+        yield* press('Reverse');
+        yield* moves.seek({ elapsed: 0 });
+        const [idle] = box(tile('Plan'));
+        yield* moves.finish;
+
+        assert.deepStrictEqual([busy, idle, box(tile('Plan'))[0]], [360, 360, 0]);
     }),
 );
 
@@ -167,7 +263,7 @@ const disclose = Effect.fnUntraced(function* (policy: string) {
         assert.approximately(shown, share, 0.5);
     };
     const running = Effect.promise(() => vi.waitUntil(() => (panel()?.getAnimations().length ?? 0) > 0));
-    return { container, panel, edges, follows, running, moves: animationsOf(container) };
+    return { container, panel, follows, running, moves: animationsOf(container) };
 });
 
 it.effect(
@@ -190,7 +286,7 @@ it.effect(
 it.effect(
     'carries the clip and the text below on together, on one edge, as a panel turns back halfway',
     Effect.fnUntraced(function* () {
-        const { container, panel, edges, follows, running, moves } = yield* disclose('system');
+        const { container, panel, follows, running, moves } = yield* disclose('system');
         yield* press('Structure');
         yield* running;
         yield* moves.finish;
@@ -200,17 +296,14 @@ it.effect(
         yield* moves.seek({ progress: 0.5 });
         follows(60);
         yield* press('Structure');
-        yield* Effect.promise(() => expect.poll(() => panel()?.matches('[data-pinned]')).toBe(true));
+        yield* Effect.promise(() => expect.poll(() => panel()?.matches('[data-layout-pinned]')).toBe(true));
         follows(60);
-        const { shown, below } = edges();
         container.getAnimations({ subtree: true }).forEach((animation) => {
-            Object.assign(animation, { currentTime: Number(animation.currentTime) + 60_000 });
+            const time = Number(animation.currentTime) < 150_000 ? QUARTER.time : 1 - QUARTER.time;
+            Object.assign(animation, { currentTime: 600_000 * time });
         });
-        const next = edges();
 
-        assert.approximately(shown, below, 0.5);
-        assert.approximately(next.shown, next.below, 0.5);
-        assert.isTrue(next.shown > shown && next.shown < 120);
+        follows(120 * (1 - 2 * QUARTER.value));
     }),
 );
 

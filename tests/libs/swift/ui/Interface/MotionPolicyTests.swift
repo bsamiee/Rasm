@@ -1,61 +1,55 @@
 internal import CustomDump
 internal import Foundation
-internal import Interface
 internal import QuartzCore
 internal import SwiftUI
 internal import Testing
 
+@testable internal import Interface
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let resolveCases: [(MotionPolicy, MotionFallback, Bool, Animation?)] = [
-    (.system, .cut, true, .bouncy), (.reduced, .fade, false, .smooth), (.reduced, .fade, true, nil), (.reduced, .cut, false, nil), (.disabled, .fade, false, nil)
-]
+private let motion = Motion(reducedDuration: 0.25)
+private let crossfade = Animation.timingCurve(.easeOut, duration: 0.25)
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct MotionPolicyTests {
-    @Test(arguments: resolveCases) func resolvesTrackingAndFallback(policy: MotionPolicy, fallback: MotionFallback, tracking: Bool, expected: Animation?) {
-        let resolved = policy.resolve(.bouncy, fallback: fallback, isTracking: tracking, reducedAnimation: .smooth)
-        expectNoDifference(resolved, expected)
+    @Test(arguments: [(Motion.Policy.system, Motion.Fallback.cut, Animation.bouncy as Animation?), (.reduced, .fade, crossfade), (.reduced, .cut, nil), (.disabled, .fade, nil)])
+    func policyDecidesWhatRunsInPlaceOfAnAnimation(policy: Motion.Policy, fallback: Motion.Fallback, expected: Animation?) {
+        expectNoDifference(motion.animation(.custom(.bouncy), policy: policy, fallback: fallback), expected)
     }
 
     @Test func aReducedCutPreventsNestedAnimation() {
         var transaction = Transaction(animation: .smooth)
-        MotionPolicy.reduced.apply(to: &transaction, fallback: .cut)
-        MotionPolicy.system.apply(to: &transaction, animation: .bouncy)
+        motion.apply(to: &transaction, policy: .reduced, fallback: .cut)
+        motion.apply(.bouncy, to: &transaction, policy: .system)
         expectNoDifference(transaction.animation, nil)
         #expect(transaction.disablesAnimations)
     }
 
-    @Test(arguments: MotionPolicy.allCases) func respectsLockedTransactions(policy: MotionPolicy) {
+    @Test(arguments: Motion.Policy.allCases) func respectsLockedTransactions(policy: Motion.Policy) {
         var locked = Transaction(animation: .smooth)
         locked.disablesAnimations = true
         locked.tracksVelocity = true
-        policy.apply(to: &locked, animation: .bouncy)
+        motion.apply(.bouncy, to: &locked, policy: policy)
         #expect(locked.disablesAnimations)
         expectNoDifference(locked.animation, .smooth)
         #expect(locked.tracksVelocity)
     }
 
-    @Test func reductionReplacesOnlyExistingAnimations() {
-        let scale = MotionScale(reducedDuration: 0.25)
-        var transaction = Transaction(animation: .bouncy)
+    @Test(arguments: [(Animation.bouncy as Animation?, crossfade as Animation?), (nil, nil)]) func reductionReplacesOnlyExistingAnimations(running: Animation?, expected: Animation?) {
+        var transaction = Transaction(animation: running)
         transaction.tracksVelocity = true
-        MotionPolicy.reduced.apply(to: &transaction, reducedAnimation: scale.reducedCrossfadeAnimation)
-        expectNoDifference(transaction.animation, .timingCurve(.easeOut, duration: 0.25))
+        motion.apply(to: &transaction, policy: .reduced)
+        expectNoDifference(transaction.animation, expected)
         #expect(transaction.tracksVelocity)
         #expect(!transaction.disablesAnimations)
-
-        var immediate = Transaction(animation: nil)
-        MotionPolicy.reduced.apply(to: &immediate)
-        expectNoDifference(immediate.animation, nil)
-        #expect(!immediate.disablesAnimations)
     }
 
     @Test func relativeVelocityFollowsTravelDirectionAndRejectsInvalidMotion() {
-        expectNoDifference(MotionScale.relativeVelocity(gestureVelocity: 200, from: 120, to: 20), -2)
-        expectNoDifference(MotionScale.relativeVelocity(gestureVelocity: 200, from: 50, to: 50), 0)
-        expectNoDifference(MotionScale.relativeVelocity(gestureVelocity: .nan, from: 0, to: 100), 0)
+        expectNoDifference(Motion.relativeVelocity(gestureVelocity: 200, from: 120, to: 20), -2)
+        expectNoDifference(Motion.relativeVelocity(gestureVelocity: 200, from: 50, to: 50), 0)
+        expectNoDifference(Motion.relativeVelocity(gestureVelocity: .nan, from: 0, to: 100), 0)
     }
 
     @Test(arguments: [
@@ -65,44 +59,92 @@ struct MotionPolicyTests {
         expectNoDifference(second.merged(with: first), expected)
     }
 
-    @MainActor @Test func surfaceInteractionChannelClampsAndResets() {
+    @Test(
+        arguments: [
+            (.nominal, false, false, .active), (.nominal, true, false, .throttled(hz: 60)), (.nominal, false, true, .throttled(hz: 60)), (.serious, false, false, .throttled(hz: 30)),
+            (.critical, true, true, .throttled(hz: 15))
+        ] as [(ProcessInfo.ThermalState, Bool, Bool, RenderActivity)]) @MainActor func animationsSlowDownWithTheMachine(
+            heat: ProcessInfo.ThermalState, savesPower: Bool, prefersReducedUsage: Bool, activity: RenderActivity
+        )
+    {
+        let monitor = PowerMonitor(observingSystem: false, thermalState: heat, isLowPowerModeEnabled: savesPower)
+        expectNoDifference(RenderActivity.Policy().activity(under: monitor.load(prefersReducedUsage: prefersReducedUsage)), activity)
+    }
+
+    @Test(arguments: [(CGPoint(x: 1.5, y: -0.2), CGPoint(x: 1, y: 0)), (CGPoint(x: 0.25, y: 1), CGPoint(x: 0.25, y: 1)), (CGPoint(x: CGFloat.nan, y: .infinity), CGPoint(x: 0.5, y: 0.5))])
+    func aPointerOutsideItsSurfaceIsHeldAtTheEdge(measured: CGPoint, stored: CGPoint) {
+        expectNoDifference(SurfaceInteraction(phase: .hovered, normalizedLocation: measured).normalizedLocation, stored)
+    }
+
+    @MainActor @Test func theStrongestInteractionWinsAndReleaseKeepsItsPlace() {
         let channel = SurfaceInteractionChannel()
-        channel.update(SurfaceInteraction(phase: .dragging, normalizedLocation: CGPoint(x: 1.5, y: -0.2), velocity: CGVector(dx: 24, dy: -12)))
-        expectNoDifference(channel.current.normalizedLocation, CGPoint(x: 1, y: 0))
-        #expect(channel.current.isPressed)
-
-        channel.update(SurfaceInteraction(phase: .hovered, normalizedLocation: CGPoint(x: CGFloat.nan, y: .infinity), velocity: CGVector(dx: .nan, dy: -.infinity)))
-        expectNoDifference(channel.current.normalizedLocation, CGPoint(x: 0.5, y: 0.5))
-        expectNoDifference(channel.current.velocity, .zero)
-        #expect(!channel.current.isPressed)
-        channel.reset()
-        expectNoDifference(channel.current, .idle)
+        let (hover, drag) = (UUID(), UUID())
+        channel.update(SurfaceInteraction(phase: .dragging, normalizedLocation: CGPoint(x: 0.9, y: 0.1)), from: drag)
+        channel.update(SurfaceInteraction(phase: .hovered, normalizedLocation: CGPoint(x: 0.2, y: 0.2)), from: hover)
+        expectNoDifference(channel.current.phase, .dragging)
+        channel.update(nil, from: drag)
+        expectNoDifference(channel.current.phase, .hovered)
+        channel.update(nil, from: hover)
+        expectNoDifference(channel.current, SurfaceInteraction(normalizedLocation: CGPoint(x: 0.2, y: 0.2)))
+        expectNoDifference(channel.current.location(resting: .topLeading), .topLeading)
     }
 
-    @Test func rejectedTriggerDoesNotExtendCooldown() {
-        var schedule = MotionEffectSchedule()
-        let start = ContinuousClock.now
-        let accepted = [0, 25, 50].map { schedule.acceptTrigger(at: start.advanced(by: .milliseconds($0)), cooldown: .milliseconds(50)) }
-        expectNoDifference(accepted, [true, false, true])
+    @Test(arguments: [(.zero, 1, 1, -1), (CGPoint(x: 1, y: 0.5), 1, 0, 1), (CGPoint(x: 0.75, y: 0.5), 0.5, 0, 0.5)] as [(CGPoint, Double, CGFloat, CGFloat)])
+    func aSurfaceLeansTowardThePointerAndNeverPastItsAngle(location: CGPoint, share: Double, x: CGFloat, y: CGFloat) {
+        let lean = SurfaceInteraction(phase: .hovered, normalizedLocation: location).lean()
+        expectNoDifference(lean.share, share)
+        expectNoDifference([lean.axis.x, lean.axis.y], [x, y])
     }
 
-    @MainActor @Test func transitionAndCoreAnimationClampInvalidInputs() {
-        let scaleFade = ScaleFadeTransition(scale: -1, blur: -4)
-        expectNoDifference(scaleFade.scale, MotionScale.defaultScaleFadeFactor)
-        expectNoDifference(scaleFade.blur, 0)
-        expectNoDifference(SlideFadeTransition(edge: .leading, offset: .nan).offset, MotionScale.defaultSlideFadeOffset)
+    @Test func aFollowedPointerCountsFromTheLeadingEdge() {
+        let measured = SurfaceInteraction(phase: .hovered, normalizedLocation: CGPoint(x: 0.25, y: 0.75), velocity: CGVector(dx: 8, dy: 2))
+        expectNoDifference(measured.read(in: .leftToRight), measured)
+        expectNoDifference(measured.read(in: .rightToLeft), SurfaceInteraction(phase: .hovered, normalizedLocation: CGPoint(x: 0.75, y: 0.75), velocity: CGVector(dx: -8, dy: 2)))
+    }
 
+    // --- [KEYFRAMES]
+
+    @Test(arguments: [0, 0.2]) func aSecondTriggerGoesOnFromTheValueOnScreen(delay: TimeInterval) {
+        let pulse = KeyframeTimeline(initialValue: CGFloat(1.04)) { pulseTrack(1.06, from: 1.04, duration: 0.28, delay: delay) }
+        let swing = KeyframeTimeline(initialValue: CGFloat(0.7)) { swingTrack(from: 0.7, cycles: 3, duration: 0.32, delay: delay) }
+        #expect(abs(pulse.value(time: 0.0001) - 1.04) < 0.001)
+        #expect(abs(swing.value(time: 0.0001) - 0.7) < 0.01)
+    }
+
+    @Test(arguments: [-2, 0, 3]) func aSwingRestsAtTheEndOfItsTime(cycles: Int) {
+        let swing = KeyframeTimeline(initialValue: CGFloat.zero) { swingTrack(from: 0, cycles: cycles, duration: 0.32, delay: 0.1) }
+        #expect(abs(swing.duration - 0.42) < 1e-9)
+        #expect(abs(swing.value(time: 0.42)) < 1e-9)
+    }
+
+    @Test(arguments: [0, 0.2, 1.0 / 3, 1, 1.5]) func aJumpPeaksAtItsStatedHeight(dampingRatio: Double) {
+        let spring = Spring(mass: 1, stiffness: 100, damping: 20 * dampingRatio, allowOverDamping: true)
+        let launch = spring.launchVelocity(reaching: 40)
+        let altitudes = (0...1_000).map { step in spring.value(target: 0.0, initialVelocity: launch, time: Double(step) / 1_000) }
+        #expect(abs((altitudes.max() ?? 0) - 40) < 0.01)
+    }
+
+    @Test(arguments: [0.0, 30, 40, 55]) func aSecondJumpInTheAirAddsOnlyTheHeightThatIsLeft(altitude: Double) {
+        let spring = Spring(mass: 1, stiffness: 100, damping: 6.7)
+        let launch = spring.launchVelocity(from: altitude, reaching: 40)
+        let altitudes = (0...1_000).map { step in altitude + spring.value(target: -altitude, initialVelocity: launch, time: Double(step) / 1_000) }
+        #expect((max(40, altitude) - 0.01...max(46, altitude)).contains(altitudes.max() ?? 0))
+    }
+
+    @Test(arguments: [(-10, 0.2, 1), (0, 0.2, 1), (1e6, 0.2, 0.8), (1e6, 0, 1)] as [(CGFloat, CGFloat, CGFloat)]) func aLandingPressesAViewNoFurtherThanItsLimit(
+        depth: CGFloat, limit: CGFloat, length: CGFloat
+    ) { #expect(abs(pressedLength(under: depth, of: 60, limit: limit) - length) < 1e-3) }
+
+    @Test func aPushFadesOverTheSameTimeAsTheRestOfAnInteraction() {
+        var released = SurfaceInteraction(phase: .dragging, velocity: CGVector(dx: 40, dy: -20))
+        released.animatableData.scale(by: 0.5)
+        expectNoDifference(released.velocity, CGVector(dx: 20, dy: -10))
+    }
+
+    @MainActor @Test(arguments: [(0, 0), (0.25, 0.5), (1, 2), (1.5, 2), (-1, 0), (Double.nan, 0)]) func scrubbingStopsAtBothEndsOfALayer(progress: Double, time: CFTimeInterval) {
         let layer = CALayer()
-        layer.scrub(progress: 1.5, duration: 2)
+        layer.scrub(progress: progress, duration: 2)
         expectNoDifference(layer.speed, 0)
-        expectNoDifference(layer.timeOffset, 2)
-        layer.scrub(progress: .nan, duration: 2)
-        expectNoDifference(layer.timeOffset, 0)
-
-        let keyframes = CAAnimation.keyframeSegments(keyPath: #keyPath(CALayer.opacity), values: [0.0, 1.0], keyTimes: [0.0, 1.0], duration: -0.5)
-        let group = CAAnimation.subrangeGroup([keyframes], startOffset: .nan, duration: 0.4)
-        expectNoDifference(keyframes.duration, 0)
-        expectNoDifference(group.beginTime, 0)
-        expectNoDifference(group.duration, 0.4)
+        expectNoDifference(layer.timeOffset, time)
     }
 }

@@ -7,9 +7,14 @@ import { Ui } from '@rasm/claude-mods/session/ui';
 import type { On, PluginOptions } from 'claude-code';
 import { Array, DateTime, Effect, HashMap, Option, Order, Stream, SubscriptionRef } from 'effect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const GAP = 1;
+const BUTTON = '[  ]'.length;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const openPane = (reveal?: { readonly to: { readonly key: string } }) => Ui.use(({ panes }) => panes.open({ id: 'running' }, reveal));
+const openRunning = (reveal?: { readonly to: { readonly key: string } }) => Ui.use(({ openPane }) => openPane({ id: 'running' }, reveal));
 
 const running = Stream.unwrap(ToolCalls.useSync(({ records }) => SubscriptionRef.changes(records))).pipe(
     Stream.map((records) =>
@@ -31,14 +36,15 @@ const mod = new Mod({
             e.props.hasSurvey || Array.isReadonlyArrayEmpty(calls)
                 ? next()
                 : Effect.sync(() => {
-                      const widths = Array.scan(calls, 0, (used, { tool }) => used + tool.length + 5).slice(1);
-                      const fitting = calls.filter((_, index) => (widths[index] ?? 0) <= e.props.bodyColumns - 6);
+                      const more = `+${calls.length}`.length + BUTTON;
+                      const ends = Array.scan(calls, 0, (used, { tool }) => used + tool.length + BUTTON + GAP).slice(1);
+                      const fitting = calls.filter((_, index) => (ends[index] ?? 0) + more <= e.props.bodyColumns);
                       return ModElement.Box({
                           flexDirection: 'row',
-                          gap: 1,
+                          gap: GAP,
                           children: [
-                              ...fitting.map(({ call, tool }) => ModElement.Button({ key: call, label: tool, onPress: () => openPane({ to: { key: call } }) })),
-                              ...(fitting.length === calls.length ? [] : [ModElement.Button({ key: 'more', label: `+${calls.length - fitting.length}`, onPress: () => openPane() })]),
+                              ...fitting.map(({ call, tool }) => ModElement.Button({ key: call, label: tool, onPress: () => openRunning({ to: { key: call } }) })),
+                              ...(fitting.length === calls.length ? [] : [ModElement.Button({ key: 'more', label: `+${calls.length - fitting.length}`, onPress: () => openRunning() })]),
                           ],
                       });
                   }),
@@ -68,10 +74,10 @@ const mod = new Mod({
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-function register(on: On, options: PluginOptions) {
+const register = (on: On, options: PluginOptions) => {
     registerMod(on, options, mod);
     recordToolCalls(on, mod);
-}
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

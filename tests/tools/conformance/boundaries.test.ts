@@ -154,7 +154,15 @@ describe('boundaries', () => {
         await expect(runRule(workspace, boundariesRule, { layers: LAYERS }, { projects: { compiled: { metadata: { compilerDependencies: ['products/analyzer'] }, implicitDependencies: ['analyzer'] }, analyzer: { root: 'products/analyzer' } } })).resolves.toStrictEqual([]);
     });
 
-    it('reports a cycle closed by a compiler project', async ({ workspace }) => {
+    it('reports a ring of compiler projects once and no project that only depends on it', async ({ workspace }) => {
+        const compiledBy = (compiler: string) => ({ metadata: { compilerDependencies: [`libs/${compiler}`] }, implicitDependencies: [compiler] });
+
+        await expect(runRule(workspace, boundariesRule, { layers: LAYERS }, { projects: { first: compiledBy('second'), second: compiledBy('third'), third: compiledBy('first'), outside: compiledBy('first') } })).resolves.toStrictEqual([
+            { sourceProject: 'first', message: 'Circular dependency detected: second <-> third <-> first' },
+        ]);
+    });
+
+    it('reports a cycle an import closes through a compiler project', async ({ workspace }) => {
         const cycle: unknown = expect.stringMatching(/^Circular dependency detected: /v);
 
         await expect(

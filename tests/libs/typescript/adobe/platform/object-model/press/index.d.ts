@@ -24,6 +24,7 @@ export declare namespace Press {
     /** @collection Page */
     interface Pages {
         item(index: number): Page;
+        [Symbol.iterator](): Iterator<Page>;
     }
     /**
      * Document the editor holds
@@ -41,6 +42,12 @@ export declare namespace Press {
         readonly pageCollection: Pages;
         get focus(): Page;
         set focus(value: Page | Asset);
+        readonly holders: Holder[];
+        bounds: Bounds;
+        /** @deprecated Use `pages` instead */
+        readonly sheets: Page[];
+        /** @deprecated */
+        print(): void;
         close(saving: SaveOptions): void;
         /** @since 19.1 */
         static open(path: string): Promise<Document>;
@@ -48,6 +55,8 @@ export declare namespace Press {
         place(page: Page, opacity?: number): Promise<Asset>;
         place(asset: Asset, target: Page, ...notes: string[]): Promise<Asset>;
     }
+    type Bounds = [top: number, left: number];
+    type Holder = Base | Document;
     type Settings = { value: number };
     const settings: Settings;
     const app: { readonly activeDocument: Document };

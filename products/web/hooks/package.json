@@ -1,11 +1,10 @@
 {
     "name": "@rasm/hooks",
     "private": true,
-    "description": "Webhook receiver verifying, queuing, and recording deliveries from each sender",
+    "description": "Webhook receiver verifying, queuing, and recording deliveries from each provider",
     "type": "module",
     "imports": {
-        "#/*": "./*.ts",
-        "#/*.json": "./*.json"
+        "#/*": "./*.ts"
     },
     "exports": {
         "./package.json": "./package.json"

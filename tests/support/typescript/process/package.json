@@ -1,0 +1,21 @@
+{
+    "name": "@rasm/testing-process",
+    "private": true,
+    "description": "Contract cases a process table of any host passes, over real processes",
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        "./process-table-cases": "./process-table-cases.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/process": "workspace:*",
+        "effect": "catalog:"
+    },
+    "devDependencies": {
+        "@types/node": "catalog:",
+        "vitest": "catalog:"
+    }
+}

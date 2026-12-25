@@ -1,30 +1,30 @@
+import { cp, mkdtempDisposable } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { chromium, type Page } from '@playwright/test';
+import { UnpackedExtension } from '@rasm/web-extension/unpacked.node';
 import { Array, Effect } from 'effect';
 import { inject, test } from 'vitest';
-import manifest from '#/drawing-tools/manifest.json' with { type: 'json' };
+import manifest from '#/sample-extension/manifest.json' with { type: 'json' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const launchChrome = Effect.gen(function* () {
-    const path = inject('unpackedExtension');
     const { origin } = new URL(yield* Effect.fromOption(Array.head(manifest.host_permissions)));
-    const context = yield* Effect.acquireDisposable(Effect.promise(() => chromium.launchPersistentContext('', { channel: 'chromium', headless: true, locale: 'en-US', baseURL: origin, args: ['--enable-unsafe-extension-debugging'], ignoreDefaultArgs: ['--disable-extensions'] })));
+    const context = yield* Effect.acquireDisposable(Effect.promise(() => chromium.launchPersistentContext('', { ...UnpackedExtension.launch, headless: true, locale: 'en-US', baseURL: origin })));
     yield* Effect.promise(() => context.route(`${origin}/**`, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Drawings</title>' })));
     yield* Effect.promise(() => context.route('**/*.svg', (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>' })));
-    const browser = yield* Effect.fromNullishOr(context.browser());
-    const { id } = yield* Effect.acquireRelease(
-        Effect.promise(() => browser.newBrowserCDPSession()),
-        (session) => Effect.promise(() => session.detach()),
-    ).pipe(
-        Effect.flatMap((session) => Effect.promise(() => session.send('Extensions.loadUnpacked', { path }))),
-        Effect.scoped,
+    const load = Effect.acquireDisposable(Effect.promise(() => mkdtempDisposable(join(tmpdir(), 'extension-')))).pipe(
+        Effect.tap(({ path }) => Effect.promise(() => cp(inject('unpackedExtension'), path, { recursive: true }))),
+        Effect.flatMap(({ path }) => UnpackedExtension.load(context, path)),
+        Effect.map((extension) => ({ extension, url: new URL(manifest.options_page, extension.origin).href })),
     );
-    return { context, url: new URL(manifest.options_page, `chrome-extension://${id}/`).href };
+    return { context, load, ...(yield* load) };
 });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const it = test.extend<{ $file: { readonly chrome: Effect.Success<typeof launchChrome> }; $test: { readonly page: Page; readonly website: Page } }>({
+const it = test.extend<{ $file: { readonly chrome: Effect.Success<typeof launchChrome> }; $test: { readonly page: Page; readonly pressToolbar: (page: Page) => Promise<void>; readonly website: Page } }>({
     chrome: [
         ({}, use) =>
             launchChrome.pipe(
@@ -43,9 +43,10 @@ const it = test.extend<{ $file: { readonly chrome: Effect.Success<typeof launchC
         });
         await use(page);
     },
-    website: async ({ chrome: { context }, page }, use) => {
+    pressToolbar: ({ chrome: { extension } }, use) => use((page) => Effect.runPromise(extension.triggerAction(page))),
+    website: async ({ chrome: { context }, page, task }, use) => {
         await using website = await context.newPage();
-        await website.goto('/');
+        await website.goto(`/${task.id}`);
         await page.evaluate(async (url) => browser.tabs.setZoomSettings(await globalThis.window.modules.findTab(url), { scope: 'per-tab' }), website.url());
         await use(website);
     },

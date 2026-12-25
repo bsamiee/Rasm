@@ -1,8 +1,9 @@
+import { format, inspect } from 'node:util';
 import { assert, it, layer } from '@effect/vitest';
 import { FollowUp } from '@rasm/chat/follow-up';
-import { Duration, Effect, Layer, Schema } from 'effect';
+import { Cause, Duration, Effect, Formatter, Layer, Logger, Schema } from 'effect';
 import { Chat, ChatError, ChatInteraction, ChatTest } from 'effect/chat';
-import { TestClock } from 'effect/testing';
+import { TestClock, TestConsole } from 'effect/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -16,6 +17,13 @@ const defer = Effect.gen(function* () {
     return yield* Effect.flatMap(Schema.decodeUnknownEffect(ChatInteraction.Defer)(reply), FollowUp.of);
 });
 const outcomes = ChatTest.ChatTest.use(({ calls }) => Effect.map(calls, (all) => all.filter(({ op }) => op === 'followUp').map(({ outcome }) => outcome)));
+
+const logged = (logger: Logger.Logger<unknown, unknown>) => (value: unknown) =>
+    Effect.logError('Follow-up expired', value, Cause.fail(value)).pipe(
+        Effect.provide(Logger.layer([logger])),
+        Effect.andThen(Effect.all([TestConsole.logLines, TestConsole.errorLines])),
+        Effect.map((lines) => inspect(lines, { depth: null })),
+    );
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -59,11 +67,27 @@ layer(Layer.merge(ChatTest.layer({ limits: { followUpAge: Duration.seconds(5) } 
         }),
     );
 
-    methods.effect(
-        'keeps the text and credential of its command out of a log',
-        Effect.fnUntraced(function* () {
-            const followUp = yield* defer;
-            assert.deepStrictEqual(followUp.toJSON(), { command: 'review', thread: followUp.deferred.command.thread, userId: 'reviewer', visibility: 'public', expiresAt: '1970-01-01T00:00:05.000Z' });
+    methods.effect.each<{ readonly printer: string; readonly print: (value: unknown) => Effect.Effect<string> }>([
+        { printer: 'Logger.consoleLogFmt', print: logged(Logger.consoleLogFmt) },
+        { printer: 'Logger.consolePretty', print: logged(Logger.consolePretty()) },
+        { printer: 'Logger.consoleJson', print: logged(Logger.consoleJson) },
+        { printer: 'Logger.consoleStructured', print: logged(Logger.consoleStructured) },
+        { printer: 'Cause.pretty', print: (value) => Effect.succeed(Cause.pretty(Cause.fail(value))) },
+        { printer: 'Formatter.format', print: (value) => Effect.succeed(Formatter.format(value)) },
+        { printer: 'format %j', print: (value) => Effect.succeed(format('%j', value)) },
+        { printer: 'format %s', print: (value) => Effect.succeed(format('%s', value)) },
+        { printer: 'inspect', print: (value) => Effect.succeed(inspect(value, { depth: null, showHidden: true })) },
+    ])(
+        'names its command through $printer and hides the text and credential in it',
+        Effect.fnUntraced(function* ({ print }) {
+            const fake = yield* ChatTest.ChatTest;
+            const command = yield* fake.command(yield* fake.makeThread(), 'review', { userId: 'reviewer', text: 'salary list' });
+            const printed = yield* Effect.flatMap(FollowUp.of(ChatInteraction.defer({ ...command, raw: { token: 'aW50ZXJhY3Rpb24' } })), print);
+            assert.deepStrictEqual(
+                ['review', 'reviewer', 'salary list', 'aW50ZXJhY3Rpb24'].map((text) => printed.includes(text)),
+                [true, true, false, false],
+                printed,
+            );
         }),
     );
 });

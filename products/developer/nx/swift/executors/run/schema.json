@@ -5,6 +5,7 @@
     "properties": {
         "runs": { "type": "array", "description": "Invocations as argument lists, run in order up to the first failure", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
         "checks": { "type": "array", "description": "Invocations run in order after successful runs, collecting all failures", "default": [], "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
+        "within": { "type": "number", "description": "Seconds after which a check still running ends with the processes it started" },
         "results": { "type": "array", "description": "Result bundle path of each check by index, replaced by each run", "items": { "type": "string" } },
         "stage": { "type": "string", "minLength": 1, "description": "Folder Xcode leaves unwatched, on the volume of the results paths, where xcodebuild writes each result bundle before it moves to its results path, the folder of that path when absent" },
         "sdk": { "type": "string", "minLength": 1, "description": "Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations" },

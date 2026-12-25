@@ -8,8 +8,7 @@
     },
     "dependencies": {
         "@rasm/automation-tools": "workspace:*",
-        "@rasm/macos-automation": "workspace:*",
-        "@rasm/mcp": "workspace:*",
+        "@rasm/process": "workspace:*",
         "effect": "catalog:"
     },
     "devDependencies": {

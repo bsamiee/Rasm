@@ -1,0 +1,8 @@
+language: swift
+severity: error
+rule:
+    kind: navigation_suffix
+    regex: '^\.(onHover|onContinuousHover)$'
+    inside: { kind: navigation_expression, inside: { kind: call_expression } }
+    not: { inside: { stopBy: end, kind: class_declaration, has: { kind: inheritance_specifier, has: { field: inherits_from, regex: '^(SwiftUI(\.|::))?ViewModifier$' } } } }
+message: '`onHover` follows a tracking area, which ignores what lies on top, so a control lights up under a modal overlay. Use `onHoverIntent`, which `suppressesPointerHover` turns off'

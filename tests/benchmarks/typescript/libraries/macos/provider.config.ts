@@ -1,5 +1,5 @@
 import { pid } from 'node:process';
-import { nodeProvider } from '@rasm/bench/provider';
+import { nodeProvider } from '@rasm/bench/node-provider';
 import { Processes } from '@rasm/darwin/processes';
 import { Effect, ManagedRuntime, Option } from 'effect';
 

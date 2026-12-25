@@ -106,7 +106,7 @@ Every case checks its operation's answer against a source outside the measured c
 - Evolving state: a simulation's output differs from every earlier step, as a step returning its input passes a check for finite values
 - Timing: checks run outside the clock on a call after the series, as state kept between calls spoils late ones, or on any call given fresh state
 - Coverage: a digest of every output in a batch catches a wrong answer anywhere, where a check of the last output sees one
-- Path: a case proves it reached its regime (a miss missed, a cache key changed), as a hit reads as a fast miss
+- Path: a case proves it reached its regime (a miss missed, a cache key changed, a request ran unqueued), as a hit reads as a fast miss
 
 Line diff below pairs each regime with the count of removed lines its construction fixes, over a measured `diff`, its `patch`, and pinned text in `corpus`:
 

@@ -3,11 +3,13 @@ import { Jsonc } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ENTRY = /\s*(?:(?<close>\})|\/(?<name>(?:\\.|[^\s\/<>\[\\\]\{\}])*)(?![^\s\/<>\[\]\{\}])\s*(?:(?<open>\{)|\[\s*\d+(?!\d)(?<bytes>[\s\da-f]*)\]|<\s*\d+(?!\d)(?<bytes>[\s\da-f]*)>|\((?<text>(?:\\.|[^\)\\])*)\)|\/(?<text>(?:\\.|[^\s\/<>\[\\\]\{\}])*)|(?<word>[^\s\(\)\/<>\[\]\{\}]+)))/givy;
+const UTF8 = new TextDecoder();
+const ENTRY = /\s*(?:(?<close>\})|\/(?<name>(?:\\.|[^\s\/<>\[\\\]\{\}])*)(?![^\s\/<>\[\]\{\}])(?:\s*(?:(?<open>\{)|\[\s*\d+(?!\d)(?<bytes>[\s\da-f]*)\]|<\s*\d+(?!\d)(?<bytes>[\s\da-f]*)>|\((?<text>(?:\\.|[^\)\\])*)\)|(?<word>[^\s\(\)\/<>\[\]\{\}]+)))?)/gisvy;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const unescape = (text: string) => text.replaceAll(/\\(?<character>.)/gv, '$<character>');
+const unescape = (escaped: string) =>
+    escaped.replaceAll(/(?<octals>(?:\\[0-7]{3})+)|\\(?<character>.)/gsv, (_escape, octals: string | undefined, character: string | undefined) => (octals === undefined ? (character ?? '') : UTF8.decode(Uint8Array.from(octals.slice(1).split('\\'), (octal) => globalThis.Number.parseInt(octal, 8)))));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,7 +24,7 @@ const Dictionary = Schema.String.pipe(
             });
             return Effect.fromResult(Jsonc.parse(`{${members.join('')}}`, { allowTrailingComma: true })).pipe(
                 Effect.filterOrFail(() => rest === ''),
-                Effect.mapError(() => new SchemaIssue.InvalidValue({ message: `Illustrator dictionary: ${rest === '' ? 'braces are unbalanced' : `${rest.split('\n', 1).join('')} stands where a /name and its value belong`}` })),
+                Effect.mapError(() => new SchemaIssue.InvalidValue({ message: `Illustrator dictionary: ${rest === '' ? 'braces are unbalanced' : `${rest.split(/[\n\r]/v, 1).join('')} stands where a /name belongs`}` })),
             );
         }),
         encode: SchemaGetter.forbiddenEncoding,

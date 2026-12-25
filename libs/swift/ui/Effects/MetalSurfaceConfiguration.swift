@@ -1,12 +1,14 @@
 public import Foundation
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
+internal import MetalFX
 @unsafe @preconcurrency public import QuartzCore
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct MetalSurfaceConfiguration: Equatable, Sendable {
+@MemberwiseInit(.public) public struct MetalSurfaceConfiguration: Equatable, Sendable {
     public enum DrawableAccess: Equatable, Hashable, Sendable {
         case renderAttachment
         case shaderReadWrite
@@ -17,39 +19,56 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
         case clear
     }
 
-    public var pixels: PixelContract
-    public var preferredFrameRateRange: CAFrameRateRange
-    public var minimumPresentationInterval: TimeInterval
-    public var presentsWithTransaction: Bool
-    public var ringDepth: RingDepth
-    public var frameBudgetSeconds: TimeInterval
-    public var drawableAccess: DrawableAccess
-    public var preferredFrameLatency: Float?
-    public var maximumFrameDelta: TimeInterval?
-    public var dynamicRangePreference: SurfaceDynamicRange?
-    public var contentsGravity: CALayerContentsGravity
-    public var emptyFrame: EmptyFrame
-
-    public init(
-        pixels: PixelContract = .edr, preferredFrameRateRange: CAFrameRateRange = .default, minimumPresentationInterval: TimeInterval = 0, presentsWithTransaction: Bool = false,
-        ringDepth: RingDepth = .triple, frameBudgetSeconds: TimeInterval = 1.0 / 60.0, drawableAccess: DrawableAccess = .shaderReadWrite, preferredFrameLatency: Float? = nil,
-        maximumFrameDelta: TimeInterval? = 0.1, dynamicRangePreference: SurfaceDynamicRange? = nil, contentsGravity: CALayerContentsGravity = .resize, emptyFrame: EmptyFrame = .skip
-    ) {
-        self.pixels = pixels
-        self.preferredFrameRateRange = preferredFrameRateRange
-        self.minimumPresentationInterval = minimumPresentationInterval
-        self.presentsWithTransaction = presentsWithTransaction
-        self.ringDepth = ringDepth
-        self.frameBudgetSeconds = frameBudgetSeconds
-        self.drawableAccess = drawableAccess
-        self.preferredFrameLatency = preferredFrameLatency
-        self.maximumFrameDelta = maximumFrameDelta
-        self.dynamicRangePreference = dynamicRangePreference
-        self.contentsGravity = contentsGravity
-        self.emptyFrame = emptyFrame
+    public enum FrameLatency: Float, Hashable, Sendable {
+        case oneFrame = 1
+        case twoFrames = 2
     }
 
+    public enum Upscaling: Equatable, Hashable, Sendable {
+        case compositor
+        case spatial
+    }
+
+    public enum ToneMapping: Equatable, Hashable, Sendable {
+        case off
+        case hdr10(luminance: ClosedRange<Float>, reference: Float = 100)
+        case hlg
+
+        var metadata: CAEDRMetadata? {
+            switch self {
+            case .off: nil
+            case .hdr10(let luminance, let reference): .hdr10(minLuminance: luminance.lowerBound, maxLuminance: luminance.upperBound, opticalOutputScale: reference)
+            case .hlg: .hlg
+            }
+        }
+    }
+
+    public var label: String = "Effects.MetalSurface"
+    public var pixels: PixelContract = .edr
+    public var preferredFrameRateRange: CAFrameRateRange = .default
+    public var minimumPresentationInterval: TimeInterval = 0
+    public var presentsWithTransaction: Bool = false
+    public var ringDepth: RingDepth = .triple
+    public var pacing: FramePacing.Limits = .init()
+    public var drawableAccess: DrawableAccess = .renderAttachment
+    public var frameLatency: FrameLatency? = nil
+    public var maximumFrameDelta: TimeInterval? = 0.1
+    public var dynamicRangePreference: SurfaceDynamicRange? = nil
+    public var contentsGravity: CALayerContentsGravity = .resize
+    public var emptyFrame: EmptyFrame = .skip
+    public var hiddenRetention: Duration? = .seconds(10)
+    public var minimumResolution: Double = 0.5
+    public var upscaling: Upscaling = .compositor
+    public var isOpaque: Bool = false
+    public var toneMapping: ToneMapping = .off
+
     var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }
+
+    func resolvedFrameLatency(for cadence: EffectPass.Cadence) -> FrameLatency { frameLatency ?? (cadence == .display && !presentsWithTransaction ? .twoFrames : .oneFrame) }
+
+    func resolution(for cadence: EffectPass.Cadence, budget: EffectBudget) -> Double {
+        cadence == .display && contentsGravity == .resize ? min(1, max(.ulpOfOne, minimumResolution, budget.sampleScale)) : 1
+    }
 
     func resolvedFrameRateRange(renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
         let range = preferredFrameRateRange
@@ -67,3 +86,7 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
         return self
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension PixelContract { var upscaling: MTLFXSpatialScalerColorProcessingMode { dynamicRange.isExtended ? .hdr : drawableColorSpace == drawableColorSpace.linear ? .linear : .perceptual } }

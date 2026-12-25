@@ -1,14 +1,15 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import { assert, it } from '@effect/vitest';
+import { Color } from '@rasm/color/color';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { Effect } from 'effect';
+import { Effect, Number } from 'effect';
 import { userEvent } from 'vitest/browser';
 import { CandlesCases } from '#/candles.cases';
 import { DonutCases } from '#/donut.cases';
-import { drawChart } from '#/fixtures/drawn-chart';
-import { servedChart } from '#/fixtures/served-chart';
+import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { servedChart } from '#/fixtures/served-chart.browser';
 import { HeatmapCases } from '#/heatmap.cases';
 import { LiveLineCases } from '#/live-line.cases';
 import { ScatterCases } from '#/scatter.cases';
@@ -31,9 +32,18 @@ it.effect.each(
     Effect.fnUntraced(function* ({ colorScheme, drawn }) {
         yield* emulateMedia({ colorScheme });
         const { container } = yield* drawn;
+        container.style.setProperty('margin', '1em');
         yield* Effect.promise(() => userEvent.click(container.querySelector('summary') ?? container));
 
-        assert.deepStrictEqual(yield* Effect.promise(() => scanAccessibility(container)), []);
+        const found = yield* Effect.promise(() => scanAccessibility(container));
+        const page = yield* Effect.fromResult(Color.parse(getComputedStyle(container.ownerDocument.documentElement).backgroundColor));
+        const contrasts = yield* Effect.forEach(container.querySelectorAll('svg text'), (text) => Effect.map(Effect.fromResult(Color.parse(getComputedStyle(text).fill)), (ink) => ink.contrast(page)));
+
+        assert.deepStrictEqual(
+            found.filter(({ rule, outcome, target }) => !(rule === 'color-contrast' && outcome === 'incomplete' && target.startsWith('text'))),
+            [],
+        );
+        assert.isAtLeast(Number.ReducerMin.combineAll(contrasts), 4.5);
     }),
 );
 

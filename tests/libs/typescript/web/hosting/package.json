@@ -11,11 +11,14 @@
         "@effect/platform-cloudflare": "catalog:",
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
+        "@pulumi/pulumi": "catalog:",
+        "@rasm/color": "workspace:*",
         "@rasm/http": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
+        "miniflare": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     }

@@ -33,7 +33,7 @@ describe('project(VERSION) in CMakeLists.txt', () => {
     });
 
     it.for([
-        { case: 'a project() call stating no VERSION', text: 'project(kit LANGUAGES CXX)\n', version: '1.1.0', refusal: /no VERSION/v },
+        { case: 'a project() call stating no VERSION', text: 'project(kit LANGUAGES CXX)\n', version: '1.1.0', refusal: /missing \(VERSION in a project\(\) call\)/v },
         { case: 'a prerelease, which project(VERSION) cannot state', text: 'project(kit VERSION 1.0.0 LANGUAGES CXX)\n', version: '1.1.0-rc.1', refusal: /expected major\.minor\.patch, actual 1\.1\.0-rc\.1/v },
     ])('refuses $case and leaves the file as it was', async ({ text, version, refusal }) => {
         const { tree, file, actions } = await manifested(text);

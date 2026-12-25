@@ -1,9 +1,10 @@
 import { Buffer } from 'node:buffer';
 import { constants } from 'node:os';
-import { assert, describe, it } from '@effect/vitest';
+import { assert, describe, it, layer, vi } from '@effect/vitest';
+import { assertNone } from '@effect/vitest/utils';
 import { Ffi } from '@rasm/darwin/ffi';
 import { sdk } from '@rasm/darwin/sdk';
-import { Effect } from 'effect';
+import { Effect, Exit } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -43,6 +44,23 @@ describe(Ffi, () => {
         }, RangeError);
     });
 
+    it.effect.each([
+        { rows: 'a table that keeps its size', sizes: [6, 6], reads: 2, held: 'abcdef' },
+        { rows: 'a table that grew past the room left for one row', sizes: [2, 6, 6, 6], reads: 4, held: 'abcdef' },
+        { rows: 'an empty table', sizes: [0, 0], reads: 2, held: '' },
+    ])(
+        'reads $rows whole',
+        Effect.fnUntraced(function* ({ sizes, reads, held }) {
+            const pending = sizes.values();
+            const asked = vi.fn<(area: Buffer | null) => number>((area) => {
+                const size = pending.next().value ?? 0;
+                return area === null ? size : area.write('abcdef'.slice(0, size));
+            });
+            const rows = yield* Ffi.readRows(2, (area) => Effect.sync(() => asked(area)));
+            assert.deepStrictEqual({ held: rows.toString(), reads: asked.mock.calls.length }, { held, reads });
+        }),
+    );
+
     it.effect(
         'names an enumeration member and refuses a value outside the enumeration',
         Effect.fnUntraced(function* () {
@@ -59,7 +77,7 @@ describe(Ffi, () => {
         { group: sdk.enumerations.kern_return_t, code: 3, description: 'native failure', expected: 'native failure (KERN_NO_SPACE)', tag: 'Unknown' },
         { group: sdk.enumerations.notify_status, code: 12_345, description: 'native failure', expected: 'native failure (12345)', tag: 'Unknown' },
     ] as const)('reports status $code as $tag, described as $expected', ({ group, code, description, expected, tag }) => {
-        const error = Ffi.failStatus<string>(group, code, { ...CALL, description });
+        const error = Ffi.statusError(group, code, { ...CALL, description });
         assert.include(error.reason, { _tag: tag, ...CALL, description: expected });
     });
 
@@ -72,20 +90,36 @@ describe(Ffi, () => {
         }),
     );
 
-    it.effect.each([
-        { result: 0, errno: constants.errno.EACCES, tag: 'PermissionDenied' },
-        { result: -1, errno: constants.errno.ENOENT, tag: 'NotFound' },
-    ] as const)(
-        'fails a call returning $result with errno $errno as $tag',
-        Effect.fnUntraced(function* ({ result, errno, tag }) {
+    it.effect(
+        'keeps the errno of a failed call past the native calls that follow it',
+        Effect.fnUntraced(function* () {
             const { ffi, functions, checkErrno } = yield* Ffi.make;
+            const slot = functions.__error();
             const failure = yield* Effect.flip(
                 checkErrno(CALL, () => {
-                    ffi.setInt32(functions.__error(), 0, errno);
-                    return result;
+                    ffi.setInt32(slot, 0, constants.errno.EACCES);
+                    vi.spyOn(functions, '__error').mockImplementation(() => {
+                        ffi.setInt32(slot, 0, constants.errno.ENOMEM);
+                        return slot;
+                    });
+                    return -1;
                 }),
             );
-            assert.include(failure.reason, { _tag: tag, ...CALL });
+            assert.include(failure.reason, { _tag: 'PermissionDenied', ...CALL });
+        }),
+    );
+
+    it.effect(
+        'takes a call returning 0 as done whatever errno holds, unless its caller counts 0 as a failure',
+        Effect.fnUntraced(function* () {
+            const { ffi, functions, checkErrno } = yield* Ffi.make;
+            const run = () => {
+                ffi.setInt32(functions.__error(), 0, constants.errno.ENOENT);
+                return 0;
+            };
+            assert.strictEqual(yield* checkErrno(CALL, run), 0);
+            const failure = yield* Effect.flip(checkErrno(CALL, run, (result, errno) => result <= 0 && errno !== 0));
+            assert.include(failure.reason, { _tag: 'NotFound', ...CALL });
         }),
     );
 
@@ -103,6 +137,22 @@ describe(Ffi, () => {
     );
 
     it.effect(
+        'refuses an argument node:ffi cannot pass and leaves any other throw a defect',
+        Effect.fnUntraced(function* () {
+            const { functions, checkErrno } = yield* Ffi.make;
+            const refused = yield* Effect.flip(checkErrno(CALL, () => functions.strdup('cut\0short')));
+            assert.include(refused.reason, { _tag: 'BadArgument', module: CALL.module, method: CALL.method });
+            const thrown = new TypeError('not of node:ffi');
+            const exit = yield* Effect.exit(
+                checkErrno(CALL, () => {
+                    throw thrown;
+                }),
+            );
+            assert.deepStrictEqual(exit, Exit.die(thrown));
+        }),
+    );
+
+    it.effect(
         'fails a Mach call on any status but KERN_SUCCESS',
         Effect.fnUntraced(function* () {
             const { checkMach } = yield* Ffi.make;
@@ -110,6 +160,60 @@ describe(Ffi, () => {
             const error = yield* Effect.flip(checkMach(CALL, () => 2));
             assert.include(error.reason, { _tag: 'PermissionDenied', ...CALL });
             assert.include(error.reason.message, 'KERN_PROTECTION_FAILURE');
+        }),
+    );
+});
+
+layer(Ffi.layer)('Ffi of Core Foundation values', (suite) => {
+    suite.effect.each([-9_223_372_036_854_775_809n, 18_446_744_073_709_551_616n])(
+        'refuses integer %s outside 64 bits instead of truncating it',
+        Effect.fnUntraced(function* (value) {
+            const cf = yield* Ffi;
+            const stack = yield* Ffi.scopedStack;
+            const failure = yield* cf.createValue(value, stack).pipe(Effect.fromResult, Effect.flip);
+            assert.include(failure.reason, { _tag: 'BadArgument', method: 'createValue' });
+        }),
+    );
+
+    suite.effect(
+        'renames the dictionary keys it is given and keeps the others',
+        Effect.fnUntraced(function* () {
+            const cf = yield* Ffi;
+            const stack = yield* Ffi.scopedStack;
+            const dict = yield* Effect.fromResult(cf.createValue({ code: -12, name: '東京', extra: true }, stack));
+            assert.deepStrictEqual(yield* cf.readDictionary(dict, { count: 'code', label: 'name', missing: 'absent' }, CALL), { count: -12, label: '東京', extra: true });
+        }),
+    );
+
+    suite.effect(
+        'takes no value from a null reference',
+        Effect.fnUntraced(function* () {
+            const cf = yield* Ffi;
+            const stack = yield* Ffi.scopedStack;
+            assertNone(cf.adopt(stack, 0n));
+            assertNone(cf.readValue(0n));
+            const failure = yield* cf.create(stack, CALL, cf.functions.CFURLCreateFromFileSystemRepresentation, null, Buffer.alloc(0), 0, 0).pipe(Effect.fromResult, Effect.flip);
+            assert.include(failure.reason, { _tag: 'Unknown', ...CALL, syscall: 'CFURLCreateFromFileSystemRepresentation' });
+            assert.strictEqual((yield* Effect.flip(cf.readDictionary(0n, {}, CALL))).reason._tag, 'InvalidData');
+        }),
+    );
+
+    suite.effect(
+        'refuses to read an array as a dictionary',
+        Effect.fnUntraced(function* () {
+            const cf = yield* Ffi;
+            const stack = yield* Ffi.scopedStack;
+            const array = yield* Effect.fromResult(cf.createValue(['text', 42], stack));
+            assert.strictEqual((yield* Effect.flip(cf.readDictionary(array, {}, CALL))).reason._tag, 'InvalidData');
+        }),
+    );
+
+    suite.effect(
+        'calls a function its caller declares',
+        Effect.fnUntraced(function* () {
+            const { bind } = yield* Ffi;
+            const { labs } = bind({ labs: { symbol: 'labs', image: '/usr/lib/libSystem.B.dylib', arguments: ['i64'], return: 'i64' } } as const);
+            assert.strictEqual(labs(-9_007_199_254_740_993n), 9_007_199_254_740_993n);
         }),
     );
 });

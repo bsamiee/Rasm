@@ -3,8 +3,10 @@ public import CoreGraphics
 public import CoreText
 internal import EffectsLayout
 internal import Foundation
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import SwiftUI
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -144,7 +146,6 @@ public struct GlyphAtlas: Sendable {
     }
 
     public func render(glyph index: Int, into target: any MTLTexture, style: GlyphFieldStyle) throws(RenderingError) -> Pass {
-        try target.validateWrite(inputs: [texture], matchingSize: false)
         try RenderingError.require((0..<glyphCount).contains(index), .parameters)
         let crop = SIMD4(Float((index % columns) * tile.x), Float((index / columns) * tile.y), Float(tile.x), Float(tile.y))
         let (kernel, seed, controls) = style.uniforms(crop: crop, reach: distanceRange)
@@ -156,43 +157,22 @@ public struct GlyphAtlas: Sendable {
 }
 
 public enum GlyphFieldStyle: Sendable {
-    public struct NeonResponse: Equatable, Sendable {
-        public var coreGain: Float
-        public var gasGain: Float
-        public var bloomGain: Float
-        public var bloomAtBreak: Float
-        public var gasFalloff: Float
-        public var gasOpacity: Float
-        public var luminousOpacity: Float
-        public var haloShoulder: Float
-
-        public init(
-            coreGain: Float = 1.35, gasGain: Float = 1.15, bloomGain: Float = 0.72, bloomAtBreak: Float = 0.55, gasFalloff: Float = 2, gasOpacity: Float = 0.85, luminousOpacity: Float = 1.15,
-            haloShoulder: Float = 0.8
-        ) {
-            self.coreGain = coreGain
-            self.gasGain = gasGain
-            self.bloomGain = bloomGain
-            self.bloomAtBreak = bloomAtBreak
-            self.gasFalloff = gasFalloff
-            self.gasOpacity = gasOpacity
-            self.luminousOpacity = luminousOpacity
-            self.haloShoulder = haloShoulder
-        }
+    @MemberwiseInit(.public) public struct NeonResponse: Equatable, Sendable {
+        public var coreGain: Float = 1.35
+        public var gasGain: Float = 1.15
+        public var bloomGain: Float = 0.72
+        public var bloomAtBreak: Float = 0.55
+        public var gasFalloff: Float = 2
+        public var gasOpacity: Float = 0.85
+        public var luminousOpacity: Float = 1.15
+        public var haloShoulder: Float = 0.8
     }
 
-    public struct InkResponse: Equatable, Sendable {
-        public var settledDeposit: Float
-        public var paperGrain: Float
-        public var centerDepletion: Float
-        public var bleedShare: Float
-
-        public init(settledDeposit: Float = 0.65, paperGrain: Float = 0.35, centerDepletion: Float = 0.2, bleedShare: Float = 0.45) {
-            self.settledDeposit = settledDeposit
-            self.paperGrain = paperGrain
-            self.centerDepletion = centerDepletion
-            self.bleedShare = bleedShare
-        }
+    @MemberwiseInit(.public) public struct InkResponse: Equatable, Sendable {
+        public var settledDeposit: Float = 0.65
+        public var paperGrain: Float = 0.35
+        public var centerDepletion: Float = 0.2
+        public var bleedShare: Float = 0.45
     }
 
     public struct TubeBreak: Sendable {
@@ -200,9 +180,8 @@ public enum GlyphFieldStyle: Sendable {
         public let radius: Float
 
         public init(normalizedCenter: SIMD2<Float>, radius: Float) {
-            precondition(normalizedCenter.x.isFinite && normalizedCenter.y.isFinite && radius.isFinite && radius >= 0)
             center = normalizedCenter
-            self.radius = radius
+            self.radius = max(radius, 0)
         }
     }
 
@@ -220,7 +199,8 @@ public enum GlyphFieldStyle: Sendable {
 
     fileprivate var cuts: [SIMD4<Float>] {
         switch self {
-        case .neon(_, _, _, _, _, _, _, _, _, _, _, _, let breaks, _, _, _, _, _): breaks.map { gap in SIMD4(gap.center.x, gap.center.y, gap.radius, 0) }
+        case .neon(_, _, _, _, _, _, _, _, _, _, _, _, let breaks, _, _, _, _, _):
+            breaks.map { gap in SIMD4(gap.center.x, gap.center.y, gap.radius, 0) }.filter { gap in gap.indices.allSatisfy { gap[$0].isFinite } }
         case .finish, .extrude, .ink: []
         }
     }
@@ -280,18 +260,20 @@ public struct DryMedium: Sendable {
         public let pageBounds: CGRect
         public let heightRange: ClosedRange<Float>
 
-        public init(height: any MTLTexture, heightRange: ClosedRange<Float>, pageBounds: CGRect? = nil) {
+        internal let bounds: Pass.Argument
+        internal let scale: Pass.Argument
+
+        public init(height: any MTLTexture, heightRange: ClosedRange<Float>, pageBounds: CGRect? = nil) throws(RenderingError) {
             let bounds = pageBounds ?? CGRect(x: 0, y: 0, width: height.width, height: height.height)
-            let range = heightRange.upperBound - heightRange.lowerBound
-            precondition([bounds.minX, bounds.minY, bounds.width, bounds.height].allSatisfy { Float($0).isFinite } && bounds.width > 0 && bounds.height > 0)
-            precondition(heightRange.lowerBound.isFinite && range.isFinite && range > 0 && !height.pixelFormat.appliesSRGBTransfer)
+            let page = try PlotRegion(minimum: SIMD2(Float(bounds.minX), Float(bounds.minY)), extent: SIMD2(Float(bounds.width), Float(bounds.height)))
+            try RenderingError.require(!page.isEmpty, .parameters)
+            try RenderingError.require(!height.pixelFormat.appliesSRGBTransfer, .pixelFormat(height.pixelFormat))
             self.height = height
             self.heightRange = heightRange
             self.pageBounds = bounds
+            self.bounds = .value(page.packed)
+            scale = .value(try heightRange.axis())
         }
-
-        internal var bounds: Pass.Argument { .value(SIMD4(Float(pageBounds.minX), Float(pageBounds.minY), Float(pageBounds.width), Float(pageBounds.height))) }
-        internal var scale: Pass.Argument { .value(SIMD2(heightRange.lowerBound, heightRange.upperBound - heightRange.lowerBound)) }
     }
 
     public let color: SIMD4<Float>
@@ -325,10 +307,10 @@ public struct DryMedium: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum GlyphVisualization: Sendable {
-    fileprivate struct Bitmap: Sendable {
+    struct Bitmap: Sendable {
         let bounds: SIMD4<Float>
         let size: SIMD2<UInt32>
-        let pixels: [UInt32]
+        let pixels: [SIMD4<Float16>]
     }
 
     fileprivate enum Shape: Sendable {
@@ -367,7 +349,7 @@ public enum GlyphVisualization: Sendable {
             }
         }
 
-        fileprivate var bitmap: Bitmap? {
+        var bitmap: Bitmap? {
             switch shape {
             case .outline: nil
             case .bitmap(let bitmap): bitmap
@@ -392,7 +374,7 @@ public enum GlyphVisualization: Sendable {
     public static func instances(
         in lines: [(line: CTLine, clipTransform: simd_float4x4)], source: String, color: SIMD4<Float>, rasterScale: CGFloat = 1, rasterColorSpace: CGColorSpace? = nil
     ) throws(RenderingError) -> [Instance] {
-        try RenderingError.require(rasterScale.isFinite && rasterScale > 0, .parameters)
+        try RenderingError.require(rasterScale.isFinite && rasterScale > 0 && (rasterColorSpace?.model ?? .rgb) == .rgb, .parameters)
         let characters = source as NSString
         try RenderingError.require(
             lines.allSatisfy { entry in
@@ -429,7 +411,8 @@ public enum GlyphVisualization: Sendable {
             return (glyphs: glyphs, transform: transform)
         }
         let ranks = GlyphRevealEffect.ranks(placed.lazy.flatMap { $0.glyphs.lazy.compactMap(\.index).map { $0...$0 } })
-        let workingSpace = rasterColorSpace ?? CGColorSpace(name: CGColorSpace.linearSRGB)
+        let workingSpace = rasterColorSpace ?? CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+        let ink = workingSpace.flatMap { unsafe CGColor(colorSpace: $0, components: [CGFloat(color.x), CGFloat(color.y), CGFloat(color.z), 1]) }
         return try placed.map { entry throws(RenderingError) in
             try entry.glyphs.chunked(on: \.index).map { index, glyphs throws(RenderingError) -> Instance? in
                 let paths = glyphs.compactMap(\.path)
@@ -445,7 +428,7 @@ public enum GlyphVisualization: Sendable {
                 default:
                     let bounds = (paths.map(\.boundingBoxOfPath) + raster.map(\.bounds)).reduce(CGRect.null) { partial, next in partial.union(next) }
                     let bitmap = try Self.bitmap(in: bounds, scale: rasterScale, space: workingSpace) { context in
-                        context.setFillColor(red: CGFloat(color.x), green: CGFloat(color.y), blue: CGFloat(color.z), alpha: 1)
+                        ink.map { context.setFillColor($0) }
                         paths.forEach { path in
                             context.addPath(path)
                             context.fillPath()
@@ -463,11 +446,13 @@ public enum GlyphVisualization: Sendable {
 
     private static func bitmap(in bounds: CGRect, scale: CGFloat, space: CGColorSpace?, draw: (CGContext) -> Void) throws(RenderingError) -> Bitmap {
         let area = bounds.applying(CGAffineTransform(scaleX: scale, y: scale)).integral.insetBy(dx: -1, dy: -1)
-        let stride = MemoryLayout<UInt32>.stride
+        let stride = MemoryLayout<SIMD4<Float16>>.stride
         switch (UInt32(exactly: area.width), UInt32(exactly: area.height), space) {
         case (let width?, let height?, let space?) where width > 0 && height > 0 && width <= UInt32.max / height:
-            let format = CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big)
-            switch unsafe CGContext(data: nil, width: Int(width), height: Int(height), bitsPerComponent: UInt8.bitWidth, bytesPerRow: Int(width) * stride, space: space, bitmapInfo: format) {
+            let format = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order16Little)
+            switch unsafe CGContext(
+                data: nil, width: Int(width), height: Int(height), bitsPerComponent: MemoryLayout<Float16>.size * UInt8.bitWidth, bytesPerRow: Int(width) * stride, space: space, bitmapInfo: format)
+            {
             case let context?:
                 context.clear(CGRect(x: 0, y: 0, width: Int(width), height: Int(height)))
                 context.translateBy(x: -area.minX, y: -area.minY)
@@ -475,14 +460,14 @@ public enum GlyphVisualization: Sendable {
                 draw(context)
                 switch unsafe context.data {
                 case let data?:
-                    let pixels = unsafe Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt32.self), count: Int(width) * Int(height)))
+                    let pixels = unsafe Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: SIMD4<Float16>.self), count: Int(width) * Int(height)))
                     let local = SIMD4(Float(area.minX / scale), Float(area.minY / scale), Float(area.width / scale), Float(area.height / scale))
                     return Bitmap(bounds: local, size: SIMD2(width, height), pixels: pixels)
-                case nil: throw .init(.unavailable(.bitmapContext(width: Int(width), height: Int(height))))
+                case nil: throw .unavailable(.bitmapContext(width: Int(width), height: Int(height)))
                 }
-            case nil: throw .init(.unavailable(.bitmapContext(width: Int(width), height: Int(height))))
+            case nil: throw .unavailable(.bitmapContext(width: Int(width), height: Int(height)))
             }
-        default: throw .init(.unmet(.parameters))
+        default: throw .unmet(.parameters)
         }
     }
 
@@ -492,14 +477,13 @@ public enum GlyphVisualization: Sendable {
         _ instances: [Instance], into target: any MTLTexture, bands: UInt8 = 16, antialiasing: Antialiasing = .eight, embolden: Float = 0, padding: Float = 1, reveal: GlyphRevealEffect? = nil,
         load: MTLLoadAction = .load
     ) throws(RenderingError) -> Pass {
-        try target.validateWrite(usage: .renderTarget)
         let active = instances.compactMap { instance -> (Instance, Float)? in
             let phase = instance.sourceIndex.flatMap { reveal?.progress(at: $0) } ?? 1
             return phase > 0 && instance.outline?.renderCurves.isEmpty != true ? (instance, phase) : nil
         }
         let packed = try geometry(active.map { $0.0.outline?.renderCurves ?? [] }, uniforms: \.uniforms)
         let bitmapOffsets = active.map { UInt64($0.0.bitmap?.pixels.count ?? 0) }.reductions(UInt64(0), +)
-        let bitmapLimit = min(Int(UInt32.max), target.device.maxBufferLength / MemoryLayout<UInt32>.stride)
+        let bitmapLimit = min(Int(UInt32.max), target.device.maxBufferLength / MemoryLayout<SIMD4<Float16>>.stride)
         try RenderingError.require((bitmapOffsets.last ?? 0) <= UInt64(bitmapLimit), .capacity(Int(clamping: bitmapOffsets.last ?? 0), limit: bitmapLimit))
         let count = max(1, Int(bands))
         let offset = max(1e-6, padding)
@@ -562,9 +546,11 @@ public enum GlyphVisualization: Sendable {
             .buffer(try device.buffer(copying: colors.span, label: "GlyphAppearance")), .value(SIMD2(UInt32(count), antialiasing.rawValue)), .value(SIMD2(bold, softness)), .value(clipStep),
             .buffer(try device.buffer(copying: active.flatMap { $0.0.bitmap?.pixels ?? [] }.span, label: "GlyphBitmapPixels"))
         ])
-        return Pass(
-            vertex: "glyph_curves_vertex", fragment: "glyph_curves_fragment", into: target, vertexCount: 4, primitive: .triangleStrip, instances: active.count, blend: .premultipliedAlpha, load: load,
-            library: .bundle(EffectLibrary.bundle), sharedBindings: arguments)
+        return Pass.render(into: target, load: load) {
+            .draw(
+                .functions(vertex: "glyph_curves_vertex", fragment: "glyph_curves_fragment", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
+                .primitives(.triangleStrip, vertexCount: 4, instances: active.count), sharedBindings: arguments)
+        }
     }
 
     fileprivate static func geometry<Curve>(_ outlines: [[Curve]], uniforms: (Curve) -> [SIMD4<Float>]) throws(RenderingError) -> (spans: [SIMD2<UInt32>], curves: [SIMD4<Float>]) {
@@ -573,7 +559,6 @@ public enum GlyphVisualization: Sendable {
 
     public static func dryMedia(_ stroke: any MTLTexture, into target: any MTLTexture, medium: DryMedium, substrate: DryMedium.Substrate? = nil) throws(RenderingError) -> Pass {
         let inputs = [stroke, substrate?.height].compactMap(\.self)
-        try target.validateWrite(inputs: inputs, matchingSize: false)
         let buffers: [Pass.Argument] = [.value(medium.uniforms), .value(medium.seed)] + (substrate.map { [$0.bounds, $0.scale] } ?? [])
         return EffectLibrary.pass("dry_media", textures: [target] + inputs, buffers: buffers, constants: [0: .bool(substrate != nil)])
     }

@@ -1,6 +1,6 @@
 import { assert, expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Array, Effect } from 'effect';
+import { Array, Effect, Number, Record } from 'effect';
 import { page, userEvent } from 'vitest/browser';
 import { DrawingListCases } from '#/selection/drawing-list.cases';
 
@@ -63,7 +63,26 @@ it.live(
         yield* point({ ...at(300, 5), keys: '[MouseLeft>]' }, at(100, 50), at(100, 52), { keys: '[/MouseLeft]' });
         yield* Effect.promise(() => userEvent.keyboard('{/Control}'));
         yield* reads('Reports', 'Section Detail Schedule');
-        assert.strictEqual(canvas.element().getAttribute('style')?.includes('--marquee'), false);
+        yield* Effect.promise(() => expect.poll(() => canvas.element().getAttribute('style')).not.toContain('--marquee'));
+    }),
+);
+
+it.live(
+    'draws its box under the pointer in a turned and scaled plane, and selects the rows it crosses there',
+    Effect.fnUntraced(function* () {
+        const { container, point, reads } = yield* openCase(DrawingListCases.turned);
+        const { left, top } = container.getBoundingClientRect();
+        const plane = new DOMMatrix().translate(left, top).rotate(20).scale(0.7);
+        const at = (x: number, y: number) => {
+            const held = plane.transformPoint({ x, y });
+            return { coords: { x: held.x, y: held.y } };
+        };
+        yield* point({ ...at(300, 70), keys: '[MouseLeft>]' }, at(200, 90), at(100, 110));
+        yield* reads('Reports', 'Elevation Detail');
+        const { style } = document.querySelector<HTMLElement>('[data-testid="canvas"]') ?? container;
+        const away = Record.map({ x: 100, y: 70, width: 200, height: 40 }, (length, name) => Math.abs(globalThis.Number.parseFloat(style.getPropertyValue(`--marquee-${name}`)) - length));
+        assert.isBelow(Number.ReducerMax.combineAll(Record.values(away)), 3);
+        yield* point({ keys: '[/MouseLeft]' });
     }),
 );
 

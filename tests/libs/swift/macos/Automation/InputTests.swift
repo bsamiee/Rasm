@@ -14,7 +14,13 @@ private func at(_ event: CGEvent) -> SIMD2<Double> { SIMD2(event.location.x, eve
 
 private func field(_ field: CGEventField, of events: [CGEvent]) -> [Int64] { events.map { (event: CGEvent) -> Int64 in event.getIntegerValueField(field) } }
 
-private func events(_ timed: [Input.TimedEvent], among types: Set<CGEventType>) -> [Input.TimedEvent] { timed.filter { sample in types.contains(sample.event.type) } }
+private func events(_ timed: [InputTimeline.TimedEvent], among types: Set<CGEventType>) -> [InputTimeline.TimedEvent] { timed.filter { sample in types.contains(sample.event.type) } }
+
+private func scrolls(of wheel: Input<ActionStep.Sample>, _ host: Host) throws(AutomationError) -> [[CGEvent]] {
+    let scrolled: [CGEvent] = events(try timeline(of: wheel, host), among: [.scrollWheel]).map(\.event)
+    let each: Int = max(scrolled.count / wheel.pacing.count, 1)
+    return stride(from: 0, to: scrolled.count, by: each).map { (start: Int) -> [CGEvent] in Array(scrolled[start..<min(start + each, scrolled.count)]) }
+}
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -23,7 +29,8 @@ enum Shape: CaseIterable, Sendable {
     case stroke
     case drag
     case hover
-    case wheel
+    case pixels
+    case lines
     case key
 }
 
@@ -64,7 +71,7 @@ private let buttons: [CGMouseButton] = [.left, .right, .center]
 private let pressureStep: Double = 1.0 / 255
 private let tiltStep: Double = 1.0 / 32767
 
-private let edgeSets: [Set<ActionStep.Edge>] = [[], [.down], [.up], [.down, .up]]
+private let edges: [ActionStep.Edge?] = [nil, .down, .up]
 
 private let draws = zip(
     Gen.int(in: 0...11), Gen.int(in: 0...800), Gen.int(in: 1...4), Gen.int(in: 0...600).optional, Gen.int(in: 0...120), Gen.double(in: -400...400).simd2.array(of: 2...10),
@@ -77,19 +84,11 @@ private let hosts = zip(Gen.int(in: 100...900), Gen.int(in: 100...600), Gen.int(
     Host(interval: .milliseconds(host.0), delay: .milliseconds(host.1), repeatInterval: .milliseconds(host.2), frame: .milliseconds(host.3), seed: host.4)
 }
 
-private func base(
-    _ contact: Input.Contact = .button(.left), points: [SIMD2<Double>] = [SIMD2(10, 20)], pressures: [Double?] = [nil], hold: Duration = .milliseconds(30), count: Int = 1, every: Duration? = nil,
-    jitter: Duration = .zero, edges: Set<ActionStep.Edge> = [.down, .up]
-) -> (contact: Input.Contact, path: [ActionStep.Sample], hold: Duration, schedule: Input.Schedule, edges: Set<ActionStep.Edge>) {
-    let path: [ActionStep.Sample] = zip(points, pressures).map { (at: SIMD2<Double>, pressure: Double?) -> ActionStep.Sample in ActionStep.Sample(at: at, pressure: pressure, tilt: nil) }
-    return (contact, path, hold, Input.Schedule(count: count, every: every, jitter: jitter), edges)
-}
-
-private func input(_ shape: Shape, _ draw: Draw, edges: Set<ActionStep.Edge> = [.down, .up]) -> Input {
+private func input(_ shape: Shape, _ draw: Draw, edge: ActionStep.Edge? = nil) -> Input<ActionStep.Sample> {
     let hold: Duration = .milliseconds(draw.hold)
     let every: Duration? = draw.extra.map { (extra: Int) -> Duration in .milliseconds(draw.hold + draw.jitter + extra) }
-    let run = Input.Schedule(count: draw.count, every: every, jitter: every == nil ? .zero : .milliseconds(draw.jitter))
-    let single = Input.Schedule(count: 1, every: nil, jitter: .zero)
+    let run = ActionStep.Pacing(hold: hold, count: draw.count, every: every, jitter: every == nil ? .zero : .milliseconds(draw.jitter), edge: edge)
+    let single = ActionStep.Pacing(hold: hold, edge: edge)
     let point: [ActionStep.Sample] = [ActionStep.Sample(at: draw.points[0], pressure: nil, tilt: nil)]
     let line: [ActionStep.Sample] = draw.points.map { (at: SIMD2<Double>) -> ActionStep.Sample in ActionStep.Sample(at: at, pressure: nil, tilt: nil) }
     let pen: [ActionStep.Sample] = draw.points.enumerated().map { (index: Int, at: SIMD2<Double>) -> ActionStep.Sample in
@@ -97,19 +96,19 @@ private func input(_ shape: Shape, _ draw: Draw, edges: Set<ActionStep.Edge> = [
         return ActionStep.Sample(at: at, pressure: Double(index + 1) / Double(draw.points.count), tilt: tilt)
     }
     let button: CGMouseButton = buttons[draw.variant % buttons.count]
-    let unit: CGScrollEventUnit = draw.variant.isMultiple(of: 2) ? .pixel : .line
     let by: SIMD2<Double> = draw.points[1] + SIMD2(0, draw.points[1].y < 0 ? -1 : 1)
     return switch shape {
-    case .clicks: Input(contact: .button(button), path: point, hold: hold, modifiers: draw.modifiers, schedule: run, edges: edges)
-    case .stroke: Input(contact: .button(.left), path: pen, hold: hold, modifiers: draw.modifiers, schedule: single, edges: edges)
-    case .drag: Input(contact: .button(button), path: line, hold: hold, modifiers: draw.modifiers, schedule: single, edges: edges)
-    case .hover: Input(contact: .hover, path: line, hold: hold, modifiers: draw.modifiers, schedule: single, edges: edges)
-    case .wheel: Input(contact: .wheel(by: by, unit: unit), path: point, hold: hold, modifiers: draw.modifiers, schedule: run, edges: edges)
-    case .key: Input(contact: .key(keys[draw.variant % keys.count].key), path: [], hold: hold, modifiers: draw.modifiers, schedule: run, edges: edges)
+    case .clicks: Input(.button(button), along: point, modifiers: draw.modifiers, pacing: run)
+    case .stroke: Input(.button(.left), along: pen, modifiers: draw.modifiers, pacing: single)
+    case .drag: Input(.button(button), along: line, modifiers: draw.modifiers, pacing: single)
+    case .hover: Input(.hover, along: line, modifiers: draw.modifiers, pacing: single)
+    case .pixels: Input(.wheel(by: by, unit: .pixel), along: point, modifiers: draw.modifiers, pacing: run)
+    case .lines: Input(.wheel(by: by, unit: .line), along: point, modifiers: draw.modifiers, pacing: run)
+    case .key: Input(.key(keys[draw.variant % keys.count].key), modifiers: draw.modifiers, pacing: run)
     }
 }
 
-private func timeline(of input: Input, _ host: Host) throws(AutomationError) -> [Input.TimedEvent] {
+private func timeline(of input: Input<ActionStep.Sample>, _ host: Host) throws(AutomationError) -> [InputTimeline.TimedEvent] {
     var generator = Xoshiro(seed: (host.seed, 1, 2, 3))
     return try input.timeline(doubleClick: host.interval, keyRepeat: (host.delay, host.repeatInterval), frame: { _ in host.frame }, layout: layout, clickState: 1, using: &generator)
 }
@@ -118,8 +117,7 @@ private func timeline(of input: Input, _ host: Host) throws(AutomationError) -> 
 
 struct InputTests {
     @Test func releasesTheHeldPressWithItsClickState() throws {
-        let row = base(points: [SIMD2(40, 25)], edges: [.up])
-        let release = Input(contact: row.contact, path: row.path, hold: row.hold, modifiers: [], schedule: row.schedule, edges: row.edges)
+        let release = Input(.button(.left), along: [ActionStep.Sample(at: SIMD2(40, 25))], pacing: ActionStep.Pacing(hold: .milliseconds(30), edge: .up))
         var generator = Xoshiro(seed: (1, 2, 3, 4))
         let timed = try release.timeline(
             doubleClick: .milliseconds(500), keyRepeat: (.milliseconds(250), .milliseconds(33)), frame: { _ in .seconds(1) / 120 }, layout: layout, clickState: 2, using: &generator)
@@ -128,17 +126,33 @@ struct InputTests {
         expectNoDifference(field(.mouseEventClickState, of: released), [2])
     }
 
-    @Test(arguments: edgeSets) func postsOnlyTheEdgesAStrokeHolds(edges: Set<ActionStep.Edge>) async {
+    @Test(arguments: edges) func postsOnlyTheEdgesAStrokeHolds(edge: ActionStep.Edge?) async {
         await propertyCheck(
             input: draws, hosts,
             perform: { (draw: Draw, host: Host) in
-                let posted: [CGEvent] = try timeline(of: input(.stroke, draw, edges: edges), host).map(\.event)
-                let (down, up): (Int, Int) = (edges.contains(.down) ? 1 : 0, edges.contains(.up) ? 1 : 0)
+                let posted: [CGEvent] = try timeline(of: input(.stroke, draw, edge: edge), host).map(\.event)
+                let (down, up): (Int, Int) = (edge == .up ? 0 : 1, edge == .down ? 0 : 1)
                 let proximity: [Int64] = field(.tabletProximityEventEnterProximity, of: posted.filter { (event: CGEvent) -> Bool in event.type == .tabletProximity })
                 expectNoDifference(posted.count { (event: CGEvent) -> Bool in event.type == .leftMouseDown }, down)
                 expectNoDifference(posted.count { (event: CGEvent) -> Bool in event.type == .leftMouseUp }, up)
                 expectNoDifference(proximity, Array(repeating: 1, count: down) + Array(repeating: 0, count: up))
                 expectNoDifference(posted.count { (event: CGEvent) -> Bool in event.type == .flagsChanged }, draw.modifiers.count * (down + up))
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @Test(arguments: Shape.allCases) func everyControlATimelineHoldsItPressedBeforeAndReleasesAfter(shape: Shape) async {
+        await propertyCheck(
+            input: draws, hosts,
+            perform: { (draw: Draw, host: Host) in
+                let transitions: [InputTimeline.Transition] = try timeline(of: input(shape, draw), host).compactMap(\.transition)
+                let (held, strayed): (Set<InputTimeline.Control>, Int) = transitions.reduce(([], 0)) { (state: (Set<InputTimeline.Control>, Int), transition: InputTimeline.Transition) in
+                    switch transition {
+                    case .press(let control): (state.0.union([control]), state.1 + (state.0.contains(control) ? 1 : 0))
+                    case .update(let control): (state.0, state.1 + (state.0.contains(control) ? 0 : 1))
+                    case .release(let control): (state.0.subtracting([control]), state.1 + (state.0.contains(control) ? 0 : 1))
+                    }
+                }
+                expectNoDifference([held.count, strayed], [0, 0])
             }, sourceLocation: #Testing::sourceLocation)
     }
 
@@ -149,7 +163,7 @@ struct InputTests {
                 let pressing = input(shape, draw)
                 let presses: [CGEvent] = events(try timeline(of: pressing, host), among: downs.union(ups)).map(\.event)
                 let order: [Bool] = presses.map { (event: CGEvent) -> Bool in downs.contains(event.type) }
-                expectNoDifference(order, Array(repeating: [true, false], count: pressing.schedule.count).flatMap(\.self))
+                expectNoDifference(order, Array(repeating: [true, false], count: pressing.pacing.count).flatMap(\.self))
                 expectNoDifference(field(.mouseEventNumber, of: presses), Array(repeating: 0, count: presses.count))
             }, sourceLocation: #Testing::sourceLocation)
     }
@@ -173,9 +187,9 @@ struct InputTests {
             input: draws, hosts,
             perform: { (draw: Draw, host: Host) in
                 let timed = try timeline(of: input(.clicks, draw), host)
-                let pressed: [Input.TimedEvent] = events(timed, among: downs)
+                let pressed: [InputTimeline.TimedEvent] = events(timed, among: downs)
                 let released: [CGEvent] = events(timed, among: ups).map(\.event)
-                let gaps: [Duration] = zip(pressed.dropFirst(), pressed).map { (later: Input.TimedEvent, earlier: Input.TimedEvent) -> Duration in later.offset - earlier.offset }
+                let gaps: [Duration] = zip(pressed.dropFirst(), pressed).map { (later: InputTimeline.TimedEvent, earlier: InputTimeline.TimedEvent) -> Duration in later.offset - earlier.offset }
                 let states: [Int64] =
                     [Int64(1)]
                     + Array(
@@ -201,9 +215,9 @@ struct InputTests {
                 let released: [Duration] = events(timed, among: ups).map(\.offset)
                 let gaps: [Duration] = zip(pressed.dropFirst(), pressed).map { (later: Duration, earlier: Duration) -> Duration in later - earlier }
                 let held: [Duration] = zip(released, pressed).map { (up: Duration, down: Duration) -> Duration in up - down }
-                let (hold, jitter): (Duration, Duration) = (clicks.hold, clicks.schedule.jitter)
+                let (hold, jitter): (Duration, Duration) = (clicks.pacing.hold, clicks.pacing.jitter)
                 let scheduled: Bool = gaps.allSatisfy { (gap: Duration) -> Bool in
-                    clicks.schedule.every.map { every in gap >= every - jitter && gap <= every + jitter } ?? (gap >= hold && (hold >= host.interval || gap < host.interval))
+                    clicks.pacing.every.map { every in gap >= every - jitter && gap <= every + jitter } ?? (gap >= hold && (hold >= host.interval || gap < host.interval))
                 }
                 #expect(scheduled)
                 expectNoDifference(held, Array(repeating: hold, count: pressed.count))
@@ -220,28 +234,36 @@ struct InputTests {
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test func wrapsAPressurePathInPenProximity() async {
+    @Test func aPenComesNearBeforeItTouchesAndLeavesAfterItLifts() async {
         await propertyCheck(
             input: draws, hosts,
             perform: { (draw: Draw, host: Host) in
                 let stroke = input(.stroke, draw)
-                let touched: [CGEvent] = try timeline(of: stroke, host).map(\.event).filter { (event: CGEvent) -> Bool in event.type != .flagsChanged }
-                let touching: [CGEvent] = Array(touched.dropFirst().dropLast())
-                let (enter, leave): (CGEvent, CGEvent) = (try #require(touched.first), try #require(touched.last))
-                let (down, up): (CGEvent, CGEvent) = (try #require(touching.first), try #require(touching.last))
-                let first: ActionStep.Sample = try #require(stroke.path.first)
-                let pressure: Double = try #require(first.pressure)
-                let tilt: SIMD2<Double> = try #require(first.tilt)
-                expectNoDifference([enter.type, leave.type], [.tabletProximity, .tabletProximity])
-                expectNoDifference(field(.tabletProximityEventEnterProximity, of: [enter, leave]), [1, 0])
-                expectNoDifference([at(enter), at(leave)], [first.at, try #require(stroke.path.last).at])
-                expectNoDifference(enter.getIntegerValueField(.tabletProximityEventPointerType), 1)
-                expectNoDifference(Set(field(.mouseEventSubtype, of: touching)), [1])
-                let pressed: Double = abs(down.getDoubleValueField(.mouseEventPressure) - pressure)
-                let tilted: Double = abs(down.getDoubleValueField(.tabletEventTiltX) - tilt.x)
-                #expect(pressed <= pressureStep)
-                #expect(tilted <= tiltStep)
-                expectNoDifference(up.getDoubleValueField(.mouseEventPressure), 0)
+                let posted: [CGEvent] = try timeline(of: stroke, host).map(\.event).filter { (event: CGEvent) -> Bool in event.type != .flagsChanged }
+                let ends: [CGEvent] = [try #require(posted.first), try #require(posted.last)]
+                expectNoDifference(ends.map(\.type), [.tabletProximity, .tabletProximity])
+                expectNoDifference(ends.map(at), [try #require(stroke.path.first).at, try #require(stroke.path.last).at])
+                expectNoDifference(Set(field(.tabletProximityEventPointerType, of: ends)), [Int64(NSEvent.PointingDeviceType.pen.rawValue)])
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @Test func aPenCarriesThePressureAndTiltOfEachPointAndLiftsAtNone() async {
+        await propertyCheck(
+            input: draws, hosts,
+            perform: { (draw: Draw, host: Host) in
+                let stroke = input(.stroke, draw)
+                let timed = try timeline(of: stroke, host)
+                let touching: [CGEvent] = events(timed, among: downs.union(moves)).map(\.event)
+                let strayed: [ActionStep.Sample] = stroke.path.filter { (sample: ActionStep.Sample) -> Bool in
+                    let reached: CGEvent? = touching.first { (event: CGEvent) -> Bool in ((at(event) - sample.at) * (at(event) - sample.at)).sum() < 1e-12 }
+                    let pressure: Double = reached?.getDoubleValueField(.mouseEventPressure) ?? .infinity
+                    let tilt: SIMD2<Double> = SIMD2(reached?.getDoubleValueField(.tabletEventTiltX) ?? .infinity, reached?.getDoubleValueField(.tabletEventTiltY) ?? .infinity)
+                    let stated: (pressure: Double, tilt: SIMD2<Double>) = (sample.pressure ?? 0, sample.tilt ?? .zero)
+                    return (pressure - stated.pressure).magnitude > pressureStep || (tilt.x - stated.tilt.x).magnitude > tiltStep || (tilt.y - stated.tilt.y).magnitude > tiltStep
+                }
+                expectNoDifference(strayed, [])
+                expectNoDifference(Set(field(.mouseEventSubtype, of: touching)), [Int64(NSEvent.EventSubtype.tabletPoint.rawValue)])
+                expectNoDifference(events(timed, among: ups).map { (sample: InputTimeline.TimedEvent) -> Double in sample.event.getDoubleValueField(.mouseEventPressure) }, [0])
             }, sourceLocation: #Testing::sourceLocation)
     }
 
@@ -250,7 +272,7 @@ struct InputTests {
             input: draws, hosts,
             perform: { (draw: Draw, host: Host) in
                 let moving = input(shape, draw)
-                let pointed: [Input.TimedEvent] = events(try timeline(of: moving, host), among: downs.union(moves))
+                let pointed: [InputTimeline.TimedEvent] = events(try timeline(of: moving, host), among: downs.union(moves))
                 let reached: [SIMD2<Double>] = pointed.map { sample in at(sample.event) }
                 let visits: [Int?] = moving.path.map { (sample: ActionStep.Sample) -> Int? in
                     reached.firstIndex { (point: SIMD2<Double>) -> Bool in ((point - sample.at) * (point - sample.at)).sum() < 1e-12 }
@@ -301,16 +323,16 @@ struct InputTests {
                 let held = input(.key, draw)
                 let posted: [CGEvent] = try timeline(of: held, host).map(\.event)
                 let strokes: Int = keys[draw.variant % keys.count].strokes
-                let ratio: Double = (held.hold - host.delay) / host.repeatInterval
-                let repeats: Int = held.hold < host.delay ? 0 : Int(ratio) + 1
-                expectNoDifference(posted.count { (event: CGEvent) -> Bool in event.type == .keyDown }, held.schedule.count * (strokes + repeats))
-                expectNoDifference(posted.count { (event: CGEvent) -> Bool in event.type == .keyUp }, held.schedule.count * strokes)
-                expectNoDifference(field(.keyboardEventAutorepeat, of: posted).filter { $0 != 0 }, Array(repeating: 1, count: held.schedule.count * repeats))
+                let ratio: Double = (held.pacing.hold - host.delay) / host.repeatInterval
+                let repeats: Int = held.pacing.hold < host.delay ? 0 : Int(ratio) + 1
+                expectNoDifference(posted.count { (event: CGEvent) -> Bool in event.type == .keyDown }, held.pacing.count * (strokes + repeats))
+                expectNoDifference(posted.count { (event: CGEvent) -> Bool in event.type == .keyUp }, held.pacing.count * strokes)
+                expectNoDifference(field(.keyboardEventAutorepeat, of: posted).filter { $0 != 0 }, Array(repeating: 1, count: held.pacing.count * repeats))
             }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func pacesPressesOfAKeyAtTheKeyRepeatIntervalWhereNoEveryIsGiven() throws {
-        let tab = Input(contact: .key(.special(.tab)), path: [], hold: .zero, modifiers: [], schedule: Input.Schedule(count: 3, every: nil, jitter: .zero), edges: [.down, .up])
+        let tab = Input<ActionStep.Sample>(.key(.special(.tab)), pacing: ActionStep.Pacing(count: 3))
         var generator = Xoshiro(seed: (1, 2, 3, 4))
         let timed = try tab.timeline(
             doubleClick: .milliseconds(500), keyRepeat: (.milliseconds(250), .milliseconds(33)), frame: { _ in .seconds(1) / 120 }, layout: layout, clickState: 1, using: &generator)
@@ -318,28 +340,40 @@ struct InputTests {
         expectNoDifference(zip(pressed.dropFirst(), pressed).map { (later: Duration, earlier: Duration) -> Duration in later - earlier }, [.milliseconds(33), .milliseconds(33)])
     }
 
-    @Test func spreadsTheWheelDeltaAcrossEachPressInWholeUnitsAndPhases() async {
+    @Test(
+        arguments: [(.pixels, .scrollWheelEventPointDeltaAxis2, .scrollWheelEventPointDeltaAxis1), (.lines, .scrollWheelEventDeltaAxis2, .scrollWheelEventDeltaAxis1)]
+            as [(Shape, CGEventField, CGEventField)]) func eachPressScrollsTheWholeDistanceInWholeUnits(shape: Shape, horizontal: CGEventField, vertical: CGEventField) async
+    {
         await propertyCheck(
             input: draws, hosts,
             perform: { (draw: Draw, host: Host) in
-                let wheel = input(.wheel, draw)
-                let by: SIMD2<Double> = try #require(wheel.contact[case: \.wheel]).by
-                let scrolled: [CGEvent] = try timeline(of: wheel, host).map(\.event).filter { (event: CGEvent) -> Bool in event.type == .scrollWheel }
-                let pixel: Bool = draw.variant.isMultiple(of: 2)
-                let each: Int = scrolled.count / wheel.schedule.count
-                let axes: (vertical: CGEventField, horizontal: CGEventField) =
-                    pixel ? (.scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2) : (.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2)
-                let presses: [[CGEvent]] = stride(from: 0, to: scrolled.count, by: max(each, 1)).map { (start: Int) -> [CGEvent] in Array(scrolled[start..<min(start + each, scrolled.count)]) }
-                let moving: [[CGEvent]] = presses.map { (press: [CGEvent]) -> [CGEvent] in Array(press.dropLast(pixel ? 1 : 0)) }
-                let still: [CGEvent] = moving.flatMap(\.self).filter { (event: CGEvent) -> Bool in event.getIntegerValueField(axes.vertical) == 0 && event.getIntegerValueField(axes.horizontal) == 0 }
-                let phases: [[Int64]] = presses.map { (press: [CGEvent]) -> [Int64] in field(.scrollWheelEventScrollPhase, of: press) }
-                let expected: [Int64] = pixel ? [1] + Array(repeating: 2, count: max(each - 2, 0)) + [4] : Array(repeating: 0, count: each)
-                expectNoDifference(scrolled.count, wheel.schedule.count * each)
-                #expect(each <= Int(max(by.x.magnitude, by.y.magnitude).rounded()) + (pixel ? 1 : 0), "\(each) events for a delta of \(by)")
-                expectNoDifference(still.count, 0)
-                expectNoDifference(presses.map { (press: [CGEvent]) -> Int64 in field(axes.vertical, of: press).reduce(0, +) }, Array(repeating: Int64(by.y.rounded()), count: presses.count))
-                expectNoDifference(presses.map { (press: [CGEvent]) -> Int64 in field(axes.horizontal, of: press).reduce(0, +) }, Array(repeating: Int64(by.x.rounded()), count: presses.count))
-                expectNoDifference(phases, Array(repeating: expected, count: presses.count))
+                let wheel = input(shape, draw)
+                let by: SIMD2<Double> = try #require(wheel.contact.wheel).by
+                let scrolled: [[Int64]] = try scrolls(of: wheel, host).map { (press: [CGEvent]) -> [Int64] in [field(horizontal, of: press).reduce(0, +), field(vertical, of: press).reduce(0, +)] }
+                expectNoDifference(scrolled, Array(repeating: [Int64(by.x.rounded()), Int64(by.y.rounded())], count: wheel.pacing.count))
             }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @Test func eachPressOfAPixelScrollIsOneGestureThatMovesUntilItEnds() async {
+        await propertyCheck(
+            input: draws, hosts,
+            perform: { (draw: Draw, host: Host) in
+                try scrolls(of: input(.pixels, draw), host).forEach { (press: [CGEvent]) in
+                    let phases: [Int64] = field(.scrollWheelEventScrollPhase, of: press)
+                    let changed: [CGScrollPhase] = Array(repeating: .changed, count: max(press.count - 2, 0))
+                    let moved: [Bool] = zip(field(.scrollWheelEventPointDeltaAxis1, of: press), field(.scrollWheelEventPointDeltaAxis2, of: press)).map { (y: Int64, x: Int64) -> Bool in
+                        (x, y) != (0, 0)
+                    }
+                    expectNoDifference(phases, ([.began] + changed + [.ended]).map { (phase: CGScrollPhase) -> Int64 in Int64(phase.rawValue) })
+                    expectNoDifference(moved, Array(repeating: true, count: press.count - 1) + [false])
+                }
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @Test func aLineScrollStatesNoPhaseAsAWheelDoes() async {
+        await propertyCheck(
+            input: draws, hosts,
+            perform: { (draw: Draw, host: Host) in expectNoDifference(Set(field(.scrollWheelEventScrollPhase, of: try scrolls(of: input(.lines, draw), host).flatMap(\.self))), [0]) },
+            sourceLocation: #Testing::sourceLocation)
     }
 }

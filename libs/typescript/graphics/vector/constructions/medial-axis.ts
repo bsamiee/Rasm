@@ -1,5 +1,5 @@
-import { Array, Number, Option, Order, Result, Schema, Struct } from 'effect';
-import { type CpNode, findMats, getAllVertices, getBranches, getMatCurveToNext, type MatOptions } from 'flo-mat';
+import { Array, Effect, Function, MutableHashMap, Number, Option, Order, Result, Schema, Struct } from 'effect';
+import { type CpNode, findMats, getAllVertices, getBranches, getMatCurveToNext, getSalience, type Mat, type MatOptions, simplifyMat, toScaleAxis } from 'flo-mat';
 import { VectorError } from '#/errors';
 import { Path } from '#/path';
 import { Point } from '#/primitives/point';
@@ -7,28 +7,23 @@ import { Region } from '#/region';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Options = typeof Options.Type;
+
 const Disk = Schema.Struct({ center: Point, radius: Schema.Finite });
 
-const Options = Schema.Struct({ ...Struct.Record(['maxCurviness', 'maxLength', 'satScale', 'simplifyTolerance', 'minBezLength', 'angleIncrement'], Schema.optionalKey(Schema.Finite)), ...Struct.Record(['applySat', 'simplify'], Schema.optionalKey(Schema.Boolean)) } satisfies Record<keyof MatOptions, Schema.Top>);
+const Branch = Schema.Struct({ path: Path, disks: Schema.Array(Disk), salience: Schema.Option(Schema.Finite) });
 
-class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbol }>('MedialAxis')({ region: Region, options: Options, branches: Schema.Array(Schema.Struct({ path: Path, disks: Schema.Array(Disk) })), disks: Schema.Array(Disk) }) {
+const Options = Schema.Struct({
+    ...Struct.Record(['maxCurviness', 'maxLength', 'simplifyTolerance', 'minBezLength', 'angleIncrement'], Schema.optionalKey(Schema.Finite)),
+    simplify: Schema.optionalKey(Schema.Boolean),
+    applySat: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+    satScale: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(2))),
+} satisfies Record<keyof MatOptions, Schema.Top>);
+
+class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbol }>('MedialAxis')({ region: Region, options: Schema.toType(Options), branches: Schema.Array(Branch), disks: Schema.Array(Disk) }) {
     static readonly Disk = Disk;
 
-    static readonly of = (region: Region, options: MatOptions = {}): Result.Result<MedialAxis, VectorError> =>
-        Result.gen(function* () {
-            const decoded = yield* decodeOptions(options);
-            const mats = yield* Result.try(() =>
-                findMats(region.resolve().path.toBeziers(), decoded).map(({ cpNode }) => ({
-                    vertices: getAllVertices(cpNode),
-                    branches: getBranches(cpNode)
-                        .filter(Array.isArrayNonEmpty)
-                        .map((nodes) => ({ vertices: [...nodes, Array.lastNonEmpty(nodes).next], path: Path.fromBeziers([nodes.flatMap(getMatCurveToNext)], false) })),
-                })),
-            );
-            const disks = yield* Result.all(mats.flatMap(Struct.get('vertices')).map(disk));
-            const branches = yield* Result.all(mats.flatMap(Struct.get('branches')).map(({ vertices, path }) => Result.map(Result.all(vertices.map(disk)), (along) => ({ path, disks: along }))));
-            return MedialAxis.make({ region, options: decoded, branches, disks });
-        }).pipe(Result.mapError(VectorError.from({ _tag: 'Refused' }, 'medial axis')));
+    static readonly of = (region: Region, options: MatOptions = {}): Result.Result<MedialAxis, VectorError> => Result.flatMap(Result.mapError(decodeOptions(options), refused), (decoded) => traced(region, decoded, Function.identity));
 
     get skeleton(): Path {
         return Path.concat(...this.branches.map(Struct.get('path')));
@@ -43,16 +38,52 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
     pruneScaleAxis(scale: number): Result.Result<MedialAxis, VectorError> {
         return MedialAxis.of(this.region, { ...this.options, applySat: true, satScale: scale });
     }
+    simplify(tolerance: typeof Path.Tolerance.Type): Result.Result<MedialAxis, VectorError> {
+        return traced(this.region, this.options, (mat) => simplifyMat(mat, tolerance));
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const disk = ({ pointOnShape: { circle } }: CpNode) => decodeDisk({ center: Point.fromTuple(circle.center), radius: circle.radius });
 
 const BY_RADIUS = Order.mapInput(Number.Order, ({ radius }: typeof Disk.Type) => radius);
 
 const decodeOptions = Schema.decodeResult(Options);
 const decodeDisk = Schema.decodeResult(Disk);
+
+const refused = VectorError.from({ _tag: 'Refused' }, 'medial axis');
+
+const transforms = Function.memoize((region: Region) => {
+    const held = MutableHashMap.empty<object, readonly Mat[]>();
+    return (options: Omit<Options, 'applySat' | 'satScale'>) =>
+        Option.getOrElse(MutableHashMap.get(held, options), () => {
+            const mats = findMats(region.resolve().path.toBeziers(), { ...options, applySat: false });
+            MutableHashMap.set(held, options, mats);
+            return mats;
+        });
+});
+
+const traced = (region: Region, options: Options, refine: (mat: Mat) => Mat): Result.Result<MedialAxis, VectorError> =>
+    Result.gen(function* () {
+        const { applySat, satScale, ...drawn } = options;
+        const { vertices, branches } = yield* Result.try(() => {
+            const mats = transforms(region)(drawn).map((mat) => refine(applySat ? toScaleAxis(mat, satScale) : mat));
+            return { vertices: mats.flatMap(({ cpNode }) => getAllVertices(cpNode)), branches: mats.flatMap(({ cpNode }) => getBranches(cpNode)).filter(Array.isArrayNonEmpty) };
+        });
+        return MedialAxis.make({
+            region,
+            options,
+            disks: yield* Result.all(vertices.map(disk)),
+            branches: yield* Result.all(
+                branches.map((nodes) => {
+                    const end = Array.lastNonEmpty(nodes).next;
+                    const cut = [Array.headNonEmpty(nodes), end.prevOnCircle].map(getSalience).filter(Number.isGreaterThan(0));
+                    return Result.map(Result.all([...nodes, end].map(disk)), (disks) => ({ path: Path.fromBeziers([nodes.flatMap(getMatCurveToNext)], { closed: false }), disks, salience: Option.liftPredicate(Number.ReducerMin.combineAll(cut), globalThis.Number.isFinite) }));
+                }),
+            ),
+        });
+    }).pipe(Result.mapError(refused));
+
+const disk = ({ pointOnShape: { circle } }: CpNode) => decodeDisk({ center: Point.fromTuple(circle.center), radius: circle.radius });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

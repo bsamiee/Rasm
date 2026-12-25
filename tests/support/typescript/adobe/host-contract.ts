@@ -1,5 +1,5 @@
 import { assert, layer } from '@effect/vitest';
-import { Data, Effect, Formatter, Layer, Option, Schema } from 'effect';
+import { Data, Effect, Formatter, type Layer, Option, Schema } from 'effect';
 import { AtelierSession } from '#/atelier-session';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -31,7 +31,7 @@ class HostContract<Module, State extends Schema.Json> extends Data.Class<{
     inApplication(): void {
         const { open, close, state } = this;
         const call = this.#call;
-        layer(Layer.effect(AtelierSession, AtelierSession.make(this.application)), { timeout: '5 minutes', excludeTestServices: true })(this.application, (it) => {
+        layer(AtelierSession.layer(this.application), { timeout: '5 minutes', excludeTestServices: true })(this.application, (it) => {
             it.effect.each(this.cases)(
                 '$name',
                 Effect.fnUntraced(function* ({ run, expected }) {

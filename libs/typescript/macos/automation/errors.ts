@@ -4,11 +4,12 @@ import { Effect, ErrorReporter, Formatter, type LogLevel, Predicate, Record, Res
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CAUSES = 2;
 const SEVERITY = {
     absent: 'Info',
     alreadyRunning: 'Info',
     cancelled: 'Info',
+    dropRefused: 'Info',
+    circuitOpen: 'Warn',
     ended: 'Error',
     foregroundRequired: 'Info',
     foreign: 'Error',
@@ -22,6 +23,7 @@ const SEVERITY = {
     unanswered: 'Warn',
     unansweredMayHaveRun: 'Warn',
     undelivered: 'Warn',
+    unresponsive: 'Warn',
 } as const satisfies Record<string, LogLevel.Severity>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,7 +41,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
     static readonly of = (reason: AutomationError['reason'], subject: string, { values = [], ...rest }: Partial<Pick<AutomationError, 'values' | 'recoverySuggestion' | 'cause'>> = {}): AutomationError =>
         AutomationError.make({ reason, values, message: [subject, String.noCase(reason._tag === 'reported' ? reason.code : reason._tag), values.join(', ')].filter(String.isNonEmpty).join(' '), ...rest });
 
-    static readonly classify = (thrown: unknown, causes: number = CAUSES): AutomationError | SearchError =>
+    static readonly classify = (thrown: unknown, ...above: readonly unknown[]): AutomationError | SearchError =>
         isThrown(thrown)
             ? thrown
             : AutomationError.make({
@@ -49,7 +51,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
                             domain: textOf(thrown.name),
                             message: textOf(thrown.message),
                             ...('recoverySuggestion' in thrown && Predicate.isString(thrown.recoverySuggestion) && { recoverySuggestion: thrown.recoverySuggestion }),
-                            ...(thrown.cause !== undefined && causes > 0 && { cause: AutomationError.classify(thrown.cause, causes - 1) }),
+                            ...(thrown.cause !== undefined && ![thrown, ...above].includes(thrown.cause) && { cause: AutomationError.classify(thrown.cause, thrown, ...above) }),
                         }
                       : { domain: 'Defect', message: textOf(thrown) }),
               });
@@ -68,25 +70,33 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
             Schema.toType(AutomationError),
             SchemaTransformation.transform({
                 decode: (wire) => AutomationError.make('name' in wire ? { ...Struct.omit(wire, ['name']), domain: wire.name, reason: { _tag: 'foreign' } } : { ...Struct.omit(wire, ['_tag']), domain: wire._tag, reason: isNamed(wire.reason) ? { _tag: wire.reason } : { _tag: 'reported', code: wire.reason } }),
-                encode: ({ domain, reason, values, message, recoverySuggestion, cause }) => ({
-                    ...(reason._tag === 'foreign' ? { name: domain } : { _tag: domain, reason: reason._tag === 'reported' ? reason.code : reason._tag, values }),
-                    message,
-                    ...(recoverySuggestion !== undefined && { recoverySuggestion }),
-                    ...(cause !== undefined && { cause: AutomationError.classify(cause, CAUSES - 1) }),
-                }),
+                encode: (error) => {
+                    const { domain, reason, values, message, recoverySuggestion, cause } = error;
+                    return {
+                        ...(reason._tag === 'foreign' ? { name: domain } : { _tag: domain, reason: reason._tag === 'reported' ? reason.code : reason._tag, values }),
+                        message,
+                        ...(recoverySuggestion !== undefined && { recoverySuggestion }),
+                        ...(cause !== undefined && { cause: AutomationError.classify(cause, error) }),
+                    };
+                },
             }),
         ),
     );
     static readonly Thrown: Schema.Codec<AutomationError | SearchError, unknown> = Schema.Union([SearchError, AutomationError.Json]);
-    static readonly Result = <A extends Schema.Top>(value: A): Schema.Codec<Result.Result<A['Type'], AutomationError | SearchError>, unknown, A['DecodingServices'], A['EncodingServices']> =>
-        Schema.Union([
-            Schema.Unknown.pipe(
-                Schema.refine((input): input is { readonly $error: unknown } => Predicate.hasProperty(input, '$error') && Struct.keys(input).length === 1, { expected: '$error alone' }),
-                Schema.decodeTo(Schema.Struct({ $error: Schema.Union([AutomationError.Thrown, Unread]) })),
-                Schema.decodeTo(Schema.toType(Schema.Result(Schema.Never, AutomationError.Thrown)), SchemaTransformation.transform({ decode: ({ $error }) => Result.fail($error), encode: (failed) => ({ $error: Result.merge(failed) }) })),
-            ),
-            value.pipe(Schema.decodeTo(Schema.toType(Schema.Result(value, Schema.Never)), SchemaTransformation.transform({ decode: Result.succeed, encode: Result.merge }))),
-        ]);
+    static readonly Result = <A extends Schema.Top>(value: A): Schema.Codec<Result.Result<A['Type'], AutomationError | SearchError>, unknown, A['DecodingServices'], A['EncodingServices']> & { readonly success: A } =>
+        Object.assign(
+            Schema.Union([
+                Schema.Unknown.pipe(
+                    Schema.refine((input): input is { readonly $error: unknown } => Predicate.hasProperty(input, '$error') && Struct.keys(input).length === 1, { expected: '$error alone' }),
+                    Schema.decodeTo(Schema.Struct({ $error: Schema.Union([AutomationError.Thrown, Unread]) })),
+                    Schema.decodeTo(Schema.toType(Schema.Result(Schema.Never, AutomationError.Thrown)), SchemaTransformation.transform({ decode: ({ $error }) => Result.fail($error), encode: (failed) => ({ $error: Result.merge(failed) }) })),
+                ),
+                value.pipe(Schema.decodeTo(Schema.toType(Schema.Result(value, Schema.Never)), SchemaTransformation.transform({ decode: Result.succeed, encode: Result.merge }))),
+            ]),
+            { success: value },
+        );
+
+    // --- [REPORTING]
 
     // --- [REPORTING]
 

@@ -1,8 +1,12 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, MESSAGING_OPERATION_TYPE_VALUE_PROCESS, METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { Cause, Effect, Layer, Metric, type Schedule, type Scope } from 'effect';
+import { Cause, Effect, Layer, Schedule, type Scope } from 'effect';
 import { ChatEvent, ChatHandler } from 'effect/chat';
 import { PersistedQueue } from 'effect/persistence';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const reconnect = Schedule.min([Schedule.exponential('1 second'), Schedule.spaced('1 minute')]).pipe(Schedule.jittered);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,27 +27,28 @@ interface QueuedOptions extends InboxOptions {
 const accept = <A, E, R>(event: ChatEvent.ChatEvent, work: Effect.Effect<A, E, R>) =>
     Effect.catchCause(work, (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Chat event refused', cause).pipe(Effect.annotateLogs({ 'chat.event.key': ChatEvent.dedupeKey(event) }), Effect.andThen(ChatHandler.NotAccepted.make()))));
 
-const measured = <E, R>(handle: Handle<E, R>, { boundaries = { min: '5 millis', max: '10 minutes' } }: InboxOptions) => {
-    const metrics = new OperationMetrics({
-        name: METRIC_MESSAGING_PROCESS_DURATION,
-        boundaries,
-        count: Metric.counter(METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }),
-        attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'chat', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS },
-    });
+const measureEvents = <E, R>(handle: Handle<E, R>, { boundaries = { min: '5 millis', max: '10 minutes' } }: InboxOptions) => {
+    const metrics = new OperationMetrics({ name: METRIC_MESSAGING_PROCESS_DURATION, boundaries, count: { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, unit: '{message}' }, attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'chat', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS } });
     return (event: ChatEvent.ChatEvent) => {
-        const labels = { 'chat.platform': event.thread.platform, 'chat.event': event._tag };
-        return Effect.annotateCurrentSpan({ ...metrics.attributes, ...labels }).pipe(Effect.andThen(accept(event, metrics.measure(Effect.asVoid(handle(event)), labels))));
+        const eventAttributes = { 'chat.platform': event.thread.platform, 'chat.event': event._tag };
+        return Effect.annotateCurrentSpan({ ...metrics.attributes, ...eventAttributes }).pipe(Effect.andThen(accept(event, metrics.measure(Effect.asVoid(handle(event)), eventAttributes))));
     };
 };
 
 const Inbox = {
-    layer: <E, R>(handle: Handle<E, R>, options: InboxOptions = {}) => ChatHandler.layer(measured(handle, options), options),
+    layer: <E, R>(handle: Handle<E, R>, options: InboxOptions = {}) => ChatHandler.layer(measureEvents(handle, options), options),
 
     layerQueued: <E, R>(handle: Handle<E, R>, { name = 'chat-events', concurrency = 16, maxAttempts, retrySchedule, ...options }: QueuedOptions = {}): Layer.Layer<ChatHandler.ChatHandler, never, PersistedQueue.PersistedQueueFactory | Exclude<R, Scope.Scope>> =>
         Effect.gen(function* () {
             const queue = yield* PersistedQueue.make({ name, schema: ChatEvent.ChatEvent, maxAttempts, retrySchedule });
-            const run = measured(handle, options);
-            const work = queue.take((event) => Effect.scoped(run(event)).pipe(Effect.withSpan('Inbox.handle'))).pipe(Effect.catchTags({ NotAccepted: () => Effect.void, PersistedQueueError: (error) => Effect.logError('Chat event queue unavailable', Cause.fail(error)).pipe(Effect.andThen(Effect.sleep('1 second'))) }));
+            const run = measureEvents(handle, options);
+            const work = queue
+                .take((event) => Effect.scoped(run(event)).pipe(Effect.withSpan('Inbox.handle')))
+                .pipe(
+                    Effect.catchTag('NotAccepted', () => Effect.void),
+                    Effect.tapError((error) => Effect.logError('Chat event queue unavailable', Cause.fail(error))),
+                    Effect.retry(reconnect),
+                );
             return Layer.merge(
                 ChatHandler.layer((event) => (event._tag === 'StopRequested' ? run(event) : accept(event, queue.offer(event, { id: ChatEvent.dedupeKey(event) })).pipe(Effect.asVoid)), options),
                 work.pipe(Effect.forever, Effect.replicateEffect(concurrency, { concurrency: 'unbounded', discard: true }), Effect.forkScoped, Layer.effectDiscard),

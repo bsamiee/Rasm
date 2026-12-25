@@ -1,4 +1,6 @@
-import { Array, Option, Predicate, Struct } from 'effect';
+import { Array, Option, Predicate, Schema, Struct } from 'effect';
+import { subsetModule } from '#/engine/harfbuzz-subset';
+import { MemoryMode, type SubsetSets } from '#/engine/types';
 import { Memory } from '#/memory';
 import { Symbols } from '#/symbols';
 
@@ -10,7 +12,7 @@ class Owned {
     static readonly #registry = new FinalizationRegistry<() => void>((release) => {
         release();
     });
-    readonly memory: SubsetMemory;
+    protected readonly memory: SubsetMemory;
     readonly ptr: number;
     readonly #release: () => void;
 
@@ -31,57 +33,58 @@ class Owned {
 }
 
 class SubsetFace extends Owned {
-    constructor(memory: SubsetMemory, data: Uint8Array, index: number) {
-        const { calls } = memory;
-        const blob = memory.words(Math.ceil(data.byteLength / 4), (pointer) => {
-            new Uint8Array(memory.buffer, pointer, data.byteLength).set(data);
-            return calls.hb_blob_create(pointer, data.byteLength, 0, 0, 0);
-        });
-        super(memory, calls.hb_face_create(blob, index), 'hb_face_destroy');
-        calls.hb_blob_destroy(blob);
+    preprocess(): SubsetFace {
+        return new SubsetFace(this.memory, this.memory.calls.hb_subset_preprocess(this.ptr), 'hb_face_destroy');
+    }
+
+    createPlan(input: SubsetInput): SubsetPlan | undefined {
+        const ptr = this.memory.calls.hb_subset_plan_create_or_fail(this.ptr, input.ptr);
+        return ptr === 0 ? undefined : new SubsetPlan(this.memory, ptr, 'hb_subset_plan_destroy');
+    }
+
+    subset(input: SubsetInput): Uint8Array | undefined {
+        return file(this.memory, this.memory.calls.hb_subset_or_fail(this.ptr, input.ptr));
     }
 }
 
 class SubsetSet {
     readonly #memory: SubsetMemory;
-    readonly ptr: number;
+    readonly #ptr: number;
 
     constructor(memory: SubsetMemory, ptr: number) {
         this.#memory = memory;
-        this.ptr = ptr;
+        this.#ptr = ptr;
     }
 
     add(values: Iterable<number> | readonly string[]): void {
-        Iterator.from<number | string>(values).forEach((value) => {
-            this.#memory.calls.hb_set_add(this.ptr, member(value));
-        });
+        this.#each(this.#memory.calls.hb_set_add, values);
     }
 
     delete(values: Iterable<number> | readonly string[]): void {
-        Iterator.from<number | string>(values).forEach((value) => {
-            this.#memory.calls.hb_set_del(this.ptr, member(value));
-        });
+        this.#each(this.#memory.calls.hb_set_del, values);
     }
 
     clear(): void {
-        this.#memory.calls.hb_set_clear(this.ptr);
+        this.#memory.calls.hb_set_clear(this.#ptr);
     }
 
     invert(): void {
-        this.#memory.calls.hb_set_invert(this.ptr);
+        this.#memory.calls.hb_set_invert(this.#ptr);
     }
 
     values(): Uint32Array | undefined {
-        return this.#memory.calls.hb_set_is_inverted(this.ptr) === 0 ? this.#memory.set(this.ptr) : undefined;
+        return this.#memory.calls.hb_set_is_inverted(this.#ptr) === 0 ? this.#memory.set(this.#ptr) : undefined;
+    }
+
+    #each(call: SubsetMemory['calls']['hb_set_add'], values: Iterable<number | string>): void {
+        Iterator.from(values).forEach((value) => {
+            call(this.#ptr, Predicate.isString(value) ? Memory.tag(value) : value);
+        });
     }
 }
 
 class SubsetInput extends Owned {
-    constructor(memory: SubsetMemory, ptr: number) {
-        super(memory, ptr, 'hb_subset_input_destroy');
-    }
-
-    set(kind: number): SubsetSet {
+    set(kind: SubsetSets): SubsetSet {
         return new SubsetSet(this.memory, this.memory.calls.hb_subset_input_set(this.ptr, kind));
     }
 
@@ -97,6 +100,17 @@ class SubsetInput extends Owned {
         this.memory.calls.hb_subset_input_keep_everything(this.ptr);
     }
 
+    overrideName(name: number, text?: string, { platform = 3, encoding = 1, language = 0x04_09 }: { readonly platform?: number; readonly encoding?: number; readonly language?: number } = {}): boolean {
+        const { calls } = this.memory;
+        const bytes = ENCODER.encode(text);
+        const pointer = this.memory.write(bytes);
+        const held = calls.hb_subset_input_override_name_table(this.ptr, name, platform, encoding, language, pointer, bytes.byteLength) !== 0;
+        calls.free(pointer);
+        return held;
+    }
+
+    // --- [AXES]
+
     pinAllAxesToDefault(face: SubsetFace): boolean {
         return this.memory.calls.hb_subset_input_pin_all_axes_to_default(this.ptr, face.ptr) !== 0;
     }
@@ -109,16 +123,19 @@ class SubsetInput extends Owned {
         return this.memory.calls.hb_subset_input_pin_axis_location(this.ptr, face.ptr, Memory.tag(tag), value) !== 0;
     }
 
-    setAxisRange(face: SubsetFace, tag: string, min = Number.NaN, max = Number.NaN, initial = Number.NaN): boolean {
-        return this.memory.calls.hb_subset_input_set_axis_range(this.ptr, face.ptr, Memory.tag(tag), min, max, initial) !== 0;
+    getAxisRange(tag: string): Readonly<Record<'min' | 'default' | 'max', number>> | undefined {
+        return this.memory.outputs(this.memory.calls.hb_subset_input_get_axis_range, [this.ptr, Memory.tag(tag)], 3, (held) => {
+            const [min = 0, max = 0, middle = 0] = new Float32Array(held);
+            return { min, default: middle, max };
+        });
+    }
+
+    setAxisRange(face: SubsetFace, tag: string, { min = Number.NaN, default: middle = Number.NaN, max = Number.NaN }: Readonly<Partial<Record<'min' | 'default' | 'max', number | undefined>>>): boolean {
+        return this.memory.calls.hb_subset_input_set_axis_range(this.ptr, face.ptr, Memory.tag(tag), min, max, middle) !== 0;
     }
 }
 
 class SubsetPlan extends Owned {
-    constructor(memory: SubsetMemory, ptr: number) {
-        super(memory, ptr, 'hb_subset_plan_destroy');
-    }
-
     execute(): Uint8Array | undefined {
         return file(this.memory, this.memory.calls.hb_subset_plan_execute_or_fail(this.ptr));
     }
@@ -144,41 +161,41 @@ class SubsetPlan extends Owned {
 }
 
 class Subsetter {
-    readonly memory: SubsetMemory;
+    readonly #memory: SubsetMemory;
+    readonly #free: number;
 
-    private constructor(memory: SubsetMemory) {
-        this.memory = memory;
+    private constructor(memory: SubsetMemory, free: number) {
+        this.#memory = memory;
+        this.#free = free;
     }
 
-    static readonly instantiate = (module: WebAssembly.Module): Promise<Subsetter> =>
+    static readonly instantiate = (module: WebAssembly.Module = subsetModule): Promise<Subsetter> =>
         WebAssembly.instantiate(module).then(({ exports }) => {
             const memory = new Memory(exports, Symbols.reactor);
             Struct.get(memory.calls, '_initialize')();
-            return new Subsetter(memory);
+            return new Subsetter(memory, Struct.get(decodeTable(exports), '__indirect_function_table').grow(1, memory.calls.free));
         });
 
     createFace(data: Uint8Array, index = 0): SubsetFace {
-        return new SubsetFace(this.memory, data, index);
+        const { calls } = this.#memory;
+        const pointer = this.#memory.write(data);
+        const blob = calls.hb_blob_create(pointer, data.byteLength, MemoryMode.WRITABLE, pointer, this.#free);
+        const face = calls.hb_face_create(blob, index);
+        calls.hb_blob_destroy(blob);
+        return new SubsetFace(this.#memory, face, 'hb_face_destroy');
     }
 
     createInput(): SubsetInput | undefined {
-        const ptr = this.memory.calls.hb_subset_input_create_or_fail();
-        return ptr === 0 ? undefined : new SubsetInput(this.memory, ptr);
-    }
-
-    createPlan(face: SubsetFace, input: SubsetInput): SubsetPlan | undefined {
-        const ptr = this.memory.calls.hb_subset_plan_create_or_fail(face.ptr, input.ptr);
-        return ptr === 0 ? undefined : new SubsetPlan(this.memory, ptr);
-    }
-
-    subset(face: SubsetFace, input: SubsetInput): Uint8Array | undefined {
-        return file(this.memory, this.memory.calls.hb_subset_or_fail(face.ptr, input.ptr));
+        const ptr = this.#memory.calls.hb_subset_input_create_or_fail();
+        return ptr === 0 ? undefined : new SubsetInput(this.#memory, ptr, 'hb_subset_input_destroy');
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const member = (value: number | string): number => (Predicate.isString(value) ? Memory.tag(value) : value);
+const ENCODER = new TextEncoder();
+
+const decodeTable = Schema.decodeUnknownSync(Schema.Struct({ __indirect_function_table: Schema.instanceOf(WebAssembly.Table) }));
 
 const file = (memory: SubsetMemory, face: number): Uint8Array | undefined => {
     const data = face === 0 ? undefined : memory.blob(memory.calls.hb_face_reference_blob(face));

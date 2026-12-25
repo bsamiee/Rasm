@@ -2,6 +2,7 @@ public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
@@ -11,245 +12,219 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum GlassFunction: String, EffectFunction {
-    case panel = "glass_panel"
+    case clear = "clear_glass"
+    case lens = "liquid_lens"
+    case bevel = "glass_bevel"
     case relief = "glass_relief"
     case fluted = "fluted_glass"
 
     var usage: Shader.UsageType { .layerEffect }
 }
 
-public enum GlassEffect: DrawnEffect {
-    public struct Transmission: Equatable, Sendable {
-        public var transmittance: SIMD3<Float>
-        public var recess: Color
-        public var recessOpacity: Float
-
-        public init(transmittance: SIMD3<Float> = SIMD3(0.86, 0.90, 0.95), recess: Color = .black, recessOpacity: Float = 1) {
-            self.transmittance = transmittance
-            self.recess = recess
-            self.recessOpacity = recessOpacity
-        }
-
-        internal static let clear = Self(transmittance: SIMD3(repeating: 1), recessOpacity: 0)
+public enum GlassEffect: Sendable {
+    public enum Refraction: Equatable, Sendable {
+        case dome(bend: CGFloat = 0.12, height: CGFloat? = nil, index: CGFloat? = nil, material: OpticalMaterial = .bk7, dispersion: CGFloat = 2.5)
+        case rim(pull: CGFloat = 60, depth: CGFloat = 20)
     }
 
-    case clearGlass(
-        cornerRadii: SIMD4<Float>? = nil, continuousCorners: Bool = true, tint: Color? = nil, tintOpacity: CGFloat = 0.08, rimColor: Color? = nil, rimOpacity: CGFloat = 0.32, feather: CGFloat = 1.5,
-        bend: CGFloat = 0.12, frost: CGFloat = 0.8, rimWidth: CGFloat = 1.25, specularStrength: CGFloat = 0.42,
-        glass: LensGlass = LensGlass(curve: dielectric_n_bk7.index, index: 0, spread: 2.5), domeHeight: CGFloat? = nil, lighting: MaterialLighting = MaterialLighting(roughness: 0.24), transmission: Transmission = Transmission())
-    case liquidLens(
-        cornerRadius: CGFloat? = nil, thickness: CGFloat = 14, fresnelStrength: CGFloat = 0.65, bandAngle: Angle = .degrees(35),
-        bandWidth: CGFloat = 0.22, tint: Color? = nil, tintOpacity: CGFloat = 0.06, rimColor: Color? = nil, rimOpacity: CGFloat = 0.45, continuousCorners: Bool = true,
-        glass: LensGlass = LensGlass(curve: dielectric_n_bk7.index, index: 0, spread: 1.2), domeHeight: CGFloat = 0, lighting: MaterialLighting = MaterialLighting(roughness: 0.24), transmission: Transmission = Transmission())
-    case enclosureBevel(
-        cornerRadius: CGFloat = 18, bevelWidth: CGFloat = 2.5, keyStrength: CGFloat = 1.0 / 3, fillStrength: CGFloat = 0.5, tint: Color? = nil, tintOpacity: CGFloat = 0.06,
-        highlightColor: Color? = nil, lighting: MaterialLighting = MaterialLighting(), shade: Color = .black)
-    case reliefSurface(
-        depth: CGFloat = 4, smoothness: CGFloat = 1.5, lightAngle: Angle = .degrees(-45), highlightColor: Color? = nil, highlightOpacity: CGFloat = 0.4,
-        glass: LensGlass = LensGlass(curve: dielectric_n_bk7.index, index: 1.5, spread: 0), height: Coverage? = nil)
+    @MemberwiseInit(.public) public struct Transmission: Equatable, Sendable {
+        public var transmittance: SIMD3<Float> = SIMD3(0.86, 0.90, 0.95)
+        public var recess: Color = .black
+        public var recessOpacity: Float = 1
 
-    public var drivers: EffectDriver {
-        switch self {
-        case .liquidLens: .hover
-        case .reliefSurface(_, _, _, _, _, _, let field): field?.drivers ?? []
-        case .clearGlass, .enclosureBevel: []
-        }
+        fileprivate var record: SIMD4<Float> { SIMD4(simd_clamp(transmittance, .zero, SIMD3(repeating: 1)), min(max(recessOpacity, 0), 1)) }
     }
 
-    public var authoredColors: Set<Color> {
-        let colors: [Color?] =
-            switch self {
-            case .clearGlass(_, _, let tint, _, let rim, _, _, _, _, _, _, _, _, let lighting, let transmission),
-                .liquidLens(_, _, _, _, _, let tint, _, let rim, _, _, _, _, let lighting, let transmission):
-                [tint, rim, transmission.recess] + lighting.glassLightColors.map(Optional.some)
-            case .enclosureBevel(_, _, _, _, let tint, _, let highlight, let lighting, let shade): [tint, highlight, shade] + lighting.lights.prefix(2).map { Optional($0.color) }
-            case .reliefSurface(_, _, _, let highlight, _, _, _): [highlight]
+    @MemberwiseInit(.public) public struct Clear: DrawnEffect {
+        public var cornerRadii: SIMD4<Float>? = nil
+        public var continuousCorners: Bool = true
+        public var tint: Color? = nil
+        public var tintOpacity: CGFloat = 0.08
+        public var rimColor: Color? = nil
+        public var rimOpacity: CGFloat = 0.32
+        public var rimWidth: CGFloat = 1.25
+        public var feather: CGFloat = 1.5
+        public var refraction: Refraction = .dome()
+        public var frost: CGFloat = 0.8
+        public var specularStrength: CGFloat = 0.42
+        public var lighting: MaterialLighting = MaterialLighting(roughness: 0.24)
+        public var transmission: Transmission = Transmission()
+
+        public var authoredColors: Set<Color> { .stated(tint, rimColor, transmission.recess).union(lighting.glassLightColors) }
+        public var degradesOnReduceTransparency: Bool { true }
+
+        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let halfSide = Float(max(0, min(size.width, size.height))) / 2
+            let halfLength = Float(max(0, max(size.width, size.height))) / 2
+            let pixel = Float(context.pixelLength)
+            let reflection = lighting.glassLighting(in: context)
+            let optics: (material: OpticalMaterial, index: Float, bend: Float, dispersion: Float, dome: Float, pull: Float, depth: Float) =
+                switch refraction {
+                case .dome(let bend, let height, let index, let material, let dispersion):
+                    (material, Self.indexOverride(index), Float(bend), Float(dispersion), max(0, height.map { Float($0) } ?? (halfSide * abs(Float(bend)) * 4)), 0, 0)
+                case .rim(let pull, let depth): (.bk7, 0, 0, 0, 0, Float(max(0, pull)), Float(max(0, depth)))
+                }
+            let record = ClearGlassRecord(
+                radii: cornerRadii ?? SIMD4(repeating: context.theme.cornerRadius), lighting: reflection.record, transmission: transmission.record, material: optics.material,
+                continuous: continuousCorners ? 1 : 0, feather: max(pixel, Float(feather)), bend: optics.bend, dispersion: optics.dispersion,
+                frost: context.reduceTransparency ? 0 : Float(max(0, frost)), rim: Float(max(0, rimWidth)), index: optics.index, specular: Float(max(0, specularStrength)), dome: optics.dome,
+                rimPull: optics.pull, rimDepth: optics.depth)
+            let bent = min(max(abs(record.bend) * halfLength, record.rimPull), halfSide) + abs(record.dispersion)
+            let reach = bent + (record.frost > 0 ? 0.75 * record.frost + 0.5 * pixel : 0)
+            let colors = context.glassColors(tint: tint, tintOpacity, rim: rimColor, rimOpacity) + [context.resolveRGBA(transmission.recess)]
+            return EffectDraw(GlassFunction.clear, record, payload: reflection.lights, colors: colors, reach: .square(reach))
+        }
+
+        public func encode(
+            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        ) throws(RenderingError) {
+            let radius = context.reduceTransparency ? 0 : max(0, frost) / context.pixelLength
+            let backdrop: (any MTLTexture)? =
+                switch image {
+                case let image?: image
+                case nil: try frosted(source, radius: radius, context: context, session: session, into: &graph)
+                }
+            try draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: backdrop)
+        }
+
+        private func frosted(_ source: any MTLTexture, radius: CGFloat, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)?
+        {
+            let available = MipPyramid.levelCount(width: source.width, height: source.height)
+            let count = 1 + Int(min(CGFloat(available - 1), ceil(log2(max(1, radius)))))
+            switch count {
+            case ...1: return nil
+            default:
+                let encoding = context.destination.stored(in: source.pixelFormat).displayEncoding
+                let format = source.pixelFormat.blurIntermediate(on: session.device)
+                let pyramid = try session.pyramid(of: ClearGlassRecord.self, width: source.width, height: source.height, pixelFormat: format, levels: count, in: graph)
+                try EffectLibrary.encode(BlurEffect.sourcePasses(source: source, origin: .zero, encoding: encoding, into: pyramid), into: &graph, label: "Effects.GlassFrost")
+                return pyramid.texture
             }
-        return Set(colors.compactMap(\.self))
-    }
-
-    public var degradesOnReduceTransparency: Bool {
-        switch self {
-        case .clearGlass, .liquidLens: true
-        case .enclosureBevel, .reliefSurface: false
         }
     }
 
-    // --- [DRAWING]
+    @MemberwiseInit(.public) public struct Lens: DrawnEffect {
+        public var cornerRadius: CGFloat? = nil
+        public var thickness: CGFloat = 14
+        public var refractiveIndex: CGFloat? = nil
+        public var dispersion: CGFloat = 1.2
+        public var fresnelStrength: CGFloat = 0.65
+        public var bandAngle: Angle = .degrees(35)
+        public var bandWidth: CGFloat = 0.22
+        public var tint: Color? = nil
+        public var tintOpacity: CGFloat = 0.06
+        public var rimColor: Color? = nil
+        public var rimOpacity: CGFloat = 0.45
+        public var continuousCorners: Bool = true
+        public var material: OpticalMaterial = .bk7
+        public var domeHeight: CGFloat = 0
+        public var lighting: MaterialLighting = MaterialLighting(roughness: 0.24)
+        public var transmission: Transmission = Transmission()
 
-    public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-        let scale = Float(budget.sampleScale)
-        let halfSide = Float(max(0, min(size.width, size.height))) / 2
-        let pixel = Float(context.pixelLength)
-        switch self {
-        case .clearGlass(
-            let radii, let continuous, let tint, let tintOpacity, let rimColor, let rimOpacity, let feather, let bend, let frost, let rimWidth, let specular, let glass,
-            let domeHeight, let lighting, let transmission):
-            let depth = abs(Float(bend)) * Float(max(0, max(size.width, size.height))) / 2 * scale
-            let frost = context.reduceTransparency ? 0 : Float(max(0, frost)) * scale
-            let body = lighting.glass(
-                in: context, lens: glass.bent(by: scale), reflectance: SIMD2(0, Float(max(0, specular))), transmission: transmission, thickness: depth, lift: depth, frost: frost,
-                rim: Float(max(0, rimWidth)))
-            let record = GlassPanelRecord(
-                glass: body.record, radii: radii ?? SIMD4(repeating: context.theme.cornerRadius), center: SIMD2(repeating: 0.5), footprint: .one, bezel: 0,
-                dome: max(0, domeHeight.map(Float.init) ?? (halfSide * abs(Float(bend)) * 4)), feather: Float(max(0, feather)), band: .zero, continuous: continuous ? 1 : 0)
-            let inks = Self.inks(tint, tintOpacity, rimColor, rimOpacity, recess: transmission.recess, in: context)
-            return EffectDraw(GlassFunction.panel, record, payload: body.lamps, colors: inks, reach: body.reach(rising: record.dome))
-        case .liquidLens(
-            let cornerRadius, let thickness, let fresnel, let bandAngle, let bandWidth, let tint, let tintOpacity, let rimColor, let rimOpacity, let continuous,
-            let glass, let domeHeight, let lighting, let transmission):
-            let pointer = context.interaction
-            let depth = Float(max(0, thickness)) * scale
-            let body = lighting.glass(
-                in: context, lens: glass.bent(by: scale), reflectance: SIMD2(0, Float(max(0, fresnel))), transmission: transmission, thickness: depth, lift: depth, rim: 1.5 * pixel)
-            let record = GlassPanelRecord(
-                glass: body.record, radii: SIMD4(repeating: max(0, cornerRadius.map(Float.init) ?? context.theme.cornerRadius)),
-                center: pointer.isActive ? SIMD2(Float(pointer.normalizedLocation.x), Float(pointer.normalizedLocation.y)) : SIMD2(repeating: 0.5), footprint: .one, bezel: 0,
-                dome: Float(max(0, domeHeight)), feather: 0, band: SIMD2(Float(bandAngle.radians), Float(max(0.02, bandWidth))), continuous: continuous ? 1 : 0)
-            let inks = Self.inks(tint, tintOpacity, rimColor, rimOpacity, recess: transmission.recess, in: context)
-            return EffectDraw(GlassFunction.panel, record, payload: body.lamps, colors: inks, reach: body.reach(rising: record.dome))
-        case .enclosureBevel(let cornerRadius, let bevelWidth, let keyStrength, let fillStrength, let tint, let tintOpacity, let highlight, let lighting, let shade):
-            let width = Float(max(CGFloat(pixel), bevelWidth))
-            var lit = lighting
-            lit.lights = zip(lighting.lights, [keyStrength, fillStrength]).map { light, strength in
-                MaterialLighting.Light(direction: light.direction, intensity: light.intensity * Float(max(0, strength)), color: light.color, angularRadius: light.angularRadius)
+        public var drivers: EffectDriver { .hover }
+        public var authoredColors: Set<Color> { .stated(tint, rimColor, transmission.recess).union(lighting.glassLightColors) }
+        public var degradesOnReduceTransparency: Bool { true }
+
+        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let place = context.interaction.location()
+            let reflection = lighting.glassLighting(in: context)
+            let record = LiquidLensRecord(
+                lighting: reflection.record, transmission: transmission.record, center: SIMD2(Float(place.x), Float(place.y)), band: SIMD2(Float(bandAngle.radians), Float(max(0.02, bandWidth))),
+                material: material, continuous: continuousCorners ? 1 : 0, radius: max(0, cornerRadius.map { Float($0) } ?? context.theme.cornerRadius), thickness: Float(max(0, thickness)),
+                index: Self.indexOverride(refractiveIndex), dispersion: Float(max(0, dispersion)), fresnel: Float(max(0, fresnelStrength)), dome: Float(max(0, domeHeight)))
+            let colors = context.glassColors(tint: tint, tintOpacity, rim: rimColor, rimOpacity) + [context.resolveRGBA(transmission.recess)]
+            return EffectDraw(GlassFunction.lens, record, payload: reflection.lights, colors: colors, reach: .square(record.thickness + record.dome))
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Bevel: DrawnEffect {
+        public var cornerRadius: CGFloat = 18
+        public var bevelWidth: CGFloat = 2.5
+        public var keyStrength: CGFloat = 1.0 / 3
+        public var fillStrength: CGFloat = 0.5
+        public var tint: Color? = nil
+        public var tintOpacity: CGFloat = 0.06
+        public var highlightColor: Color? = nil
+        public var lighting: MaterialLighting = MaterialLighting()
+        public var shade: Color = .black
+
+        public var authoredColors: Set<Color> { .stated(tint, highlightColor, shade).union(lighting.lights.prefix(2).map(\.color)) }
+
+        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let lights = lighting.lights.prefix(2).map { light in
+                let direction = SIMD2(light.direction.x, light.direction.y)
+                let length = simd_length(direction)
+                return (direction: length.isFinite && length > 0 ? direction / length : .zero, intensity: max(light.intensity, 0), color: context.resolveRGBA(light.color))
             }
-            let body = lit.glass(in: context, lens: LensGlass(curve: dielectric_n_bk7.index, index: 0, spread: 0), thickness: width, rim: width)
-            let record = GlassPanelRecord(
-                glass: body.record, radii: SIMD4(repeating: Float(max(0, cornerRadius))), center: SIMD2(repeating: 0.5), footprint: .one, bezel: width, dome: 0, feather: 0, band: .zero, continuous: 1)
-            let rim = context.resolveColor(highlight, fallback: \.primaryInk, opacity: min(max(keyStrength, 0), 1))
-            let inks = [context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), rim, context.resolveRGBA(shade), .zero]
-            return EffectDraw(GlassFunction.panel, record, payload: body.lamps, colors: inks, reach: body.reach())
-        case .reliefSurface(let depth, let smoothness, let lightAngle, let highlight, let opacity, let glass, let field):
-            let lamp = MaterialLighting.Light(
-                direction: SIMD3(Float(cos(lightAngle.radians)), Float(sin(lightAngle.radians)), 0.72), intensity: Float(max(opacity, 0)),
-                color: EffectContext.color(inLinearDisplayP3: context.resolveColor(highlight, fallback: \.primaryInk)))
-            let height = Float(max(depth, 0)) * scale
-            let body = MaterialLighting(roughness: 0.33, lights: [lamp]).glass(in: context, lens: glass.bent(by: 1), thickness: height, lift: height)
+            let absent: (direction: SIMD2<Float>, intensity: Float, color: SIMD4<Float>) = (.zero, 0, .zero)
+            let key = lights.first ?? absent
+            let fill = lights.dropFirst().first ?? absent
+            let record = GlassBevelRecord(
+                direction: SIMD4(key.direction.x, key.direction.y, fill.direction.x, fill.direction.y),
+                strength: SIMD2(Float(max(0, keyStrength)) * key.intensity, Float(max(0, fillStrength)) * fill.intensity), radius: Float(max(0, cornerRadius)),
+                width: Float(max(context.pixelLength, bevelWidth)))
+            let colors = [
+                context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), context.resolveColor(highlightColor, fallback: \.primaryInk), context.resolveRGBA(shade),
+                key.color, fill.color
+            ]
+            return EffectDraw(GlassFunction.bevel, record, colors: colors)
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Relief: DrawnEffect {
+        public var depth: CGFloat = 4
+        public var smoothness: CGFloat = 1.5
+        public var lightAngle: Angle = .degrees(-45)
+        public var highlightColor: Color? = nil
+        public var highlightOpacity: CGFloat = 0.4
+        public var refractiveIndex: CGFloat = 1.5
+        public var dispersion: CGFloat = 0
+        public var height: Coverage? = nil
+
+        public var drivers: EffectDriver { height?.drivers ?? [] }
+        public var authoredColors: Set<Color> { .stated(highlightColor) }
+
+        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let record = GlassReliefRecord(
-                field: (field ?? .whole).record(at: context.time), glass: body.record, smoothness: Float(max(smoothness, CGFloat(pixel))), fromAlpha: field == nil ? 1 : 0)
-            let reach = body.reach()
-            return EffectDraw(
-                GlassFunction.relief, record, payload: body.lamps, colors: Self.absentInks, images: [field?.picture?.image],
-                reach: CGSize(width: max(reach.width, CGFloat(record.smoothness)), height: max(reach.height, CGFloat(record.smoothness))))
-        }
-    }
-
-    internal static let absentInks = [SIMD4<Float>](repeating: .zero, count: 4)
-
-    private static func inks(_ tint: Color?, _ tintOpacity: CGFloat, _ rim: Color?, _ rimOpacity: CGFloat, recess: Color, in context: EffectContext) -> [SIMD4<Float>] {
-        [
-            context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), context.resolveColor(rim, fallback: \.border, opacity: min(max(rimOpacity, 0), 1)),
-            context.resolveRGBA(recess), .zero
-        ]
-    }
-
-    internal static func reach(_ points: Float) -> CGSize { CGSize(width: CGFloat(points), height: CGFloat(points)) }
-
-    // --- [ENCODING]
-
-    public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        let backdrop: (any MTLTexture)? =
-            switch self {
-            case .clearGlass(_, _, _, _, _, _, _, _, let frost, _, _, _, _, _, _):
-                try frosted(source, radius: context.reduceTransparency ? 0 : max(0, frost) * budget.sampleScale / context.pixelLength, context: context, session: session, into: &graph)
-            case .liquidLens, .enclosureBevel, .reliefSurface: nil
-            }
-        try encode(source: source, image: backdrop, destination: destination, context: context, budget: budget, into: &graph)
-    }
-
-    private func frosted(_ source: any MTLTexture, radius: CGFloat, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
-        let available = BlurEffect.levelCount(width: source.width, height: source.height)
-        let count = 1 + Int(min(CGFloat(available - 1), ceil(log2(max(1, radius)))))
-        switch count {
-        case ...1: return nil
-        default:
-            let encoding = context.destination.stored(in: source.pixelFormat).displayEncoding
-            let format = source.pixelFormat.blurIntermediate(on: session.device)
-            let (pyramid, views) = try session.pyramid(of: GlassPanelRecord.self, width: source.width, height: source.height, pixelFormat: format, levels: count, in: &graph)
-            try EffectLibrary.encode(BlurEffect.sourcePasses(source: source, origin: .zero, encoding: encoding, levels: views), into: &graph, label: "Effects.GlassFrost")
-            return pyramid
+                field: (height ?? .whole).record(at: context.time), depth: Float(max(depth, 0)), smoothness: Float(max(smoothness, context.pixelLength)), bearing: Float(lightAngle.radians),
+                index: Float(max(refractiveIndex, 1)), dispersion: Float(max(dispersion, 0)), fromAlpha: height == nil ? 1 : 0)
+            let ink = context.resolveColor(highlightColor, fallback: \.primaryInk, opacity: min(max(highlightOpacity, 0), 1))
+            return EffectDraw(GlassFunction.relief, record, colors: [ink], images: [height?.picture(in: size)?.image], reach: .square(max(record.depth, record.smoothness)))
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension LensGlass {
-    internal func bent(by scale: Float) -> Self {
-        Self(curve: curve, index: index.isFinite && index > 0 ? max(1, index) : 0, spread: spread.isFinite ? max(0, spread) * scale : 0)
-    }
+extension SurfaceEffect where Self == GlassEffect.Clear { public static var clearGlass: Self { Self() } }
+extension SurfaceEffect where Self == GlassEffect.Lens { public static var liquidLens: Self { Self() } }
+extension SurfaceEffect where Self == GlassEffect.Bevel { public static var enclosureBevel: Self { Self() } }
+extension SurfaceEffect where Self == GlassEffect.Relief { public static var reliefSurface: Self { Self() } }
 
-    fileprivate var strongest: Float {
-        let blue = curve.index(at: visible_light.shortest)
-        return (index > 0 ? index : blue) + spread * (blue - curve.index(at: visible_light.longest))
-    }
-}
+extension DrawnEffect { internal static func indexOverride(_ value: CGFloat?) -> Float { value.map { Float($0) }.flatMap { $0.isFinite ? max(1, $0) : nil } ?? 0 } }
 
-extension RefractiveIndex {
-    fileprivate func index(at wavelength: Float) -> Float {
-        let squared = wavelength * wavelength
-        let strengths = SIMD4(strengths.x, strengths.y, strengths.z, strengths.w)
-        let resonances = SIMD4(resonances.x, resonances.y, resonances.z, resonances.w)
-        return (1 + (strengths * squared / (squared - resonances)).sum()).squareRoot() + (cauchy.x + cauchy.y / squared) / squared
+extension EffectContext {
+    fileprivate func glassColors(tint: Color?, _ tintOpacity: CGFloat, rim: Color?, _ rimOpacity: CGFloat) -> [SIMD4<Float>] {
+        [resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), resolveColor(rim, fallback: \.border, opacity: min(max(rimOpacity, 0), 1))]
     }
-}
-
-extension LensGlass: @retroactive Equatable {
-    public static func == (left: Self, right: Self) -> Bool { identical(left, right) }
 }
 
 extension MaterialLighting {
-    internal var glassLightColors: [Color] { lights.map(\.color) + [sky, horizon, strip] }
+    internal var glassLightColors: [Color] { lights.map(\.color) }
 
-    internal func illumination(
-        in context: EffectContext, reflectance: SIMD2<Float> = SIMD2(0, 1), overriding color: Color? = nil
-    ) -> (record: IlluminationRecord, lamps: Data) {
+    internal func glassLighting(in context: EffectContext, overriding color: Color? = nil) -> (record: GlassLightingRecord, lights: Data) {
         let tint = color.map(context.resolveLinearSRGB)
-        let lamps = lights.compactMap { light -> FinishLightRecord? in
+        let emitters = lights.compactMap { light -> FinishLightRecord? in
             switch light.bearing() {
             case let direction where direction.z > 0 && light.intensity.isFinite && light.intensity > 0:
                 return tint.map { tint in FinishLightRecord(direction: direction, color: SIMD4(tint.x, tint.y, tint.z, 0) * (light.intensity * tint.w)) } ?? light.record(in: context)
             default: return nil
             }
         }
-        let key = lamps.first?.direction ?? .zero
+        let key = emitters.first?.direction ?? .zero
         let edge = SIMD2(key.x, key.y)
         let length = simd_length(edge)
-        let radiance = { (color: Color) in
-            let value = context.resolveLinearSRGB(color) * max(environment, 0)
-            return PackedFloat3(x: value.x * value.w, y: value.y * value.w, z: value.z * value.w)
-        }
-        let studio = StudioLight(
-            sky: radiance(sky), ground: 0.25, horizon: radiance(horizon), horizonHeight: -0.18, softbox: radiance(strip), softboxSide: -0.37, horizonWidth: 0.12, softboxWidth: 0.11)
-        let record = IlluminationRecord(
-            studio: studio, roughness: min(max(0.05, roughness), 1), lamps: UInt32(min(lamps.count, Int(shader_most_lamps))), reflectance: pointwiseMax(reflectance, .zero),
-            bearing: length > 0 ? edge / length : .zero, shade: 0.35)
-        return (record, Data(elements: lamps))
-    }
-
-    internal func glass(
-        in context: EffectContext, lens: LensGlass, reflectance: SIMD2<Float> = SIMD2(0, 1), transmission: GlassEffect.Transmission = .clear, scattering: Float = 0, thickness: Float,
-        lift: Float = 0, frost: Float = 0, rim: Float = 0, shadow: Float = 0, opacity: Float = 1, overriding color: Color? = nil
-    ) -> GlassBody {
-        let room = illumination(in: context, reflectance: reflectance, overriding: color)
-        let clear = simd_clamp(transmission.transmittance, .zero, .one)
-        let record = GlassRecord(
-            room: room.record, lens: lens, transmittance: PackedFloat3(x: clear.x, y: clear.y, z: clear.z), scattering: scattering, thickness: thickness, lift: lift, frost: frost, rim: rim,
-            recess: min(max(transmission.recessOpacity, 0), 1), shadow: shadow, opacity: opacity)
-        return GlassBody(record: record, lamps: room.lamps)
-    }
-}
-
-internal struct GlassBody {
-    internal let record: GlassRecord
-    internal let lamps: Data
-
-    internal func reach(rising dome: Float = 0) -> CGSize {
-        let index = record.lens.strongest
-        let steepest = max(index * index - 1, 0).squareRoot()
-        return GlassEffect.reach((record.thickness + dome) * steepest + record.lift * Float(shader_widest_glass_exit) + 2 * record.frost)
+        let record = GlassLightingRecord(edge: length > 0 ? edge / length : .zero, roughness: min(max(0.05, roughness), 1), count: UInt32(emitters.count))
+        return (record, Data(elements: emitters))
     }
 }

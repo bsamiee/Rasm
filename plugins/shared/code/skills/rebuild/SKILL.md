@@ -307,6 +307,8 @@ Members get faster through fewer passes, allocations, and parses over one input,
 Passes close in order:
 1. Format: the repository's formatter and autofixes over `<paths>`
 2. Commit with `git commit -- <paths>` to avoid taking unrelated staged work. Stop after formatting when the brief calls for uncommitted edits
+3. Name in the commit body each option, default, key, limit, and behavior it removes, as readers cannot tell an unnamed one from an oversight
+4. Search each removed name with `git grep -nw` after a rebase, as a clean one joins a removal with another commit's new use of the name
 
 Rows no edit table holds:
 

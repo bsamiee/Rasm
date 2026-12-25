@@ -1,14 +1,11 @@
 internal import Carbon.OpenScripting
+internal import Concurrency
 public import CoreServices.AE
 internal import Dispatch
 internal import Encoding
-public import Foundation
+package import Foundation
 public import Privacy
 internal import Processes
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-let appleEventQueue = DispatchConcurrentQueue(label: "Applications.AppleEvents")
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -16,13 +13,13 @@ extension FixedWidthInteger where Self: UnsignedInteger {
     init?(codeString text: String) {
         let width = Self.bitWidth / 8
         let hex = text.hasPrefix("0x") && text.utf8.count == 2 + 2 * width && text.dropFirst(2).allSatisfy(\.isHexDigit) ? text.dropFirst(2) : nil
-        let characters = text.unicodeScalars.count == width ? text.data(using: .macOSRoman).map { data in Substring(Hex.encode(data)) } : nil
+        let characters = text.unicodeScalars.count == width ? text.data(using: .macOSRoman).map { data in Substring(data.hexEncodedString()) } : nil
         self.init(hex ?? characters ?? "", radix: 16)
     }
 
     var codeString: String {
         let bytes = stride(from: Self.bitWidth - 8, through: 0, by: -8).map { shift in UInt8(truncatingIfNeeded: self >> shift) }
-        return (bytes.contains { byte in byte < 0x20 || byte == 0x7F } ? nil : String(bytes: bytes, encoding: .macOSRoman)) ?? "0x" + Hex.encode(bytes, letterCase: .upper)
+        return (bytes.contains { byte in byte < 0x20 || byte == 0x7F } ? nil : String(bytes: bytes, encoding: .macOSRoman)) ?? "0x" + bytes.hexEncodedString(uppercase: true)
     }
 }
 
@@ -66,49 +63,32 @@ extension NSAppleEventDescriptor {
         formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)? = nil, reading: @escaping @Sendable (NSAppleEventDescriptor) throws(ApplicationError) -> Value
     ) async throws(ApplicationError) -> Value {
         let expires = deadline.map { duration in ContinuousClock.now.advanced(by: duration) }
-        try ApplicationError.catching { try Task.checkCancellation() }
+        try ApplicationError.checkCancellation()
         let (outcomes, outcome) = AsyncStream.makeStream(of: Result<Value, ApplicationError>.self, bufferingPolicy: .bufferingOldest(1))
-        let worker = Task(executorPreference: appleEventQueue) {
+        let worker = Task(executorPreference: blockingCalls) {
             defer { outcome.finish() }
             outcome.yield(
                 Result { () throws(ApplicationError) -> Value in
-                    try ApplicationError.catching { try Task.checkCancellation() }
+                    try ApplicationError.checkCancellation()
                     let timeout: TimeInterval =
                         switch expires.map({ instant in ContinuousClock.now.duration(to: instant) }) {
                         case nil: NSAppleEventTimeOutDefault
                         case let remaining? where remaining > .zero: remaining / .seconds(1)
-                        case .some: throw .init(.unanswered(AppleEventStatus(OSStatus(errAETimeout))))
+                        case .some: throw .unanswered(AppleEventStatus(OSStatus(errAETimeout)))
                         }
                     let reply = try ApplicationError.catching { try event.sendEvent(options: options, timeout: timeout) }
                     return switch reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? noErr {
                     case noErr: try reading(reply.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) ?? .null())
                     case let status:
-                        throw .init(
-                            .replied(
-                                AppleEventStatus(status),
-                                message: (reply.paramDescriptor(forKeyword: AEKeyword(keyErrorString)) ?? reply.paramDescriptor(forKeyword: AEKeyword(kOSAErrorBriefMessage)))?.stringValue,
-                                offending: formatOffending.flatMap { format in reply.paramDescriptor(forKeyword: AEKeyword(kOSAErrorOffendingObject)).flatMap(format) }))
+                        throw .replied(
+                            AppleEventStatus(status),
+                            message: (reply.paramDescriptor(forKeyword: AEKeyword(keyErrorString)) ?? reply.paramDescriptor(forKeyword: AEKeyword(kOSAErrorBriefMessage)))?.stringValue,
+                            offending: formatOffending.flatMap { format in reply.paramDescriptor(forKeyword: AEKeyword(kOSAErrorOffendingObject)).flatMap(format) })
                     }
                 })
         }
         outcome.onTermination = { _ in worker.cancel() }
-        return try await (outcomes.first { _ in true } ?? .failure(.init(.cancelled))).get()
-    }
-
-    @concurrent public func automationStatus(
-        eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompting: Bool = false
-    ) async throws(ApplicationError) -> Permission.Status {
-        try await withTaskExecutorPreference(appleEventQueue) { () throws(ApplicationError) -> Permission.Status in
-            try ApplicationError.catching { try Task.checkCancellation() }
-            let access: Permission.Status =
-                switch unsafe AEDeterminePermissionToAutomateTarget(aeDesc, eventClass, eventID, prompting) {
-                case noErr: .granted
-                case OSStatus(errAEEventNotPermitted): .denied
-                case OSStatus(errAEEventWouldRequireUserConsent): .notDetermined
-                case let status: throw ApplicationError(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))
-                }
-            return Permission.appleEvents.restricting(access)
-        }
+        return try await (outcomes.first { _ in true } ?? .failure(.cancelled)).get()
     }
 }
 
@@ -116,9 +96,17 @@ extension RunningApplication {
     public func automationStatus(
         eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompting: Bool = false
     ) async throws(ApplicationError) -> Permission.Status {
-        switch isAlive {
-        case true: try await NSAppleEventDescriptor(processIdentifier: process.pid).automationStatus(eventClass: eventClass, eventID: eventID, prompting: prompting)
-        case false: throw .init(.notRunning)
+        try await blocking { () throws(ApplicationError) in
+            let target = isAlive ? NSAppleEventDescriptor(processIdentifier: process.pid) : nil
+            let access: Permission.Status =
+                switch target.map({ target in unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompting) }) {
+                case noErr?: .granted
+                case OSStatus(errAEEventNotPermitted)?: .denied
+                case OSStatus(errAEEventWouldRequireUserConsent)?: .notDetermined
+                case let status?: throw ApplicationError(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))
+                case nil: throw .notRunning
+                }
+            return Permission.appleEvents.restricting(access)
         }
     }
 }

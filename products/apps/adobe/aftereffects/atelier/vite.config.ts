@@ -1,4 +1,4 @@
-import { ServerConfig } from '@rasm/mcp/client/server-config.node';
+import { ServerConfig } from '@rasm/mcp/server-config';
 import { uxpVite } from '@rasm/uxp/vite.node';
 import { defineConfig } from 'vite';
 
