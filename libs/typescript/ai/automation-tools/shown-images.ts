@@ -24,30 +24,36 @@ interface Image extends Pick<Instance, 'instance'>, Pick<typeof Capture.Image.Ty
 
 class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
     static readonly Current = Context.Reference<ShownImages>('@rasm/automation-tools/shown-images/Current', { defaultValue: () => new ShownImages({ images: [] }) });
-    static readonly LongestSide = Context.Reference<typeof Capture.LongestSide.Type>('@rasm/automation-tools/shown-images/LongestSide', { defaultValue: () => 1568 });
     static readonly movie = (into: URL, index: number) => (index === 0 ? into : pipe(posix.parse(into.pathname), ({ name, ...path }) => Url.setPathname(into, posix.format({ ...Struct.pick(path, ['root', 'dir', 'ext']), name: `${name}-${index}` }))));
 
-    static readonly show = Effect.fnUntraced(function* (source: Capture['source'], taken: readonly (typeof Capture.Image.Type)[], { instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }) {
+    static readonly show = Effect.fnUntraced(function* <E>(source: Capture['source'], taken: readonly Result.Result<typeof Capture.Image.Type, E>[], { instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }) {
         const [{ add }, handle, random] = yield* Effect.all([ToolCall, Handle, SecureRandom.SecureRandom]);
-        const final = boundsOf(state);
         const whole = source._tag === 'windows';
-        const placed = yield* Effect.forEach(taken, (frame, index) =>
-            Option.liftPredicate(frame.at === undefined || (index === taken.length - 1 && (!whole || Predicate.isTupleOf(source.numbers, 1))) ? frame.windows : [], Array.isReadonlyArrayNonEmpty).pipe(
-                Option.map((windows) => {
-                    const captured = HashSet.filter(boundsOf(before), ([number]) => windows.includes(number));
-                    const bounds = Option.liftPredicate(captured, (held) => HashSet.isSubset(held, final) && windows.every((number) => HashSet.some(held, ([observed]) => number === observed)));
-                    return Effect.map(random.uuidV4(), (image): Image => ({ image, instance, windows, bounds, whole, ...Struct.pick(frame, ['frame', 'width', 'height']) }));
-                }),
-                Effect.transposeOption,
+        const last = taken.findLastIndex(Result.isSuccess);
+        const keep = Effect.fnUntraced(function* ({ frame, width, height }: Pick<Image, 'frame' | 'width' | 'height'>, windows: Image['windows']) {
+            const image = yield* random.uuidV4();
+            const captured = HashSet.filter(boundsOf(before), ([number]) => windows.includes(number));
+            const final = boundsOf(state);
+            const bounds = Option.liftPredicate(captured, (seen) => HashSet.isSubset(seen, final) && windows.every((number) => HashSet.some(seen, ([each]) => number === each)));
+            yield* handle.update(ShownImages.Current, (shown) => shown.with({ image, instance, windows, bounds, whole, frame, width, height }));
+            return { image };
+        });
+        const place = Effect.fnUntraced(function* ({ png, ...image }: typeof Capture.Image.Type, index: number) {
+            yield* add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' }));
+            const takesPixels = image.at === undefined || (index === last && (!whole || Predicate.isTupleOf(source.numbers, 1)));
+            const kept = yield* takesPixels && Array.isReadonlyArrayNonEmpty(image.windows) ? keep(image, image.windows) : Effect.succeed({});
+            return { ...image, ...kept };
+        });
+        return yield* Effect.forEach(taken, (read, index) =>
+            Effect.fromResult(read).pipe(
+                Effect.flatMap((image) => place(image, index)),
+                Effect.result,
             ),
         );
-        yield* handle.update(ShownImages.Current, (held) => Array.getSomes(placed).reduce((images, image) => images.with(image), held));
-        yield* Effect.forEach(taken, ({ png }) => add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' })), { discard: true });
-        return new Map(Array.zipWith(taken, placed, (frame, shown) => [frame, { ...Struct.omit(frame, ['png']), ...Option.match(shown, { onNone: () => ({}), onSome: Struct.pick(['image']) }) }] as const));
     });
 
     with(image: Image) {
-        const kept = image.whole ? this.images.filter((held) => held.instance !== image.instance || Array.headNonEmpty(held.windows) !== Array.headNonEmpty(image.windows)) : this.images;
+        const kept = image.whole ? this.images.filter(({ instance, windows }) => instance !== image.instance || Array.headNonEmpty(windows) !== Array.headNonEmpty(image.windows)) : this.images;
         return new ShownImages({ images: [...kept, image] });
     }
 

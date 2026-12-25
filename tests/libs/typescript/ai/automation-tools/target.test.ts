@@ -15,7 +15,7 @@ import { FakeApplication } from '#/fake-application';
 
 const current = Effect.scoped(Target.use(Struct.get('current')));
 const held = Target.use(Struct.get('held'));
-const using = (id: Instance['instance']) => Target.use(({ lease }) => lease([Target.InstanceLease.cases.using.make({ instance: id })]));
+const using = (id: Instance['instance']) => Target.use(({ lease }) => lease([{ _tag: 'using', instance: id }]));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

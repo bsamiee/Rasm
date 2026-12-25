@@ -3,6 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { ApplicationInterface } from '@rasm/automation-tools/application-interface';
 import type { Target } from '@rasm/automation-tools/target';
 import { AutomationToolkit } from '@rasm/automation-tools/toolkit';
+import { AutomationTools } from '@rasm/automation-tools/tools';
 import { Host } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import type { Installation } from '@rasm/macos-automation/application/installation';
@@ -90,6 +91,7 @@ const FakeApplication: {
         readonly session?: typeof AutomationRpcs.LoginSession.Type;
         readonly pressure?: Host['Service']['pressure'];
         readonly toolkit?: Parameters<typeof AutomationToolkit.layerNoDeps>[0];
+        readonly limits?: Partial<(typeof AutomationTools.Limits)['Service']>;
         readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>;
         readonly handle?: string;
     }) => Effect.Effect<
@@ -115,7 +117,7 @@ const FakeApplication: {
     supervised: (task) => Effect.flatMap(FiberDiagnostics.make(), (diagnostics) => task(FiberDiagnostics.settle(diagnostics)).pipe(Effect.scoped, Effect.withSupervisor(diagnostics))),
     container: (ref, locator, options) => InterfaceElement.cases.container.make({ ref, locator, kind: 'window', ...options }),
     control: (ref, locator, { text, ...options }) => InterfaceElement.cases.control.make({ ref, locator, label: { text }, kind: 'action', ...options }),
-    open: Effect.fnUntraced(function* ({ running = [instance], installed = [installation], map, read = () => Effect.succeed({ sequence: 0, elements: [] }), client: answers = {}, session, pressure = ordinaryPressure, toolkit, store = KeyValueStore.layerMemory, handle: restored } = {}) {
+    open: Effect.fnUntraced(function* ({ running = [instance], installed = [installation], map, read = () => Effect.succeed({ sequence: 0, elements: [] }), client: answers = {}, session, pressure = ordinaryPressure, toolkit, limits = {}, store = KeyValueStore.layerMemory, handle: restored } = {}) {
         const [pushes, watches, pending, handle, folder] = yield* Effect.all([
             Queue.unbounded<typeof AutomationRpcs.Event.Type>(),
             SubscriptionRef.make<readonly Parameters<AutomationClient['Service']['watch']>[0][]>([]),
@@ -172,7 +174,7 @@ const FakeApplication: {
                 ),
             ),
         );
-        const registrations = probe.pipe(Layer.provideMerge(AutomationToolkit.layerNoDeps({ longestSide: 640, ...toolkit })), Layer.provideMerge(Layer.succeedContext(application)));
+        const registrations = probe.pipe(Layer.provideMerge(AutomationToolkit.layerNoDeps(toolkit).pipe(Layer.provide(Layer.succeed(AutomationTools.Limits, { ...AutomationTools.Limits.defaultValue(), ...limits })))), Layer.provideMerge(Layer.succeedContext(application)));
         const client = yield* McpTest.makeClient(Server.layer({ name: 'automation', version: '1.0.0', registrations, store }).pipe(Layer.provide([layerAead, layerSecureRandom]), Layer.orDie), { protocols: [McpProtocol.v2025_11_25] });
         const call = Effect.fnUntraced(function* (name: string, given: Readonly<Record<string, Schema.Json>> = {}) {
             const { content, isError, structuredContent } = yield* client.callTool({ name, arguments: { ...given, ...Option.getOrUndefined(Option.bindTo(yield* Ref.get(handle), 'handle')) } });

@@ -15,7 +15,7 @@ import { omitDefault } from '@rasm/macos-automation/omit-default';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Annotations } from '@rasm/mcp/annotations';
 import { Handle } from '@rasm/mcp/handle';
-import { Array, Context, Effect, Record, Schema, SchemaGetter, SchemaTransformation, Struct } from 'effect';
+import { Array, Context, Option, Record, Schema, SchemaGetter, SchemaTransformation, Struct } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -23,7 +23,6 @@ import { Tool, Toolkit } from 'effect/ai';
 const DISJUNCTION = new Intl.ListFormat('en', { type: 'disjunction' });
 const HIDDEN = { container: ['locator'], control: ['locator', 'positional'], option: [] } as const;
 const IDENTIFIED_BY = { document: 'Document URL a result prints', object: 'object specifier' } as const;
-const PAGES = { keyFrames: 6, rows: 20 } as const;
 const REQUESTS = {
     open: { by: 'action:"open"', reads: ['application', 'documents', 'arguments', 'environment', 'new', 'activate', 'opening'] },
     close: { by: 'action:"close"', reads: ['application', 'mode', 'wait'] },
@@ -135,6 +134,8 @@ const ListedInstance = Instance.mapFields(Struct.omit(['usage', 'powerAssertions
 const tree = ShownTree.pipe(Schema.revealCodec, Schema.optionalKey);
 const Recalled = Schema.Struct({ ref: InterfaceElement.Ref, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), label: Schema.optionalKey(Schema.String), value: Schema.optionalKey(InterfaceElement.Scalar) });
 const LogRecord = Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.JsonObject) });
+const decodeRecord = Schema.decodeOption(Schema.fromJsonString(LogRecord));
+const LogLine = Schema.Union([LogRecord, Schema.String]).pipe(Schema.decodeTo(Schema.String, { decode: unread, encode: SchemaGetter.transform((line: string) => Option.getOrElse(decodeRecord(line), () => line)) }));
 
 // --- [TOOLS]
 
@@ -156,15 +157,15 @@ const parameters = (shown: Schema.Literals<readonly (typeof Shown.literals)[numb
         annotations: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Draws the frame and reference of each control' })),
         text: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Reads on-screen text with clickable coordinates' })),
         duration: Schema.optionalKey(Capture.fields.mode.cases.recording.fields.duration.pipe(Schema.annotateEncoded({ description: 'Milliseconds of recording, returned as key frames' }))),
-        frames: Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Maximum key frames, 1 the last state' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(PAGES.keyFrames))),
+        frames: Schema.optionalKey(Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Maximum key frames, 1 the last state' })),
         into: Schema.optionalKey(Movie.pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
     }).check(
-        Schema.makeFilter(({ of, id, in: within, space, annotations = false, text = false, duration, into }) =>
+        Schema.makeFilter(({ of, id, in: within, space, annotations = false, text = false, duration, frames, into }) =>
             refusals({
                 annotations: annotations && isIdentified(of) && `not taken with ${identified}`,
                 text: text && isObject(of) && 'not taken with of:"object"',
                 duration: duration !== undefined && (annotations || text || isObject(of)) && `not taken with ${DISJUNCTION.format(['annotations', 'text', ...(objects ? ['of:"object"'] : [])])}`,
-                into: into !== undefined && duration === undefined && 'takes duration',
+                ...(duration === undefined && { frames: frames !== undefined && 'takes duration', into: into !== undefined && 'takes duration' }),
                 id: isIdentified(of) === (id === undefined) && `${id === undefined ? 'required with' : 'takes'} ${identified}`,
                 in: within !== undefined && !isRectangle(of) && 'takes a rectangle in of',
                 space: space !== undefined && !isRectangle(of) && 'takes a rectangle in of',
@@ -227,7 +228,7 @@ const view = Tool.make('view', {
 const inspect = Tool.make('inspect', {
     description: 'Reads or searches the target interface, or asks macOS which accessible element is at a point',
     parameters: Schema.Struct({
-        in: Schema.optionalKey(At.annotate({ description: `Window for a point hit test. For an interface read, container or control read in full: menu items, ${PAGES.rows} rows of a collection, text runs, control actions.` })),
+        in: Schema.optionalKey(At.annotate({ description: 'Window for a point hit test. For an interface read, container or control read in full: menu items, a page of the rows of a collection, text runs, control actions.' })),
         at: Schema.optionalKey(InterfaceElement.Point.annotate({ description: 'Point [x, y] to hit test. Access depends on what the application exposes through macOS Accessibility.' })),
         space: Space,
         find: Schema.optionalKey(Schema.String.annotate({ description: 'Text of labels, values, and help' })),
@@ -312,14 +313,14 @@ const diagnostics = Tool.make('diagnostics', {
     parameters: Schema.Struct({
         application: Schema.optionalKey(Schema.String.annotate({ description: 'This server when absent' })),
         since: Schema.optionalKey(AutomationRpcs.Diagnostics.payloadSchema.fields.since.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds back, at most to instance launch' }))),
-        limit: AutomationRpcs.Diagnostics.payloadSchema.fields.limit.annotate({ description: 'Maximum entries of each kind' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(50))),
+        limit: Schema.optionalKey(AutomationRpcs.Diagnostics.payloadSchema.fields.limit.annotate({ description: 'Maximum entries of each kind' })),
         find: AutomationRpcs.Diagnostics.payloadSchema.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
     }),
     success: AutomationRpcs.Diagnostics.successSchema.mapFields(
         Struct.evolve({
             reports: () => omitDefault(Schema.Array(Instance.CrashReport), []),
             samples: () => omitDefault(Schema.Array(Schema.URL), []),
-            logs: (logs) => Schema.Array(logs.value.mapFields(({ file }) => ({ file, entry: Schema.Union([LogRecord, Schema.String]) }))),
+            logs: (logs) => Schema.Array(logs.value.mapFields(Struct.evolve({ text: () => LogLine })).pipe(Schema.encodeKeys({ text: 'entry' }))),
             unreadable: () => omitDefault(Schema.Array(AutomationError.Json), []),
         }),
     ),
@@ -327,8 +328,7 @@ const diagnostics = Tool.make('diagnostics', {
 }).annotate(Tool.Readonly, true);
 
 class AutomationTools extends Toolkit.make(applications, view, inspect, clipboard, act, executeScript, diagnostics) {
-    static readonly pages = PAGES;
-    static readonly LogRecord = LogRecord;
+    static readonly Limits = Context.Reference<{ readonly longestSide: number; readonly keyFrames: number; readonly rows: number; readonly logEntries: number }>('@rasm/automation-tools/tools/Limits', { defaultValue: () => ({ longestSide: 1568, keyFrames: 6, rows: 20, logEntries: 50 }) });
     static readonly viewWithoutObjects = view.setParameters(parameters(Shown.pick(['front', 'all', 'document'])));
 }
 

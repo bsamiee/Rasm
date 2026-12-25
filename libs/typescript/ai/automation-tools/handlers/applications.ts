@@ -71,14 +71,14 @@ const open = Effect.fnUntraced(function* ({ application, documents = [], activat
     const running = Array.findFirst((yield* client.instances.get).running, ({ instance }) => isPlain && instance === application);
     const opened = yield* Option.match(running, {
         onSome: ({ instance }) => Effect.succeed({ instance, created: false, replacedOnDisk: false, failed: [], opened: Option.none<Schema.Json>() }),
-        onNone: () => client.launch({ url: row.url, documents, ...starting }, ({ instance }) => Effect.andThen(target.lease([Target.InstanceLease.cases.launching.make({ instance, name: row.name })]), Effect.ignore(claim(instance), { log: 'Warn', message: 'target not taken at launch' }))),
+        onNone: () => client.launch({ url: row.url, documents, ...starting }, ({ instance }) => Effect.andThen(target.lease([{ _tag: 'launching', instance, name: row.name }]), Effect.ignore(claim(instance), { log: 'Warn', message: 'target not taken at launch' }))),
     });
     yield* stillLatest;
     const activation = yield* activate ? client.activate({ instance: opened.instance }).pipe(AutomationError.toResult, Effect.asSome) : Effect.succeedNone;
-    const held = yield* claim(opened.instance);
-    const { live } = held;
+    const claimed = yield* claim(opened.instance);
+    const { live } = claimed;
     const states = yield* Server.use((server) => Stream.runHead(server.states(TargetState.Current)));
-    const read = yield* held.read().pipe(AutomationError.toResult);
+    const read = yield* claimed.read().pipe(AutomationError.toResult);
     const drivers = Array.countBy(Option.toArray(states).flat(), (each) => each.isTarget(live.instance));
     return {
         target: live.instance,
@@ -102,7 +102,7 @@ const close = Effect.fnUntraced(function* ({ application: named, wait = Duration
             onSome: ({ name }) => AutomationError.of({ _tag: 'notOpen' }, name, { values: Array.match(foreign, { onEmpty: () => ['not running'], onNonEmpty: ([{ url }]) => [`runs from ${url.href}, not opened by you`] }) }),
         }),
     );
-    yield* target.lease(closing.map(({ instance }) => Target.InstanceLease.cases.quitting.make({ instance })));
+    yield* target.lease(closing.map(({ instance }) => ({ _tag: 'quitting', instance })));
     const outcomes = yield* Effect.forEach(closing, ({ instance }) => client.quit({ instance, ...Struct.pick(given, ['mode']) }).pipe(Effect.timeoutOrElse({ duration: wait, orElse: () => Effect.fail(new Cause.TimeoutError(`quit unanswered in ${Duration.format(wait)}`)) }), AutomationError.toResult), {
         concurrency: 'unbounded',
     });

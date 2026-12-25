@@ -14,10 +14,6 @@ import { McpSchema } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
 import { ShownImages } from '#/shown-images';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const APPLICATION = InterfaceTree.Scope.cases.application.make({});
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Ref = typeof InterfaceElement.Ref.Type;
@@ -32,34 +28,39 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
         return Handle.use((handle) => handle.get(ApplicationInterface.Current)).pipe(Effect.map(Option.filter(({ instance }) => instance === this.live.instance)));
     }
 
-    read(scope: typeof InterfaceTree.Scope.Type = APPLICATION) {
-        return Effect.map(this.#scan(scope), ({ stated, held }) => (scope._tag === 'application' ? held : held.narrow(stated.elements)));
+    outline() {
+        return Effect.flatMap(this.last(), Option.match({ onNone: () => this.read(), onSome: Effect.succeed }));
     }
 
-    held() {
-        return Effect.flatMap(this.last(), Option.match({ onNone: () => this.read(), onSome: Effect.succeed }));
+    read(scope: typeof InterfaceTree.Scope.Type = InterfaceTree.Scope.cases.application.make({})) {
+        return Effect.map(this.#scan(scope), ({ tree, outline }) => (scope._tag === 'application' ? outline : outline.narrow(tree.elements)));
     }
 
     fill() {
         return Effect.gen({ self: this }, function* () {
-            const pages = yield* Effect.forEach(
-                Option.toArray(yield* this.last()).flatMap((last) => last.unfilled()),
+            const collections = Option.toArray(yield* this.last()).flatMap((outline) => outline.unfilled());
+            const reads = yield* Effect.forEach(
+                collections,
                 ({ ref, total = 0 }) =>
-                    this.read({ _tag: 'rows', ref, from: 0, count: Number.min(total, 200) }).pipe(
-                        Effect.map((page) => Option.match(page.get(ref), { onNone: () => 0, onSome: ({ element }) => InterfaceOutline.rows(element) })),
+                    this.#readRows(ref, total).pipe(
                         Effect.result,
                         Effect.map((read) => ({ ref, total, read })),
                     ),
                 { concurrency: 4 },
             );
+            const filled = reads.filter(({ read }) => Result.isSuccess(read)).map(Struct.get('ref'));
             yield* Handle.use((handle) =>
                 handle.update(
                     ApplicationInterface.Current,
-                    Option.map((held) => held.fill(pages.filter(({ read }) => Result.isSuccess(read)).map(Struct.get('ref')))),
+                    Option.map((outline) => outline.fill(filled)),
                 ),
             );
-            return pages;
+            return reads;
         });
+    }
+
+    #readRows(ref: Ref, total: number) {
+        return Effect.map(this.read({ _tag: 'rows', ref, from: 0, count: Number.min(total, 200) }), (page) => Option.match(page.get(ref), { onNone: () => 0, onSome: ({ element }) => InterfaceOutline.rows(element) }));
     }
 
     #scan(scope: typeof InterfaceTree.Scope.Type) {
@@ -68,41 +69,39 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
             const { instance } = live;
             const [client, maps, handle] = yield* Effect.all([AutomationClient, InterfaceMaps, Handle]);
             const [map, last, linkedSource] = yield* Effect.all([maps.use(live, Struct.get('present')), this.last(), source], { concurrency: 'unbounded' });
-            const whole = scope._tag === 'application';
+            const isWhole = scope._tag === 'application';
             const within = 'ref' in scope && scope._tag !== 'text' ? Option.flatMap(last, ({ sourcePaths }) => HashMap.get(sourcePaths, scope.ref)) : Option.none();
-            const linked = whole || Option.isSome(within) ? linkedSource : Option.none();
-            const scopes = [...(whole || Option.isNone(linked) ? [scope] : []), ...(whole ? [InterfaceTree.Scope.cases.menus.make({})] : [])];
-            const [accessible = { sequence: Option.match(last, { onNone: () => 0, onSome: ({ tree }) => tree.sequence }), elements: [] }, ...menus] = yield* Effect.forEach(
+            const linked = isWhole || Option.isSome(within) ? linkedSource : Option.none();
+            const scopes: readonly (typeof InterfaceTree.Scope.Type)[] = [...(isWhole || Option.isNone(linked) ? [scope] : []), ...(isWhole ? [{ _tag: 'menus' as const }] : [])];
+            const [accessible = { sequence: Option.match(last, { onNone: () => 0, onSome: Struct.get('sequence') }), elements: [] }, ...menus] = yield* Effect.forEach(
                 scopes,
                 (each) => client.interface({ instance, scope: each, ...(each._tag === 'application' && map.known.pipe(Option.bindTo('known'), Option.getOrUndefined)) }),
                 { concurrency: 'unbounded' },
             );
-            const stating = yield* linked.pipe(
+            const description = yield* linked.pipe(
                 Option.map(({ describe }) => describe({ ...within.pipe(Option.bindTo('within'), Option.getOrUndefined) })),
                 Effect.transposeOption,
             );
-            const { model, sourcePaths } = yield* Option.match(stating, {
+            const { model, sourcePaths } = yield* Option.match(description, {
                 onNone: () => Effect.succeed({ model: accessible, sourcePaths: HashMap.empty<Ref, typeof InterfaceDescription.LocatorPath.Type>() }),
                 onSome: (described) =>
                     Effect.flatMap(
-                        maps.use(live, ({ modify }) => modify((held) => held.learn(described))),
+                        maps.use(live, ({ modify }) => modify((known) => known.learn(described))),
                         (learned) => InterfaceDescription.compose(accessible, learned, (locators) => client.intern({ instance, locators })),
                     ),
             });
-            yield* maps.use(live, ({ update }) => update((held) => held.observePointer(model.pointer)));
-            const stated = { ...model, elements: Array.unionWith(model.elements, menus.flatMap(Struct.get('elements')), (left, right) => left.ref === right.ref) };
-            return {
-                stated,
-                held: yield* handle.modify(ApplicationInterface.Current, (state) => {
-                    const merged = state
-                        .pipe(
-                            Option.filter((prior) => prior.instance === instance),
-                            Option.getOrElse(() => InterfaceOutline.make({ instance, map })),
-                        )
-                        .merge(stated, scope, { map, sourcePaths });
-                    return [merged, Option.some(merged)] as const;
-                }),
-            };
+            yield* maps.use(live, ({ update }) => update((known) => known.observePointer(model.pointer)));
+            const tree = { ...model, elements: Array.unionWith(model.elements, menus.flatMap(Struct.get('elements')), (left, right) => left.ref === right.ref) };
+            const outline = yield* handle.modify(ApplicationInterface.Current, (current) => {
+                const merged = current
+                    .pipe(
+                        Option.filter((prior) => prior.instance === instance),
+                        Option.getOrElse(() => InterfaceOutline.make({ instance, map })),
+                    )
+                    .merge(tree, scope, { map, sourcePaths });
+                return [merged, Option.some(merged)] as const;
+            });
+            return { tree, outline };
         });
     }
 
@@ -112,51 +111,43 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
         const isMissing = Result.match(read.resolve(path), { onFailure: Function.constTrue, onSuccess: InterfaceOutline.isUnopenedMenuItem });
         return Effect.reduce(
             isMissing ? Array.dropRight(InterfaceOutline.segments(path), 1) : [],
-            () => ({ index: read, above: Array.empty<string>() }),
-            ({ index, above }, segment) =>
-                Option.match(index.unreadOpener(segment, above), {
-                    onNone: () => Effect.succeed(index),
-                    onSome: ({ element: { ref } }) =>
-                        this.#scan({ _tag: 'menu', ref }).pipe(
-                            Effect.map(Struct.get('held')),
-                            Effect.catchFilter(Filter.reason('AutomationError', 'notOpen'), () => Effect.succeed(index)),
-                        ),
-                }).pipe(Effect.map((expanded) => ({ index: expanded, above: [...above, segment] }))),
-        ).pipe(Effect.map(Struct.get('index')));
+            () => ({ outline: read, above: Array.empty<string>() }),
+            ({ outline, above }, segment) => Option.match(outline.unreadOpener(segment, above), { onNone: () => Effect.succeed(outline), onSome: ({ element: { ref } }) => this.#open({ _tag: 'menu', ref }, outline) }).pipe(Effect.map((expanded) => ({ outline: expanded, above: [...above, segment] }))),
+        ).pipe(Effect.map(Struct.get('outline')));
     }
 
     resolve(at: Ref | string) {
         return Effect.flatMap(this.last(), (last) =>
             last.pipe(
-                Option.flatMap((held) => Result.getSuccess(held.resolve(at))),
+                Option.flatMap((outline) => Result.getSuccess(outline.resolve(at))),
                 Option.filter(({ live }) => live),
                 Option.match({ onSome: Effect.succeed, onNone: () => (Predicate.isNumber(at) ? this.#seek(at, last) : this.#follow(at)) }),
             ),
         );
     }
 
+    #open(scope: typeof InterfaceTree.Scope.Type, before: InterfaceOutline) {
+        return this.#scan(scope).pipe(
+            Effect.map(Struct.get('outline')),
+            Effect.catchFilter(Filter.reason('AutomationError', 'notOpen'), () => Effect.succeed(before)),
+        );
+    }
+
     #seek(ref: Ref, last: Option.Option<InterfaceOutline>) {
         const lapsed = Option.gen(function* () {
-            const held = yield* last;
-            const { node } = yield* HashMap.get(held.unvisited, ref);
-            return { held, container: Array.lastNonEmpty(node.containers).ref };
+            const outline = yield* last;
+            const { node } = yield* HashMap.get(outline.unvisited, ref);
+            return { outline, container: Array.lastNonEmpty(node.containers).ref };
         });
-        return Option.match(lapsed, {
-            onNone: () => this.read(),
-            onSome: ({ held, container }) =>
-                this.#scan({ _tag: 'container', ref: container }).pipe(
-                    Effect.map(Struct.get('held')),
-                    Effect.catchFilter(Filter.reason('AutomationError', 'notOpen'), () => Effect.succeed(held)),
-                ),
-        }).pipe(Effect.flatMap((index) => Effect.fromResult(index.resolve(ref))));
+        return Option.match(lapsed, { onNone: () => this.read(), onSome: ({ outline, container }) => this.#open({ _tag: 'container', ref: container }, outline) }).pipe(Effect.flatMap((outline) => Effect.fromResult(outline.resolve(ref))));
     }
 
     #follow(path: string) {
         return Effect.gen({ self: this }, function* () {
-            const index = yield* this.read();
-            const expanded = Result.orElse((yield* this.expand(index, path)).resolve(path), () => index.resolve(path));
-            const pages = Result.isFailure(expanded) ? yield* this.fill() : [];
-            const filled = Array.isReadonlyArrayNonEmpty(pages) ? yield* this.last() : Option.none();
+            const outline = yield* this.read();
+            const expanded = Result.orElse((yield* this.expand(outline, path)).resolve(path), () => outline.resolve(path));
+            const reads = Result.isFailure(expanded) ? yield* this.fill() : [];
+            const filled = Array.isReadonlyArrayNonEmpty(reads) ? yield* this.last() : Option.none();
             return yield* filled.pipe(Option.match({ onNone: () => expanded, onSome: (now) => now.resolve(path) }), Effect.fromResult);
         });
     }
@@ -167,25 +158,22 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
     }
 
     screenPointOf({ state, within, space }: { readonly state: Instance['state']; readonly within: Ref | string | undefined; readonly space?: string | undefined }) {
-        return Effect.gen({ self: this }, function* () {
-            const { instance } = this.live;
-            const window = yield* Option.fromUndefinedOr(within).pipe(
-                Option.map((at) =>
-                    Option.match(
-                        Array.findFirst(Instance.windows(state), ({ number }) => number === at),
-                        {
-                            onSome: ({ number }) => Effect.succeed(number),
-                            onNone: () =>
-                                this.resolve(at).pipe(
-                                    Effect.map((node) => (node.live ? node.containers.findLast((each) => each.window !== undefined)?.window : undefined)),
-                                    Effect.filterOrFail(Predicate.isNumber, () => McpSchema.InvalidParams.make({ message: `No live window for ${at}` })),
-                                ),
-                        },
-                    ),
-                ),
-                Effect.transposeOption,
+        const windowOf = (at: Ref | string) =>
+            Option.match(
+                Array.findFirst(Instance.windows(state), ({ number }) => number === at),
+                {
+                    onSome: ({ number }) => Effect.succeed(number),
+                    onNone: () =>
+                        this.resolve(at).pipe(
+                            Effect.map((node) => (node.live ? node.containers.findLast((each) => each.window !== undefined)?.window : undefined)),
+                            Effect.filterOrFail(Predicate.isNumber, () => McpSchema.InvalidParams.make({ message: `No live window for ${at}` })),
+                        ),
+                },
             );
-            return (yield* Handle.use((handle) => handle.get(ShownImages.Current))).screenPointOf({ instance, state }, { window, space });
+        return Effect.gen({ self: this }, function* () {
+            const window = yield* Option.fromUndefinedOr(within).pipe(Option.map(windowOf), Effect.transposeOption);
+            const shown = yield* Handle.use((handle) => handle.get(ShownImages.Current));
+            return shown.screenPointOf({ instance: this.live.instance, state }, { window, space });
         });
     }
 
@@ -199,7 +187,7 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
                 ? Handle.use((handle) =>
                       handle.update(
                           ApplicationInterface.Current,
-                          Option.map((held) => (held.instance === instance ? new InterfaceOutline({ ...held, interned: HashMap.setMany(held.interned, interned) }) : held)),
+                          Option.map((outline) => (outline.instance === instance ? new InterfaceOutline({ ...outline, interned: HashMap.setMany(outline.interned, interned) }) : outline)),
                       ),
                   )
                 : Effect.void;

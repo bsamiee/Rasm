@@ -19,7 +19,6 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     leases: Schema.Array(InstanceLease).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]), { encodingStrategy: 'omit' })),
     opened: Schema.HashSet(Id),
 }) {
-    static readonly InstanceLease = InstanceLease;
     static readonly Current = Context.Reference<TargetState>('@rasm/automation-tools/target-state/Current', { defaultValue: () => new TargetState({ target: Option.none(), named: Option.none(), attached: HashSet.empty(), seen: HashMap.empty(), departed: HashMap.empty(), leases: [], opened: HashSet.empty() }) });
 
     // --- [READS]
@@ -42,7 +41,7 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     }
 
     isQuitting(instance: Id) {
-        return this.leases.some(Equal.equals(InstanceLease.cases.quitting.make({ instance })));
+        return this.leases.some((lease) => lease._tag === 'quitting' && lease.instance === instance);
     }
 
     bundleOf(given: string) {

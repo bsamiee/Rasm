@@ -38,6 +38,7 @@ it.effect.each([
     { given: { text: true, of: 'object', id: 'rectangle' }, refusal: 'not taken with of:"object"\n  at ["text"]' },
     { given: { annotations: true, of: 'document', id: 'file:///synthetic/board.sketch' }, refusal: 'not taken with of:"document" or of:"object"\n  at ["annotations"]' },
     { given: { into: 'file:///synthetic/recording.mov' }, refusal: 'takes duration\n  at ["into"]' },
+    { given: { frames: 2 }, refusal: 'takes duration\n  at ["frames"]' },
     { given: { of: 'document' }, refusal: 'required with of:"document" or of:"object"\n  at ["id"]' },
     { given: { of: 'object' }, refusal: 'required with of:"document" or of:"object"\n  at ["id"]' },
     { given: { id: 'file:///synthetic/board.sketch' }, refusal: 'takes of:"document" or of:"object"\n  at ["id"]' },

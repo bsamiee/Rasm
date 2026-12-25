@@ -9,7 +9,7 @@ import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, Context, Effect, Equal, Fiber, Function, HashMap, HashSet, Layer, Number, Option, Predicate, PubSub, RcMap, Record, Result, Schema, Semaphore, Stream, Struct } from 'effect';
+import { Array, Context, Effect, Equal, Fiber, Function, HashMap, HashSet, Layer, Match, Number, Option, Predicate, PubSub, RcMap, Record, Result, Schema, Semaphore, Stream, Struct } from 'effect';
 import { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
 import { TargetState } from '#/target-state';
@@ -19,7 +19,7 @@ import { TargetState } from '#/target-state';
 type Id = Instance['instance'];
 type Application = typeof ApplicationCatalog.Application.Type;
 
-const { Current, InstanceLease } = TargetState;
+const { Current } = TargetState;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,6 +32,18 @@ const current = Handle.use((handle) => handle.get(Current));
 const change = (step: (state: TargetState) => TargetState) => Handle.use((handle) => handle.update(Current, step));
 
 const endOf = (application: string, seen: Option.Option<Instance>, prompt?: Pick<Extract<InstanceEvent['change'], { readonly _tag: 'prompting' }>, 'container'>) => Effect.orDie(encodeEnd({ application, ...prompt, ...seen.pipe(Option.map(Struct.pick(['state'])), Option.getOrUndefined) }));
+
+const refuseTarget = (state: TargetState, instances: Instances, listed: Record.ReadonlyRecord<string, Application>) => {
+    const { target, named } = state;
+    const last = Option.flatMap(Option.firstSomeOf([Option.map(target, Struct.get('bundle')), named]), (bundle) => Record.get(listed, bundle));
+    const present = instances.rows.filter(({ state: shown }) => hasPresence(shown)).flatMap(({ url }) => Option.toArray(Record.get(listed, url.href)));
+    const showing = Array.dedupe(present.filter(({ drivenBy }) => Option.isNone(drivenBy)).map(Struct.get('name')));
+    const statusOf = (application: Application) => Option.match(Array.head(state.matching(instances, application).matched), { onNone: () => 'not running', onSome: ({ state: seen }) => (seen._tag === 'failed' ? seen.failure.message : seen._tag) });
+    return Option.match(last, {
+        onNone: () => AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications open', ...(Array.isReadonlyArrayNonEmpty(showing) && { showing }) }, 'handle'),
+        onSome: (application) => AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications open', status: statusOf(application) }, application.name),
+    });
+};
 
 // --- [LISTING]
 
@@ -105,10 +117,10 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
         const open = (application: Application, live: typeof Instance.Watched.Type) => Effect.map(Effect.cached(source(application)), (cached) => new ApplicationInterface({ application, live, source: cached }));
         const attach = <E, R>(lookup: (given: string, prefer?: HashSet.HashSet<string>) => Effect.Effect<Application, E, R>) =>
             Effect.fnUntraced(function* (given: string) {
-                const held = yield* current;
+                const before = yield* current;
                 const row = yield* lookup(
-                    Option.getOrElse(held.bundleOf(given), () => given),
-                    held.attached,
+                    Option.getOrElse(before.bundleOf(given), () => given),
+                    before.attached,
                 );
                 const instances = yield* client.instances.get;
                 yield* change((state) => {
@@ -143,7 +155,7 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
             );
             const listed = (instance: Id) => Stream.dropWhile(client.follow(instance), Option.isNone);
             const early = taken.flatMap(
-                InstanceLease.match({
+                Match.typeTags<TargetState['leases'][number]>()({
                     using: Array.empty<ReturnType<typeof endsOf>>,
                     launching: ({ instance, name }) => [endsOf(name, instance, listed(instance))],
                     quitting: ({ instance }) => Option.toArray(instances.get(instance)).map(({ name, identifier }) => endsOf(name ?? identifier, instance, Stream.takeWhile(listed(instance), Option.exists(Instance.isAlive)))),
@@ -159,24 +171,10 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
             current: Effect.gen(function* () {
                 const [state, instances, listed] = yield* Effect.all([current, client.instances.get, catalog.byBundle]);
                 const found = Option.flatMap(state.target, ({ bundle, instance }) => Option.all({ application: Record.get(listed, bundle), seen: Option.filter(instances.get(instance), Instance.isAlive) }));
-                const last = Option.flatMap(Option.firstSomeOf([Option.map(state.target, Struct.get('bundle')), state.named]), (bundle) => Record.get(listed, bundle));
-                const { application, seen } = yield* Effect.fromOption(found, () =>
-                    Option.match(last, {
-                        onNone: () => {
-                            const present = instances.rows.filter((each) => hasPresence(each.state)).flatMap(({ url }) => Option.toArray(Record.get(listed, url.href)));
-                            const names = Array.dedupe(present.filter(({ drivenBy }) => Option.isNone(drivenBy)).map(Struct.get('name')));
-                            return AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications open', ...(Array.isReadonlyArrayNonEmpty(names) && { showing: names }) }, 'handle');
-                        },
-                        onSome: (named) => {
-                            const [matched] = state.matching(instances, named).matched;
-                            const status = matched?.state._tag === 'failed' ? matched.state.failure.message : (matched?.state._tag ?? 'not running');
-                            return AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications open', status }, named.name);
-                        },
-                    }),
-                );
+                const { application, seen } = yield* Effect.fromOption(found, () => refuseTarget(state, instances, listed));
                 const { instance } = seen;
                 const live = isWatched(seen) ? seen : yield* Effect.raceFirst(watchActively(instance), Effect.andThen(client.exit(instance), AutomationToolsError.of({ _tag: 'WatchEnded' }, instance)));
-                yield* lease([InstanceLease.cases.using.make({ instance })]);
+                yield* lease([{ _tag: 'using', instance }]);
                 return yield* open(application, live);
             }),
             held: Effect.gen(function* () {
@@ -208,7 +206,6 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
         };
     }),
 }) {
-    static readonly InstanceLease = InstanceLease;
     static readonly layer = (options?: Parameters<typeof Target.make>[0]) => Layer.effect(Target, Target.make(options));
 }
 

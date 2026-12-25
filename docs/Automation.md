@@ -7,6 +7,9 @@ Rasad and Atelier read and drive macOS applications through Accessibility action
 Rasad and Atelier share an automation server. Each product supplies an entry point and instructions, passing its application scripts, object renders, logs and interface descriptions to `AutomationToolkit.layer`.
 
 - `AutomationToolkit.serve` starts a product from its launch agent, and `program` starts one from a terminal or an MCP client over stdio
+- `AutomationTools.Limits` holds what an answer returns where a call names no number, and each server flag changes one limit
+- `--longest-side` defaults to 1568 pixels, the longest side every Claude model reads unscaled
+- `--key-frames`, `--rows` and `--log-entries` bound a recording, one read of a collection, and `diagnostics`
 - `AutomationToolkit.layerNoDeps` adds the tools, or those named in `tools`, to any other MCP server
 - Tools of a product act on the application an agent chose through the `Target` service the layer provides
 
