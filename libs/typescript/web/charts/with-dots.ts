@@ -38,8 +38,8 @@ const withDots = <D, X extends ChartValue, Y extends ChartValue, SX extends Char
     redraw(mark, ({ mapSiblings, pointsOf, render, surface }) =>
         mapSiblings(render(surface), (siblings) => {
             const [dots, others] = Array.partition(siblings, (node) => (node.kind === 'dot' ? Result.succeed(node) : Result.fail(node)));
-            const drawn = options.sparseOpacity === undefined ? dots : fadeCrowded(dots, options.sparseOpacity);
-            return [...others, ...drawn.map((dot) => UndefinedOr.match(options.symbol?.(pointsOf(dot)[0]), { onUndefined: () => dot, onDefined: (type) => drawSymbol(dot, type) }))];
+            const visibleDots = options.sparseOpacity === undefined ? dots : fadeCrowded(dots, options.sparseOpacity);
+            return [...others, ...visibleDots.map((dot) => UndefinedOr.match(options.symbol?.(pointsOf(dot)[0]), { onUndefined: () => dot, onDefined: (type) => drawSymbol(dot, type) }))];
         }),
     );
 

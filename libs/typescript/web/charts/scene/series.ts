@@ -23,9 +23,9 @@ class SceneSeries {
     readonly legend: readonly { readonly key: string; readonly value: ChartKey | undefined; readonly color: string }[];
 
     readonly samples = Function.memoize((nodes: readonly SceneNode[]): ReadonlyMap<string, readonly SceneNode[]> => {
-        const drawn = SceneSeries.unitsOf(nodes).filter(({ kind }) => kind !== 'label');
-        const named = Array.groupBy(drawn, (unit) => this.ofNode(unit) ?? '');
-        return new Map(Object.entries(named).map(([name, units]) => [name, Object.values(Array.groupBy(units, ({ kind }) => kind)).map((alike) => Array.max(alike, byOpacity))]));
+        const shapes = SceneSeries.unitsOf(nodes).filter(({ kind }) => kind !== 'label');
+        const shapesByName = Array.groupBy(shapes, (unit) => this.ofNode(unit) ?? '');
+        return new Map(Object.entries(shapesByName).map(([name, units]) => [name, Object.values(Array.groupBy(units, ({ kind }) => kind)).map((alike) => Array.max(alike, byOpacity))]));
     });
 
     constructor({ domain, range, thresholds, map, kind = 'categorical' }: ResolvedColorScale) {

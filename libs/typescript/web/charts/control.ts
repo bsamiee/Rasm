@@ -17,9 +17,9 @@ const Zoom = Schema.Struct({ wheelSpeed: Schema.optionalKey(Schema.Finite.check(
 
 const messages = {
     Measured: { width: Schema.Finite, height: Schema.Finite, font: Font },
-    Shown: { shown: Schema.Boolean },
+    Shown: { isOnScreen: Schema.Boolean },
     Moved: { event: Move.Event },
-    Pressed: { at: ChartInspection.Position },
+    Pressed: { position: ChartInspection.Position },
     Unfocused: {},
     Zoomed: { origin: ChartInspection.Position, delta: ChartInspection.Position, factor: Schema.Finite, ended: Schema.Boolean },
     Reset: {},
@@ -66,12 +66,12 @@ const ChartControl = Object.assign(
                     Stream.filter(({ width, height }) => width > 0 && height > 0),
                     Stream.map((layout) => Message.Measured(layout)),
                 ),
-                HtmlMount.onScreen(node, {}).pipe(Stream.map((shown) => Message.Shown({ shown }))),
+                HtmlMount.onScreen(node, {}).pipe(Stream.map((isOnScreen) => Message.Shown({ isOnScreen }))),
                 Move.stream(node, move(args), Stream.map(changes, move)).pipe(Stream.map((event) => Message.Moved({ event }))),
                 Stream.fromEventListener<PointerEvent>(node, 'click').pipe(
                     Stream.map(({ clientX, clientY }) => {
                         const { x, y } = space.fromClient().transformPoint({ x: clientX, y: clientY });
-                        return Message.Pressed({ at: { x, y } });
+                        return Message.Pressed({ position: { x, y } });
                     }),
                 ),
                 Stream.fromEventListener(node, 'blur').pipe(

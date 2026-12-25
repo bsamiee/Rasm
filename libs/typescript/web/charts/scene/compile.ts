@@ -44,8 +44,8 @@ type Style = Partial<Parameters<ChartTextMeasurer>[1]> & { readonly fontSize: nu
 const isCallable = (value: unknown): value is () => unknown => Predicate.isFunction(value);
 
 const baseOf = (scale: unknown) => {
-    const made = isCallable(scale) && !('copy' in scale) ? scale() : scale;
-    return Predicate.hasProperty(made, 'base') && isCallable(made.base) ? [globalThis.Number(made.base())] : [];
+    const instance = isCallable(scale) && !('copy' in scale) ? scale() : scale;
+    return Predicate.hasProperty(instance, 'base') && isCallable(instance.base) ? [globalThis.Number(instance.base())] : [];
 };
 
 const nearestZero = (values: readonly unknown[]) => Array.sortWith(values.map(globalThis.Number), Math.abs, Number.Order).find((value) => value !== 0) ?? 1;
@@ -58,21 +58,21 @@ const powerBelow = (values: readonly unknown[], base: number) => {
 const widthOf = (positions: readonly number[]) => {
     const sorted = Array.sort(new Set(positions), Number.Order);
     const distances = Array.zip(sorted, sorted.slice(1)).map(([before, after]) => after - before);
-    const apart = distances.filter((distance) => distance > Number.ReducerMax.combineAll(distances) / SAME_PLACE);
-    return apart.length === distances.length ? 0 : Number.ReducerMin.combineAll(apart) * BAR_SHARE;
+    const separations = distances.filter((distance) => distance > Number.ReducerMax.combineAll(distances) / SAME_PLACE);
+    return separations.length === distances.length ? 0 : Number.ReducerMin.combineAll(separations) * BAR_SHARE;
 };
 
 const viewOf = (channels: InitializedMark['channels'], { chart, surface, scales }: MarkRenderContext, clip = false): ChartBounds | undefined => {
-    const along = (axis: 'x' | 'y') => {
+    const extentOn = (axis: 'x' | 'y') => {
         const { scale: id = '', values = [] } = channels[axis] ?? {};
         const { [id]: scale } = scales;
         const start = chart[axis] - (scale?.viewport?.translate ?? 0);
         const end = start + chart[LENGTH[axis]];
-        const cuts = scale !== undefined && (clip || values.map(scale.map).some((at) => Math.abs(at - Number.clamp(at, { minimum: start, maximum: end })) > EDGE));
+        const cuts = scale !== undefined && (clip || values.map(scale.map).some((position) => Math.abs(position - Number.clamp(position, { minimum: start, maximum: end })) > EDGE));
         return cuts ? { cuts, start, length: end - start } : { cuts, start: surface[axis], length: surface[LENGTH[axis]] };
     };
-    const x = along('x');
-    const y = along('y');
+    const x = extentOn('x');
+    const y = extentOn('y');
     return x.cuts || y.cuts ? { x: x.start, y: y.start, width: x.length, height: y.length } : undefined;
 };
 
@@ -85,7 +85,7 @@ const placeMark = (mark: StaticChartDefinition['marks'][number], { clip, scales 
             const base = logarithmic.get(channel.scale ?? '');
             return base === undefined ? channel : { ...channel, includeZero: false, values: [...channel.values.filter((value) => value !== 0), ...(channel.includeZero === true ? [powerBelow(channel.values, base)] : [])] };
         });
-        const placed = (draw: typeof render) => (surface: MarkRenderContext) => {
+        const renderInView = (draw: typeof render) => (surface: MarkRenderContext) => {
             const grounded = Record.map(surface.scales, (scale) => {
                 const ground = logarithmic.has(scale.id) ? nearestZero(scale.domain) : 0;
                 const values = Record.values(channels).flatMap((channel) => (channel.scale === scale.id ? channel.values : []));
@@ -103,9 +103,9 @@ const placeMark = (mark: StaticChartDefinition['marks'][number], { clip, scales 
         };
         const layout = (resolve: NonNullable<typeof resolveLayout>) => (surface: MarkResolvedLayoutContext) => {
             const { render: draw, ...resolved } = resolve(surface);
-            return { ...resolved, render: placed(draw) };
+            return { ...resolved, render: renderInView(draw) };
         };
-        return { ...initialized, channels, render: placed(render), ...(resolveLayout !== undefined && { resolveLayout: layout(resolveLayout) }) };
+        return { ...initialized, channels, render: renderInView(render), ...(resolveLayout !== undefined && { resolveLayout: layout(resolveLayout) }) };
     },
 });
 
@@ -114,7 +114,7 @@ const placeMark = (mark: StaticChartDefinition['marks'][number], { clip, scales 
 const reachOf = (node: SceneNode, axis: 'x' | 'y'): readonly number[] =>
     Match.value(node).pipe(
         Match.discriminatorsExhaustive('kind')({
-            group: ({ children, translateX = 0, translateY = 0 }) => children.flatMap((child) => reachOf(child, axis)).map((at) => at + { x: translateX, y: translateY }[axis]),
+            group: ({ children, translateX = 0, translateY = 0 }) => children.flatMap((child) => reachOf(child, axis)).map((position) => position + { x: translateX, y: translateY }[axis]),
             rule: (rule) => [rule[`${axis}1`], rule[`${axis}2`]],
             polyline: ({ points }) => points.map(([x, y]) => ({ x, y })[axis]),
             area: ({ points }) => points.map(([x, y]) => ({ x, y })[axis]),
@@ -135,10 +135,10 @@ const spillOf = (unit: SceneNode): number => {
     );
 };
 
-const isWithin = ({ x, y, width, height }: ChartBounds, along: (axis: 'x' | 'y') => readonly number[]) =>
+const isWithin = ({ x, y, width, height }: ChartBounds, extentOn: (axis: 'x' | 'y') => readonly number[]) =>
     Record.every({ x: [x, x + width], y: [y, y + height] } as const, ([start, end], axis) => {
-        const reach = along(axis);
-        return reach.some((at) => at >= start) && reach.some((at) => at <= end);
+        const reach = extentOn(axis);
+        return reach.some((position) => position >= start) && reach.some((position) => position <= end);
     });
 
 const trimGroup = ({ clip, ...group }: SceneGroup, chart: ChartBounds): readonly SceneNode[] => (group.focus !== undefined || clip === undefined || clip === chart ? [{ ...group, children: group.focus === undefined ? trim(group.children, chart) : group.children }] : cutGroup(group, clip));
@@ -157,14 +157,14 @@ const trim = (nodes: readonly SceneNode[], chart: ChartBounds): readonly SceneNo
 
 const reader = Function.memoize((format: Format) => {
     const { timeZone, calendar, locale } = new Intl.DateTimeFormat(format.locales, format.dateTimeFormat).resolvedOptions();
-    const stated = Object.keys(format.dateTimeFormat ?? {}).some((option) => !SETTINGS.has(option));
+    const hasDateFields = Object.keys(format.dateTimeFormat ?? {}).some((option) => !SETTINGS.has(option));
     const text = Match.type<ChartValue>().pipe(
         Match.when(Match.string, (value) => value),
         Match.when(Match.number, (value) => format.number(value)),
         Match.orElse((value) => {
-            const at = Temporal.Instant.fromEpochMilliseconds(value.getTime());
-            const zoned = at.toZonedDateTimeISO(timeZone);
-            return format.date(at, stated ? undefined : { dateStyle: 'medium', ...(!zoned.equals(zoned.startOfDay()) && { timeStyle: 'medium' }) });
+            const instant = Temporal.Instant.fromEpochMilliseconds(value.getTime());
+            const zoned = instant.toZonedDateTimeISO(timeZone);
+            return format.date(instant, hasDateFields ? undefined : { dateStyle: 'medium', ...(!zoned.equals(zoned.startOfDay()) && { timeStyle: 'medium' }) });
         }),
     );
     return { text, zone: { timeZone, calendar, firstDay: new Intl.Locale(locale).getWeekInfo().firstDay } };
@@ -237,8 +237,7 @@ const linesOf = (label: SceneLabel, leading: number): readonly SceneNode[] => {
 
 const same = (value: ChartValue) => (Predicate.isDate(value) ? value.getTime() : value);
 
-const leavesOf = <Kind extends SceneNode['kind']>(nodes: readonly SceneNode[], kind: Kind): readonly Extract<SceneNode, { kind: Kind }>[] =>
-    nodes.flatMap((node) => (node.kind === 'group' ? leavesOf(node.focus === undefined ? node.children : [], kind) : [node].filter((leaf): leaf is Extract<typeof node, { kind: Kind }> => leaf.kind === kind)));
+const leavesOf = <Kind extends SceneNode['kind']>(nodes: readonly SceneNode[], kind: Kind) => SceneSeries.leavesOf(nodes).filter((leaf): leaf is Extract<typeof leaf, { kind: Kind }> => leaf.kind === kind);
 
 const orderOf = ({ domain }: ResolvedScale, points: readonly ChartPoint[], value: 'xValue' | 'yValue'): Changes => {
     const places = new Map(domain.map((entry, place) => [same(entry), place]));
@@ -268,16 +267,16 @@ const roomOf = ({ domain, map }: ResolvedScale, edges: readonly number[]): Chang
     return before + after < 1 || !(unit > 0) ? {} : { room: [before * unit, after * unit] as const };
 };
 
-const apartOf = ({ nodes, chart }: ChartScene, measure: (label: SceneLabel) => ChartBounds) => {
+const separateLabels = ({ nodes, chart }: ChartScene, measure: (label: SceneLabel) => ChartBounds) => {
     const [, shifts] = Array.mapAccum(
         leavesOf(nodes, 'label').filter(({ key }) => key.startsWith('reference-')),
         Array.empty<ChartBounds>(),
-        (placed, label) => {
+        (placedBoxes, label) => {
             const box = measure(label);
             const inward = box.y + box.height / 2 < chart.y + chart.height / 2 ? box.height : -box.height;
-            const rows = Array.makeBy(2 * placed.length + 1, (row) => ({ ...box, y: box.y + row * inward }));
-            const free = rows.find((row) => placed.every((other) => row.x + row.width <= other.x || other.x + other.width <= row.x || row.y + row.height <= other.y || other.y + other.height <= row.y)) ?? box;
-            return [[...placed, free], [label.key, free.y - box.y] as const];
+            const rows = Array.makeBy(2 * placedBoxes.length + 1, (row) => ({ ...box, y: box.y + row * inward }));
+            const free = rows.find((row) => placedBoxes.every((other) => row.x + row.width <= other.x || other.x + other.width <= row.x || row.y + row.height <= other.y || other.y + other.height <= row.y)) ?? box;
+            return [[...placedBoxes, free], [label.key, free.y - box.y] as const];
         },
     );
     return new Map(shifts);
@@ -287,8 +286,8 @@ const speak = (axis: SceneFocusGuideAxis, ticks: ResolvedScale['ticks'], text: (
     const { label } = axis;
     const native = (value: ChartValue) => [undefined, Predicate.isDate(value) ? value.toLocaleDateString() : String(value), ticks.find((tick) => same(tick.value) === same(value))?.label];
     const format = (value: ChartValue) => {
-        const given = label?.format?.(value);
-        return given === undefined || native(value).includes(given) ? text(value) : given;
+        const customText = label?.format?.(value);
+        return customText === undefined || native(value).includes(customText) ? text(value) : customText;
     };
     return label === undefined ? axis : { ...axis, label: { ...label, format } };
 };
@@ -313,8 +312,8 @@ const compileScene = <D, X extends ChartValue, Y extends ChartValue>(
     { hidden = [], live = false, over }: { readonly hidden?: readonly string[]; readonly live?: boolean; readonly over?: (scales: StaticChartDefinition['scales']) => StaticChartDefinition['scales'] } = {},
 ) => {
     const defaultTheme = { ...defaultChartTheme, foreground: theme.foreground, muted: theme.muted, grid: theme.grid, background: 'transparent', palette: theme.categorical };
-    const stated = isResponsiveChartDefinition(source) ? { ...source, ...source.chart({ width, height, defaultTheme }) } : source;
-    const definition = over === undefined ? stated : { ...stated, clip: true, scales: over(stated.scales) };
+    const resolvedDefinition = isResponsiveChartDefinition(source) ? { ...source, ...source.chart({ width, height, defaultTheme }) } : source;
+    const definition = over === undefined ? resolvedDefinition : { ...resolvedDefinition, clip: true, scales: over(resolvedDefinition.scales) };
     const { text, zone } = reader(format);
     const { leading, measureText } = ruler(font);
     const initialized = definition.marks.map((mark, markIndex) => placeMark(mark, definition).initialize({ markIndex }));
@@ -323,10 +322,10 @@ const compileScene = <D, X extends ChartValue, Y extends ChartValue>(
     const facts = Record.map(Record.getSomes(Record.map(definition.scales, Option.fromNullOr)), (options, id) => {
         const channel = options.channel ?? (id === 'y' ? 'y' : 'x');
         const side = options.side ?? ({ x: 'bottom', y: 'left' } as const)[channel];
-        const { length, across } = { x: { length: width, across: height }, y: { length: height, across: width } }[channel];
+        const { length, crossLength } = { x: { length: width, crossLength: height }, y: { length: height, crossLength: width } }[channel];
         const label = options.axis === false ? undefined : options.axis?.label;
-        const caption = UndefinedOr.map(label, (given) => ({ fontSize: font.size, fontWeight: 600, opacity: 1, ...(Predicate.isString(given) ? { text: given } : given) }));
-        const title = UndefinedOr.map(caption, (given) => fitText(given.text, { width: length - font.size, lines: side === 'top' ? 1 : 2, measure: (line) => measure(line, given) }).text);
+        const caption = UndefinedOr.map(label, (labelOptions) => ({ fontSize: font.size, fontWeight: 600, opacity: 1, ...(Predicate.isString(labelOptions) ? { text: labelOptions } : labelOptions) }));
+        const title = UndefinedOr.map(caption, (captionOptions) => fitText(captionOptions.text, { width: length - font.size, lines: side === 'top' ? 1 : 2, measure: (line) => measure(line, captionOptions) }).text);
         const values = initialized.flatMap(({ channels }) => Object.values(channels).flatMap((entry) => (entry.scale === id ? entry.values : [])));
         const axis = {
             side,
@@ -337,8 +336,8 @@ const compileScene = <D, X extends ChartValue, Y extends ChartValue>(
             leading,
             fontSize: font.size,
             stroke: theme.grid,
-            across: across * theme.labelShare,
-            title: UndefinedOr.map(caption, (given) => ({ ...given, text: title?.replaceAll(/[^\n]+/gv, 'Ég') ?? '' })),
+            crossLength: crossLength * theme.labelShare,
+            title: UndefinedOr.map(caption, (captionOptions) => ({ ...captionOptions, text: title?.replaceAll(/[^\n]+/gv, 'Ég') ?? '' })),
             rightToLeft: direction === 'rtl',
             empty: !values.some(Predicate.isNotNullish),
         };
@@ -373,7 +372,7 @@ const compileScene = <D, X extends ChartValue, Y extends ChartValue>(
     const fullest = Array.match(arrangements, { onEmpty: () => settled, onNonEmpty: (scenes) => Array.max(scenes, Order.mapInput(Number.Order, letters)) });
     const { focusGuides = [], ...laid } = arrangements.find((scene) => cutOff(scene) === 0) ?? fullest;
 
-    const shifts = apartOf(laid, (label) => measureLabel({ measureText, typography: { direction } }, label));
+    const shifts = separateLabels(laid, (label) => measureLabel({ measureText, typography: { direction } }, label));
     const titles = new Map<string, (label: SceneLabel) => SceneLabel>(
         Object.entries(facts).flatMap(([id, { channel, length, caption, title }]) => {
             const half = caption === undefined || title === undefined ? 0 : (Number.ReducerMax.combineAll(title.split('\n').map((line) => measure(line, caption))) + font.size) / 2;

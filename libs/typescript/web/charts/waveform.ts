@@ -21,7 +21,7 @@ class Waveform {
 
     constructor(samples: Float32Array) {
         const block = 2 ** Math.round(Math.log2(Math.max(1, samples.length)) / 2);
-        const parts = (fold: (held: Float32Array) => number) => Float32Array.from({ length: Math.ceil(samples.length / block) }, (_, index) => fold(samples.subarray(index * block, (index + 1) * block)));
+        const parts = (fold: (part: Float32Array) => number) => Float32Array.from({ length: Math.ceil(samples.length / block) }, (_, index) => fold(samples.subarray(index * block, (index + 1) * block)));
         this.#samples = samples;
         this.#block = block;
         this.#parts = { low: parts(lowest), high: parts(highest), energy: parts(energy) };

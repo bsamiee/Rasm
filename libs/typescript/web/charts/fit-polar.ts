@@ -30,7 +30,7 @@ const turnOf = (angle: number) => angle - TURN * Math.round(angle / TURN);
 
 const rotated = ([x, y]: Place, turn: number): Place => [x * Math.cos(turn) - y * Math.sin(turn), x * Math.sin(turn) + y * Math.cos(turn)];
 
-const cornersOf = (width: number, height: number, [x, y]: Place = [0, 0]): readonly Place[] => [-1, 1].flatMap((across) => [-1, 1].map((down) => [x + (across * width) / 2, y + (down * height) / 2] as const));
+const cornersOf = (width: number, height: number, [x, y]: Place = [0, 0]): readonly Place[] => [-1, 1].flatMap((column) => [-1, 1].map((row) => [x + (column * width) / 2, y + (row * height) / 2] as const));
 
 const stepsAcross = (radius: number, sweep: number) => Math.ceil(Math.abs(sweep) / Math.acos(Math.max(0, 1 - LINE / 4 / radius))) + 1;
 
@@ -38,9 +38,9 @@ const spiralOf = ([from, near]: readonly [angle: number, radius: number], [to, f
     Array.makeBy(steps + 1, (index) => pointRadial(from + ((to - from) * index) / steps, near + ((far - near) * index) / steps));
 
 const extentOf = (places: readonly Place[]) => {
-    const across = places.map(([x]) => x);
-    const down = places.map(([, y]) => y);
-    return { left: Number.ReducerMin.combineAll(across), right: Number.ReducerMax.combineAll(across), top: Number.ReducerMin.combineAll(down), bottom: Number.ReducerMax.combineAll(down) };
+    const xs = places.map(([x]) => x);
+    const ys = places.map(([, y]) => y);
+    return { left: Number.ReducerMin.combineAll(xs), right: Number.ReducerMax.combineAll(xs), top: Number.ReducerMin.combineAll(ys), bottom: Number.ReducerMax.combineAll(ys) };
 };
 
 const sectorOf = (outline: readonly Place[]) => {
@@ -56,8 +56,8 @@ const sectorOf = (outline: readonly Place[]) => {
 
 const holds = ({ inner, outer, middle, half, center }: Sector, { width, height }: Pick<ChartBounds, 'width' | 'height'>, turn: number) => {
     const place = pointRadial(middle, center);
-    const [across, down] = rotated(place, -turn);
-    const nearest = Math.hypot(Number.max(0, Math.abs(across) - width / 2), Number.max(0, Math.abs(down) - height / 2));
+    const [offsetX, offsetY] = rotated(place, -turn);
+    const nearest = Math.hypot(Number.max(0, Math.abs(offsetX) - width / 2), Number.max(0, Math.abs(offsetY) - height / 2));
     const inside = ([x, y]: Place) => Math.hypot(x, y) <= outer && (half >= Math.PI || Math.abs(turnOf(Math.atan2(x, -y) - middle)) <= half);
     return (
         nearest >= inner &&
@@ -95,23 +95,23 @@ const walkOf = <Stop extends { readonly key: string; readonly series: string; re
     return walked.map((stop) => {
         const { sorted, closed } = gapsOf(ringOf(walked, stop), origin);
         const around = sorted.length > 1 ? sorted : walked;
-        const at = around.indexOf(stop);
-        const beside = (by: 1 | -1) => (closed ? around.at((at + by) % around.length) : around[at + by])?.key;
-        const apart = ({ sector }: Stop) => Math.abs(turnOf(sector.middle - stop.sector.middle));
-        const nearest = Order.mapInput(Order.Tuple([Number.Order, Number.Order]), (other: Stop) => [Number.round(Math.abs(other.sector.center - stop.sector.center), 2), apart(other)] as const);
-        const across = (by: 1 | -1) =>
+        const index = around.indexOf(stop);
+        const ringNeighbor = (by: 1 | -1) => (closed ? around.at((index + by) % around.length) : around[index + by])?.key;
+        const angleTo = ({ sector }: Stop) => Math.abs(turnOf(sector.middle - stop.sector.middle));
+        const nearest = Order.mapInput(Order.Tuple([Number.Order, Number.Order]), (other: Stop) => [Number.round(Math.abs(other.sector.center - stop.sector.center), 2), angleTo(other)] as const);
+        const radialNeighbor = (by: 1 | -1) =>
             Array.match(
-                walked.filter((other) => by * (other.sector.center - stop.sector.center) > LINE && apart(other) <= Number.max(stop.sector.half, other.sector.half) + ALIKE),
+                walked.filter((other) => by * (other.sector.center - stop.sector.center) > LINE && angleTo(other) <= Number.max(stop.sector.half, other.sector.half) + ALIKE),
                 { onEmpty: () => undefined, onNonEmpty: (facing) => Array.min(facing, nearest).key },
             );
-        return { ...stop, steps: { ArrowLeft: beside(-1), ArrowRight: beside(1), ArrowUp: across(1), ArrowDown: across(-1) } };
+        return { ...stop, steps: { ArrowLeft: ringNeighbor(-1), ArrowRight: ringNeighbor(1), ArrowUp: radialNeighbor(1), ArrowDown: radialNeighbor(-1) } };
     });
 };
 
 // --- [SCENE]
 
-const leavesOf = (nodes: readonly SceneNode[], [dx, dy]: Place = [0, 0]): readonly { readonly node: Leaf; readonly at: Place }[] =>
-    nodes.flatMap((node) => (node.kind === 'group' ? leavesOf(node.focus === undefined ? node.children : [], [dx + (node.translateX ?? 0), dy + (node.translateY ?? 0)]) : [{ node, at: [dx, dy] as const }]));
+const leavesOf = (nodes: readonly SceneNode[], [dx, dy]: Place = [0, 0]): readonly { readonly node: Leaf; readonly offset: Place }[] =>
+    nodes.flatMap((node) => (node.kind === 'group' ? leavesOf(node.focus === undefined ? node.children : [], [dx + (node.translateX ?? 0), dy + (node.translateY ?? 0)]) : [{ node, offset: [dx, dy] as const }]));
 
 const outlineOf = (node: Leaf, side: number, measure: (label: SceneLabel) => ChartBounds): readonly Place[] => {
     const reach = node.kind === 'label' ? 0 : (node.style?.strokeWidth ?? 0);
@@ -139,12 +139,12 @@ const outlineOf = (node: Leaf, side: number, measure: (label: SceneLabel) => Cha
 
 const statesOf = (nodes: readonly SceneNode[]): SceneGroup['states'] => nodes.flatMap((node) => (node.kind === 'group' ? Array.fromNullishOr(node.states ?? statesOf(node.children)) : []))[0];
 
-const renamed = (nodes: readonly SceneNode[], named: ReadonlyMap<string, ChartPoint>): readonly SceneNode[] => {
-    const of = (point: ChartPoint) => named.get(point.key) ?? point;
+const renamePoints = (nodes: readonly SceneNode[], pointsByKey: ReadonlyMap<string, ChartPoint>): readonly SceneNode[] => {
+    const pointFor = (point: ChartPoint) => pointsByKey.get(point.key) ?? point;
     return nodes.map((node) =>
         Match.value(node).pipe(
-            Match.when({ kind: 'group' }, (group) => ({ ...group, children: renamed(group.children, named), ...(group.states !== undefined && { states: { ...group.states, points: group.states.points.map(of) } }) })),
-            Match.when({ interaction: { point: Match.defined } }, (shape) => ({ ...shape, interaction: { point: of(shape.interaction.point) } })),
+            Match.when({ kind: 'group' }, (group) => ({ ...group, children: renamePoints(group.children, pointsByKey), ...(group.states !== undefined && { states: { ...group.states, points: group.states.points.map(pointFor) } }) })),
+            Match.when({ interaction: { point: Match.defined } }, (shape) => ({ ...shape, interaction: { point: pointFor(shape.interaction.point) } })),
             Match.orElse((other) => other),
         ),
     );
@@ -168,9 +168,9 @@ const fitPolar = <D, X extends ChartValue, Y extends ChartValue, SX extends Char
         const drawAt = (side: number, [x, y]: Place) => render({ ...surface, chart: { x: x - side / 2, y: y - side / 2, width: side, height: side } });
         const outlined = (side: number) => {
             const { nodes, points = [] } = drawAt(side, [0, 0]);
-            const held = new Map(points.map((point) => [point.key, point]));
-            const leaves = leavesOf(nodes).map(({ node, at: [dx, dy] }) => ({ node, outline: outlineOf(node, side, (own) => measureLabel(layout, own)).map(([x, y]) => [x + dx, y + dy] as const) }));
-            const slices = leaves.flatMap(({ node, outline }) => (node.kind === 'area' ? Array.fromNullishOr(held.get(node.interaction?.point?.key ?? '')).map((point) => ({ point, sector: sectorOf(outline) })) : []));
+            const pointsByKey = new Map(points.map((point) => [point.key, point]));
+            const leaves = leavesOf(nodes).map(({ node, offset: [dx, dy] }) => ({ node, outline: outlineOf(node, side, (own) => measureLabel(layout, own)).map(([x, y]) => [x + dx, y + dy] as const) }));
+            const slices = leaves.flatMap(({ node, outline }) => (node.kind === 'area' ? Array.fromNullishOr(pointsByKey.get(node.interaction?.point?.key ?? '')).map((point) => ({ point, sector: sectorOf(outline) })) : []));
             return { leaves, slices };
         };
 
@@ -184,7 +184,7 @@ const fitPolar = <D, X extends ChartValue, Y extends ChartValue, SX extends Char
             const shape = extentOf(leaves.flatMap(({ outline }) => outline));
             const above = (chart.height - (shape.bottom - shape.top)) / 2 - shape.top;
             const reach = Number.ReducerMax.combineAll([0, ...slices.map(({ sector }) => sector.outer)]);
-            const written = slices
+            const sliceLabels = slices
                 .filter(({ sector }) => sector.half * sector.outer > ALIKE)
                 .map(({ point, sector }) => {
                     const covered = slices.some((other) => covers(sector, other.sector));
@@ -192,36 +192,36 @@ const fitPolar = <D, X extends ChartValue, Y extends ChartValue, SX extends Char
                     const texts = [labelled(point.datum, Number.Number.POSITIVE_INFINITY), ...(covered ? [labelled(point.datum, chord - fontSize)] : [])];
                     const turned = [0, sector.middle - TURN / 4, sector.middle].map((turn) => (Math.cos(turn) < 0 ? turn + TURN / 2 : turn));
                     const turns = { fit: covered ? turned : [0], inside: turned, outside: [], none: [] }[place];
-                    const within = Array.findFirst(
+                    const insideLabel = Array.findFirst(
                         texts.flatMap((text) => turns.map((turn) => ({ text, turn, ...sized(text) }))),
                         ({ text, turn, width, height }) => text !== '' && holds(sector, { width: width + fontSize / 2, height: height + fontSize / 2 }, turn),
                     );
-                    return { point, sector, covered, within };
+                    return { point, sector, covered, insideLabel };
                 });
-            const open = written.flatMap(({ point, sector, covered, within }) => {
+            const open = sliceLabels.flatMap(({ point, sector, covered, insideLabel }) => {
                 const fitted = labelled(point.datum, room);
                 const angle = turnOf(sector.middle);
-                return Option.isSome(within) || covered || place === 'inside' || place === 'none' || fitted === ''
+                return Option.isSome(insideLabel) || covered || place === 'inside' || place === 'none' || fitted === ''
                     ? []
-                    : [{ point, text: fitted, wide: sized(fitted).width, hand: angle < 0 ? -1 : 1, angle: Math.abs(angle), outer: sector.outer, at: -(reach + fontSize) * Math.cos(angle), size: Number.max(fontSize, sized(fitted).height), weight: sector.half * sector.outer }];
+                    : [{ point, text: fitted, wide: sized(fitted).width, hand: angle < 0 ? -1 : 1, angle: Math.abs(angle), outer: sector.outer, position: -(reach + fontSize) * Math.cos(angle), size: Number.max(fontSize, sized(fitted).height), weight: sector.half * sector.outer }];
             });
             const beside = [-1, 1].flatMap((hand) => {
                 const names = open.filter((own) => own.hand === hand);
                 const base = reach + fontSize / 2;
                 const nearest = base + Number.max(fontSize, Number.ReducerMax.combineAll([0, ...names.map(({ size }) => size / 2)]));
-                const placed = placeLabels(names, { start: Number.max(-above, -nearest), end: Number.min(chart.height - above, nearest), gap: fontSize / 4 });
-                const faced = (clear: number) => placed.map((own) => ({ ...own, across: Math.sqrt(clear ** 2 - own.at ** 2), facing: Math.acos(-own.at / clear) }));
-                const around = faced(nearest);
+                const placedLabels = placeLabels(names, { start: Number.max(-above, -nearest), end: Number.min(chart.height - above, nearest), gap: fontSize / 4 });
+                const faceLabels = (clear: number) => placedLabels.map((own) => ({ ...own, offsetX: Math.sqrt(clear ** 2 - own.position ** 2), facing: Math.acos(-own.position / clear) }));
+                const around = faceLabels(nearest);
                 const stacked = Number.ReducerMax.combineAll([0, ...around.map(({ angle, facing }) => around.filter((other) => (other.angle - angle) * (other.angle - facing) <= 0).length)]);
                 const clear = Number.max(nearest, base + 3 * LINE * stacked);
                 const steps = Number.ReducerMax.combineAll([1, ...around.map(({ angle, facing }) => stepsAcross(clear, facing - angle))]);
-                return faced(clear).map((own) => ({ ...own, edge: hand * (own.across + fontSize / 4), leader: [pointRadial(own.angle, own.outer), ...spiralOf([own.angle, base], [own.facing, clear], steps)].map(([x, y]) => [hand * x, y] as const) }));
+                return faceLabels(clear).map((own) => ({ ...own, edge: hand * (own.offsetX + fontSize / 4), leader: [pointRadial(own.angle, own.outer), ...spiralOf([own.angle, base], [own.facing, clear], steps)].map(([x, y]) => [hand * x, y] as const) }));
             });
             const lined = extentOf([...beside.flatMap(({ leader }) => leader), [shape.left, shape.top], [shape.right, shape.bottom]]);
             const left = Number.ReducerMin.combineAll([lined.left, ...beside.map(({ edge, wide }) => edge - wide)]);
             const right = Number.ReducerMax.combineAll([lined.right, ...beside.map(({ edge, wide }) => edge + wide)]);
             const margin = Number.max(shape.top - lined.top, lined.bottom - shape.bottom);
-            return { slices, written, beside, center: [chart.x + (chart.width - left - right) / 2, chart.y + above] as const, share: Number.min(chart.width / (right - left), chart.height / (shape.bottom - shape.top + 2 * margin)) };
+            return { slices, sliceLabels, beside, center: [chart.x + (chart.width - left - right) / 2, chart.y + above] as const, share: Number.min(chart.width / (right - left), chart.height / (shape.bottom - shape.top + 2 * margin)) };
         };
 
         const tried = Iterable.unfold(
@@ -234,9 +234,9 @@ const fitPolar = <D, X extends ChartValue, Y extends ChartValue, SX extends Char
         );
         return Option.match(Array.last([...tried]), {
             onNone: () => ({ nodes: [], points: [] }),
-            onSome: ({ side, slices, written, beside, center }) => {
+            onSome: ({ side, slices, sliceLabels, beside, center }) => {
                 const scene = drawAt(side, center);
-                const placed = ([x, y]: Place): Place => [center[0] + x, center[1] + y];
+                const toChart = ([x, y]: Place): Place => [center[0] + x, center[1] + y];
                 const sectors = new Map(slices.map(({ point, sector }) => [point.key, sector]));
                 const places = walkOf((scene.points ?? []).map((point) => ({ point, key: point.key, series: `${point.markId} ${point.group}`, sector: sectors.get(point.key) ?? sectorOf([[point.x - center[0], point.y - center[1]]]) })));
                 const points = new Map(places.map(({ point, steps }) => [point.key, { ...point, ...(point.group === null && { groupLabel: name(point.datum) }), xValue: name(point.datum), yValue: value(point.datum), steps }] as const));
@@ -253,17 +253,19 @@ const fitPolar = <D, X extends ChartValue, Y extends ChartValue, SX extends Char
                     ...(style !== undefined && { style }),
                     ...shape,
                 });
-                const inside = written.flatMap(({ point, sector, within }) => Option.toArray(within).map(({ text, turn }) => labelOf(point, placed(pointRadial(sector.middle, sector.center)), text, { fill: `contrast-color(${point.color})`, stroke: 'none' }, { anchor: 'middle', ...(turn !== 0 && { rotate: (turn * 360) / TURN }) })));
-                const outside = beside.flatMap(({ point, text, edge, at, hand, leader }): readonly SceneNode[] => [
-                    { kind: 'polyline', key: `${point.key}:leader`, points: leader.map(placed), pointOwner: points.get(point.key) ?? point, style: { fill: 'none', stroke: point.color, strokeWidth: LINE, strokeDasharray: '' } },
-                    labelOf(point, placed([edge, at]), text, { fill: theme.foreground }, { anchor: hand > 0 === rightToLeft ? 'end' : 'start' }),
+                const inside = sliceLabels.flatMap(({ point, sector, insideLabel }) =>
+                    Option.toArray(insideLabel).map(({ text, turn }) => labelOf(point, toChart(pointRadial(sector.middle, sector.center)), text, { fill: `contrast-color(${point.color})`, stroke: 'none' }, { anchor: 'middle', ...(turn !== 0 && { rotate: (turn * 360) / TURN }) })),
+                );
+                const outside = beside.flatMap(({ point, text, edge, position, hand, leader }): readonly SceneNode[] => [
+                    { kind: 'polyline', key: `${point.key}:leader`, points: leader.map(toChart), pointOwner: points.get(point.key) ?? point, style: { fill: 'none', stroke: point.color, strokeWidth: LINE, strokeDasharray: '' } },
+                    labelOf(point, toChart([edge, position]), text, { fill: theme.foreground }, { anchor: hand > 0 === rightToLeft ? 'end' : 'start' }),
                 ]);
                 const states = statesOf(scene.nodes);
                 return {
                     ...scene,
                     points: [...points.values()],
                     nodes: [
-                        ...renamed(scene.nodes, points),
+                        ...renamePoints(scene.nodes, points),
                         {
                             kind: 'group',
                             key: `${id}:names`,

@@ -22,8 +22,8 @@ const redraw = <D, X extends ChartValue, Y extends ChartValue, SX extends ChartV
         const mapSiblings = (scene: MarkScene<D, X, Y>, each: (siblings: readonly SceneNode[]) => readonly SceneNode[]): MarkScene<D, X, Y> => {
             const inward = (nodes: readonly SceneNode[]): readonly SceneNode[] => each(nodes.map((node) => (node.kind === 'group' ? { ...node, children: inward(node.children) } : node)));
             const nodes = inward(scene.nodes);
-            const placed = new Map(SceneSeries.leavesOf(nodes).flatMap((leaf) => pointsOf(leaf).map((point) => [point.key, point])));
-            return { ...scene, nodes, ...(scene.points !== undefined && { points: scene.points.map((point) => placed.get(point.key) ?? point) }) };
+            const pointsByKey = new Map(SceneSeries.leavesOf(nodes).flatMap((leaf) => pointsOf(leaf).map((point) => [point.key, point])));
+            return { ...scene, nodes, ...(scene.points !== undefined && { points: scene.points.map((point) => pointsByKey.get(point.key) ?? point) }) };
         };
         const redrawn = ({ render, ...rest }: ReturnType<NonNullable<typeof resolveLayout>>) => ({ ...rest, render: (surface: MarkRenderContext) => change({ id, surface, render, pointsOf, mapSiblings }) });
         return { ...initialized, ...redrawn(initialized), ...(resolveLayout !== undefined && { resolveLayout: (layout) => redrawn(resolveLayout(layout)) }) };

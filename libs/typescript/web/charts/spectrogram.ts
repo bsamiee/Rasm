@@ -27,7 +27,7 @@ const texts = translate(
 
 const Band = Schema.Struct({ low: Schema.Finite, high: Schema.Finite });
 
-const Place = Schema.Struct({ across: Schema.Finite, up: Schema.Finite });
+const Cursor = Schema.Struct({ timeShare: Schema.Finite, pitchShare: Schema.Finite });
 
 const Look = Schema.Struct({
     source: Schema.declare((input): input is Pick<AnalyserNode, 'context' | 'frequencyBinCount' | 'getFloatFrequencyData' | 'maxDecibels' | 'minDecibels'> => Predicate.hasProperty(input, 'getFloatFrequencyData')),
@@ -47,7 +47,7 @@ interface History {
     readonly until: number;
 }
 
-const Message = UiSchema.TaggedEnum({ Heard: { level: Schema.NullOr(Schema.Finite) }, Pointed: { at: Schema.NullOr(Place) }, Stepped: { strides: Schema.Finite, semitones: Schema.Finite }, Toggled: {} });
+const Message = UiSchema.TaggedEnum({ Heard: { level: Schema.NullOr(Schema.Finite) }, Pointed: { cursor: Schema.NullOr(Cursor) }, Stepped: { strides: Schema.Finite, semitones: Schema.Finite }, Toggled: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -56,7 +56,7 @@ const shortcuts = HtmlKeyboard.shortcuts([
     { key: 'ArrowRight', repeat: true, message: Message.Stepped({ strides: 1, semitones: 0 }) },
     { key: 'ArrowUp', repeat: true, message: Message.Stepped({ strides: 0, semitones: 1 }) },
     { key: 'ArrowDown', repeat: true, message: Message.Stepped({ strides: 0, semitones: -1 }) },
-    { key: 'Escape', message: Message.Pointed({ at: null }) },
+    { key: 'Escape', message: Message.Pointed({ cursor: null }) },
 ]);
 
 const lookOf = ({ source, duration = Duration.seconds(10), scale = 'logarithmic', frequencies = { low: scale === 'linear' ? 0 : 20, high: source.context.sampleRate / 2 }, decibels = { low: source.minDecibels, high: source.maxDecibels } }: typeof Props.Type): typeof Look.Type => ({
@@ -68,7 +68,7 @@ const lookOf = ({ source, duration = Duration.seconds(10), scale = 'logarithmic'
 });
 
 const pitchOf = ({ scale, frequencies: { low, high } }: typeof Look.Type) =>
-    ({ linear: { at: (up: number) => low + (high - low) * up, up: (frequency: number) => (frequency - low) / (high - low) }, logarithmic: { at: (up: number) => low * (high / low) ** up, up: (frequency: number) => Math.log(frequency / low) / Math.log(high / low) } })[scale];
+    ({ linear: { frequencyAt: (share: number) => low + (high - low) * share, shareOf: (frequency: number) => (frequency - low) / (high - low) }, logarithmic: { frequencyAt: (share: number) => low * (high / low) ** share, shareOf: (frequency: number) => Math.log(frequency / low) / Math.log(high / low) } })[scale];
 
 const loudest = (levels: Float32Array, from: number, to: number): number => {
     const middle = (from + to) / 2;
@@ -77,24 +77,24 @@ const loudest = (levels: Float32Array, from: number, to: number): number => {
     return to - from < 1 ? below + (above - below || 0) * (middle - first) : levels.subarray(Math.floor(from), Math.ceil(to)).reduce((high, level) => Math.max(high, level), Number.Number.NEGATIVE_INFINITY);
 };
 
-const resampled = (held: History, { columns, bins, step }: Pick<History, 'columns' | 'bins' | 'step'>): History => {
-    const levels = held.bins === bins ? held.levels : [];
-    return { ...held, columns, bins, step, levels: Float32Array.from({ length: columns * bins }, (_, index) => levels[(held.columns - 1 - Math.floor(((columns - 1 - Math.floor(index / bins)) * step) / held.step)) * bins + (index % bins)] ?? Number.Number.NaN) };
+const resample = (previous: History, { columns, bins, step }: Pick<History, 'columns' | 'bins' | 'step'>): History => {
+    const levels = previous.bins === bins ? previous.levels : [];
+    return { ...previous, columns, bins, step, levels: Float32Array.from({ length: columns * bins }, (_, index) => levels[(previous.columns - 1 - Math.floor(((columns - 1 - Math.floor(index / bins)) * step) / previous.step)) * bins + (index % bins)] ?? Number.Number.NaN) };
 };
 
-const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, at: Schema.NullOr(Place), paused: Schema.Boolean, hasMotion: Schema.Boolean } }, (canvas: HTMLCanvasElement, first, changes) =>
+const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, cursor: Schema.NullOr(Cursor), paused: Schema.Boolean, hasMotion: Schema.Boolean } }, (canvas: HTMLCanvasElement, first, changes) =>
     Effect.gen(function* () {
         const painter = yield* Effect.fromNullishOr(canvas.getContext('2d'));
         const palette = yield* Effect.fromNullishOr(new OffscreenCanvas(SHADES, 1).getContext('2d', { willReadFrequently: true }));
-        const pointed = yield* Ref.make(first.at);
+        const cursorRef = yield* Ref.make(first.cursor);
         const history = yield* Ref.make<History>({ levels: new Float32Array(0), columns: 0, bins: 0, step: 1, until: yield* Clock.currentTimeMillis });
 
-        const heard = Effect.fnUntraced(function* (look: typeof Look.Type) {
-            const at = yield* Ref.get(pointed);
+        const readLevel = Effect.fnUntraced(function* (look: typeof Look.Type) {
+            const cursor = yield* Ref.get(cursorRef);
             const { levels, columns, bins } = yield* Ref.get(history);
             const reach = (frequency: number) => Number.clamp((frequency * 2 * bins) / look.source.context.sampleRate, { minimum: 0, maximum: bins - 1 });
-            const start = at === null ? Number.Number.NaN : Math.min(columns - 1, Math.floor(at.across * columns)) * bins;
-            const frequency = pitchOf(look).at(at?.up ?? 0);
+            const start = cursor === null ? Number.Number.NaN : Math.min(columns - 1, Math.floor(cursor.timeShare * columns)) * bins;
+            const frequency = pitchOf(look).frequencyAt(cursor?.pitchShare ?? 0);
             const level = loudest(levels, start + reach(frequency / SEMITONE), start + reach(frequency * SEMITONE));
             return Message.Heard({ level: Number.Number.isFinite(level) ? level : null });
         });
@@ -108,7 +108,7 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, at: Schema.Nu
             const rows = pixelsOf(box.height);
             const step = Duration.toMillis(duration) / columns;
             const pitch = pitchOf(look);
-            const reach = (up: number) => Number.clamp((pitch.at(up) / nyquist) * bins, { minimum: 0, maximum: bins - 1 });
+            const reach = (pitchShare: number) => Number.clamp((pitch.frequencyAt(pitchShare) / nyquist) * bins, { minimum: 0, maximum: bins - 1 });
             const lines = Array.makeBy(rows, (row) => [reach(1 - (row + 1) / rows), reach(1 - row / rows)] as const);
             const style = getComputedStyle(canvas);
 
@@ -136,7 +136,7 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, at: Schema.Nu
             return Stream.callback<typeof Message.Type>(
                 Effect.fnUntraced(function* (messages) {
                     const painted = yield* Ref.make('');
-                    yield* Ref.update(history, (held) => (held.columns === columns && held.bins === bins && held.step === step ? held : resampled(held, { columns, bins, step })));
+                    yield* Ref.update(history, (previous) => (previous.columns === columns && previous.bins === bins && previous.step === step ? previous : resample(previous, { columns, bins, step })));
                     Object.assign(canvas, { width: columns, height: rows });
 
                     const draw = Effect.gen(function* () {
@@ -151,7 +151,7 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, at: Schema.Nu
                             .slice(columns - Math.min(passed, Math.ceil((1000 * bins) / nyquist / step)))
                             .forEach((column) => levels.set(sounding, column * bins));
                         const nextUntil = until + steps * step;
-                        yield* Ref.update(history, (held) => ({ ...held, until: nextUntil }));
+                        yield* Ref.update(history, (previous) => ({ ...previous, until: nextUntil }));
                         const ramp = style.getPropertyValue('--chart-ramp');
                         const restyled = ramp !== (yield* Ref.getAndSet(painted, ramp));
                         const turned = !hasMotion && Math.floor(nextUntil / 1000) > Math.floor(until / 1000);
@@ -160,7 +160,7 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, at: Schema.Nu
                             Effect.sync(() => paint(levels, ramp, width)),
                             Effect.succeed(width > 0),
                         );
-                        yield* Queue.offer(messages, yield* heard(look));
+                        yield* Queue.offer(messages, yield* readLevel(look));
                         return { works: !paused, behind: false };
                     });
                     return yield* Pacing.frames(tier, Pacing.styleChanges(canvas), () => draw);
@@ -168,54 +168,56 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, at: Schema.Nu
             ).pipe(Stream.changes);
         };
 
-        const drawn = changes.pipe(
+        const scenes = changes.pipe(
             Stream.map(({ look, paused, hasMotion }) => ({ look, paused, hasMotion, margin: '0px' })),
             Stream.changes,
         );
-        const moved = Move.stream(canvas, { hover: true }).pipe(
+        const moves = Move.stream(canvas, { hover: true }).pipe(
             Stream.map((event) => {
                 const { clientWidth, clientHeight } = canvas;
-                return Message.Pointed({ at: 'local' in event ? { across: event.local.x / clientWidth, up: 1 - event.local.y / clientHeight } : null });
+                return Message.Pointed({ cursor: 'local' in event ? { timeShare: event.local.x / clientWidth, pitchShare: 1 - event.local.y / clientHeight } : null });
             }),
         );
-        const reread = changes.pipe(
-            Stream.changesWith((one, other) => Equal.equals(one.at, other.at)),
-            Stream.mapEffect(({ at, look }) => Effect.andThen(Ref.set(pointed, at), heard(look))),
+        const readings = changes.pipe(
+            Stream.changesWith((one, other) => Equal.equals(one.cursor, other.cursor)),
+            Stream.mapEffect(({ cursor, look }) => Effect.andThen(Ref.set(cursorRef, cursor), readLevel(look))),
         );
-        return Stream.mergeAll<typeof Message.Type, never, never>([Pacing.playWhileVisible(canvas, drawn, play), moved, reread], { concurrency: 'unbounded' });
+        return Stream.mergeAll<typeof Message.Type, never, never>([Pacing.playWhileVisible(canvas, scenes, play), moves, readings], { concurrency: 'unbounded' });
     }).pipe(Effect.orDie, Stream.unwrap),
 );
 
 const Spectrogram = Html.component({
     name: 'Spectrogram',
     props: Props,
-    model: Schema.Struct({ at: Schema.NullOr(Place), level: Schema.NullOr(Schema.Finite), paused: Schema.Boolean }),
+    model: Schema.Struct({ cursor: Schema.NullOr(Cursor), level: Schema.NullOr(Schema.Finite), paused: Schema.Boolean }),
     message: Message,
     events: UiSchema.TaggedEnum({ Paused: { paused: Schema.Boolean } }),
     reads: { environment: { provider: ChartProvider } },
 }).make({
-    init: () => ({ at: null, level: null, paused: false }),
+    init: () => ({ cursor: null, level: null, paused: false }),
     update: ($, message) =>
         Message.match(message, {
             Heard: ({ level }) => $.evolve({ level }),
-            Pointed: ({ at }) => $.evolve({ at }),
+            Pointed: ({ cursor }) => $.evolve({ cursor }),
             Stepped: ({ strides, semitones }) => {
-                const { across, up } = $.model.at ?? { across: 1, up: 0.5 };
+                const { timeShare, pitchShare } = $.model.cursor ?? { timeShare: 1, pitchShare: 0.5 };
                 const pitch = pitchOf(lookOf($.props));
-                const within = Number.clamp({ minimum: 0, maximum: 1 });
-                return $.evolve({ at: { across: within(across + strides * STRIDE), up: within(pitch.up(pitch.at(up) * SEMITONE ** semitones)) } });
+                const clampShare = Number.clamp({ minimum: 0, maximum: 1 });
+                return $.evolve({ cursor: { timeShare: clampShare(timeShare + strides * STRIDE), pitchShare: clampShare(pitch.shareOf(pitch.frequencyAt(pitchShare) * SEMITONE ** semitones)) } });
             },
             Toggled: () => {
                 const paused = !($.props.paused ?? $.model.paused);
                 return $.evolve({ paused }).emit({ _tag: 'Paused', paused });
             },
         }),
-    parts: (p, { at, level, paused: held }) => {
+    parts: (p, { cursor, level, paused: modelPaused }) => {
         const { format, locale, hasMotion, theme } = p.reads.environment;
-        const { label, paused = held } = p.props;
+        const { label, paused = modelPaused } = p.props;
         const look = lookOf(p.props);
         const words = texts(locale);
-        const reading = UndefinedOr.map(at ?? undefined, ({ across, up }) => words.heard({ ago: format.relativeTime(Duration.times(look.duration, across - 1)), frequency: format.number(Math.round(pitchOf(look).at(up))), level: level === null ? words.missing : `${format.number(Math.round(level))} dB` }));
+        const reading = UndefinedOr.map(cursor ?? undefined, ({ timeShare, pitchShare }) =>
+            words.heard({ ago: format.relativeTime(Duration.times(look.duration, timeShare - 1)), frequency: format.number(Math.round(pitchOf(look).frequencyAt(pitchShare))), level: level === null ? words.missing : `${format.number(Math.round(level))} dB` }),
+        );
         const canvas = p.part('canvas', (b) =>
             b
                 .attrs({
@@ -224,12 +226,12 @@ const Spectrogram = Html.component({
                     'aria-label': label,
                     'aria-valuemin': '0',
                     'aria-valuemax': '100',
-                    'aria-valuenow': `${Math.round(100 * (at?.across ?? 1))}`,
+                    'aria-valuenow': `${Math.round(100 * (cursor?.timeShare ?? 1))}`,
                     'aria-valuetext': reading ?? words.missing,
                     part: 'canvas Spectrogram-canvas',
                     style: `--chart-ramp:${[theme.background, ...theme.sequential].join(' ')}`,
                 })
-                .onMount(Draw({ look, at, paused, hasMotion }))
+                .onMount(Draw({ look, cursor, paused, hasMotion }))
                 .on('keydown', shortcuts, { preventDefault: true }),
         );
         const pause = p.part('button', (b) => b.attrs({ type: 'button', part: 'pause Chart-pause' }).on('click', Message.Toggled()));

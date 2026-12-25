@@ -14,7 +14,7 @@ const notesOf = (line: typeof Line.Type, start: number, end: number) => {
     const last = line.at(-1)?.position ?? first;
     const times = line.map(({ position }) => start + ((end - start) * (position - first)) / (last - first || 1));
     const edges = [start, ...Array.zipWith(times, times.slice(1), (before, after) => (before + after) / 2), end];
-    return Array.zip(Array.zip(line, times), Array.window(edges, 2)).flatMap(([[{ height }, at], [from, until]], index) => (height === null ? [] : [{ height, at, from, until, isFirst: (line[index - 1]?.height ?? null) === null, isLast: (line[index + 1]?.height ?? null) === null }]));
+    return Array.zip(Array.zip(line, times), Array.window(edges, 2)).flatMap(([[{ height }, time], [from, until]], index) => (height === null ? [] : [{ height, time, from, until, isFirst: (line[index - 1]?.height ?? null) === null, isLast: (line[index + 1]?.height ?? null) === null }]));
 };
 
 const play = (context: AudioContext, line: typeof Line.Type, { duration = Duration.clamp(Duration.millis(50 * line.length), { minimum: Duration.seconds(3), maximum: Duration.seconds(10) }), pitch: { low, high } = { low: 220, high: 880 }, volume = 0.2 }: typeof Voice.Type) =>
@@ -25,8 +25,8 @@ const play = (context: AudioContext, line: typeof Line.Type, { duration = Durati
         const start = context.currentTime;
         const end = start + Duration.toSeconds(duration);
         const notes = notesOf(line, start, end).map(({ height, ...note }) => ({ ...note, frequency: low * (high / low) ** height }));
-        notes.forEach(({ at, frequency }) => {
-            oscillator.frequency.exponentialRampToValueAtTime(frequency, at);
+        notes.forEach(({ time, frequency }) => {
+            oscillator.frequency.exponentialRampToValueAtTime(frequency, time);
         });
         notes
             .filter(({ isFirst }) => isFirst)
@@ -50,7 +50,7 @@ const ChartSound = Command.make('ChartSound', { mode: 'switch', args: { lines: S
     Effect.gen(function* () {
         const context = yield* Effect.acquireRelease(
             Effect.sync(() => new AudioContext()),
-            (held) => Effect.promise(() => held.close()),
+            (audio) => Effect.promise(() => audio.close()),
         );
         yield* Effect.forEach(lines, (line) => play(context, line, voice), { discard: true });
     }).pipe(Effect.scoped),

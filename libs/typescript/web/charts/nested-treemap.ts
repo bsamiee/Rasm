@@ -91,17 +91,17 @@ const nestedTreemap = <Row extends object>(
                     .paddingTop((node) => Math.min(node.depth, 1) * (headed(node) ? strip : gap));
                 const laid = opened === null ? [] : Array.zip(boxed(opened.copy()).descendants(), opened.descendants()).filter(([{ depth, x0, x1, y0, y1 }]) => depth > 0 && depth <= levels && x1 > x0 && y1 > y0);
                 const total = opened?.value ?? 0;
-                const shown = new Set(laid.map(([, { id: key }]) => key));
-                const keyOf = (node: { readonly id?: string | undefined } | null | undefined) => (node?.id === undefined || !shown.has(node.id) ? undefined : `${id}:${node.id}`);
+                const visibleIds = new Set(laid.map(([, { id: key }]) => key));
+                const keyOf = (node: { readonly id?: string | undefined } | null | undefined) => (node?.id === undefined || !visibleIds.has(node.id) ? undefined : `${id}:${node.id}`);
                 const boxes = laid.map(([box, node]) => {
                     const { x0, x1, y0, y1, depth } = box;
                     const { id: key = '', data, children, value: amount = 0 } = node;
                     const above = node.ancestors().slice(1);
-                    const datum: TreeNode<Row> = { id: key, name: titleOf(node), value: amount, share: amount / total, ancestorIds: above.flatMap((held) => held.id ?? []), opens: children !== undefined, row: data };
-                    const siblings = (node.parent?.children ?? []).filter((held) => shown.has(held.id));
-                    const at = siblings.indexOf(node);
-                    const before = keyOf(siblings[at - 1]);
-                    const after = keyOf(siblings[at + 1]);
+                    const datum: TreeNode<Row> = { id: key, name: titleOf(node), value: amount, share: amount / total, ancestorIds: above.flatMap((ancestor) => ancestor.id ?? []), opens: children !== undefined, row: data };
+                    const siblings = (node.parent?.children ?? []).filter((sibling) => visibleIds.has(sibling.id));
+                    const index = siblings.indexOf(node);
+                    const before = keyOf(siblings[index - 1]);
+                    const after = keyOf(siblings[index + 1]);
                     const steps = { ArrowLeft: mirrored ? after : before, ArrowRight: mirrored ? before : after, ArrowUp: keyOf(node.parent), ArrowDown: keyOf(children?.[0]) };
                     return { datum, steps, title: [...above.slice(0, depth - 1).toReversed(), node].map(titleOf).join(' / '), headed: headed(box), tile: children === undefined || depth === levels, x: chart.x + (mirrored ? chart.width - x1 : x0), y: chart.y + y0, width: x1 - x0, height: y1 - y0 };
                 });
@@ -109,7 +109,7 @@ const nestedTreemap = <Row extends object>(
                     channels: { color: { scale: 'color', values: branches.map(titleOf) } },
                     states: { data: [], definitions: [{ when: ({ datum, focus }: ChartMarkStateContext<TreeNode<Row>>) => !related(focus.primary.datum, datum), style: { opacity: theme.dimmedOpacity } }] },
                     render: ({ color }) => {
-                        const drawn = boxes.map(({ datum, steps, title, headed: named, tile: solid, x, y, width, height }, datumIndex) => {
+                        const tiles = boxes.map(({ datum, steps, title, headed: isHeaded, tile: solid, x, y, width, height }, datumIndex) => {
                             const group = branchOf.get(datum.id) ?? datum.name;
                             const point: ChartPoint<TreeNode<Row>, string, number> & { readonly steps: typeof steps } = {
                                 steps,
@@ -145,18 +145,18 @@ const nestedTreemap = <Row extends object>(
                                           },
                                       ];
                             const lines = Math.floor((height - inset) / strip);
-                            const written = fitText(datum.name, { width: width - 2 * inset, measure: (line) => sized(line, 600) });
-                            const legible = written.whole || 2 * written.text.length > datum.name.length;
+                            const fittedName = fitText(datum.name, { width: width - 2 * inset, measure: (line) => sized(line, 600) });
+                            const legible = fittedName.whole || 2 * fittedName.text.length > datum.name.length;
                             const second = solid && lines > 1 && detail !== undefined ? detail(datum) : '';
                             return {
                                 point,
                                 nodes: [
                                     { kind: 'rect' as const, key: point.key, x, y, width, height, radius, interaction: { point }, style: { fill: point.color, fillOpacity: solid ? 1 : theme.dimmedOpacity } },
-                                    ...((solid ? lines > 0 : named) && legible ? [...labelAt(written.text, 0, 600), ...labelAt(sized(second) <= width - 2 * inset ? second : '', 1, 400)] : []),
+                                    ...((solid ? lines > 0 : isHeaded) && legible ? [...labelAt(fittedName.text, 0, 600), ...labelAt(sized(second) <= width - 2 * inset ? second : '', 1, 400)] : []),
                                 ],
                             };
                         });
-                        return { points: drawn.map(({ point }) => point), nodes: [{ kind: 'group', key: id, className: 'ts-chart__treemap ts-chart__rect ts-chart__text', ariaHidden: true, children: drawn.flatMap(({ nodes }) => nodes) }] };
+                        return { points: tiles.map(({ point }) => point), nodes: [{ kind: 'group', key: id, className: 'ts-chart__treemap ts-chart__rect ts-chart__text', ariaHidden: true, children: tiles.flatMap(({ nodes }) => nodes) }] };
                     },
                 };
             },

@@ -18,10 +18,7 @@ const ScatterChart = chart({
     name: 'ScatterChart',
     data: Samples,
     definition: ({ rows }, { theme }) =>
-        cartesian([withDots(dot(rows, { x: 'load', y: 'latency', color: 'region', r: 4, stroke: theme.background }), { symbol: (point) => (point?.datum.region === 'West' ? symbolDiamond : undefined) })], {
-            margin: { left: 56, right: 16 },
-            scales: { x: { axis: { label: 'Load' } }, y: { axis: { label: 'Latency' } } },
-        }),
+        cartesian([withDots(dot(rows, { x: 'load', y: 'latency', color: 'region', r: 4, stroke: theme.background }), { symbol: (point) => (point?.datum.region === 'West' ? symbolDiamond : undefined) })], { margin: { left: 56, right: 16 }, scales: { x: { axis: { label: 'Load' } }, y: { axis: { label: 'Latency' } } } }),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -65,8 +65,8 @@ const write = (label: string, { x, y }: Readonly<Record<'x' | 'y', ReturnType<ty
 };
 
 const reference = <X extends ChartValue = never, Y extends ChartValue = never, XScale extends string = 'x', YScale extends string = 'y'>({
-    x: across,
-    y: along,
+    x: xExtent,
+    y: yExtent,
     label,
     inView = false,
     fontSize = 12,
@@ -81,11 +81,11 @@ const reference = <X extends ChartValue = never, Y extends ChartValue = never, X
         const yId = yScale ?? 'y';
         return {
             id,
-            channels: { ...(across !== undefined && { x: { scale: xId, values: inView ? valuesOf(across) : [] } }), ...(along !== undefined && { y: { scale: yId, values: inView ? valuesOf(along) : [] } }) },
+            channels: { ...(xExtent !== undefined && { x: { scale: xId, values: inView ? valuesOf(xExtent) : [] } }), ...(yExtent !== undefined && { y: { scale: yId, values: inView ? valuesOf(yExtent) : [] } }) },
             render: (context) => {
                 const { chart, scales, theme } = context;
-                const x = spanOf(across, scales[xId], [chart.x, chart.x + chart.width]);
-                const y = spanOf(along, scales[yId], [chart.y, chart.y + chart.height]);
+                const x = spanOf(xExtent, scales[xId], [chart.x, chart.x + chart.width]);
+                const y = spanOf(yExtent, scales[yId], [chart.y, chart.y + chart.height]);
                 const line = { stroke: theme.muted, strokeWidth: 1, strokeDasharray: '4 4', ...style };
                 const shape = Match.value({ wide: x.high > x.low, high: y.high > y.low }).pipe(
                     Match.withReturnType<SceneNode>(),
@@ -94,8 +94,8 @@ const reference = <X extends ChartValue = never, Y extends ChartValue = never, X
                     Match.orElse(() => ({ kind: 'rule', key: `${id}:shape`, x1: x.low, x2: x.high, y1: y.high, y2: y.low, style: line })),
                 );
                 const words: readonly SceneNode[] = label === undefined ? [] : [{ kind: 'group', key: `${id}:name`, className: 'ts-chart__text', children: [{ ...write(label, { x, y }, context, fontSize), key: `${id}:label`, style: { fill: theme.foreground } }] }];
-                const drawn = x.past === 0 && y.past === 0 ? [shape, ...words] : words;
-                return { nodes: [{ kind: 'group', key: id, className: 'ts-chart__reference', ariaHidden: true, children: x.known && y.known ? drawn : [] }] };
+                const children = x.past === 0 && y.past === 0 ? [shape, ...words] : words;
+                return { nodes: [{ kind: 'group', key: id, className: 'ts-chart__reference', ariaHidden: true, children: x.known && y.known ? children : [] }] };
             },
         };
     });

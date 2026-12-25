@@ -8,8 +8,8 @@ const settle = (runs: readonly { readonly level: number; readonly count: number 
     return last === undefined || last.level <= next.level ? [...runs, next] : settle(runs.slice(0, -1), { count, level: (last.level * last.count + next.level * next.count) / count });
 };
 
-const placeLabels = <Label extends { readonly at: number; readonly size: number; readonly weight: number }>(labels: readonly Label[], { start, end, gap = 0 }: { readonly start: number; readonly end: number; readonly gap?: number }): readonly Label[] => {
-    const [, held] = Array.mapAccum(
+const placeLabels = <Label extends { readonly position: number; readonly size: number; readonly weight: number }>(labels: readonly Label[], { start, end, gap = 0 }: { readonly start: number; readonly end: number; readonly gap?: number }): readonly Label[] => {
+    const [, fittingLabels] = Array.mapAccum(
         Array.sortWith(labels, ({ weight }) => weight, Order.flip(Number.Order)),
         end - start + gap,
         (room, label) => {
@@ -18,16 +18,16 @@ const placeLabels = <Label extends { readonly at: number; readonly size: number;
         },
     );
     const [used, stacked] = Array.mapAccum(
-        Array.sortWith(held.flat(), ({ at }) => at, Number.Order),
+        Array.sortWith(fittingLabels.flat(), ({ position }) => position, Number.Order),
         0,
         (before, label) => [before + label.size + gap, { label, before }],
     );
-    const within = Number.clamp({ minimum: start, maximum: end + gap - used });
+    const clampLevel = Number.clamp({ minimum: start, maximum: end + gap - used });
     const levels = stacked
-        .map(({ label, before }) => ({ level: label.at - label.size / 2 - before, count: 1 }))
+        .map(({ label, before }) => ({ level: label.position - label.size / 2 - before, count: 1 }))
         .reduce(settle, [])
-        .flatMap(({ level, count }) => Array.replicate(within(level), count));
-    return Array.zipWith(stacked, levels, ({ label, before }, level) => ({ ...label, at: level + before + label.size / 2 }));
+        .flatMap(({ level, count }) => Array.replicate(clampLevel(level), count));
+    return Array.zipWith(stacked, levels, ({ label, before }, level) => ({ ...label, position: level + before + label.size / 2 }));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

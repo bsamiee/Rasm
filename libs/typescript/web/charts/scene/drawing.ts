@@ -56,13 +56,13 @@ const spanOf = (rect: SceneRect, background: string) => {
 
 const barPath = ({ low, high, from, to }: Pick<Span, 'low' | 'high' | 'from' | 'to'>, whole: Pick<Span, 'low' | 'high' | 'radii'>, turned: boolean): string => {
     const [first, second, third, fourth] = resolveRectCornerRadii(whole.radii, to - from, whole.high - whole.low);
-    const point = (...at: readonly [number, number]) => (turned ? at.toReversed() : at).map((value) => Number.round(value, 2)).join(' ');
+    const point = (...coordinates: readonly [number, number]) => (turned ? coordinates.toReversed() : coordinates).map((value) => Number.round(value, 2)).join(' ');
     const curve = (radius: number, depth: number) => (depth < radius ? radius - Math.sqrt(radius ** 2 - (radius - Number.max(0, depth)) ** 2) : 0);
-    const near = (at: number) => point(from + curve(first, at - whole.low) + curve(fourth, whole.high - at), at);
-    const far = (at: number) => point(to - curve(second, at - whole.low) - curve(third, whole.high - at), at);
-    const within = Number.clamp({ minimum: low, maximum: high });
+    const near = (position: number) => point(from + curve(first, position - whole.low) + curve(fourth, whole.high - position), position);
+    const far = (position: number) => point(to - curve(second, position - whole.low) - curve(third, whole.high - position), position);
+    const clampToBar = Number.clamp({ minimum: low, maximum: high });
     const arc = (radius: number, end: string) => `A${point(radius, radius)} 0 0 ${turned ? 0 : 1} ${end}`;
-    return `M${near(low)}L${far(low)}${arc(second, far(within(whole.low + second)))}L${far(within(whole.high - third))}${arc(third, far(high))}L${near(high)}${arc(fourth, near(within(whole.high - fourth)))}L${near(within(whole.low + first))}${arc(first, near(low))}Z`;
+    return `M${near(low)}L${far(low)}${arc(second, far(clampToBar(whole.low + second)))}L${far(clampToBar(whole.high - third))}${arc(third, far(high))}L${near(high)}${arc(fourth, near(clampToBar(whole.high - fourth)))}L${near(clampToBar(whole.low + first))}${arc(first, near(low))}Z`;
 };
 
 const stacksOf = (spans: readonly Span[]): readonly Array.NonEmptyReadonlyArray<Span>[] => {
@@ -77,9 +77,9 @@ const barsOf = (siblings: readonly SceneNode[], background: string) => {
     const columns = Map.groupBy(spans, ({ rect, from }) => (rect.insetAxis === 'x' || rect.insetAxis === 'y' ? from : rect.key));
     const bars = [...columns.values()].flatMap(stacksOf).flatMap((stack) => {
         const inner = ({ line, low, high, from, to }: Span) => {
-            const along = Math.min(line, (high - low) / 4);
-            const across = Math.min(line, (to - from) / 4);
-            return { low: low + along, high: high - along, from: from + across, to: to - across };
+            const lengthInset = Math.min(line, (high - low) / 4);
+            const breadthInset = Math.min(line, (to - from) / 4);
+            return { low: low + lengthInset, high: high - lengthInset, from: from + breadthInset, to: to - breadthInset };
         };
         const first = Array.headNonEmpty(stack);
         const last = Array.lastNonEmpty(stack);
@@ -92,7 +92,7 @@ const barsOf = (siblings: readonly SceneNode[], background: string) => {
             const middle = (box.low + box.high) / 2;
             const center = (box.from + box.to) / 2;
             const isCell = rect.insetAxis === undefined || rect.insetAxis === 'xy';
-            const closed = (at: number) => barPath(isCell ? { low: middle, high: middle, from: center, to: center } : { ...box, low: at, high: at }, { low: at, high: at, radii: [0, 0, 0, 0] }, turned);
+            const closed = (position: number) => barPath(isCell ? { low: middle, high: middle, from: center, to: center } : { ...box, low: position, high: position }, { low: position, high: position, radii: [0, 0, 0, 0] }, turned);
             const { low, high, from, to } = box;
             return {
                 rect: { ...rect, ...(turned ? { x: low, y: from, width: high - low, height: to - from } : { x: from, y: low, width: to - from, height: high - low }), style: { ...rect.style, ...(span.line > 0 && { stroke: 'none' }) } },
@@ -217,7 +217,7 @@ const Drawing = {
         const old = keyed(before);
         const next = keyed(after);
         const version = (node: SceneNode, key: number) => h.g.key(`${key}`).children(h.lazy(drawNode<M>, node, undefined, scope, series, background));
-        const drawn = (was: SceneNode | undefined, now: SceneNode | undefined, shift: ReturnType<typeof shiftOf>) =>
+        const drawVersions = (was: SceneNode | undefined, now: SceneNode | undefined, shift: ReturnType<typeof shiftOf>) =>
             was !== undefined && now !== undefined && [was, now].every((mark) => isMovable(mark, scene, background, most))
                 ? [h.g.key('moving').children(h.lazy(moving<M>, was, now, scene, scope, series, background))]
                 : [was !== undefined && version(was, turn - 1).attr('data-ending-style', ''), now !== undefined && version(now, turn).attrs({ 'data-entering': before.length === 0 ? undefined : '', transform: shift.x === 0 && shift.y === 0 ? undefined : `translate(${-shift.x} ${-shift.y})` })];
@@ -230,13 +230,13 @@ const Drawing = {
             return h.div
                 .key(key)
                 .attrs({ 'data-slides': slides ? '' : undefined, style: slides ? `--chart-window:inset(${window});--chart-shift:${Number.round((shift.x / width) * 100, 3)}% ${Number.round((shift.y / height) * 100, 3)}%` : undefined })
-                .children(h.svg.attrs({ viewBox: `0 0 ${width} ${height}`, direction }).children(...drawn(was, now, shift)));
+                .children(h.svg.attrs({ viewBox: `0 0 ${width} ${height}`, direction }).children(...drawVersions(was, now, shift)));
         });
     },
     swatch: <M>(h: Html.H<M>, units: readonly SceneNode[], color: string, scope: string, background: string) => {
         const middle = { x: KEY.width / 2, y: KEY.height / 2 };
         const box = h.rect.attrs({ width: `${KEY.width}`, height: `${KEY.height}`, rx: '2', fill: color });
-        const drawn = units.map((unit) => {
+        const shapes = units.map((unit) => {
             const paint = ink(scope, unit.kind === 'rect' && unit.style?.stroke === background ? { ...unit.style, stroke: 'none' } : unit.style);
             return Match.value(unit).pipe(
                 Match.whenOr({ kind: 'polyline' }, { kind: 'rule' }, () => h.line.attrs({ ...paint, ...digits({ x1: 0, x2: KEY.width, y1: middle.y, y2: middle.y }) })),
@@ -245,7 +245,7 @@ const Drawing = {
                 Match.orElse(() => box.attrs(paint)),
             );
         });
-        return h.svg.attrs({ viewBox: `0 0 ${KEY.width} ${KEY.height}`, 'aria-hidden': 'true' }).children(...(drawn.length === 0 ? [box] : drawn));
+        return h.svg.attrs({ viewBox: `0 0 ${KEY.width} ${KEY.height}`, 'aria-hidden': 'true' }).children(...(shapes.length === 0 ? [box] : shapes));
     },
 } as const;
 

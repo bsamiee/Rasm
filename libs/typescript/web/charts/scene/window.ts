@@ -24,7 +24,7 @@ class ChartWindow {
     }
 
     move(window: Interval, { origin, delta, factor }: { readonly origin: Readonly<Record<Axis, number>>; readonly delta: Readonly<Record<Axis, number>>; readonly factor: number }, axes: string): Interval {
-        return this.#along(window, axes, (scale, axis, [start, end]) => {
+        return this.#mapAxes(window, axes, (scale, axis, [start, end]) => {
             const [low, high] = this.#whole(axis);
             const width = Number.clamp((end - start) / factor, { minimum: Math.min(this.#least(scale, axis), high - low), maximum: high - low });
             const first = Number.clamp(start + origin[axis] * (end - start) - width * (origin[axis] + delta[axis]), { minimum: low, maximum: high - width });
@@ -33,7 +33,7 @@ class ChartWindow {
     }
 
     reveal(window: Interval, point: Pick<ChartPoint, Axis>): Interval {
-        return this.#along(window, 'xy', (scale, axis, [start, end]) => {
+        return this.#mapAxes(window, 'xy', (scale, axis, [start, end]) => {
             const half = scale.invert === undefined ? this.#step(scale, axis) / 2 : 0;
             const first = Number.clamp(start, { minimum: point[axis] + half - (end - start), maximum: point[axis] - half });
             return first === start ? Option.fromUndefinedOr(window[axis]) : this.#values(scale, axis, [first, first + end - start], 0);
@@ -49,17 +49,17 @@ class ChartWindow {
 
     over(scales: Readonly<Record<string, ChartPositionScaleOptions | null>>, window: Interval): Readonly<Record<string, ChartPositionScaleOptions | null>> {
         return Record.map(scales, (options, id) => {
-            const held = window[options?.channel ?? (id === 'y' ? 'y' : 'x')];
+            const interval = window[options?.channel ?? (id === 'y' ? 'y' : 'x')];
             const domain = this.#scene.scales[id]?.domain;
-            return Match.value(held).pipe(
-                Match.when(isContinuous, (shown) => (options === null ? null : { ...options, viewport: { domain: shown } })),
-                Match.when(Match.defined, (shown) => (options === null || domain === undefined ? options : stretched(options, domain, shown))),
+            return Match.value(interval).pipe(
+                Match.when(isContinuous, (visibleDomain) => (options === null ? null : { ...options, viewport: { domain: visibleDomain } })),
+                Match.when(Match.defined, (visibleDomain) => (options === null || domain === undefined ? options : stretchCategories(options, domain, visibleDomain))),
                 Match.orElse(() => options),
             );
         });
     }
 
-    #along(window: Interval, axes: string, change: (scale: ResolvedScale, axis: Axis, span: readonly [number, number]) => Option.Option<readonly [ChartValue, ChartValue]>): Interval {
+    #mapAxes(window: Interval, axes: string, change: (scale: ResolvedScale, axis: Axis, span: readonly [number, number]) => Option.Option<readonly [ChartValue, ChartValue]>): Interval {
         const next = (axis: Axis) => Option.match(axes.includes(axis) ? this.#scale(axis) : Option.none(), { onNone: () => Option.fromUndefinedOr(window[axis]), onSome: (scale) => change(scale, axis, this.#span(scale, axis, window)) });
         return Record.getSomes({ x: next('x'), y: next('y') });
     }
@@ -86,8 +86,8 @@ class ChartWindow {
         const [low, high] = this.#whole(axis);
         const half = scale.invert === undefined ? this.#step(scale, axis) / 2 : 0;
         const ends = window[axis]?.map((value) => scale.map(value)) ?? [];
-        const within = Number.clamp({ minimum: low, maximum: high });
-        return ends.length === 2 && ends.every(globalThis.Number.isFinite) ? [within(Number.ReducerMin.combineAll(ends) - half), within(Number.ReducerMax.combineAll(ends) + half)] : [low, high];
+        const clampToPlot = Number.clamp({ minimum: low, maximum: high });
+        return ends.length === 2 && ends.every(globalThis.Number.isFinite) ? [clampToPlot(Number.ReducerMin.combineAll(ends) - half), clampToPlot(Number.ReducerMax.combineAll(ends) + half)] : [low, high];
     }
 
     #values(scale: ResolvedScale, axis: Axis, [first, last]: readonly [number, number], trend: number, center = (first + last) / 2): Option.Option<readonly [ChartValue, ChartValue]> {
@@ -96,9 +96,9 @@ class ChartWindow {
         const step = this.#step(scale, axis);
         const share = (last - first) / step;
         const count = Number.clamp(trend === 0 ? Math.round(share) : trend * Math.ceil(trend * share - 0.01), { minimum: 1, maximum: places.length });
-        const kept = Number.clamp(Math.floor((center - low) / step), { minimum: 0, maximum: places.length - 1 });
+        const anchorIndex = Number.clamp(Math.floor((center - low) / step), { minimum: 0, maximum: places.length - 1 });
         const nearest = Number.clamp(Math.round(((first + last) / 2 - low) / step - count / 2), { minimum: 0, maximum: places.length - count });
-        const start = Number.clamp(nearest, { minimum: kept - count + 1, maximum: kept });
+        const start = Number.clamp(nearest, { minimum: anchorIndex - count + 1, maximum: anchorIndex });
         const [from, to] = scale.invert === undefined ? [places[start], places[start + count - 1]] : [scale.invert(first), scale.invert(last)];
         const whole = scale.invert === undefined ? count === places.length : last - first >= high - low;
         const ascends = Equal.equals(places[0], scale.domain[0]);
@@ -108,7 +108,7 @@ class ChartWindow {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isContinuous = (held: readonly [ChartValue, ChartValue] | undefined): held is ChartContinuousDomain => held?.every(Predicate.not(Predicate.isString)) ?? false;
+const isContinuous = (interval: readonly [ChartValue, ChartValue] | undefined): interval is ChartContinuousDomain => interval?.every(Predicate.not(Predicate.isString)) ?? false;
 
 const closest = (positions: readonly number[]): number => {
     const ordered = Array.sort([...new Set(positions)], Number.Order);
@@ -141,8 +141,8 @@ const narrow = (scale: unknown, ends: readonly [number, number]): ChartPositionS
         Match.orElseAbsurd,
     );
 
-const stretched = ({ scale, axis = {}, ...options }: ChartPositionScaleOptions, domain: readonly ChartValue[], held: readonly [ChartValue, ChartValue]): ChartPositionScaleOptions => {
-    const ends = held.map((value) => domain.findIndex((entry) => Equal.equals(entry, value)));
+const stretchCategories = ({ scale, axis = {}, ...options }: ChartPositionScaleOptions, domain: readonly ChartValue[], interval: readonly [ChartValue, ChartValue]): ChartPositionScaleOptions => {
+    const ends = interval.map((value) => domain.findIndex((entry) => Equal.equals(entry, value)));
     const first = Number.ReducerMin.combineAll(ends);
     const last = Number.ReducerMax.combineAll(ends);
     const visible = domain.slice(first, last + 1);

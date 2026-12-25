@@ -132,14 +132,14 @@ class LiveWindow<Row> {
         return State.make({ ...state, ...axes, latest, pace: settled ? running : 'moving' });
     }
 
-    #trend(line: readonly Row[], held: -1 | 0 | 1 = 0): -1 | 0 | 1 {
+    #trend(line: readonly Row[], previous: -1 | 0 | 1 = 0): -1 | 0 | 1 {
         const { trend } = this.#feed;
         const { readings = 10, deviations = 2.58 } = trend ?? {};
         const recent = line.slice(-readings).map((row) => this.#value(row));
         const { length } = recent;
         const riseCount = trend === undefined ? 0 : Number.sumAll(recent.flatMap((later, index) => recent.slice(0, index).map((earlier) => Math.sign(later - earlier))));
         const direction = Number.sign(riseCount);
-        return direction === held || Math.abs(riseCount) > deviations * Math.sqrt((length * (length - 1) * (2 * length + 5)) / 18) ? direction : 0;
+        return direction === previous || Math.abs(riseCount) > deviations * Math.sqrt((length * (length - 1) * (2 * length + 5)) / 18) ? direction : 0;
     }
 
     #time(row: Row): number {

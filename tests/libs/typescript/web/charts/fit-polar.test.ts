@@ -29,7 +29,7 @@ const slices = (rows: readonly (typeof Slice.Type)[], { hole = 0, sweep: [startA
         { name: ({ name }) => name, value: ({ value }) => value },
     );
 
-const within = (length: number, at: number) => Number.between(at, { minimum: -1, maximum: length + 1 });
+const isWithin = (length: number, position: number) => Number.between(position, { minimum: -1, maximum: length + 1 });
 
 const circleOf = ({ leaves }: ReturnType<typeof compileScene>) => {
     const arcs = leaves.flatMap(({ node, dx, dy }) => (node.kind === 'area' ? node.points.map(([x, y]) => ({ x: x + dx, y: y + dy, radius: Math.hypot(x, y), centerX: dx, centerY: dy })) : []));
@@ -50,13 +50,13 @@ it.prop('keeps names apart, inside the plot and off the slices of others, whatev
     const { names } = compiled;
 
     names.forEach((name, index) => {
-        assert.isTrue([name.left, name.right].every((x) => within(width, x)) && [name.top, name.bottom].every((y) => within(height, y)), `${name.text} leaves the plot`);
+        assert.isTrue([name.left, name.right].every((x) => isWithin(width, x)) && [name.top, name.bottom].every((y) => isWithin(height, y)), `${name.text} leaves the plot`);
         names.slice(index + 1).forEach((other) => assert.isFalse(overlaps(name, other), `${name.text} meets ${other.text}`));
         const nearest = Math.hypot(Number.max(0, Number.max(name.left - centerX, centerX - name.right)), Number.max(0, Number.max(name.top - centerY, centerY - name.bottom)));
         const farthest = Math.hypot(Number.max(Math.abs(name.left - centerX), Math.abs(name.right - centerX)), Number.max(Math.abs(name.top - centerY), Math.abs(name.bottom - centerY)));
         assert.isTrue(farthest <= radius + 0.5 || nearest >= radius - 0.5, `${name.text} lies across the rim`);
     });
-    assert.isTrue(arcs.every(({ x, y }) => within(width, x) && within(height, y)));
+    assert.isTrue(arcs.every(({ x, y }) => isWithin(width, x) && isWithin(height, y)));
 });
 
 it.prop('leads each name to its slice without crossing the circle or another leader', { rows: Schema.Array(Slice).check(Schema.isBetweenLength(2, 18)), width: Side, height: Side }, ({ rows, width, height }) => {
@@ -66,7 +66,7 @@ it.prop('leads each name to its slice without crossing the circle or another lea
 
     leaders.forEach((leader, index) => {
         leader.forEach(([[x1, y1], [x2, y2]]) => {
-            assert.isTrue(within(height, y1) && within(height, y2), 'a leader leaves the plot');
+            assert.isTrue(isWithin(height, y1) && isWithin(height, y2), 'a leader leaves the plot');
             assert.isAtLeast(Math.hypot((x1 + x2) / 2 - centerX, (y1 + y2) / 2 - centerY), radius - 1, 'a leader crosses the circle');
         });
         leaders.slice(index + 1).forEach((other) =>
@@ -120,9 +120,9 @@ it('tells each slice by name and amount, and leaves a chart without rows empty',
 });
 
 it.each([
-    { width: 600, shown: ['Chrome 60%', 'Safari 30%', 'Firefox 10%'] },
-    { width: 300, shown: ['Chrome', 'Safari', 'Firefox'] },
-])('gives up the shares before it cuts a name, $width wide', ({ width, shown }) => {
+    { width: 600, labels: ['Chrome 60%', 'Safari 30%', 'Firefox 10%'] },
+    { width: 300, labels: ['Chrome', 'Safari', 'Firefox'] },
+])('gives up the shares before it cuts a name, $width wide', ({ width, labels }) => {
     const rows = [
         { browser: 'Chrome', visits: 60 },
         { browser: 'Safari', visits: 30 },
@@ -132,6 +132,6 @@ it.each([
 
     assert.sameMembers(
         compileScene(named, { width, height: 300 }).names.map(({ text }) => text),
-        shown,
+        labels,
     );
 });
