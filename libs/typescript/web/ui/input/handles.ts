@@ -50,9 +50,9 @@ const Events = UiSchema.TaggedEnum({ Updated: { values: Values }, Committed: { v
 
 const mapAxes = <A>(read: (axis: typeof Axis.Type) => A) => ({ inline: read('inline'), block: read('block') });
 
-const valuesOf = (tracks: typeof Tracks.Type): typeof Values.Type => mapAxes((axis) => tracks[axis]?.values ?? []);
+const getValues = (tracks: typeof Tracks.Type): typeof Values.Type => mapAxes((axis) => tracks[axis]?.values ?? []);
 
-const fractionOf = ({ scale, reversed = false }: typeof Track.Type, value: number): number => {
+const getFraction = ({ scale, reversed = false }: typeof Track.Type, value: number): number => {
     const fraction = Option.getOrElse(scale.fraction(value), () => 0.5);
     return reversed ? 1 - fraction : fraction;
 };
@@ -61,14 +61,14 @@ const Pointer = Mount.makeStream('HandlesPointer', { args: Move.Args }, (node: H
     Stream.map(Move.stream(node, args, changes), (event) => {
         const { clientWidth, clientHeight } = node;
         const handle = node.querySelector<HTMLElement>('[data-handle]');
-        const pointerOf = ({ local }: { readonly local: { readonly x: number; readonly y: number } }) => ({ inline: (node.matches(':dir(rtl)') ? clientWidth - local.x : local.x) / Number.max(clientWidth, 1), block: 1 - local.y / Number.max(clientHeight, 1) });
+        const getPointer = ({ local }: { readonly local: { readonly x: number; readonly y: number } }) => ({ inline: (node.matches(':dir(rtl)') ? clientWidth - local.x : local.x) / Number.max(clientWidth, 1), block: 1 - local.y / Number.max(clientHeight, 1) });
         const handleRadius = { inline: (handle?.offsetWidth ?? 0) / 2 / Number.max(clientWidth, 1), block: (handle?.offsetHeight ?? 0) / 2 / Number.max(clientHeight, 1) };
-        return Move.Event.matchOrElse(event, { Started: (sample) => Message.Pressed({ pointer: pointerOf(sample), handleRadius }), Moved: (sample) => Message.Dragged({ pointer: pointerOf(sample) }), Ended: () => Message.Released(), Cancelled: () => Message.Cancelled() }, () => Message.KeyReleased());
+        return Move.Event.matchOrElse(event, { Started: (sample) => Message.Pressed({ pointer: getPointer(sample), handleRadius }), Moved: (sample) => Message.Dragged({ pointer: getPointer(sample) }), Ended: () => Message.Released(), Cancelled: () => Message.Cancelled() }, () => Message.KeyReleased());
     }),
 );
 
 const nearestHandle = (track: typeof Track.Type, pointer: number, radius: number) => {
-    const fractions = track.values.map((value) => fractionOf(track, value));
+    const fractions = track.values.map((value) => getFraction(track, value));
     const distances = fractions.map((fraction) => Math.abs(fraction - pointer));
     const distance = Number.ReducerMin.combineAll(distances);
     const index = distances.reduce((nearest, candidate, position) => (candidate === distance && (nearest < 0 || pointer >= (fractions[position] ?? 0)) ? position : nearest), -1);
@@ -81,7 +81,7 @@ const gripsAt = (tracks: typeof Tracks.Type, pointer: typeof Fractions.Type, han
     const isArea = nearest.inline !== undefined && nearest.block !== undefined;
     return mapAxes((axis) => {
         const { index = 0, isHit = false, fraction = 0, firstFraction = 0 } = nearest[axis] ?? {};
-        const all = { indexes: valuesOf(tracks)[axis].map((_, position) => position), offset: pointer[axis] - firstFraction };
+        const all = { indexes: getValues(tracks)[axis].map((_, position) => position), offset: pointer[axis] - firstFraction };
         const single = { indexes: nearest[axis] === undefined || (isArea && isBetween[axis]) ? [] : [index], offset: isHit ? pointer[axis] - fraction : 0 };
         return isBetween.inline && isBetween.block ? all : single;
     });
@@ -97,8 +97,8 @@ const moveValues = ({ scale, minimumDistance }: typeof Track.Type, values: reado
     const minimum = previous === undefined ? scale.lowest : previous + distance;
     const maximum = (next === undefined ? scale.highest : next - distance) - span;
     const snapped = scale.snap(target, target < first ? -1 : 1);
-    const moved = Number.clamp(initial !== undefined && snapped === scale.snap(initial) ? initial : snapped, { minimum, maximum: Number.max(minimum, maximum) });
-    return values.map((value, index) => (indexes.includes(index) ? moved + (index === firstIndex ? 0 : value - first) : value));
+    const movedValue = Number.clamp(initial !== undefined && snapped === scale.snap(initial) ? initial : snapped, { minimum, maximum: Number.max(minimum, maximum) });
+    return values.map((value, index) => (indexes.includes(index) ? movedValue + (index === firstIndex ? 0 : value - first) : value));
 };
 
 const dragValues = (tracks: typeof Tracks.Type, { grips, values, initialValues }: Omit<typeof Edit.Type, 'source'>, pointer: typeof Fractions.Type, roundsUp: boolean): typeof Values.Type =>
@@ -128,7 +128,7 @@ const Handles = Html.component({
     update: ($, message) => {
         const { tracks, trackPress = 'nearest' } = $.props;
         const { edit, focused } = $.model;
-        const values = Option.match(edit, { onNone: () => valuesOf(tracks), onSome: Struct.get('values') });
+        const values = Option.match(edit, { onNone: () => getValues(tracks), onSome: Struct.get('values') });
         const update = (current: Omit<typeof Edit.Type, 'values'>, next: typeof Values.Type) => $.evolve({ edit: Option.some({ ...current, values: next }) }).emit(...(Equal.equals(next, values) ? [] : [Events.Updated({ values: next })]));
         const step = (axis: typeof Axis.Type, index: number, value: number) => {
             const current = Option.getOrElse(edit, () => ({ source: 'keyboard' as const, initialValues: values, grips: mapAxes(() => ({ indexes: [], offset: 0 })) }));
@@ -167,8 +167,8 @@ const Handles = Html.component({
         const { tracks, disabled = false, tickSpacing } = p.props;
         const mainAxis = tracks.inline === undefined ? 'block' : 'inline';
         const isArea = tracks.inline !== undefined && tracks.block !== undefined;
-        const values = Option.match(edit, { onNone: () => valuesOf(tracks), onSome: Struct.get('values') });
-        const fractions = mapAxes((axis) => values[axis].map((value) => UndefinedOr.match(tracks[axis], { onUndefined: () => 0, onDefined: (track) => fractionOf(track, value) })));
+        const values = Option.match(edit, { onNone: () => getValues(tracks), onSome: Struct.get('values') });
+        const fractions = mapAxes((axis) => values[axis].map((value) => UndefinedOr.match(tracks[axis], { onUndefined: () => 0, onDefined: (track) => getFraction(track, value) })));
         const states = { 'data-dragging': Option.exists(edit, ({ source }) => source === 'pointer') ? '' : undefined, 'data-disabled': disabled ? '' : undefined };
         const directions = { inline: p.reads.direction?.direction === 'rtl' && !isArea ? -1 : 1, block: tracks.block?.reversed === true ? -1 : 1 };
         const handleKey =

@@ -35,10 +35,10 @@ const EditMenu = Html.component({
     },
     view: (h, { open, sharing, rows, query, log }) => {
         const { kind, filter, hover, shareCloseDelay } = h.props;
-        const itemsOf = (values: readonly string[]) => values.map((value) => ({ value, label: value }));
+        const toItems = (values: readonly string[]) => values.map((value) => ({ value, label: value }));
         const shared = { Picked: ({ value }: { readonly value: string }) => EditMessage.Picked({ value }), Highlighted: () => undefined, Settled: () => undefined };
         return Menu(h, {
-            props: { open, modal: false, items: itemsOf(shareCloseDelay === undefined ? rows : ['Share', ...rows]), openOnHover: hover, delay: 5000, query: filter === true ? query : undefined },
+            props: { open, modal: false, items: toItems(shareCloseDelay === undefined ? rows : ['Share', ...rows]), openOnHover: hover, delay: 5000, query: filter === true ? query : undefined },
             onEmit: { ...shared, RequestedOpen: () => EditMessage.Toggled({ open: true }), RequestedClose: () => EditMessage.Toggled({ open: false }), RequestedQuery: (event) => EditMessage.Typed({ query: event.query }) },
             view: (menu) =>
                 h.div.style({ padding: '40px' }).children(
@@ -50,7 +50,7 @@ const EditMenu = Html.component({
                             shareCloseDelay === undefined
                                 ? undefined
                                 : Menu(h, {
-                                      props: { open: sharing, items: itemsOf(SHARES), parentItem: 'Share', closeDelay: shareCloseDelay },
+                                      props: { open: sharing, items: toItems(SHARES), parentItem: 'Share', closeDelay: shareCloseDelay },
                                       onEmit: { ...shared, RequestedOpen: () => EditMessage.Shared({ open: true }), RequestedClose: () => EditMessage.Shared({ open: false }), RequestedQuery: () => undefined },
                                       view: (share) =>
                                           h.div.children(menu.item({ element: share.submenuTrigger(h.div.style(ROW)), value: 'Share' }).children('Share'), share.positioner(h.div.style(LAYER)).children(share.popup(h.div).children(SHARES.map((value) => share.item({ element: h.div.style(ROW), value }).children(value))))),

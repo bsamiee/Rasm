@@ -46,7 +46,7 @@
             &::before { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E"); }
         }
 
-        &[data-copy-state='refused'] {
+        &[data-copy-state='failed'] {
             color: var(--color-danger-text);
             &::before { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E"); }
         }
@@ -56,7 +56,7 @@
 
     [part~='CodeBlock-status'] { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
 
-    [part~='CodeBlock']:has(> [data-copy-state='refused']) > [part~='CodeBlock-status'] {
+    [part~='CodeBlock']:has(> [data-copy-state='failed']) > [part~='CodeBlock-status'] {
         position: static;
         grid-column: 1 / -1;
         inline-size: auto;

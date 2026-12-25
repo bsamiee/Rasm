@@ -23,7 +23,7 @@ it.live(
         const media = () => bars.map((bar) => bar.media);
         yield* Effect.promise(() => expect.poll(media).toStrictEqual(['(prefers-color-scheme: light)', '(prefers-color-scheme: dark)']));
 
-        registry.set(AppearancePreference.shared.atom, () => 'dark');
+        registry.set(AppearancePreference.preference.atom, () => 'dark');
         yield* Effect.promise(() => expect.poll(media).toStrictEqual(['not all', 'all']));
     }),
 );
@@ -36,7 +36,7 @@ it.live(
         const registry = AtomRegistry.make();
         yield* BrowserHost.mountEffect(Page, {}, yield* attachElement('main')).pipe(Effect.provideService(AtomRegistry.AtomRegistry, registry));
         const scheme = () => getComputedStyle(document.documentElement).colorScheme;
-        registry.set(AppearancePreference.shared.atom, () => 'dark');
+        registry.set(AppearancePreference.preference.atom, () => 'dark');
         yield* Effect.promise(() => expect.poll(scheme).toBe('dark'));
 
         yield* emulateMedia({ media: 'print' });

@@ -25,9 +25,9 @@ const formatSeverity = ({ tone }: Pick<Notice<never>, 'tone'>, locale: Intl.Loca
 const renderNotice = <Msg, R = never>(h: Localized<Msg>, { label, description, leading, trailing, tone, details, progress, actions = [], announced = true, variant = tone === undefined ? undefined : 'soft', ...styleOptions }: Notice<Msg, R> & StyleOptions) => {
     const liveRole = tone === 'danger' ? 'alert' : 'status';
     const severity = formatSeverity({ tone }, h.reads.locale);
-    const sign = [h.span.key('sign').attrs({ part: 'Notice-sign', 'data-tone': tone, 'aria-hidden': 'true' }).children(leading), severity === undefined ? undefined : h.span.key('severity').attr('data-visually-hidden', '').children(severity)];
+    const icon = [h.span.key('sign').attrs({ part: 'Notice-sign', 'data-tone': tone, 'aria-hidden': 'true' }).children(leading), severity === undefined ? undefined : h.span.key('severity').attr('data-visually-hidden', '').children(severity)];
     return decorate(h.div.attrs({ part: 'Notice', role: announced ? liveRole : undefined }), 'card', { ...styleOptions, tone, variant }).children(
-        ListItem(h, { label, description, trailing, leading: tone === undefined && leading === undefined ? undefined : sign }, h.div.attr('part', 'Notice-message')),
+        ListItem(h, { label, description, trailing, leading: tone === undefined && leading === undefined ? undefined : icon }, h.div.attr('part', 'Notice-message')),
         progress === undefined ? undefined : FeedbackProgress(h, { label, value: progress, labels: 'hidden', tone: tone ?? 'accent' }),
         details === undefined ? undefined : decorate(h.details, 'disclosure').children(h.summary.children(details.label ?? LocaleProvider.text(h.reads.locale).details), h.div.attr('part', 'Notice-details').children(details.content)),
         actions.length === 0 ? undefined : decorate(h.div, 'stack', { axis: 'inline', gap: '2xs' }).children(actions.map((action) => h.span.key(action.id ?? action.label).children(ActionButton(h, { size: 's', ...action })))),

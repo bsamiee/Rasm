@@ -140,7 +140,7 @@ const getRule = (rules: Schema.JsonObject, [key = '', ...rest]: readonly string[
         ? value
         : value.pipe(
               Option.filter(isObject),
-              Option.flatMap((nested) => getRule(nested, rest)),
+              Option.flatMap((nestedRules) => getRule(nestedRules, rest)),
           );
 };
 
@@ -183,7 +183,7 @@ const Preview = Mount.makeStream('ThemeEditor.Preview', { args: { documents: Sch
                 }),
                 (sheet) =>
                     Effect.sync(() => {
-                        Object.assign(node.ownerDocument, { adoptedStyleSheets: node.ownerDocument.adoptedStyleSheets.filter((adopted) => adopted !== sheet) });
+                        Object.assign(node.ownerDocument, { adoptedStyleSheets: node.ownerDocument.adoptedStyleSheets.filter((styleSheet) => styleSheet !== sheet) });
                     }),
             ),
             (sheet) =>
@@ -205,13 +205,13 @@ const resolveTheme = (documents: readonly ThemeDocument[], id: string, site: Sch
 const ThemeEditor = Html.component({
     name: 'ThemeEditor',
     props: Schema.Struct({ value: ThemeDocument, documents: Schema.Array(ThemeDocument), site: Schema.optionalKey(Schema.JsonObject), fonts: Schema.optionalKey(Schema.Array(Schema.String)) }),
-    model: Schema.Struct({ history: UndoHistory.of(ThemeDocument), typed: Schema.Option(Schema.Struct({ field: Schema.String, text: Schema.String })), missing: Families, installed: Families, listing: Schema.Literals(['unavailable', 'offered', 'listed', 'refused']) }),
+    model: Schema.Struct({ history: UndoHistory.of(ThemeDocument), typed: Schema.Option(Schema.Struct({ field: Schema.String, text: Schema.String })), missing: Families, suggestedFonts: Families, listing: Schema.Literals(['unavailable', 'offered', 'listed', 'refused']) }),
     message: Message,
     events: Events,
     reads: { locale: { provider: LocaleProvider, optional: true } },
     slots: ['preview'],
 }).make({
-    init: ({ props }) => ({ history: UndoHistory.start(props.value), typed: Option.none(), missing: [], installed: [], listing: 'unavailable' }),
+    init: ({ props }) => ({ history: UndoHistory.start(props.value), typed: Option.none(), missing: [], suggestedFonts: [], listing: 'unavailable' }),
     update: {
         Edited: ($, { path, value }) => $.evolve({ typed: Option.none(), history: (history) => UndoHistory.commit(history, ThemeDocument.make({ ...history.present, rules: setRule(history.present.rules, path, value) }), { step: { kind: path.join('.'), time: 0 } }) }),
         FamiliesTyped: ($, { field, text }) => $.evolve({ typed: Option.some({ field, text }) }),
@@ -227,19 +227,19 @@ const ThemeEditor = Html.component({
         SaveRequested: ($) => $.set($.model).emit(Events.Submitted({ document: $.model.history.present })),
         FontsMeasured: ($, { missing, canList }) => $.evolve({ missing, listing: (listing) => (canList && listing === 'unavailable' ? 'offered' : listing) }),
         FontsRequested: ($) => $.set($.model).run(ListFonts.make({})),
-        FontsListed: ($, { families }) => $.evolve({ installed: families, listing: 'listed' }),
+        FontsListed: ($, { families }) => $.evolve({ suggestedFonts: families, listing: 'listed' }),
         FontsRefused: ($) => $.evolve({ listing: 'refused' }),
     },
-    view: (h, { history: { past, present, future }, typed, missing, installed, listing }) => {
+    view: (h, { history: { past, present, future }, typed, missing, suggestedFonts, listing }) => {
         const { value, site = {}, fonts: offered = [] } = h.props;
         const text = texts(h.reads.locale);
         const documents = [...h.props.documents.filter(({ id }) => id !== present.id), present];
         const theme = resolveTheme(documents, present.id, site);
-        const field = (path: readonly string[], label: string, draw: (id: string) => View.Input<typeof Message.Type>) => {
+        const field = (path: readonly string[], label: string, renderControl: (id: string) => View.Input<typeof Message.Type>) => {
             const id = h.id('field', path.join('-'));
             return decorate(h.div.key(id), 'stack', { axis: 'inline' }).children(
                 h.label.attr('for', id).children(label),
-                decorate(h.div, 'inputGroup').children(draw(id)),
+                decorate(h.div, 'inputGroup').children(renderControl(id)),
                 Option.isNone(getRule(present.rules, path)) ? undefined : decorate(h.button.attrs({ type: 'button', 'aria-label': text.reset({ field: label }) }).on('click', Message.Edited({ path })), 'button', { size: 's', variant: 'ghost', shape: 'square' }).children('↺'),
             );
         };
@@ -253,7 +253,7 @@ const ThemeEditor = Html.component({
             heading: heading.families.join(', '),
             code: code.families.join(', '),
         }));
-        const valueOf = (key: 'accent' | 'light' | 'dark' | 'control' | 'popup' | 'surface' | 'body' | 'heading' | 'code') => Option.match(fieldValues, { onNone: () => '', onSome: (values) => `${values[key]}` });
+        const formatValue = (key: 'accent' | 'light' | 'dark' | 'control' | 'popup' | 'surface' | 'body' | 'heading' | 'code') => Option.match(fieldValues, { onNone: () => '', onSome: (values) => `${values[key]}` });
         const list = h.id('fonts');
         return decorate(h.form, 'stack')
             .on('submit', Message.SaveRequested(), { preventDefault: true })
@@ -284,8 +284,8 @@ const ThemeEditor = Html.component({
                         field(path, text[key], (id) =>
                             h.input
                                 .attrs({ id, type: 'color' })
-                                .value(valueOf(key))
-                                .on('input', ({ value: picked }) => Message.Edited({ path, value: picked }))
+                                .value(formatValue(key))
+                                .on('input', ({ value: color }) => Message.Edited({ path, value: color }))
                                 .on('change', Message.EditCommitted()),
                         ),
                     ),
@@ -296,7 +296,7 @@ const ThemeEditor = Html.component({
                         field(path, text[key], (id) =>
                             h.input
                                 .attrs({ id, type: 'range', min: '0', max: '2', step: '0.0625' })
-                                .value(valueOf(key))
+                                .value(formatValue(key))
                                 .on('input', ({ value: length }) => Message.Edited({ path, value: Number(length) }))
                                 .on('change', Message.EditCommitted()),
                         ),
@@ -310,7 +310,7 @@ const ThemeEditor = Html.component({
                                 .value(
                                     typed.pipe(
                                         Option.filter((entry) => entry.field === key),
-                                        Option.match({ onNone: () => valueOf(key), onSome: (entry) => entry.text }),
+                                        Option.match({ onNone: () => formatValue(key), onSome: (entry) => entry.text }),
                                     ),
                                 )
                                 .on('input', ({ value: entered }) => Message.FamiliesTyped({ field: key, text: entered }))
@@ -324,7 +324,7 @@ const ThemeEditor = Html.component({
                                 }),
                         ),
                     ),
-                    h.div.key('installed').children(h.datalist.attr('id', list).children(Array.union(offered, installed).map((family) => h.option.key(family).attr('value', family)))),
+                    h.div.key('installed').children(h.datalist.attr('id', list).children(Array.union(offered, suggestedFonts).map((family) => h.option.key(family).attr('value', family)))),
                     missing.length > 0 ? h.p.key('missing').attr('id', h.id('missing')).children(text.missing(missing)) : undefined,
                     listing === 'offered' ? decorate(h.button.key('list').attr('type', 'button').on('click', Message.FontsRequested()), 'button', { variant: 'ghost' }).children(text.listFonts) : undefined,
                     listing === 'refused' ? h.p.key('refused').attr('role', 'status').children(text.fontsRefused) : undefined,

@@ -93,7 +93,7 @@ it.layer(Layer.provideMerge(Bundle.layer, [layerNodeHttp, layer]), { excludeTest
         'renders into the template a page names, and refuses one its assets lack at each request, on %s',
         Effect.fnUntraced(function* (host) {
             const [state, identity] = yield* Effect.all([folder, Identity.encodeEnv(forwarded)]);
-            const { client, written } = yield* hosts[host](state, identity);
+            const { client, takeLines } = yield* hosts[host](state, identity);
             const answers = yield* Effect.forEach(['/plans/', '/sheet.html', '/missing.html', '/missing.html', '/../index.js'], (name) =>
                 Effect.flatMap(client.get('/print', { urlParams: { template: name } }), ({ status, text }) => Effect.map(text, (html) => [status, /<title[^>]*>(?<title>[^<]*)/v.exec(html)?.groups?.['title']])),
             );
@@ -104,7 +104,7 @@ it.layer(Layer.provideMerge(Bundle.layer, [layerNodeHttp, layer]), { excludeTest
                 [503, undefined],
                 [503, undefined],
             ]);
-            const refusals = yield* Stream.fromIterableEffectRepeat(written).pipe(
+            const refusals = yield* Stream.fromIterableEffectRepeat(takeLines).pipe(
                 Stream.map((line) => /"body":"(?<body>[^"]*)"/v.exec(line)?.groups?.['body']),
                 Stream.take(3),
                 Stream.runCollect,

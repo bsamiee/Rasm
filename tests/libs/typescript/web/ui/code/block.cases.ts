@@ -49,11 +49,11 @@ const BlockCases = Case.make(StreamedCode, {
     arriving: { props: { code: Array.makeBy(20, (index) => `const value${index} = ${index};\n`).join(''), pieces: ['const text = "ha', 'lf";\n'], language: 'typescript', label: 'values.ts', streaming: true }, layer: codeLayer },
     tail: { props: { code: log(1, 40).trimEnd(), pieces: [], language: 'ansi', label: 'Build', collapsed: { lineCount: 3, from: 'end' } }, layer: codeLayer },
     unnamed: { props: { code: source, pieces: [], language: 'typescript' }, layer: codeLayer },
-    refused: {
+    failed: {
         props: { code: source, pieces: [], language: 'typescript', label: 'total.ts' },
         layer: Layer.merge(
             codeLayer,
-            CodeBlock.CopyText.toLayer(() => Effect.succeed('refused' as const)),
+            CodeBlock.CopyText.toLayer(() => Effect.succeed('failed' as const)),
         ),
     },
 } as const);

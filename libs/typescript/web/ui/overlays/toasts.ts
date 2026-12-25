@@ -55,7 +55,7 @@ type Change = Data.TaggedEnum<{
 
 const Change = Data.taggedEnum<Change>();
 
-const Props = Schema.Struct({ place: Schema.optionalKey(Schema.Struct({ block: Schema.optionalKey(Schema.Literals(['start', 'end'])), inline: Schema.optionalKey(Schema.Literals(['start', 'center', 'end'])) })), limit: Schema.optionalKey(Schema.Int) });
+const Props = Schema.Struct({ position: Schema.optionalKey(Schema.Struct({ block: Schema.optionalKey(Schema.Literals(['start', 'end'])), inline: Schema.optionalKey(Schema.Literals(['start', 'center', 'end'])) })), limit: Schema.optionalKey(Schema.Int) });
 
 const Message = UiSchema.TaggedEnum({ Dismissed: { key: Schema.Int, dismissal: Dismissal }, Dragged: { key: Schema.Int, event: Drag.Event }, ChangedWindowFocus: { focused: Schema.Boolean }, ChangedVisibility: { visible: Schema.Boolean } });
 
@@ -256,7 +256,7 @@ const Host = Html.component({
     },
     subscriptions: () => [HtmlSubscription.onWindow('focus', Message.ChangedWindowFocus({ focused: true })), HtmlSubscription.onWindow('blur', ({ within }) => Message.ChangedWindowFocus({ focused: within === true })), HtmlSubscription.onVisibility((visible) => Message.ChangedVisibility({ visible }))],
     view: (h, { draggedKey, isWindowFocused, isPageVisible }) => {
-        const { place: { block = 'end', inline = 'end' } = {}, limit = 3 } = h.props;
+        const { position: { block = 'end', inline = 'end' } = {}, limit = 3 } = h.props;
         const inlineDirection = h.reads.direction?.direction === 'rtl' ? -1 : 1;
         const limits = { positive: { minimum: 0 }, negative: { maximum: 0 } };
         const origin = Snap.cases.Detents.make({ at: [0], tolerance: SWIPE_THRESHOLD });

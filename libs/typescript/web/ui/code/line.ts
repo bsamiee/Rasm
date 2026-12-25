@@ -56,15 +56,15 @@ const clip = (marks: Marks, start: number, end: number): Marks =>
 const segment = (line: Line, marks: Marks) => {
     const length = measureLength(line);
     const [whole, partial] = Array.partition(marks, (mark) => (mark.start <= 0 && mark.end >= length ? Result.succeed(mark.kind) : Result.fail(mark)));
-    const opening = Map.groupBy(partial, ({ start }) => start);
-    const closing = new Set(partial.map(({ end }) => end));
-    const edges = Array.sort(new Set([...opening.keys(), ...closing]), Order.Number);
+    const marksByStart = Map.groupBy(partial, ({ start }) => start);
+    const markEnds = new Set(partial.map(({ end }) => end));
+    const edges = Array.sort(new Set([...marksByStart.keys(), ...markEnds]), Order.Number);
     const [, segments] = Array.mapAccum(line, { start: 0, edge: 0, active: noMarks }, (state, [text, style]) => {
         const end = state.start + text.length;
         const next = lowerBound(edges.length, (index) => edges[index], end, state.edge);
         const cuts = [state.start, ...edges.slice(state.edge, next).filter((edge) => edge > state.start)];
         const [last, parts] = Array.mapAccum(cuts, state.active, (current, from, index) => {
-            const active = opening.has(from) || closing.has(from) ? [...current.filter((mark) => mark.end > from), ...(opening.get(from) ?? [])] : current;
+            const active = marksByStart.has(from) || markEnds.has(from) ? [...current.filter((mark) => mark.end > from), ...(marksByStart.get(from) ?? [])] : current;
             return [active, { text: text.slice(from - state.start, (cuts[index + 1] ?? end) - state.start), style, markKinds: active.map(({ kind }) => kind) }];
         });
         return [{ start: end, edge: next, active: last }, parts];

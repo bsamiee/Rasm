@@ -35,7 +35,7 @@ const SplitView = <Msg, R = never>(
         axis,
     );
     const messages = text(h.reads.locale);
-    const titlesOf = (ids: readonly string[]) =>
+    const formatTitles = (ids: readonly string[]) =>
         panes
             .filter(({ id }) => ids.includes(id))
             .map(({ title }) => title)
@@ -47,7 +47,7 @@ const SplitView = <Msg, R = never>(
         view: (frame) =>
             frame.root(h.div.attrs({ role: 'group', 'aria-label': label })).children(
                 panes.map(({ id, title, content }) => frame.pane(h.section.key(id).attr('aria-label', title), id).attr('tabindex', '0').children(content())),
-                frame.dividers.map((divider) => frame.divider(h.div.key(`divider ${divider.divider}`).attr('aria-label', messages.divider({ first: titlesOf(divider.panes.first), second: titlesOf(divider.panes.second) })), divider)),
+                frame.dividers.map((divider) => frame.divider(h.div.key(`divider ${divider.divider}`).attr('aria-label', messages.divider({ first: formatTitles(divider.panes.first), second: formatTitles(divider.panes.second) })), divider)),
             ),
     });
 };

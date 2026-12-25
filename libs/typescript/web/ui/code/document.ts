@@ -30,7 +30,7 @@ const countMatches = (one: string, other: string): number => {
 const diffChanges = (before: string, after: string): readonly ChangeSpec[] => {
     const runs = Iterable.groupWith(TextDiff.lines(before, after), (one, other) => (one._tag === 'Equal') === (other._tag === 'Equal'));
     return Array.mapAccum(runs, 0, (from, run): readonly [number, ChangeSpec] => {
-        const joinWithout = (omitted: TextDiff.Edit<string>['_tag']) => run.flatMap(({ _tag, items }) => (_tag === omitted ? [] : items)).join('');
+        const joinWithout = (omittedTag: TextDiff.Edit<string>['_tag']) => run.flatMap(({ _tag, items }) => (_tag === omittedTag ? [] : items)).join('');
         const deletedText = joinWithout('Insert');
         const insertedText = joinWithout('Delete');
         const start = countMatches(deletedText, insertedText);

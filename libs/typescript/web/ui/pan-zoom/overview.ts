@@ -18,8 +18,8 @@ const Pointer = Mount.makeStream('PanZoomOverview', {}, (node: HTMLElement) =>
     Move.stream(node, { threshold: 0 }).pipe(
         Stream.flatMap((event) => Stream.fromIterable(Move.Event.isAnyOf(['Started', 'Moved'])(event) ? [event] : [])),
         Stream.flatMap(({ x, y }) => {
-            const toDrawing = node.querySelector('svg')?.getScreenCTM()?.inverse();
-            return Stream.fromIterable(toDrawing === undefined ? [] : [new DOMPoint(x, y).matrixTransform(toDrawing)]);
+            const screenToDrawing = node.querySelector('svg')?.getScreenCTM()?.inverse();
+            return Stream.fromIterable(screenToDrawing === undefined ? [] : [new DOMPoint(x, y).matrixTransform(screenToDrawing)]);
         }),
         Stream.map(({ x, y }) => Message.PressedMap({ center: Point.of(x, y) })),
     ),

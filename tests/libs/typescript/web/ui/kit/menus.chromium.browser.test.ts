@@ -24,12 +24,12 @@ it.live(
         assert.notStrictEqual(document.activeElement, filter.element());
         yield* DeviceInput.touch(filter).tap;
         yield* expectFocus(filter);
-        const word = DeviceInput.compose('pas');
-        yield* word.begin;
+        const composition = DeviceInput.compose('pas');
+        yield* composition.begin;
         yield* Effect.promise(() => expect.element(filter).toHaveValue('pas'));
         yield* nextFrame;
         yield* expectStatus('Query', '');
-        yield* word.end;
+        yield* composition.end;
         yield* expectStatus('Query', 'pas');
         yield* Effect.promise(() => expect.element(command('Copy')).not.toBeInTheDocument());
         yield* Effect.promise(() => expect.element(command('Paste')).toBeVisible());

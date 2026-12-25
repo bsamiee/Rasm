@@ -36,7 +36,7 @@ interface OverlayText extends QuestionText {
     readonly anchor?: PopoverProps['anchor'];
 }
 
-interface AskedQuestion<Answer> extends OverlayText {
+interface QuestionOptions<Answer> extends OverlayText {
     readonly answers: readonly (AnswerOption & ({ readonly value: Answer } | { readonly effect: Effect.Effect<Answer, string> }))[];
     readonly form?: ((h: Localized<typeof Message.Type>, answer: (value: Answer) => typeof Message.Type) => View.Input<typeof Message.Type>) | undefined;
     readonly dismissValue?: Answer | undefined;
@@ -99,14 +99,7 @@ const QuestionView = Html.component({
         const drawSection = () =>
             HeadingLevel(h, { view: ({ heading }) => h.section.attrs({ part: 'Question', 'aria-labelledby': titleId }).children(decorate(heading, 'title').attr('id', titleId).children(title), description === undefined ? undefined : decorate(h.p, 'description').children(description), body, footer) });
         const drawOverlay = (isOpen: boolean) => {
-            const options = {
-                title,
-                description,
-                open: isOpen,
-                blocked: isPending ? texts(h.reads.locale).pending : undefined,
-                onOpen: (_open: boolean, reason: PopoverDismissReason) => Message.Dismissed({ reason }),
-                onSettled: (hasOpened: boolean) => Message.Settled({ open: hasOpened }),
-            };
+            const options = { title, description, open: isOpen, blockedReason: isPending ? texts(h.reads.locale).pending : undefined, onOpen: (_open: boolean, reason: PopoverDismissReason) => Message.Dismissed({ reason }), onSettled: (hasOpened: boolean) => Message.Settled({ open: hasOpened }) };
             return anchor === undefined ? OverlayDialog(h, { ...options, alert: answers.some(({ tone }) => tone === 'danger'), children: () => body, footer: () => buttons }) : OverlayPopover(h, { ...options, anchor, modal: true, initialFocus: true, children: () => [body, footer] });
         };
         return open === undefined ? drawSection() : drawOverlay(open);
@@ -115,7 +108,7 @@ const QuestionView = Html.component({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ask = <Answer>({ answers, form, dismissValue, ...text }: AskedQuestion<Answer>): Effect.Effect<Answer, UiError, AtomRegistry.AtomRegistry> =>
+const ask = <Answer>({ answers, form, dismissValue, ...text }: QuestionOptions<Answer>): Effect.Effect<Answer, UiError, AtomRegistry.AtomRegistry> =>
     Overlay.open<Answer>(
         (h, { complete, open, onOpen, onSettled }) =>
             QuestionView(h, {
@@ -128,7 +121,7 @@ const ask = <Answer>({ answers, form, dismissValue, ...text }: AskedQuestion<Ans
         dismissValue === undefined ? {} : { dismiss: () => Effect.succeedSome(dismissValue) },
     );
 
-class AskQuestion extends Command.Service<AskQuestion>()('@rasm/web-ui/overlays/question/AskQuestion', { args: { question: Schema.declare((value: unknown): value is AskedQuestion<unknown> => Predicate.hasProperty(value, 'answers')) }, success: Schema.Any }) {
+class AskQuestion extends Command.Service<AskQuestion>()('@rasm/web-ui/overlays/question/AskQuestion', { args: { question: Schema.declare((value: unknown): value is QuestionOptions<unknown> => Predicate.hasProperty(value, 'answers')) }, success: Schema.Any }) {
     static readonly layer = this.toLayer(
         Effect.map(
             AtomRegistry.AtomRegistry,

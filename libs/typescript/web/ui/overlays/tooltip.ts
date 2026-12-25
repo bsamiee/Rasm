@@ -46,13 +46,13 @@ const isTruncated = (element: Element): boolean => {
 
 const readVisibleText = (element: Element): string => {
     const texts = element.ownerDocument.createNodeIterator(element, NodeFilter.SHOW_TEXT, (node) => (node.parentElement?.closest('[data-visually-hidden]') === null ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT));
-    return Array.unfold(texts, (rest) => Option.map(Option.fromNullishOr(rest.nextNode()), (node) => [node.textContent ?? '', rest] as const)).join('');
+    return Array.unfold(texts, (treeWalker) => Option.map(Option.fromNullishOr(treeWalker.nextNode()), (node) => [node.textContent ?? '', treeWalker] as const)).join('');
 };
 
 const readHint = (element: Element): (typeof Hint)['Type'] | null => {
-    const truncated = [element, ...element.querySelectorAll('*')].find(isTruncated);
-    const visibleText = truncated === undefined ? readVisibleText(element) : '';
-    const candidates = element.matches(controlSelector) ? [element.getAttribute('aria-label') ?? element.textContent, element.getAttribute('aria-description')] : [truncated?.textContent];
+    const truncatedElement = [element, ...element.querySelectorAll('*')].find(isTruncated);
+    const visibleText = truncatedElement === undefined ? readVisibleText(element) : '';
+    const candidates = element.matches(controlSelector) ? [element.getAttribute('aria-label') ?? element.textContent, element.getAttribute('aria-description')] : [truncatedElement?.textContent];
     const texts = Array.dedupe(candidates.filter(Predicate.isNotNullish).map((text) => text.trim())).filter((text) => text !== '' && !visibleText.includes(text));
     const keys = element.getAttribute('aria-keyshortcuts')?.split(' ')[0];
     const { x, y, width, height } = element.getBoundingClientRect();

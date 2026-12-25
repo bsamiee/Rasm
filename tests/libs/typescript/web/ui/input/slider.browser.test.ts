@@ -88,7 +88,7 @@ it.live(
     Effect.fnUntraced(function* () {
         const { expectFocus, pointer, expectStatus, coordsIn } = yield* openReady(SliderCases.track);
         const [x, y] = along(0.4);
-        yield* pointer({ ...within(body())(x + 5, y), keys: '[MouseLeft]' });
+        yield* pointer({ ...coordsIn(body())(x + 5, y), keys: '[MouseLeft]' });
         yield* expectFocus(page.getByRole('slider', { name: 'Volume' }));
         yield* expectStatus('Value', '40');
         yield* expectStatus('Saves', '');
@@ -158,7 +158,7 @@ it.live(
     'takes no press and no key while it is off',
     Effect.fnUntraced(function* () {
         const { pointer, expectStatus, coordsIn } = yield* openCase(SliderCases.disabled, { style: 'inline-size: 320px; margin: 40px' });
-        yield* pointer({ ...within(body())(...along(0.8)), keys: '[MouseLeft]' });
+        yield* pointer({ ...coordsIn(body())(...along(0.8)), keys: '[MouseLeft]' });
         yield* Effect.promise(() => expect.element(page.getByRole('slider', { name: 'Volume' })).toBeDisabled());
         yield* expectStatus('Value', '40');
     }),

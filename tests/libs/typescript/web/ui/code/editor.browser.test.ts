@@ -9,7 +9,7 @@ import { code, EditorCases } from '#/code/editor.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const until = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
+const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
 
 const click = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
 
@@ -19,7 +19,7 @@ const mod = navigator.platform.startsWith('Mac') ? 'Meta' : 'Control';
 
 const open = Effect.fnUntraced(function* (state: Parameters<typeof openCase>[0]) {
     const opened = yield* openCase(state);
-    yield* until(() => [opened.container.querySelector('.cm-content') !== null, opened.container.querySelector('textarea')], [true, null]);
+    yield* waitUntil(() => [opened.container.querySelector('.cm-content') !== null, opened.container.querySelector('textarea')], [true, null]);
     return {
         ...opened,
         chord: (text: string) => opened.keyboard(`{${mod}>}${text}{/${mod}}`),
@@ -41,7 +41,7 @@ it.live(
         const field = container.querySelector('textarea');
         field?.focus();
         field?.setSelectionRange(1, 1);
-        yield* until(() => container.querySelector('.cm-content') === document.activeElement, true);
+        yield* waitUntil(() => container.querySelector('.cm-content') === document.activeElement, true);
         yield* keyboard('X');
         yield* expectStatus('Text', 'aXbc');
     }),
@@ -51,15 +51,15 @@ it.live(
     'colors what is typed, marks lines that are not saved, folds by indentation and names itself',
     Effect.fnUntraced(function* () {
         const { container, end, keyboard, text } = yield* open(EditorCases.code);
-        yield* until(() => container.querySelector(".cm-line [data-syntax='keyword']")?.textContent.trim(), 'const');
-        yield* until(() => container.querySelectorAll('.cm-changes .cm-inserted').length, 1);
+        yield* waitUntil(() => container.querySelector(".cm-line [data-syntax='keyword']")?.textContent.trim(), 'const');
+        yield* waitUntil(() => container.querySelectorAll('.cm-changes .cm-inserted').length, 1);
         yield* end('Left');
         yield* keyboard('{Enter}let d = "x";');
         yield* text(`${code}\nlet d = "x";`);
-        yield* until(() => [...container.querySelectorAll(".cm-line [data-syntax='string']")].map(({ textContent }) => textContent).join(''), '"x"');
+        yield* waitUntil(() => [...container.querySelectorAll(".cm-line [data-syntax='string']")].map(({ textContent }) => textContent).join(''), '"x"');
 
         yield* Effect.promise(() => userEvent.click(page.getByTitle('Fold line').first()));
-        yield* until(() => container.querySelector('.cm-content')?.textContent.includes('c: a'), false);
+        yield* waitUntil(() => container.querySelector('.cm-content')?.textContent.includes('c: a'), false);
     }),
 );
 
@@ -72,7 +72,7 @@ it.live(
             MutableRef.update(names, Array.appendAll([...container.querySelectorAll('.cm-content')].map((content) => content.getAttribute('aria-label'))));
         });
         observer.observe(container, { subtree: true, childList: true });
-        yield* until(() => container.querySelectorAll('.cm-content').length, 2);
+        yield* waitUntil(() => container.querySelectorAll('.cm-content').length, 2);
         observer.disconnect();
 
         assert.sameMembers(Array.dedupe(MutableRef.get(names)), ['Left', 'Right']);
@@ -92,9 +92,9 @@ it.live(
         yield* click('Give');
         yield* text(`${code}12\nlet given = 1;`);
         yield* click('Toggle');
-        yield* until(() => document.querySelector('.cm-content'), null);
+        yield* waitUntil(() => document.querySelector('.cm-content'), null);
         yield* click('Toggle');
-        yield* until(() => document.querySelectorAll('.cm-content').length, 2);
+        yield* waitUntil(() => document.querySelectorAll('.cm-content').length, 2);
         yield* Effect.promise(() => userEvent.click(pane('Left')));
         yield* pressShortcut('z');
         yield* text(`${code}12`);
@@ -113,7 +113,7 @@ it.live(
         yield* keyboard('de');
         yield* text('abcde');
         yield* keyboard('{ArrowLeft}{ArrowLeft}X');
-        yield* until(() => container.querySelector('.cm-line')?.textContent, 'abcde');
+        yield* waitUntil(() => container.querySelector('.cm-line')?.textContent, 'abcde');
         yield* keyboard('{Backspace}');
         yield* text('abde');
     }),
@@ -122,11 +122,11 @@ it.live(
 it.live(
     'keeps the line breaks of a file from Windows, and tells where the caret stands in it after each key',
     Effect.fnUntraced(function* () {
-        const { end, reads, keyboard, text } = yield* open(EditorCases.windows);
+        const { end, expectStatus, keyboard, text } = yield* open(EditorCases.windows);
         yield* end('Left');
         yield* keyboard('{Enter}x');
         yield* text('let a;\r\nlet b;\r\nx');
-        yield* reads('Caret', '3:2, 17');
+        yield* expectStatus('Caret', '3:2, 17');
     }),
 );
 

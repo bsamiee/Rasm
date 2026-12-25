@@ -25,7 +25,7 @@ interface RowAction<Msg> {
 }
 
 interface SchemaInput<Msg> extends InputField<unknown, Msg> {
-    readonly of: Description;
+    readonly definition: Description;
     readonly options?: readonly { readonly value: unknown; readonly label: string }[] | undefined;
     readonly fields?: Record.ReadonlyRecord<string, SchemaInput<Msg>> | undefined;
     readonly tag?: (InputField<unknown, Msg> & { readonly options: readonly { readonly value: string; readonly label: string }[] }) | undefined;
@@ -68,11 +68,11 @@ const drawAction = <Msg>(h: Localized<Msg>, action: RowAction<Msg> | undefined, 
               .children(action.label);
 
 const drawGroup = <Msg>(h: Localized<Msg>, { value: _value, onUpdate: _onUpdate, onCommit: _onCommit, onClear: _onClear, ...field }: InputField<unknown, Msg>, content: readonly View.Input<Msg>[]) =>
-    InputField(h, { ...field, named: 'legend', filled: content.length > 0 }, (control) => decorate(control.group(h.div), 'stack').children(...content));
+    InputField(h, { ...field, labelElement: 'legend', filled: content.length > 0 }, (control) => decorate(control.group(h.div), 'stack').children(...content));
 
 const SchemaInput = <Msg>(h: Localized<Msg>, field: SchemaInput<Msg>): View.Input<Msg> => {
-    const { of, options = schemaOptions(of) ?? [], fields = {}, tag, cases = {}, rows = [], add, value, onUpdate, onCommit, ...frame } = field;
-    const parser = createParser(of);
+    const { definition, options = schemaOptions(definition) ?? [], fields = {}, tag, cases = {}, rows = [], add, value, onUpdate, onCommit, ...frame } = field;
+    const parser = createParser(definition);
     const drawText = () => InputText(h, { ...frame, value: parser.format(value), onUpdate: onUpdate && ((text) => onUpdate(parser.parseUnfinished(text))), onCommit: onCommit && ((text) => onCommit(parser.parse(text))) });
     const drawFields = (entries: Record.ReadonlyRecord<string, SchemaInput<Msg>>) => Record.values(entries).map((entry) => SchemaInput(h, entry));
     const drawFiles = (files: readonly unknown[], multiple: boolean, toValue: (files: readonly File[]) => unknown) => {
@@ -84,7 +84,7 @@ const SchemaInput = <Msg>(h: Localized<Msg>, field: SchemaInput<Msg>): View.Inpu
             onCommit: commit && ((items) => commit(toValue(items.flatMap(({ file }) => Array.fromNullishOr(file))))),
         });
     };
-    return Match.value(of.control).pipe(
+    return Match.value(definition.control).pipe(
         Match.withReturnType<View.Input<Msg>>(),
         Match.tag('Text', ({ secret }) =>
             secret ? InputText(h, { ...frame, type: 'password', autocomplete: 'off', value: Option.some(value).pipe(Option.filter(Redacted.isRedacted), Option.map(Redacted.value), Option.filter(Predicate.isString), Option.map(Redacted.make), Option.getOrNull), onUpdate, onCommit }) : drawText(),

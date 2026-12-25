@@ -49,7 +49,7 @@ const InputChoice = <Value, Msg, R = never>(
     const disabled = (frame.disabled ?? false) !== false;
     const optionKeys = keys === undefined ? [] : shortcuts[keys];
     const describeRow = (row: (typeof rows)[number], index: number) => ({ item: { ...row, trailing: joinSlots(h, row.trailing, optionKeys[index] === undefined ? undefined : h.kbd.attr('aria-hidden', 'true').children(optionKeys[index])) }, shortcut: optionKeys[index] });
-    return InputField(h, { ...frame, named: 'legend', filled: selection.selectedRows.length > 0 }, (field) => {
+    return InputField(h, { ...frame, labelElement: 'legend', filled: selection.selectedRows.length > 0 }, (field) => {
         const attributes = { 'data-presentation': presentation };
         return h.div.attr('part', 'choice').children(
             multiple === true

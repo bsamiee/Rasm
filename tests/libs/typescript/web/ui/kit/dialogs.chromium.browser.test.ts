@@ -11,7 +11,7 @@ const layers = page.getByTestId('layers');
 
 const viewport = page.getByTestId('viewport');
 
-const moved = (axis: 'x' | 'y') => Number.parseFloat(getComputedStyle(layers.element()).getPropertyValue(`--drawer-swipe-movement-${axis}`));
+const readSwipeMovement = (axis: 'x' | 'y') => Number.parseFloat(getComputedStyle(layers.element()).getPropertyValue(`--drawer-swipe-movement-${axis}`));
 
 const enters = (locator: Locator) => Effect.promise(() => expect.poll(() => locator.element().contains(document.activeElement)).toBe(true));
 
@@ -48,7 +48,7 @@ it.live.each([
         const finger = DeviceInput.touch(page.getByTestId(on));
         yield* finger.press;
         yield* finger.move(travel);
-        yield* Effect.promise(() => expect.poll(() => moved(axis)).toBeCloseTo(travel[axis], 0));
+        yield* Effect.promise(() => expect.poll(() => readSwipeMovement(axis)).toBeCloseTo(travel[axis], 0));
         yield* finger.release;
     }),
 );
@@ -60,6 +60,6 @@ it.live(
         viewport.element().scrollTop = 500;
         yield* DeviceInput.touch(layers).swipe({ x: 0, y: 90 });
         yield* Effect.promise(() => expect.poll(() => viewport.element().scrollTop).toBeLessThan(500));
-        assert.strictEqual(moved('y'), 0);
+        assert.strictEqual(readSwipeMovement('y'), 0);
     }),
 );

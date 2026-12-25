@@ -7,7 +7,7 @@ import { Html } from 'effect/ui/html';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Status = Schema.Literals(['saved', 'edited', 'saving', 'refused']);
+const Status = Schema.Literals(['saved', 'edited', 'saving', 'failed']);
 
 type Request = 'save' | 'discard';
 
@@ -41,27 +41,27 @@ const drafts: Atom.Writable<readonly Draft[], (current: readonly Draft[]) => rea
 
 const Drafts = UiAtom.share(drafts, { name: 'UnsavedDrafts' });
 
-const isUnsent = ({ status }: Draft) => status === 'edited' || status === 'refused';
+const isUnsent = ({ status }: Draft) => status === 'edited' || status === 'failed';
 
 const askToLeave = (locale: Intl.Locale) => {
-    const words = text(locale);
+    const labels = text(locale);
     return Effect.gen(function* () {
         const registry = yield* AtomRegistry.AtomRegistry;
         const { Question } = yield* Effect.promise(() => import('#/overlays/question'));
         const description = registry.get(drafts).filter(isUnsent).map(Struct.get('title')).join(', ');
         const answer = yield* Question.ask<'save' | 'discard' | 'stay'>({
-            title: words.title,
+            title: labels.title,
             description,
             answers: [
-                { label: words.save, value: 'save' },
-                { label: words.discard, value: 'discard', tone: 'danger' },
-                { label: words.stay, value: 'stay' },
+                { label: labels.save, value: 'save' },
+                { label: labels.discard, value: 'discard', tone: 'danger' },
+                { label: labels.stay, value: 'stay' },
             ],
             dismissValue: 'stay',
         });
         yield* Effect.sync(() => {
-            const unsaved = answer === 'stay' ? [] : registry.get(drafts).filter(({ status }) => status !== 'saved');
-            unsaved.forEach((draft) => draft.request(answer === 'save' ? 'save' : 'discard'));
+            const unsavedDrafts = answer === 'stay' ? [] : registry.get(drafts).filter(({ status }) => status !== 'saved');
+            unsavedDrafts.forEach((draft) => draft.request(answer === 'save' ? 'save' : 'discard'));
         });
         return Message.Answered({ answer });
     }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logError('unsaved changes question failed', cause), Message.Answered({ answer: 'stay' }))));
@@ -79,9 +79,9 @@ const UnsavedChangesGuard = Object.assign(
                 const { attempt, phase } = $.model;
                 const hasUnsavedChanges = Array.isReadonlyArrayNonEmpty(statuses);
                 const isLeaving = phase === 'waiting' || phase === 'saving';
-                const isRefused = isLeaving && statuses.includes('refused');
+                const hasFailed = isLeaving && statuses.includes('failed');
                 const next = phase === 'waiting' && statuses.includes('edited') ? ('asking' as const) : phase;
-                return attempt !== null && isLeaving && !hasUnsavedChanges ? $.evolve({ ...idle, hasUnsavedChanges }).run(Router.Retry.make({ attempt }).pipe(Command.asNoop)) : $.evolve(isRefused ? { ...idle, hasUnsavedChanges } : { phase: next, hasUnsavedChanges });
+                return attempt !== null && isLeaving && !hasUnsavedChanges ? $.evolve({ ...idle, hasUnsavedChanges }).run(Router.Retry.make({ attempt }).pipe(Command.asNoop)) : $.evolve(hasFailed ? { ...idle, hasUnsavedChanges } : { phase: next, hasUnsavedChanges });
             },
         },
         subscriptions: ({ model }) => [

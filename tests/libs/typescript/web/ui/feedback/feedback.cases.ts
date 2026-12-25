@@ -21,9 +21,9 @@ const errorMessage = 'Orders could not be loaded';
 
 const loaded = AsyncResult.success<readonly string[], string>(['Harbour Library', 'Timber Joints']);
 
-const since = DateTime.makeUnsafe('2026-12-25T08:00:00Z');
+const start = DateTime.makeUnsafe('2026-12-25T08:00:00Z');
 
-const timeAfter = (seconds: number) => DateTime.add(since, { seconds });
+const timeAfter = (seconds: number) => DateTime.add(start, { seconds });
 
 const retryAction = { id: 'retry', label: 'Retry', message: Message.Pressed({ id: 'retry' }) };
 
@@ -73,8 +73,8 @@ const views = {
             Steps(h, {
                 label: 'Deployment',
                 steps: [
-                    { id: 'build', label: 'Build', status: 'done', time: { since, until: timeAfter(75) } },
-                    { id: 'check', label: 'Check', description: 'Two suites', status: 'failed', time: { since: timeAfter(75), until: timeAfter(80) }, content: h.p('2 of 310 cases failed') },
+                    { id: 'build', label: 'Build', status: 'done', time: { start, end: timeAfter(75) } },
+                    { id: 'check', label: 'Check', description: 'Two suites', status: 'failed', time: { start: timeAfter(75), end: timeAfter(80) }, content: h.p('2 of 310 cases failed') },
                     {
                         id: 'upload',
                         label: 'Upload',

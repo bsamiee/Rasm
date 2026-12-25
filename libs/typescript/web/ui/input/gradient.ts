@@ -135,7 +135,7 @@ const Editor = Html.component({ name: 'InputGradient', props: Props, model: Sche
 
 const InputGradient = <Msg, R = never>(h: Localized<Msg>, options: InputGradient<Msg, R>): View.Content<Msg, R> => {
     const { key, value, opacity = false, gamuts = ['sRGB'], disabled = false, onUpdate, onCommit } = options;
-    return InputField<Msg, R>(h, { ...options, named: 'legend', filled: value !== null }, (field) =>
+    return InputField<Msg, R>(h, { ...options, labelElement: 'legend', filled: value !== null }, (field) =>
         field.group(h.div.key('group')).children(Editor(h, { ...(key !== undefined && { key }), props: { value, opacity, gamuts, disabled: disabled !== false }, onEmit: { Updated: ({ value: next }) => onUpdate?.(next), Committed: ({ value: next }) => onCommit?.(next) } })),
     );
 };

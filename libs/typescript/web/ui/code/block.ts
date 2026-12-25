@@ -28,10 +28,10 @@ const markKindsByName: Record.ReadonlyRecord<string, (typeof CodeLine.Mark.Kind)
 
 const messages = translate(
     'en',
-    { code: 'Code', copy: 'Copy', copied: 'Copied', refused: 'Not copied. Select the text and copy it yourself.', expand: (count: number, format: Format) => `Show all ${format.number(count)} lines`, scrollToEnd: 'Go to the end' },
+    { code: 'Code', copy: 'Copy', copied: 'Copied', failed: 'Not copied. Select the text and copy it yourself.', expand: (count: number, format: Format) => `Show all ${format.number(count)} lines`, scrollToEnd: 'Go to the end' },
     {
-        ar: { code: 'نص برمجي', copy: 'نسخ', copied: 'تم النسخ', refused: 'لم يتم النسخ. حدد النص وانسخه بنفسك.', expand: (count, format) => `عرض كل الأسطر (${format.number(count)})`, scrollToEnd: 'الانتقال إلى النهاية' },
-        fa: { code: 'کد', copy: 'کپی', copied: 'کپی شد', refused: 'کپی نشد. متن را انتخاب و خودتان کپی کنید.', expand: (count, format) => `نمایش هر ${format.number(count)} خط`, scrollToEnd: 'رفتن به پایان' },
+        ar: { code: 'نص برمجي', copy: 'نسخ', copied: 'تم النسخ', failed: 'لم يتم النسخ. حدد النص وانسخه بنفسك.', expand: (count, format) => `عرض كل الأسطر (${format.number(count)})`, scrollToEnd: 'الانتقال إلى النهاية' },
+        fa: { code: 'کد', copy: 'کپی', copied: 'کپی شد', failed: 'کپی نشد. متن را انتخاب و خودتان کپی کنید.', expand: (count, format) => `نمایش هر ${format.number(count)} خط`, scrollToEnd: 'رفتن به پایان' },
     },
 );
 
@@ -52,13 +52,13 @@ class HighlightCode extends Query.Service<HighlightCode>()('code/HighlightCode',
     );
 }
 
-const CopyState = Schema.Literals(['idle', 'copied', 'refused']);
+const CopyState = Schema.Literals(['idle', 'copied', 'failed']);
 
 class CopyText extends Command.Service<CopyText>()('code/CopyText', { args: { text: Schema.String }, success: CopyState }) {
-    static readonly layer = this.toLayer(({ text }) => Effect.match(Effect.tryPromise({ try: () => navigator.clipboard.writeText(text), catch: UiError.from({ _tag: 'Refused' }, 'clipboard') }), { onFailure: () => 'refused' as const, onSuccess: () => 'copied' as const }));
+    static readonly layer = this.toLayer(({ text }) => Effect.match(Effect.tryPromise({ try: () => navigator.clipboard.writeText(text), catch: UiError.from({ _tag: 'Rejected' }, 'clipboard') }), { onFailure: () => 'failed' as const, onSuccess: () => 'copied' as const }));
 }
 
-const Message = UiSchema.TaggedEnum({ CopyPressed: {}, CopySettled: { copyState: CopyState }, CopyBlurred: {}, Expanded: {}, EndPressed: {}, FollowChanged: { follows: Schema.Boolean } });
+const Message = UiSchema.TaggedEnum({ CopyPressed: {}, CopySettled: { copyState: CopyState }, CopyBlurred: {}, Expanded: {}, EndPressed: {}, FollowChanged: { followsEnd: Schema.Boolean } });
 
 const Props = Schema.Struct({
     code: Schema.String,
@@ -105,10 +105,10 @@ const parseCommentNotation = (source: string): { readonly code: string; readonly
     const [, notes] = Array.mapAccum(lines, 1, (number, line) => [number + (isOnOwnLine(line) ? 0 : 1), line.notes.map(({ groups = {} }) => ({ name: groups['name']?.toLowerCase() ?? '', value: groups['value'] ?? '1', number, last: number - (isOnOwnLine(line) ? 1 : 0) }))]);
     const { open, marks } = notes.flat().reduce<{ readonly open: readonly { readonly name: string; readonly line: number }[]; readonly marks: Marks }>(
         (state, { name, value, number, last }) => {
-            const opened = state.open.findLast((note) => note.name === name);
+            const openNote = state.open.findLast((note) => note.name === name);
             return Match.value(value.toLowerCase()).pipe(
                 Match.when('start', () => ({ ...state, open: [...state.open, { name, line: number }] })),
-                Match.when('end', () => ({ open: state.open.filter((note) => note !== opened), marks: [...state.marks, ...Array.fromNullishOr(opened).flatMap(({ line }) => createLineMarks(code, name, line, last))] })),
+                Match.when('end', () => ({ open: state.open.filter((note) => note !== openNote), marks: [...state.marks, ...Array.fromNullishOr(openNote).flatMap(({ line }) => createLineMarks(code, name, line, last))] })),
                 Match.orElse(() => ({ ...state, marks: [...state.marks, ...(name === 'word' ? createWordMarks(code, value, number) : createLineMarks(code, name, number, number + Number(value) - 1))] })),
             );
         },
@@ -153,21 +153,21 @@ const reconcileLines = (previousLines: readonly Line[], { language, code }: Retu
     CodeLine.splitLines(code).map((source, index) => {
         const text = language === 'ansi' ? Ansi.toPlainText(source) : source;
         const line = previousLines[index] ?? CodeLine.fromText('');
-        const unchanged = text.startsWith(getText(line)) ? line : CodeLine.fromText('');
-        const added = CodeLine.fromText(text.slice(getText(unchanged).length));
-        return added.length === 0 ? unchanged : [...unchanged, ...added];
+        const unchangedLine = text.startsWith(getText(line)) ? line : CodeLine.fromText('');
+        const addedLine = CodeLine.fromText(text.slice(getText(unchangedLine).length));
+        return addedLine.length === 0 ? unchangedLine : [...unchangedLine, ...addedLine];
     });
 
-const FollowEnd = Mount.makeStream('CodeBlockEnd', { args: { follows: Schema.Boolean } }, (node: HTMLElement, args, changes) => {
-    type ScrollState = { readonly follows: boolean; readonly top: number };
+const FollowEnd = Mount.makeStream('CodeBlockEnd', { args: { followsEnd: Schema.Boolean } }, (node: HTMLElement, args, changes) => {
+    type ScrollState = { readonly followsEnd: boolean; readonly top: number };
     const distanceToEnd = () => node.scrollHeight - node.clientHeight - node.scrollTop;
     const isNear = () => distanceToEnd() <= Math.max(1, Number.parseFloat(getComputedStyle(node).lineHeight) || 0);
-    const scrollTo = (follows: boolean): ScrollState => {
-        node.scrollTo({ top: follows ? node.scrollHeight : node.scrollTop, behavior: 'instant' });
-        return { follows, top: node.scrollTop };
+    const scrollTo = (followsEnd: boolean): ScrollState => {
+        node.scrollTo({ top: followsEnd ? node.scrollHeight : node.scrollTop, behavior: 'instant' });
+        return { followsEnd, top: node.scrollTop };
     };
-    const isFollowing = ({ follows, top }: ScrollState) => follows && (node.scrollTop >= top - 1 || distanceToEnd() <= 1);
-    const updateFollowing = (state: ScrollState, follows: boolean): ScrollState => ({ follows, top: isFollowing(state) ? node.scrollTop : state.top });
+    const isFollowing = ({ followsEnd, top }: ScrollState) => followsEnd && (node.scrollTop >= top - 1 || distanceToEnd() <= 1);
+    const updateFollowing = (state: ScrollState, followsEnd: boolean): ScrollState => ({ followsEnd, top: isFollowing(state) ? node.scrollTop : state.top });
     const resizes = Stream.mergeAll([node, ...node.children].map(HtmlMount.size), { concurrency: 'unbounded' });
     return Stream.mergeAll<(state: ScrollState) => ScrollState, never, never>(
         [
@@ -176,18 +176,18 @@ const FollowEnd = Mount.makeStream('CodeBlockEnd', { args: { follows: Schema.Boo
             Stream.map(Stream.fromEventListener(node, 'scrollend', { passive: true }), () => (state) => updateFollowing(state, isFollowing(state) || isNear())),
             Stream.map(
                 changes,
-                ({ follows }) =>
+                ({ followsEnd }) =>
                     () =>
-                        scrollTo(follows),
+                        scrollTo(followsEnd),
             ),
         ],
         { concurrency: 'unbounded' },
     ).pipe(
         Stream.mapAccum(
-            () => scrollTo(args.follows || distanceToEnd() < 1),
+            () => scrollTo(args.followsEnd || distanceToEnd() < 1),
             (state, transition) => {
                 const next = transition(state);
-                return [next, [next.follows]];
+                return [next, [next.followsEnd]];
             },
         ),
         Stream.changes,
@@ -205,12 +205,12 @@ const renderChunk = <Msg>(h: Html.H<Msg>, lines: readonly Line[], marks: readonl
 const Block = Html.component({
     name: 'CodeBlock',
     props: Props,
-    model: Schema.Struct({ copyState: CopyState, isExpanded: Schema.Boolean, follows: Schema.Boolean }),
+    model: Schema.Struct({ copyState: CopyState, isExpanded: Schema.Boolean, followsEnd: Schema.Boolean }),
     message: Message,
     reads: { locale: { provider: LocaleProvider, optional: true } },
     queries: { lines: { query: HighlightCode, args: ({ props }) => getHighlightArgs(props), restore: false } },
 }).make({
-    init: () => ({ copyState: 'idle' as const, isExpanded: false, follows: true }),
+    init: () => ({ copyState: 'idle' as const, isExpanded: false, followsEnd: true }),
     update: {
         CopyPressed: ($) => {
             const { language, code } = parseSource($.props);
@@ -219,12 +219,12 @@ const Block = Html.component({
         CopySettled: ($, { copyState }) => $.evolve({ copyState: () => copyState }),
         CopyBlurred: ($) => $.evolve({ copyState: () => 'idle' as const }),
         Expanded: ($) => $.evolve({ isExpanded: () => true }).run(focusCode),
-        EndPressed: ($) => $.evolve({ follows: () => true }).run(focusCode),
-        FollowChanged: ($, { follows }) => $.evolve({ follows: () => follows }),
+        EndPressed: ($) => $.evolve({ followsEnd: () => true }).run(focusCode),
+        FollowChanged: ($, { followsEnd }) => $.evolve({ followsEnd: () => followsEnd }),
     },
-    view: (h, { copyState, isExpanded, follows }) => {
+    view: (h, { copyState, isExpanded, followsEnd }) => {
         const { meta = '', label, marks = [], lineNumbers = false, lineWrapping = false, collapsed, streaming = false } = h.props;
-        const words = messages(h.reads.locale);
+        const text = messages(h.reads.locale);
         const source = parseSource(h.props);
         const fence = parseFenceMeta(meta, source.code);
         const lines = reconcileLines(
@@ -238,7 +238,7 @@ const Block = Html.component({
         const first = (typeof lineNumbers === 'number' ? lineNumbers : 1) + startIndex;
         const chunkSize = 2 ** Math.floor(Math.log2(Math.max(1, lines.length)) / 2);
         const title = label ?? fence.title?.['double'] ?? fence.title?.['single'] ?? fence.title?.['bare'];
-        const expandButton = hiddenCount === 0 ? undefined : h.button.key('all').attrs({ part: 'CodeBlock-expand', type: 'button' }).on('click', Message.Expanded()).children(words.expand(lines.length));
+        const expandButton = hiddenCount === 0 ? undefined : h.button.key('all').attrs({ part: 'CodeBlock-expand', type: 'button' }).on('click', Message.Expanded()).children(text.expand(lines.length));
         const code = h.code.children(
             Array.zip(Array.chunksOf(lines.slice(startIndex, end), chunkSize), Array.chunksOf(marksByLine.slice(startIndex, end), chunkSize)).map(([chunk, chunkMarks], index, chunks) =>
                 h.span
@@ -259,21 +259,21 @@ const Block = Html.component({
                 'data-line-numbers': lineNumbers === false ? undefined : '',
                 'data-line-wrapping': lineWrapping ? '' : undefined,
                 'data-streaming': streaming ? '' : undefined,
-                'aria-label': title ?? words.code,
+                'aria-label': title ?? text.code,
                 'aria-busy': streaming ? 'true' : undefined,
                 style: `--digits:${`${first + end - startIndex - 1}`.length}`,
             })
             .children(code);
         return h.figure.attrs({ part: 'CodeBlock', 'data-language': source.language }).children([
             title === undefined ? undefined : h.figcaption.key('name').attrs({ part: 'CodeBlock-name' }).children(title),
-            h.button.key('copy').attrs({ part: 'CodeBlock-copy', type: 'button', 'aria-label': words.copy, 'data-copy-state': copyState }).on('click', Message.CopyPressed()).on('blur', Message.CopyBlurred()),
+            h.button.key('copy').attrs({ part: 'CodeBlock-copy', type: 'button', 'aria-label': text.copy, 'data-copy-state': copyState }).on('click', Message.CopyPressed()).on('blur', Message.CopyBlurred()),
             h.span
                 .key('status')
                 .attrs({ part: 'CodeBlock-status', role: 'status' })
-                .children(copyState === 'idle' ? '' : words[copyState]),
+                .children(copyState === 'idle' ? '' : text[copyState]),
             collapsed?.from === 'end' ? expandButton : undefined,
-            streaming ? pre.onMount(FollowEnd({ follows }).pipe(Mount.map((isFollowing) => Message.FollowChanged({ follows: isFollowing })))) : pre,
-            streaming && !follows ? h.button.key('end').attrs({ part: 'CodeBlock-scrollToEnd', type: 'button' }).on('click', Message.EndPressed()).children(words.scrollToEnd) : undefined,
+            streaming ? pre.onMount(FollowEnd({ followsEnd }).pipe(Mount.map((isFollowing) => Message.FollowChanged({ followsEnd: isFollowing })))) : pre,
+            streaming && !followsEnd ? h.button.key('end').attrs({ part: 'CodeBlock-scrollToEnd', type: 'button' }).on('click', Message.EndPressed()).children(text.scrollToEnd) : undefined,
             collapsed?.from === 'end' ? undefined : expandButton,
         ]);
     },

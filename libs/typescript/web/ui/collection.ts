@@ -292,26 +292,26 @@ const texts = translate(
 // --- [READING]
 
 const toDateTime = (value: unknown): Option.Option<DateTime.DateTime> =>
-    Option.map(DateTime.isDateTime(value) ? Option.some<DateTime.DateTime>(value) : Option.map(Option.liftPredicate(value, Predicate.isDate), DateTime.fromDateUnsafe), (at) => (DateTime.isZoned(at) ? at : DateTime.setZone(at, DateTime.zoneMakeLocal())));
+    Option.map(DateTime.isDateTime(value) ? Option.some<DateTime.DateTime>(value) : Option.map(Option.liftPredicate(value, Predicate.isDate), DateTime.fromDateUnsafe), (dateTime) => (DateTime.isZoned(dateTime) ? dateTime : DateTime.setZone(dateTime, DateTime.zoneMakeLocal())));
 
-const toPresent = (value: unknown): Option.Option<unknown> => Option.filter(Option.isOption(value) ? value : Option.fromNullishOr(value), (held) => held !== '');
+const toPresent = (value: unknown): Option.Option<unknown> => Option.filter(Option.isOption(value) ? value : Option.fromNullishOr(value), (text) => text !== '');
 
-const calendarUnits: Record.ReadonlyRecord<'day' | 'week' | 'month' | 'quarter' | 'year', { readonly start: (at: DateTime.DateTime) => DateTime.DateTime; readonly title: (start: DateTime.DateTime, format: Format) => string }> = {
+const calendarUnits: Record.ReadonlyRecord<'day' | 'week' | 'month' | 'quarter' | 'year', { readonly start: (dateTime: DateTime.DateTime) => DateTime.DateTime; readonly title: (start: DateTime.DateTime, format: Format) => string }> = {
     day: { start: DateTime.startOf('day'), title: (start, format) => format.date(start, { dateStyle: 'full' }) },
     week: { start: DateTime.startOf('week'), title: (start, format) => format.dateRange(start, DateTime.add(start, { days: 6 }), { dateStyle: 'medium' }) },
     month: { start: DateTime.startOf('month'), title: (start, format) => format.date(start, { month: 'long', year: 'numeric' }) },
-    quarter: { start: (at) => DateTime.subtract(DateTime.startOf(at, 'month'), { months: (DateTime.getPart(at, 'month') - 1) % 3 }), title: (start, format) => format.dateRange(start, DateTime.add(start, { months: 2 }), { month: 'short', year: 'numeric' }) },
+    quarter: { start: (dateTime) => DateTime.subtract(DateTime.startOf(dateTime, 'month'), { months: (DateTime.getPart(dateTime, 'month') - 1) % 3 }), title: (start, format) => format.dateRange(start, DateTime.add(start, { months: 2 }), { month: 'short', year: 'numeric' }) },
     year: { start: DateTime.startOf('year'), title: (start, format) => format.date(start, { year: 'numeric' }) },
 };
 
 const toBucket = (value: unknown, by: NonNullable<NonNullable<CollectionQuery['group']>['by']>, format: Format): Option.Option<{ readonly value: string; readonly title: string }> => {
     const span = Predicate.isNumber(by) ? undefined : calendarUnits[by];
-    const dated = Option.map(Option.all([toDateTime(value), Option.fromUndefinedOr(span)]), ([at, { start, title }]) => ({ value: DateTime.formatIso(start(at)), title: title(start(at), format) }));
-    const numbered = Option.map(Option.all([Option.liftPredicate(value, Predicate.isNumber), Option.liftPredicate(by, Predicate.isNumber)]), ([amount, size]) => {
+    const dateBucket = Option.map(Option.all([toDateTime(value), Option.fromUndefinedOr(span)]), ([dateTime, { start, title }]) => ({ value: DateTime.formatIso(start(dateTime)), title: title(start(dateTime), format) }));
+    const numberBucket = Option.map(Option.all([Option.liftPredicate(value, Predicate.isNumber), Option.liftPredicate(by, Predicate.isNumber)]), ([amount, size]) => {
         const low = Math.floor(amount / size) * size;
         return { value: `${low}`, title: format.range(low, low + size) };
     });
-    return Option.orElse(dated, () => numbered);
+    return Option.orElse(dateBucket, () => numberBucket);
 };
 
 const getCollator = Function.memoize((locale: Intl.Locale) => new Intl.Collator(locale, { numeric: true, sensitivity: 'base' }));
@@ -329,7 +329,7 @@ const Collection = {
             key,
             title,
             toRecord,
-            fields: stated = {},
+            fields: fieldOptions = {},
             children,
             disabled,
         }: {
@@ -343,8 +343,8 @@ const Collection = {
     ) => {
         const record = RecordQuery<Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>>(schema);
         const readRequest = Schema.decodeUnknownSync(Schema.toCodecJson(record));
-        const formats: Record.ReadonlyRecord<string, FieldTexts<unknown> | undefined> = stated;
-        const fields: RecordFields<Values> = RecordFields<Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>>(schema, stated);
+        const formats: Record.ReadonlyRecord<string, FieldTexts<unknown> | undefined> = fieldOptions;
+        const fields: RecordFields<Values> = RecordFields<Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>>(schema, fieldOptions);
         const encoders = Record.map(fields, ({ text }) => Schema.encodeUnknownOption(text));
         const readValue = (item: Item, name: string): unknown => {
             const row: unknown = toRecord?.(item) ?? item;
@@ -359,8 +359,8 @@ const Collection = {
             const formatPresent = (value: unknown): string => {
                 const text = Array.ensure(Option.getOrElse(encodeText(item, name), () => '')).filter(Predicate.isString);
                 const plain = titles.size > 0 || text.length > 1 ? format.list(text.map((each) => titles.get(each) ?? each)) : (text[0] ?? '');
-                const formatted = Option.match(toDateTime(value), { onNone: () => (Predicate.isBoolean(value) ? messages[value ? 'yes' : 'no'] : plain), onSome: (date) => format.date(date, { dateStyle: 'medium' }) });
-                return Predicate.isNumber(value) && titles.size === 0 ? format.number(value) : formatted;
+                const formattedDate = Option.match(toDateTime(value), { onNone: () => (Predicate.isBoolean(value) ? messages[value ? 'yes' : 'no'] : plain), onSome: (date) => format.date(date, { dateStyle: 'medium' }) });
+                return Predicate.isNumber(value) && titles.size === 0 ? format.number(value) : formattedDate;
             };
             return Option.match(toPresent(readValue(item, name)), { onNone: () => '', onSome: (value) => formats[name]?.format?.(Predicate.isNotNullish(value) ? value : '', format) ?? formatPresent(value) });
         };
@@ -409,9 +409,9 @@ const Collection = {
                     : Option.fromUndefinedOr(ranks.get(entry.id));
         };
 
-        const arrange = ({ items, total }: Source<Item>, requested: CollectionQuery, messages: ReturnType<typeof texts>): Arrangement<Item> => {
+        const arrange = ({ items, total }: Source<Item>, requestedQuery: CollectionQuery, messages: ReturnType<typeof texts>): Arrangement<Item> => {
             const isServed = total !== undefined;
-            const query = requested.reconcile(schema);
+            const query = requestedQuery.reconcile(schema);
             const format = Format.of(messages.locale);
             const entries = [...new Map(flatten(items).map((entry) => [entry.id, entry] as const)).values()];
             const entriesById = new Map(entries.map((entry) => [entry.id, entry] as const));
@@ -448,7 +448,7 @@ const Collection = {
                 });
             const readGroup = ({ item }: Entry<Item>): { readonly value: string; readonly title: string } => {
                 const { field = '', by } = query.group ?? {};
-                const bucket = Option.flatMap(Option.all([toPresent(readValue(item, field)), Option.fromUndefinedOr(by)]), ([value, share]) => toBucket(value, share, format));
+                const bucket = Option.flatMap(Option.all([toPresent(readValue(item, field)), Option.fromUndefinedOr(by)]), ([value, interval]) => toBucket(value, interval, format));
                 const plain = Option.map(Option.filter(encodeText(item, field), Predicate.isString), (value) => ({ value, title: formatField(item, field, messages) }));
                 return Option.getOrElse(
                     Option.orElse(bucket, () => Option.filter(plain, ({ value }) => value !== '')),
@@ -551,7 +551,7 @@ const Collection = {
         const readSelection = ({ entriesById, query, total }: Arrangement<Item>, selected: HashSet.HashSet<string>, isAllMatching: boolean): CollectionSelection<Item> => ({
             ids: new Set(selected),
             except: isAllMatching ? query : null,
-            count: isAllMatching ? Option.getOrNull(Option.map(Option.fromNullishOr(total), (all) => all - HashSet.size(selected))) : HashSet.size(selected),
+            count: isAllMatching ? Option.getOrNull(Option.map(Option.fromNullishOr(total), (totalCount) => totalCount - HashSet.size(selected))) : HashSet.size(selected),
             rows: entriesById
                 .values()
                 .filter(({ id }) => isAllMatching !== HashSet.has(selected, id))

@@ -204,11 +204,11 @@ class ConditionText {
                 Match.orElse(() => value),
             );
         const names = values.map(formatValue);
-        const bounded = minimum === '' ? text.atMost({ label: title, maximum: maximum === '' ? '' : formatValue(maximum) }) : text.atLeast({ label: title, minimum: formatValue(minimum) });
+        const rangeTypes = minimum === '' ? text.atMost({ label: title, maximum: maximum === '' ? '' : formatValue(maximum) }) : text.atLeast({ label: title, minimum: formatValue(minimum) });
         return {
             is: () => text.includes({ label: title, values: names }),
             isNot: () => text.excludes({ label: title, values: names }),
-            range: () => (minimum !== '' && maximum !== '' ? text.between({ label: title, minimum: formatValue(minimum), maximum: formatValue(maximum) }) : bounded),
+            range: () => (minimum !== '' && maximum !== '' ? text.between({ label: title, minimum: formatValue(minimum), maximum: formatValue(maximum) }) : rangeTypes),
             isEmpty: () => text.empty({ label: title }),
             isPresent: () => text.present({ label: title }),
         }[operator]();

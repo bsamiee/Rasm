@@ -38,7 +38,7 @@ const Pickers = Html.component(page).make({
         ),
 });
 
-const partsOf = (container: HTMLElement) => (part: string) => {
+const makePartFinder = (container: HTMLElement) => (part: string) => {
     const element = container.querySelector<HTMLElement>(`[part~='${part}']`);
     return { tag: element?.localName, part: element?.getAttribute('part'), dataset: { ...element?.dataset } };
 };
@@ -50,7 +50,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const container = yield* attachElement('main');
         yield* BrowserHost.mountEffect(Deletion, {}, container, { head: false });
-        const findPart = partsOf(container);
+        const findPart = makePartFinder(container);
 
         assert.strictEqual(findPart('Dialog-trigger').part, 'button trigger Dialog-trigger');
         assert.include(findPart('Dialog-trigger').dataset, { tone: 'danger' });
@@ -65,7 +65,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const container = yield* attachElement('main');
         yield* BrowserHost.mountEffect(Pickers, {}, container, { head: false });
-        const findPart = partsOf(container);
+        const findPart = makePartFinder(container);
 
         assert.deepStrictEqual(
             ['Slider-thumb', 'Slider-input', 'Calendar-grid'].map((part) => findPart(part).tag),

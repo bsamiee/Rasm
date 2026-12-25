@@ -13,7 +13,7 @@ const row = (name: string) => page.getByRole('row', { name });
 
 const expectLog = (text: string) => Effect.promise(() => expect.element(page.getByLabelText('Logged')).toHaveTextContent(text));
 
-const expectFocus = (name: string) => Effect.promise(() => expect.element(row(name)).toHaveFocus());
+const expectRowFocus = (name: string) => Effect.promise(() => expect.element(row(name)).toHaveFocus());
 
 const itemTexts = (container: Element) => [...container.querySelectorAll(`[part~='Collection-item']`)].map(({ textContent }) => textContent);
 
@@ -35,7 +35,7 @@ it.effect(
         const { keyboard } = yield* openCase(CollectionCases.selectable);
         yield* Effect.promise(() => page.getByRole('searchbox').click());
         yield* keyboard('{ArrowDown}');
-        yield* expectFocus('Ann');
+        yield* expectRowFocus('Ann');
         yield* keyboard(' ');
         yield* expectLog('a');
         yield* keyboard('{Shift>}{ArrowDown}{ArrowDown}{/Shift}');
@@ -45,7 +45,7 @@ it.effect(
         yield* expectLog('a c d');
         yield* Effect.promise(() => page.getByRole('button', { name: 'Clear selection' }).click());
         yield* expectLog('');
-        yield* expectFocus('Cy 10');
+        yield* expectRowFocus('Cy 10');
     }),
 );
 
@@ -73,7 +73,7 @@ it.effect(
         yield* Effect.promise(() => row('Ann').click());
         yield* expectLog('opened a');
         yield* keyboard('{End}');
-        yield* expectFocus('Cy 9');
+        yield* expectRowFocus('Cy 9');
         yield* keyboard('{Enter}');
         yield* expectLog('opened d');
         yield* Effect.promise(() => row('Bo').click({ force: true }));
@@ -112,11 +112,11 @@ it.effect(
         ]);
         yield* Effect.promise(() => page.getByRole('searchbox').click());
         yield* keyboard('{ArrowDown}');
-        yield* expectFocus('Ann');
+        yield* expectRowFocus('Ann');
         yield* keyboard('{ArrowDown}');
-        yield* expectFocus('Cy 10');
+        yield* expectRowFocus('Cy 10');
         yield* keyboard('{ArrowUp}{ArrowRight}');
-        yield* expectFocus('Bo');
+        yield* expectRowFocus('Bo');
     }),
 );
 
@@ -129,13 +129,13 @@ it.effect.each([
         const { container, keyboard } = yield* openCase(CollectionCases[state]);
         yield* Effect.promise(() => page.getByRole('searchbox').click());
         yield* keyboard('{ArrowDown}');
-        yield* expectFocus('Plans');
+        yield* expectRowFocus('Plans');
         yield* keyboard(`{${inward}}`);
-        yield* expectFocus('Ground floor');
+        yield* expectRowFocus('Ground floor');
         yield* keyboard(`{ArrowDown}{${outward}}`);
         yield* expectItems(container, ['Plans', 'Ground floor', 'Upper floors', 'Notes']);
         yield* keyboard(`{${outward}}`);
-        yield* expectFocus('Plans');
+        yield* expectRowFocus('Plans');
         yield* keyboard(`{${outward}}`);
         yield* expectItems(container, ['Plans', 'Notes']);
         yield* keyboard('{Enter}');
@@ -231,7 +231,7 @@ it.effect(
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Move later' })).toHaveAttribute('aria-disabled', 'true'));
         yield* press('button', 'Move earlier');
         yield* press('button', 'Move earlier');
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* expectItems(container, ['Ann', 'Cy 10', 'Bo', 'Cy 9']);
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Move earlier' })).toHaveFocus());
         yield* Effect.promise(() => page.getByRole('searchbox').click());

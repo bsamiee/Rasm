@@ -87,14 +87,14 @@ const Paint = Mount.make('InputColorPaint', { args: { plane: ColorPlane } }, (ca
     ).pipe(Effect.as(Component.noop)),
 );
 
-const huePlaneOf = (color: Color, gamut: typeof Color.Gamut.Type) => ColorPlane.make({ color, gamut, axes: ColorPlane.Axes.cases.Oklch.make({ x: 'hue' }) });
+const createHuePlane = (color: Color, gamut: typeof Color.Gamut.Type) => ColorPlane.make({ color, gamut, axes: ColorPlane.Axes.cases.Oklch.make({ x: 'hue' }) });
 
-const hueOf = (color: Color, gamut: typeof Color.Gamut.Type) => huePlaneOf(color, gamut).locate(color).x * hueScale.highest;
+const getHue = (color: Color, gamut: typeof Color.Gamut.Type) => createHuePlane(color, gamut).locate(color).x * hueScale.highest;
 
 const withHue = (color: Color, gamut: typeof Color.Gamut.Type, hue: number) =>
-    hue === hueOf(color, gamut)
+    hue === getHue(color, gamut)
         ? color
-        : huePlaneOf(color, gamut)
+        : createHuePlane(color, gamut)
               .at({ x: hue / hueScale.highest })
               .withAlpha(color.alpha);
 
@@ -103,8 +103,8 @@ const formatCode = (color: Color) => (color.inGamut(Color.gamuts.sRGB.space) ? c
 const parseCode = (code: string, { opacity }: typeof Props.Type, gamut: typeof Color.Gamut.Type) =>
     Result.map(Color.parse(bareHex.test(code.trim()) ? `#${code.trim()}` : code), (color) => {
         const { space } = Color.gamuts[gamut];
-        const mapped = color.inGamut(space) ? color : color.toGamut({ space });
-        return opacity ? mapped : mapped.withAlpha(1);
+        const gamutColor = color.inGamut(space) ? color : color.toGamut({ space });
+        return opacity ? gamutColor : gamutColor.withAlpha(1);
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -150,7 +150,7 @@ const Editor = Html.component({
         const text = texts(h.reads.locale);
         const color = Option.getOrElse(draftColor, () => value ?? Color.white);
         const plane = ColorPlane.make({ color, gamut });
-        const hue = hueOf(color, gamut);
+        const hue = getHue(color, gamut);
         const formatPercent = (fraction: number) => `${Math.round(fraction * 100)}%`;
         const contrast = UndefinedOr.map(backdrop, (background) => Number.round(color.compositeOver(background).contrast(background), 2));
         const common = { labelHidden: true, disabled };
@@ -255,7 +255,7 @@ const Editor = Html.component({
 
 const InputColor = <Msg, R = never>(h: Localized<Msg>, options: InputColor<Msg, R>): View.Content<Msg, R> => {
     const { key, value, opacity = false, gamuts = ['sRGB'], backdrop, swatches = [], disabled = false, onUpdate, onCommit } = options;
-    return InputField<Msg, R>(h, { ...options, named: 'legend', filled: value !== null }, (field) =>
+    return InputField<Msg, R>(h, { ...options, labelElement: 'legend', filled: value !== null }, (field) =>
         field.group(h.div.key('group')).children(Editor(h, { ...(key !== undefined && { key }), props: { value, opacity, gamuts, swatches, disabled: disabled !== false, ...(backdrop !== undefined && { backdrop }) }, onEmit: { Updated: ({ color }) => onUpdate?.(color), Committed: ({ color }) => onCommit?.(color) } })),
     );
 };

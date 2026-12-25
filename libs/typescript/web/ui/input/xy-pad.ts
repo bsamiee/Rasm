@@ -40,12 +40,12 @@ type InputXyPad<Msg, R = never> =
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const reportOf =
+const createReport =
     <Msg, R>(options: InputXyPad<Msg, R>, event: 'onUpdate' | 'onCommit') =>
     ({ values: { inline, block } }: { readonly values: { readonly inline: readonly number[]; readonly block: readonly number[] } }): Msg | undefined =>
         options.region === undefined ? options[event]?.({ x: inline[0] ?? 0, y: block[0] ?? 0 }) : options[event]?.({ x: [inline[0] ?? 0, inline[1] ?? 0], y: [block[0] ?? 0, block[1] ?? 0] });
 
-const valuesOf = <Msg, R>(options: InputXyPad<Msg, R>, axis: 'x' | 'y'): readonly number[] => {
+const getValues = <Msg, R>(options: InputXyPad<Msg, R>, axis: 'x' | 'y'): readonly number[] => {
     const { lowest, highest } = options[axis].scale;
     return options.region === undefined ? [options.value?.[axis] ?? (lowest + highest) / 2] : (options.value?.[axis] ?? [lowest, highest]);
 };
@@ -53,19 +53,19 @@ const valuesOf = <Msg, R>(options: InputXyPad<Msg, R>, axis: 'x' | 'y'): readonl
 const InputXyPad = <Msg, R = never>(h: Localized<Msg>, options: InputXyPad<Msg, R>): View.Content<Msg, R> => {
     const { x, y, region, children, value, key, disabled = false } = options;
     const text = texts(h.reads.locale);
-    const trackOf = (axis: 'x' | 'y') => {
+    const createTrack = (axis: 'x' | 'y') => {
         const { scale, reversed = false } = options[axis];
-        return { scale, values: valuesOf(options, axis), reversed, ...(options.region === true && { minimumDistance: (options.minStepsBetweenValues ?? 1) * scale.increment }) };
+        return { scale, values: getValues(options, axis), reversed, ...(options.region === true && { minimumDistance: (options.minStepsBetweenValues ?? 1) * scale.increment }) };
     };
     const axes = [
         ['inline', x],
         ['block', y],
     ] as const;
-    return InputField<Msg, R>(h, { ...options, named: 'legend', filled: value !== null }, (field) =>
+    return InputField<Msg, R>(h, { ...options, labelElement: 'legend', filled: value !== null }, (field) =>
         Handles(h, {
             ...(key !== undefined && { key }),
-            props: { tracks: { inline: trackOf('x'), block: trackOf('y') }, disabled: disabled !== false },
-            onEmit: { Updated: reportOf(options, 'onUpdate'), Committed: reportOf(options, 'onCommit'), Reverted: reportOf(options, 'onUpdate'), Focused: () => undefined, Inserted: () => undefined, RemoveRequested: () => undefined },
+            props: { tracks: { inline: createTrack('x'), block: createTrack('y') }, disabled: disabled !== false },
+            onEmit: { Updated: createReport(options, 'onUpdate'), Committed: createReport(options, 'onCommit'), Reverted: createReport(options, 'onUpdate'), Focused: () => undefined, Inserted: () => undefined, RemoveRequested: () => undefined },
             view: ({ root, input, handle, values, fractions: { inline, block } }) => {
                 const inputs = axes.flatMap(([axis, { label, format }]) =>
                     values[axis].map((number, index) => field.member(input(h.input.key(`${axis}-${index}`).attrs({ 'data-visually-hidden': '', 'aria-label': region === undefined ? label : [text.start, text.end][index]?.(label), 'aria-valuetext': format?.(number) }), axis, index))),

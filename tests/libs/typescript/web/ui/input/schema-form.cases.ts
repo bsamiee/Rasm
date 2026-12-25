@@ -37,7 +37,7 @@ class SaveOrder extends Command.Service<SaveOrder>()('@rasm/test-web-ui/input/sc
 }
 
 const drawText = <Msg>(h: Html.H<Msg>, field: InputField<string, Msg>): View.Child<Msg> =>
-    InputField(h, { ...field, named: 'label', framed: true, filled: (field.value ?? '') !== '' }, (control) => Input(h, { element: control.control(h.input), props: { value: field.value ?? '' }, onUpdate: ({ value }) => field.onUpdate?.(value) }));
+    InputField(h, { ...field, labelElement: 'label', hasFrame: true, filled: (field.value ?? '') !== '' }, (control) => Input(h, { element: control.control(h.input), props: { value: field.value ?? '' }, onUpdate: ({ value }) => field.onUpdate?.(value) }));
 
 const drawAction = <Msg>(h: Html.H<Msg>, action: { readonly id: string; readonly label: string; readonly message: Msg } | undefined, label?: string) => (action === undefined ? undefined : Button(h, { element: h.button.key(action.id).attr('type', 'button'), onPress: action.message }).children(label ?? action.label));
 
@@ -65,7 +65,7 @@ const Page = Html.component({ name: 'Page', props: Schema.Struct({ commit: Schem
     update: { Loaded: ($, { value }) => $.set({ value }) },
     view: (h, { value }) =>
         h.main(
-            OrderForm(h, { value, commit: h.props.commit, save: (change) => SaveOrder.make({ value: change.value, changed: Object.keys(change.changed) }), refusal: (error) => (isRefused(error) ? { fields: [{ path: error.path, message: error.message }] } : {}) }),
+            OrderForm(h, { value, commit: h.props.commit, save: (change) => SaveOrder.make({ value: change.value, changed: Object.keys(change.changed) }), toErrors: (error) => (isRefused(error) ? { fields: [{ path: error.path, message: error.message }] } : {}) }),
             Button(h, { onPress: Message.Loaded({ value: { ...value, customer: 'Ada Lovelace' } }) }).children('Load'),
         ),
 });

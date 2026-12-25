@@ -134,9 +134,9 @@ const MatchHighlight = Mount.makeStream('FindBar.Highlight', { args: { query: Fi
     Stream.unwrap(
         Effect.gen(function* () {
             const args = MutableRef.make(initialArgs);
-            const highlighted = MutableRef.make<{ readonly matches: readonly Range[]; readonly active: readonly Range[] }>({ matches: [], active: [] });
+            const highlightedRanges = MutableRef.make<{ readonly matches: readonly Range[]; readonly active: readonly Range[] }>({ matches: [], active: [] });
             const highlight = (ranges: { readonly matches: readonly Range[]; readonly active: readonly Range[] }) => {
-                const previousRanges = MutableRef.getAndSet(highlighted, ranges);
+                const previousRanges = MutableRef.getAndSet(highlightedRanges, ranges);
                 updateHighlight('find', previousRanges.matches, ranges.matches);
                 updateHighlight('find-active', previousRanges.active, ranges.active);
                 return previousRanges;
@@ -222,7 +222,7 @@ const Bar = Html.component({
         const emitQuery = (next: FindQuery) => $.emit(Events.Updated({ query: next }));
         return Message.match(message, {
             ChangedText: ({ field, value }) => emitQuery(query.update({ [field]: value })),
-            ToggledOption: ({ option }) => emitQuery(query.update({ options: query.has(option) ? query.options.filter((enabled) => enabled !== option) : [...query.options, option] })),
+            ToggledOption: ({ option }) => emitQuery(query.update({ options: query.has(option) ? query.options.filter((enabledOption) => enabledOption !== option) : [...query.options, option] })),
             Stepped: ({ direction }) => (Predicate.isString(source) ? Result.match(query.search(source, selection), { onFailure: () => $.model, onSuccess: (result) => emitQuery(query.step(result, direction)) }) : $.emit(Events.Stepped({ direction }))),
             RequestedReplace: ({ scope }) => Option.match(Predicate.isString(source) ? query.replace(source, scope, selection) : Option.none(), { onNone: () => $.model, onSome: ({ query: next, ...edit }) => $.emit(Events.Replaced(edit), Events.Updated({ query: next })) }),
             ToggledReplace: () => $.evolve({ isReplaceOpen: !$.model.isReplaceOpen }),
@@ -248,7 +248,7 @@ const Bar = Html.component({
                 onPress: message,
             });
         const textField = (name: 'pattern' | 'replacement', fieldLabel: string, keyMessages: (isShiftPressed: boolean) => Record.ReadonlyRecord<string, typeof Message.Type | undefined>) =>
-            InputField(h, { key: name, label: fieldLabel, labelHidden: true, named: 'label', framed: true, filled: query[name] !== '', errors: name === 'pattern' ? Array.fromOption(Result.getFailure(result)) : [] }, ({ control }) => {
+            InputField(h, { key: name, label: fieldLabel, labelHidden: true, labelElement: 'label', hasFrame: true, filled: query[name] !== '', errors: name === 'pattern' ? Array.fromOption(Result.getFailure(result)) : [] }, ({ control }) => {
                 const input = control(h.input).attrs({ type: 'text', enterkeyhint: name === 'pattern' ? 'search' : undefined, placeholder: fieldLabel, autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', dir: query[name] === '' ? undefined : 'auto' });
                 return Input(h, { element: name === 'pattern' ? input.ref(PatternInput) : input, props: { value: query[name] }, onUpdate: ({ value }) => Message.ChangedText({ field: name, value }) }).on('keydown', ({ key, shift, composing }) => (composing ? undefined : keyMessages(shift)[key]), {
                     preventDefault: true,

@@ -11,7 +11,7 @@ import { BlockCases, source } from '#/code/block.cases';
 
 const parts = (container: HTMLElement, name: string) => [...container.querySelectorAll<HTMLElement>(`[part~='${name}']`)];
 
-const until = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
+const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
 
 const click = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
 
@@ -31,7 +31,7 @@ it.live(
     'colors code, takes its notes out, and gives a selection that is the code without its line numbers',
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(BlockCases.source);
-        yield* until(() => container.querySelector("[data-syntax='keyword']")?.textContent.trim(), 'const');
+        yield* waitUntil(() => container.querySelector("[data-syntax='keyword']")?.textContent.trim(), 'const');
 
         assert.strictEqual(selected(container), clean);
         assert.deepStrictEqual(
@@ -76,22 +76,22 @@ it.live(
     'draws the text that arrives at once, and leaves the lines before it alone',
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(BlockCases.source);
-        yield* until(() => container.querySelectorAll("[data-syntax='keyword']").length > 1, true);
+        yield* waitUntil(() => container.querySelectorAll("[data-syntax='keyword']").length > 1, true);
         const [first] = parts(container, 'CodeBlock-line');
-        const changed = MutableRef.make<readonly MutationRecord[]>([]);
+        const mutations = MutableRef.make<readonly MutationRecord[]>([]);
         const observer = new MutationObserver((records) => {
-            MutableRef.update(changed, Array.appendAll(records));
+            MutableRef.update(mutations, Array.appendAll(records));
         });
         observer.observe(first ?? container, { childList: true, characterData: true, subtree: true, attributes: true });
         yield* click('Add');
-        yield* until(() => selected(container), `${clean}\nlet more = [`);
+        yield* waitUntil(() => selected(container), `${clean}\nlet more = [`);
         yield* click('Add');
-        yield* until(() => selected(container), `${clean}\nlet more = [1, 2];`);
-        yield* until(() => parts(container, 'CodeBlock-line').at(-1)?.querySelector("[data-syntax='number']")?.textContent, '1');
+        yield* waitUntil(() => selected(container), `${clean}\nlet more = [1, 2];`);
+        yield* waitUntil(() => parts(container, 'CodeBlock-line').at(-1)?.querySelector("[data-syntax='number']")?.textContent, '1');
         observer.disconnect();
 
         assert.strictEqual(parts(container, 'CodeBlock-line')[0], first);
-        assert.deepStrictEqual(MutableRef.get(changed), []);
+        assert.deepStrictEqual(MutableRef.get(mutations), []);
     }),
 );
 
@@ -99,7 +99,7 @@ it.live(
     'shows terminal output as a terminal ends up showing it, and links to web addresses alone',
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(BlockCases.output);
-        yield* until(() => container.querySelector("[style*='--ansi-green']")?.textContent, 'passed');
+        yield* waitUntil(() => container.querySelector("[style*='--ansi-green']")?.textContent, 'passed');
 
         assert.strictEqual(selected(container), ['passed tests/line.test.ts (12)', 'Building 100%', 'Error at the log', 'not a link'].join('\n'));
         assert.deepStrictEqual(
@@ -115,22 +115,22 @@ it.live(
         const { container, expectFocus } = yield* openCase(BlockCases.streaming);
         const code = parts(container, 'CodeBlock-code')[0] ?? container;
         code.style.blockSize = '240px';
-        yield* until(() => isAtEnd(code), true);
+        yield* waitUntil(() => isAtEnd(code), true);
         yield* click('Add');
-        yield* until(() => [code.textContent.includes('step 220'), isAtEnd(code)], [true, true]);
+        yield* waitUntil(() => [code.textContent.includes('step 220'), isAtEnd(code)], [true, true]);
         yield* Effect.promise(() => userEvent.wheel(code, { delta: { y: -600 } }));
-        yield* until(() => page.getByRole('button', { name: 'Go to the end' }).elements().length, 1);
+        yield* waitUntil(() => page.getByRole('button', { name: 'Go to the end' }).elements().length, 1);
         const restingTop = yield* Effect.sync(() => code.scrollTop).pipe(Effect.repeat({ until: (top) => Effect.map(Effect.sleep('150 millis'), () => code.scrollTop === top) }));
         yield* click('Add');
-        yield* until(() => code.textContent.includes('step 240'), true);
+        yield* waitUntil(() => code.textContent.includes('step 240'), true);
 
         assert.approximately(code.scrollTop, restingTop, 1);
 
         yield* click('Go to the end');
-        yield* until(() => isAtEnd(code), true);
+        yield* waitUntil(() => isAtEnd(code), true);
         yield* expectFocus(page.getByRole('group', { name: 'Build' }));
         yield* click('Add');
-        yield* until(() => [code.textContent.includes('step 260'), isAtEnd(code)], [true, true]);
+        yield* waitUntil(() => [code.textContent.includes('step 260'), isAtEnd(code)], [true, true]);
     }),
 );
 
@@ -139,7 +139,7 @@ it.live(
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(BlockCases.arriving);
         const readRoles = (index: number) => [...(parts(container, 'CodeBlock-line')[index]?.querySelectorAll<HTMLElement>('[data-syntax]') ?? [])].map(({ dataset: { syntax } }) => syntax);
-        yield* until(() => readRoles(19).includes('keyword'), true);
+        yield* waitUntil(() => readRoles(19).includes('keyword'), true);
         const finishedLines = parts(container, 'CodeBlock-line').slice(0, 20);
         const observer = yield* Effect.acquireRelease(
             Effect.sync(() => new MutationObserver(() => undefined)),
@@ -147,11 +147,11 @@ it.live(
         );
         observer.observe(container, { subtree: true, childList: true, characterData: true, attributes: true });
         yield* click('Add');
-        yield* until(() => parts(container, 'CodeBlock-line')[20]?.textContent, 'const text = "ha');
+        yield* waitUntil(() => parts(container, 'CodeBlock-line')[20]?.textContent, 'const text = "ha');
         yield* Effect.sleep('300 millis');
         const halfWrittenRoles = readRoles(20);
         yield* click('Add');
-        yield* until(() => ['keyword', 'string'].every((role) => readRoles(20).includes(role)), true);
+        yield* waitUntil(() => ['keyword', 'string'].every((role) => readRoles(20).includes(role)), true);
         const redrawnLines = observer.takeRecords().flatMap(({ target }) => finishedLines.filter((line) => line.contains(target)));
 
         assert.deepStrictEqual([halfWrittenRoles, redrawnLines, parts(container, 'CodeBlock-line').slice(0, 20)], [[], [], finishedLines]);
@@ -162,9 +162,9 @@ it.live(
     'shows the last lines alone and all of them on request',
     Effect.fnUntraced(function* () {
         const { container, expectFocus } = yield* openCase(BlockCases.tail);
-        yield* until(() => selected(container), '38 step 38\n39 step 39\n40 step 40');
+        yield* waitUntil(() => selected(container), '38 step 38\n39 step 39\n40 step 40');
         yield* click('Show all 40 lines');
-        yield* until(() => selected(container)?.split('\n').length, 40);
+        yield* waitUntil(() => selected(container)?.split('\n').length, 40);
         yield* expectFocus(page.getByRole('group', { name: 'Build' }));
     }),
 );
@@ -181,9 +181,9 @@ it.live(
 it.live(
     'says in words that nothing was copied',
     Effect.fnUntraced(function* () {
-        const { container } = yield* openCase(BlockCases.refused);
+        const { container } = yield* openCase(BlockCases.failed);
         yield* click('Copy');
-        yield* until(() => container.querySelector('[role=status]')?.textContent, 'Not copied. Select the text and copy it yourself.');
+        yield* waitUntil(() => container.querySelector('[role=status]')?.textContent, 'Not copied. Select the text and copy it yourself.');
 
         assert.isAbove(container.querySelector('[role=status]')?.getBoundingClientRect().height ?? 0, 10);
     }),

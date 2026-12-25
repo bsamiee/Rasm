@@ -22,8 +22,8 @@ interface PopupOptions<Msg, R = never, Reason extends string = DialogDismissReas
     readonly titleHidden?: boolean | undefined;
     readonly description?: string | undefined;
     readonly trigger?: Html.Element<Msg, R, Html.EventsOf<'button'>, HTMLButtonElement, 'button'> | undefined;
-    readonly blocked?: string | undefined;
-    readonly confirmsEscape?: boolean | undefined;
+    readonly blockedReason?: string | undefined;
+    readonly confirmBeforeClose?: boolean | undefined;
     readonly open?: boolean | undefined;
     readonly onOpen?: ((open: boolean, reason: Reason) => Msg | undefined) | undefined;
     readonly onSettled?: ((open: boolean) => Msg | undefined) | undefined;
@@ -67,7 +67,7 @@ const drawContent = <Msg, R, ContentParts extends Pick<Parts, 'title' | 'descrip
     h: Localized<Msg>,
     parts: ContentParts,
     heading: Component.Headless.Parts<typeof HeadingLevel>['heading'],
-    { title, titleHidden = false, description, blocked, children, footer, hasClose = true }: Pick<PopupOptions<Msg, R, string, ContentParts>, 'title' | 'titleHidden' | 'description' | 'blocked' | 'children' | 'footer'> & { readonly hasClose?: boolean | undefined },
+    { title, titleHidden = false, description, blockedReason, children, footer, hasClose = true }: Pick<PopupOptions<Msg, R, string, ContentParts>, 'title' | 'titleHidden' | 'description' | 'blockedReason' | 'children' | 'footer'> & { readonly hasClose?: boolean | undefined },
 ): View.Input<Msg, R> => [
     parts.title(titleHidden ? heading.attr('data-visually-hidden', '') : heading).children(title),
     description === undefined ? undefined : parts.description(h.p).children(description),
@@ -79,18 +79,18 @@ const drawContent = <Msg, R, ContentParts extends Pick<Parts, 'title' | 'descrip
     footer === undefined ? undefined : h.footer.attr('part', 'overlay-footer').children(footer(parts)),
     hasClose
         ? decorate(parts.close(h.button), 'button', { variant: 'ghost', size: 's' })
-              .attr('aria-disabled', blocked === undefined ? undefined : 'true')
+              .attr('aria-disabled', blockedReason === undefined ? undefined : 'true')
               .children(LocaleProvider.text(h.reads.locale).close)
         : undefined,
 ];
 
-const drawDialog = <Msg, R = never>(h: Localized<Msg>, { key, id, trigger, placement = 'center', narrow = 'bottom', alert = false, blocked, confirmsEscape, open, onOpen, onSettled, size, tone, variant, density, scheme, ...content }: OverlayDialog<Msg, R>) =>
+const drawDialog = <Msg, R = never>(h: Localized<Msg>, { key, id, trigger, placement = 'center', narrow = 'bottom', alert = false, blockedReason, confirmBeforeClose, open, onOpen, onSettled, size, tone, variant, density, scheme, ...content }: OverlayDialog<Msg, R>) =>
     HeadingLevel(h, {
         key,
         view: ({ heading }) =>
             DialogPopup(h, {
                 key,
-                props: { id, open, blocked, confirmsEscape, ...(alert && { modal: true, disablePointerDismissal: true }) },
+                props: { id, open, blockedReason, confirmBeforeClose, ...(alert && { modal: true, disablePointerDismissal: true }) },
                 onEmit: { RequestedOpen: () => onOpen?.(true, 'trigger-press'), RequestedClose: ({ reason }) => onOpen?.(false, reason), Settled: ({ open: isOpen }) => onSettled?.(isOpen) },
                 view: (dialog) => {
                     const surface = decorate(h.div, 'popup', { size, tone, variant, density, scheme }).attrs({ 'data-placement': placement, 'data-narrow': narrow });
@@ -102,7 +102,7 @@ const drawDialog = <Msg, R = never>(h: Localized<Msg>, { key, id, trigger, place
                                 dialog
                                     .popup(surface)
                                     .forward((node) => (alert ? node.attr('role', 'alertdialog') : node))
-                                    .children(drawContent(h, dialog, heading, { ...content, blocked, hasClose: !alert })),
+                                    .children(drawContent(h, dialog, heading, { ...content, blockedReason, hasClose: !alert })),
                             ),
                         ),
                     );

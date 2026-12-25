@@ -9,13 +9,13 @@ import { TimeCases } from '#/input/time.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const opens = page.getByLabelText('Opens');
+const openingTimeField = page.getByLabelText('Opens');
 
-const type = (text: string) => Effect.promise(() => userEvent.fill(opens, text));
+const type = (text: string) => Effect.promise(() => userEvent.fill(openingTimeField, text));
 
 const placeCaret = (position: number) =>
     Effect.sync(() => {
-        [opens.element()]
+        [openingTimeField.element()]
             .filter((element) => element instanceof HTMLInputElement)
             .forEach((input) => {
                 input.focus();
@@ -58,12 +58,12 @@ it.live.each([
         const { keyboard, expectStatus } = yield* openCase(state);
         yield* type(text);
         yield* keyboard('{Enter}');
-        yield* Effect.promise(() => expect.element(opens).toHaveAccessibleDescription(refusal));
+        yield* Effect.promise(() => expect.element(openingTimeField).toHaveAccessibleDescription(refusal));
         yield* expectStatus('Value', '14:30');
         yield* type('17:00');
         yield* keyboard('{Enter}');
         yield* expectStatus('Value', '17:00');
-        yield* Effect.promise(() => expect.element(opens).not.toHaveAccessibleDescription());
+        yield* Effect.promise(() => expect.element(openingTimeField).not.toHaveAccessibleDescription());
     }),
 );
 
@@ -71,7 +71,7 @@ it.live(
     'reads a time in Persian digits, and an emptied one as none',
     Effect.fnUntraced(function* () {
         const { keyboard, expectStatus } = yield* openCase(TimeCases.persian);
-        yield* Effect.promise(() => expect.element(opens).toHaveValue('۱۴:۳۰'));
+        yield* Effect.promise(() => expect.element(openingTimeField).toHaveValue('۱۴:۳۰'));
         yield* type('۹:۰۵');
         yield* keyboard('{Enter}');
         yield* expectStatus('Value', '09:05');
@@ -87,6 +87,6 @@ it.live(
         const { expectStatus } = yield* openCase(TimeCases.native);
         yield* type('09:15');
         yield* expectStatus('Value', '09:15');
-        yield* Effect.promise(() => expect.element(opens).toHaveAttribute('min', '08:00'));
+        yield* Effect.promise(() => expect.element(openingTimeField).toHaveAttribute('min', '08:00'));
     }),
 );

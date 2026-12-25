@@ -131,8 +131,8 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
         const messages = texts(h.reads.locale);
         const ids = Struct.keys(fields).filter((id) => !unprintable.has(fields[id]?.control._tag ?? ''));
         const columns = query.resolveColumns(ids);
-        const pinned = (side: 'start' | 'end') => columns.filter(({ shown, pin }) => shown && pin === side);
-        const visible = [...pinned('start'), ...columns.filter(({ shown, pin }) => shown && pin === null), ...pinned('end')];
+        const pinned = (side: 'start' | 'end') => columns.filter(({ isVisible, pin }) => isVisible && pin === side);
+        const visible = [...pinned('start'), ...columns.filter(({ isVisible, pin }) => isVisible && pin === null), ...pinned('end')];
         const cellRenderers: Record.ReadonlyRecord<string, ((item: Item, text: View.Input<Msg>) => View.Input<Msg, R>) | undefined> = cells ?? {};
         const totalReaders: Record.ReadonlyRecord<string, ((items: readonly Item[]) => string) | undefined> = totals ?? {};
         const readLabel = (id: string) => fields[id]?.title ?? id;
@@ -178,7 +178,7 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                             pin === 'end' ? undefined : menuItem(messages.pinEnd, query.withColumn(ids, id, { pin: 'end' })),
                             pin === null ? undefined : menuItem(messages.unpin, query.withColumn(ids, id, { pin: null })),
                             width === null ? undefined : menuItem(messages.resetWidth, query.withColumn(ids, id, { width: null })),
-                            visible.length === 1 ? undefined : menuItem(messages.hide, query.withColumn(ids, id, { shown: false })),
+                            visible.length === 1 ? undefined : menuItem(messages.hide, query.withColumn(ids, id, { isVisible: false })),
                         ),
                     collection
                         .queryMount(
@@ -220,13 +220,13 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                 .children(
                     decorate(h.button, 'button', { size: 's', variant: 'ghost' }).attrs({ type: 'button', popovertarget: columnsId }).children(messages.columns),
                     h.div.attrs({ id: columnsId, popover: 'auto', part: 'popup CollectionTable-menu', role: 'group', 'aria-label': messages.columns }).children(
-                        columns.map(({ id, shown }) =>
+                        columns.map(({ id, isVisible }) =>
                             collection
                                 .queryTrigger(
                                     decorate(h.button, 'item', { variant: 'ghost' })
                                         .key(id)
-                                        .attrs({ type: 'button', role: 'checkbox', 'aria-checked': `${shown}`, disabled: shown && visible.length === 1 ? '' : undefined }),
-                                    query.withColumn(ids, id, { shown: !shown }),
+                                        .attrs({ type: 'button', role: 'checkbox', 'aria-checked': `${isVisible}`, disabled: isVisible && visible.length === 1 ? '' : undefined }),
+                                    query.withColumn(ids, id, { isVisible: !isVisible }),
                                 )
                                 .children(readLabel(id)),
                         ),

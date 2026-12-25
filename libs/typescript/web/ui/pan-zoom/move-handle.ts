@@ -104,7 +104,7 @@ const MoveHandle = Object.assign(
             const { model } = $;
             const ids = [id, ...groupIds];
             const origin = Point.of(box.x, box.y);
-            const stopped = $.set(idle)
+            const released = $.set(idle)
                 .emit(Events.Dragged({ ids, delta: Point.zero }))
                 .send(PanZoomArea.Key, PanZoomArea.Message.AutoPanned({ velocity: Point.zero }))
                 .send(PanZoomArea.Key, PanZoomArea.Message.Pinned({ ids: [] }));
@@ -124,9 +124,9 @@ const MoveHandle = Object.assign(
                 Ended: () => {
                     const { position, targetId } = isDragging ? model.result : { position: origin, targetId: Option.none<string>() };
                     const delta = Point.subtract(position, origin);
-                    return Point.distance(delta, Point.zero) > 0 ? stopped.emit(Events.Moved({ ids, delta, targetId })) : stopped;
+                    return Point.distance(delta, Point.zero) > 0 ? released.emit(Events.Moved({ ids, delta, targetId })) : released;
                 },
-                Cancelled: () => (isDragging ? stopped : $.set(model)),
+                Cancelled: () => (isDragging ? released : $.set(model)),
                 PressedArrow: ({ direction, delta }) => (isDragging ? $.set(model) : $.set(model).emit(Events.Moved({ ids, delta: snapping !== undefined && Snapping.guards.Lattice(snapping) ? Point.of(direction.x * snapping.x, direction.y * snapping.y) : delta, targetId: Option.none() }))),
             });
         },

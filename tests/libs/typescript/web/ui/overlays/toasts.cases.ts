@@ -39,7 +39,7 @@ const SheetPage = Html.component({ name: 'SheetPage', props: Schema.Struct({ cen
         h.main.children(
             Operation.literals.map((operation) => h.button.key(operation).attr('type', 'button').on('click', Message.Pressed({ operation })).children(operation)),
             h.output(answer),
-            Toasts(h, h.props.centered === true ? { place: { block: 'start', inline: 'center' } } : {}),
+            Toasts(h, h.props.centered === true ? { position: { block: 'start', inline: 'center' } } : {}),
         ),
 });
 

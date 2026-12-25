@@ -42,9 +42,9 @@ const highlights = (...names: readonly string[]) =>
             .toStrictEqual(names),
     );
 
-const away = { coords: { x: 800, y: 600 } } as const;
+const outsidePoint = { coords: { x: 800, y: 600 } } as const;
 
-const pass = (time: Duration.Input) => Effect.all([nextFrame, TestClock.adjust(time), nextFrame], { discard: true });
+const advanceClock = (time: Duration.Input) => Effect.all([nextFrame, TestClock.adjust(time), nextFrame], { discard: true });
 
 const readerPress = (locator: Locator) =>
     Effect.sync(() => {
@@ -73,10 +73,10 @@ it.live(
     'stays open for a press that slips off the edge of its button',
     Effect.fnUntraced(function* () {
         const { pointer, expectStatus, coordsIn } = yield* openCase(MenusCases.commands);
-        const at = coordsIn(edit);
-        yield* pointer({ ...at(2, 12), keys: '[MouseLeft>]' });
+        const toPoint = coordsIn(edit);
+        yield* pointer({ ...toPoint(2, 12), keys: '[MouseLeft>]' });
         yield* expectStatus('Log', 'open');
-        yield* pointer(at(-3, 12), { keys: '[/MouseLeft]' });
+        yield* pointer(toPoint(-3, 12), { keys: '[/MouseLeft]' });
         yield* press(item('Paste'));
         yield* expectStatus('Log', 'open pick Paste close');
     }),
@@ -100,12 +100,12 @@ it.live(
     'follows a link by Space',
     Effect.fnUntraced(function* () {
         const { expectFocus, recordEvents, keyboard, expectStatus } = yield* openCase(MenusCases.links);
-        const moves = yield* recordEvents('hashchange');
+        const readHashChanges = yield* recordEvents('hashchange');
         yield* focus(edit);
         yield* keyboard('{Enter}');
         yield* expectFocus(item('Manual'));
         yield* keyboard(' ');
-        yield* Effect.promise(() => expect.poll(() => moves().map(({ newURL }) => new URL(newURL).hash)).toStrictEqual(['#Manual']));
+        yield* Effect.promise(() => expect.poll(() => readHashChanges().map(({ newURL }) => new URL(newURL).hash)).toStrictEqual(['#Manual']));
         yield* expectStatus('Log', 'open pick Manual');
     }),
 );
@@ -131,12 +131,12 @@ it.live(
         const { pointer, expectStatus, coordsIn } = yield* openCase(MenusCases.share);
         yield* press(edit);
         yield* shows(item('Share'));
-        const at = coordsIn(item('Share'));
-        yield* pointer(at(70, 14), at(72, 16));
+        const toPoint = coordsIn(item('Share'));
+        yield* pointer(toPoint(70, 14), toPoint(72, 16));
         yield* shows(item('Mail'));
-        yield* pointer(at(87, 21), at(102, 25), at(116, 30), at(130, 34));
+        yield* pointer(toPoint(87, 21), toPoint(102, 25), toPoint(116, 30), toPoint(130, 34));
         yield* highlights('Copy');
-        yield* pointer({ ...at(130, 34), keys: '[MouseLeft]' });
+        yield* pointer({ ...toPoint(130, 34), keys: '[MouseLeft]' });
         yield* expectStatus('Log', 'open pick Copy close');
     }),
 );
@@ -147,16 +147,16 @@ it.effect(
         const { pointer, coordsIn } = yield* openCase(MenusCases.slowShare);
         yield* press(edit);
         yield* shows(item('Share'));
-        const at = coordsIn(item('Share'));
-        yield* pointer(at(70, 14), at(72, 16));
+        const toPoint = coordsIn(item('Share'));
+        yield* pointer(toPoint(70, 14), toPoint(72, 16));
         yield* highlights('Share');
-        yield* pass('1 second');
+        yield* advanceClock('1 second');
         yield* shows(item('Mail'));
-        yield* pointer(at(69, 29), at(68, 44), at(67, 59), at(66, 74));
+        yield* pointer(toPoint(69, 29), toPoint(68, 44), toPoint(67, 59), toPoint(66, 74));
         yield* highlights('Paste');
-        yield* pass('1 second');
+        yield* advanceClock('1 second');
         yield* shows(item('Mail'));
-        yield* pass('5 seconds');
+        yield* advanceClock('5 seconds');
         yield* hides(item('Mail'));
     }),
 );
@@ -166,15 +166,15 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { container, pointer, coordsIn } = yield* openCase(MenusCases.hover);
         yield* attachElement('style', { textContent: '.popup { transition: opacity 60s } .popup[data-ending-style] { opacity: 0 }' });
-        const at = coordsIn(edit);
-        yield* pointer(away, at(20, 10), at(22, 12));
-        yield* pass('5 seconds');
+        const toPoint = coordsIn(edit);
+        yield* pointer(outsidePoint, toPoint(20, 10), toPoint(22, 12));
+        yield* advanceClock('5 seconds');
         yield* expands(edit);
-        yield* pointer(away);
-        yield* pass('1 second');
+        yield* pointer(outsidePoint);
+        yield* advanceClock('1 second');
         yield* Effect.promise(() => expect.poll(() => container.querySelector('.popup[data-ending-style]')).not.toBeNull());
-        yield* pointer(at(20, 10), at(22, 12));
-        yield* pass(0);
+        yield* pointer(toPoint(20, 10), toPoint(22, 12));
+        yield* advanceClock(0);
         yield* expands(edit);
     }),
 );
@@ -183,16 +183,16 @@ it.effect(
     'leaves the caret in the field a person types in until the pointer reaches a command',
     Effect.fnUntraced(function* () {
         const { expectFocus, pointer, coordsIn } = yield* openCase(MenusCases.hoverFilter);
-        yield* pointer(away);
+        yield* pointer(outsidePoint);
         yield* focus(nameField);
-        const at = coordsIn(edit);
-        yield* pointer(at(20, 10), at(22, 12));
-        yield* pass('5 seconds');
+        const toPoint = coordsIn(edit);
+        yield* pointer(toPoint(20, 10), toPoint(22, 12));
+        yield* advanceClock('5 seconds');
         yield* shows(item('Paste'));
-        yield* pass(0);
+        yield* advanceClock(0);
         yield* expectFocus(nameField);
-        const on = coordsIn(item('Paste'));
-        yield* pointer(on(20, 10), on(22, 12));
+        const toItemPoint = coordsIn(item('Paste'));
+        yield* pointer(toItemPoint(20, 10), toItemPoint(22, 12));
         yield* expectFocus(filter);
     }),
 );
@@ -208,10 +208,10 @@ it.live(
         yield* highlights();
         yield* keyboard('{ArrowUp}');
         yield* highlights('Delete');
-        const on = coordsIn(item('Paste'));
-        yield* pointer(on(20, 10), on(22, 12));
+        const toItemPoint = coordsIn(item('Paste'));
+        yield* pointer(toItemPoint(20, 10), toItemPoint(22, 12));
         yield* highlights('Paste');
-        yield* pointer(away);
+        yield* pointer(outsidePoint);
         yield* highlights();
         yield* keyboard('{Enter}{ArrowDown}');
         yield* highlights('Copy');
@@ -224,12 +224,12 @@ it.effect(
     'keeps the panel of a site menu for a pointer that crosses another button on its way, and walks its links by the arrow keys',
     Effect.fnUntraced(function* () {
         const { expectFocus, keyboard, pointer, coordsIn } = yield* openCase(MenusCases.site);
-        const at = coordsIn(page.getByRole('button', { name: 'Products' }));
-        yield* pointer(away, at(45, 15), at(47, 15));
-        yield* pass('5 seconds');
+        const toPoint = coordsIn(page.getByRole('button', { name: 'Products' }));
+        yield* pointer(outsidePoint, toPoint(45, 15), toPoint(47, 15));
+        yield* advanceClock('5 seconds');
         yield* shows(link('Products one'));
-        yield* pointer(at(80, 20), at(113, 25), at(140, 29), at(179, 35), at(245, 45), at(377, 65));
-        yield* pass(0);
+        yield* pointer(toPoint(80, 20), toPoint(113, 25), toPoint(140, 29), toPoint(179, 35), toPoint(245, 45), toPoint(377, 65));
+        yield* advanceClock(0);
         yield* shows(link('Products one'));
         yield* focus(link('Products one'));
         yield* keyboard('{ArrowDown}');

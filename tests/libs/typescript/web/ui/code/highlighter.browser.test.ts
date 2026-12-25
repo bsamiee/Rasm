@@ -19,10 +19,10 @@ const layerWorker = CodeHighlighter.layerWorker.pipe(Layer.provide(RpcClient.lay
 it.live(
     'reads the same lines in a worker as on the page, through edits that open and close comments',
     Effect.fnUntraced(function* () {
-        const [here, there] = yield* Effect.all([Effect.provide(readings, CodeHighlighter.layer({ grammars })), Effect.provide(readings, layerWorker)]);
+        const [pageLines, workerLines] = yield* Effect.all([Effect.provide(readings, CodeHighlighter.layer({ grammars })), Effect.provide(readings, layerWorker)]);
 
-        assert.deepStrictEqual(there, here);
-        assert.deepStrictEqual(here[0], [
+        assert.deepStrictEqual(workerLines, pageLines);
+        assert.deepStrictEqual(pageLines[0], [
             [
                 ['const ', 'keyword'],
                 ['a ', 'variable'],

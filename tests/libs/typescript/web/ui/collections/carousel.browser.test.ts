@@ -23,7 +23,7 @@ const open = Effect.fnUntraced(function* (state: (typeof CarouselCases)[keyof ty
                 .toStrictEqual({ names, isAligned: true }),
         );
     const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
-    return { container, viewport, reads: expectStatus, showsSlides, press };
+    return { container, viewport, expectStatus, showsSlides, press };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -48,7 +48,7 @@ it.live.each([
 it.live(
     'turns back and forth by the arrow keys, and round the ends by its buttons, with nobody holding the slide',
     Effect.fnUntraced(function* () {
-        const { viewport, showsSlides, press } = yield* open(CarouselCases.held);
+        const { viewport, showsSlides, press } = yield* open(CarouselCases.uncontrolled);
         yield* showsSlides('Plan');
         viewport.focus();
         yield* Effect.promise(() => userEvent.keyboard('{ArrowRight}'));
@@ -94,7 +94,7 @@ it.live(
 it.live(
     'reaches the slide it was sent to while the page scrolls under it, and reports none it passes',
     Effect.fnUntraced(function* () {
-        const { viewport, expectStatus, showsSlides, press } = yield* open(CarouselCases.ten);
+        const { viewport, expectStatus, showsSlides, press } = yield* open(CarouselCases.tenSlides);
         yield* showsSlides('One');
         yield* press('Show the last');
         yield* Effect.promise(() => expect.poll(() => Math.abs(viewport.scrollLeft)).toBeGreaterThan(0));

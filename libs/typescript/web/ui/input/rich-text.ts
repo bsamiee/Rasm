@@ -66,7 +66,7 @@ const listTextNodes = (doc: Node, from: number, to: number) => {
 
 const hasMark = ({ doc, storedMarks, selection: { empty, from, to, $from } }: EditorState, mark: Mark): boolean => (empty ? mark.isInSet(storedMarks ?? $from.marks()) : Array.match(listTextNodes(doc, from, to), { onEmpty: () => false, onNonEmpty: (textNodes) => textNodes.every((node) => mark.isInSet(node.marks)) }));
 
-const activeFormatsOf = (state: EditorState): readonly (typeof Format.Type)[] => [...Struct.keys(markFormats).filter((format) => hasMark(state, markFormats[format])), ...Struct.keys(blockFormats).filter((format) => Option.isSome(findAncestorDepth(state, blockFormats[format])))];
+const getActiveFormats = (state: EditorState): readonly (typeof Format.Type)[] => [...Struct.keys(markFormats).filter((format) => hasMark(state, markFormats[format])), ...Struct.keys(blockFormats).filter((format) => Option.isSome(findAncestorDepth(state, blockFormats[format])))];
 
 const clearFormatting: Command = (state, dispatch) => {
     const { from, to } = state.selection;
@@ -208,7 +208,7 @@ const Editor = Mount.makeStream('InputRichText.Editor', { args: Args }, (node: H
                                 dispatchTransaction: (transaction) => {
                                     const state = view.state.apply(transaction);
                                     view.updateState(state);
-                                    offer(Event.ChangedFormats({ formats: activeFormatsOf(state) }));
+                                    offer(Event.ChangedFormats({ formats: getActiveFormats(state) }));
                                     (transaction.docChanged && !MutableRef.get(isApplyingArgs) ? report : undefined)?.(state.doc);
                                 },
                             },
@@ -284,7 +284,7 @@ const InputRichText = Object.assign(
             props: { value: value ?? { blocks: [] }, formats, isEditable: disabled === false && !busy, placeholder },
             onEmit: { Updated: (event) => onUpdate?.(event.value), Committed: (event) => onCommit?.(event.value), ChangedFormats: () => undefined },
             view: ({ activeFormats, toolbar, toolbarButton, formatButton, editor }) =>
-                InputField<Msg, R>(h, { ...options, key: undefined, named: 'legend', framed: true, filled: (value?.blocks.length ?? 0) > 0 }, (field) =>
+                InputField<Msg, R>(h, { ...options, key: undefined, labelElement: 'legend', hasFrame: true, filled: (value?.blocks.length ?? 0) > 0 }, (field) =>
                     h.div
                         .key('body')
                         .attr('part', 'InputRichText-body')

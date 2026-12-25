@@ -58,8 +58,8 @@ it.effect.each(['ltr', 'rtl'] as const)(
     Effect.fnUntraced(function* (dir) {
         const { container } = yield* openCase(ListItemCases[dir]);
         const row = getRow('Eli Wren');
-        const [sign, words, control] = ['leading', 'text', 'trailing'].map((name) => getPartBox(row, name));
-        const ordered = dir === 'ltr' ? [sign, words, control] : [control, words, sign];
+        const [icon, text, control] = ['leading', 'text', 'trailing'].map((name) => getPartBox(row, name));
+        const ordered = dir === 'ltr' ? [icon, text, control] : [control, text, icon];
 
         assert.isTrue(ordered.every((box, index) => index === 0 || (ordered[index - 1]?.right ?? 0) <= (box?.left ?? 0)));
         const faults = yield* Effect.promise(() => scanAccessibility(container));

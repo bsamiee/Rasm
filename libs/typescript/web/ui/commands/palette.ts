@@ -340,14 +340,14 @@ const Palette = decorate(
             const changePage = (change: Partial<typeof Page.Type>) => Array.modifyLastNonEmpty(pages, (current) => ({ ...current, ...change }));
             const showPages = (nextPages: Array.NonEmptyReadonlyArray<typeof Page.Type>) => {
                 const { query } = Array.lastNonEmpty(nextPages);
-                const step = $.evolve({ pages: nextPages }).run(focusField);
-                return query === page.query ? step : step.send(CommandRegistry, toQueryMessage(query));
+                const next = $.evolve({ pages: nextPages }).run(focusField);
+                return query === page.query ? next : next.send(CommandRegistry, toQueryMessage(query));
             };
             const openPage = (nextPage: Partial<typeof Page.Type>) => showPages(Array.append(changePage({ highlightedId: highlightedCommand?.id ?? null }), { ...ROOT_PAGE, ...nextPage }));
             const goBack = (depth = pages.length - 2) => showPages([Array.headNonEmpty(pages), ...Array.tailNonEmpty(pages).slice(0, depth)]);
             const changeQuery = (query: string) => {
-                const step = $.evolve({ pages: changePage({ query, highlightedId: null, error: null }) });
-                return page.kind === 'form' ? step : step.send(CommandRegistry, toQueryMessage(query));
+                const next = $.evolve({ pages: changePage({ query, highlightedId: null, error: null }) });
+                return page.kind === 'form' ? next : next.send(CommandRegistry, toQueryMessage(query));
             };
             const highlight = (index: number) => Option.match(Array.get(commands, index), { onNone: keepModel, onSome: ({ id }) => $.evolve({ pages: changePage({ highlightedId: id }) }).run(HtmlCommand.ScrollIntoView.make({ ref: OptionRef.at(id), options: { block: 'nearest' } }).pipe(Command.asNoop)) });
             const open = (reachableOffers: typeof ReachableOffers.Type, formCommandId: string | null) =>
@@ -459,7 +459,7 @@ const Palette = decorate(
             const announcement = page.kind === 'form' ? [pageCommand?.label, field?.title, page.error ?? undefined] : listAnnouncement;
             return p.child(Dialog, {
                 props: { open: isDialogOpen },
-                onEmit: { RequestedClose: () => Message.RequestedClose(), RequestedOpen: () => undefined, Settled: (settled) => (settled.open ? undefined : Message.FinishedClosing()) },
+                onEmit: { RequestedClose: () => Message.RequestedClose(), RequestedOpen: () => undefined, Settled: (event) => (event.open ? undefined : Message.FinishedClosing()) },
                 parts: (dialog) => ({
                     dialog,
                     texts: { ...sharedTexts, ...texts },

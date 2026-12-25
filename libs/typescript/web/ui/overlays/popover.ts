@@ -10,7 +10,7 @@ import { popup } from '#/popup';
 
 type Trigger<Msg, R> = Html.Element<Msg, R, Html.EventsOf<'button'>, HTMLButtonElement, 'button'>;
 
-interface SharedOptions<Msg, R> extends StyleOptions, Pick<(typeof PopoverProps)['Type'], 'id' | 'side' | 'align' | 'modal' | 'initialFocus'>, Pick<Schema.Struct.Type<typeof popup.fields>, 'blocked' | 'confirmsEscape'> {
+interface SharedOptions<Msg, R> extends StyleOptions, Pick<(typeof PopoverProps)['Type'], 'id' | 'side' | 'align' | 'modal' | 'initialFocus'>, Pick<Schema.Struct.Type<typeof popup.fields>, 'blockedReason' | 'confirmBeforeClose'> {
     readonly key?: string | undefined;
     readonly description?: string | undefined;
     readonly onOpen?: ((open: boolean, reason: PopoverDismissReason) => Msg | undefined) | undefined;
@@ -38,14 +38,14 @@ interface AnchorOptions extends Required<Pick<(typeof PopoverProps)['Type'], 'an
 const StatefulPopover = decorate(popup(Popover, PopoverProps.mapFields(Struct.assign(popup.fields))));
 
 const OverlayPopover = <Msg, R = never>(h: Html.H<Msg>, options: SharedOptions<Msg, R> & (TriggerOptions<Msg, R> | AnchorOptions)) => {
-    const { key, title, description, trigger, triggers = Array.fromNullishOr(trigger), openOn = 'press', blocked, confirmsEscape = false, onOpen, onSettled, children } = options;
+    const { key, title, description, trigger, triggers = Array.fromNullishOr(trigger), openOn = 'press', blockedReason, confirmBeforeClose = false, onOpen, onSettled, children } = options;
     const isAnchored = triggers.length === 0;
     return HeadingLevel(h, {
         ...(key !== undefined && { key }),
         view: ({ heading }) =>
             StatefulPopover(h, {
                 ...(key !== undefined && { key }),
-                props: { ...Struct.pick(options, ['id', 'side', 'align', 'modal', 'anchor', 'open', 'blocked', 'confirmsEscape']), initialFocus: options.initialFocus ?? (isAnchored ? false : undefined) },
+                props: { ...Struct.pick(options, ['id', 'side', 'align', 'modal', 'anchor', 'open', 'blockedReason', 'confirmBeforeClose']), initialFocus: options.initialFocus ?? (isAnchored ? false : undefined) },
                 onEmit: { RequestedOpen: () => onOpen?.(true, 'trigger-press'), RequestedClose: ({ reason }) => onOpen?.(false, reason), Settled: ({ open }) => onSettled?.(open) },
                 view: (popover) => {
                     const content = popover.mounted ? children(popover) : undefined;
@@ -63,7 +63,7 @@ const OverlayPopover = <Msg, R = never>(h: Html.H<Msg>, options: SharedOptions<M
                                                 title === undefined ? undefined : popover.title(heading).children(title),
                                                 description === undefined ? undefined : popover.description(h.p).children(description),
                                                 triggers.length > 1 ? popover.viewport(h.div).children(content) : content,
-                                                blocked === undefined && !confirmsEscape ? undefined : popover.dismissalStatus(h.output),
+                                                blockedReason === undefined && !confirmBeforeClose ? undefined : popover.dismissalStatus(h.output),
                                             ),
                                     ),
                             ),

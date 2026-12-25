@@ -18,12 +18,12 @@ const Keys = Html.component({ name: 'Keys', props: Schema.Struct({ chord: Schema
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
-    { chord: 'find', platform: 'mac', drawn: '⇧ ⌘ K', spoken: 'Shift Command K' },
-    { chord: 'find', platform: 'windows', drawn: 'Ctrl+Shift+K', spoken: 'Control Shift K' },
-    { chord: 'layers', platform: 'linux', drawn: 'G L', spoken: 'G, L' },
-    { chord: 'redo', platform: 'mac', drawn: '⇧ ⌘ Z', spoken: 'Shift Command Z' },
-] as const)('draws $drawn left to right and says "$spoken" on $platform', ({ chord, platform, drawn, spoken }) => {
+    { chord: 'find', platform: 'mac', keyText: '⇧ ⌘ K', spokenText: 'Shift Command K' },
+    { chord: 'find', platform: 'windows', keyText: 'Ctrl+Shift+K', spokenText: 'Control Shift K' },
+    { chord: 'layers', platform: 'linux', keyText: 'G L', spokenText: 'G, L' },
+    { chord: 'redo', platform: 'mac', keyText: '⇧ ⌘ Z', spokenText: 'Shift Command Z' },
+] as const)('draws $drawn left to right and says "$spoken" on $platform', ({ chord, platform, keyText, spokenText }) => {
     const scene = HtmlScene.start(Keys, { chord, platform });
-    scene.expect(Locator.attr('dir', 'ltr')).toHaveText(drawn);
-    scene.expect(Locator.attr('data-visually-hidden')).toHaveText(spoken);
+    scene.expect(Locator.attr('dir', 'ltr')).toHaveText(keyText);
+    scene.expect(Locator.attr('data-visually-hidden')).toHaveText(spokenText);
 });

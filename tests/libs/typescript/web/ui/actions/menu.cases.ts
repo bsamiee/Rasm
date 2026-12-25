@@ -12,11 +12,11 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ Did: { what: Schema.String } });
+const Message = UiSchema.TaggedEnum({ Ran: { action: Schema.String } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const did = (what: string) => Message.Did({ what });
+const did = (action: string) => Message.Ran({ action });
 
 const act = (label: string) => ({ label, message: did(label) });
 
@@ -37,7 +37,7 @@ const rows = {
 
 const Menus = Html.component({ name: 'Menus', props: Schema.Struct({ language: Schema.optionalKey(Schema.String) }), model: Schema.Struct({ done: Schema.Array(Schema.String) }), message: Message }).make({
     init: () => ({ done: [] }),
-    update: { Did: ($, { what }) => $.evolve({ done: (held) => [...held, what] }) },
+    update: { Ran: ($, { action }) => $.evolve({ done: (current) => [...current, action] }) },
     view: (h, { done }) =>
         LocaleProvider(h, {
             props: { locale: new Intl.Locale(h.props.language ?? 'en') },
@@ -49,20 +49,20 @@ const Menus = Html.component({ name: 'Menus', props: Schema.Struct({ language: S
                     ActionMenu(h, { label: 'Save', message: did('Save'), actions: [act('Save a copy')] }),
                     ActionMenu(h, { label: 'Nothing', actions: [{ ...act('Never'), disabled: true }] }),
                     ActionMenu(h, { label: 'Archive', actions: [{ ...act('Close the year'), disabled: 'Two invoices are open' }] }),
-                    ActionMenu(h, { label: 'Window', menus: [{ label: 'File', actions: [act('New')] }, { label: 'View', actions: [act('Zoom')] }] }),
+                    ActionMenu(h, {
+                        label: 'Window',
+                        menus: [
+                            { label: 'File', actions: [act('New')] },
+                            { label: 'View', actions: [act('Zoom')] },
+                        ],
+                    }),
                     ActionToolbar(h, {
                         label: 'Text',
-                        actions: [
-                            { ...act('Bold'), group: 'Marks', checked: done.includes('Bold') },
-                            { ...act('Italic'), group: 'Marks' },
-                            { label: 'Source', href: '#source' },
-                            (button) => ActionButton(h, { ...act('Drawn'), element: button }),
-                            { label: 'More', actions: [act('Clear')] },
-                        ],
+                        actions: [{ ...act('Bold'), group: 'Marks', checked: done.includes('Bold') }, { ...act('Italic'), group: 'Marks' }, { label: 'Source', href: '#source' }, (button) => ActionButton(h, { ...act('Drawn'), element: button }), { label: 'More', actions: [act('Clear')] }],
                         trailing: (field) => field.attr('aria-label', 'Size'),
                     }),
-                    ActionMenu(h, { label: 'Canvas', openOn: 'context-menu', over: h.div.style({ blockSize: '80px' }).children('Canvas'), actions: [act('Paste')] }),
-                    RadialMenu(h, { label: 'Ring', openOn: 'context-menu', over: h.div.style({ blockSize: '320px' }).children('Ring'), actions: [act('North'), act('East'), null, act('West')] }),
+                    ActionMenu(h, { label: 'Canvas', openOn: 'context-menu', contextMenuArea: h.div.style({ blockSize: '80px' }).children('Canvas'), actions: [act('Paste')] }),
+                    RadialMenu(h, { label: 'Ring', openOn: 'context-menu', contextMenuArea: h.div.style({ blockSize: '320px' }).children('Ring'), actions: [act('North'), act('East'), null, act('West')] }),
                     h.output.attr('aria-label', 'Done').children(done.join(' ')),
                 ),
         }),

@@ -96,8 +96,8 @@ class OptionSelection<Value, Msg, R> {
     select(ids: readonly string[]): Msg | undefined {
         const nextIds = new Set(ids);
         const previous = this.selectedRows.filter((row) => nextIds.has(row.id) || isDisabled(row));
-        const added = ids.filter((id) => !this.selectedIds.includes(id)).flatMap((id) => Array.fromOption(this.get(id)));
-        return this.commit([...previous, ...added].map(({ value }) => value));
+        const addedOptions = ids.filter((id) => !this.selectedIds.includes(id)).flatMap((id) => Array.fromOption(this.get(id)));
+        return this.commit([...previous, ...addedOptions].map(({ value }) => value));
     }
     respond(event: { readonly _tag: string; readonly value?: unknown }, onHighlight: ((value: Value | null) => Msg) | undefined): Msg | undefined {
         const ids = Array.ensure(event.value).filter(Predicate.isString);

@@ -15,7 +15,7 @@ const row = (name: string) => page.getByRole('menuitem', { name, exact: true });
 
 const shows = (name: string) => Effect.promise(() => expect.element(row(name)).toBeVisible());
 
-const closes = () => Effect.promise(() => expect.element(page.getByRole('menu').first()).not.toBeInTheDocument());
+const expectMenuClosed = () => Effect.promise(() => expect.element(page.getByRole('menu').first()).not.toBeInTheDocument());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ it.live(
         expect((yield* Effect.promise(() => scanAccessibility(container))).filter(({ outcome }) => outcome === 'violations')).toStrictEqual([]);
 
         yield* Effect.promise(() => page.getByRole('menuitemradio', { name: 'Right' }).click());
-        yield* closes();
+        yield* expectMenuClosed();
         yield* expectStatus('Done', 'Right');
         yield* expectFocus(page.getByRole('button', { name: 'Drawing', exact: true }));
         yield* keyboard('{Enter}');
@@ -52,7 +52,7 @@ it.live(
         yield* Effect.promise(() => row('Export').click());
         yield* Effect.promise(() => expect.poll(() => document.querySelector("[part~='Menu-popup'] [data-outcome='success']")?.textContent).toBe(' Exported'));
         yield* Effect.promise(() => row('Delete').click());
-        yield* closes();
+        yield* expectMenuClosed();
         yield* expectStatus('Done', 'asked');
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Nothing' })).toBeDisabled());
     }),
@@ -76,7 +76,7 @@ it.live.each(['english', 'persian'] as const)(
         yield* keyboard(deeper);
         yield* shows('Mail');
         yield* keyboard('{ArrowDown}{Enter}');
-        yield* closes();
+        yield* expectMenuClosed();
         yield* expectStatus('Done', 'Chat');
     }),
 );
@@ -122,7 +122,7 @@ it.live(
         yield* press('Archive');
         yield* Effect.promise(() => expect.element(row('Close the year')).toHaveAccessibleDescription('Two invoices are open'));
         yield* keyboard('{Escape}');
-        yield* closes();
+        yield* expectMenuClosed();
         yield* Effect.promise(() => page.getByText('Canvas').click({ button: 'right' }));
         yield* Effect.promise(() => expect.element(page.getByRole('menu')).toHaveAccessibleName('Canvas'));
     }),

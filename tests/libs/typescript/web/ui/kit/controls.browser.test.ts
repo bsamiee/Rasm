@@ -69,12 +69,12 @@ it.live(
     'takes a drag of a slider back at Escape and saves nothing',
     Effect.fnUntraced(function* () {
         const { keyboard, pointer, expectStatus, coordsIn } = yield* openCase(ControlsCases.opacity);
-        const at = coordsIn(page.getByTestId('opacity'));
-        yield* pointer({ ...at(40, 20), keys: '[MouseLeft>]' }, at(80, 20));
+        const toPoint = coordsIn(page.getByTestId('opacity'));
+        yield* pointer({ ...toPoint(40, 20), keys: '[MouseLeft>]' }, toPoint(80, 20));
         yield* expectStatus('Value', '20');
         yield* keyboard('{Escape}');
         yield* expectStatus('Value', '40');
-        yield* pointer(at(90, 20), { keys: '[/MouseLeft]' });
+        yield* pointer(toPoint(90, 20), { keys: '[/MouseLeft]' });
         yield* expectStatus('Value', '40');
         yield* expectStatus('Reports', '');
     }),
@@ -83,12 +83,12 @@ it.live(
 it.live(
     'opens no menu from a button that is refused, however it is pressed, and lets the arrow keys pass it',
     Effect.fnUntraced(function* () {
-        const { focused, keys, point, within } = yield* openCase(ControlsCases.refused);
+        const { expectFocus, keyboard, pointer, coordsIn } = yield* openCase(ControlsCases.refused);
         const edit = page.getByRole('button', { name: 'Edit' });
         yield* Effect.sync(() => edit.element().focus());
-        yield* point({ ...within(edit)(10, 10), keys: '[MouseLeft]' });
-        yield* keys('{Enter}{ArrowDown}{ArrowRight}');
-        yield* focused(page.getByRole('button', { name: 'Print' }));
+        yield* pointer({ ...coordsIn(edit)(10, 10), keys: '[MouseLeft]' });
+        yield* keyboard('{Enter}{ArrowDown}{ArrowRight}');
+        yield* expectFocus(page.getByRole('button', { name: 'Print' }));
         yield* Effect.promise(() => expect.element(edit).toHaveAttribute('aria-expanded', 'false'));
     }),
 );
@@ -125,8 +125,8 @@ it.live(
     Effect.fnUntraced(function* () {
         yield* openCase(ControlsCases.unsized);
         const native = yield* attachElement('form', { innerHTML: '<input type="radio" name="native" required>' });
-        const asks = (group: Element) => Array.map(Array.fromIterable(group.querySelectorAll<HTMLInputElement>('input:invalid')), ({ validationMessage }) => validationMessage);
-        assert.lengthOf(asks(native), 1);
-        assert.deepStrictEqual(asks(page.getByRole('radiogroup').element()), asks(native));
+        const readValidationMessages = (group: Element) => Array.map(Array.fromIterable(group.querySelectorAll<HTMLInputElement>('input:invalid')), ({ validationMessage }) => validationMessage);
+        assert.lengthOf(readValidationMessages(native), 1);
+        assert.deepStrictEqual(readValidationMessages(page.getByRole('radiogroup').element()), readValidationMessages(native));
     }),
 );

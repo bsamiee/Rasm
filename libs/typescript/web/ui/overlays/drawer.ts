@@ -31,26 +31,28 @@ interface OverlayDrawer<Msg, R = never> extends PopupOptions<Msg, R, DrawerDismi
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const swipeDirectionOf = (side: 'start' | 'end' | 'top' | 'bottom', isRightToLeft: boolean) => ({ top: 'up', bottom: 'down', start: isRightToLeft ? 'right' : 'left', end: isRightToLeft ? 'left' : 'right' } as const)[side];
+const getSwipeDirection = (side: 'start' | 'end' | 'top' | 'bottom', isRightToLeft: boolean) => ({ top: 'up', bottom: 'down', start: isRightToLeft ? 'right' : 'left', end: isRightToLeft ? 'left' : 'right' } as const)[side];
 
-const OverlayDrawer = <Msg, R = never>(h: Localized<Msg>, { key, id, trigger, side = 'bottom', snapPoints, blocked, confirmsEscape, open, onOpen, onSettled, size, tone, variant, density, scheme, ...content }: OverlayDrawer<Msg, R>) =>
+const OverlayDrawer = <Msg, R = never>(h: Localized<Msg>, { key, id, trigger, side = 'bottom', snapPoints, blockedReason, confirmBeforeClose, open, onOpen, onSettled, size, tone, variant, density, scheme, ...content }: OverlayDrawer<Msg, R>) =>
     HeadingLevel(h, {
         key,
         view: ({ heading }) =>
             DrawerPopup(h, {
                 key,
-                props: { id, open, blocked, confirmsEscape, swipeDirection: swipeDirectionOf(side, h.reads.locale?.getTextInfo().direction === 'rtl'), snapPoints },
+                props: { id, open, blockedReason, confirmBeforeClose, swipeDirection: getSwipeDirection(side, h.reads.locale?.getTextInfo().direction === 'rtl'), snapPoints },
                 onEmit: { RequestedOpen: () => onOpen?.(true, 'trigger-press'), RequestedClose: ({ reason }) => onOpen?.(false, reason), Settled: ({ open: isOpen }) => onSettled?.(isOpen), Snapped: () => undefined },
                 view: (drawer) =>
-                    h.div.style({ display: 'contents' }).children(
-                        trigger === undefined ? undefined : drawer.trigger(trigger),
-                        drawer
-                            .portal(h.div)
-                            ?.children(
-                                drawer.backdrop(h.div),
-                                drawer.viewport(h.div.attr('data-edge', side)).children(drawer.popup(decorate(h.div, 'popup', { size, tone, variant, density, scheme }).attr('data-edge', side)).children(drawer.content(h.div).children(OverlayDialog.drawContent(h, drawer, heading, { ...content, blocked })))),
-                            ),
-                    ),
+                    h.div
+                        .style({ display: 'contents' })
+                        .children(
+                            trigger === undefined ? undefined : drawer.trigger(trigger),
+                            drawer
+                                .portal(h.div)
+                                ?.children(
+                                    drawer.backdrop(h.div),
+                                    drawer.viewport(h.div.attr('data-edge', side)).children(drawer.popup(decorate(h.div, 'popup', { size, tone, variant, density, scheme }).attr('data-edge', side)).children(drawer.content(h.div).children(OverlayDialog.drawContent(h, drawer, heading, { ...content, blockedReason })))),
+                                ),
+                        ),
             }),
     });
 

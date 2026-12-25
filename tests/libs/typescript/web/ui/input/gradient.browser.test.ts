@@ -60,7 +60,7 @@ it.live(
     'adds a stop where the bar is pressed, in the color it had there, and takes it away by a key',
     Effect.fnUntraced(function* () {
         const { keyboard, pointer, expectStatus, coordsIn } = yield* openReady(GradientCases.three);
-        yield* pointer({ ...within(track())(...along(0.65)), keys: '[MouseLeft]' });
+        yield* pointer({ ...coordsIn(track())(...along(0.65)), keys: '[MouseLeft]' });
         yield* expectStatus('Value', /^#000000 0, #ff0000 0\.3, #ff[\da-f]{4} 0\.6\d*, #ffffff 1$/v);
         yield* focus(page.getByRole('slider', { name: 'Stop 3 of 4' }));
         yield* keyboard('{Delete}');

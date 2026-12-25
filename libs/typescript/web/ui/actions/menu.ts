@@ -37,7 +37,7 @@ interface PlacementOptions<Msg, R> extends StyleOptions {
 interface TriggerOptions<Msg, R> extends PlacementOptions<Msg, R> {
     readonly trigger?: ButtonElement<Msg, R> | undefined;
     readonly openOn?: 'press' | 'context-menu' | undefined;
-    readonly over?: View.Input<Msg, R>;
+    readonly contextMenuArea?: View.Input<Msg, R>;
 }
 
 interface MenubarOptions<Msg, R> extends StyleOptions {
@@ -65,7 +65,7 @@ const ActionMenuState = decorate(
             Settled: ($, event) => $.set({ query: event.open ? $.model.query : '' }).emit(event),
             Picked: ($, event) => Option.match(Option.fromNullishOr($.props.effects.get(event.value)), { onNone: () => $.emit(event), onSome: (run) => $.run(ActionButton.start(event.value, run, $.reads.locale)) }),
         },
-        parts: (p, { query }) => p.child(MenuPopup, { props: { ...p.props.menu, ...(p.props.searchable && { query, autoHighlight: true }) }, onEmit: (event) => event, parts: (parts) => ({ ...parts, words: LocaleProvider.text(p.reads.locale) }) }),
+        parts: (p, { query }) => p.child(MenuPopup, { props: { ...p.props.menu, ...(p.props.searchable && { query, autoHighlight: true }) }, onEmit: (event) => event, parts: (parts) => ({ ...parts, labels: LocaleProvider.text(p.reads.locale) }) }),
     }),
 );
 
@@ -90,8 +90,8 @@ const toEffectEntry = <Msg, R>(entry: Entry<Msg, R>) => (isMenu(entry) || entry.
 const getMessage = <Msg, R>(entry: Entry<Msg, R>) => (isMenu(entry) ? entry.message : (entry.hold?.instead ?? entry.message));
 
 const listEntries = <Msg, R>({ actions, message, href, ...self }: ActionMenu<Msg, R>): readonly (Entry<Msg, R> | null)[] => {
-    const ownAction = href === undefined ? { ...self, message } : { ...self, href };
-    return message === undefined && href === undefined ? actions : [ownAction, ...actions];
+    const primaryAction = href === undefined ? { ...self, message } : { ...self, href };
+    return message === undefined && href === undefined ? actions : [primaryAction, ...actions];
 };
 
 const drawSubmenu = <Msg, R>(h: Html.H<Msg>, parts: Parts, menu: ActionMenu<Msg, R>) => {
@@ -136,20 +136,10 @@ const drawMenu = <Msg, R>(h: Html.H<Msg>, menu: ActionMenu<Msg, R>, { key = getI
     return ActionMenuState(h, {
         key,
         props: { menu: { items: entries.map(toMenuItem), disabled: isDisabled(menu) || entries.every(({ disabled }) => disabled === true), ...placement, parentItem }, effects: new Map(entries.flatMap(toEffectEntry)), searchable: filter !== undefined },
-        onEmit: {
-            Picked: ({ value }) =>
-                Array.findFirst(entries, (entry) => getId(entry) === value).pipe(
-                    Option.map(getMessage),
-                    Option.getOrUndefined,
-                ),
-            RequestedOpen: () => undefined,
-            RequestedClose: () => undefined,
-            RequestedQuery: () => undefined,
-            Highlighted: () => undefined,
-            Settled: () => undefined,
-        },
+        onEmit: { Picked: ({ value }) => Array.findFirst(entries, (entry) => getId(entry) === value).pipe(Option.map(getMessage), Option.getOrUndefined), RequestedOpen: () => undefined, RequestedClose: () => undefined, RequestedQuery: () => undefined, Highlighted: () => undefined, Settled: () => undefined },
         view: (parts) => {
-            const drawRing = () => slots.map((entry, index) =>
+            const drawRing = () =>
+                slots.map((entry, index) =>
                     h.div
                         .key(`slot-${index}`)
                         .attr('part', 'radialSlot')
@@ -165,13 +155,10 @@ const drawMenu = <Msg, R>(h: Html.H<Msg>, menu: ActionMenu<Msg, R>, { key = getI
                         .children(drawSection(h, parts, section)),
                 ]);
             const rows = radius === undefined ? drawList() : drawRing();
-            const header = [
-                heading === undefined ? undefined : h.div.attr('part', 'menuHeading').children(heading),
-                filter === undefined ? undefined : parts.input(h.input.attrs({ 'aria-label': filter, placeholder: filter, form: '' })),
-            ];
+            const header = [heading === undefined ? undefined : h.div.attr('part', 'menuHeading').children(heading), filter === undefined ? undefined : parts.input(h.input.attrs({ 'aria-label': filter, placeholder: filter, form: '' }))];
             const hasNoHeader = heading === undefined && filter === undefined;
             const attributes = { 'aria-label': menu.label, 'data-size': size, 'data-density': density, 'data-scheme': scheme, 'data-radial': radius === undefined ? undefined : '', style: radius === undefined ? undefined : `--radius: ${radius}px` };
-            return h.span.attr('part', 'Menu-root').children(drawTrigger(parts), parts.mounted ? parts.positioner(h.div).children(parts.popup(h.div.attrs(attributes)).children(hasNoHeader ? rows : [...header, parts.list(h.div).children(rows), parts.empty(h.div)?.children(parts.words.noResults)])) : undefined);
+            return h.span.attr('part', 'Menu-root').children(drawTrigger(parts), parts.mounted ? parts.positioner(h.div).children(parts.popup(h.div.attrs(attributes)).children(hasNoHeader ? rows : [...header, parts.list(h.div).children(rows), parts.empty(h.div)?.children(parts.labels.noResults)])) : undefined);
         },
     });
 };
@@ -186,15 +173,18 @@ const drawMenubar = <Msg, R>(h: Html.H<Msg>, { key, label, menus, ...styles }: M
     });
 
 const drawTriggered = <Msg, R>(h: Html.H<Msg>, options: ActionMenu<Msg, R> & TriggerOptions<Msg, R>) => {
-    const { label, leading, disabled, density, variant, size, tone, openOn = 'press', over } = options;
-    const isEmpty = listEntries(options).filter(Predicate.isNotNull).every(({ disabled: reason }) => reason === true);
+    const { label, leading, disabled, density, variant, size, tone, openOn = 'press', contextMenuArea } = options;
+    const isEmpty = listEntries(options)
+        .filter(Predicate.isNotNull)
+        .every(({ disabled: reason }) => reason === true);
     const button = options.trigger ?? ActionButton(h, { label, leading, disabled: disabled ?? isEmpty, density, variant, size, tone });
-    const hasTrigger = openOn === 'press' && (options.trigger !== undefined || over === undefined);
-    const contextArea = openOn === 'press' ? over : (over ?? button);
+    const hasTrigger = openOn === 'press' && (options.trigger !== undefined || contextMenuArea === undefined);
+    const contextArea = openOn === 'press' ? contextMenuArea : (contextMenuArea ?? button);
     return drawMenu(h, options, options, undefined, (parts) => [hasTrigger ? parts.trigger({ element: button }) : undefined, contextArea === undefined ? undefined : parts.contextTrigger(h.div.attr('part', 'Menu-area')).children(contextArea)]);
 };
 
-const ActionMenu = <Msg, R = never>(h: Html.H<Msg>, options: (ActionMenu<Msg, R> & TriggerOptions<Msg, R> & { readonly menus?: undefined }) | (MenubarOptions<Msg, R> & { readonly actions?: undefined })): View.Child<Msg, R | AtomRegistry.AtomRegistry> => (options.menus === undefined ? drawTriggered(h, options) : drawMenubar(h, options));
+const ActionMenu = <Msg, R = never>(h: Html.H<Msg>, options: (ActionMenu<Msg, R> & TriggerOptions<Msg, R> & { readonly menus?: undefined }) | (MenubarOptions<Msg, R> & { readonly actions?: undefined })): View.Child<Msg, R | AtomRegistry.AtomRegistry> =>
+    options.menus === undefined ? drawTriggered(h, options) : drawMenubar(h, options);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

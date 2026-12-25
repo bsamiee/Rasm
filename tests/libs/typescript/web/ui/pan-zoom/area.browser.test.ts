@@ -78,7 +78,7 @@ const open = Effect.fnUntraced(function* (start?: PanZoomTransform, attributes: 
     return { container, measure, pointTo };
 });
 
-const settles = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read, { timeout: 2000 }).toStrictEqual(value));
+const expectSettled = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read, { timeout: 2000 }).toStrictEqual(value));
 
 const status = () => page.getByRole('status').element().textContent;
 
@@ -89,10 +89,10 @@ const centered = PanZoomTransform.make({ center: { x: 320, y: 240 }, scale: 1 })
 it.live.each(['ltr', 'rtl'])('fits the sheet again when its viewport narrows, reports no change, and lets a finger scroll the page (%s)', (dir) =>
     Effect.gen(function* () {
         const { container, measure } = yield* open(undefined, { dir });
-        yield* settles(measure('sheet'), [0, 0, 320, 240]);
+        yield* expectSettled(measure('sheet'), [0, 0, 320, 240]);
         container.style.setProperty('--test-width', '200px');
-        yield* settles(measure('sheet'), [0, 45, 200, 150]);
-        yield* settles(status, '31% 0');
+        yield* expectSettled(measure('sheet'), [0, 45, 200, 150]);
+        yield* expectSettled(status, '31% 0');
         assert.strictEqual(getComputedStyle(page.getByTestId('frame').element()).touchAction, 'pan-x pan-y');
 
         expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
@@ -103,12 +103,12 @@ it.live(
     'keeps the sheet under the mouse while its caller stores the transform, and reports one change at release',
     Effect.fnUntraced(function* () {
         const { measure, pointTo } = yield* open(centered);
-        yield* settles(measure('sheet'), [-160, -120, 640, 480]);
+        yield* expectSettled(measure('sheet'), [-160, -120, 640, 480]);
         yield* Effect.promise(() => userEvent.pointer([{ ...pointTo('frame', 100, 200), keys: '[MouseLeft>]' }, pointTo('frame', 130, 190), pointTo('frame', 160, 160)]));
-        yield* settles(measure('sheet'), [-100, -160, 640, 480]);
+        yield* expectSettled(measure('sheet'), [-100, -160, 640, 480]);
         assert.strictEqual(status(), '100% 0');
         yield* Effect.promise(() => userEvent.pointer([pointTo('frame', 300, 160), { keys: '[/MouseLeft]' }]));
-        yield* settles(status, '100% 1');
+        yield* expectSettled(status, '100% 1');
         assert.deepStrictEqual(measure('sheet')(), [0, -160, 640, 480]);
     }),
 );
@@ -117,12 +117,12 @@ it.live(
     'returns to its first transform when Escape is pressed during a drag, and ignores the rest of that drag',
     Effect.fnUntraced(function* () {
         const { measure, pointTo } = yield* open(centered);
-        yield* settles(measure('sheet'), [-160, -120, 640, 480]);
+        yield* expectSettled(measure('sheet'), [-160, -120, 640, 480]);
         yield* Effect.promise(() => userEvent.click(page.getByRole('group', { name: 'Site plan' }), { position: { x: 300, y: 100 } }));
         yield* Effect.promise(() => userEvent.pointer([{ ...pointTo('frame', 200, 200), keys: '[MouseLeft>]' }, pointTo('frame', 260, 160)]));
-        yield* settles(measure('sheet'), [-100, -160, 640, 480]);
+        yield* expectSettled(measure('sheet'), [-100, -160, 640, 480]);
         yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
-        yield* settles(measure('sheet'), [-160, -120, 640, 480]);
+        yield* expectSettled(measure('sheet'), [-160, -120, 640, 480]);
         yield* Effect.promise(() => userEvent.pointer([pointTo('frame', 280, 120), { keys: '[/MouseLeft]' }]));
         assert.deepStrictEqual([measure('sheet')(), status()], [[-160, -120, 640, 480], '100% 0']);
     }),
@@ -132,20 +132,20 @@ it.live(
     'zooms by keys and by a button that keeps the focus at the largest scale, and shows all for the zero of a Persian keyboard',
     Effect.fnUntraced(function* () {
         const { measure } = yield* open();
-        yield* settles(measure('sheet'), [0, 0, 320, 240]);
+        yield* expectSettled(measure('sheet'), [0, 0, 320, 240]);
         const zoomIn = page.getByRole('button', { name: 'Zoom in' });
         zoomIn.element().focus();
         yield* Effect.forEach([1, 2, 3, 4, 5, 6, 7], () => Effect.promise(() => userEvent.keyboard('{Enter}')));
-        yield* settles(() => measure('sheet')()[2], 1280);
+        yield* expectSettled(() => measure('sheet')()[2], 1280);
         yield* Effect.promise(() => expect.element(zoomIn).toHaveAttribute('aria-disabled', 'true'));
         yield* Effect.promise(() => expect.element(zoomIn).toHaveFocus());
         page.getByTestId('frame').element().focus();
         yield* Effect.promise(() => userEvent.keyboard('{ArrowRight}'));
-        yield* settles(() => measure('sheet')()[0], -520);
+        yield* expectSettled(() => measure('sheet')()[0], -520);
         page.getByTestId('frame')
             .element()
             .dispatchEvent(new KeyboardEvent('keydown', { key: '۰', bubbles: true, cancelable: true }));
-        yield* settles(measure('sheet'), [0, 0, 320, 240]);
+        yield* expectSettled(measure('sheet'), [0, 0, 320, 240]);
     }),
 );
 
@@ -153,11 +153,11 @@ it.live(
     'reveals a hidden button that receives keyboard focus',
     Effect.fnUntraced(function* () {
         const { measure } = yield* open(centered);
-        yield* settles(measure('sheet'), [-160, -120, 640, 480]);
+        yield* expectSettled(measure('sheet'), [-160, -120, 640, 480]);
         page.getByRole('button', { name: 'Move note' }).element().focus();
         yield* Effect.promise(() => userEvent.tab());
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Exit' })).toHaveFocus());
-        yield* settles(measure('sheet'), [-320, -240, 640, 480]);
+        yield* expectSettled(measure('sheet'), [-320, -240, 640, 480]);
     }),
 );
 
@@ -165,15 +165,15 @@ it.live(
     'moves a note under the mouse on a turned and zoomed plane, and by an arrow without moving the plane',
     Effect.fnUntraced(function* () {
         const { measure, pointTo } = yield* open(PanZoomTransform.make({ center: { x: 80, y: 60 }, scale: 1.5, angle: Math.PI / 2 }));
-        yield* settles(() => measure('note')().slice(2), [60, 120]);
+        yield* expectSettled(() => measure('note')().slice(2), [60, 120]);
         const [left = 0, top = 0] = measure('note')();
         const plane = measure('sheet')();
         yield* Effect.promise(() => userEvent.pointer([{ ...pointTo('note', 20, 20), keys: '[MouseLeft>]' }, pointTo('note', 40, 40)]));
-        yield* settles(() => measure('note')().slice(0, 2), [left + 20, top + 20]);
+        yield* expectSettled(() => measure('note')().slice(0, 2), [left + 20, top + 20]);
         yield* Effect.promise(() => userEvent.pointer([{ keys: '[/MouseLeft]' }]));
         page.getByRole('button', { name: 'Move note' }).element().focus();
         yield* Effect.promise(() => userEvent.keyboard('{Shift>}{ArrowRight}{/Shift}'));
-        yield* settles(() => measure('note')().slice(0, 2), [left + 30, top + 20]);
+        yield* expectSettled(() => measure('note')().slice(0, 2), [left + 30, top + 20]);
         assert.deepStrictEqual(measure('sheet')(), plane);
     }),
 );
@@ -182,15 +182,15 @@ it.live(
     'pans while a note is dragged at the edge of the viewport',
     Effect.fnUntraced(function* () {
         const { measure, pointTo } = yield* open(centered);
-        yield* settles(measure('note'), [-120, -80, 80, 40]);
+        yield* expectSettled(measure('note'), [-120, -80, 80, 40]);
         page.getByTestId('frame').element().focus();
         yield* Effect.promise(() => userEvent.keyboard('{Shift>}{ArrowLeft}{ArrowUp}{/Shift}'));
-        yield* settles(measure('note'), [40, 40, 80, 40]);
+        yield* expectSettled(measure('note'), [40, 40, 80, 40]);
         yield* Effect.promise(() => userEvent.pointer([{ ...pointTo('note', 40, 20), keys: '[MouseLeft>]' }, pointTo('frame', 200, 120), pointTo('frame', 319, 120)]));
-        yield* settles(() => measure('sheet')()[0], -320);
-        yield* settles(measure('note'), [279, 100, 80, 40]);
+        yield* expectSettled(() => measure('sheet')()[0], -320);
+        yield* expectSettled(measure('note'), [279, 100, 80, 40]);
         yield* Effect.promise(() => userEvent.pointer([{ keys: '[/MouseLeft]' }]));
-        yield* settles(measure('note'), [279, 100, 80, 40]);
+        yield* expectSettled(measure('note'), [279, 100, 80, 40]);
     }),
 );
 
@@ -198,8 +198,8 @@ it.live(
     'centers the plane where its map is pressed',
     Effect.fnUntraced(function* () {
         const { measure, pointTo } = yield* open(centered);
-        yield* settles(measure('sheet'), [-160, -120, 640, 480]);
+        yield* expectSettled(measure('sheet'), [-160, -120, 640, 480]);
         yield* Effect.promise(() => userEvent.pointer([{ ...pointTo('map', 50, 40), keys: '[MouseLeft]' }]));
-        yield* settles(measure('sheet'), [-40, -40, 640, 480]);
+        yield* expectSettled(measure('sheet'), [-40, -40, 640, 480]);
     }),
 );

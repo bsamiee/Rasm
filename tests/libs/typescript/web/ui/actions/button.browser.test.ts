@@ -15,7 +15,7 @@ const press = (name: string) => Effect.promise(() => button(name).click());
 
 const outcomes = (name: string) => () => [...document.querySelectorAll('button')].find((element) => element.querySelector("[part~='label']")?.textContent === name)?.querySelector("[part~='outcome']")?.textContent;
 
-const spoken = (live: string) => () => [...document.querySelectorAll(`[aria-live='${live}'] > *`)].map(({ textContent }) => textContent);
+const readAnnouncements = (live: string) => () => [...document.querySelectorAll(`[aria-live='${live}'] > *`)].map(({ textContent }) => textContent);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -53,13 +53,13 @@ it.live(
         yield* Effect.promise(() => expect.poll(outcomes('Upload again')).toMatch(/^ Uploaded \d$/v));
         yield* Effect.sleep('1600 millis');
 
-        expect(spoken('polite')()).toHaveLength(1);
+        expect(readAnnouncements('polite')()).toHaveLength(1);
 
         yield* Effect.promise(() => expect.poll(outcomes('Upload'), { timeout: 4000 }).toBe(''));
         yield* press('Publish');
         yield* Effect.promise(() => expect.poll(outcomes('Publish')).toBe(' The server is away'));
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Publish The server is away', exact: true })).toBeVisible());
-        yield* Effect.promise(() => expect.poll(spoken('assertive')).toStrictEqual(['The server is away']));
+        yield* Effect.promise(() => expect.poll(readAnnouncements('assertive')).toStrictEqual(['The server is away']));
     }),
 );
 

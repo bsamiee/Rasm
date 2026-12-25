@@ -11,7 +11,7 @@ const button = (name: string) => page.getByRole('button', { name, exact: true })
 
 const field = (name: string) => page.getByRole('textbox', { name });
 
-const toast = (at: number) => page.getByRole('dialog', { name: `Sheet ${at} saved` });
+const toast = (index: number) => page.getByRole('dialog', { name: `Sheet ${index} saved` });
 
 const stack = page.getByRole('region', { name: 'Notifications' });
 
@@ -29,27 +29,27 @@ const shows = (locator: Locator) => Effect.promise(() => expect.element(locator)
 
 const read = (locator: Locator, variable: string) => globalThis.Number.parseFloat(getComputedStyle(locator.element()).getPropertyValue(variable));
 
-const boxOf = (locator: Locator) => locator.element().getBoundingClientRect();
+const getBox = (locator: Locator) => locator.element().getBoundingClientRect();
 
 const openDrawer = Effect.fnUntraced(function* (state: Parameters<typeof openCase>[0]) {
-    const opened = yield* openCase(state);
+    const openedCase = yield* openCase(state);
     yield* click(button('Open layers'));
     yield* enters(layers);
-    return opened;
+    return openedCase;
 });
 
 const openStack = Effect.gen(function* () {
-    const opened = yield* openDrawer(DialogCases.stack);
-    const { height } = boxOf(layers);
+    const openedCase = yield* openDrawer(DialogCases.stack);
+    const { height } = getBox(layers);
     yield* click(button('Open styles'));
-    yield* opened.expectFocus(styles);
-    return { ...opened, height };
+    yield* openedCase.expectFocus(styles);
+    return { ...openedCase, height };
 });
 
 const openToasts = Effect.fnUntraced(function* (state: Parameters<typeof openCase>[0], count: number) {
-    const opened = yield* openCase(state);
-    yield* Effect.forEach(Array.makeBy(count, Number.increment), (at) => Effect.andThen(click(button('Save sheet')), shows(toast(at))), { discard: true });
-    return opened;
+    const openedCase = yield* openCase(state);
+    yield* Effect.forEach(Array.makeBy(count, Number.increment), (index) => Effect.andThen(click(button('Save sheet')), shows(toast(index))), { discard: true });
+    return openedCase;
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -107,10 +107,10 @@ it.live(
 it.live(
     'closes a panel beside the page once a person presses into an embedded page',
     Effect.fnUntraced(function* () {
-        const { container, focused, keys, reads } = yield* openCase(DialogCases.beside);
+        const { container, expectFocus, keyboard, expectStatus } = yield* openCase(DialogCases.beside);
         yield* Effect.promise(() => expect.poll(() => container.querySelector('iframe')?.contentDocument?.querySelectorAll('input').length).toBe(1));
-        yield* keys('{Tab}{Enter}');
-        yield* focused(page.getByRole('button', { name: 'Save' }));
+        yield* keyboard('{Tab}{Enter}');
+        yield* expectFocus(page.getByRole('button', { name: 'Save' }));
         yield* Effect.promise(() =>
             expect
                 .poll(async () => {
@@ -119,7 +119,7 @@ it.live(
                 })
                 .toBe(true),
         );
-        yield* reads('Reports', 'focus-out');
+        yield* expectStatus('Reports', 'focus-out');
     }),
 );
 
@@ -138,15 +138,15 @@ it.live(
     'follows the pointer from where a moving drawer is grabbed',
     Effect.fnUntraced(function* () {
         const { pointer, coordsIn } = yield* openDrawer(DialogCases.slow);
-        const at = coordsIn(layers);
-        const { top } = boxOf(layers);
-        yield* pointer({ ...at(20, 20), keys: '[MouseLeft>]' }, at(20, 60), at(20, 120));
+        const toPoint = coordsIn(layers);
+        const { top } = getBox(layers);
+        yield* pointer({ ...toPoint(20, 20), keys: '[MouseLeft>]' }, toPoint(20, 60), toPoint(20, 120));
         yield* Effect.sleep('400 millis');
         yield* pointer({ keys: '[/MouseLeft]' });
         yield* Effect.promise(() => expect.element(layers).not.toHaveAttribute('data-swiping'));
-        yield* pointer({ ...at(20, 140), keys: '[MouseLeft>]' }, at(20, 141), at(20, 142));
+        yield* pointer({ ...toPoint(20, 140), keys: '[MouseLeft>]' }, toPoint(20, 141), toPoint(20, 142));
         yield* Effect.promise(() => expect.element(layers).toHaveAttribute('data-swiping'));
-        assert.isAbove(boxOf(layers).top - top, 50);
+        assert.isAbove(getBox(layers).top - top, 50);
         yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );
@@ -155,16 +155,16 @@ it.live(
     'shows the lowest part of a drawer from the top at its first snap point',
     Effect.fnUntraced(function* () {
         yield* openDrawer(DialogCases.top);
-        yield* Effect.promise(() => expect.poll(() => boxOf(layers).bottom).toBeCloseTo(100, 0));
+        yield* Effect.promise(() => expect.poll(() => getBox(layers).bottom).toBeCloseTo(100, 0));
     }),
 );
 
 it.live(
     'fades the backdrop as fast as a swipe takes its drawer away',
     Effect.fnUntraced(function* () {
-        const { pointer, coordsIn } = yield* openDrawer(DialogCases.held);
-        const at = coordsIn(layers);
-        yield* pointer({ ...at(20, 20), keys: '[MouseLeft>]' }, at(20, 120), at(20, 220), { keys: '[/MouseLeft]' });
+        const { pointer, coordsIn } = yield* openDrawer(DialogCases.holdExit);
+        const toPoint = coordsIn(layers);
+        yield* pointer({ ...toPoint(20, 20), keys: '[MouseLeft>]' }, toPoint(20, 120), toPoint(20, 220), { keys: '[/MouseLeft]' });
         yield* Effect.promise(() => expect.element(layers).toHaveAttribute('data-swipe-dismiss'));
         yield* Effect.promise(() => expect.poll(() => read(backdrop, '--drawer-swipe-strength')).toBe(read(layers, '--drawer-swipe-strength')));
     }),
@@ -174,8 +174,8 @@ it.live(
     'tells the drawer below how far the one above it is swiped',
     Effect.fnUntraced(function* () {
         const { pointer, coordsIn } = yield* openStack;
-        const at = coordsIn(styles);
-        yield* pointer({ ...at(20, 20), keys: '[MouseLeft>]' }, at(20, 40), at(20, 80));
+        const toPoint = coordsIn(styles);
+        yield* pointer({ ...toPoint(20, 20), keys: '[MouseLeft>]' }, toPoint(20, 40), toPoint(20, 80));
         yield* Effect.promise(() => expect.poll(() => read(layers, '--drawer-swipe-progress')).toBeGreaterThan(0.2));
         yield* pointer({ keys: '[/MouseLeft]' });
     }),
@@ -185,10 +185,10 @@ it.live(
     'gives a drawer its height back once the shorter one above it has closed',
     Effect.fnUntraced(function* () {
         const { height, keyboard } = yield* openStack;
-        yield* Effect.promise(() => expect.poll(() => boxOf(layers).height).toBeLessThan(height));
+        yield* Effect.promise(() => expect.poll(() => getBox(layers).height).toBeLessThan(height));
         yield* keyboard('{Escape}');
         yield* Effect.promise(() => expect.element(styles).not.toBeInTheDocument());
-        yield* Effect.promise(() => expect.poll(() => boxOf(layers).height).toBe(height));
+        yield* Effect.promise(() => expect.poll(() => getBox(layers).height).toBe(height));
     }),
 );
 
@@ -210,8 +210,8 @@ it.live(
     'keeps a toast that was pulled out and back',
     Effect.fnUntraced(function* () {
         const { pointer, expectStatus, coordsIn } = yield* openToasts(DialogCases.toasts, 1);
-        const at = coordsIn(toast(1));
-        yield* pointer({ ...at(8, 8), keys: '[MouseLeft>]' }, at(58, 8), at(108, 8), at(88, 8), at(68, 8));
+        const toPoint = coordsIn(toast(1));
+        yield* pointer({ ...toPoint(8, 8), keys: '[MouseLeft>]' }, toPoint(58, 8), toPoint(108, 8), toPoint(88, 8), toPoint(68, 8));
         yield* Effect.promise(() => expect.element(toast(1)).toHaveAttribute('data-swiping'));
         yield* Effect.sleep('200 millis');
         yield* pointer({ keys: '[/MouseLeft]' });
@@ -241,9 +241,9 @@ it.live(
     'grows a toast with the details opened in it',
     Effect.fnUntraced(function* () {
         yield* openToasts(DialogCases.detailed, 1);
-        const { height } = boxOf(toast(1));
+        const { height } = getBox(toast(1));
         yield* click(page.getByText('Steps'));
-        yield* Effect.promise(() => expect.poll(() => boxOf(toast(1)).height).toBeGreaterThan(height + 80));
+        yield* Effect.promise(() => expect.poll(() => getBox(toast(1)).height).toBeGreaterThan(height + 80));
     }),
 );
 
@@ -255,7 +255,7 @@ it.live(
         yield* click(page.getByText('Steps'));
         yield* click(button('Save sheet'));
         yield* shows(toast(2));
-        const { height } = boxOf(toast(1));
+        const { height } = getBox(toast(1));
         yield* click(button('Dismiss sheet-2'));
         yield* Effect.promise(() => expect.poll(() => [container.querySelectorAll('[data-ending-style]').length, read(stack, '--toast-frontmost-height')]).toStrictEqual([1, height]));
     }),

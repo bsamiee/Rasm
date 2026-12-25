@@ -35,8 +35,8 @@ const isEnabled = ({ disabled }: typeof Tab.Type): boolean => !disabled;
 
 const hasTab = (tabs: readonly (typeof Tab.Type)[], id: string | undefined): boolean => tabs.some(({ value }) => value === id);
 
-const findNeighbor = (previous: readonly (typeof Tab.Type)[], tabs: readonly (typeof Tab.Type)[], removed: string): string | undefined => {
-    const [before, after] = Array.span(previous, ({ value }) => value !== removed);
+const findNeighbor = (previous: readonly (typeof Tab.Type)[], tabs: readonly (typeof Tab.Type)[], removedId: string): string | undefined => {
+    const [before, after] = Array.span(previous, ({ value }) => value !== removedId);
     return [...after, ...Array.reverse(before)].map(({ value }) => tabs.find((tab) => tab.value === value)).find((tab) => tab !== undefined && isEnabled(tab))?.value ?? tabs.find(isEnabled)?.value;
 };
 

@@ -10,29 +10,29 @@ const Scheme = Schema.Literals(['light', 'dark', 'light dark']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const paintBar = (scheme: typeof Scheme.Type) =>
+const updateThemeColors = (scheme: typeof Scheme.Type) =>
     Effect.sync(() => {
-        document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]:is([media*="prefers-color-scheme"], [data-scheme])').forEach((bar) => {
-            const side = bar.dataset['scheme'] ?? (bar.media.includes('dark') ? 'dark' : 'light');
-            const media = { light: 'not all', dark: 'not all', [side]: 'all', 'light dark': `(prefers-color-scheme: ${side})` };
-            Object.assign(bar.dataset, { scheme: side });
-            bar.setAttribute('media', media[scheme]);
+        document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]:is([media*="prefers-color-scheme"], [data-scheme])').forEach((meta) => {
+            const colorScheme = meta.dataset['scheme'] ?? (meta.media.includes('dark') ? 'dark' : 'light');
+            const media = { light: 'not all', dark: 'not all', [colorScheme]: 'all', 'light dark': `(prefers-color-scheme: ${colorScheme})` };
+            Object.assign(meta.dataset, { scheme: colorScheme });
+            meta.setAttribute('media', media[scheme]);
         });
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const shared = Preference.of('Appearance', { schema: Scheme, initial: 'light dark', sync: true });
+const preference = Preference.of('Appearance', { schema: Scheme, initial: 'light dark', sync: true });
 
 const AppearancePreference = Object.assign(
-    Html.component({ name: 'Appearance', model: Schema.Null, message: Schema.Never, reads: { scheme: shared }, slots: ['content'] }).make({
+    Html.component({ name: 'Appearance', model: Schema.Null, message: Schema.Never, reads: { scheme: preference }, slots: ['content'] }).make({
         init: () => null,
         update: ($) => $.model,
-        subscriptions: () => [Subscription.make('AppearancePreference.Bar', Atom.toStream(shared.atom).pipe(Stream.tap(paintBar), Stream.drain))],
+        subscriptions: () => [Subscription.make('AppearancePreference.Bar', Atom.toStream(preference.atom).pipe(Stream.tap(updateThemeColors), Stream.drain))],
         head: ({ reads }): readonly HtmlHead.Style[] => [HtmlHead.style(`@media screen { :root { color-scheme: ${reads.scheme}; } }`, { key: 'Appearance' })],
         view: (h) => h.slots.content,
     }),
-    { Scheme, shared },
+    { Scheme, preference },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

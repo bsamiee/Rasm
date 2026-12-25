@@ -16,7 +16,7 @@ const Opener = Html.ref('InlineEditOpener', 'button');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ Opened: {}, Updated: { value: Schema.Unknown }, Committed: { value: Schema.Unknown }, Entered: {}, Left: {}, Cancelled: {} });
+const Message = UiSchema.TaggedEnum({ Opened: {}, Updated: { value: Schema.Unknown }, Committed: { value: Schema.Unknown }, Entered: {}, Blurred: {}, Cancelled: {} });
 
 type Message = typeof Message.Type;
 
@@ -35,51 +35,49 @@ const InlineEdit = {
         const type = Schema.toType(schema);
         const decode = Schema.decodeUnknownResult(type);
         const validValue = Schema.decodeUnknownOption(type);
-        const Events = UiSchema.TaggedEnum({ Committed: { value: type, replacing: type } });
-        const Editor = Html.component({ name: 'InlineEdit', props: Schema.Struct({ label: Schema.String, value: type, text: Schema.String, busy: Schema.Boolean, refused: Schema.optional(Schema.String) }), model: Model, message: Message, events: Events, reads: { locale: { provider: LocaleKey, optional: true } } }).make(
-            {
-                init: () => ({ phase: 'rest' as const, draft: undefined, isInvalid: false }),
-                update: ($, message) => {
-                    const { model, props } = $;
-                    const rest = { phase: 'rest', draft: undefined, isInvalid: false } as const;
-                    const commit = (value: unknown) =>
-                        Result.match(decode(value), {
-                            onFailure: () => $.set({ phase: 'editing', draft: value, isInvalid: true }),
-                            onSuccess: (next) => (Equal.equals(next, props.value) ? $.set(rest).run(focusOpener) : $.set({ phase: 'sent', draft: next, isInvalid: false }).emit(Events.Committed({ value: next, replacing: props.value }))),
-                        });
-                    return Message.match(message, {
-                        Opened: () => $.set({ phase: 'editing', draft: props.value, isInvalid: false }).run(focusField),
-                        Updated: ({ value }) => $.set({ phase: 'editing', draft: value, isInvalid: false }),
-                        Committed: ({ value }) => (model.phase === 'editing' ? commit(value) : $.set(model)),
-                        Entered: () => (model.phase === 'editing' ? commit(model.draft) : $.set(model)),
-                        Left: () => $.set(Equal.equals(model.draft, props.value) ? rest : model),
-                        Cancelled: () => $.set(rest).run(focusOpener),
+        const Events = UiSchema.TaggedEnum({ Committed: { value: type, previousValue: type } });
+        const Editor = Html.component({ name: 'InlineEdit', props: Schema.Struct({ label: Schema.String, value: type, text: Schema.String, busy: Schema.Boolean, error: Schema.optional(Schema.String) }), model: Model, message: Message, events: Events, reads: { locale: { provider: LocaleKey, optional: true } } }).make({
+            init: () => ({ phase: 'rest' as const, draft: undefined, isInvalid: false }),
+            update: ($, message) => {
+                const { model, props } = $;
+                const restingModel = { phase: 'rest', draft: undefined, isInvalid: false } as const;
+                const commit = (value: unknown) =>
+                    Result.match(decode(value), {
+                        onFailure: () => $.set({ phase: 'editing', draft: value, isInvalid: true }),
+                        onSuccess: (next) => (Equal.equals(next, props.value) ? $.set(restingModel).run(focusOpener) : $.set({ phase: 'sent', draft: next, isInvalid: false }).emit(Events.Committed({ value: next, previousValue: props.value }))),
                     });
-                },
-                view: (h, { phase, draft, isInvalid }) => {
-                    const { label, text, busy, refused } = h.props;
-                    const open = phase === 'editing' || (phase === 'sent' && (busy || refused !== undefined));
-                    const refusals = phase === 'sent' ? Array.fromNullishOr(refused) : [];
-                    const errors = isInvalid ? Result.match(decode(draft), { onSuccess: () => [], onFailure: ({ issue }) => formatIssue(issue).issues.map(({ message }) => message) }) : refusals;
-                    return h.div
-                        .attr('part', 'inlineEdit')
-                        .ref(Root)
-                        .children(
-                            open
-                                ? h.div
-                                      .key('input')
-                                      .onMount(EditKeys().pipe(Mount.map(({ _tag }) => (_tag === 'Reverted' ? Message.Cancelled() : Message.Entered()))))
-                                      .children(
-                                          input(h, { path: ['value'], label, labelHidden: true, value: Option.getOrNull(validValue(draft)), busy: busy && phase === 'sent', errors, onUpdate: (next) => Message.Updated({ value: next }), onCommit: (next) => Message.Committed({ value: next }), onLeave: Message.Left() }),
-                                      )
-                                : Button(h, { element: decorate(h.button.key('text').ref(Opener), 'button', { variant: 'ghost' }), onPress: Message.Opened() }).children(h.span.attr('data-visually-hidden', '').children(`${label}, `), text),
-                        );
-                },
+                return Message.match(message, {
+                    Opened: () => $.set({ phase: 'editing', draft: props.value, isInvalid: false }).run(focusField),
+                    Updated: ({ value }) => $.set({ phase: 'editing', draft: value, isInvalid: false }),
+                    Committed: ({ value }) => (model.phase === 'editing' ? commit(value) : $.set(model)),
+                    Entered: () => (model.phase === 'editing' ? commit(model.draft) : $.set(model)),
+                    Blurred: () => $.set(Equal.equals(model.draft, props.value) ? restingModel : model),
+                    Cancelled: () => $.set(restingModel).run(focusOpener),
+                });
             },
-        );
+            view: (h, { phase, draft, isInvalid }) => {
+                const { label, text, busy, error } = h.props;
+                const open = phase === 'editing' || (phase === 'sent' && (busy || error !== undefined));
+                const saveErrors = phase === 'sent' ? Array.fromNullishOr(error) : [];
+                const errors = isInvalid ? Result.match(decode(draft), { onSuccess: () => [], onFailure: ({ issue }) => formatIssue(issue).issues.map(({ message }) => message) }) : saveErrors;
+                return h.div
+                    .attr('part', 'inlineEdit')
+                    .ref(Root)
+                    .children(
+                        open
+                            ? h.div
+                                  .key('input')
+                                  .onMount(EditKeys().pipe(Mount.map(({ _tag }) => (_tag === 'Reverted' ? Message.Cancelled() : Message.Entered()))))
+                                  .children(
+                                      input(h, { path: ['value'], label, labelHidden: true, value: Option.getOrNull(validValue(draft)), busy: busy && phase === 'sent', errors, onUpdate: (next) => Message.Updated({ value: next }), onCommit: (next) => Message.Committed({ value: next }), onBlur: Message.Blurred() }),
+                                  )
+                            : Button(h, { element: decorate(h.button.key('text').ref(Opener), 'button', { variant: 'ghost' }), onPress: Message.Opened() }).children(h.span.attr('data-visually-hidden', '').children(`${label}, `), text),
+                    );
+            },
+        });
         return <Msg>(
             h: Html.H<Msg>,
-            { key, busy = false, onCommit, ...props }: { readonly key?: string | undefined; readonly label: string; readonly value: A; readonly text: string; readonly busy?: boolean | undefined; readonly refused?: string | undefined; readonly onCommit: (change: { readonly value: A; readonly replacing: A }) => Msg },
+            { key, busy = false, onCommit, ...props }: { readonly key?: string | undefined; readonly label: string; readonly value: A; readonly text: string; readonly busy?: boolean | undefined; readonly error?: string | undefined; readonly onCommit: (change: { readonly value: A; readonly previousValue: A }) => Msg },
         ) => Editor(h, { ...(key !== undefined && { key }), props: { ...props, busy }, onEmit: { Committed: onCommit } });
     },
 };

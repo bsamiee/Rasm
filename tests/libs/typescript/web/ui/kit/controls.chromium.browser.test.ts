@@ -7,7 +7,7 @@ import { ControlsCases } from '#/kit/controls.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const settled = Stream.runHead(Stream.fromEventListener(document, 'scrollend'));
+const scrollEnd = Stream.runHead(Stream.fromEventListener(document, 'scrollend'));
 
 const finger = DeviceInput.touch(page.getByTestId('opacity'));
 
@@ -17,7 +17,7 @@ it.live(
     'keeps the value of a slider under a finger that scrolls the page',
     Effect.fnUntraced(function* () {
         const { expectStatus } = yield* openCase(ControlsCases.opacity);
-        yield* Effect.all([settled, finger.swipe({ x: 0, y: -90 })], { concurrency: 'unbounded' });
+        yield* Effect.all([scrollEnd, finger.swipe({ x: 0, y: -90 })], { concurrency: 'unbounded' });
         assert.isAbove(window.scrollY, 0);
         yield* expectStatus('Value', '40');
         yield* expectStatus('Reports', '');
@@ -38,8 +38,8 @@ it.live(
     'counts every pixel of a slow drag over a number',
     Effect.fnUntraced(function* () {
         const { pointer, expectStatus, coordsIn } = yield* openCase(ControlsCases.count);
-        const at = coordsIn(page.getByTestId('scrub'));
-        yield* pointer({ ...at(10, 10), keys: '[MouseLeft>]' }, ...Array.makeBy(20, (step) => at(11 + step, 10)), { keys: '[/MouseLeft]' });
+        const toPoint = coordsIn(page.getByTestId('scrub'));
+        yield* pointer({ ...toPoint(10, 10), keys: '[MouseLeft>]' }, ...Array.makeBy(20, (step) => toPoint(11 + step, 10)), { keys: '[/MouseLeft]' });
         yield* expectStatus('Reports', '20');
     }),
 );
@@ -48,12 +48,12 @@ it.live(
     'takes a drag over a number back at Escape and saves nothing',
     Effect.fnUntraced(function* () {
         const { keyboard, pointer, expectStatus, coordsIn } = yield* openCase(ControlsCases.count);
-        const at = coordsIn(page.getByTestId('scrub'));
-        yield* pointer({ ...at(40, 20), keys: '[MouseLeft>]' }, at(80, 20));
+        const toPoint = coordsIn(page.getByTestId('scrub'));
+        yield* pointer({ ...toPoint(40, 20), keys: '[MouseLeft>]' }, toPoint(80, 20));
         yield* expectStatus('Value', '40');
         yield* keyboard('{Escape}');
         yield* expectStatus('Value', '0');
-        yield* pointer(at(90, 20), { keys: '[/MouseLeft]' });
+        yield* pointer(toPoint(90, 20), { keys: '[/MouseLeft]' });
         yield* expectStatus('Value', '0');
         yield* expectStatus('Reports', '');
     }),

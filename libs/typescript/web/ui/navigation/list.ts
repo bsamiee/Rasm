@@ -26,7 +26,11 @@ interface NavigationList<Msg, R = never> extends ListItem<Msg, R> {
 
 // --- [ADDRESSES] -----------------------------------------------------------------------
 
-const parsePath = (address: string): readonly string[] => address.split(/[#?]/v, 1).flatMap((path) => path.split('/')).filter(String.isNonEmpty);
+const parsePath = (address: string): readonly string[] =>
+    address
+        .split(/[#?]/v, 1)
+        .flatMap((path) => path.split('/'))
+        .filter(String.isNonEmpty);
 
 const isAncestorPath = (path: readonly string[], currentPath: readonly string[]): boolean => (path.length === 0 ? currentPath.length === 0 : path.every((segment, index) => segment === currentPath[index]));
 
@@ -91,7 +95,7 @@ const NavigationState = Html.component({
                 noResults: texts.noResults,
                 panelId: (path: string) => p.id(`panel${path}`),
                 root: p.part(links.root, (b) => b.onMount(ScrollReveal({ item: '[aria-current]' }))),
-                body: p.part('div', (b) => (sections.length === 0 ? b : b.onMount(ScrollSpy({ item: 'id', ids: sections, requested: requestedSection }).pipe(Mount.map(Message.Scrolled))))),
+                body: p.part('div', (b) => (sections.length === 0 ? b : b.onMount(ScrollSpy({ item: 'id', ids: sections, requestedSection }).pipe(Mount.map(Message.Scrolled))))),
                 sectionLink: p.part('a', (b, section: string | undefined) => (section === undefined ? b : b.on('click', () => Message.FollowedSection({ section })))),
                 searchInput: p.part('input', (b) =>
                     b

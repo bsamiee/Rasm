@@ -138,7 +138,7 @@
         > [part~='text'] { display: grid; }
     }
 
-    :is([part~='Notice-sign'], [part~='Steps-mark']):empty {
+    :is([part~='Notice-sign'], [part~='Steps-marker']):empty {
         &[data-tone='success']::before { content: '✓' / ''; }
 
         &[data-tone='warning']::before { content: '⚠\FE0E' / ''; }
@@ -200,7 +200,7 @@
         [part~='Steps-trailing'] { display: flex; gap: var(--space-2xs); }
     }
 
-    [part~='Steps-mark'] {
+    [part~='Steps-marker'] {
         display: grid;
         place-items: center;
         inline-size: 1lh;

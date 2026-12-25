@@ -225,9 +225,9 @@ const highlightPlugin = ViewPlugin.fromClass(
             this.decorations = createDecorations(view);
         }
         update({ view, state, startState, changes, docChanged, viewportChanged }: ViewUpdate): void {
-            const highlighted = state.field(highlightedLines);
-            const isCurrent = highlighted === undefined || highlighted.doc.eq(state.doc);
-            const hasChanged = docChanged || viewportChanged || highlighted !== startState.field(highlightedLines) || state.field(markField) !== startState.field(markField);
+            const highlightedRanges = state.field(highlightedLines);
+            const isCurrent = highlightedRanges === undefined || highlightedRanges.doc.eq(state.doc);
+            const hasChanged = docChanged || viewportChanged || highlightedRanges !== startState.field(highlightedLines) || state.field(markField) !== startState.field(markField);
             this.decorations = hasChanged && isCurrent ? createDecorations(view) : this.decorations.map(changes);
         }
     },

@@ -245,13 +245,13 @@ it.live.each([
         const { container, expectStatus } = yield* openCase(state, { width, style: 'padding: 16px; overflow-x: auto; box-sizing: border-box' });
         const boxes = getSlots().map((element) => element.getBoundingClientRect());
         const target = assertPresent(container.querySelector<HTMLInputElement>('input[aria-hidden]'));
-        const { left, top, width: room, height } = target.getBoundingClientRect();
+        const { left, top, width: targetWidth, height } = target.getBoundingClientRect();
 
         assert.strictEqual(container.scrollWidth, container.clientWidth);
         assert.lengthOf(Array.dedupe(boxes.map((box) => Math.round(box.top))), rows);
         assert.isAtLeast(Math.round(left), Math.round(assertPresent(boxes.at(-1)).right));
         assert.isAtLeast(Number.parseFloat(getComputedStyle(assertPresent(getSlots()[0])).fontSize), 16);
-        assert.strictEqual(document.elementFromPoint(left + room / 2, top + height / 2), target);
+        assert.strictEqual(document.elementFromPoint(left + targetWidth / 2, top + height / 2), target);
 
         yield* Effect.sync(() => writeValue(target, code));
         yield* expectStatus('Completed', code);

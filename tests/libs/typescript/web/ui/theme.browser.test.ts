@@ -20,7 +20,7 @@ const attachTheme = Effect.fnUntraced(function* (rules: Parameters<typeof Theme.
 
 const attachMarkup = (markup: string) => Effect.map(attachElement('div', { innerHTML: markup }), (root) => (part: string) => root.querySelector<HTMLElement>(`[part~='${part}']`) ?? root);
 
-const lengthOf = (element: HTMLElement, token: string) => {
+const readLength = (element: HTMLElement, token: string) => {
     element.style.setProperty('width', `var(${token})`);
     return Number.parseFloat(getComputedStyle(element).width);
 };
@@ -39,7 +39,7 @@ it.effect.each([
         yield* Effect.promise(() => page.viewport(width, 720));
         yield* attachTheme({ type, space: { ratio: 2, pairs: [[-3, 2]] } });
         const element = yield* attachElement('div');
-        Object.entries(lengths).forEach(([token, expected]) => assert.approximately(lengthOf(element, token), expected, 0.05, token));
+        Object.entries(lengths).forEach(([token, expected]) => assert.approximately(readLength(element, token), expected, 0.05, token));
     }),
 );
 
@@ -48,10 +48,10 @@ it.effect(
     Effect.fnUntraced(function* () {
         yield* attachTheme({});
         const findPart = yield* attachMarkup("<section part='card' data-density='compact'><button part='button' data-size='xs'></button><i part='m'></i></section><section part='stack'></section>");
-        const spaceOf = (part: string) => lengthOf(findPart(part), '--space-m');
+        const readSpace = (part: string) => readLength(findPart(part), '--space-m');
 
-        assert.deepStrictEqual([lengthOf(findPart('button'), '--control-size'), lengthOf(findPart('m'), '--control-size')], [24, 32]);
-        assert.approximately(spaceOf('card') / spaceOf('stack'), 0.75, 0.01);
+        assert.deepStrictEqual([readLength(findPart('button'), '--control-size'), readLength(findPart('m'), '--control-size')], [24, 32]);
+        assert.approximately(readSpace('card') / readSpace('stack'), 0.75, 0.01);
     }),
 );
 
@@ -95,11 +95,11 @@ it.effect(
         yield* attachTheme({});
         const card = "<article part='card' data-variant='elevated' data-tone='danger'><b part='badge'></b></article>";
         const [light, dark] = yield* Effect.all([attachMarkup(card), attachMarkup(`<div data-scheme='dark'>${card}</div>`)]);
-        const look = (findPart: typeof light) => [getComputedStyle(findPart('card')).backgroundColor, getComputedStyle(findPart('badge')).color];
+        const readColors = (findPart: typeof light) => [getComputedStyle(findPart('card')).backgroundColor, getComputedStyle(findPart('badge')).color];
         yield* attachElement('style', { textContent: ':root { color-scheme: dark; }' });
-        const whole = look(light);
+        const whole = readColors(light);
 
-        assert.deepStrictEqual(look(dark), whole);
+        assert.deepStrictEqual(readColors(dark), whole);
     }),
 );
 
@@ -167,7 +167,7 @@ it.effect.each([
         yield* attachTheme({}, { layer });
         yield* attachElement('style', { textContent: '@layer app { :root { --focus-ring: 3px; } }' });
 
-        assert.strictEqual(lengthOf(yield* attachElement('div'), '--focus-ring'), width);
+        assert.strictEqual(readLength(yield* attachElement('div'), '--focus-ring'), width);
     }),
 );
 

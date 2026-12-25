@@ -28,7 +28,7 @@ const Editor = Html.component({ name: 'Editor', props: Schema.Struct({ width: Sc
     update: {
         Arranged: ($, { layout, commit }) => $.evolve({ history: commit === undefined ? UndoHistory.replace($.model.history, layout) : UndoHistory.commit($.model.history, layout, commit) }),
         Closing: ($, { id }) => $.evolve({ history: UndoHistory.replace($.model.history, $.model.history.present.closeTab(id)) }),
-        Undone: ($) => $.evolve({ history: UndoHistory.undo($.model.history, WorkbenchLayout.restored) }),
+        Undone: ($) => $.evolve({ history: UndoHistory.undo($.model.history, WorkbenchLayout.restore) }),
     },
     view: (h, { history: { present } }) => {
         const options = {

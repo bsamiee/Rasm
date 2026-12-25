@@ -9,17 +9,17 @@ import { Effect, Number, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const edited: Readonly<Record<number, string>> = { 3: 'LINE 3', 30: '++ 30' };
+const editedLines: Readonly<Record<number, string>> = { 3: 'LINE 3', 30: '++ 30' };
 
-const numbered = (count: number, line = (index: number) => `line ${index}`) => `${Array.from({ length: count }, (_, index) => line(index + 1)).join('\n')}\n`;
+const createLines = (count: number, line = (index: number) => `line ${index}`) => `${Array.from({ length: count }, (_, index) => line(index + 1)).join('\n')}\n`;
 
-const changedFolder = Effect.map(temporaryFolder({ 'long.ts': numbered(40), 'a b/c d.ts': 'one\n', 'سلام.md': 'x\n', 'old.ts': numbered(20), 'gone.ts': 'a\n-- b\n', 'picture.bin': Uint8Array.of(0, 1, 2), 'b/tab\tand "quote".ts': 'a\n', 'run.sh': 'a\n', 'kept.ts': numbered(30) }), (folder) => {
+const changedFolder = Effect.map(temporaryFolder({ 'long.ts': createLines(40), 'a b/c d.ts': 'one\n', 'سلام.md': 'x\n', 'old.ts': createLines(20), 'gone.ts': 'a\n-- b\n', 'picture.bin': Uint8Array.of(0, 1, 2), 'b/tab\tand "quote".ts': 'a\n', 'run.sh': 'a\n', 'kept.ts': createLines(30) }), (folder) => {
     const git = (...args: readonly string[]) => execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: folder, encoding: 'utf-8' });
     const write = (name: string, content: string | Uint8Array) => writeFileSync(join(folder, name), content);
     git('init', '-q');
     git('add', '-A');
     git('commit', '-qm', 'a');
-    write('long.ts', `${numbered(40, (index) => edited[index] ?? `line ${index}`)}end`);
+    write('long.ts', `${createLines(40, (index) => editedLines[index] ?? `line ${index}`)}end`);
     write('a b/c d.ts', 'one\ntwo\n');
     write('سلام.md', 'y\n');
     renameSync(join(folder, 'old.ts'), join(folder, 'new.ts'));
@@ -30,7 +30,7 @@ const changedFolder = Effect.map(temporaryFolder({ 'long.ts': numbered(40), 'a b
     write('b/tab\tand "quote".ts', 'b\n');
     chmodSync(join(folder, 'run.sh'), 0o755);
     copyFileSync(join(folder, 'kept.ts'), join(folder, 'copy.ts'));
-    write('kept.ts', `${numbered(30)}z\n`);
+    write('kept.ts', `${createLines(30)}z\n`);
     git('add', '-A');
     return git;
 });
@@ -50,9 +50,9 @@ describe('a Git patch', () => {
         Effect.fnUntraced(
             function* ({ form }) {
                 const git = yield* changedFolder;
-                const counted = git('diff', '--cached', '-M', '-C', '--numstat', '-z').split('\0').slice(0, -1);
+                const lineCounts = git('diff', '--cached', '-M', '-C', '--numstat', '-z').split('\0').slice(0, -1);
                 const files = summary(git('diff', '--cached', '-M', '-C', ...form));
-                const total = (side: 'inserted' | 'deleted') => Number.sumAll(counted.map((row) => globalThis.Number(/^(?<inserted>\d+)\t(?<deleted>\d+)\t/v.exec(row)?.groups?.[side] ?? 0)));
+                const total = (side: 'inserted' | 'deleted') => Number.sumAll(lineCounts.map((row) => globalThis.Number(/^(?<inserted>\d+)\t(?<deleted>\d+)\t/v.exec(row)?.groups?.[side] ?? 0)));
 
                 assert.sameDeepMembers(
                     files.map(({ before, after, status }) => [status, before, after]),
@@ -84,15 +84,15 @@ describe('a Git patch', () => {
 
     it.effect.prop(
         'reads every line that has arrived of a patch that is still arriving',
-        { share: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) },
+        { fraction: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) },
         Effect.fnUntraced(
-            function* ({ share }) {
+            function* ({ fraction }) {
                 const git = yield* changedFolder;
                 const patch = git('diff', '--cached', '-M', '-C');
-                const arrived = CodeDiff.parsePatch(patch.slice(0, Math.floor(share * patch.length)).replace(/\n[^\n]*$/v, '\n'));
-                const whole = CodeDiff.parsePatch(patch);
+                const partialPatch = CodeDiff.parsePatch(patch.slice(0, Math.floor(fraction * patch.length)).replace(/\n[^\n]*$/v, '\n'));
+                const completePatch = CodeDiff.parsePatch(patch);
 
-                arrived.forEach(({ hunks }, file) => hunks.forEach(({ rows }, hunk) => assert.deepStrictEqual(rows, whole[file]?.hunks[hunk]?.rows.slice(0, rows.length))));
+                partialPatch.forEach(({ hunks }, file) => hunks.forEach(({ rows }, hunk) => assert.deepStrictEqual(rows, completePatch[file]?.hunks[hunk]?.rows.slice(0, rows.length))));
             },
             Effect.scoped,
             Effect.provide(layer),

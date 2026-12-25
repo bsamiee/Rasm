@@ -10,11 +10,11 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ Did: { what: Schema.String }, Toggled: {}, Searched: { query: Schema.String }, Dialogued: { open: Schema.Boolean }, Opened: { open: Schema.Boolean }, Left: {} });
+const Message = UiSchema.TaggedEnum({ Ran: { action: Schema.String }, Toggled: {}, Searched: { query: Schema.String }, ToggledDialog: { open: Schema.Boolean }, Opened: { open: Schema.Boolean }, ToggledOffer: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const toLogMessage = (what: string) => Message.Did({ what });
+const toLogMessage = (action: string) => Message.Ran({ action });
 
 const RoomAreaForm = CommandRegistry.makeForm(Schema.Struct({ name: Schema.NonEmptyString, area: Schema.Finite.check(Schema.isGreaterThan(0, { message: 'Enter an area above zero' })) }), ({ name, area }) => toLogMessage(`add ${name} of ${area}`));
 
@@ -42,19 +42,19 @@ const manyRooms = Array.makeBy(10_000, (index) => buildRoom(`${index}`, `Room ${
 const Drawing = Html.component({
     name: 'Drawing',
     props: Schema.Struct(Schema.optionalKey(Schema.Boolean).pipe((flag) => ({ busy: flag, loading: flag, failed: flag, many: flag, preview: flag, inline: flag }))),
-    model: Schema.Struct({ log: Schema.Array(Schema.String), grid: Schema.Boolean, query: Schema.String, dialog: Schema.Boolean, open: Schema.Boolean, left: Schema.Boolean }),
+    model: Schema.Struct({ log: Schema.Array(Schema.String), grid: Schema.Boolean, query: Schema.String, dialog: Schema.Boolean, open: Schema.Boolean, isOfferRemoved: Schema.Boolean }),
     message: Message,
 }).make({
-    init: () => ({ log: [], grid: true, query: '', dialog: false, open: false, left: false }),
+    init: () => ({ log: [], grid: true, query: '', dialog: false, open: false, isOfferRemoved: false }),
     update: {
-        Did: ($, { what }) => $.evolve({ log: [...$.model.log, what] }),
+        Ran: ($, { action }) => $.evolve({ log: [...$.model.log, action] }),
         Toggled: ($) => $.evolve({ grid: !$.model.grid }),
         Searched: ($, { query }) => $.evolve({ query }),
-        Dialogued: ($, { open }) => $.evolve({ dialog: open }),
+        ToggledDialog: ($, { open }) => $.evolve({ dialog: open }),
         Opened: ($, { open }) => $.evolve({ open }),
-        Left: ($) => $.evolve({ left: !$.model.left }),
+        ToggledOffer: ($) => $.evolve({ isOfferRemoved: !$.model.isOfferRemoved }),
     },
-    view: (h, { log, grid, query, dialog, open, left }) => {
+    view: (h, { log, grid, query, dialog, open, isOfferRemoved }) => {
         const { busy = false, loading = false, failed = false, many = false, preview = false, inline = false } = h.props;
         const sheet = [
             { id: 'save', label: 'Save drawing', group: 'Drawing', shortcut: 'Mod+S' as const, keywords: ['store'], message: toLogMessage('save') },
@@ -80,11 +80,11 @@ const Drawing = Html.component({
             view: () =>
                 h.div.children(
                     h.main.children(
-                        left ? undefined : CommandRegistry.offer(h, sheet),
+                        isOfferRemoved ? undefined : CommandRegistry.offer(h, sheet),
                         h.input.attr('aria-label', 'Sheet title'),
                         h.button.on('click', Message.Opened({ open: true })).children('Commands'),
-                        h.button.on('click', Message.Dialogued({ open: true })).children('Settings'),
-                        h.button.on('click', Message.Left()).children('Leave'),
+                        h.button.on('click', Message.ToggledDialog({ open: true })).children('Settings'),
+                        h.button.on('click', Message.ToggledOffer()).children('Leave'),
                     ),
                     ...['Left', 'Right'].map((side) =>
                         h.section
@@ -95,7 +95,7 @@ const Drawing = Html.component({
                     ),
                     Dialog(h, {
                         props: { open: dialog },
-                        onEmit: { RequestedClose: () => Message.Dialogued({ open: false }), RequestedOpen: () => undefined, Settled: () => undefined },
+                        onEmit: { RequestedClose: () => Message.ToggledDialog({ open: false }), RequestedOpen: () => undefined, Settled: () => undefined },
                         view: (parts) =>
                             h.div.children(
                                 parts

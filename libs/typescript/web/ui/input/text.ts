@@ -199,7 +199,7 @@ const InputText = <Msg, R = never>(h: Localized<Msg>, field: InputText<Msg, R>) 
             };
             const toolButton = (element: ReturnType<typeof draft.clear<Html.H<Msg>['button']>>, icon: Parameters<typeof Icon>[1], label: string, isVisible = true) =>
                 isVisible ? decorate(element, 'button', { size: 'xs', variant: 'ghost' }).attrs({ 'aria-label': label, 'data-shape': 'square' }).children(Icon(h, icon)) : undefined;
-            return InputField(h, { ...field, key: undefined, named: 'label', framed: true, filled: draft.text !== '' }, (control) => {
+            return InputField(h, { ...field, key: undefined, labelElement: 'label', hasFrame: true, filled: draft.text !== '' }, (control) => {
                 const element =
                     rows === undefined
                         ? draft.input(control.control(h.input)).attrs({ ...attributes, type: draft.revealed ? 'text' : inputType })

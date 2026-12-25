@@ -21,26 +21,26 @@ interface Outcome {
 const readCookies = (): Readonly<Record<string, string>> => Result.try(() => Cookies.parseHeader(document.cookie)).pipe(Result.getOrElse(Record.empty));
 
 const writeCookie = (name: string, text: string) => {
-    const refuse = UiError.from({ _tag: 'Refused' }, name);
+    const toError = UiError.from({ _tag: 'Rejected' }, name);
     return Result.try({
         try: () => {
             document.cookie = Cookies.serializeCookie(Cookies.makeCookieUnsafe(name, text, { path: '/', maxAge, sameSite: 'lax' }));
             return readCookies()[name];
         },
-        catch: refuse,
+        catch: toError,
     }).pipe(
         Result.filterOrFail(
             (value) => value === text,
-            () => refuse(),
+            () => toError(),
         ),
         Result.getFailure,
     );
 };
 
-const channelOf = (name: string) => Array.fromNullishOr('document' in globalThis && 'BroadcastChannel' in globalThis ? new BroadcastChannel(name) : undefined);
+const openChannel = (name: string) => Array.fromNullishOr('document' in globalThis && 'BroadcastChannel' in globalThis ? new BroadcastChannel(name) : undefined);
 
 const notifyWindows = (name: string) =>
-    channelOf(name).forEach((channel) => {
+    openChannel(name).forEach((channel) => {
         channel.postMessage(null);
         channel.close();
     });
@@ -56,20 +56,20 @@ const cookies = Atom.writable(readCookies, (context, current: Readonly<Record<st
 
 const unsaved = Atom.make<Readonly<Record<string, string>>>({}).pipe(Atom.keepAlive);
 
-const refusal: Atom.Writable<Option.Option<UiError>, Outcome> = Atom.writable(
+const writeError: Atom.Writable<Option.Option<UiError>, Outcome> = Atom.writable(
     (): Option.Option<UiError> => Option.none(),
-    (context, { name, failure }: Outcome) => context.setSelf(Option.orElse(failure, () => Option.filter(context.get(refusal), ({ subject }) => subject !== name))),
+    (context, { name, failure }: Outcome) => context.setSelf(Option.orElse(failure, () => Option.filter(context.get(writeError), ({ subject }) => subject !== name))),
 ).pipe(Atom.keepAlive);
 
 const syncWindows = (name: string, source: Atom.Atom<unknown>) =>
     Atom.make((get) =>
-        channelOf(name).forEach((channel) => {
+        openChannel(name).forEach((channel) => {
             channel.addEventListener('message', () => get.refresh(source));
             get.addFinalizer(() => channel.close());
         }),
     );
 
-const cookiePreference = <A, I>(name: string, schema: Schema.Codec<A, I>, initial: A) => {
+const makeCookiePreference = <A, I>(name: string, schema: Schema.Codec<A, I>, initial: A) => {
     const codec = schema.pipe(Schema.toCodecJson, Schema.fromJsonString);
     const decode = Schema.decodeUnknownOption(codec);
     const encode = Schema.encodeSync(codec);
@@ -88,14 +88,14 @@ const cookiePreference = <A, I>(name: string, schema: Schema.Codec<A, I>, initia
                 const failure = writeCookie(name, text);
                 context.set(unsaved, Option.match(failure, { onNone: () => Record.remove(sessionValues, name), onSome: () => ({ ...sessionValues, [name]: text }) }));
                 context.set(cookies, { ...context.get(cookies), ...readCookies() });
-                context.set(refusal, { name, failure });
+                context.set(writeError, { name, failure });
                 Option.match(failure, { onNone: () => notifyWindows(name), onSome: Function.constVoid });
             },
         ),
     };
 };
 
-const storedPreference = <A, I>(name: string, schema: Schema.Codec<A, I>, initial: A, store: Layer.Layer<KeyValueStore.KeyValueStore>) => {
+const makeStoredPreference = <A, I>(name: string, schema: Schema.Codec<A, I>, initial: A, store: Layer.Layer<KeyValueStore.KeyValueStore>) => {
     const runtime = Atom.runtime(store);
     const schemaStore = Effect.map(KeyValueStore.KeyValueStore, KeyValueStore.toSchemaStore(schema));
     const source = runtime.atom(Effect.flatMap(schemaStore, (entries) => entries.get(name))).pipe(Atom.keepAlive);
@@ -105,11 +105,11 @@ const storedPreference = <A, I>(name: string, schema: Schema.Codec<A, I>, initia
                 schemaStore.pipe(
                     Effect.flatMap((entries) => Effect.flatMap(entries.get(name), (current) => entries.set(name, update(Option.getOrElse(current, () => initial))))),
                     withLock(name),
-                    Effect.mapError((cause) => UiError.of({ _tag: Schema.isSchemaError(cause) ? 'Unreadable' : 'Refused' }, name, cause)),
+                    Effect.mapError((cause) => UiError.of({ _tag: Schema.isSchemaError(cause) ? 'Unreadable' : 'Rejected' }, name, cause)),
                     Effect.result,
                     Effect.tap((result) =>
                         Effect.sync(() => {
-                            get.set(refusal, { name, failure: Result.getFailure(result) });
+                            get.set(writeError, { name, failure: Result.getFailure(result) });
                             get.refresh(source);
                             notifyWindows(name);
                         }),
@@ -135,10 +135,10 @@ const storedPreference = <A, I>(name: string, schema: Schema.Codec<A, I>, initia
 };
 
 const Preference = {
-    refusal: UiAtom.share(refusal, { name: 'PreferenceRefusal' }),
+    writeError: UiAtom.share(writeError, { name: 'PreferenceWriteError' }),
     initial: (request: Pick<HttpServerRequest.HttpServerRequest, 'cookies'>) => Atom.initialValue(cookies, request.cookies),
     of: <const Name extends string, A, I>(name: Name, { schema, initial, store, sync = false }: { readonly schema: Schema.Codec<A, I>; readonly initial: NoInfer<A>; readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>; readonly sync?: boolean }) => {
-        const { source, value } = store === undefined ? cookiePreference(name, schema, initial) : storedPreference(name, schema, initial, store);
+        const { source, value } = store === undefined ? makeCookiePreference(name, schema, initial) : makeStoredPreference(name, schema, initial, store);
         const subscriptions = sync ? [syncWindows(name, source)] : [];
         const preference = Atom.writable(
             (get) => {

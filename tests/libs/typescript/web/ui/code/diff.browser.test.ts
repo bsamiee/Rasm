@@ -9,7 +9,7 @@ import { after, before, DiffCases } from '#/code/diff.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const until = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
+const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
 
 const rows = (container: HTMLElement, changes: readonly (string | undefined)[]) => [...container.querySelectorAll<HTMLElement>("[part~='CodeDiff-row']")].filter(({ dataset: { change } }) => changes.includes(change)).map((row) => row.querySelector('code')?.textContent);
 
@@ -22,7 +22,7 @@ it.live.each([
     'shows a change $layout with the words that differ, and both whole texts once its gaps are open',
     Effect.fnUntraced(function* ({ state }) {
         const { container } = yield* openCase(state);
-        yield* until(() => container.querySelector("[data-syntax='keyword']")?.textContent.trim(), 'const');
+        yield* waitUntil(() => container.querySelector("[data-syntax='keyword']")?.textContent.trim(), 'const');
 
         assert.deepStrictEqual(new Set(rows(container, [undefined])), new Set(['const value11 = 11;', 'const value13 = 13;']));
         assert.deepStrictEqual([rows(container, ['delete']), rows(container, ['insert'])], [['const value12 = 12;'], ['const value12 = 120;', 'const extra = true;']]);
@@ -32,8 +32,8 @@ it.live.each([
         );
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: '10 unchanged lines' })));
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: '11 unchanged lines' })));
-        yield* until(() => container.querySelectorAll("[part~='CodeDiff-expand']").length, 0);
-        yield* until(() => container.querySelector("[part~='CodeDiff']")?.contains(document.activeElement), true);
+        yield* waitUntil(() => container.querySelectorAll("[part~='CodeDiff-expand']").length, 0);
+        yield* waitUntil(() => container.querySelector("[part~='CodeDiff']")?.contains(document.activeElement), true);
         const getTexts = (side: 'before' | 'after') =>
             state === DiffCases.joined
                 ? rows(container, [undefined, side === 'before' ? 'delete' : 'insert'])
@@ -47,14 +47,14 @@ it.live(
     'gives a line to a person by one tab stop, the arrows and Enter',
     Effect.fnUntraced(function* () {
         const { container, keyboard, expectFocus } = yield* openCase(DiffCases.joined);
-        yield* until(() => container.querySelectorAll("[part~='CodeDiff-lineButton'][tabindex='0']").length, 1);
+        yield* waitUntil(() => container.querySelectorAll("[part~='CodeDiff-lineButton'][tabindex='0']").length, 1);
         page.getByRole('button', { name: 'Line 11' }).element().focus();
         yield* keyboard('{ArrowDown}');
         yield* expectFocus(page.getByRole('button', { name: 'Deleted line 12' }));
         yield* keyboard('{ArrowDown}');
         yield* expectFocus(page.getByRole('button', { name: 'Added line 12' }));
         yield* keyboard('{Enter}');
-        yield* until(() => container.querySelector('[role=note]')?.textContent, 'Note on after 12');
+        yield* waitUntil(() => container.querySelector('[role=note]')?.textContent, 'Note on after 12');
         yield* keyboard('{Shift>}{Tab}{/Shift}{Tab}');
         yield* expectFocus(page.getByRole('button', { name: 'Added line 12' }));
     }),

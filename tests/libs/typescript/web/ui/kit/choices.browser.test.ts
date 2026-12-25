@@ -24,7 +24,7 @@ const shows = (name: string) => Effect.promise(() => expect.element(option(name)
 
 const highlights = (name: string) => Effect.promise(() => expect.element(option(name)).toHaveAttribute('data-highlighted'));
 
-const holds = (text: string) => Effect.promise(() => expect.element(search).toHaveValue(text));
+const expectSearchText = (text: string) => Effect.promise(() => expect.element(search).toHaveValue(text));
 
 const lists = (...names: readonly string[]) =>
     Effect.promise(() =>
@@ -55,8 +55,8 @@ it.live(
         const { keyboard, pointer, coordsIn } = yield* openCase(ChoicesCases.rows);
         yield* press(fruit);
         yield* shows('Row 3');
-        const at = coordsIn(option('Row 3'));
-        yield* pointer(at(20, 10), at(22, 12));
+        const toPoint = coordsIn(option('Row 3'));
+        yield* pointer(toPoint(20, 10), toPoint(22, 12));
         yield* highlights('Row 3');
         yield* Effect.forEach(
             Array.makeBy(9, (step) => `Row ${step + 4}`),
@@ -84,10 +84,10 @@ it.live.each([
 it.live.each(['select', 'search'] as const)('stays open for a quick press that ends beside its button (%s)', (state) =>
     Effect.gen(function* () {
         const { pointer, expectStatus, coordsIn } = yield* openCase(ChoicesCases[state]);
-        const at = coordsIn(fruit);
-        yield* pointer({ ...at(4, 12), keys: '[MouseLeft>]' });
+        const toPoint = coordsIn(fruit);
+        yield* pointer({ ...toPoint(4, 12), keys: '[MouseLeft>]' });
         yield* expectStatus('Log', 'open');
-        yield* pointer(at(-3, 12), { keys: '[/MouseLeft]' });
+        yield* pointer(toPoint(-3, 12), { keys: '[/MouseLeft]' });
         yield* press(option('Banana'));
         yield* expectStatus('Log', 'open pick Banana close');
     }),
@@ -174,7 +174,7 @@ it.live(
         yield* shows('Apple');
         yield* pointer({ ...coordsIn(popup)(4, 4), keys: '[MouseLeft]' });
         yield* keyboard('gr');
-        yield* holds('gr');
+        yield* expectSearchText('gr');
         yield* lists('Grape');
     }),
 );
@@ -188,7 +188,7 @@ it.live(
         yield* keyboard('zu');
         yield* highlights('Zucchini');
         yield* keyboard('{Enter}');
-        yield* holds('');
+        yield* expectSearchText('');
         yield* highlights('Zucchini');
         yield* Effect.promise(() => expect.poll(() => option('Zucchini').element().getBoundingClientRect().bottom - page.getByRole('listbox').element().getBoundingClientRect().bottom).toBeLessThanOrEqual(1));
         yield* keyboard('{Enter}');

@@ -161,11 +161,11 @@ const arrangeTimes = (events: readonly CalendarEvent[], date: Temporal.PlainDate
 const Clock = Mount.makeStream('CalendarClock', {}, () => Stream.fromSchedule(Schedule.spaced('1 minute')).pipe(Stream.mapEffect(() => Effect.map(DateTime.now, (now) => Message.Ticked({ now })))));
 
 const Measure = Mount.makeStream('CalendarMeasure', {}, (node: HTMLElement) => {
-    const heightOf = (part: string) => node.querySelector(`[part~='${part}']`)?.getBoundingClientRect().height ?? 0;
+    const measureHeight = (part: string) => node.querySelector(`[part~='${part}']`)?.getBoundingClientRect().height ?? 0;
     return HtmlMount.size(node).pipe(
         Stream.map(({ height }) => {
-            const laneHeight = heightOf('CollectionCalendar-lane');
-            return Message.Measured({ height, laneCount: laneHeight === 0 ? initialLaneCount : Number.max(1, Math.floor(heightOf('CollectionCalendar-list') / laneHeight)) });
+            const laneHeight = measureHeight('CollectionCalendar-lane');
+            return Message.Measured({ height, laneCount: laneHeight === 0 ? initialLaneCount : Number.max(1, Math.floor(measureHeight('CollectionCalendar-list') / laneHeight)) });
         }),
     );
 });
@@ -240,7 +240,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
     const firstHour = timedEvents.reduce((hour, { start, end }) => Number.min(hour, start.toPlainDate().equals(end.toPlainDate()) ? start.hour : 0), hours.start);
     const lastHour = timedEvents.reduce((hour, { start, end }) => Number.max(hour, start.toPlainDate().equals(end.toPlainDate()) ? Math.ceil(minuteOfDay(end) / 60) : 24), hours.end);
     const visibleMinutes = (lastHour - firstHour) * 60;
-    const fractionOf = (minute: number) => `${(minute - firstHour * 60) / visibleMinutes}`;
+    const toFraction = (minute: number) => `${(minute - firstHour * 60) / visibleMinutes}`;
     return CalendarState(h, {
         props: { view: controlledView, visibleMinutes, slotMinutes },
         onEmit: { ChangedView: ({ view }) => onView?.(view), ChangedRange: ({ id, start, end }) => onSpan?.({ id, start, end }), RequestedEvent: ({ range }) => onCreate?.(range) },
@@ -252,13 +252,13 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
             const weeks = listWeeks(date, period, firstDay);
             const days = weeks.flat();
             const drawViewButton = (part: string, nextPeriod: typeof Period.Type, nextDate: Temporal.PlainDate) => viewButton(decorate(h.button.attr('part', part), 'button', { variant: 'ghost', size: 's' }), { period: nextPeriod, date: toUtc(nextDate.toZonedDateTime(timeZone)) });
-            const labelled = (label: string, text: string) => [h.span.attr('data-visually-hidden', '').children(label), h.span.attr('aria-hidden', 'true').children(text)];
+            const renderLabel = (label: string, text: string) => [h.span.attr('data-visually-hidden', '').children(label), h.span.attr('aria-hidden', 'true').children(text)];
             const formatDate = (value: Temporal.PlainDate) => format.date(value, dateFormat);
             const drawDateButton = (value: Temporal.PlainDate) =>
                 drawViewButton('CollectionCalendar-date', 'day', value)
                     .attr('aria-current', value.equals(today) ? 'date' : undefined)
-                    .children(labelled(formatDate(value), format.date(value, { day: 'numeric' })));
-            const attributesOf = ({ end }: CalendarEvent) => ({ part: 'CollectionCalendar-event', 'data-past': Temporal.ZonedDateTime.compare(end, currentTime) < 0 ? '' : undefined });
+                    .children(renderLabel(formatDate(value), format.date(value, { day: 'numeric' })));
+            const getAttributes = ({ end }: CalendarEvent) => ({ part: 'CollectionCalendar-event', 'data-past': Temporal.ZonedDateTime.compare(end, currentTime) < 0 ? '' : undefined });
             const drawDays = (visibleEvents: readonly CalendarEvent[], week: Array.NonEmptyReadonlyArray<Temporal.PlainDate>, weekIndex: number, availableLanes: number) => {
                 const segments = arrangeDays(visibleEvents, week);
                 const visibleLanes = segments.some(({ lane }) => lane >= availableLanes) ? availableLanes - 1 : availableLanes;
@@ -274,7 +274,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                                     const isRepeated = continuesBefore && weekIndex > 0;
                                     const element = h.li
                                         .key(isRepeated ? `${event.id}-${weekIndex}` : event.id)
-                                        .attrs({ ...attributesOf(event), 'data-continues-before': continuesBefore ? '' : undefined, 'data-continues-after': continuesAfter ? '' : undefined })
+                                        .attrs({ ...getAttributes(event), 'data-continues-before': continuesBefore ? '' : undefined, 'data-continues-after': continuesAfter ? '' : undefined })
                                         .style({ '--lane': `${lane}`, '--day-count': `${end - start}` });
                                     return (isRepeated ? element.attr('aria-hidden', 'true') : collection.row(element, event.id)).children(collection.item(event.id), isMultiDay(event) ? undefined : h.span.key('time').attr('part', 'CollectionCalendar-time').children(format.date(event.start.toPlainTime(), timeFormat)));
                                 }),
@@ -284,7 +284,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                                       .key('more')
                                       .attr('part', 'CollectionCalendar-more')
                                       .style({ '--lane': `${visibleLanes}` })
-                                      .children(drawViewButton('CollectionCalendar-count', 'day', value).children(labelled(messages.moreEvents({ count: hiddenCount, date: formatDate(value) }), `+${format.number(hiddenCount)}`))),
+                                      .children(drawViewButton('CollectionCalendar-count', 'day', value).children(renderLabel(messages.moreEvents({ count: hiddenCount, date: formatDate(value) }), `+${format.number(hiddenCount)}`))),
                         );
                 });
             };
@@ -304,7 +304,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                     const element = h.div
                         .key(`${index}`)
                         .attrs({ part: 'CollectionCalendar-slot', 'aria-hidden': 'true', 'data-hour': minute % 60 === 0 ? '' : undefined })
-                        .style({ '--start': fractionOf(minute), '--end': fractionOf(minute + slotMinutes) });
+                        .style({ '--start': toFraction(minute), '--end': toFraction(minute + slotMinutes) });
                     const zone = collection.list(element, start.toString({ smallestUnit: 'minute', calendarName: 'never' }));
                     return onCreate === undefined ? zone : slot(zone, { start: toUtc(start), end: toUtc(start.add({ minutes: slotMinutes })) });
                 });
@@ -314,8 +314,8 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                     const endTime = event.end.add({ minutes: change }).toPlainTime();
                     const element = h.li
                         .key(event.id)
-                        .attrs(attributesOf(event))
-                        .style({ '--start': fractionOf(start), '--end': fractionOf(Number.max(start + slotMinutes, end + change)), '--lane': `${lane}`, '--lane-count': `${eventLanes}` });
+                        .attrs(getAttributes(event))
+                        .style({ '--start': toFraction(start), '--end': toFraction(Number.max(start + slotMinutes, end + change)), '--lane': `${lane}`, '--lane-count': `${eventLanes}` });
                     const time = h.span
                         .key('time')
                         .attrs({ part: 'CollectionCalendar-time', 'data-visually-hidden': end + change - start < twoLineMinutes ? '' : undefined })
@@ -337,7 +337,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                     Array.makeBy(lastHour - firstHour, (index) =>
                         h.span
                             .key(`${index}`)
-                            .style({ '--start': fractionOf((firstHour + index) * 60) })
+                            .style({ '--start': toFraction((firstHour + index) * 60) })
                             .children(format.date(new Temporal.PlainTime(firstHour + index), { hour: 'numeric' })),
                     ),
                 ),
@@ -355,7 +355,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                                 ? h.div
                                       .key('now')
                                       .attr('part', 'CollectionCalendar-now')
-                                      .style({ '--start': fractionOf(minuteOfDay(currentTime)) })
+                                      .style({ '--start': toFraction(minuteOfDay(currentTime)) })
                                 : undefined,
                         ),
                 ),
@@ -370,7 +370,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                 .key(period)
                 .attrs({ part: 'CollectionCalendar-grid', 'data-period': period })
                 .style({ '--day-count': `${days.length / weeks.length}`, '--hour-count': `${lastHour - firstHour}` });
-            const opening = date.toZonedDateTime({ timeZone, plainTime: new Temporal.PlainTime(hours.start) });
+            const openingTime = date.toZonedDateTime({ timeZone, plainTime: new Temporal.PlainTime(hours.start) });
             return collection.root(h.div.attr('part', 'CollectionCalendar-root')).children(
                 toolbar(h.div.key('toolbar').attr('part', 'CollectionCalendar-toolbar')).children(
                     drawViewButton('CollectionCalendar-previous', period, date.subtract(periodDurations[period])).attr('aria-label', messages.previous),
@@ -385,7 +385,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                                 .children(messages[option]),
                         ),
                     ),
-                    onCreate === undefined ? undefined : slot(decorate(h.button.attrs({ type: 'button', part: 'CollectionCalendar-create' }), 'button', { size: 's' }), { start: toUtc(opening), end: toUtc(opening.add({ minutes: slotMinutes })) }).children(messages.newEvent),
+                    onCreate === undefined ? undefined : slot(decorate(h.button.attrs({ type: 'button', part: 'CollectionCalendar-create' }), 'button', { size: 's' }), { start: toUtc(openingTime), end: toUtc(openingTime.add({ minutes: slotMinutes })) }).children(messages.newEvent),
                 ),
                 period === 'month' ? grid(table).children(h.span.attrs({ part: 'CollectionCalendar-lane', 'aria-hidden': 'true' }), weekdays, drawMonth()) : table.children(h.span.attr('aria-hidden', 'true'), weekdays, ...drawWeek()),
             );
