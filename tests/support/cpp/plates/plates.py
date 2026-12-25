@@ -39,7 +39,7 @@ def rows_of(library: ctypes.CDLL, chain: str, extent: float, side: int, origin: 
     return held
 
 
-def faults(channels: list[dict], rows: numpy.ndarray) -> Iterator[str]:
+def faults(channels: list[dict], rows: numpy.ndarray, width: float) -> Iterator[str]:
     flat = rows.transpose(0, 3, 1, 2).reshape(4 * len(rows), -1)
     for channel in channels:
         if channel["derived"]:
@@ -53,6 +53,8 @@ def faults(channels: list[dict], rows: numpy.ndarray) -> Iterator[str]:
         low, high = float(values.min()), float(values.max())
         if (least is not None and low < least - 1e-5) or (most is not None and high > most + 1e-5):
             yield f"{channel['name']}: {low:.4g} to {high:.4g} leaves {least} to {most}"
+    if numpy.ptp(flat[72]) > width:
+        yield f"relief: {numpy.ptp(flat[72]):.4g} m over a width of {width:g} m"
     seen = flat[0:3] * flat[3] * (1 - flat[7]) + flat[4:7] * flat[7]
     light = 0.2126 * seen[0] + 0.7152 * seen[1] + 0.0722 * seen[2]
     if light.mean() < 0.004 and flat[27].max() == 0 and flat[39].max() == 0:
@@ -80,11 +82,11 @@ def main(jobs: Path) -> None:
             refused.append(name)
             print(f"{name}: MISSING {str(error).rsplit(':', 1)[-1].strip()}", flush=True)
             continue
-        found = [f"{view}: {fault}" for view, rows in planes.items() for fault in faults(channels, rows)]
+        found = [f"{view}: {fault}" for view, rows in planes.items() for fault in faults(channels, rows, extent if view == "whole" else close)]
         relief = {view: round(1e6 * float(numpy.ptp(rows[18, ..., 0])), 1) for view, rows in planes.items()}
         print(f"[{time.perf_counter() - began:.0f}s] {name}: {'; '.join(found) or 'sound'}. Relief {relief['whole']:.0f} um whole, {relief['close']:.0f} um close", flush=True)
         print("FACTS " + json.dumps({"name": name, "chain": chain, "size": extent, "close": close, "faults": found, "relief_um": {view: value if numpy.isfinite(value) else None for view, value in relief.items()}}), flush=True)
-        if any("not finite" in fault for fault in found):
+        if any("not finite" in fault or ": relief" in fault for fault in found):
             refused.append(name)
             continue
         for view, rows in planes.items():

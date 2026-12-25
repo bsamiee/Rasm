@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -18,7 +18,7 @@ const Includes = (root: string) => {
                 [dirname(at), ...search]
                     .values()
                     .map((folder) => join(folder, path))
-                    .filter((candidate) => NxWorkspace.isContained(candidate) && existsSync(join(root, candidate)))
+                    .filter((candidate) => NxWorkspace.isContained(candidate) && statSync(join(root, candidate), { throwIfNoEntry: false })?.isFile() === true)
                     .take(1)
                     .toArray(),
             ),

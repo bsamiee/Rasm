@@ -12,7 +12,8 @@ const TREE = {
     'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\n',
     'core/count.h': '#pragma once\nstatic inline int count(void) { return 1; }\n',
     'core/reader.cpp': '#include "count.h"\n\nint read() { return count(); }\n',
-    'core/apart.cpp': 'int apart() { return 2; }\n',
+    'core/apart.cpp': '#include <cstddef>\n\nstd::size_t apart() { return 2; }\n',
+    'core/cstddef/note.h': '#pragma once\n',
 };
 const LINT = { presets: { lint: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy' } } };
 
@@ -30,8 +31,8 @@ const it = test.extend('reading', ({ workspace, graphed }) => {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('reads again only the files whose content or includes changed', async ({ reading }) => {
-    await expect(reading()).resolves.toContain('3 files covered: 3 read, 0 unchanged');
-    await expect(reading({ 'core/count.h': '#pragma once\nstatic inline int count(void) { return 3; }\n' })).resolves.toContain('3 files covered: 2 read, 1 unchanged');
+    await expect(reading()).resolves.toContain('4 files covered: 4 read, 0 unchanged');
+    await expect(reading({ 'core/count.h': '#pragma once\nstatic inline int count(void) { return 3; }\n' })).resolves.toContain('4 files covered: 2 read, 2 unchanged');
 });
 
 it('refuses a file clangd shows a finding in', async ({ reading }) => {

@@ -200,7 +200,7 @@ inline auto material_fronts::operator()(const Surface_state held, const Dual<2> 
         constexpr float growth_exponent = 1.0F / 3.0F;
         const Steps<material_front_generations> sizes(metal::max(sites.generations, 1U));
         const Front_ground ground = drawn(held);
-        const Dual<2> exposure = dose * ground.rate;
+        const Dual<2> exposure = with<&Dual<2>::variance, &Dual<2>::slope_variance>(dose * ground.rate, 0.0F, 0.0F);
         const float2 cell = ground.cell;
         const float pixel = metal::max(metal::length(ground.along.slope) / cell.x, metal::length(ground.across.slope) / cell.y);
         const auto resolved = [&](const int generation) { return noise_visibility(metal::ldexp(pixel, generation)); };
@@ -256,7 +256,7 @@ inline auto material_fronts::operator()(const Surface_state held, const Dual<2> 
             const float share = filled(span);
             const float2 moment = safe_div(moments(0U, 1U, 2U, 3U), float2(share));
             const Dual<2> age(moment.x, 0.0F, metal::float2x2(0.0F), metal::max(moment.y - moment.x * moment.x, 0.0F));
-            return {.age = age, .depth = age * sites.speed, .covered = share};
+            return {.age = age, .depth = age.value * sites.speed, .covered = share};
         };
         const Front mean = metal::min(lost, exposure.value) > FLT_EPSILON ? averaged() : Front{};
         const Dual<2> passed = exposure - first.arrival;

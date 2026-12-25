@@ -18,13 +18,14 @@ from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 
 from rasm.mahak.chains import Headers, resolved, Step
 from rasm.mahak.grading import Channel, CROP, Kind, Light, Rig, STILL, View
 from rasm.mahak.kits import CACHE, digest, Frame, framed, held, Kit, read, READER, Side
 from rasm.mahak.subjects import Material
-from rasm.rasters.color.colorimetry import srgb_oetf
+from rasm.rasters.color.colorimetry import srgb_eotf, srgb_oetf
 from rasm.records.faults import completed, Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -32,6 +33,8 @@ from rasm.records.faults import completed, Fault, Outcome, Reason
 SAMPLES: Final = 64
 CROPS: Final = 4
 PLANE: Final = 1024
+PLANES: Final = "planes.npz"
+CARD: Final = 0.01
 ROUTE: Final = "shader source on a Linux processor, lit by Cycles"
 SHADERS: Final = Path("libs/cpp/graphics")
 SCENE: Final = Path(__file__).with_name("scene.py")
@@ -81,6 +84,20 @@ class Patch(msgspec.Struct, frozen=True, kw_only=True):
     renders: tuple[Render, ...] = ()
 
 
+class Drawn(msgspec.Struct, frozen=True):
+    """What the scene found while it drew one patch: the void causes of its bake and what a gray card showed under each light."""
+
+    faults: tuple[str, ...] = ()
+    cards: Mapping[Light, float] = {}
+
+
+class Facts(msgspec.Struct, frozen=True):
+    """What one sandbox reports beside its pictures: the Blender build that drew them and a row for each patch."""
+
+    blender: str
+    patches: tuple[Drawn, ...]
+
+
 class Job(msgspec.Struct, frozen=True, kw_only=True):
     """What one sandbox draws."""
 
@@ -92,11 +109,35 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
     patches: tuple[Patch, ...]
 
 
-class Source(msgspec.Struct, frozen=True):
-    """What a set of maps states of itself beside them."""
+class Stated(msgspec.Struct, frozen=True):
+    """What a set of maps states of itself in the `source.json` beside them."""
 
     size_m: tuple[float, float] | None = None
     height_scale_m: float | None = None
+
+
+class Chain(msgspec.Struct, frozen=True, kw_only=True):
+    """A surface the shaders form: its steps, the unit that makes its changed records and the folders its build needs."""
+
+    name: str
+    steps: tuple[Step, ...]
+    unit: str | None
+    folders: tuple[str, ...]
+
+
+class Set(msgspec.Struct, frozen=True, kw_only=True):
+    """A surface a folder of maps holds, with the meters it spans and its relief in meters where stated."""
+
+    folder: Path
+    span: float | None = None
+    relief: float | None = None
+
+    @classmethod
+    def of(cls, folder: Path, width: float | None, /) -> "Set":
+        """Reads a set with what its `source.json` states, `width` standing for a span it leaves out."""
+        record = folder / "source.json"
+        stated = msgspec.json.decode(record.read_bytes(), type=Stated) if record.exists() else Stated()
+        return cls(folder=folder, span=width or (min(stated.size_m) if stated.size_m else None), relief=stated.height_scale_m)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -208,75 +249,104 @@ async def sent(root: Path, commit: str, job: Job, files: Mapping[str, bytes], fo
 
 
 async def drawn(material: Material, root: Path, /, *, views: tuple[View, ...], sets: Path | None, commit: str, seed: int, limiter: anyio.CapacityLimiter) -> Outcome[Kit]:
-    """Draws the kit of a material: ours from its chain and the set it is judged against from its maps, each view a sandbox of its own, with nothing drawn that the cache holds."""
+    """Draws the kit of a material: ours from its chain or its maps and the set it is judged against from its maps, each view a sandbox of its own, with nothing drawn that the cache holds."""
+    if material.document is not None:
+        return Error(Fault.of(Reason.UNMET, material.document, member="a processor build that reads design documents, so state its chain"))
     headers = Headers(root / SHADERS)
-    steps, unit = resolved(material.name, material.chain, material.values, headers)
-    folders = headers.within(frozenset(step.stage for step in steps))
-    reference = None if sets is None or not material.title else next(iter(sets.glob(f"**/{glob.escape(material.title)}/")), None)
-    stated = Source() if reference is None or not (reference / "source.json").exists() else msgspec.json.decode((reference / "source.json").read_bytes(), type=Source)
-    span = material.width or (min(stated.size_m) if stated.size_m else None)
-    drawn_at, content = await anyio.to_thread.run_sync(shaders, root, commit)
-    made = digest(content, msgspec.json.encode(steps), unit or "", SCENE, root / "flake.lock", str(SAMPLES), str(seed))
+    head, content = await anyio.to_thread.run_sync(shaders, root, commit)
+    steps, unit = resolved(material.name, material.chain or "", material.values, headers)
+    ours = Set.of(material.maps, material.width) if material.maps is not None else Chain(name=material.name, steps=steps, unit=unit, folders=headers.within(frozenset(step.stage for step in steps)))
+    found = None if sets is None or not material.title else next(iter(sets.glob(f"**/{glob.escape(material.title)}/")), None)
+    sources = {Side.OURS: ours, **({} if found is None else {Side.REFERENCE: Set.of(found, material.width)})}
+    names = {side: digest(content, msgspec.json.encode(source)) if isinstance(source, Chain) else digest(str(source.folder), str(source.span)) for side, source in sources.items()}
     plan = {
-        Side.OURS: {view: tuple(shots(Side.OURS, view, seed)) for view in views if view.still},
-        Side.REFERENCE: {view: tuple(shots(Side.REFERENCE, view, seed)) for view in views if view.still and reference is not None and span is not None and view.shot.across <= span},
+        (side, view): tuple(shots(side, view, seed))
+        for side, source in sources.items()
+        for view in views
+        if view.still and (isinstance(source, Chain) or (source.span is not None and view.shot.across <= source.span))
     }
-    key = digest(made, *(view for held in plan.values() for view in held), str(reference), str(span))
-    if (found := held(key)) is not None:
-        return Ok(found)
+    key = digest(*names.values(), *(f"{side}-{view}" for side, view in plan), SCENE, root / "flake.lock", str(SAMPLES), str(seed))
+    if (kit := held(key)) is not None:
+        return Ok(kit)
 
     def kept(side: Side, view: View, /) -> Path:
-        return CACHE / "views" / digest(made if side is Side.OURS else digest(str(reference), str(span), SCENE, str(SAMPLES), str(seed)), side, view)
+        return CACHE / "views" / digest(names[side], side, view, SCENE, root / "flake.lock", str(SAMPLES), str(seed))
 
-    async def one(side: Side, view: View, patches: tuple[Patch, ...], /) -> Outcome[Path]:
-        target = kept(side, view)
-        if (target / "facts.json").exists():
-            return Ok(target)
-        if side is Side.OURS:
-            first = msgspec.structs.replace(patches[0], planes=f"planes-{view}.npz")
-            return await sent(root, commit, Job(steps=steps, patches=(first, *patches[1:])), {f"values/{material.name.replace('/', '-')}.cpp": unit.encode()} if unit else {}, folders, limiter, target)
-        staged, files = CACHE / "references" / digest(str(reference), view, str(seed)), maps_of(reference) if reference is not None else {}
-        staged.mkdir(parents=True, exist_ok=True)
-        cuts = completed(
-            cut(file, staged / f"{at}-{kind}.tif", tuple(numpy.divide(patch.origin, span or 1.0).clip(0.0, 1.0).tolist()), patch.across / (span or patch.across), patch.texels)
-            for at, patch in enumerate(patches)
-            for kind, file in files.items()
-        )
-        mapped = tuple(msgspec.structs.replace(patch, maps={kind: f"{at}-{kind}.tif" for kind in files}, relief=stated.height_scale_m) for at, patch in enumerate(patches))
-        match cuts:
-            case Ok(written):
-                return await sent(root, commit, Job(patches=mapped), {file.name: file.read_bytes() for file in written}, (), limiter, target)
-            case Error(faults):
-                return Error(faults)
+    async def one(side: Side, view: View, /) -> Outcome[Path]:
+        target, patches = kept(side, view), tuple(patch for patch, _ in plan[side, view])
+        match sources[side]:
+            case _ if (target / "facts.json").exists():
+                return Ok(target)
+            case Chain() as chain:
+                whole = msgspec.structs.replace(patches[0], planes=PLANES)
+                files = {f"values/{digest(chain.name)}.cpp": chain.unit.encode()} if chain.unit else {}
+                return await sent(root, commit, Job(steps=chain.steps, patches=(whole, *patches[1:])), files, chain.folders, limiter, target)
+            case Set() as held_set:
+                staged = CACHE / "references" / digest(names[side], view, str(seed))
+                staged.mkdir(parents=True, exist_ok=True)
+                span = held_set.span or 1.0
+                cuts = completed(
+                    cut(file, staged / f"{at}-{kind}.tif", tuple(numpy.divide(patch.origin, span).clip(0.0, 1.0).tolist()), patch.across / span, patch.texels)
+                    for at, patch in enumerate(patches)
+                    for kind, file in maps_of(held_set.folder).items()
+                )
+                mapped = tuple(msgspec.structs.replace(patch, maps={kind: f"{at}-{kind}.tif" for kind in maps_of(held_set.folder)}, relief=held_set.relief) for at, patch in enumerate(patches))
+                match cuts:
+                    case Ok(written):
+                        answer = await sent(root, commit, Job(patches=mapped), {file.name: file.read_bytes() for file in written}, (), limiter, target)
+                        return answer.map(lambda folder: (numpy.savez_compressed(folder / PLANES, **planes_of(staged)), folder)[1])
+                    case Error(faults):
+                        return Error(faults)
 
     async with asyncio.TaskGroup() as group:
-        jobs = {(side, view): group.create_task(one(side, view, tuple(patch for patch, _ in patches))) for side, by_view in plan.items() for view, patches in by_view.items()}
-    frames = tuple((frame, kept(side, view) / frame.file) for side, by_view in plan.items() for view, patches in by_view.items() for _, held_frames in patches for frame in held_frames)
-    kit = Kit(subject=material.name, kind=Kind.MATERIAL, digest=key, source=material.token, route=ROUTE, commit=drawn_at, frames=tuple(frame for frame, _ in frames))
-    return completed(job.result() for job in jobs.values()).bind(lambda _: _assembled(kit, tuple(path for _, path in frames), {side: kept(side, View.ARM) for side in plan if View.ARM in plan[side]}, seed))
+        jobs = tuple(group.create_task(one(side, view)) for side, view in plan)
+    frames = tuple((frame, kept(side, view) / frame.file) for (side, view), patches in plan.items() for _, lit in patches for frame in lit)
+    kit = Kit(subject=material.name, kind=Kind.MATERIAL, digest=key, source=material.token, route=ROUTE, commit=head, frames=tuple(frame for frame, _ in frames))
+    arms = {side: kept(side, View.ARM) for side in sources if (side, View.ARM) in plan}
+    return completed(job.result() for job in jobs).bind(lambda _: assembled(kit, tuple(path for _, path in frames), arms, seed))
 
 
-def _assembled(kit: Kit, paths: tuple[Path, ...], arms: Mapping[Side, Path], seed: int, /) -> Outcome[Kit]:
-    """Joins the frames every sandbox returned into one kit, with the maps of our arm view as its planes and their pictures as its maps view."""
+def planes_of(staged: Path, /) -> Mapping[str, NDArray[numpy.float64]]:
+    """Reads the linear color, roughness and height of the first patch cut from a set, as far as the set holds them."""
+
+    def plane(kind: str, /) -> NDArray[numpy.float64] | None:
+        file = staged / f"0-{kind}.tif"
+        return OpenImageIO.ImageBuf(str(file)).get_pixels(OpenImageIO.DOUBLE) if file.exists() else None
+
+    base, rough, gloss, height = (plane(kind) for kind in ("base", "rough", "gloss", "height"))
+    roughness = rough if rough is not None else None if gloss is None else 1.0 - gloss
+    found = {Channel.COLOR: None if base is None else srgb_eotf(base[..., :3]), Channel.ROUGHNESS: None if roughness is None else roughness[..., 0], Channel.HEIGHT: None if height is None else height[..., 0]}
+    return {channel: held_plane for channel, held_plane in found.items() if held_plane is not None}
+
+
+def assembled(kit: Kit, paths: tuple[Path, ...], arms: Mapping[Side, Path], seed: int, /) -> Outcome[Kit]:
+    """Joins the frames every sandbox returned into one kit, with the middle of each side's arm view as its planes and their pictures as its maps view."""
     kit.folder.mkdir(parents=True, exist_ok=True)
-    facts = tuple(msgspec.json.decode(path.read_bytes()) for path in {path.parent / "facts.json" for path in paths})
-    faults = tuple(dict.fromkeys(fault for fact in facts for patch in fact["patches"] for fault in patch["faults"]))
-    cards = {light: seen for fact in facts for patch in fact["patches"] for light, seen in patch["cards"].items()}
-    uneven = tuple(f"gray card differs between pictures under {light}" for light in {light for fact in facts for patch in fact["patches"] for light, seen in patch["cards"].items() if abs(seen - cards[light]) > 0.01})
-    stored = arms.get(Side.OURS)
-    planes = dict(numpy.load(stored / f"planes-{View.ARM}.npz")) if stored is not None and (stored / f"planes-{View.ARM}.npz").exists() else {}
-    middle = slice(max(0, (planes[Channel.COLOR].shape[0] - PLANE) // 2), max(0, (planes[Channel.COLOR].shape[0] - PLANE) // 2) + PLANE) if planes else slice(0)
-    held_planes = {name: plane[middle, middle] for name, plane in planes.items()}
-    if held_planes:
-        numpy.savez_compressed(kit.folder / f"planes-{Side.OURS}.npz", **held_planes)
-    level = lambda plane: numpy.clip((plane - numpy.percentile(plane, 0.5)) / max(float(numpy.percentile(plane, 99.5) - numpy.percentile(plane, 0.5)), 1e-12), 0.0, 1.0)
-    shown = {Channel.COLOR: lambda plane: srgb_oetf(numpy.clip(plane, 0.0, 1.0)), Channel.ROUGHNESS: lambda plane: numpy.repeat(numpy.clip(plane, 0.0, 1.0)[..., None], 3, -1), Channel.HEIGHT: lambda plane: numpy.repeat(level(plane)[..., None], 3, -1)}
-    maps = tuple((Frame(side=Side.OURS, view=View.MAPS, channel=channel, columns=PLANE, width=View.ARM.shot.across * PLANE / (STILL // 2)), (255.0 * shown[channel](held_planes[channel])).round().astype(numpy.uint8)) for channel in Channel if channel in held_planes)
-    pictures = completed(map(read, paths))
-    whole = msgspec.structs.replace(kit, frames=(*kit.frames, *(frame for frame, _ in maps)), faults=(*faults, *uneven))
-    return pictures.bind(lambda held_pictures: framed(whole, (*held_pictures, *(codes for _, codes in maps)), seed))
+    facts = tuple(msgspec.json.decode(folder.joinpath("facts.json").read_bytes(), type=Facts) for folder in dict.fromkeys(path.parent for path in paths))
+    cards = {light: seen for fact in facts for patch in fact.patches for light, seen in patch.cards.items()}
+    uneven = tuple(f"gray card differs between pictures under {light}" for light in dict.fromkeys(light for fact in facts for patch in fact.patches for light, seen in patch.cards.items() if abs(seen - cards[light]) > CARD))
+    shown = {
+        Channel.COLOR: lambda plane: srgb_oetf(numpy.clip(plane, 0.0, 1.0)),
+        Channel.ROUGHNESS: lambda plane: numpy.repeat(numpy.clip(plane, 0.0, 1.0)[..., None], 3, -1),
+        Channel.HEIGHT: lambda plane: numpy.repeat(numpy.clip((plane - numpy.percentile(plane, 0.5)) / max(float(numpy.ptp(numpy.percentile(plane, (0.5, 99.5)))), 1e-12), 0.0, 1.0)[..., None], 3, -1),
+    }
+
+    def middle(side: Side, folder: Path, /) -> Mapping[Channel, NDArray[numpy.float64]]:
+        stored = {Channel(name): plane for name, plane in numpy.load(folder / PLANES).items()} if (folder / PLANES).exists() else {}
+        held_planes = {channel: plane[tuple(slice((extent - min(extent, PLANE)) // 2, (extent + min(extent, PLANE)) // 2) for extent in plane.shape[:2])] for channel, plane in stored.items()}
+        numpy.savez_compressed(kit.folder / f"planes-{side}.npz", **held_planes)
+        return held_planes
+
+    texel = View.ARM.shot.across / (View.ARM.shot.pixels // 2)
+    maps = tuple(
+        (Frame(side=side, view=View.MAPS, channel=channel, columns=plane.shape[1], width=texel * plane.shape[1]), (255.0 * shown[channel](plane)).round().astype(numpy.uint8))
+        for side, folder in arms.items()
+        for channel, plane in middle(side, folder).items()
+    )
+    whole = msgspec.structs.replace(kit, frames=(*kit.frames, *(frame for frame, _ in maps)), faults=(*dict.fromkeys(fault for fact in facts for patch in fact.patches for fault in patch.faults), *uneven))
+    return completed(map(read, paths)).bind(lambda pictures: framed(whole, (*pictures, *(codes for _, codes in maps)), seed))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ROUTE", "Job", "Patch", "Render", "drawn", "maps_of", "shots"]
+__all__ = ["ROUTE", "Chain", "Job", "Patch", "Render", "Set", "drawn", "maps_of", "shots"]

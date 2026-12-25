@@ -11,6 +11,7 @@ execute_process(
 )
 execute_process(COMMAND "${xcrun}" --sdk macosx --show-sdk-build-version OUTPUT_VARIABLE sdk OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
 string(REGEX MATCH "^[^\n]*" compiler "${compiler}")
+set(metal_toolchain "${sdk} ${compiler}" CACHE INTERNAL "SDK build and Metal compiler that key stored shaders")
 find_program(node node REQUIRED)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -30,7 +31,7 @@ function(compile_metal units includes)
         add_custom_command(
             OUTPUT "${air}"
             COMMAND
-                "${node}" "${CMAKE_SOURCE_DIR}/products/developer/nx/metal/compile.node.ts" "${sdk} ${compiler}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" --config "${config}" "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}"
+                "${node}" "${CMAKE_SOURCE_DIR}/products/developer/nx/metal/compile.node.ts" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" --config "${config}" "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}"
                 ${library_OPTIONS} "$<$<NOT:${debug_info}>:-strip-debug>" "$<LIST:TRANSFORM,$<REMOVE_DUPLICATES:$<PATH:NORMAL_PATH,${includes}>>,PREPEND,-I>"
             DEPENDS "${unit}" "${config}"
             DEPFILE "${air}.d"

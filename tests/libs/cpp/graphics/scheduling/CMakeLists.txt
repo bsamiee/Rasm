@@ -24,7 +24,7 @@ foreach(layout IN ITEMS current moved)
             "-Dinterface_content=[[visible]] void layout_@digest@() {};#pragma once\\n\\nconstexpr unsigned long long ${layout}_digest = 0x@digest@\\;" -P "${digest}"
         COMMAND_ERROR_IS_FATAL ANY
     )
-    configure_file(layouts/noise.metal "${folder}/noise.metal" COPYONLY)
+    configure_file(layouts/noise.metal.in "${folder}/noise.metal" COPYONLY)
     add_library(${PROJECT_NAME}-${layout} INTERFACE)
     target_include_directories(${PROJECT_NAME}-${layout} INTERFACE "${headers}")
     target_metallib(${PROJECT_NAME}-${layout} SOURCES "${folder}/noise.metal" "${folder}/layout.metal" INCLUDE_TARGETS ${PROJECT_NAME}-${layout})

@@ -1,6 +1,7 @@
 """Measures of a kit: our planes against the reference's as multiples of each measure's limit, and what our own picture holds where nothing stands beside it."""
 
 from collections.abc import Mapping
+import math
 from typing import Final
 
 from rasm.mahak.grading import Channel, Value
@@ -35,12 +36,12 @@ def texture(kit: Kit, side: Side, /) -> Texture | None:
 
 
 def measured(kit: Kit, /) -> tuple[Mapping[str, float], Mapping[str, float]]:
-    """Returns each measure as a multiple of its limit, named with the values it speaks to, and the statistics of our own picture."""
+    """Returns each measure as a multiple of its limit, named with the values it speaks to, and the statistics of our own picture, each absent where nothing measured it."""
     made, real = texture(kit, Side.OURS), texture(kit, Side.REFERENCE)
     apart = {} if made is None or real is None else made.against(real)
     own = {} if made is None else {"fine detail": made.fine, "tone range": made.tone, "hue spread": made.hue}
     borrowed = {} if made is None else {f"{name} from color": held.borrowed for name, held in ((Channel.ROUGHNESS, made.gloss), (Channel.HEIGHT, made.relief)) if held is not None}
-    return {f"{measure} ({''.join(GRADES[measure])})": value / measure.limit for measure, value in apart.items()}, {**own, **borrowed}
+    return {f"{measure} ({''.join(GRADES[measure])})": value / measure.limit for measure, value in apart.items()}, {name: value for name, value in {**own, **borrowed}.items() if math.isfinite(value)}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
