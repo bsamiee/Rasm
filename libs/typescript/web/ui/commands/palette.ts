@@ -488,7 +488,7 @@ const Palette = decorate(
                     breadcrumbs: pages.slice(1, page.kind === 'list' ? undefined : -1).map(({ id }, depth) => ({ depth, title: commandsById.get(id)?.label ?? '' })),
                     hasVisibleShortcut: (id: string) => visibleShortcuts.some((visibleShortcut) => visibleShortcut.id === id),
                     trigger: p.part('span', (b) => b.attr('hidden', '').onMount(PaletteTrigger({ shortcut, isInline, isOpen: p.props.open === true, offerIds: registry.offers.map(({ id }) => id), incompleteCommandId: registry.incompleteCommandId }))),
-                    frame: p.part('div', (b) => b.onMount(KeyScope({ scope, ...(!isInline && { active: true, exclusive: true }) }))),
+                    frame: p.part('div', (b) => b.onMount(KeyScope({ scope, ...(!isInline && { active: isOpen, exclusive: true }) }))),
                     field: p.part('input', (b) =>
                         b
                             .ref(FieldRef)

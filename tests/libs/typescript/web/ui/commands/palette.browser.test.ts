@@ -34,6 +34,12 @@ const expectClosed = () => Effect.promise(() => expect.element(palette).not.toBe
 
 const scanPalette = () => Effect.promise(() => scanAccessibility(palette.element())).pipe(Effect.map((found) => found.filter(({ outcome, reasons }) => outcome === 'violations' || !reasons.every((reason) => UNDECIDABLE_REASONS.has(reason)))));
 
+const waitForExit = (popup: Element) =>
+    Effect.promise(async () => {
+        await expect.poll(() => popup.getAnimations().length).toBeGreaterThan(0);
+        await Promise.all(popup.getAnimations().map(({ finished }) => finished));
+    });
+
 const forgetRecentCommands = Effect.sync(() => {
     document.cookie = 'RecentCommands=; path=/; max-age=0';
 });
@@ -264,15 +270,24 @@ it.live(
 );
 
 it.live(
-    'opens again while it is still leaving',
+    'opens again at any moment of its exit, and leaves the keys of the page to the page',
     Effect.fnUntraced(function* () {
-        const { pressShortcut, expectFocus, keyboard } = yield* openDrawing(PaletteCases.page);
-        yield* pressShortcut('k');
-        yield* expectFocus(field);
+        const { mod, pressShortcut, expectFocus, expectStatus, keyboard, openPalette } = yield* openDrawing(PaletteCases.page);
+        yield* openPalette;
         yield* keyboard('save{Escape}{Escape}');
-        yield* pressShortcut('k');
-        yield* expectFocus(field);
+        yield* pressShortcut('s');
+        yield* expectStatus('Log', 'save');
+        yield* openPalette;
         yield* Effect.promise(() => expect.element(field).toHaveValue(''));
+        yield* expectHighlighted('Save drawing');
+        const popup = palette.element();
+        yield* keyboard('{Escape}');
+        yield* waitForExit(popup);
+        assert.isTrue(popup.isConnected);
+        ['keydown', 'keyup'].forEach((type) => {
+            document.body.dispatchEvent(new KeyboardEvent(type, { key: 'k', code: 'KeyK', ctrlKey: mod === 'Control', metaKey: mod === 'Meta', bubbles: true, cancelable: true, composed: true }));
+        });
+        yield* expectFocus(field);
         yield* expectHighlighted('Save drawing');
     }),
 );
