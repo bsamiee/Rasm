@@ -1,75 +1,95 @@
-import { Effect, MutableRef, Number, Queue, Record, Stream } from 'effect';
+import { Array, Effect, MutableRef, Number, Option, Queue, Record, Stream } from 'effect';
 import { HtmlSubscription } from 'effect/ui/html';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const type = 'coordinatespace';
 
-const layoutStep = 1 / 64;
+const layoutStep = 1 / 60;
+
+const stretch = 2 ** 14;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Reading {
-    readonly probed: DOMRect;
-    readonly shape: DOMMatrixReadOnly;
-    readonly rect: DOMRect;
+    readonly transforms: string;
+    readonly asked: DOMRect;
+    readonly linear: DOMMatrixReadOnly;
     readonly map: DOMMatrixReadOnly;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const zoomOf = (node: Element): number => {
-    const root = node.getRootNode();
-    const above = node.assignedSlot ?? node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
-    return globalThis.Number.parseFloat(getComputedStyle(node).zoom) * (above === null ? 1 : zoomOf(above));
+const stylesAround = (node: Element): readonly CSSStyleDeclaration[] =>
+    Array.unfold(
+        Option.some(node),
+        Option.map((element) => {
+            const root = element.getRootNode();
+            return [getComputedStyle(element), Option.fromNullOr(element.assignedSlot ?? element.parentElement ?? (root instanceof ShadowRoot ? root.host : null))] as const;
+        }),
+    );
+
+const transformsOf = ({ transform, rotate, scale, zoom, offset }: CSSStyleDeclaration): string => {
+    const { a, b, c, d } = new DOMMatrixReadOnly(transform);
+    return [a, b, c, d, rotate, scale, zoom, offset].join(' ');
 };
 
-const offsetAt = (node: HTMLElement, clientX: number, clientY: number): { readonly x: number; readonly y: number } => {
+const offsetAt = (node: Element, clientX: number, clientY: number): DOMPointReadOnly => {
+    const { PointerEvent } = node.ownerDocument.defaultView ?? globalThis;
     const event = new PointerEvent(type, { clientX, clientY });
-    const offset = MutableRef.make({ x: 0, y: 0 });
+    const offset = new DOMPoint();
     node.addEventListener(
         type,
         () => {
-            MutableRef.set(offset, { x: event.offsetX, y: event.offsetY });
+            Object.assign(offset, { x: event.offsetX, y: event.offsetY });
         },
         { once: true },
     );
     node.dispatchEvent(event);
-    return MutableRef.get(offset);
+    return offset;
 };
 
-const shapeOf = (node: HTMLElement): DOMMatrixReadOnly => {
-    const { innerWidth, innerHeight } = node.ownerDocument.defaultView ?? globalThis;
-    const style = getComputedStyle(node);
-    const border = Record.map({ left: style.borderLeftWidth, right: style.borderRightWidth, top: style.borderTopWidth }, (width) => globalThis.Number.parseFloat(width));
-    const scrollbar = style.direction === 'rtl' ? Math.round(node.offsetWidth - node.clientWidth - border.left - border.right) : 0;
-    const zoom = zoomOf(node);
+const linearOf = (node: Element, zoom: number): DOMMatrixReadOnly => {
     const origin = offsetAt(node, 0, 0);
-    const right = offsetAt(node, innerWidth, 0);
-    const down = offsetAt(node, 0, innerHeight);
-    return new DOMMatrixReadOnly([(right.x - origin.x) / innerWidth / zoom, (right.y - origin.y) / innerWidth / zoom, (down.x - origin.x) / innerHeight / zoom, (down.y - origin.y) / innerHeight / zoom, node.offsetWidth / 2 - border.left - scrollbar, node.offsetHeight / 2 - border.top]);
+    const right = offsetAt(node, stretch, 0);
+    const down = offsetAt(node, 0, stretch);
+    return new DOMMatrixReadOnly([right.x - origin.x, right.y - origin.y, down.x - origin.x, down.y - origin.y, 0, 0]).scale(1 / (stretch * zoom));
+};
+
+const middleOf = (node: HTMLElement): DOMPointReadOnly => {
+    const { borderLeftWidth, borderRightWidth, borderTopWidth, direction } = getComputedStyle(node);
+    const { left, right, top } = Record.map({ left: borderLeftWidth, right: borderRightWidth, top: borderTopWidth }, (width) => globalThis.Number.parseFloat(width));
+    const untold = direction === 'rtl' ? Math.round(node.offsetWidth - node.clientWidth - left - right) : 0;
+    const scrollbar = Math.ceil(node.clientLeft - left - 1 / 2) || untold;
+    return new DOMPointReadOnly(node.offsetWidth / 2 - left - scrollbar, node.offsetHeight / 2 - top);
 };
 
 const read = (node: HTMLElement, last?: Reading): Reading => {
     const rect = node.getBoundingClientRect();
-    const isSameShape = last !== undefined && Number.max(Math.abs(rect.width - last.probed.width), Math.abs(rect.height - last.probed.height)) < layoutStep;
-    const { probed, shape } = isSameShape ? last : { probed: rect, shape: shapeOf(node) };
-    const isStill = isSameShape && rect.left === last.rect.left && rect.top === last.rect.top;
-    return isStill ? last : { probed, shape, rect, map: shape.translate((rect.left + rect.right) / -2, (rect.top + rect.bottom) / -2) };
+    const styles = stylesAround(node);
+    const transforms = styles.map(transformsOf).join();
+    const isSameShape = last?.transforms === transforms && Math.hypot(rect.width - last.asked.width, rect.height - last.asked.height) < layoutStep;
+    const { asked, linear } = isSameShape ? last : { asked: rect, linear: linearOf(node, Number.multiplyAll(styles.map(({ zoom }) => globalThis.Number.parseFloat(zoom)))) };
+    const { x, y } = middleOf(node);
+    const map = new DOMMatrixReadOnly()
+        .translate(x, y)
+        .multiply(linear)
+        .translate((rect.left + rect.right) / -2, (rect.top + rect.bottom) / -2);
+    return isSameShape && map.e === last.map.e && map.f === last.map.f ? last : { transforms, asked, linear, map };
 };
 
 const frames = Stream.callback<number>(
-    Effect.fnUntraced(function* (queue) {
-        const { listen } = yield* HtmlSubscription.AnimationFrames;
-        yield* Effect.acquireRelease(
-            Effect.sync(() =>
-                listen((time) => {
-                    Queue.offerUnsafe(queue, time);
-                }),
+    (queue) =>
+        HtmlSubscription.AnimationFrames.use(({ listen }) =>
+            Effect.acquireRelease(
+                Effect.sync(() =>
+                    listen((time) => {
+                        Queue.offerUnsafe(queue, time);
+                    }),
+                ),
+                (stop) => Effect.sync(stop),
             ),
-            (stop) => Effect.sync(stop),
-        );
-    }),
+        ),
     { bufferSize: 1, strategy: 'sliding' },
 );
 
