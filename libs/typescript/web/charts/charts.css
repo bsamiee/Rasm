@@ -142,6 +142,23 @@
         &[data-side='end'] { inset-inline-start: min(var(--x, 0) * 100%, 100% - 5em); border-inline-start: 3px solid var(--color, currentcolor); }
 
         &[data-side='start'] { inset-inline-end: min((1 - var(--x, 0)) * 100%, 100% - 5em); border-inline-end: 3px solid var(--color, currentcolor); }
+
+        &[data-trend]::after {
+            display: inline-block;
+            inline-size: 0.65em;
+            block-size: 0.4em;
+            margin-inline-start: var(--space-3xs);
+            content: '';
+            background: var(--color, currentcolor);
+            clip-path: polygon(0 100%, 50% 0, 100% 100%, 80% 100%, 50% 40%, 20% 100%);
+            transition: opacity var(--motion-effects);
+
+            @media (forced-colors: active) { background: CanvasText; }
+        }
+
+        &[data-trend='0']::after { opacity: 0; }
+
+        &[data-trend='-1']::after { rotate: 180deg; }
     }
 
     [data-chart-empty] { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; pointer-events: none; }

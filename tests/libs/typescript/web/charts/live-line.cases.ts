@@ -24,7 +24,7 @@ const LiveLineChart = Chart.live({
     name: 'LiveLineChart',
     recede: true,
     data: Quotes,
-    track: ({ quotes: rows, seconds }) => ({ rows, x: 'at', y: 'price', series: 'market', window: { seconds } }),
+    feed: ({ quotes: rows, seconds }) => ({ rows, x: 'at', y: 'price', series: 'market', window: { seconds }, trend: {} }),
     definition: (_quotes, { theme }, { x, y, rows }) =>
         cartesian([areaY(rows, { x: 'at', y: 'price', y1: y[0], z: 'market', color: 'market', fill: 'url(#fade)', curve }), lineY(rows, { x: 'at', y: 'price', z: 'market', color: 'market', curve })], {
             gradients: [

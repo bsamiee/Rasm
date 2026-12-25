@@ -18,7 +18,6 @@ import { showStates } from '#/scene/states';
 import { textOf } from '#/scene/text';
 import { ChartSound } from '#/sound';
 import { Surface } from '#/surface';
-import type { Track } from '#/track';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -36,10 +35,10 @@ const Rest = Command.make('ChartRest', {}, () => Effect.sleep('250 millis'));
 
 const texts = translate(
     'en',
-    { missing: 'No data', loading: 'Loading', listen: 'Listen', pause: 'Pause updates', resume: 'Resume updates', table: 'Data table', series: 'Series' },
+    { missing: 'No data', loading: 'Loading', listen: 'Listen', pause: 'Pause updates', resume: 'Resume updates', table: 'Data table', series: 'Series', rising: 'rising', falling: 'falling' },
     {
-        ar: { missing: 'لا توجد بيانات', listen: 'استماع', loading: 'جارٍ التحميل', pause: 'إيقاف التحديث', resume: 'متابعة التحديث', table: 'جدول البيانات', series: 'السلاسل' },
-        fa: { missing: 'بدون داده', listen: 'شنیدن', loading: 'در حال بارگذاری', pause: 'توقف به‌روزرسانی', resume: 'ادامه به‌روزرسانی', table: 'جدول داده‌ها', series: 'سری‌ها' },
+        ar: { missing: 'لا توجد بيانات', listen: 'استماع', loading: 'جارٍ التحميل', pause: 'إيقاف التحديث', resume: 'متابعة التحديث', table: 'جدول البيانات', series: 'السلاسل', rising: 'في ارتفاع', falling: 'في انخفاض' },
+        fa: { missing: 'بدون داده', listen: 'شنیدن', loading: 'در حال بارگذاری', pause: 'توقف به‌روزرسانی', resume: 'ادامه به‌روزرسانی', table: 'جدول داده‌ها', series: 'سری‌ها', rising: 'رو به افزایش', falling: 'رو به کاهش' },
     },
 );
 
@@ -156,8 +155,8 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
     { name, data, definition, recede = false, title, value }: Grammar<Data, D, X, Y, Frame>,
     timeline: {
         readonly start: (data: Data) => Option.Option<typeof LiveWindow.State.Type>;
-        readonly advance: (state: typeof LiveWindow.State.Type, data: Data, time: number, environment: Environment) => typeof LiveWindow.State.Type;
-        readonly frame: (state: Option.Option<typeof LiveWindow.State.Type>, data: Data, environment: Environment) => { readonly frame: Frame; readonly latest: Record.ReadonlyRecord<string, { readonly value: number; readonly trend: number }>; readonly extensions: ReadonlySet<unknown> };
+        readonly advance: (state: typeof LiveWindow.State.Type, data: Data, time: number, motion: Pick<Environment, 'transition' | 'moves'> & { readonly paused: boolean }) => typeof LiveWindow.State.Type;
+        readonly frame: (state: Option.Option<typeof LiveWindow.State.Type>, data: Data, environment: Environment) => { readonly frame: Frame; readonly latest: Record.ReadonlyRecord<string, { readonly value: number; readonly trend?: number }>; readonly extensions: ReadonlySet<unknown> };
     },
 ) => {
     const Point = Schema.declare((input): input is ChartPoint<D, X, Y> => Predicate.hasProperty(input, 'datumIndex'));
@@ -170,7 +169,7 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
         Zoomed: { interval: ChartInspection.Interval },
     });
     const Props = Schema.Struct({ data: data.pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'rows come from the page'), encode: SchemaGetter.succeed(null) })), ...Options });
-    const Model = Schema.Struct({ ...State.fields, leaving: Schema.Option(data) });
+    const Model = Schema.Struct({ ...State.fields, leaving: Schema.Option(data), held: Schema.Option(data) });
     const Message = UiSchema.TaggedEnum({ ...messages, Changed: { previous: data }, Rested: { change: Schema.Int }, Left: { change: Schema.Int } });
 
     const compile = Function.memoize((environment: Environment) =>
@@ -187,7 +186,7 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
     );
     const unbounded = Function.memoize((environment: Environment) => ({ ...environment, budget: Number.Number.POSITIVE_INFINITY }));
     const drawn = ({ props, model, reads }: { readonly props: typeof Props.Type; readonly model: typeof Model.Type; readonly reads: { readonly environment: Environment } }) => {
-        const compiled = compile(model.vector ? unbounded(reads.environment) : reads.environment)(props.data)(model.layout)(model.live);
+        const compiled = compile(model.vector ? unbounded(reads.environment) : reads.environment)(Option.getOrElse(model.held, () => props.data))(model.layout)(model.live);
         const target = props.inspected === undefined ? model.inspected : props.inspected;
         return { ...compiled, target, reading: Option.flatMap(Option.fromNullOr(target), (at) => compiled.inspection.locate(at)) };
     };
@@ -202,6 +201,7 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
                 opened: 0,
                 rests: true,
                 leaving: Option.none(),
+                held: Option.none(),
                 pointer: null,
                 inspected: null,
                 source: 'pointer',
@@ -216,12 +216,11 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
                 tabled: false,
             }) as const,
         subscriptions: ({ model: { live, layout, paused, shown }, props }) =>
-            shown && !(props.paused ?? paused)
-                ? live.pipe(
-                      Option.map(({ pace, span }) => Subscription.make('ChartFrames', { moving: 0, scrolling: Math.exp(span.to) / layout.width / devicePixelRatio, stepping: 1000 }[pace], (interval) => frames(interval).pipe(Stream.map((time) => Message.Ticked({ time }))))),
-                      Option.toArray,
-                  )
-                : [],
+            live.pipe(
+                Option.filter(({ pace }) => shown && !(pace === 'resting' && (props.paused ?? paused))),
+                Option.map(({ pace, span }) => Subscription.make('ChartFrames', (props.paused ?? paused) ? 0 : { moving: 0, resting: 0, scrolling: Math.exp(span.to) / layout.width / devicePixelRatio, stepping: 1000 }[pace], (interval) => frames(interval).pipe(Stream.map((time) => Message.Ticked({ time }))))),
+                Option.toArray,
+            ),
         update: ($, message) => {
             const { scene, inspection, target: held, reading } = drawn($);
             const { brush, selection = {}, zoom } = $.props;
@@ -285,7 +284,11 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
                 Tabled: ({ open }) => $.evolve({ tabled: open }),
                 Silenced: () => $.evolve({ sounding: false }),
                 Listened: () => ($.model.sounding ? $.evolve({ sounding: false }).run(Command.interrupt(ChartSound)) : $.evolve({ sounding: true }).run(Command.map(ChartSound.make({ lines: linesOf(drawn($)) }), () => Message.Silenced()))),
-                Ticked: ({ time }) => ($.model.pointer === null || $.model.pinned ? $ : show(inspection.at($.model.pointer))).evolve({ live: Option.map($.model.live, (state) => timeline.advance(state, $.props.data, time, $.reads.environment)) }),
+                Ticked: ({ time }) => {
+                    const paused = $.props.paused ?? $.model.paused;
+                    const live = Option.map($.model.live, (state) => timeline.advance(state, $.props.data, time, { ...$.reads.environment, paused }));
+                    return ($.model.pointer === null || $.model.pinned ? $ : show(inspection.at($.model.pointer))).evolve({ live, held: paused ? Option.some($.props.data) : Option.none() });
+                },
             });
         },
         parts: (p, model) => {
@@ -337,7 +340,11 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
                         'aria-valuemin': '0',
                         'aria-valuemax': `${Math.max(0, stops.length - 1)}`,
                         'aria-valuenow': `${Math.max(0, position)}`,
-                        'aria-valuetext': Option.match(spoken, { onNone: () => nothing, onSome: ({ title: heading, rows }) => `${heading}: ${format.list(rows.length === 0 ? [nothing] : rows.map((row) => `${row.series} ${row.value}`.trim()))}` }),
+                        'aria-valuetext': Option.match(spoken, {
+                            onNone: () => nothing,
+                            onSome: ({ title: heading, rows }) =>
+                                `${heading}: ${format.list(rows.length === 0 ? [nothing] : rows.map((row) => [row.series, row.value, position === stops.length - 1 ? { [-1]: words.falling, 0: '', 1: words.rising }[heads[row.point.group === null ? '' : String(row.point.group)]?.trend ?? 0] : ''].filter((part) => part !== '').join(' ')))}`,
+                        }),
                         'data-chart-surface': '',
                     })
                     .onMount(Surface({ axes: brush ?? (zoom === undefined ? axis : 'xy'), zoom: zoom === undefined ? null : { ...Struct.omit(zoom, ['axes']), pan: brush === undefined } }))
@@ -444,7 +451,7 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
                         ...latest.map((edge) =>
                             h.span
                                 .key(edge.series)
-                                .attrs({ 'aria-hidden': 'true', 'data-chart-latest': '', 'data-trend': `${Math.sign(edge.trend)}`, ...place(edge, 'right') })
+                                .attrs({ 'aria-hidden': 'true', 'data-chart-latest': '', 'data-trend': edge.trend === undefined ? undefined : `${edge.trend}`, ...place(edge, 'right') })
                                 .children(edge.text),
                         ),
                         tooltip(h.div).children(
@@ -465,11 +472,11 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
 
 const Chart = {
     of: <Data extends object, D, X extends ChartValue, Y extends ChartValue>(grammar: Grammar<Data, D, X, Y, null>) => make(grammar, { start: () => Option.none(), advance: Function.identity, frame: () => ({ frame: null, latest: {}, extensions: new Set() }) }),
-    live: <Data extends object, Row, D, X extends ChartValue, Y extends ChartValue>({ track, ...grammar }: Grammar<Data, D, X, Y, ReturnType<LiveWindow<Row>['frame']>> & { readonly track: (data: Data) => Track<Row> }) => {
-        const liveOf = Function.memoize((data: Data) => new LiveWindow(track(data)));
+    live: <Data extends object, Row, D, X extends ChartValue, Y extends ChartValue>({ feed, ...grammar }: Grammar<Data, D, X, Y, ReturnType<LiveWindow<Row>['frame']>> & { readonly feed: (data: Data) => ConstructorParameters<typeof LiveWindow<Row>>[0] }) => {
+        const liveOf = Function.memoize((data: Data) => new LiveWindow(feed(data)));
         return make(grammar, {
             start: (data) => Option.some(liveOf(data).start()),
-            advance: (state, data, time, environment) => liveOf(data).advance(state, time, environment),
+            advance: (state, data, time, { paused, ...motion }) => (paused ? LiveWindow.pause(state, time) : liveOf(data).advance(state, time, motion)),
             frame: (state, data, { transition }) => {
                 const frame = liveOf(data).frame(Option.getOrThrow(state), transition);
                 return { frame, latest: frame.latest, extensions: frame.extensions };

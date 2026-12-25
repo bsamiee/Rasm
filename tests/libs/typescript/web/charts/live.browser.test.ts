@@ -166,3 +166,17 @@ it.effect(
         assert.notStrictEqual(line(), drawn);
     }),
 );
+
+it.effect(
+    'says where the newest reading is heading, beside it and aloud, and says it of no earlier one',
+    Effect.fnUntraced(function* () {
+        const { container, keys, surface } = yield* drawChart(LiveLineCases.paused);
+        const badge = yield* Effect.fromNullishOr(container.querySelector('[data-chart-latest]'));
+        assert.strictEqual(getComputedStyle(badge, '::after').opacity, '1');
+        assert.match(surface.getAttribute('aria-valuetext') ?? '', / rising$/v);
+        surface.focus();
+        yield* keys('{Home}');
+
+        assert.notMatch(surface.getAttribute('aria-valuetext') ?? '', /falling|rising/v);
+    }),
+);
