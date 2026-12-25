@@ -44,6 +44,7 @@ const bundle = files({
 
 const TreemapCases = Case.make(examplePage('Treemap', Files, TreemapChart), {
     bundle: { props: { data: { rows: bundle }, label: 'Kilobytes by file' } },
+    changed: { props: { data: { rows: files({ 'app/added.js': 60, 'app/removed.js': -20, 'icons.svg': 40 }) }, label: 'Kilobytes added by file' } },
     level: { props: { data: { rows: bundle, levels: 1 }, label: 'Kilobytes by folder' } },
     opened: { props: { data: { rows: bundle, root: '/vendor' }, label: 'Kilobytes by file' } },
     persian: { props: { data: { rows: files({ 'فروش/تهران/حضوری': 420, 'فروش/تهران/اینترنتی': 310, 'فروش/اصفهان/حضوری': 150, 'فروش/شیراز/اینترنتی': 90, 'خدمات/نصب': 210, 'خدمات/تعمیر': 130, 'خدمات/مشاوره': 40, پژوهش: 120 }) }, label: 'درآمد', locale: new Intl.Locale('fa') } },

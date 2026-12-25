@@ -169,8 +169,8 @@ const fitPolar = <D, X extends ChartValue, Y extends ChartValue, SX extends Char
         const outlined = (side: number) => {
             const { nodes, points = [] } = drawAt(side, [0, 0]);
             const pointsByKey = new Map(points.map((point) => [point.key, point]));
-            const leaves = leavesOf(nodes).map(({ node, offset: [dx, dy] }) => ({ node, outline: outlineOf(node, side, (own) => measureLabel(layout, own)).map(([x, y]) => [x + dx, y + dy] as const) }));
-            const slices = leaves.flatMap(({ node, outline }) => (node.kind === 'area' ? Array.fromNullishOr(pointsByKey.get(node.interaction?.point?.key ?? '')).map((point) => ({ point, sector: sectorOf(outline) })) : []));
+            const leaves = leavesOf(nodes).map(({ node, offset: [dx, dy] }) => ({ node, arc: node.kind === 'area' ? node.points.map(([x, y]) => [x + dx, y + dy] as const) : [], outline: outlineOf(node, side, (own) => measureLabel(layout, own)).map(([x, y]) => [x + dx, y + dy] as const) }));
+            const slices = leaves.flatMap(({ node, arc, outline }) => (node.kind === 'area' ? Array.fromNullishOr(pointsByKey.get(node.interaction?.point?.key ?? '')).map((point) => ({ point, sector: sectorOf(outline), arc: sectorOf(arc) })) : []));
             return { leaves, slices };
         };
 
@@ -185,7 +185,7 @@ const fitPolar = <D, X extends ChartValue, Y extends ChartValue, SX extends Char
             const above = (chart.height - (shape.bottom - shape.top)) / 2 - shape.top;
             const reach = Number.ReducerMax.combineAll([0, ...slices.map(({ sector }) => sector.outer)]);
             const sliceLabels = slices
-                .filter(({ sector }) => sector.half * sector.outer > ALIKE)
+                .filter(({ arc: { half, outer } }) => half * outer > ALIKE)
                 .map(({ point, sector }) => {
                     const covered = slices.some((other) => covers(sector, other.sector));
                     const chord = 2 * Math.sqrt(Number.max(0, sector.outer ** 2 - (sector.center + fontSize) ** 2));
@@ -237,7 +237,7 @@ const fitPolar = <D, X extends ChartValue, Y extends ChartValue, SX extends Char
             onSome: ({ side, slices, sliceLabels, beside, center }) => {
                 const scene = drawAt(side, center);
                 const toChart = ([x, y]: Place): Place => [center[0] + x, center[1] + y];
-                const sectors = new Map(slices.map(({ point, sector }) => [point.key, sector]));
+                const sectors = new Map(slices.map(({ point, arc }) => [point.key, arc]));
                 const places = walkOf((scene.points ?? []).map((point) => ({ point, key: point.key, series: `${point.markId} ${point.group}`, sector: sectors.get(point.key) ?? sectorOf([[point.x - center[0], point.y - center[1]]]) })));
                 const points = new Map(places.map(({ point, steps }) => [point.key, { ...point, ...(point.group === null && { groupLabel: name(point.datum) }), xValue: name(point.datum), yValue: value(point.datum), steps }] as const));
                 const labelOf = (point: ChartPoint, [x, y]: Place, text: string, style: SceneLabel['style'], shape: Pick<SceneLabel, 'anchor' | 'rotate'>): SceneLabel => ({

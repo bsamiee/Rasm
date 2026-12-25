@@ -310,13 +310,20 @@ it.live(
     }),
 );
 
-it.live(
-    'keeps the rings of teams when the number of one is below zero',
-    Effect.fnUntraced(function* () {
-        const { keys, surface } = yield* drawChart(SunburstCases.corrected);
+it.live.each([
+    { parts: 'rings', drawn: drawChart(SunburstCases.corrected), unseen: 'Moved', rows: ['Finance5', 'Design5', 'ProductDesign8', 'MovedDesign-3'], names: '{End}{ArrowLeft}', reading: 'Moved: Design -3' },
+    { parts: 'tiles', drawn: drawChart(TreemapCases.changed), unseen: 'removed.js', rows: ['app40', 'icons.svg40', 'app / added.jsapp60', 'app / removed.jsapp-20'], names: '{Home}{ArrowDown}{ArrowRight}', reading: 'app / removed.js: app -20' },
+])(
+    'lists and speaks an amount below zero in $parts, and draws nothing for it',
+    Effect.fnUntraced(function* ({ drawn, unseen, rows, names, reading }) {
+        const { act, container, keys, surface } = yield* drawn;
+        const texts = (parts: string) => [...container.querySelectorAll(parts)].map(({ textContent }) => textContent);
+        yield* act(() => userEvent.click(container.querySelector('summary') ?? container));
         surface.focus();
-        yield* keys('{Home}{ArrowRight}');
+        yield* keys(names);
 
-        assert.strictEqual(surface.getAttribute('aria-valuetext'), 'Design: 8');
+        assert.sameMembers(texts('tbody tr'), rows);
+        assert.strictEqual(surface.getAttribute('aria-valuetext'), reading);
+        assert.isEmpty(texts('[part~=Chart-marks] text').filter((text) => text.includes(unseen)));
     }),
 );

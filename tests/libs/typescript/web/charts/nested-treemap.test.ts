@@ -28,11 +28,13 @@ it.prop('keeps each box in its branch and each name whole in its own box', { row
     const boxes = boxesOf(compiled);
     const labels = compiled.leaves.flatMap(({ node }) => (node.kind === 'label' && node.pointOwner !== undefined ? [{ key: node.pointOwner.key, x: node.x, y: node.y, right: node.x + node.text.length * 7.2, bottom: node.y + 12 }] : []));
 
-    compiled.scene.points.forEach(({ key, datum }) => {
-        const own = boxes.get(key);
-        const [parent] = datum.ancestorIds.flatMap((id) => Array.fromNullishOr(boxes.get(`treemap-0:${id}`)));
-        assert.isTrue(own !== undefined && (parent === undefined || (own.x >= parent.x && own.y >= parent.y && own.x + own.width <= parent.x + parent.width && own.y + own.height <= parent.y + parent.height)));
-    });
+    compiled.scene.points
+        .filter(({ key }) => boxes.has(key))
+        .forEach(({ key, datum }) => {
+            const own = boxes.get(key);
+            const [parent] = datum.ancestorIds.flatMap((id) => Array.fromNullishOr(boxes.get(`treemap-0:${id}`)));
+            assert.isTrue(own !== undefined && (parent === undefined || (own.x >= parent.x && own.y >= parent.y && own.x + own.width <= parent.x + parent.width && own.y + own.height <= parent.y + parent.height)));
+        });
     labels.forEach(({ key, x, y, right, bottom }) => {
         const box = boxes.get(key);
         assert.isTrue(box !== undefined && x >= box.x && y >= box.y && right <= box.x + box.width + 1e-6 && bottom <= box.y + box.height + 1e-6);
@@ -106,9 +108,10 @@ it('gives no room to an amount below zero, and none of the room of others', () =
     assert.deepStrictEqual(
         Array.map(scene.points, ({ xValue, yValue }) => [xValue, yValue]),
         [
-            ['app', 60],
+            ['app', 40],
             ['icons', 40],
             ['app / home', 60],
+            ['app / refunds', -20],
         ],
     );
 });
