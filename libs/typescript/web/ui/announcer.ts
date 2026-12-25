@@ -23,6 +23,16 @@ const Message = UiSchema.TaggedEnum({ Announced: { announcement: Announcement },
 
 const decode = Schema.decodeUnknownOption(Schema.toType(Announcement));
 
+const untilVisible = Stream.suspend(() =>
+    Stream.concat(
+        Stream.succeed(document.visibilityState),
+        Stream.map(Stream.fromEventListener(document, 'visibilitychange'), () => document.visibilityState),
+    ),
+).pipe(
+    Stream.filter((visibility) => visibility === 'visible'),
+    Stream.runHead,
+);
+
 const Say = Command.make('Announcer.Say', { args: Announcement.fields }, (detail) =>
     Effect.sync(() => !globalThis.dispatchEvent(new CustomEvent(eventType, { detail, cancelable: true }))).pipe(Effect.repeat({ until: (isReceived) => isReceived, schedule: Schedule.spaced(retryInterval), times: Duration.toMillis(lifetime) / Duration.toMillis(retryInterval) }), Effect.as(Component.noop)),
 );
@@ -43,7 +53,7 @@ const Announcer = Object.assign(
                             const controller = new AbortController();
                             const onAnnounce = (event: Event) => {
                                 event.preventDefault();
-                                const announcement = document.visibilityState === 'visible' && event instanceof CustomEvent ? decode(event.detail) : Option.none();
+                                const announcement = event instanceof CustomEvent ? decode(event.detail) : Option.none();
                                 Option.map(announcement, (received) => Queue.offerUnsafe(queue, Message.Announced({ announcement: received })));
                             };
                             globalThis.addEventListener(eventType, onAnnounce, { signal: controller.signal });
@@ -51,7 +61,7 @@ const Announcer = Object.assign(
                         }),
                         (controller) => Effect.sync(() => controller.abort()),
                     ),
-                ),
+                ).pipe(Stream.mapEffect((message) => Effect.as(untilVisible, message))),
             ),
         ],
         update: {

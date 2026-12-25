@@ -59,6 +59,24 @@ it.effect(
     }),
 );
 
+it.live(
+    'keeps a refused choice, and says so, while the windows of the page hear of it and another choice is stored',
+    Effect.fnUntraced(function* () {
+        yield* forgetCookies;
+        const { atom } = Preference.of('Note', { schema: Schema.String, initial: '', sync: true });
+        const visit = AtomRegistry.make();
+        visit.mount(atom);
+        const long = 'n'.repeat(5000);
+        visit.set(atom, () => 'short');
+        visit.set(atom, () => long);
+        yield* Effect.sleep('100 millis');
+        assert.strictEqual(visit.get(atom), long);
+        visit.set(Width.atom, () => 312);
+
+        assert.deepStrictEqual([visit.get(atom), visit.get(Width.atom), Option.map(visit.get(Preference.refusal.atom), ({ subject }) => subject)], [long, 312, Option.some('Note')]);
+    }),
+);
+
 it.live.each([
     { storage: 'a cookie', store: undefined },
     { storage: 'a store', store: localStore },

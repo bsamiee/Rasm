@@ -29,7 +29,7 @@ const AppearancePreference = Object.assign(
         init: () => null,
         update: ($) => $.model,
         subscriptions: () => [Subscription.make('AppearancePreference.Bar', Atom.toStream(shared.atom).pipe(Stream.tap(paintBar), Stream.drain))],
-        head: ({ reads }): readonly HtmlHead.Style[] => [HtmlHead.style(`:root { color-scheme: ${reads.scheme}; }`, { key: 'Appearance' })],
+        head: ({ reads }): readonly HtmlHead.Style[] => [HtmlHead.style(`@media screen { :root { color-scheme: ${reads.scheme}; } }`, { key: 'Appearance' })],
         view: (h) => h.slots.content,
     }),
     { Scheme, shared },

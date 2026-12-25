@@ -78,6 +78,8 @@
         border-radius: var(--radius-pill);
 
         &[data-shape='dot'] { inline-size: 0.5em; min-inline-size: 0; block-size: 0.5em; padding: 0; background: var(--tone-fill); }
+
+        @media (forced-colors: active) { &[data-shape='dot'] { background: CanvasText; } }
     }
 
     [part~='item'] {

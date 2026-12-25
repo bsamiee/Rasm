@@ -1,4 +1,4 @@
-import { Array, Duration, Effect, type Layer, Option, Record, Result, Schema } from 'effect';
+import { Array, Duration, Effect, Function, type Layer, Option, Record, Result, Schema } from 'effect';
 import { Cookies, type HttpServerRequest } from 'effect/http';
 import { KeyValueStore } from 'effect/persistence';
 import { AsyncResult, Atom } from 'effect/reactivity';
@@ -8,6 +8,13 @@ import { UiError } from '#/errors';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const maxAge = Duration.days(400);
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Outcome {
+    readonly name: string;
+    readonly failure: Option.Option<UiError>;
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -47,7 +54,12 @@ const withLock =
 
 const cookies = Atom.writable(readCookies, (context, current: Readonly<Record<string, string>>) => context.setSelf(current)).pipe(Atom.keepAlive);
 
-const refusal = Atom.make(Option.none<UiError>()).pipe(Atom.keepAlive);
+const unsaved = Atom.make<Readonly<Record<string, string>>>({}).pipe(Atom.keepAlive);
+
+const refusal: Atom.Writable<Option.Option<UiError>, Outcome> = Atom.writable(
+    (): Option.Option<UiError> => Option.none(),
+    (context, { name, failure }: Outcome) => context.setSelf(Option.orElse(failure, () => Option.filter(context.get(refusal), ({ subject }) => subject !== name))),
+).pipe(Atom.keepAlive);
 
 const syncWindows = (name: string, source: Atom.Atom<unknown>) =>
     Atom.make((get) =>
@@ -69,15 +81,15 @@ const cookiePreference = <A, I>(name: string, schema: Schema.Codec<A, I>, initia
     return {
         source: cookies,
         value: Atom.writable(
-            (get) => decodeCookie(get(cookies)),
+            (get) => decodeCookie({ ...get(cookies), ...get(unsaved) }),
             (context, update: (current: A) => A) => {
-                const sessionCookies = context.get(cookies);
-                const isRefused = Option.exists(context.get(refusal), ({ subject }) => subject === name);
-                const latest = isRefused ? sessionCookies : { ...sessionCookies, ...readCookies() };
-                const text = encode(update(decodeCookie(latest)));
-                context.set(cookies, { ...latest, [name]: text });
-                context.set(refusal, writeCookie(name, text));
-                notifyWindows(name);
+                const sessionValues = context.get(unsaved);
+                const text = encode(update(decodeCookie({ ...context.get(cookies), ...readCookies(), ...sessionValues })));
+                const failure = writeCookie(name, text);
+                context.set(unsaved, Option.match(failure, { onNone: () => Record.remove(sessionValues, name), onSome: () => ({ ...sessionValues, [name]: text }) }));
+                context.set(cookies, { ...context.get(cookies), ...readCookies() });
+                context.set(refusal, { name, failure });
+                Option.match(failure, { onNone: () => notifyWindows(name), onSome: Function.constVoid });
             },
         ),
     };
@@ -97,7 +109,7 @@ const storedPreference = <A, I>(name: string, schema: Schema.Codec<A, I>, initia
                     Effect.result,
                     Effect.tap((result) =>
                         Effect.sync(() => {
-                            get.set(refusal, Result.getFailure(result));
+                            get.set(refusal, { name, failure: Result.getFailure(result) });
                             get.refresh(source);
                             notifyWindows(name);
                         }),

@@ -89,17 +89,56 @@ it.effect(
     }),
 );
 
-it.effect(
-    'turns glass opaque for a person who asks for more contrast',
-    Effect.fnUntraced(function* () {
+it.effect.each([
+    { person: 'a person who asks for more contrast', features: { contrast: 'more' } },
+    { person: 'a person whose system sets the colors', features: { forcedColors: 'active' } },
+] as const)(
+    'turns glass opaque for $person',
+    Effect.fnUntraced(function* ({ features }) {
         yield* attachTheme({ material: { backdrops: ['black', 'white'] } });
         const findPart = yield* attachMarkup("<div part='card' data-variant='glass'></div><div part='stack' data-variant='elevated'></div>");
         const glass = getComputedStyle(findPart('card'));
         assert.match(glass.backdropFilter, /^blur\(24px\)/v);
 
-        yield* emulateMedia({ contrast: 'more' });
+        yield* emulateMedia(features);
 
         assert.deepStrictEqual([glass.backdropFilter, glass.backgroundImage, glass.backgroundColor], ['none', 'none', getComputedStyle(findPart('stack')).backgroundColor]);
+    }),
+);
+
+it.effect(
+    'keeps the dot of a status in sight where the system sets the colors',
+    Effect.fnUntraced(function* () {
+        yield* attachTheme({});
+        const findPart = yield* attachMarkup("<div part='card' data-variant='elevated'><i part='badge' data-shape='dot' data-tone='danger'></i></div>");
+        yield* emulateMedia({ forcedColors: 'active' });
+
+        assert.notStrictEqual(getComputedStyle(findPart('badge')).backgroundColor, getComputedStyle(findPart('card')).backgroundColor);
+    }),
+);
+
+it.effect(
+    'leaves the joined letters of a Persian region together, and spaces the Latin heading beside it',
+    Effect.fnUntraced(function* () {
+        yield* attachTheme({});
+        const [latin, persian] = yield* Effect.all([attachMarkup("<h2 part='display'>Plan</h2>"), attachMarkup("<div lang='fa' dir='rtl'><h2 part='display'>نقشه</h2></div>")]);
+        const spacing = (findPart: typeof latin) => Number.parseFloat(getComputedStyle(findPart('display')).letterSpacing) || 0;
+
+        assert.deepStrictEqual([spacing(latin) < 0, spacing(persian)], [true, 0]);
+    }),
+);
+
+it.effect(
+    'prints a dark region in light colors',
+    Effect.fnUntraced(function* () {
+        yield* attachTheme({});
+        const findPart = yield* attachMarkup("<div part='card' data-scheme='dark'></div>");
+        const region = getComputedStyle(findPart('card'));
+        assert.strictEqual(region.colorScheme, 'dark');
+
+        yield* emulateMedia({ media: 'print' });
+
+        assert.strictEqual(region.colorScheme, 'light');
     }),
 );
 
