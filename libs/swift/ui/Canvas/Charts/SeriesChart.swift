@@ -390,7 +390,7 @@ private struct SeriesChartMarksView<Position: Plottable & Sendable>: View where 
         let x: PlottableProjection<SeriesChartModel<Position>.Observation, Position.PrimitivePlottable> = .value(positionLabel, \.position)
         let y: PlottableProjection<SeriesChartModel<Position>.Observation, Double> = .value(valueLabel, \.value)
         let series: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(seriesLabel, \.series)
-        let dash = StrokeStyle(lineWidth: chartStyle.guideLineWidth, dash: chartStyle.guideDashPattern ?? [theme.spacing.xxs, theme.spacing.xxs])
+        let dash = StrokeStyle(lineWidth: chartStyle.guideLineWidth, dash: chartStyle.guideDashPattern?.visible ?? [theme.spacing.xxs, theme.spacing.xxs])
         Chart {
             ForEach(domainGuides, id: \.self) { guide in
                 let position = PlottableValue.value(positionLabel, guide)
@@ -450,7 +450,7 @@ private struct SeriesChartMarksView<Position: Plottable & Sendable>: View where 
         let cues = differentiate && !chartStyle.seriesDashPatterns.isEmpty ? chartStyle.seriesDashPatterns : [[]]
         ForEach(Array(zip(model.labels.keys, cues.cycled())), id: \.0) { seriesID, cue in
             let own = model.seriesStyles[seriesID]
-            let stroke = StrokeStyle(lineWidth: own?.lineWidth ?? chartStyle.lineWidth, dash: own?.dash ?? cue)
+            let stroke = StrokeStyle(lineWidth: own?.lineWidth ?? chartStyle.lineWidth, dash: (own?.dash ?? cue).visible)
             LinePlot(groups[seriesID, default: []], x: x, y: y, series: run).foregroundStyle(by: series).lineStyle(stroke).interpolationMethod(interpolation)
         }
     }

@@ -56,6 +56,8 @@ extension ChartSeriesStyle.Symbol {
         public var legendSwatchCornerRatio: CGFloat = 0.25
         public var intensityStops: [Double] = [0, 0.25, 0.5, 0.75, 1]
 
+        var fillRatio: Double { min(max(0, cellFillRatio), 1) }
+
         var usableStops: [Double] {
             let stops = intensityStops.filter(\.isFinite).map { min(max($0, 0), 1) }
             return stops.isEmpty ? Self.standard.intensityStops : stops
