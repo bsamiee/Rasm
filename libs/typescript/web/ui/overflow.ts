@@ -101,11 +101,12 @@ const OverflowMount = Mount.makeStream('Overflow', { args: { options: Options } 
                     watched()
                         .map((element) => element.getBoundingClientRect())
                         .map(({ width, height }) => [width, height]);
-                const resizeObserver = new ResizeObserver(() => {
+                const resizeObserver = new ResizeObserver((entries) => {
                     const before = measure();
-                    Queue.offerUnsafe(queue, apply(options));
+                    const applications = entries.every(({ target }) => target.parentElement === node) ? [] : [apply(options)];
+                    Queue.offerAllUnsafe(queue, applications);
                     [observeChildren]
-                        .filter(() => !Equal.equals(before, measure()))
+                        .filter(() => applications.length === 0 || !Equal.equals(before, measure()))
                         .forEach((observe) => {
                             resizeObserver.disconnect();
                             MutableRef.set(frame, requestAnimationFrame(observe));
