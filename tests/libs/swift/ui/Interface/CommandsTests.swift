@@ -81,6 +81,19 @@ struct CommandsTests {
         expectNoDifference(logicalCollisions.first?.conflictingCommand, "duplicateLogical")
     }
 
+    @MainActor @Test func commandIsLabeledWithTheShortcutThatRunsIt() throws {
+        let (space, tab) = (
+            try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: [.command])), try #require(PhysicalShortcut(keyCodes: [Key.Special.tab.codes.key], modifiers: [.command]))
+        )
+        let commands = [
+            Command("find", "Find", shortcut: KeyboardShortcut("k", modifiers: .command)) {}, Command("link", "Add Link", shortcut: KeyboardShortcut("k", modifiers: .command)) {},
+            Command("open", "Open", physicalShortcut: space) {}, Command("look", "Quick Look", physicalShortcut: space, physicalAliases: [tab]) {}, Command("play", "Play", physicalShortcut: space) {}
+        ]
+        let inventory = CommandInventory(commands)
+        let labels = [KeyboardShortcut("k", modifiers: .command)].map { ShortcutDisplayFormatter.format($0) } + [space, tab].map { ShortcutDisplayFormatter.format($0) }
+        expectNoDifference(commands.map(inventory.shortcutLabel), [labels[0], nil, labels[1], labels[2], nil])
+    }
+
     @Test func commandInventorySearchAndRecentsRankDeterministically() {
         let commands: [Command] = [
             Command("format", "Format Document", keywords: ["pretty"], action: {}), Command("find", "Find in Files", subtitle: "Workspace Search", action: {}),

@@ -194,6 +194,13 @@ struct CommandInventory: Sendable {
         command.presentation.shortcut.flatMap { shortcut in logical[LogicalChord(key: shortcut.key, modifiers: shortcut.modifiers)] == command.id ? shortcut : nil }
     }
 
+    @MainActor func shortcutLabel(for command: Command) -> String? {
+        let presentation = command.presentation
+        let chords = ([presentation.physicalShortcut].compactMap(\.self) + presentation.physicalAliases).lazy
+        return shortcut(for: command).map { ShortcutDisplayFormatter.format($0) }
+            ?? chords.first { chord in self.command(matching: chord, requiringSideGain: nil)?.id == command.id }.map { ShortcutDisplayFormatter.format($0) }
+    }
+
     // --- [DISCOVERY]
 
     func results(query: String, recent: [CommandID] = [], recentLimit: Int? = nil, limit: Int? = nil, locale: Locale = .current, including: (Command) -> Bool = { _ in true }) -> [Command] {

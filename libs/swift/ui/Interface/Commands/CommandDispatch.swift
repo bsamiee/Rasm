@@ -767,7 +767,7 @@ private struct CommandControl: View {
             case .running: Text("In progress", bundle: .module)
             case .idle, .succeeded, .failed: nil
             }
-        let shortcut = presentation.shortcutLabel
+        let shortcut = center.inventory.shortcutLabel(for: command)
         return Button(role: presentation.role) {
             let current = center.routes[id] == route && (!isMenu || KeyWindowCommands.shared.owner(of: id) === center) ? center : nil
             _ = current?.submitFromWindow(id)

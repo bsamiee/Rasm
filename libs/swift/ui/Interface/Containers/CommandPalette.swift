@@ -80,11 +80,14 @@ private struct WindowCommandPalette: ViewModifier {
                 let chosen: CommandID? = await overlays?.present(palette) { choose in
                     center.map { CommandPaletteView(center: $0, configuration: configuration, onSelect: { choose($0) }, onDismiss: { choose.presentation.dismiss() }) }
                 }
-                chosen.map { id in center?.submit(id) }
+                switch (chosen, center) {
+                case (let id?, let center?): center.submit(id)
+                case (nil, _), (_, nil): break
+                }
             }
         }.environment(\.commandCenter, center).onChange(of: windowObserver.map(ObjectIdentifier.init), initial: true) { dispatch.attach(to: windowObserver?.window, center: center) }.onChange(
             of: installation, initial: true
-        ) {
+        ) { [overlays] in
             center.onFailure =
                 configuration.onFailure ?? { [weak overlays] error in
                     overlays?.presentHUD(LocalizedStringResource("Command Failed", bundle: .module), subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle")
@@ -130,7 +133,7 @@ struct CommandPaletteView: View {
 
     private func commandRow(_ command: Command, isSelected: Bool, isHighlighted: Bool) -> some View {
         let presentation = command.presentation
-        let badge = presentation.shortcutLabel
+        let badge = center.inventory.shortcutLabel(for: command)
         return CollectionRow(Text(presentation.title), subtitle: presentation.subtitle.map { Text($0) }, isSelected: isSelected, isHighlighted: isHighlighted) {
             presentation.systemImage.map { symbol in
                 Image(systemName: symbol).foregroundStyle(isSelected ? theme.colors.accent : theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
@@ -158,12 +161,5 @@ struct CommandPaletteView: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues { @Entry public var commandPaletteConfiguration = CommandPaletteConfiguration() }
-
-extension Command.Presentation {
-    @MainActor var shortcutLabel: String? {
-        let physical = physicalShortcut ?? physicalAliases.first
-        return shortcut.map { ShortcutDisplayFormatter.format($0) } ?? physical.map { ShortcutDisplayFormatter.format($0) }
-    }
-}
 
 extension View { func commandPalette(using overlays: OverlayController, commands center: CommandCenter) -> some View { modifier(WindowCommandPalette(overlays: overlays, center: center)) } }
