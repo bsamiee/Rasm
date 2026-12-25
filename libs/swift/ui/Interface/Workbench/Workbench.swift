@@ -32,7 +32,6 @@ public struct WorkbenchMetrics: Codable, Hashable, Sendable {
     public var tabLabelSpacing: CGFloat?
     public var tabCornerRadius: CGFloat?
     public var tabCloseVisibility: CloseVisibility
-    public var trailingDropTargetWidth: CGFloat?
     public var dropZoneEdgeFraction: CGFloat
     public var dropPreviewOpacity: Double?
     public var dividerHitHalo: CGFloat
@@ -42,8 +41,8 @@ public struct WorkbenchMetrics: Codable, Hashable, Sendable {
     public init(
         headerHorizontalPadding: CGFloat? = nil, headerVerticalPadding: CGFloat? = nil, headerItemSpacing: CGFloat? = nil, headerLabelSpacing: CGFloat? = nil, tabBarHorizontalPadding: CGFloat? = nil,
         tabSpacing: CGFloat? = nil, tabHorizontalPadding: CGFloat? = nil, tabVerticalPadding: CGFloat? = nil, tabContentSpacing: CGFloat? = nil, tabLabelSpacing: CGFloat? = nil,
-        tabCornerRadius: CGFloat? = nil, tabCloseVisibility: CloseVisibility = .always, trailingDropTargetWidth: CGFloat? = nil, dropZoneEdgeFraction: CGFloat = 0.25,
-        dropPreviewOpacity: Double? = nil, dividerHitHalo: CGFloat = 3, dividerAccessibilityStep: CGFloat = 0.05, splitResizeDuration: TimeInterval? = nil
+        tabCornerRadius: CGFloat? = nil, tabCloseVisibility: CloseVisibility = .always, dropZoneEdgeFraction: CGFloat = 0.25, dropPreviewOpacity: Double? = nil, dividerHitHalo: CGFloat = 3,
+        dividerAccessibilityStep: CGFloat = 0.05, splitResizeDuration: TimeInterval? = nil
     ) {
         self.headerHorizontalPadding = headerHorizontalPadding.flatMap(\.nonnegativeFinite)
         self.headerVerticalPadding = headerVerticalPadding.flatMap(\.nonnegativeFinite)
@@ -57,7 +56,6 @@ public struct WorkbenchMetrics: Codable, Hashable, Sendable {
         self.tabLabelSpacing = tabLabelSpacing.flatMap(\.nonnegativeFinite)
         self.tabCornerRadius = tabCornerRadius.flatMap(\.nonnegativeFinite)
         self.tabCloseVisibility = tabCloseVisibility
-        self.trailingDropTargetWidth = trailingDropTargetWidth.flatMap(\.nonnegativeFinite)
         self.dropZoneEdgeFraction = SplitDropZone.clampedEdgeFraction(dropZoneEdgeFraction)
         self.dropPreviewOpacity = dropPreviewOpacity.flatMap { value in value.isFinite ? min(max(value, 0), 1) : nil }
         self.dividerHitHalo = dividerHitHalo.nonnegativeFinite ?? 3
@@ -178,7 +176,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         let (tree, active) = (shown.tree, shown.activePane)
         let host = WorkbenchRepresentable(
             tree: tree, activePane: active, sizes: sizes, hostsTabs: steps != nil, window: window, onTreeChanged: { next in commit(next) }, onFocusChanged: { pane in activate(pane) },
-            content: { pane in paneView(pane, entries: entries, tree: tree, isActive: active == pane) })
+            content: { [isDragging = dragSource != nil] pane in paneView(pane, entries: entries, tree: tree, isActive: active == pane, isDragging: isDragging) })
         let commandTarget = active.flatMap { entries[$0] == nil ? nil : $0 }
         return host.commands(LocalizedStringResource("Panels", bundle: .module)) { commands(tree: tree, active: commandTarget, entries: entries) }.onChange(of: admission) { _, admission in
             history = history.mapping(admission.apply)
@@ -267,7 +265,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         }
     }
 
-    private func paneView(_ pane: Pane, entries: OrderedDictionary<Pane, Subview>, tree: SplitTree<Pane>, isActive: Bool) -> some View {
+    private func paneView(_ pane: Pane, entries: OrderedDictionary<Pane, Subview>, tree: SplitTree<Pane>, isActive: Bool, isDragging: Bool) -> some View {
         let content = entries[pane]
         return WorkbenchPaneView(
             descriptor: content?.containerValues.workbenchPanel, content: content, isActive: isActive,
@@ -285,7 +283,8 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                 let id = UUID()
                 dragSource = (id, pane)
                 return SplitDropPayload(id: id)
-            }, acceptsDrop: { id, zone in dragSource.map { source in source.id == id && canMove(source.pane, onto: pane, zone: zone) } ?? false },
+            }, isDragging: Binding(get: { isDragging }, set: { dragSource = $0 ? dragSource : nil }),
+            acceptsDrop: { id, zone in dragSource.map { source in source.id == id && canMove(source.pane, onto: pane, zone: zone) } ?? false },
             onDrop: { id, zone in
                 switch dragSource {
                 case let source? where source.id == id:
@@ -353,6 +352,7 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
     let onClose: @MainActor () -> Void
     let onMoveFocus: @MainActor (MoveCommandDirection) -> Void
     let drag: @MainActor () -> SplitDropPayload
+    let isDragging: Binding<Bool>
     let acceptsDrop: @MainActor (UUID, SplitDropZone) -> Bool
     let onDrop: @MainActor (UUID, SplitDropZone) -> Void
     let destinations: [(id: Pane, title: LocalizedStringResource)]
@@ -373,7 +373,7 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
                 case nil: ProgressView(LocalizedStringResource("Loading", bundle: .module))
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }.focusable(interactions: .activate).focusSection().onMoveCommand(perform: onMoveFocus).modifier(WorkbenchZoneDrop(validate: acceptsDrop, perform: onDrop))
+        }.focusable(interactions: .activate).focusSection().onMoveCommand(perform: onMoveFocus).modifier(WorkbenchZoneDrop(isEnabled: isDragging.wrappedValue, validate: acceptsDrop, perform: onDrop))
     }
 
     private func header(_ panel: PanelDescriptor) -> some View {
@@ -381,7 +381,8 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
         let isHeaderActive = isActive && appearsActive
         return HStack(spacing: metrics.headerItemSpacing ?? theme.spacing.sm) {
             Button(action: onActivate) { PanelLabel(panel: panel, spacing: metrics.headerLabelSpacing).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain)
-                .focused($isHeaderFocused).focusEffectDisabled().focusVisibleRing(isFocused: isHeaderFocused).draggable(SplitDropPayload.self) { drag() }
+                .focused($isHeaderFocused).focusEffectDisabled().focusVisibleRing(isFocused: isHeaderFocused).draggable(SplitDropPayload.self) { drag() }.dragConfiguration(.movesWithinApp)
+                .onDragSessionUpdated { session in isDragging.commit(session.isUnderway(after: isDragging.wrappedValue)) }
 
             panel.isPinned ? Image(systemName: "pin.fill").accessibilityLabel(Text("Pinned", bundle: .module)) : nil
             panel.isPinned ? nil : Button(action: onClose) { Image(systemName: "xmark").accessibilityLabel(Text(closeTitle)) }.buttonStyle(.borderless).help(Text(closeTitle))

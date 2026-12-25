@@ -110,6 +110,14 @@ struct SplitTreeTests {
         expectNoDifference(layouts.last?.closed, [])
     }
 
+    @Test(
+        arguments: [(.leftToRight, 20, "Plan"), (.leftToRight, 60, "Notes"), (.leftToRight, 170, nil), (.rightToLeft, 170, "Plan"), (.rightToLeft, 120, "Notes"), (.rightToLeft, 20, nil)]
+            as [(LayoutDirection, CGFloat, String?)]) func aTabFromAnotherBarLandsBeforeTheOneItIsHeldAheadOf(direction: LayoutDirection, x: CGFloat, next: String?)
+    {
+        let centers: [String: CGFloat] = direction == .leftToRight ? ["Plan": 50, "Notes": 100, "Log": 150] : ["Plan": 150, "Notes": 100, "Log": 50]
+        expectNoDifference(["Plan", "Unmeasured", "Notes", "Log"].first(centeredPast: x, in: direction) { centers[$0] }, next)
+    }
+
     @Test func evensTheSplitThatWasAskedForAndLeavesTheOthers() throws {
         let tree = SplitTree(pane: "list").inserting("editor", relativeTo: "list", placement: .trailing, ratio: 0.2).inserting("log", relativeTo: "editor", placement: .bottom, ratio: 0.8)
         let inner = try #require(tree.root.split?.second.split?.id)

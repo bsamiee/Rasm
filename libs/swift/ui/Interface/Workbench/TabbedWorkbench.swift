@@ -179,6 +179,8 @@ private struct WorkbenchTabSlot: NSViewRepresentable {
     static func dismantleNSView(_ view: WorkbenchTabSlotView, coordinator _: Void) { view.detach() }
 }
 
+@MainActor private final class TabCenters { var values: [UUID: CGFloat] = [:] }
+
 private struct TabCloseOverlay<Close: View>: ViewModifier {
     let isEngaged: Bool
     let close: Close?
@@ -207,11 +209,13 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     @Environment(OverlayController.self) private var overlays: OverlayController?
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.commandScopeDepth) private var commandScopeDepth
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.theme) private var theme
     @Environment(\.workbenchMetrics) private var metrics
     @State private var window = WorkbenchWindow<UUID>()
     @State private var mounts = WorkbenchTabMounts()
-    @State private var drag: (token: UUID, tab: UUID)?
+    @State private var centers = TabCenters()
+    @State private var isDraggingTab = false
     @State private var closing: Set<UUID> = []
     @State private var history: History<WorkbenchTabLayout<Pane, Document>.Arrangement>
     @FocusState private var focusedTabControl: TabControlFocus?
@@ -269,52 +273,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let group = layout.groups[pane] ?? WorkbenchTabGroup()
         let active = layout.window.activePane == pane
         return VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal) {
-                    HStack(spacing: metrics.tabSpacing ?? theme.spacing.xxs) {
-                        ForEach(group.tabs) { tab in
-                            tabButton(tab, in: pane, group: group, panel: entries[tab.id]?.containerValues.workbenchPanel, isSelected: group.selected?.id == tab.id, isActivePane: active).id(tab.id)
-                        }
-                        tabDropTarget(Rectangle().fill(.clear).frame(width: metrics.trailingDropTargetWidth ?? theme.spacing.lg), in: pane, before: nil).onTapGesture(count: 2) { openTab?(pane) }
-                        openTab.map { open in IconButton(LocalizedStringResource("New Tab", bundle: .module), systemImage: "plus") { open(pane) } }
-                    }.padding(.horizontal, metrics.tabBarHorizontalPadding ?? theme.spacing.xs).onRovingMoveCommand(axes: .horizontal) { delta in
-                        let ids = group.tabs.map(\.id)
-                        let current: UUID? =
-                            switch focusedTabControl {
-                            case .tab(let id), .close(let id): ids.contains(id) ? id : group.selected?.id
-                            case nil: group.selected?.id
-                            }
-                        let next: UUID? =
-                            switch delta {
-                            case .left: RovingFocus.step(in: ids, current: current, offset: -1)
-                            case .right: RovingFocus.step(in: ids, current: current, offset: 1)
-                            case .home: ids.first
-                            case .end: ids.last
-                            default: nil
-                            }
-                        switch next {
-                        case let target?:
-                            focusedTabControl = .tab(target)
-                            select(target, in: pane)
-                            return true
-                        case nil: return false
-                        }
-                    }.onChange(of: group.tabs.map(\.id)) { previous, current in
-                        switch focusedTabControl {
-                        case .tab(let id) where !current.contains(id) && previous.contains(id):
-                            focusedTabControl = RovingFocus.reconcile(in: current, current: id, previousOrder: previous).map(TabControlFocus.tab)
-                        case .close(let id) where !current.contains(id) && previous.contains(id):
-                            focusedTabControl = RovingFocus.reconcile(in: current, current: id, previousOrder: previous).map(TabControlFocus.tab)
-                        default: break
-                        }
-                    }
-                }.scrollIndicators(.hidden).onChange(of: group.selected?.id, initial: true) { _, selected in
-                    switch selected {
-                    case let id?: proxy.scrollTo(id)
-                    case nil: break
-                    }
-                }
-            }.surface(.material(.bar), in: Rectangle())
+            tabBar(of: pane, group: group, entries: entries, isActivePane: active)
             Group {
                 switch group.selected.flatMap({ tab in entries[tab.id].map { (id: tab.id, view: $0) } }) {
                 case let selected?: WorkbenchTabSlot(id: selected.id, content: selected.view, mounts: mounts, activates: active)
@@ -322,22 +281,92 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).modifier(
                 WorkbenchZoneDrop(
-                    validate: { token, zone in draggedTab(token).map { _ in zone.placement.map { newPane != nil && permitsSplit(pane, $0) } ?? true } ?? false },
-                    perform: { token, zone in
-                        switch draggedTab(token) {
-                        case let tab?:
-                            drag = nil
-                            switch (zone.placement, newPane) {
-                            case (nil, _): move(tab, to: .group(pane))
-                            case (let placement?, let newPane?) where permitsSplit(pane, placement): move(tab, to: .split(newPane(), beside: pane, placement: placement))
-                            default: break
-                            }
-                        case nil: break
+                    isEnabled: isDraggingTab, validate: { tab, zone in layout.owner(of: tab) != nil && zone.placement.map { newPane != nil && permitsSplit(pane, $0) } ?? true },
+                    perform: { tab, zone in
+                        isDraggingTab = false
+                        switch (zone.placement, newPane) {
+                        case (let placement?, let newPane?): move(tab, to: .split(newPane(), beside: pane, placement: placement))
+                        case (.some, nil), (nil, _): move(tab, to: .group(pane))
                         }
                     }))
         }.panel(title(pane)).commands(LocalizedStringResource("Tabs", bundle: .module)) {
             commands(in: pane, group: group, panel: group.selected.flatMap { tab in entries[tab.id]?.containerValues.workbenchPanel })
         }
+    }
+
+    private func tabBar(of pane: Pane, group: WorkbenchTabGroup<Document>, entries: [UUID: Subview], isActivePane: Bool) -> some View {
+        let padding = metrics.tabBarHorizontalPadding ?? theme.spacing.xs
+        let tabs = HStack(spacing: metrics.tabSpacing ?? theme.spacing.xxs) {
+            ForEach(group.tabs) { tab in
+                tabButton(tab, in: pane, group: group, panel: entries[tab.id]?.containerValues.workbenchPanel, isSelected: group.selected?.id == tab.id, isActivePane: isActivePane).onGeometryChange(
+                    for: CGFloat.self
+                ) { [pane] proxy in
+                    proxy.frame(in: .named(pane)).midX
+                } action: { center in
+                    centers.values[tab.id] = center
+                }.reorderItem(tab.id)
+            }.reorderable()
+            openTab.map { open in IconButton(LocalizedStringResource("New Tab", bundle: .module), systemImage: "plus") { open(pane) } }
+        }
+        let row = ZStack(alignment: .leading) {
+            Color.clear.frame(height: 0).containerRelativeFrame(.horizontal) { width, _ in max(0, width - 2 * padding) }
+            tabs
+        }.background { Color.clear.contentShape(.rect).onTapGesture(count: 2) { openTab?(pane) } }.coordinateSpace(.named(pane))
+        let reordered = row.reorders(group.tabs, along: .horizontal) { ids, destination in insert(ids, in: pane, at: destination) }.dragContainer(for: SplitDropPayload.self) { (ids: [UUID]) in
+            ids.map(SplitDropPayload.init(id:))
+        }.dragConfiguration(.movesWithinApp).onDragSessionUpdated { session in $isDraggingTab.commit(session.isUnderway(after: isDraggingTab)) }.dropDestination(
+            for: SplitDropPayload.self, isEnabled: isDraggingTab
+        ) { payloads, session in
+            let ids = payloads.map(\.id)
+            switch destination(of: ids, over: session, in: group) {
+            case let destination?: insert(ids, in: pane, at: destination)
+            case nil: isDraggingTab = false
+            }
+        }.dropConfiguration { session in
+            destination(of: session.localSession?.draggedItemIDs(for: UUID.self) ?? [], over: session, in: group).map { DropConfiguration(operation: .move, destination: $0) }
+                ?? DropConfiguration(operation: .forbidden)
+        }
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                reordered.padding(.horizontal, padding).onRovingMoveCommand(axes: .horizontal) { delta in
+                    let ids = group.tabs.map(\.id)
+                    let current: UUID? =
+                        switch focusedTabControl {
+                        case .tab(let id), .close(let id): ids.contains(id) ? id : group.selected?.id
+                        case nil: group.selected?.id
+                        }
+                    let next: UUID? =
+                        switch delta {
+                        case .left: RovingFocus.step(in: ids, current: current, offset: -1)
+                        case .right: RovingFocus.step(in: ids, current: current, offset: 1)
+                        case .home: ids.first
+                        case .end: ids.last
+                        default: nil
+                        }
+                    switch next {
+                    case let target?:
+                        focusedTabControl = .tab(target)
+                        select(target, in: pane)
+                        return true
+                    case nil: return false
+                    }
+                }.onChange(of: group.tabs.map(\.id)) { previous, current in
+                    centers.values = centers.values.filter { id, _ in layout.owner(of: id) != nil }
+                    switch focusedTabControl {
+                    case .tab(let id) where !current.contains(id) && previous.contains(id):
+                        focusedTabControl = RovingFocus.reconcile(in: current, current: id, previousOrder: previous).map(TabControlFocus.tab)
+                    case .close(let id) where !current.contains(id) && previous.contains(id):
+                        focusedTabControl = RovingFocus.reconcile(in: current, current: id, previousOrder: previous).map(TabControlFocus.tab)
+                    default: break
+                    }
+                }
+            }.scrollIndicators(.hidden).onChange(of: group.selected?.id, initial: true) { _, selected in
+                switch selected {
+                case let id?: proxy.scrollTo(id)
+                case nil: break
+                }
+            }
+        }.surface(.material(.bar), in: Rectangle())
     }
 
     private func tabButton(_ tab: WorkbenchTab<Document>, in pane: Pane, group: WorkbenchTabGroup<Document>, panel: PanelDescriptor?, isSelected: Bool, isActivePane: Bool) -> some View {
@@ -361,21 +390,16 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             label
         }.buttonStyle(.plain).focused($focusedTabControl, equals: .tab(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, in: tabShape).simultaneousGesture(
             TapGesture(count: 2).onEnded { layout = layout.settingKind(.regular, of: tab.id, in: pane) }, isEnabled: tab.kind == .preview
-        ).accessibilityAddTraits(isSelected ? .isSelected : []).accessibilityActions { pinned ? nil : Button(closeTitle) { Task { await close(tab.id) } } }.draggable(SplitDropPayload.self) {
-            let token = UUID()
-            drag = (token, tab.id)
-            return SplitDropPayload(id: token)
-        }
+        ).accessibilityAddTraits(isSelected ? .isSelected : []).accessibilityActions { pinned ? nil : Button(closeTitle) { Task { await close(tab.id) } } }
         let closeButton = Button {
             Task { await close(tab.id) }
         } label: {
             Image(systemName: "xmark").accessibilityLabel(Text(closeTitle)).frame(width: theme.spacing.xl).frame(maxHeight: .infinity).contentShape(.rect)
         }.buttonStyle(.plain).focused($focusedTabControl, equals: .close(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: isCloseFocused, tier: .pill).disabled(closing.contains(tab.id))
-        return tabDropTarget(
-            button.modifier(TabCloseOverlay(isEngaged: isSelected || isFocused || isCloseFocused, close: pinned ? nil : closeButton)).font(theme.typography.caption).foregroundStyle(
-                isTabActive ? theme.colors.primary : theme.colors.secondary
-            ).opacity(appearsActive ? 1 : theme.controls.inactiveOpacity).background(
-                isSelected ? theme.colors.selected.swiftUIColor.opacity(isActivePane && appearsActive ? 1 : theme.controls.inactiveOpacity) : .clear, in: tabShape), in: pane, before: tab.id
+        return button.modifier(TabCloseOverlay(isEngaged: isSelected || isFocused || isCloseFocused, close: pinned ? nil : closeButton)).font(theme.typography.caption).foregroundStyle(
+            isTabActive ? theme.colors.primary : theme.colors.secondary
+        ).opacity(appearsActive ? 1 : theme.controls.inactiveOpacity).background(
+            isSelected ? theme.colors.selected.swiftUIColor.opacity(isActivePane && appearsActive ? 1 : theme.controls.inactiveOpacity) : .clear, in: tabShape
         ).contextMenu { tabMenu(tab, in: pane, group: group, pinned: pinned) }
     }
 
@@ -400,22 +424,26 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             }
     }
 
-    private func tabDropTarget(_ target: some View, in pane: Pane, before anchor: UUID?) -> some View {
-        target.dropDestination(for: SplitDropPayload.self) { payloads, _ in
-            switch draggedTab(payloads.first?.id) {
-            case let tab?:
-                drag = nil
-                move(tab, to: .group(pane, before: anchor))
-            case nil: break
-            }
-        }.dropConfiguration { session in
-            let token = session.localSession?.draggedItemIDs(for: UUID.self).first
-            let accepted = draggedTab(token).map { $0 != anchor } == true
-            return DropConfiguration(operation: accepted ? .move : .cancel)
-        }
+    private func destination(of ids: [UUID], over session: DropSession, in group: WorkbenchTabGroup<Document>) -> ReorderDifference<UUID, ReorderableSingleCollectionIdentifier>.Destination? {
+        let reported: ReorderDifference<UUID, ReorderableSingleCollectionIdentifier>.Destination? = session.reorderDestination(for: WorkbenchTab<Document>.self)
+        let next = group.tabs.first(centeredPast: session.location.x, in: layoutDirection) { tab in centers.values[tab.id] }?.id
+        let pointed = ReorderDifference<UUID, ReorderableSingleCollectionIdentifier>.Destination(position: next.map { .before($0) } ?? .end)
+        let owners = ids.compactMap { id in layout.owner(of: id) }
+        let isOurs = !ids.isEmpty && owners.count == ids.count
+        let arrives = ids.allSatisfy { id in group[id] == nil }
+        return isOurs ? reported ?? (arrives ? pointed : nil) : nil
     }
 
-    private func draggedTab(_ token: UUID?) -> UUID? { drag.flatMap { source in source.token == token && layout.owner(of: source.tab) != nil ? source.tab : nil } }
+    private func insert(_ ids: [UUID], in pane: Pane, at destination: ReorderDifference<UUID, ReorderableSingleCollectionIdentifier>.Destination) {
+        let anchor: UUID? =
+            switch destination.position {
+            case .before(let id): id
+            case .end: nil
+            }
+        isDraggingTab = false
+        ids.forEach { id in move(id, to: .group(pane, before: anchor)) }
+        ids.filter { id in focusedTabControl == .tab(id) }.forEach { id in mounts.resolveFocus(id) }
+    }
 
     private func commands(in pane: Pane, group: WorkbenchTabGroup<Document>, panel: PanelDescriptor?) -> [Command] {
         let ids = group.tabs.map(\.id)

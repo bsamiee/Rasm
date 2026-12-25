@@ -64,6 +64,7 @@ struct SplitDropPayload: Codable, Identifiable, Sendable, Transferable {
 }
 
 struct WorkbenchZoneDrop: ViewModifier {
+    let isEnabled: Bool
     let validate: (UUID, SplitDropZone) -> Bool
     let perform: (UUID, SplitDropZone) -> Void
 
@@ -73,30 +74,30 @@ struct WorkbenchZoneDrop: ViewModifier {
     @State private var preview: SplitDropZone?
 
     func body(content: Content) -> some View {
-        content.contentShape(.rect).dropDestination(for: SplitDropPayload.self) { payloads, session in
-            switch acceptedDrop(in: session, token: payloads.first?.id) {
-            case let drop?: perform(drop.token, drop.zone)
+        content.contentShape(.rect).dropDestination(for: SplitDropPayload.self, isEnabled: isEnabled) { payloads, session in
+            switch acceptedDrop(of: payloads.first?.id, in: session) {
+            case let drop?: perform(drop.id, drop.zone)
             case nil: ()
             }
             preview = nil
         }.onDropSessionUpdated { session in
             let next: SplitDropZone? =
                 switch session.phase {
-                case .entering, .active: acceptedDrop(in: session, token: session.localSession?.draggedItemIDs(for: UUID.self).first)?.zone
+                case .entering, .active: acceptedDrop(of: session.localSession?.draggedItemIDs(for: UUID.self).first, in: session)?.zone
                 case .exiting, .ended, .dataTransferCompleted: nil
                 @unknown default: nil
                 }
             $preview.commit(next)
         }.dropConfiguration { session in
-            let drop = acceptedDrop(in: session, token: session.localSession?.draggedItemIDs(for: UUID.self).first)
+            let drop = acceptedDrop(of: session.localSession?.draggedItemIDs(for: UUID.self).first, in: session)
             return DropConfiguration(operation: drop != nil ? .move : .cancel)
         }.overlay { preview.map(highlight) }
     }
 
-    private func acceptedDrop(in session: DropSession, token: UUID?) -> (token: UUID, zone: SplitDropZone)? {
-        token.flatMap { token in
+    private func acceptedDrop(of id: UUID?, in session: DropSession) -> (id: UUID, zone: SplitDropZone)? {
+        id.flatMap { id in
             let zone = SplitDropZone.resolve(session, layoutDirection: direction, edgeFraction: metrics.dropZoneEdgeFraction)
-            return validate(token, zone) ? (token, zone) : nil
+            return validate(id, zone) ? (id, zone) : nil
         }
     }
 
@@ -115,5 +116,26 @@ struct WorkbenchZoneDrop: ViewModifier {
             Rectangle().fill(theme.colors.accent.swiftUIColor.opacity(opacity)).frame(width: proxy.size.width * width, height: proxy.size.height * height).frame(
                 maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
         }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension DragConfiguration { static var movesWithinApp: Self { Self(operationsWithinApp: .init(allowCopy: false, allowMove: true), operationsOutsideApp: .init(allowCopy: false)) } }
+
+extension DragSession {
+    func isUnderway(after previous: Bool) -> Bool {
+        switch phase {
+        case .initial, .active: true
+        case .ended(.cancel), .ended(.forbidden), .dataTransferCompleted: false
+        case .ended: previous
+        @unknown default: previous
+        }
+    }
+}
+
+extension Sequence {
+    func first(centeredPast x: CGFloat, in direction: LayoutDirection, center: (Element) -> CGFloat?) -> Element? {
+        first { element in center(element).map { direction == .rightToLeft ? $0 < x : $0 > x } ?? false }
     }
 }
