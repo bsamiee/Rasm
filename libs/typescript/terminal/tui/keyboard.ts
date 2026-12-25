@@ -61,7 +61,7 @@ type Registration = Partial<{
     readonly commands: readonly (Omit<typeof Command.Type, 'keys' | 'reachable'> & { readonly shortcuts: readonly (string | { readonly action: keyof typeof ACTIONS })[]; readonly run: () => boolean })[] | undefined;
 }>;
 
-const engine = Atom.make<{ readonly hints: () => (typeof Hints)['Type']; readonly commands: () => readonly (typeof Command.Type)[] }>({ hints: () => ({ active: [], pending: [] }), commands: Array.empty }).pipe(Atom.keepAlive);
+const keymapState = Atom.make<{ readonly hints: () => (typeof Hints)['Type']; readonly commands: () => readonly (typeof Command.Type)[] }>({ hints: () => ({ active: [], pending: [] }), commands: Array.empty }).pipe(Atom.keepAlive);
 
 const recent = Atom.make<readonly string[]>([]).pipe(Atom.keepAlive);
 
@@ -121,7 +121,7 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
             Array.dedupeWith((earlier, later) => earlier.id === later.id),
         );
     const publish = () => {
-        registry.set(engine, { hints: readHints, commands: readCommands });
+        registry.set(keymapState, { hints: readHints, commands: readCommands });
     };
     const changes = yield* Queue.sliding<void>(1);
     const announce = () => {
@@ -208,7 +208,7 @@ const Scope = Context.Reference<number>('@rasm/tui/keyboard/Scope', { defaultVal
 
 const commands = Atom.make((get) => {
     const order = get(recent);
-    return Array.sortWith(get(engine).commands(), ({ id }) => (order.includes(id) ? order.indexOf(id) : order.length), Order.Number);
+    return Array.sortWith(get(keymapState).commands(), ({ id }) => (order.includes(id) ? order.indexOf(id) : order.length), Order.Number);
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -225,7 +225,7 @@ const Keyboard = {
     minimumScope,
     isTyping,
     commands,
-    hints: Atom.make((get) => get(engine).hints()),
+    hints: Atom.make((get) => get(keymapState).hints()),
     press: Atom.make<((key: OpenTui.KeyPayload) => boolean) | undefined>(undefined).pipe(Atom.keepAlive),
     attach: <Service, Bound extends Record.ReadonlyRecord<string, { readonly message: unknown }>>(
         service: Context.Key<Service, Pick<Effect.Success<ReturnType<typeof make>>, 'register'>>,

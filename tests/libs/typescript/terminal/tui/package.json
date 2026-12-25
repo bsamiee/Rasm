@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-tui",
     "private": true,
-    "description": "@rasm/tui suites for terminal themes, scoped key maps, overlays, and widget interaction",
+    "description": "@rasm/tui suites for terminal themes, scoped keymaps, overlays, and widget interaction",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

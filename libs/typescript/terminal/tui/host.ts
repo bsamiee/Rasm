@@ -29,7 +29,7 @@ type Options = Omit<Parameters<typeof Keyboard.make>[0], 'keymap'> & {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const surroundings = <T extends object, E extends KeymapEvent>(keymap: Keymap<T, E>, { palette, quit = { title: 'Quit' }, toasts, ...keys }: Options, { size, focused }: { readonly size: Parameters<typeof TuiScreen.layer>[0]; readonly focused: () => Renderable | null }) =>
+const serviceLayers = <T extends object, E extends KeymapEvent>(keymap: Keymap<T, E>, { palette, quit = { title: 'Quit' }, toasts, ...keys }: Options, { size, focused }: { readonly size: Parameters<typeof TuiScreen.layer>[0]; readonly focused: () => Renderable | null }) =>
     Layer.mergeAll(
         new TuiCommands({ prefix: 'application', table: { quit: { ...quit, shortcuts: ['ctrl+c'], recorded: false } } }).layer({ quit: { run: OpenTui.Host.useSync((host) => host.quit()) } }).pipe(Layer.provide(Layer.succeed(Keyboard.Scope, Infinity))),
         ...Array.fromNullishOr(palette).map(({ key, ...texts }) => new TuiCommands({ prefix: 'command-palette', table: { open: { title: texts.title, shortcuts: [key], recorded: false, searchable: false } } }).layer({ open: { run: openCommandPalette(texts) } })),
@@ -64,12 +64,12 @@ class TuiHost extends Context.Service<TuiHost, { readonly renderer: CliRenderer;
             Effect.gen(function* () {
                 const registry = yield* AtomRegistry.AtomRegistry;
                 const engine = yield* Effect.sync(() => keymap(renderer));
-                const follow = Effect.sync(() => registry.set(Keyboard.isTyping, renderer.currentFocusedEditor !== null));
+                const updateTyping = Effect.sync(() => registry.set(Keyboard.isTyping, renderer.currentFocusedEditor !== null));
                 yield* Effect.acquireRelease(
                     Effect.sync(() => registerBaseLayoutFallback(engine)),
                     (detach) => Effect.sync(detach),
                 );
-                yield* follow;
+                yield* updateTyping;
                 const { refresh, setTheme } = yield* TuiTheme.attach(renderer, theme);
                 const on = <A>(events: readonly CliRenderEvents[], handle: (payload: A) => Effect.Effect<void>) =>
                     Effect.forEach(
@@ -86,12 +86,12 @@ class TuiHost extends Context.Service<TuiHost, { readonly renderer: CliRenderer;
                             }).pipe(Stream.runForEach(Function.identity), Effect.forkScoped({ startImmediately: true })),
                         { discard: true },
                     );
-                yield* on([CliRenderEvents.FOCUSED_EDITOR], () => follow);
+                yield* on([CliRenderEvents.FOCUSED_EDITOR], () => updateTyping);
                 yield* on([CliRenderEvents.THEME_MODE, CliRenderEvents.PALETTE, CliRenderEvents.CAPABILITIES], () => refresh);
                 yield* on([CliRenderEvents.RENDER_ERROR, CliRenderEvents.HANDLER_ERROR], ({ error }: { readonly error: unknown }) => Effect.logError(error));
                 yield* on([CliRenderEvents.FRAME_DROPPED], (frame: CliRendererFrameDroppedEvent) => Effect.logWarning('frame dropped').pipe(Effect.annotateLogs({ ...frame })));
                 return Layer.merge(Layer.effectDiscard(Renderer.mount(TuiOverlay.Root, {}, renderer.root)), copySelection(renderer)).pipe(
-                    Layer.provideMerge(surroundings(engine, options, { size: { width: renderer.width, height: renderer.height }, focused: () => renderer.currentFocusedRenderable })),
+                    Layer.provideMerge(serviceLayers(engine, options, { size: { width: renderer.width, height: renderer.height }, focused: () => renderer.currentFocusedRenderable })),
                     Layer.provideMerge(Layer.succeed(TuiHost, { renderer, setTheme })),
                     Layer.provideMerge(OpenTuiHost.layerFromRenderer(renderer, { renderables: { ...renderables(registry), ...custom }, clipboard })),
                 );
@@ -124,7 +124,7 @@ class TuiHost extends Context.Service<TuiHost, { readonly renderer: CliRenderer;
                     registry.set(Keyboard.isTyping, key.editable);
                     return host.press(key.key, key).defaultPrevented;
                 });
-                return surroundings(keymap, options, { size: { width, height }, focused: Function.constNull });
+                return serviceLayers(keymap, options, { size: { width, height }, focused: Function.constNull });
             }),
         ).pipe(Layer.provideMerge(TuiTheme.layer(theme)), Layer.provideMerge(AtomRegistry.layer));
 

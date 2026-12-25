@@ -134,11 +134,11 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
 
     static readonly attach = Effect.fnUntraced(function* (renderer: CliRenderer, initial: Settings | TuiTheme | ((detected: TuiTheme) => Settings) = {}) {
         const registry = yield* AtomRegistry.AtomRegistry;
-        const chosen = yield* Ref.make(initial);
+        const settingsRef = yield* Ref.make(initial);
         const detected = yield* Ref.make<Parameters<typeof TuiTheme.of>[0]>({});
-        const detect = Ref.get(chosen).pipe(Effect.flatMap((theme) => (theme instanceof TuiTheme ? Effect.void : Effect.flatMap(TuiTheme.#detect(renderer), (terminal) => Ref.set(detected, terminal)))));
+        const detect = Ref.get(settingsRef).pipe(Effect.flatMap((theme) => (theme instanceof TuiTheme ? Effect.void : Effect.flatMap(TuiTheme.#detect(renderer), (terminal) => Ref.set(detected, terminal)))));
         const themeWithSyntax = Effect.gen(function* () {
-            const [given, terminal] = yield* Effect.all([Ref.get(chosen), Ref.get(detected)]);
+            const [given, terminal] = yield* Effect.all([Ref.get(settingsRef), Ref.get(detected)]);
             const settings = Predicate.isFunction(given) ? given(yield* Effect.fromResult(TuiTheme.of(terminal))) : given;
             const theme = settings instanceof TuiTheme ? settings : yield* Effect.fromResult(TuiTheme.of({ ...terminal, ...settings, mode: settings.mode ?? terminal?.mode }));
             const syntaxStyle = yield* Effect.acquireRelease(
@@ -158,7 +158,7 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
         });
         const refresh = current.pipe(ScopedRef.set(themeWithSyntax), Effect.andThen(publish));
         yield* publish;
-        return { refresh: detect.pipe(Effect.andThen(refresh), Effect.ignore({ log: true })), setTheme: (theme: typeof initial) => Effect.flatMap(Ref.getAndSet(chosen, theme), (previous) => Effect.onError(refresh, () => Ref.set(chosen, previous))) };
+        return { refresh: detect.pipe(Effect.andThen(refresh), Effect.ignore({ log: true })), setTheme: (theme: typeof initial) => Effect.flatMap(Ref.getAndSet(settingsRef, theme), (previous) => Effect.onError(refresh, () => Ref.set(settingsRef, previous))) };
     });
 
     // --- [PAINT]
@@ -178,7 +178,8 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
         return this.#resolvedColors.getOrInsertComputed(token, () =>
             Option.match(this.terminal, {
                 onNone: () => (Option.isSome(this.scheme.level(token)) ? RGBA.defaultForeground() : RGBA.defaultBackground()),
-                onSome: (terminal) => TuiTheme.#rgba(terminal.quantize(pair[this.mode], { background: terminal.quantize(this.scheme.colors[this.ground][this.mode]).color, level: Option.getOrUndefined(this.scheme.level(token)), separation: Option.getOrUndefined(this.scheme.separation(token, this.ground)) })),
+                onSome: (terminal) =>
+                    TuiTheme.#rgba(terminal.quantize(pair[this.mode], { background: terminal.quantize(this.scheme.colors[this.ground][this.mode]).color, level: Option.getOrUndefined(this.scheme.level(token)), separation: Option.getOrUndefined(this.scheme.separation(token, this.ground)) })),
             }),
         );
     }

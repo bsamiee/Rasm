@@ -27,7 +27,7 @@ type Text<F> = F extends { readonly schema: infer S extends Schema.Codec<unknown
 
 type FieldValue<F> = F extends { readonly secret: true } ? Schema.RedactedFromValue<Text<F>> : Text<F>;
 
-interface Column extends Struct.Lambda {
+interface FieldSchema extends Struct.Lambda {
     (field: Field): Schema.Constraint;
     readonly '~lambda.out': this['~lambda.in'] extends { readonly required: string } ? FieldValue<this['~lambda.in']> : Schema.OptionFromOptionalKey<FieldValue<this['~lambda.in']>>;
 }
@@ -40,7 +40,7 @@ const Message = UiSchema.TaggedEnum({ Edited: { name: Schema.String, value: Sche
 
 const issues = SchemaIssue.makeFormatterStandardSchemaV1();
 
-const column = Struct.lambda<Column>(({ required, secret, schema = Schema.String }) => {
+const column = Struct.lambda<FieldSchema>(({ required, secret, schema = Schema.String }) => {
     const text = secret === true ? Schema.RedactedFromValue(schema) : schema;
     return Predicate.isString(required) ? text : Schema.OptionFromOptionalKey(text);
 });

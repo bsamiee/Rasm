@@ -37,7 +37,7 @@ const shared = UiAtom.share(queue, { name: 'Toasts' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Notice = OpenTui.component({ name: 'Toast', props: Schema.Struct({ toast: Toast, newest: Schema.Boolean }), model: Schema.Null, message: Change.cases.Closed, reads: TuiTheme.reads }).make({
+const ToastView = OpenTui.component({ name: 'Toast', props: Schema.Struct({ toast: Toast, newest: Schema.Boolean }), model: Schema.Null, message: Change.cases.Closed, reads: TuiTheme.reads }).make({
     init: () => null,
     update: ($, closed) => $.run(shared.set(closed)),
     subscriptions: ({ props: { newest, toast } }) => [newest && TuiKeymap.subscribe([{ on: 'dismiss', message: Change.Closed({ id: toast.id }) }], 'fallback')],
@@ -55,7 +55,7 @@ const Notice = OpenTui.component({ name: 'Toast', props: Schema.Struct({ toast: 
 const Stack = OpenTui.component({ name: 'Toasts', props: Schema.Struct({ limit: Schema.Int }), model: Schema.Null, message: Schema.Never, reads: { ...TuiTheme.reads, toasts: shared } }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => h.box.style(TuiTheme.from(h.reads).stack('column', 'item')).children(Array.takeRight(h.reads.toasts, h.props.limit).map((toast, index, drawn) => Notice(h, { key: toast.id, props: { toast, newest: index === drawn.length - 1 } }))),
+    view: (h) => h.box.style(TuiTheme.from(h.reads).stack('column', 'item')).children(Array.takeRight(h.reads.toasts, h.props.limit).map((toast, index, drawn) => ToastView(h, { key: toast.id, props: { toast, newest: index === drawn.length - 1 } }))),
 });
 
 const make = Effect.fnUntraced(function* ({ limit = 3, placement = TuiOverlay.Placement.cases.Aligned.make({ horizontal: 'end', vertical: 'end' }) }: { readonly limit?: number | undefined; readonly placement?: (typeof TuiOverlay.Placement)['Type'] | undefined } = {}) {

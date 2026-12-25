@@ -126,7 +126,7 @@ describe('List', () => {
             ],
         },
         {
-            name: 'marks and unmarks where several can be chosen',
+            name: 'selects and deselects where several can be chosen',
             props: { singleClickActivate: true, multiple: true },
             events: [
                 { _tag: 'Selected', ids: ['c'] },
@@ -155,7 +155,7 @@ describe('List', () => {
     );
 
     it.live(
-        'marks and copies rows by keys while its search has the keyboard, leaving the keys of the editor to it',
+        'selects and copies rows by keys while its search has the keyboard, leaving the keys of the editor to it',
         Effect.fnUntraced(function* () {
             const { press, type, rows, emitted, copied } = yield* TestApp.rendered(TuiList, { items: RESULTS, multiple: true, filter: {} }, { width: 40, height: 8 });
             yield* type('bc');
