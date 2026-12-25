@@ -66,19 +66,20 @@ it.each([
     assert.strictEqual(error.subject, 'application/cloudevents+json');
 });
 
-it('encodes and decodes a structured JSON batch directly', () => {
+it('writes and reads a batch in the order of its array, the empty one included', () => {
     const events = [CloudEvent.make({ ...minimal, data: Option.some(1) }), CloudEvent.make({ ...minimal, id: 'j', data: Option.some('two') })];
     const { body } = Result.getOrThrow(JsonFormat.encode(events));
     assert.deepStrictEqual(Schema.decodeSync(Json)(body), [
         { ...minimal, data: 1 },
         { ...minimal, id: 'j', data: 'two' },
     ]);
-    const received = '[{"specversion":"1.0","id":"j","source":"/stock","type":"t","data":null},{"specversion":"1.0","id":"k","source":"/","type":"t","data":"two"}]';
+    const batchText = '[{"specversion":"1.0","id":"j","source":"/stock","type":"t","data":null},{"specversion":"1.0","id":"k","source":"/","type":"t","data":"two"}]';
     assert.deepStrictEqual(
-        Result.getOrThrow(JsonFormat.decodeBatch(received)).map(({ id, source, data }) => [id, source, data]),
+        Result.getOrThrow(JsonFormat.decodeBatch(batchText)).map(({ id, source, data }) => [id, source, data]),
         [
             ['j', '/stock', Option.some(null)],
             ['k', '/', Option.some('two')],
         ],
     );
+    assert.deepStrictEqual([Result.getOrThrow(JsonFormat.encode([])).body, JsonFormat.decodeBatch('[]')], ['[]', Result.succeed([])]);
 });

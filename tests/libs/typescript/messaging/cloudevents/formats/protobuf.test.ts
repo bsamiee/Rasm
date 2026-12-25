@@ -45,8 +45,8 @@ it.each([
 
 it('declares the JSON it writes for a value without a media type', () => {
     const event = CloudEvent.make({ ...minimal, data: Option.some({ a: 1 }) });
-    const received = Result.flatMap(ProtobufFormat.encode(event), ({ body }) => ProtobufFormat.decode(body)).pipe(Result.getOrThrow);
-    assert.deepStrictEqual([received.datacontenttype, received.data], ['application/json', event.data]);
+    const decoded = Result.flatMap(ProtobufFormat.encode(event), ({ body }) => ProtobufFormat.decode(body)).pipe(Result.getOrThrow);
+    assert.deepStrictEqual([decoded.datacontenttype, decoded.data], ['application/json', event.data]);
 });
 
 it('interchanges typed attribute map variants (ce_uri, ce_boolean, ce_integer, ce_bytes) by their proto field numbers', () => {

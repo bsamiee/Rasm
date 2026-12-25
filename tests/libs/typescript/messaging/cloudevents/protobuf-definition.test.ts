@@ -36,8 +36,8 @@ const message = Uint8Array.fromHex('089601120774657374696e67');
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('writes typed data as the documented bytes of its message, named by its type URL', () => {
-    const placed = Result.getOrThrow(catalog.of({ type: 'order.placed', id: 'order-17', data: { quantity: 150, sku: 'testing' } }));
-    const wire = Result.getOrThrow(catalog.encode(placed));
+    const orderEvent = Result.getOrThrow(catalog.of({ type: 'order.placed', id: 'order-17', data: { quantity: 150, sku: 'testing' } }));
+    const wire = Result.getOrThrow(catalog.encode(orderEvent));
     assert.deepStrictEqual([wire.datacontenttype, wire.dataschema, wire.data], ['application/protobuf', 'https://type.googleapis.com/shop.Order', Option.some(message)]);
 });
 
@@ -45,9 +45,9 @@ it.each([
     { carrier: 'Protobuf', carry: (event: CloudEvent) => Result.flatMap(ProtobufFormat.encode(event), ({ body }) => ProtobufFormat.decode(body)) },
     { carrier: 'HTTP', carry: (event: CloudEvent) => Result.flatMap(ProtocolBinding.http.encode(event), ({ headers, body }) => ProtocolBinding.http.decode({ headers, body: Option.getOrNull(body) })).pipe(Result.map(Array.getUnsafe(0))) },
 ])('reads the message an event carried over $carrier into its domain type', ({ carry }) => {
-    const sent = CloudEvent.make({ type: 'order.placed', id: 'order-17', source: '/orders', datacontenttype: 'application/protobuf', dataschema: 'https://type.googleapis.com/shop.Order', data: Option.some(message) });
-    const received = Result.flatMap(carry(sent), (event) => catalog.decode(event));
-    assert.deepStrictEqual(Result.getOrThrow(received).data, { quantity: 150, sku: 'testing' });
+    const messageEvent = CloudEvent.make({ type: 'order.placed', id: 'order-17', source: '/orders', datacontenttype: 'application/protobuf', dataschema: 'https://type.googleapis.com/shop.Order', data: Option.some(message) });
+    const decodedOrder = Result.flatMap(carry(messageEvent), (event) => catalog.decode(event));
+    assert.deepStrictEqual(Result.getOrThrow(decodedOrder).data, { quantity: 150, sku: 'testing' });
 });
 
 it.each([

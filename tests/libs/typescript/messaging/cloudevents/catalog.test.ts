@@ -82,10 +82,10 @@ it.effect(
     'hands each event type its decoded data and extensions',
     Effect.fnUntraced(function* () {
         const handle = catalog.handle({ 'order.placed': ({ data, extensions }) => Effect.succeed(`${extensions.partitionkey}:${data.sku}:${data.quantity + 2}`), 'order.cancelled': ({ data }) => Effect.succeed(`cancelled:${data.reason}`) });
-        const placed = CloudEvent.make({ type: 'order.placed', id: 'order-17', source: '/orders', data: Option.some({ quantity: '3', sku: 'SKU-39' }), extensions: { partitionkey: 'region-7' } });
-        const cancelled = CloudEvent.make({ type: 'order.cancelled', id: 'order-18', source: '/orders', data: Option.some({ reason: 'out of stock' }) });
-        assert.strictEqual(yield* handle(placed), 'region-7:SKU-39:5');
-        assert.strictEqual(yield* handle(cancelled), 'cancelled:out of stock');
+        const placement = CloudEvent.make({ type: 'order.placed', id: 'order-17', source: '/orders', data: Option.some({ quantity: '3', sku: 'SKU-39' }), extensions: { partitionkey: 'region-7' } });
+        const cancellation = CloudEvent.make({ type: 'order.cancelled', id: 'order-18', source: '/orders', data: Option.some({ reason: 'out of stock' }) });
+        assert.strictEqual(yield* handle(placement), 'region-7:SKU-39:5');
+        assert.strictEqual(yield* handle(cancellation), 'cancelled:out of stock');
     }),
 );
 

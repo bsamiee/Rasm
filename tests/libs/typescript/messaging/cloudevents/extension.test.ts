@@ -24,11 +24,11 @@ it.each([
     [Extension.OpcUa, Extension.OpcUa.write({ opcuastatus: -2_147_483_648 })],
     [Extension.Verifiability, Extension.Verifiability.write({ dssematerial: Uint8Array.of(0, 255, 16) })],
 ] as const)('reads extension %# back from typed and from text attributes, then omits it alone', (extension, write) => {
-    const written = Result.getOrThrow(write(event));
-    const received = Result.flatMap(ProtocolBinding.http.encode(written), ({ headers }) => ProtocolBinding.http.decode({ headers })).pipe(Result.getOrThrow, Array.getUnsafe(0));
-    assert.notDeepEqual(written.extensions, event.extensions);
-    [written, received].map((carrier) => assertSome(Result.getOrThrow<Option.Option<unknown>, CloudEventError>(extension.read(carrier)), Struct.omit(written.extensions, ['region'])));
-    assert.deepStrictEqual(Result.getOrThrow(extension.omit(received)).extensions, event.extensions);
+    const outgoing = Result.getOrThrow(write(event));
+    const incoming = Result.flatMap(ProtocolBinding.http.encode(outgoing), ({ headers }) => ProtocolBinding.http.decode({ headers })).pipe(Result.getOrThrow, Array.getUnsafe(0));
+    assert.notDeepEqual(outgoing.extensions, event.extensions);
+    [outgoing, incoming].map((carrier) => assertSome(Result.getOrThrow<Option.Option<unknown>, CloudEventError>(extension.read(carrier)), Struct.omit(outgoing.extensions, ['region'])));
+    assert.deepStrictEqual(Result.getOrThrow(extension.omit(incoming)).extensions, event.extensions);
 });
 
 it('reads an event without an extension as absent', () => {

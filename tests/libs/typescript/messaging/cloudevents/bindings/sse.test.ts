@@ -64,8 +64,8 @@ it.live(
     'resumes a dropped subscription after the last event it received',
     Effect.fnUntraced(function* () {
         yield* serve;
-        const received = yield* binding.subscribe(HttpClientRequest.get('/feed'), { schedule: Schedule.recurs(1) }).pipe(Stream.take(2), Stream.runCollect);
-        assert.deepStrictEqual(received, events);
+        const subscribedEvents = yield* binding.subscribe(HttpClientRequest.get('/feed'), { schedule: Schedule.recurs(1) }).pipe(Stream.take(2), Stream.runCollect);
+        assert.deepStrictEqual(subscribedEvents, events);
     }, Effect.provide(layerTest)),
 );
 
@@ -73,7 +73,7 @@ it.live(
     'opens a subscription after an event the caller already holds',
     Effect.fnUntraced(function* () {
         yield* serve;
-        const received = yield* binding.subscribe(HttpClientRequest.get('/feed'), { lastEventId: event.id }).pipe(Stream.take(1), Stream.runCollect);
-        assert.deepStrictEqual(received, events.slice(1));
+        const subscribedEvents = yield* binding.subscribe(HttpClientRequest.get('/feed'), { lastEventId: event.id }).pipe(Stream.take(1), Stream.runCollect);
+        assert.deepStrictEqual(subscribedEvents, events.slice(1));
     }, Effect.provide(layerTest)),
 );
