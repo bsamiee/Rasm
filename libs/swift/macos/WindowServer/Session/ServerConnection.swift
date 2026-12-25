@@ -345,6 +345,7 @@ public final class ServerConnection: Sendable {
         var observed: Set<CGWindowID> = []
         var submitted: Result<Set<CGWindowID>, WindowServerError> = .success([])
         var missionControl: Bool?
+        var missionControlRevision = 0
         var subscribers: [UUID: (stop: @Sendable () -> Void, continuation: ThrowingStream<WindowServerEvent, WindowServerError>.Continuation)] = [:]
     }
 
@@ -503,19 +504,26 @@ public final class ServerConnection: Sendable {
 
     // --- [MISSION_CONTROL]
 
-    public var isMissionControlActive: Bool { state.withLock(\.missionControl) ?? exposeShieldVisible }
+    public var isMissionControlActive: Bool {
+        let (known, revision) = state.withLock { held in (held.missionControl, held.missionControlRevision) }
+        let active = known ?? exposeShieldVisible
+        state.withLock { held in held.missionControl = held.missionControlRevision == revision ? active : held.missionControl }
+        return active
+    }
 
     private var exposeShieldVisible: Bool { withQueryConnection(transport.isExposeShieldVisible) }
 
     func recordNotificationState(_ event: WindowServerEvent) {
-        let known = state.withLock(\.missionControl)
-        let next: Bool? =
+        state.withLock { held in
             switch event {
-            case .missionControlChanged(let active): active
-            case .frontmostApplicationChanged where known == true, .windowCreated, .windowDestroyed, .windowShown, .windowHidden, .activeSpaceChanged: exposeShieldVisible
-            default: nil
+            case .missionControlChanged(let active): (held.missionControl, held.missionControlRevision) = (active, held.missionControlRevision + 1)
+            case .windowCreated, .windowDestroyed, .windowShown, .windowHidden, .activeSpaceChanged, .frontmostApplicationChanged:
+                (held.missionControl, held.missionControlRevision) = (nil, held.missionControlRevision + 1)
+            case .windowMoved, .windowResized, .windowReordered, .windowTitleChanged, .windowAddedToSpace, .windowRemovedFromSpace, .applicationUnresponsive, .applicationResponsive,
+                .secureInputChanged:
+                ()
             }
-        state.withLock { held in held.missionControl = next ?? held.missionControl }
+        }
     }
 
     // --- [EVENTS]

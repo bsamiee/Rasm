@@ -24,6 +24,7 @@ private final class TestServerTransport: Sendable {
         var transactionBatches: [[WindowTransactionOperation]] = []
         var notificationBatches: [[CGWindowID]] = []
         var exposeShieldVisible = false
+        var exposeShieldReads = 0
         var handlers: [UInt: @Sendable (WindowServerEvent) -> Void] = [:]
         var nextToken: UInt = 1
     }
@@ -60,8 +61,12 @@ private final class TestServerTransport: Sendable {
                 }
                 return { [self] in _ = state.withLock { current in current.handlers.removeValue(forKey: token) } }
             }, processDisplayName: { pid, _ in ([10: "Terminal", 20: "PIPAgent", 30: "Finder", 42: "Terminal"] as [pid_t: String])[pid] },
-            isExposeShieldVisible: { [self] _ in state.withLock { current in current.exposeShieldVisible } }, authenticateEvent: { _, _, _ in true },
-            windows: { _, ids, _ in windows.filter { record in ids.isEmpty || ids.contains(record.id) } }, managedDisplays: { _ in displays })
+            isExposeShieldVisible: { [self] _ in
+                state.withLock { current in
+                    current.exposeShieldReads += 1
+                    return current.exposeShieldVisible
+                }
+            }, authenticateEvent: { _, _, _ in true }, windows: { _, ids, _ in windows.filter { record in ids.isEmpty || ids.contains(record.id) } }, managedDisplays: { _ in displays })
     }
 }
 
@@ -177,6 +182,23 @@ struct ServerAndSpaceTests {
         double.state.withLock { current in current.exposeShieldVisible = true }
         expectNoDifference(connection.isMissionControlActive, true)
         connection.recordNotificationState(.missionControlChanged(active: false))
+        expectNoDifference(connection.isMissionControlActive, false)
+    }
+
+    @Test func windowEventsListNoWindowsUntilSomebodyAsksForMissionControl() throws {
+        let double = TestServerTransport()
+        let connection = try ServerConnection(transport: double.makeTransport())
+        (1...100).forEach { id in connection.recordNotificationState(.windowCreated(id)) }
+        expectNoDifference(double.state.withLock(\.exposeShieldReads), 0)
+
+        double.state.withLock { current in current.exposeShieldVisible = true }
+        expectNoDifference([connection.isMissionControlActive, connection.isMissionControlActive], [true, true])
+        expectNoDifference(double.state.withLock(\.exposeShieldReads), 1)
+
+        double.state.withLock { current in current.exposeShieldVisible = false }
+        connection.recordNotificationState(.windowMoved(1))
+        expectNoDifference(connection.isMissionControlActive, true)
+        connection.recordNotificationState(.activeSpaceChanged)
         expectNoDifference(connection.isMissionControlActive, false)
     }
 
