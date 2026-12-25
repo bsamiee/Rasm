@@ -103,11 +103,13 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
 
     public func settingContainerStyle(_ style: ContainerStyle, containing member: WindowID? = nil) -> Self { with(root: root?.styling(style, containing: member)) }
 
-    public func resizing(_ divider: TilingNode<WindowID>.Divider, to ratio: Double) -> Self { with(root: root?.resizing(divider, to: ratio)) }
+    public func resizing(_ divider: TilingNode<WindowID>.Divider, to ratio: Double) -> Self { with(root: root?.resizing(divider, to: min(max(ratio, 0.01), 0.99))) }
 
     public func resizing(_ divider: TilingNode<WindowID>.Divider, to point: CGPoint, from origin: CGPoint) -> Self { resizing(divider, to: divider.ratio(movingTo: point, from: origin)) }
 
-    public func restoring(_ divider: TilingNode<WindowID>.Divider, from original: Self) -> Self { original.root?.ratio(of: divider).map { ratio in resizing(divider, to: ratio) } ?? self }
+    public func restoring(_ divider: TilingNode<WindowID>.Divider, from original: Self) -> Self {
+        original.root?.ratio(of: divider).map { ratio in with(root: root?.resizing(divider, to: ratio)) } ?? self
+    }
 
     // --- [STACKS]
 

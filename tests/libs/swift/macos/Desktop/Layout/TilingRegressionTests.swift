@@ -47,6 +47,19 @@ struct TilingRegressionTests {
         return joined(nodes[...], codes[0])
     }
 
+    private static let tiled = ContainerStyle.allCases.filter { style in [.tiles, .split].contains(style.kind) }
+    private static let columnBounds = CGRect(x: 10, y: 20, width: 200, height: 320)
+
+    private var column: TilingWorkspace<Int> { TilingWorkspace(root: tiles((leaf(1), 1), (leaf(2), 2), style: ContainerStyle(kind: .tiles, axis: .vertical))) }
+
+    private func moved(_ old: [Int: CGRect]?, _ new: [Int: CGRect]?) -> [Int] {
+        let (old, new) = (old ?? [:], new ?? [:])
+        return Set(old.keys).union(new.keys).sorted().filter { id in
+            let (before, after) = (old[id] ?? .null, new[id] ?? .null)
+            return !before.insetBy(dx: -0.001, dy: -0.001).contains(after) || !after.insetBy(dx: -0.001, dy: -0.001).contains(before)
+        }
+    }
+
     private func rounded(_ frames: [Int: CGRect]?) -> [Int: CGRect]? { frames?.mapValues { frame in frame.pixelAligned(scale: 1_000) } }
 
     // --- [STYLES]
@@ -61,21 +74,61 @@ struct TilingRegressionTests {
         expectNoDifference(try JSONEncoder().encode(decoded), vertical)
     }
 
+    // --- [AREAS]
+
+    @Test func tilesCoverTheirAreaOnceAndLoseNoWindow() async {
+        let bounds = CGRect(x: 100, y: 50, width: 1600, height: 900)
+        await propertyCheck(
+            input: Self.trees,
+            perform: { codes in
+                let frames = tree(codes, styles: Self.tiled).frames(in: bounds)
+                let overlapping = frames.flatMap { first in
+                    frames.filter { second in
+                        let shared = first.value.intersection(second.value)
+                        return first.key < second.key && shared.width * shared.height > 0.01
+                    }.map { second in [first.key, second.key] }
+                }
+                expectNoDifference(frames.keys.sorted(), Array(codes.indices))
+                expectNoDifference(overlapping, [])
+                expectNoDifference(frames.filter { frame in !bounds.insetBy(dx: -0.001, dy: -0.001).contains(frame.value) }, [:])
+                let covered = frames.values.reduce(CGFloat(0)) { total, frame in total + frame.width * frame.height }
+                expectNoDifference(covered.rounded(), bounds.width * bounds.height)
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @Test func tilesShareWhatTheGapLeavesByTheirWeights() {
+        expectNoDifference(rounded(column.root?.frames(in: Self.columnBounds, gap: 20)), [1: CGRect(x: 10, y: 20, width: 200, height: 100), 2: CGRect(x: 10, y: 140, width: 200, height: 200)])
+    }
+
     // --- [DIVIDERS]
 
-    @Test func verticalContainersAllocateAlongTheirAxisAndResizeAdjacentTiles() throws {
-        let workspace = TilingWorkspace(root: tiles((leaf(1), 1), (leaf(2), 2), style: ContainerStyle(kind: .tiles, axis: .vertical)))
-        let bounds = CGRect(x: 10, y: 20, width: 200, height: 320)
-        expectNoDifference(rounded(workspace.root?.frames(in: bounds, gap: 20)), [1: CGRect(x: 10, y: 20, width: 200, height: 100), 2: CGRect(x: 10, y: 140, width: 200, height: 200)])
-
-        let divider = try #require(workspace.root?.divider(at: CGPoint(x: 50, y: 130), in: bounds, gap: 20))
-        expectNoDifference(divider.axis, .vertical)
+    @Test func aDividerLiesInTheMiddleOfTheGapAndNamesTheSideOfEachWindowItParts() throws {
+        let divider = try #require(column.root?.divider(at: CGPoint(x: 50, y: 130), in: Self.columnBounds, gap: 20))
         expectNoDifference(divider.position, 130)
-        expectNoDifference([divider.edge(for: 1), divider.edge(for: 2), divider.edge(for: 3)], [.down, .up, nil])
-        let resized = workspace.resizing(divider, to: 0.75)
-        expectNoDifference(rounded(resized.root?.frames(in: bounds, gap: 20)), [1: CGRect(x: 10, y: 20, width: 200, height: 225), 2: CGRect(x: 10, y: 265, width: 200, height: 75)])
-        let restored = resized.restoring(divider, from: workspace)
-        expectNoDifference(rounded(restored.root?.frames(in: bounds, gap: 20)), rounded(workspace.root?.frames(in: bounds, gap: 20)))
+        expectNoDifference([1, 2, 3].map(divider.edge(for:)), [.down, .up, nil])
+    }
+
+    @Test func aDividerGivesTheFirstOfItsSidesTheShareItIsMovedTo() throws {
+        let divider = try #require(column.root?.divider(at: CGPoint(x: 50, y: 130), in: Self.columnBounds, gap: 20))
+        expectNoDifference(
+            rounded(column.resizing(divider, to: 0.75).root?.frames(in: Self.columnBounds, gap: 20)),
+            [1: CGRect(x: 10, y: 20, width: 200, height: 225), 2: CGRect(x: 10, y: 265, width: 200, height: 75)])
+    }
+
+    @Test func aDividerMovesOnlyTheWindowsItPartsAndRestoringItReturnsTheLayout() async {
+        let bounds = CGRect(x: 0, y: 0, width: 1600, height: 900)
+        await propertyCheck(
+            input: Self.trees,
+            perform: { codes in
+                let workspace = TilingWorkspace(root: tree(codes, styles: Self.tiled))
+                let frames = workspace.root?.frames(in: bounds)
+                let dividers = codes.indices.flatMap { id in [DisplayDirection.right, .down].compactMap { edge in workspace.root?.divider(in: bounds, for: id, touching: edge) } }
+                dividers.forEach { divider in
+                    let resized = workspace.resizing(divider, to: 0.3)
+                    expectNoDifference(moved(frames, resized.root?.frames(in: bounds)).filter { id in divider.edge(for: id) == nil }, [])
+                    expectNoDifference(moved(frames, resized.restoring(divider, from: workspace).root?.frames(in: bounds)), [])
+                }
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func draggingADividerStopsAtTheMinimumSizeOfEitherSide() throws {
@@ -183,17 +236,49 @@ struct TilingRegressionTests {
         expectNoDifference(stack.frames(in: bounds), [1: bounds, 2: bounds])
     }
 
-    @Test func stackFocusCyclesAndUnstacksWithoutLosingWindows() {
-        let workspace = TilingWorkspace(root: .split(axis: .horizontal, first: leaf(1), second: leaf(2))).dropping(.centerStack, dragging: 2, onto: 1)
-        expectNoDifference(workspace.root, .stack(TileStack([1, 2], recent: [2, 1])))
-        let focused = workspace.focusing(1)
-        expectNoDifference(focused.root, .stack(TileStack([1, 2], recent: [1, 2])))
-        expectNoDifference(focused.cyclingStack(containing: 1, offset: -1), workspace)
-        expectNoDifference(focused.togglingFloating(2).dropping(.centerStack, dragging: 2, onto: 1), workspace)
-        expectNoDifference(
-            rounded(workspace.unstacking(2, toward: .down).root?.frames(in: CGRect(x: 0, y: 0, width: 100, height: 200))),
-            [1: CGRect(x: 0, y: 0, width: 100, height: 100), 2: CGRect(x: 0, y: 100, width: 100, height: 100)])
+    @Test(arguments: [(0, 1), (1, 2), (4, 2), (-1, 3), (-4, 3)]) func cyclingAStackGoesRoundItsWindowsInTheirOrder(offset: Int, expected: Int) {
+        let workspace = TilingWorkspace(root: .stack(TileStack([1, 2, 3], recent: [1, 3, 2])))
+        expectNoDifference(workspace.cyclingStack(containing: 2, offset: offset).root?.activeWindow, expected)
     }
+
+    @Test func closingTheWindowInFrontOfAStackShowsTheOneUsedBeforeIt() {
+        let workspace = TilingWorkspace(root: .stack(TileStack([1, 2, 3]))).focusing(2).focusing(3).focusing(1)
+        expectNoDifference([workspace, workspace.removing(1), workspace.removing(1).removing(3)].map(\.root?.activeWindow), [1, 3, 2])
+    }
+
+    @Test func aWindowDroppedOnAStackIsShownInItAndNoLongerFloats() {
+        let apart = TilingWorkspace(root: .split(axis: .horizontal, first: leaf(1), second: leaf(2)))
+        let stacked = TilingWorkspace(root: .stack(TileStack([1, 2], recent: [2, 1])))
+        [apart, apart.togglingFloating(2), stacked.focusing(1).togglingFloating(2)].forEach { workspace in expectNoDifference(workspace.dropping(.centerStack, dragging: 2, onto: 1), stacked) }
+    }
+
+    @Test(
+        arguments: [
+            (.left, CGRect(x: 0, y: 0, width: 50, height: 200), CGRect(x: 50, y: 0, width: 50, height: 200)),
+            (.right, CGRect(x: 50, y: 0, width: 50, height: 200), CGRect(x: 0, y: 0, width: 50, height: 200)),
+            (.up, CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 0, y: 100, width: 100, height: 100)),
+            (.down, CGRect(x: 0, y: 100, width: 100, height: 100), CGRect(x: 0, y: 0, width: 100, height: 100))
+        ] as [(DisplayDirection, CGRect, CGRect)]) func anUnstackedWindowTakesTheHalfItIsSentTo(edge: DisplayDirection, frame: CGRect, rest: CGRect)
+    {
+        let workspace = TilingWorkspace(root: .stack(TileStack([1, 2]))).unstacking(2, toward: edge)
+        expectNoDifference(rounded(workspace.root?.frames(in: CGRect(x: 0, y: 0, width: 100, height: 200))), [1: rest, 2: frame])
+    }
+
+    // --- [DROPS]
+
+    @Test(arguments: [DropZone.centerSwap, .centerStack] + DisplayDirection.allCases.map(DropZone.split(edge:))) func aDropKeepsEveryWindowOnceAndFocusesTheDroppedOne(zone: DropZone) async {
+        await propertyCheck(
+            input: Self.trees, Gen.int(in: 0...143),
+            perform: { codes, pick in
+                let workspace = TilingWorkspace(root: tree(codes))
+                let (id, target) = (pick % codes.count, pick / 12 % codes.count)
+                let dropped = workspace.dropping(zone, dragging: id, onto: target)
+                expectNoDifference(dropped.root?.windowIDs.sorted(), Array(codes.indices))
+                expectNoDifference(dropped.root?.activeWindow, id == target ? workspace.root?.activeWindow : id)
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    // --- [FLOATING]
 
     @Test func floatingMarksToggleAndLeaveWithTheirWindow() {
         let workspace = TilingWorkspace(root: leaf(1), states: [1: .floating, 2: .floating, 3: .floating])

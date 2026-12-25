@@ -287,11 +287,10 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
             switch container.sides(of: divider) {
             case (let before, let after)? where before == after: return .container(container.replacing(before, with: container.children[before].node.resizing(divider, to: ratio)))
             case (let before, let after)? where before < after && container.style.tiledAxis == divider.axis:
-                let share = min(max(ratio, 0.01), 0.99)
                 let total = container.children[before].weight + container.children[after].weight
                 var children = container.children
-                children[before] = .init(children[before].node, weight: total * share)
-                children[after] = .init(children[after].node, weight: total * (1 - share))
+                children[before] = .init(children[before].node, weight: total * ratio)
+                children[after] = .init(children[after].node, weight: total * (1 - ratio))
                 return .container(Container(style: container.style, children: children, activeIndex: container.activeIndex))
             case .some, nil: return self
             }
