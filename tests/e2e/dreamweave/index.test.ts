@@ -40,8 +40,8 @@ const restore = (into: Files, from: Files, stems: readonly string[]) => stems.re
 
 const save = ({ commits, isOpened }: Folder, files: Files, isDream: boolean): Folder => {
     const isBroken = (memory: typeof Memory.Type) => isOpened && targets(memory).some((to) => !HashMap.has(files, to));
-    const held = differing(files, last(commits)).filter((stem) => Option.exists(HashMap.get(files, stem), isBroken));
-    const commit = { files: restore(files, last(commits), held), index: list(files), isDream };
+    const blocked = differing(files, last(commits)).filter((stem) => Option.exists(HashMap.get(files, stem), isBroken));
+    const commit = { files: restore(files, last(commits), blocked), index: list(files), isDream };
     const isSame = differing(commit.files, last(commits)).length === 0 && commit.index === (commits.at(-1)?.index ?? '');
     return { files, isOpened: true, commits: isSame ? commits : [...commits, commit] };
 };
@@ -49,25 +49,25 @@ const save = ({ commits, isOpened }: Folder, files: Files, isDream: boolean): Fo
 const remove = (folder: Folder, stem: string, isDream: boolean): readonly [string, Folder] => {
     const linkers = STEMS.filter((name) => name !== stem && Option.exists(HashMap.get(folder.files, name), (memory) => targets(memory).includes(stem)));
     const isHeld = HashMap.has(folder.files, stem);
-    const refused = isHeld ? `${stem} is still linked by ${linkers.join(', ')}; update or remove those links first` : `${stem}.md does not exist`;
-    return isHeld && linkers.length === 0 ? ['', save(folder, HashMap.remove(folder.files, stem), isDream)] : [refused, { ...folder, isOpened: true }];
+    const refusal = isHeld ? `${stem} is still linked by ${linkers.join(', ')}; update or remove those links first` : `${stem}.md does not exist`;
+    return isHeld && linkers.length === 0 ? ['', save(folder, HashMap.remove(folder.files, stem), isDream)] : [refusal, { ...folder, isOpened: true }];
 };
 
 const undo = (folder: Folder): readonly [string, Folder] => {
     const { files, commits, isOpened } = folder;
-    const at = commits.findLastIndex(({ isDream }) => isDream);
-    const before = last(commits.slice(0, Math.max(at, 0)));
-    const after = last(commits.slice(0, at + 1));
-    const undone = differing(before, after);
-    const refused = [
+    const dreamIndex = commits.findLastIndex(({ isDream }) => isDream);
+    const before = last(commits.slice(0, Math.max(dreamIndex, 0)));
+    const after = last(commits.slice(0, dreamIndex + 1));
+    const dreamStems = differing(before, after);
+    const refusal = [
         isOpened ? '' : 'no git repository',
         commits.length === 0 ? 'repository has no commits' : '',
         differing(files, last(commits)).length === 0 ? '' : 'working tree has uncommitted changes',
-        at === -1 ? 'no un-reverted dream commit found' : '',
-        undone.some((stem) => differing(after, files).includes(stem)) ? 'drifted since' : '',
+        dreamIndex === -1 ? 'no un-reverted dream commit found' : '',
+        dreamStems.some((stem) => differing(after, files).includes(stem)) ? 'drifted since' : '',
     ].find((reason) => reason !== '');
-    const restored = restore(files, before, undone);
-    return refused === undefined ? ['', { files: restored, isOpened, commits: [...commits.map((commit, position) => (position === at ? { ...commit, isDream: false } : commit)), { files: restored, index: list(restored), isDream: false }] }] : [`undo: ${refused}`, folder];
+    const restored = restore(files, before, dreamStems);
+    return refusal === undefined ? ['', { files: restored, isOpened, commits: [...commits.map((commit, position) => (position === dreamIndex ? { ...commit, isDream: false } : commit)), { files: restored, index: list(restored), isDream: false }] }] : [`undo: ${refusal}`, folder];
 };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -96,28 +96,28 @@ layer(nodeServices, { excludeTestServices: true })('a folder of memories', (it) 
         { before: Arbitrary.array(Arbitrary.schema(Step), { maxLength: 4 }), after: Arbitrary.array(Arbitrary.schema(Step), { maxLength: 4 }) },
         Effect.fnUntraced(function* ({ before, after }) {
             const fs = yield* FileSystem.FileSystem;
-            const at = yield* fs.makeTempDirectoryScoped();
+            const root = yield* fs.makeTempDirectoryScoped();
             const index = (...args: readonly string[]) => runProcess(['uv', 'run', '--no-config', '--locked', '--script', SCRIPT, ...args], { accepts: Function.constTrue }).pipe(Effect.map(({ stdout }) => decodeRows(stdout.split('\n').filter((line) => line !== ''))));
             const start: Folder = { files: HashMap.empty(), commits: [], isOpened: false };
             yield* Effect.reduce(
                 [...before, ...QUOTED, ...after, ...STEMS.map((stem) => Step.cases.Remove.make({ stem, source: 'manual' }))],
                 () => start,
                 Effect.fnUntraced(function* (folder: Folder, step) {
-                    const [refused, next] = Step.match(step, { Write: ({ stem, memory, source }) => ['', save(folder, HashMap.set(folder.files, stem, memory), source === 'dream')] as const, Remove: ({ stem, source }) => remove(folder, stem, source === 'dream'), Undo: () => undo(folder) });
+                    const [refusal, next] = Step.match(step, { Write: ({ stem, memory, source }) => ['', save(folder, HashMap.set(folder.files, stem, memory), source === 'dream')] as const, Remove: ({ stem, source }) => remove(folder, stem, source === 'dream'), Undo: () => undo(folder) });
                     const rows = yield* Step.match(step, {
-                        Write: ({ stem, memory, source }) => Effect.andThen(fs.writeFileString(join(at, `${stem}.md`), print(stem, memory)), index('--source', source, '--', at)),
-                        Remove: ({ stem, source }) => index('--remove', '--source', source, '--', at, stem),
-                        Undo: () => index('--undo', at),
+                        Write: ({ stem, memory, source }) => Effect.andThen(fs.writeFileString(join(root, `${stem}.md`), print(stem, memory)), index('--source', source, '--', root)),
+                        Remove: ({ stem, source }) => index('--remove', '--source', source, '--', root, stem),
+                        Undo: () => index('--undo', root),
                     });
-                    const refusals = rows.flatMap(({ _tag, message }) => (_tag === 'Refusal' && typeof message === 'string' ? [message] : []));
-                    const listed = yield* fs.readFileString(join(at, 'MEMORY.md')).pipe(Effect.orElseSucceed(() => ''));
-                    const { stdout } = yield* runProcess(['sh', '-c', String.raw`for stem; do git show "HEAD:$stem.md" 2>/dev/null; printf '\0'; done`, 'sh', ...STEMS], { cwd: at });
+                    const messages = rows.flatMap(({ _tag, message }) => (_tag === 'Refusal' && typeof message === 'string' ? [message] : []));
+                    const memoryIndex = yield* fs.readFileString(join(root, 'MEMORY.md')).pipe(Effect.orElseSucceed(() => ''));
+                    const { stdout } = yield* runProcess(['sh', '-c', String.raw`for stem; do git show "HEAD:$stem.md" 2>/dev/null; printf '\0'; done`, 'sh', ...STEMS], { cwd: root });
 
                     assert.deepStrictEqual(
-                        refusals.map((message) => message.slice(0, refused.length)),
-                        refused === '' ? [] : [refused],
+                        messages.map((message) => message.slice(0, refusal.length)),
+                        refusal === '' ? [] : [refusal],
                     );
-                    assert.strictEqual(listed, list(next.files));
+                    assert.strictEqual(memoryIndex, list(next.files));
                     assert.deepStrictEqual(
                         stdout.split('\0').slice(0, -1),
                         STEMS.map((stem) => Option.match(HashMap.get(last(next.commits), stem), { onNone: () => '', onSome: (memory) => print(stem, memory) })),

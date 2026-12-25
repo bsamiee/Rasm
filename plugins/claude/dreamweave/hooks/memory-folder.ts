@@ -18,27 +18,27 @@ class MemoryFolder extends Context.Service<MemoryFolder>()('@rasm/dreamweave/hoo
             );
         const locate = Effect.fnUntraced(function* (configured: Option.Option<string>) {
             const [{ context }, { transcriptPath }] = yield* Effect.all([engine.session.usage({ breakdown: 'summary' }), engine.session.info()]);
-            const loaded = Array.findFirst(context.breakdown?.memoryFiles ?? [], (file) => file.type === 'AutoMem' && path.basename(file.path) === INDEX);
+            const index = Array.findFirst(context.breakdown?.memoryFiles ?? [], (file) => file.type === 'AutoMem' && path.basename(file.path) === INDEX);
             const session = Option.map(Option.liftPredicate(transcriptPath, String.isNonEmpty), (transcript) => path.join(path.dirname(transcript), 'memory'));
-            const found = Option.firstSomeOf([Option.map(loaded, (file) => path.dirname(file.path)), configured, session]);
-            return yield* found.pipe(
+            const candidate = Option.firstSomeOf([Option.map(index, (file) => path.dirname(file.path)), configured, session]);
+            return yield* candidate.pipe(
                 Option.map(realPath),
                 Effect.transposeOption,
                 Effect.tap((folder) => Ref.set(knownFolder, folder)),
             );
         });
         const current = Effect.gen(function* () {
-            const [{ isEnabled, directory }, known] = yield* Effect.all([engine.autoMemory, Ref.get(knownFolder)]);
-            const folder = Option.isSome(known) ? Effect.succeed(known) : locate(directory);
+            const [{ isEnabled, directory }, cachedFolder] = yield* Effect.all([engine.autoMemory, Ref.get(knownFolder)]);
+            const folder = Option.isSome(cachedFolder) ? Effect.succeed(cachedFolder) : locate(directory);
             return yield* isEnabled ? folder : Effect.succeedNone;
         }).pipe(
             Effect.tapError((error) => Effect.logWarning('memory directory unresolved', Cause.fail(error))),
             Effect.orElseSucceed(Option.none<string>),
         );
         const files = Effect.fnUntraced(function* (folder: string) {
-            const listed = yield* Effect.catchReason(engine.fs.list(folder), 'PlatformError', 'NotFound', () => Effect.succeed([]));
-            const resolved = yield* Effect.forEach(
-                listed.filter(({ name, kind }) => name.endsWith('.md') && !name.startsWith('.') && kind !== 'dir'),
+            const entries = yield* Effect.catchReason(engine.fs.list(folder), 'PlatformError', 'NotFound', () => Effect.succeed([]));
+            const targets = yield* Effect.forEach(
+                entries.filter(({ name, kind }) => name.endsWith('.md') && !name.startsWith('.') && kind !== 'dir'),
                 ({ name, isLink, kind, size, mtimeMs }) => {
                     const fullPath = path.join(folder, name);
                     const target = Effect.map(engine.fs.stat(fullPath, { resolve: true }), (stat) => [{ name, fullPath, kind: stat.kind, size: stat.size, mtimeMs: stat.mtimeMs, target: stat.realPath ?? '' }]);
@@ -46,7 +46,7 @@ class MemoryFolder extends Context.Service<MemoryFolder>()('@rasm/dreamweave/hoo
                 },
                 { concurrency: 'unbounded' },
             );
-            return resolved.flat();
+            return targets.flat();
         });
         return {
             current,

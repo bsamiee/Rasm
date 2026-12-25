@@ -23,6 +23,7 @@ class Recall extends Context.Service<Recall>()('@rasm/dreamweave/hooks/recall', 
         const [engine, store, activity, folders, fs, conversation, corpus] = yield* Effect.all([Engine, Store, Activity, MemoryFolder, FileSystem.FileSystem, Ref.make(initialState), Ref.make(MemoryCorpus.empty)]);
         const forget = Ref.set(conversation, initialState);
         yield* engine.session.onEnd(() => forget);
+        yield* engine.session.onCompact(() => forget);
         const read = ({ fullPath }: Hit['file']) =>
             fs.readFileString(fullPath).pipe(
                 Effect.tapError((error) => Effect.logWarning('memory file unread', Cause.fail(error))),
@@ -30,14 +31,14 @@ class Recall extends Context.Service<Recall>()('@rasm/dreamweave/hooks/recall', 
             );
         const search = Effect.fnUntraced(function* (folder: string, query: string) {
             const files = yield* folders.topics(folder);
-            const held = yield* Ref.get(corpus);
-            const next = yield* held.refresh(files, read);
+            const previous = yield* Ref.get(corpus);
+            const next = yield* previous.refresh(files, read);
             yield* Ref.set(corpus, next);
             const { loaded, cued, turn } = yield* Ref.get(conversation);
             const isKnown = ({ file, score }: Hit) =>
                 loaded.pipe(
                     HashMap.get(file.stem),
-                    Option.exists((known) => MemoryCorpus.isSame(known, file)),
+                    Option.exists((loadedFile) => MemoryCorpus.isSame(loadedFile, file)),
                 ) ||
                 cued.pipe(
                     HashMap.get(file.stem),
@@ -50,10 +51,10 @@ class Recall extends Context.Service<Recall>()('@rasm/dreamweave/hooks/recall', 
         });
         const markLoaded = Effect.fnUntraced(function* (folder: string, stems: readonly string[]) {
             const files = (yield* folders.topics(folder)).filter(({ stem }) => stems.includes(stem));
-            yield* Ref.update(conversation, (held) => ({
-                ...held,
+            yield* Ref.update(conversation, (current) => ({
+                ...current,
                 loaded: HashMap.setMany(
-                    held.loaded,
+                    current.loaded,
                     files.map((file) => [file.stem, file]),
                 ),
             }));
@@ -64,7 +65,7 @@ class Recall extends Context.Service<Recall>()('@rasm/dreamweave/hooks/recall', 
                 function* (prompt: string) {
                     const query = (SHELL.exec(prompt)?.groups?.['command'] ?? prompt).replaceAll(MARKUP, ' ').trim();
                     const folder = query === '' ? Option.none() : yield* folders.current;
-                    const hits = yield* Option.match(folder, { onNone: () => Effect.succeed([]), onSome: (at) => search(at, query) });
+                    const hits = yield* Option.match(folder, { onNone: () => Effect.succeed([]), onSome: (memoryFolder) => search(memoryFolder, query) });
                     const text = [
                         `Memory files in ${Option.getOrElse(folder, () => '')} share rare words with this prompt; read one before acting only if its description applies, and follow the prompt where a memory disagrees:`,
                         ...hits.map(({ file, description }) => [`- ${file.name}`, ...Array.filter([description], String.isNonEmpty)].join(': ')),
@@ -88,8 +89,8 @@ class Recall extends Context.Service<Recall>()('@rasm/dreamweave/hooks/recall', 
             markLoaded,
             countReads: Effect.fnUntraced(function* (folder: string, stems: readonly string[]) {
                 const files = yield* markLoaded(folder, stems);
-                const count = store.update(`recall:${folder}`, Stats, (held) => {
-                    const { total, counts } = Option.getOrElse(held, () => ({ total: 0, counts: {} }));
+                const count = store.update(`recall:${folder}`, Stats, (stats) => {
+                    const { total, counts } = Option.getOrElse(stats, () => ({ total: 0, counts: {} }));
                     return Option.some({ total: total + 1, counts: files.reduce<Record.ReadonlyRecord<string, number>>((sums, { stem }) => Record.set(sums, stem, (sums[stem] ?? 0) + 1), counts) });
                 });
                 yield* Array.isReadonlyArrayEmpty(files) ? Effect.void : Effect.ignore(count, { log: 'Warn', message: 'memory recalls not counted' });
@@ -98,7 +99,6 @@ class Recall extends Context.Service<Recall>()('@rasm/dreamweave/hooks/recall', 
                 const [files, stats] = yield* Effect.all([folders.topics(folder), store.get(`recall:${folder}`, Stats)]);
                 return Option.match(stats, { onNone: () => [], onSome: ({ counts }) => files.map(Struct.get('stem')).filter((stem) => (counts[stem] ?? 0) === 0) });
             }),
-            forget,
         };
     }),
 }) {
