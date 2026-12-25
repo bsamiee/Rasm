@@ -56,7 +56,7 @@ struct ZoneAndTilingTests {
         await propertyCheck(
             input: Gen.int(in: 1...40),
             perform: { count in
-                let workspace = TilingWorkspace(root: .container(.init(style: .tiles, children: [.init(.stack(TileStack(1...count)))], activeIndex: count + 5)))
+                let workspace = TilingWorkspace(root: .container(.init(.styled(.tiles), children: [.init(.stack(TileStack(1...count)))], activeIndex: count + 5)))
                 expectNoDifference(workspace.root?.retaining(), workspace.root)
                 expectNoDifference(workspace.root?.windowIDs, Array((1...count).prefix(workspace.stackLimit)))
             }, sourceLocation: #Testing::sourceLocation)

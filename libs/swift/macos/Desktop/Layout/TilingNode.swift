@@ -9,7 +9,6 @@ public import OrderedCollections
 @MemberwiseInit(.public) public struct ContainerStyle: RawRepresentable, Hashable, Codable, Sendable, CaseIterable {
     public enum Kind: String, Hashable, Codable, Sendable, CaseIterable {
         case tiles
-        case split
         case accordion
         case tabbed
         case stacked
@@ -25,25 +24,60 @@ public import OrderedCollections
     @Init(default: LayoutAxis.horizontal) public let axis: LayoutAxis
 
     public init?(rawValue: String) {
-        switch (rawValue.prefix(2), Kind(rawValue: rawValue), Kind(rawValue: String(rawValue.dropFirst(2)))) {
-        case (_, let kind?, _), ("h_", nil, let kind?): self.init(kind: kind)
-        case ("v_", nil, let kind?): self.init(kind: kind, axis: .vertical)
-        case (_, nil, _): return nil
+        let (axis, name) = LayoutAxis.naming(rawValue)
+        switch Kind(rawValue: name) {
+        case let kind?: self.init(kind: kind, axis: axis)
+        case nil: return nil
         }
     }
 
-    public var rawValue: String { axis == .horizontal ? kind.rawValue : "v_" + kind.rawValue }
+    public var rawValue: String { axis.token + kind.rawValue }
+}
+
+public enum ContainerArrangement: RawRepresentable, Hashable, Codable, Sendable {
+    case split(LayoutAxis)
+    case styled(ContainerStyle)
+
+    public init?(rawValue: String) {
+        let (axis, name) = LayoutAxis.naming(rawValue)
+        switch (name, ContainerStyle(rawValue: rawValue)) {
+        case (_, let style?): self = .styled(style)
+        case ("split", nil): self = .split(axis)
+        case (_, nil): return nil
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .split(let axis): axis.token + "split"
+        case .styled(let style): style.rawValue
+        }
+    }
+
+    public var axis: LayoutAxis {
+        switch self {
+        case .split(let axis): axis
+        case .styled(let style): style.axis
+        }
+    }
+
+    public var style: ContainerStyle? {
+        switch self {
+        case .split: nil
+        case .styled(let style): style
+        }
+    }
 
     fileprivate var tiledAxis: LayoutAxis? {
-        switch kind {
-        case .tiles, .split: axis
+        switch style?.kind {
+        case nil, .tiles: axis
         case .accordion, .tabbed, .stacked: nil
         }
     }
 
     fileprivate func steps(toward direction: Direction, includingTabs: Bool) -> Bool {
-        switch kind {
-        case .tiles, .split, .accordion: axis == direction.axis
+        switch style?.kind {
+        case nil, .tiles, .accordion: axis == direction.axis
         case .tabbed: includingTabs && axis == direction.axis
         case .stacked: false
         }
@@ -73,12 +107,18 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
             public init(_ node: TilingNode, weight: Double = 1) { (self.node, self.weight) = (node, weight.isFinite && weight > 0 ? weight : 1) }
         }
 
-        public let style: ContainerStyle
+        private enum CodingKeys: String, CodingKey {
+            case arrangement = "style"
+            case children
+            case activeIndex
+        }
+
+        public let arrangement: ContainerArrangement
         public let children: [Child]
         public let activeIndex: Int
 
-        public init(style: ContainerStyle, children: [Child], activeIndex: Int = 0) {
-            (self.style, self.children, self.activeIndex) = (style, children, min(max(activeIndex, 0), max(0, children.count - 1)))
+        public init(_ arrangement: ContainerArrangement, children: [Child], activeIndex: Int = 0) {
+            (self.arrangement, self.children, self.activeIndex) = (arrangement, children, min(max(activeIndex, 0), max(0, children.count - 1)))
         }
     }
 
@@ -116,7 +156,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     public static func split(axis: LayoutAxis, ratio: Double = 0.5, first: Self, second: Self, activeIndex: Int = 0) -> Self {
         let share = min(max(ratio, 0.01), 0.99)
-        return .container(Container(style: ContainerStyle(kind: .split, axis: axis), children: [.init(first, weight: share), .init(second, weight: 1 - share)], activeIndex: activeIndex))
+        return .container(Container(.split(axis), children: [.init(first, weight: share), .init(second, weight: 1 - share)], activeIndex: activeIndex))
     }
 
     // --- [LOOKUPS]
@@ -141,8 +181,8 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         case .container(let container):
             Dictionary(
                 container.children.enumerated().flatMap { index, child -> [(WindowID, WindowID)] in
-                    switch (container.style.kind, activeWindow) {
-                    case (.tabbed, let active?) where index != container.activeIndex: child.node.windowIDs.map { id in (id, active) }
+                    switch (container.arrangement.style?.kind, activeWindow) {
+                    case (.tabbed?, let active?) where index != container.activeIndex: child.node.windowIDs.map { id in (id, active) }
                     case (_, _): child.node.backgroundTabs.map { id, active in (id, active) }
                     }
                 }
@@ -164,7 +204,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         case .stack: nil
         case .container(let container):
             container.children.firstIndex { child in child.node.contains(id) }.flatMap { index in
-                let next = container.style.steps(toward: direction, includingTabs: includingTabs) ? index + direction.step.dx + direction.step.dy : -1
+                let next = container.arrangement.steps(toward: direction, includingTabs: includingTabs) ? index + direction.step.dx + direction.step.dy : -1
                 return container.children[index].node.neighbor(of: id, toward: direction, includingTabs: includingTabs)
                     ?? (container.children.indices.contains(next) ? container.children[next].node.entered(toward: direction) : nil)
             }
@@ -173,7 +213,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     private func entered(toward direction: Direction) -> WindowID? {
         switch self {
-        case .container(let container) where container.style.tiledAxis == direction.axis:
+        case .container(let container) where container.arrangement.tiledAxis == direction.axis:
             (direction == direction.axis.lanes.edges.far ? container.children.first : container.children.last)?.node.entered(toward: direction)
         case .container, .stack: activeWindow
         }
@@ -235,7 +275,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         case .container(let container):
             .container(
                 Container(
-                    style: container.style, children: container.children.map { child in .init(child.node.swapping(first, with: second), weight: child.weight) }, activeIndex: container.activeIndex))
+                    container.arrangement, children: container.children.map { child in .init(child.node.swapping(first, with: second), weight: child.weight) }, activeIndex: container.activeIndex))
         }
     }
 
@@ -249,11 +289,11 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     func styling(_ style: ContainerStyle, containing id: WindowID?) -> Self {
         switch self {
-        case .stack: .container(Container(style: style, children: [.init(self)]))
+        case .stack: .container(Container(.styled(style), children: [.init(self)]))
         case .container(let container):
             switch container.children.enumerated().first(where: { _, child in id.map(child.node.contains) ?? false }) {
             case (let index, let child)? where child.node.isContainer: .container(container.replacing(index, with: child.node.styling(style, containing: id)))
-            case let holding: .container(Container(style: style, children: container.children, activeIndex: holding?.offset ?? container.activeIndex))
+            case let holding: .container(Container(.styled(style), children: container.children, activeIndex: holding?.offset ?? container.activeIndex))
             }
         }
     }
@@ -273,7 +313,7 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         case .container(let container):
             switch container.sides(of: divider) {
             case (let before, let after)? where before == after: container.children[before].node.ratio(of: divider)
-            case (let before, let after)? where before < after && container.style.tiledAxis == divider.axis:
+            case (let before, let after)? where before < after && container.arrangement.tiledAxis == divider.axis:
                 container.children[before].weight / (container.children[before].weight + container.children[after].weight)
             case .some, nil: nil
             }
@@ -286,12 +326,12 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         case .container(let container):
             switch container.sides(of: divider) {
             case (let before, let after)? where before == after: return .container(container.replacing(before, with: container.children[before].node.resizing(divider, to: ratio)))
-            case (let before, let after)? where before < after && container.style.tiledAxis == divider.axis:
+            case (let before, let after)? where before < after && container.arrangement.tiledAxis == divider.axis:
                 let total = container.children[before].weight + container.children[after].weight
                 var children = container.children
                 children[before] = .init(children[before].node, weight: total * ratio)
                 children[after] = .init(children[after].node, weight: total * (1 - ratio))
-                return .container(Container(style: container.style, children: children, activeIndex: container.activeIndex))
+                return .container(Container(container.arrangement, children: children, activeIndex: container.activeIndex))
             case .some, nil: return self
             }
         }
@@ -317,7 +357,7 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Hashable, Sendable 
             let measured = container.children.map { child in Self(child.node, window: window, gap: gap) }
             let extent = { (axis: LayoutAxis) -> CGFloat in
                 let lengths = measured.map { child in child.minimum[keyPath: axis.lanes.length] }
-                return container.style.tiledAxis == axis ? lengths.reduce(CGFloat(max(0, gap)) * CGFloat(max(0, lengths.count - 1)), +) : lengths.max() ?? 0
+                return container.arrangement.tiledAxis == axis ? lengths.reduce(CGFloat(max(0, gap)) * CGFloat(max(0, lengths.count - 1)), +) : lengths.max() ?? 0
             }
             (minimum, children) = (CGSize(width: extent(.horizontal), height: extent(.vertical)), measured)
         }
@@ -328,7 +368,7 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Hashable, Sendable 
     var dividers: [TilingNode<WindowID>.Divider] {
         switch node {
         case .stack: []
-        case .container(let container): container.style.tiledAxis.map { axis in children.adjacentPairs().map { before, after in .init(axis: axis, before: before, after: after) } } ?? []
+        case .container(let container): container.arrangement.tiledAxis.map { axis in children.adjacentPairs().map { before, after in .init(axis: axis, before: before, after: after) } } ?? []
         }
     }
 
@@ -338,7 +378,7 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Hashable, Sendable 
         case .container(let container):
             .container(
                 .init(
-                    style: container.style, children: children.map { child in .init(child.balanced, weight: child.minimum[keyPath: container.style.axis.lanes.length]) },
+                    container.arrangement, children: children.map { child in .init(child.balanced, weight: child.minimum[keyPath: container.arrangement.axis.lanes.length]) },
                     activeIndex: container.activeIndex))
         }
     }
@@ -358,11 +398,23 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension LayoutAxis {
+    fileprivate var token: String { self == .vertical ? "v_" : "" }
+
+    fileprivate static func naming(_ text: String) -> (axis: Self, name: String) {
+        switch text.prefix(2) {
+        case "v_": (.vertical, String(text.dropFirst(2)))
+        case "h_": (.horizontal, String(text.dropFirst(2)))
+        default: (.horizontal, text)
+        }
+    }
+}
+
 extension TilingNode.Container {
     fileprivate func replacing(_ index: Int, with node: TilingNode<WindowID>) -> Self {
         var children = children
         children[index] = Child(node, weight: children[index].weight)
-        return Self(style: style, children: children, activeIndex: index)
+        return Self(arrangement, children: children, activeIndex: index)
     }
 
     fileprivate func sides(of divider: TilingNode<WindowID>.Divider) -> (before: Int, after: Int)? {
@@ -373,39 +425,39 @@ extension TilingNode.Container {
     fileprivate func retaining(_ transform: (TilingNode<WindowID>) -> TilingNode<WindowID>?) -> TilingNode<WindowID>? {
         let survivors = children.enumerated().compactMap { index, child in transform(child.node).map { node in (index: index, child: Child(node, weight: child.weight)) } }
         let active = survivors.indices.min { lhs, rhs in abs(survivors[lhs].index - activeIndex) < abs(survivors[rhs].index - activeIndex) } ?? 0
-        return switch (survivors.count, style.tiledAxis) {
+        return switch (survivors.count, arrangement.tiledAxis) {
         case (0, _): nil
         case (1, .some): survivors[0].child.node
         case (_, _):
-            style.kind == .tiles
-                ? .container(Self(style: style, children: survivors.map(\.child), activeIndex: active).joined()) : .container(Self(style: style, children: survivors.map(\.child), activeIndex: active))
+            arrangement.style?.kind == .tiles
+                ? .container(Self(arrangement, children: survivors.map(\.child), activeIndex: active).joined()) : .container(Self(arrangement, children: survivors.map(\.child), activeIndex: active))
         }
     }
 
     private func joined() -> Self {
         let parts = children.map { child -> Self in
             switch child.node {
-            case .container(let nested) where nested.style.tiledAxis == style.axis:
+            case .container(let nested) where nested.arrangement.tiledAxis == arrangement.axis:
                 let run = nested.joined()
                 let total = run.children.reduce(0) { total, part in total + part.weight }
-                return Self(style: style, children: run.children.map { part in Child(part.node, weight: child.weight * part.weight / total) }, activeIndex: run.activeIndex)
-            case .container, .stack: return Self(style: style, children: [child])
+                return Self(arrangement, children: run.children.map { part in Child(part.node, weight: child.weight * part.weight / total) }, activeIndex: run.activeIndex)
+            case .container, .stack: return Self(arrangement, children: [child])
             }
         }
-        return Self(style: style, children: parts.flatMap(\.children), activeIndex: parts.prefix(activeIndex).reduce(0) { total, part in total + part.children.count } + parts[activeIndex].activeIndex)
+        return Self(arrangement, children: parts.flatMap(\.children), activeIndex: parts.prefix(activeIndex).reduce(0) { total, part in total + part.children.count } + parts[activeIndex].activeIndex)
     }
 
     fileprivate func areas(in bounds: CGRect, gap: Double, accordionOffset: Double, minima: [CGSize]) -> [CGRect] {
-        let forward = style.axis.lanes.edges.far
+        let forward = arrangement.axis.lanes.edges.far
         let along = bounds.facing(forward)
         let (length, last) = (Double(along.width), Double(max(0, children.count - 1)))
         let spacing = min(max(0, gap), length / max(1, last))
         let strip = min(max(0, accordionOffset), length / max(2, (last + 1) * 2))
-        let least = minima.map { minimum in Double(minimum[keyPath: style.axis.lanes.length]) }
+        let least = minima.map { minimum in Double(minimum[keyPath: arrangement.axis.lanes.length]) }
         let fits = least.reduce(spacing * last, +) <= length
         let tracks: [(start: Double, length: Double)]? =
-            switch style.kind {
-            case .tiles, .split:
+            switch arrangement.style?.kind {
+            case nil, .tiles:
                 zip(children, least).map { child, minimum in SpanConstraint(min: fits ? minimum : 0, weight: child.weight) }.spans(in: length, gap: spacing).stacked(from: along.minX, gap: spacing)
             case .accordion: children.indices.map { index in index == activeIndex ? length - strip * last : strip }.stacked(from: along.minX)
             case .tabbed, .stacked: nil

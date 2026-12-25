@@ -29,15 +29,17 @@ struct TilingRegressionTests {
     private func leaf(_ id: Int) -> TilingNode<Int> { .stack(TileStack([id])) }
 
     private func tiles(_ children: (TilingNode<Int>, Double)..., style: ContainerStyle = .tiles, activeIndex: Int = 0) -> TilingNode<Int> {
-        .container(.init(style: style, children: children.map { node, weight in .init(node, weight: weight) }, activeIndex: activeIndex))
+        .container(.init(.styled(style), children: children.map { node, weight in .init(node, weight: weight) }, activeIndex: activeIndex))
     }
+
+    private static let arrangements = ContainerStyle.allCases.map(ContainerArrangement.styled) + [.split(.horizontal), .split(.vertical)]
 
     private static let trees = Gen.int(in: 0...999).array(of: 1...12)
 
-    private func tree(_ codes: [Int], styles: [ContainerStyle] = ContainerStyle.allCases) -> TilingNode<Int> {
+    private func tree(_ codes: [Int], arrangements: [ContainerArrangement] = Self.arrangements) -> TilingNode<Int> {
         func joined(_ nodes: ArraySlice<TilingNode<Int>>, _ code: Int) -> TilingNode<Int> {
             let children = nodes.enumerated().map { index, node in TilingNode<Int>.Container.Child(node, weight: Double((code / 7 + index * 3) % 5)) }
-            return .container(.init(style: styles[code % styles.count], children: children, activeIndex: code % 3))
+            return .container(.init(arrangements[code % arrangements.count], children: children, activeIndex: code % 3))
         }
         let nodes = codes.enumerated().reduce(into: [TilingNode<Int>]()) { nodes, entry in
             nodes.append(leaf(entry.offset))
@@ -72,6 +74,14 @@ struct TilingRegressionTests {
         let decoded = try JSONDecoder().decode(ContainerStyle.self, from: vertical)
         expectNoDifference(decoded, ContainerStyle(kind: .accordion, axis: .vertical))
         expectNoDifference(try JSONEncoder().encode(decoded), vertical)
+    }
+
+    @Test func aSplitIsKeptInASavedTreeAndIsNoStyleToAskFor() throws {
+        let tree = TilingNode.split(axis: .vertical, first: leaf(1), second: leaf(2))
+        let saved = try JSONEncoder().encode(tree)
+        #expect(String(decoding: saved, as: UTF8.self).contains(#""style":"v_split""#))
+        expectNoDifference(try JSONDecoder().decode(TilingNode<Int>.self, from: saved), tree)
+        expectNoDifference(["split", "h_split", "v_split"].map(ContainerStyle.init(rawValue:)), [nil, nil, nil])
     }
 
     // --- [AREAS]
@@ -157,11 +167,11 @@ struct TilingRegressionTests {
 
     @Test func focusingAWindowMovesNoneOutsideAnAccordion() async {
         let bounds = CGRect(x: 0, y: 0, width: 1600, height: 900)
-        let styles = ContainerStyle.allCases.filter { style in style.kind != .accordion }
+        let arrangements = Self.arrangements.filter { arrangement in arrangement.style?.kind != .accordion }
         await propertyCheck(
             input: Self.trees,
             perform: { codes in
-                let workspace = TilingWorkspace(root: tree(codes, styles: styles))
+                let workspace = TilingWorkspace(root: tree(codes, arrangements: arrangements))
                 let frames = workspace.root?.frames(in: bounds, gap: 10)
                 codes.indices.forEach { id in expectNoDifference(workspace.focusing(id).root?.frames(in: bounds, gap: 10), frames) }
             }, sourceLocation: #Testing::sourceLocation)
@@ -181,7 +191,7 @@ struct TilingRegressionTests {
             let leaves = (0..<count).map { value in TilingNode.stack(TileStack([CountedID(value: value, work: work)])) }
             let tree = leaves.dropFirst().enumerated().reduce(leaves[0]) { branch, entry in
                 entry.offset.isMultiple(of: 2)
-                    ? .container(.init(style: .accordion, children: [.init(branch, weight: 2), .init(entry.element, weight: 3)], activeIndex: 1))
+                    ? .container(.init(.styled(.accordion), children: [.init(branch, weight: 2), .init(entry.element, weight: 3)], activeIndex: 1))
                     : .split(axis: .vertical, ratio: 0.4, first: branch, second: entry.element)
             }
             let absent = CountedID(value: -1, work: work)

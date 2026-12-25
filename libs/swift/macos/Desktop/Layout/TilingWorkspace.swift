@@ -64,11 +64,11 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
         return switch (root, target.flatMap { target in root?.editing(target, divide) }) {
         case (let root?, _) where root.contains(id): self
         case (_, let edited?): with(root: edited)
-        case (.container(let container)?, nil) where container.style.kind != .split:
+        case (.container(let container)?, nil) where container.arrangement.style != nil:
             with(
                 root: .container(
                     .init(
-                        style: container.style,
+                        container.arrangement,
                         children: container.children + [.init(single, weight: container.children.reduce(0) { total, child in total + child.weight } / Double(container.children.count))],
                         activeIndex: container.children.count)))
         case (let root, nil): with(root: root?.activeWindow.flatMap { active in root?.editing(active, divide) } ?? single)
@@ -97,7 +97,7 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
     public func flattening(style: ContainerStyle = .tiles) -> Self {
         root.map { root in
             let ids = root.windowIDs
-            return with(root: .container(.init(style: style, children: ids.map { id in .init(.stack(TileStack([id]))) }, activeIndex: root.activeWindow.flatMap(ids.firstIndex(of:)) ?? 0)))
+            return with(root: .container(.init(.styled(style), children: ids.map { id in .init(.stack(TileStack([id]))) }, activeIndex: root.activeWindow.flatMap(ids.firstIndex(of:)) ?? 0)))
         } ?? self
     }
 

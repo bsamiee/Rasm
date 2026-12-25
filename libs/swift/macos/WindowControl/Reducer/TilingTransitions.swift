@@ -418,7 +418,7 @@ extension DesktopState {
                     let next = state.0.inserting(window.id, beside: anchor, axis: axis)
                     let tiling: TilingWorkspace<WindowSnapshot.ID> =
                         switch (mode, next.root) {
-                        case (.containers, .container(let container)?) where container.style.kind != .split: next
+                        case (.containers, .container(let container)?) where container.arrangement.style != nil: next
                         case (.containers, _): next.settingContainerStyle(.tiles)
                         case (_, _): next
                         }
