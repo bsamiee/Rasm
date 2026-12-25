@@ -45,6 +45,8 @@
         "./shaders/random": "./shaders/random.gpu.ts",
         "./shaders/records": "./shaders/records.gpu.ts",
         "./shaders/site": "./shaders/site.gpu.ts",
+        "./signal": "./signal.ts",
+        "./stop": "./stop.ts",
         "./styles/effects.css": "./styles/effects.css",
         "./svg-filter": "./svg-filter.ts",
         "./package.json": "./package.json"
