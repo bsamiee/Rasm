@@ -110,8 +110,8 @@ it.effect.each([
 ])(
     'opens rows that arrive later: $shape',
     Effect.fnUntraced(function* ({ opened, spots }) {
-        const { act, container, marks, surface } = yield* opened;
-        yield* act(() => vi.waitFor(() => assert.isNotEmpty(marks())));
+        const { container, frame, marks, surface } = yield* opened;
+        yield* frame;
         yield* animationsOf(container).seek({ elapsed: '40 millis' });
         const opening = yield* pixelsOf(surface);
         yield* animationsOf(container).seek({ progress: 1 });

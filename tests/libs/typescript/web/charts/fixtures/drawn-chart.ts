@@ -16,16 +16,13 @@ const digits = (text: string) => globalThis.Number(/\d+(?:\.\d+)?/v.exec(text.re
 
 const rowOf = (row: Element) => (row.children.length === 0 ? words(row) : [...row.children].map(words).filter(Boolean).join(' '));
 
-const settled = Effect.forEach(
-    ['input', 'gesture', 'page'],
-    () =>
-        Effect.callback<void>((resume) => {
-            requestAnimationFrame(() => {
-                resume(Effect.void);
-            });
-        }),
-    { discard: true },
-);
+const frame = Effect.callback<void>((resume) => {
+    requestAnimationFrame(() => {
+        resume(Effect.void);
+    });
+});
+
+const settled = Effect.forEach(['input', 'gesture', 'page'], () => frame, { discard: true });
 
 const drawChart = Effect.fnUntraced(function* <Data extends object>(state: Case.Case<ReturnType<typeof examplePage<Data, unknown, ChartValue, ChartValue>>>, properties: Partial<HTMLElement> = {}) {
     yield* Effect.promise(() => page.viewport(800, 720));
@@ -72,6 +69,7 @@ const drawChart = Effect.fnUntraced(function* <Data extends object>(state: Case.
         press: (x: number, y: number) => act(() => userEvent.click(surface, at(x, y))),
         drag: (from: number, to: number, y: number) => act(() => userEvent.dragAndDrop(surface, surface, { sourcePosition: at(from, y).position, targetPosition: at(to, y).position, steps: 6 })),
         keys: (names: string) => act(() => userEvent.keyboard(names)),
+        frame,
         act,
     };
 });
