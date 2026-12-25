@@ -2,12 +2,15 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { assert, describe, it, vi } from '@effect/vitest';
 import { Raster } from '@rasm/pdf/content/raster';
+import { TextLayout } from '@rasm/pdf/content/text-layout';
 import { Paddle } from '@rasm/pdf/ocr/paddle';
+import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Effect, Option, Schema } from 'effect';
 import { type DocumentBlock, type DocumentItem, type DocumentPageResult, PaddleOcrService, type RecognitionResult, type TableCell } from 'ppu-paddle-ocr';
+import { samplePdf } from '#/sample-pdf';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -19,7 +22,7 @@ const decodeServices = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ o
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const held = (text: string, box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }) => ({ box, text, lines: [[{ kind: 'text' as const, text, box, confidence: 1 }]] });
+const textBlock = (text: string, box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }) => ({ box, text, lines: [[{ kind: 'text' as const, text, box, confidence: 1 }]] });
 
 const recognize = Effect.fnUntraced(function* (page: Pick<DocumentPageResult, 'blocks'> & Partial<DocumentPageResult>, languages: readonly Intl.Locale[] = []) {
     const initialize = vi.spyOn(PaddleOcrService.prototype, 'initialize').mockResolvedValue();
@@ -41,13 +44,13 @@ describe('Paddle recognition', () => {
             const box = { x: 10, y: 10, width: 80, height: 20 };
             const { recognition } = yield* recognize({
                 blocks: [
-                    { type: 'text', label: 'header', ...held('Header', box) },
-                    { type: 'text', label: 'text', ...held('Body', box) },
-                    { type: 'heading', label: 'doc_title', level: 2, textHeight: 20, ...held('Title', box) },
-                    { type: 'code', label: 'algorithm', code: 'x=1', ...held('x=1', box) },
-                    { type: 'figure', label: 'image', ...held('Caption', box) },
+                    { type: 'text', label: 'header', ...textBlock('Header', box) },
+                    { type: 'text', label: 'text', ...textBlock('Body', box) },
+                    { type: 'heading', label: 'doc_title', level: 2, textHeight: 20, ...textBlock('Title', box) },
+                    { type: 'code', label: 'algorithm', code: 'x=1', ...textBlock('x=1', box) },
+                    { type: 'figure', label: 'image', ...textBlock('Caption', box) },
                     { type: 'formula', label: 'display_formula', box, text: 'E=mc^2', latex: 'E=mc^2', confidence: 1 },
-                    { type: 'table', label: 'table', box, text: 'Cell', html: '', confidence: 1, cells: [{ row: 1, column: 2, rowSpan: 1, columnSpan: 3, header: true, ...held('Cell', box) }] },
+                    { type: 'table', label: 'table', box, text: 'Cell', html: '', confidence: 1, cells: [{ row: 1, column: 2, rowSpan: 1, columnSpan: 3, header: true, ...textBlock('Cell', box) }] },
                 ],
             });
             assert.deepStrictEqual(
@@ -69,7 +72,7 @@ describe('Paddle recognition', () => {
     it.effect(
         'divides a line into words by the share of its graphemes',
         Effect.fnUntraced(function* () {
-            const { recognition } = yield* recognize({ blocks: [{ type: 'text', label: 'text', ...held('Total 99', { x: 12, y: 175, width: 80, height: 18 }) }] });
+            const { recognition } = yield* recognize({ blocks: [{ type: 'text', label: 'text', ...textBlock('Total 99', { x: 12, y: 175, width: 80, height: 18 }) }] });
             assert.deepStrictEqual(
                 recognition.words.map(({ text, quad }) => [text, quad.bounds]),
                 [
@@ -77,6 +80,30 @@ describe('Paddle recognition', () => {
                     ['99', Box.make({ x: 72, y: 175, width: 20, height: 18 })],
                 ],
             );
+        }),
+    );
+
+    it.effect.each([
+        { language: 'zh', words: ['他', '说', '「今天', '天气', '很好」，', 'iPhone', '手机', 'E=mc^2'], text: '他说「今天天气很好」，iPhone手机 E=mc^2', query: '天天气很' },
+        { language: 'ja', words: ['東京タワー', 'に', '行く。'], text: '東京タワーに行く。', query: 'ワーに行' },
+        { language: 'th', words: ['ภาษา', 'ไทย', 'ง่าย'], text: 'ภาษาไทยง่าย', query: 'ไทยง่าย' },
+    ])(
+        'gives each word of a line in $language a box of its own and writes the line without spaces it never had',
+        Effect.fnUntraced(function* ({ language, words, text, query }) {
+            const box = Box.make({ x: 10, y: 40, width: 180, height: 12 });
+            const { recognition } = yield* recognize({ blocks: [{ type: 'text', label: 'text', ...textBlock(text, box) }] }, [new Intl.Locale(language)]);
+            const document = yield* samplePdf({ width: 200, height: 200 });
+            const layout = yield* Effect.flatMap(document.page(0), (page) => Effect.andThen(recognition.write(page), TextLayout.of(page)));
+            assert.deepStrictEqual(
+                recognition.words.map((word) => word.text),
+                words,
+            );
+            assert.closeTo(
+                recognition.words.reduce((width, { quad }) => width + quad.bounds.width, 0),
+                box.width * (1 - (text.split(' ').length - 1) / Recognition.graphemes(text).length),
+                1e-9,
+            );
+            assert.deepStrictEqual([recognition.text.trim(), layout.text.trim(), layout.search(query).length], [text, text, 1]);
         }),
     );
 
@@ -95,7 +122,7 @@ describe('Paddle recognition', () => {
     ] as const)(
         'places the corners of $name',
         Effect.fnUntraced(function* ({ rotation, skew, box, ...corners }) {
-            const { recognition } = yield* recognize({ rotation, skew, blocks: [{ type: 'text', label: 'text', ...held('Line', box) }] });
+            const { recognition } = yield* recognize({ rotation, skew, blocks: [{ type: 'text', label: 'text', ...textBlock('Line', box) }] });
             const [word] = recognition.words;
             assert.isDefined(word);
             assert.closeTo(Point.distance(word.quad.upperLeft, Point.make(corners.upperLeft)), 0, 1e-9);

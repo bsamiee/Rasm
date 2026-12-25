@@ -1,4 +1,5 @@
 import { Locale } from '@rasm/intl/locale';
+import { SearchMatcher } from '@rasm/search/matcher';
 import { BidiLevels } from '@rasm/typesetting/text/bidi-levels';
 import { TextDirection } from '@rasm/typesetting/text/direction';
 import { Span } from '@rasm/typesetting/text/span';
@@ -104,7 +105,7 @@ class TextLayout extends Schema.Class<TextLayout, { readonly brand: unique symbo
         const xml = yield* page.use((_page, _pdf, library, own, content) => Mupdf.write('stext', [content], { ...switches(Struct.pick(extraction, Struct.keys(Extraction.fields))), structured: order === 'Structure' }, library, own));
         const wellFormed = xml.replaceAll(UNREADABLE, '\uFFFD').replaceAll(FONT_NAME, (name) => name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;'));
         const nodes = yield* Effect.fromResult(Xml.parse(wellFormed, { maxElementSize: Infinity })).pipe(
-            Effect.flatMap((root) => Effect.forEach(Xml.children(root, 'page'), (element) => decodeNodes(encoded(element).children))),
+            Effect.flatMap((root) => Effect.forEach(Xml.children(root, 'page'), (element) => decodeNodes(toFields(element).children))),
             Effect.mapError(PdfError.from({ _tag: 'Malformed' }, `page ${page.index + 1} text`)),
         );
         const blocks = assembled(nodes.flat(), [], (line) => lineOf(line, direction));
@@ -124,8 +125,10 @@ class TextLayout extends Schema.Class<TextLayout, { readonly brand: unique symbo
         });
     });
 
-    static readonly search = (document: Document, query: string | RegExp, { pages, ...options }: typeof SearchOptions.Type = {}): Stream.Stream<{ readonly page: number; readonly quads: Array.NonEmptyReadonlyArray<Quad> }, PdfError> =>
-        document.pages((page) => Effect.map(TextLayout.of(page, options), (layout) => layout.search(query, options).map((quads) => ({ page: page.index, quads }))), pages).pipe(Stream.flattenIterable);
+    static readonly search = (document: Document, query: string | RegExp, { pages, ...options }: typeof SearchOptions.Type = {}): Stream.Stream<{ readonly page: number; readonly quads: Array.NonEmptyReadonlyArray<Quad> }, PdfError> => {
+        const find = finder(query, options);
+        return document.pages((page) => Effect.map(TextLayout.of(page, options), ({ blocks }) => find(blocks).map((quads) => ({ page: page.index, quads }))), pages).pipe(Stream.flattenIterable);
+    };
 
     static readonly write = Effect.fn('TextLayout.write')((document: Document, format: 'html' | 'xhtml' | 'text' | 'csv', { pages = document.indices, ...extraction }: typeof Extraction.Type & { readonly pages?: readonly number[] } = {}) =>
         document.use(`${format} writer`, (pdf, library, own) =>
@@ -167,10 +170,35 @@ class TextLayout extends Schema.Class<TextLayout, { readonly brand: unique symbo
     }
 
     search(query: string | RegExp, matching: typeof Matching.Type = {}): readonly Array.NonEmptyReadonlyArray<Quad>[] {
-        const fold = TextLayout.fold(matching);
-        const { source, flags } = Predicate.isRegExp(query) ? query : { source: fold(query).trim().split(SPACE).map(RegExp.escape).join(SPACE.source), flags: 'u' };
-        const pattern = new RegExp(source, Array.dedupe([...flags, 'g', ...(matching.ignoreCase === true ? ['i'] : [])]).join(''));
-        return this.blocks.flatMap(passages).flatMap((lines) => {
+        return finder(query, { ...matching, locale: this.locale })(this.blocks);
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const passages = Block.matchOrElse({ Text: ({ lines }): readonly (readonly (typeof Line.Type)[])[] => [lines], Table: ({ cells }) => cells.map(Struct.get('lines')) }, () => []);
+
+const shown = ({ runs, joined }: typeof Line.Type): readonly (typeof Character.Type)[] => Array.dropRight(runs.flatMap(Struct.get('characters')), joined ? 1 : 0);
+
+const spanned = ({ baseline }: typeof Line.Type, characters: Array.NonEmptyReadonlyArray<typeof Character.Type>): Quad => {
+    const ordered = Array.sortWith(Array.map(characters, Struct.get('quad')), (quad) => Point.dot(quad.center, baseline), Order.Number);
+    const { upperLeft, lowerLeft } = Array.headNonEmpty(ordered);
+    const { upperRight, lowerRight } = Array.lastNonEmpty(ordered);
+    return Quad.make({ upperLeft, upperRight, lowerLeft, lowerRight });
+};
+
+const foldForms = ({ ignoreCase = false, ignoreDiacritics = false, locale }: typeof Matching.Type & { readonly locale?: Locale | undefined }) => {
+    const [kept, ignored] = ignoreCase ? (['accent', 'base'] as const) : (['variant', 'case'] as const);
+    const matcher = new SearchMatcher({ locales: locale, sensitivity: ignoreDiacritics ? ignored : kept });
+    return (text: string): string => matcher.fold(text).normalize('NFC');
+};
+
+const finder = (query: string | RegExp, matching: Parameters<typeof foldForms>[0]) => {
+    const fold = Predicate.isRegExp(query) ? TextLayout.fold(matching) : foldForms(matching);
+    const { source, flags } = Predicate.isRegExp(query) ? query : { source: fold(query).trim().split(SPACE).map(RegExp.escape).join(SPACE.source), flags: 'u' };
+    const pattern = new RegExp(source, Array.dedupe([...flags, 'g', ...(matching.ignoreCase === true ? ['i'] : [])]).join(''));
+    return (blocks: readonly (typeof Block.Type)[]): readonly Array.NonEmptyReadonlyArray<Quad>[] =>
+        blocks.flatMap(passages).flatMap((lines) => {
             const [, units] = Array.mapAccum(
                 lines.flatMap((line) => [...shown(line).map((character) => ({ text: fold(character.text), place: Option.some({ character, line }) })), { text: line.joined ? '' : '\n', place: Option.none() }]),
                 0,
@@ -191,20 +219,6 @@ class TextLayout extends Schema.Class<TextLayout, { readonly brand: unique symbo
                 )
                 .toArray();
         });
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const passages = Block.matchOrElse({ Text: ({ lines }): readonly (readonly (typeof Line.Type)[])[] => [lines], Table: ({ cells }) => cells.map(Struct.get('lines')) }, () => []);
-
-const shown = ({ runs, joined }: typeof Line.Type): readonly (typeof Character.Type)[] => Array.dropRight(runs.flatMap(Struct.get('characters')), joined ? 1 : 0);
-
-const spanned = ({ baseline }: typeof Line.Type, characters: Array.NonEmptyReadonlyArray<typeof Character.Type>): Quad => {
-    const ordered = Array.sortWith(Array.map(characters, Struct.get('quad')), (quad) => Point.dot(quad.center, baseline), Order.Number);
-    const { upperLeft, lowerLeft } = Array.headNonEmpty(ordered);
-    const { upperRight, lowerRight } = Array.lastNonEmpty(ordered);
-    return Quad.make({ upperLeft, upperRight, lowerLeft, lowerRight });
 };
 
 const divided = (line: typeof Line.Type, segmenter: Intl.Segmenter): readonly (typeof Word.Type)[] => {
@@ -285,7 +299,7 @@ const EngineNode = Schema.Union([EngineStruct, ...EngineLeaf.members]).pipe(Sche
 
 const decodeNodes = Schema.decodeUnknownEffect(Schema.Array(EngineNode));
 
-const encoded = (xml: Xml.Element): Readonly<Record<string, unknown>> & { readonly children: readonly unknown[] } => ({ ...xml.attributes, _tag: xml.name, children: xml.children.flatMap((node) => (Predicate.isString(node) ? [] : [encoded(node)])) });
+const toFields = (xml: Xml.Element): Readonly<Record<string, unknown>> & { readonly children: readonly unknown[] } => ({ ...xml.attributes, _tag: xml.name, children: xml.children.flatMap((node) => (Predicate.isString(node) ? [] : [toFields(node)])) });
 
 const painted = (rgb: number, alpha: number): typeof Color.Type => ({ red: ((rgb >>> 16) & 255) / 255, green: ((rgb >>> 8) & 255) / 255, blue: (rgb & 255) / 255, alpha: alpha / 255 });
 
@@ -356,8 +370,8 @@ const assembled = (nodes: readonly EngineNode[], structure: typeof Structure.Typ
         onSome: ({ xpos, xuncertainty, ypos, yuncertainty }) => {
             const columns = Array.zipWith(xpos, xuncertainty, (position, uncertainty) => ({ position, uncertainty }));
             const rows = Array.zipWith(ypos, yuncertainty, (position, uncertainty) => ({ position, uncertainty }));
-            const [bands, loose] = Array.partition(nodes, structured('TR'));
-            const [cells, spilled] = Array.unzip(
+            const [bands, outsideRows] = Array.partition(nodes, structured('TR'));
+            const [cells, outsideCells] = Array.unzip(
                 bands.map((band) => {
                     const [fields, rest] = Array.partition(band.children, structured('TD'));
                     const held = fields.map((field) => {
@@ -372,9 +386,9 @@ const assembled = (nodes: readonly EngineNode[], structure: typeof Structure.Typ
             );
             return [
                 Block.cases.Table.make({ bounds: Box.fromBounds({ minX: Array.headNonEmpty(columns).position, minY: Array.headNonEmpty(rows).position, maxX: Array.lastNonEmpty(columns).position, maxY: Array.lastNonEmpty(rows).position }), columns, rows, cells: cells.flat(), structure }),
-                ...spilled.flat(),
+                ...outsideCells.flat(),
                 ...assembled(
-                    loose.filter(({ _tag }) => _tag !== 'grid'),
+                    outsideRows.filter(({ _tag }) => _tag !== 'grid'),
                     structure,
                     line,
                 ),

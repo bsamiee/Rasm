@@ -1,8 +1,10 @@
 import { assert, describe, it } from '@effect/vitest';
 import { TextLayout } from '@rasm/pdf/content/text-layout';
 import { Annotation } from '@rasm/pdf/interactive/annotation';
+import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Box } from '@rasm/vector/primitives/box';
-import { Effect, Stream } from 'effect';
+import { Quad } from '@rasm/vector/primitives/quad';
+import { Array, Effect, Stream } from 'effect';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -102,6 +104,23 @@ describe('page text', () => {
             yield* Annotation.stamp(document, [0], { content: Annotation.Content.cases.Text.make({ text: '\u{130}', font: 'Helvetica', size: 24 }), placement: Box.make({ x: 72, y: 400, width: 100, height: 60 }) });
             const layout = yield* Effect.flatMap(document.page(0), (page) => TextLayout.of(page));
             assert.strictEqual(layout.search(query, matching).length, found);
+        }),
+    );
+
+    it.effect(
+        'finds digits and letters another keyboard writes, and reads the page as it is written for a pattern',
+        Effect.fnUntraced(function* () {
+            const document = yield* samplePdf({});
+            const words = Array.map(['علي', '۱۲۳', 'Straße', 'café'], (text, at) => Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(Box.make({ x: 72, y: 72 + 40 * at, width: 100, height: 20 })) }));
+            const blocks = [Recognition.Block.cases.Paragraph.make({ lines: words.map((word) => Recognition.Line.make({ confidence: 1, words: [word] })) })];
+            const layout = yield* Effect.flatMap(document.page(0), (page) => Effect.andThen(Recognition.make({ width: 612, height: 792, x: 0, y: 0, resolution: { x: 72, y: 72 }, rotation: 0, blocks }).write(page), TextLayout.of(page)));
+            const everything = { ignoreCase: true, ignoreDiacritics: true };
+            assert.deepStrictEqual(
+                [layout.search('علی'), layout.search('123'), layout.search('١٢٣'), layout.search('STRASSE', everything), layout.search('cafe', everything), layout.search('strasse'), layout.search('cafe'), layout.search(/۱۲۳/v), layout.search(/123/v), layout.search(/É/v, { ignoreCase: true })].map(
+                    (found) => found.length,
+                ),
+                [1, 1, 1, 1, 1, 0, 0, 1, 0, 1],
+            );
         }),
     );
 

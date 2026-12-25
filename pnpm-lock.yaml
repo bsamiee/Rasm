@@ -2119,6 +2119,9 @@ importers:
       '@rasm/intl':
         specifier: workspace:*
         version: link:../../text/intl
+      '@rasm/search':
+        specifier: workspace:*
+        version: link:../../text/search
       '@rasm/typesetting':
         specifier: workspace:*
         version: link:../../typography/typesetting
