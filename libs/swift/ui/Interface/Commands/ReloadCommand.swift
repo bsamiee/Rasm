@@ -7,7 +7,7 @@ private struct ReloadTarget: ViewModifier {
     @State private var isReloading = false
 
     func body(content: Content) -> some View {
-        let start: (@MainActor () -> Void)? = isReloading ? nil : refresh.map { refresh in { reload(refresh) } }
+        let start: (@MainActor () -> Void)? = isReloading ? nil : refresh.map { refresh in { @MainActor in reload(refresh) } }
         return content.focusedValue(\.reload, start)
     }
 
