@@ -147,19 +147,27 @@ struct ThemeStoreTests {
         expectNoDifference(kept, restored)
     }
 
-    @Test(.temporaryFolder) func aThemeAtTheSizeLimitLoadsAndAnyFileThatDoesNotIsAnIssue() async throws {
+    @Test(.temporaryFolder, arguments: [(0, [2], []), (1, [], ["full.json"])] as [(Int, [UInt8], [String])]) func aThemeFileLoadsUpToTheSizeLimit(
+        excess: Int, loaded: [UInt8], refused: [String]
+    ) async throws {
         let (store, folder) = try erasingStore()
-        _ = try await store.save(ThemeDocument(name: "Studio", id: id(1)))
-        let full = try ThemeDocument(name: "Full", id: id(2)).encoded()
-        let padding = Data(repeating: UInt8(ascii: " "), count: ThemeDocument.maximumDocumentBytes - full.count)
-        try (full + padding).write(to: folder.appending(component: "full.json"))
-        try (full + padding + Data(" ".utf8)).write(to: folder.appending(component: "huge.json"))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let theme = try ThemeDocument(name: "Full", id: id(2)).encoded()
+        let padding = Data(repeating: UInt8(ascii: " "), count: ThemeDocument.maximumDocumentBytes + excess - theme.count)
+        try (theme + padding).write(to: folder.appending(component: "full.json"))
+        let catalog = try await store.read()
+        expectNoDifference(Array(catalog.entries.keys), loaded.map(id))
+        expectNoDifference(catalog.issues.map(\.file.lastPathComponent), refused)
+    }
+
+    @Test(.temporaryFolder) func aFileThatIsNoThemeIsAnIssueBesideTheOthersUntilItIsTrashed() async throws {
+        let (store, folder) = try erasingStore()
+        try await store.save(ThemeDocument(name: "Studio", id: id(1)))
         try Data("{invalid json".utf8).write(to: folder.appending(component: "broken.json"))
         let catalog = try await store.read()
-        expectNoDifference(Set(catalog.entries.keys), [id(1), id(2)])
-        expectNoDifference(Set(catalog.issues.map(\.file.lastPathComponent)), ["huge.json", "broken.json"])
+        expectNoDifference(Array(catalog.entries.keys), [id(1)])
+        expectNoDifference(catalog.issues.map(\.file.lastPathComponent), ["broken.json"])
         try await store.trash(#require(catalog.issues.first).file)
-        try await store.trash(#require(catalog.issues.last).file)
         let cleaned = try await store.read()
         expectNoDifference(cleaned.issues.map(\.file), [])
     }
