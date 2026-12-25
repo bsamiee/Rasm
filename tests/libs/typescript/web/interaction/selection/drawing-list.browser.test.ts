@@ -88,8 +88,9 @@ it.live(
         const { point, reads, within } = yield* openCase(DrawingListCases.scrolling);
         const at = within(canvas);
         yield* point({ ...at(300, 5), keys: '[MouseLeft>]' }, at(100, 60), at(100, 158));
+        const { scrollHeight, clientHeight } = canvas.element();
+        yield* Effect.promise(() => expect.poll(() => canvas.element().scrollTop, { timeout: 20_000 }).toBeCloseTo(scrollHeight - clientHeight, 0));
         yield* reads('Reports', Array.makeBy(20, (index) => `A-${index + 101}`).join(' '));
         yield* point({ keys: '[/MouseLeft]' });
-        yield* Effect.promise(() => expect.poll(() => canvas.element().scrollTop).toBeGreaterThan(400));
     }),
 );

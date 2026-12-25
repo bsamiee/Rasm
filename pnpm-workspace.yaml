@@ -405,6 +405,7 @@ catalog:
     focus-trap: 8.2.6 # Tab order inside a region drawn in place, shadow roots and nested regions included
     motion-dom: 15.0.3 # Springs, inertia, press, pan and pinch
     motion-utils: 15.0.0 # Bezier curves evaluated in script
+    tabbable: 6.5.3 # Elements the Tab key reaches in a region, in its order
 
     # --- [VERSIONING]
 

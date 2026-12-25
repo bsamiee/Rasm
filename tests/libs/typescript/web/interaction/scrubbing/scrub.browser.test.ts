@@ -1,6 +1,6 @@
 import { expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Effect } from 'effect';
+import { Array, Effect } from 'effect';
 import { page, userEvent } from 'vitest/browser';
 import { ScrubCases } from '#/scrubbing/scrub.cases';
 
@@ -110,12 +110,14 @@ it.live(
     'turns with the wheel only while it holds focus, and commits once it rests',
     Effect.fnUntraced(function* () {
         const { keys, reads } = yield* openCase(ScrubCases.wheel);
-        const turn = Effect.promise(() => userEvent.wheel(field, { delta: { y: -64 }, times: 3 }));
+        const turn = Effect.promise(() => userEvent.wheel(field, { delta: { y: -64 } }));
         yield* turn;
         yield* reads('Reports', '');
         yield* keys('{Tab}');
         yield* turn;
         yield* reads('Reports', /^10 to 1[\d.]+$/v);
+        yield* Effect.sync(() => Array.makeBy(3, () => field.element().dispatchEvent(new WheelEvent('wheel', { deltaY: -64, bubbles: true, cancelable: true }))));
+        yield* reads('Reports', /^10 to (?<rest>1[\d.]+) \| \k<rest> to 1[\d.]+$/v);
     }),
 );
 

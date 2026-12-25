@@ -942,6 +942,9 @@ catalogs:
     svgo:
       specifier: 4.1.0
       version: 4.1.0
+    tabbable:
+      specifier: 6.5.3
+      version: 6.5.3
     testcontainers:
       specifier: 12.2.3
       version: 12.2.3
@@ -2905,6 +2908,9 @@ importers:
       focus-trap:
         specifier: 'catalog:'
         version: 8.2.6
+      tabbable:
+        specifier: 'catalog:'
+        version: 6.5.3
     devDependencies:
       effect:
         specifier: 'catalog:'

@@ -1,6 +1,7 @@
-import { Array, Number, Option, Order, Record, Schema, type Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Number, Option, Record, Schema, type Stream, Struct, UndefinedOr } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Typeahead } from 'effect/ui/kit';
+import { Rects } from '#/rects';
 import { track } from '#/track';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -18,7 +19,18 @@ const keepsArrows = [
     ...['combobox', 'grid', 'listbox', 'menu', 'menubar', 'radiogroup', 'separator', 'slider', 'spinbutton', 'tablist', 'toolbar', 'tree', 'treegrid'].map((role) => `[role=${role}]`),
 ].join(', ');
 
-const axes = { x: { start: 'left', end: 'right', low: 'top', high: 'bottom', extent: 'width', sameRow: true }, y: { start: 'top', end: 'bottom', low: 'left', high: 'right', extent: 'height', sameRow: false } } as const;
+const steps: Record.ReadonlyRecord<string, readonly ReturnType<typeof Rects.listEnd>[]> = {
+    ArrowLeft: [Rects.toward('inline', -1), Rects.toward('inline', -1, 1)],
+    ArrowRight: [Rects.toward('inline', 1), Rects.toward('inline', 1, 1)],
+    ArrowUp: [Rects.toward('block', -1), Rects.toward('block', -1, 1)],
+    ArrowDown: [Rects.toward('block', 1), Rects.toward('block', 1, 1)],
+    PageUp: [Rects.page(-1)],
+    PageDown: [Rects.page(1)],
+    Home: [Rects.rowEnd('start')],
+    End: [Rects.rowEnd('end')],
+    'Control+Home': [Rects.listEnd('start')],
+    'Control+End': [Rects.listEnd('end')],
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,13 +43,6 @@ const Args = Schema.Struct({
 });
 
 const Event = UiSchema.TaggedEnum({ Moved: { id: Schema.String, shift: Schema.Boolean, keep: Schema.Boolean }, Activated: { id: Schema.String }, Toggled: { id: Schema.String, shift: Schema.Boolean }, Sought: { id: Schema.String } });
-
-interface Search {
-    readonly placed: readonly (readonly [element: HTMLElement, rect: DOMRect])[];
-    readonly origin: DOMRect;
-    readonly box: DOMRect;
-    readonly rtl: boolean;
-}
 
 interface Held {
     readonly id?: string | undefined;
@@ -52,65 +57,6 @@ interface Held {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [GEOMETRY]
-
-const shared = (one: DOMRect, other: DOMRect, low: 'left' | 'top', high: 'right' | 'bottom') => {
-    const smaller = Number.min(one[high] - one[low], other[high] - other[low]);
-    return smaller > 0 ? Number.max(0, Number.min(one[high], other[high]) - Number.max(one[low], other[low])) / smaller : 0;
-};
-
-const nearest = ({ placed }: Search, distance: (rect: DOMRect) => number): Option.Option<HTMLElement> => {
-    const reached = placed.map(([element, rect]) => ({ element, score: distance(rect) })).filter(({ score }) => score < Infinity);
-    const closest = Order.mapInput(Number.Order, ({ score }: (typeof reached)[number]) => score);
-    return Array.match(reached, { onEmpty: Option.none, onNonEmpty: (found) => Option.some(Array.min(found, closest).element) });
-};
-
-const toward =
-    (axis: keyof typeof axes, sign: 1 | -1, laps = 0) =>
-    (search: Search) => {
-        const { start, end, low, high, extent, sameRow } = axes[axis];
-        const { origin, box } = search;
-        const size = origin[high] - origin[low];
-        const edge = (sign > 0 ? origin[end] : origin[start]) - sign * laps * (box[extent] + size);
-        return nearest(search, (rect) => {
-            const gap = sign * ((sign > 0 ? rect[start] : rect[end]) - edge);
-            const apart = Number.max(0, Number.max(rect[low] - origin[high], origin[low] - rect[high]));
-            const beside = shared(rect, origin, low, high);
-            const behind = gap < Number.min(origin[end] - origin[start], rect[end] - rect[start]) / -2;
-            return behind || (sameRow && beside < 0.5) ? Infinity : Math.hypot(Number.max(0, gap), apart) + apart * 2 - beside * 5;
-        });
-    };
-
-const listEdge =
-    (edge: 'start' | 'end') =>
-    ({ placed }: Search) =>
-        Option.map(edge === 'start' ? Array.head(placed) : Array.last(placed), ([element]) => element);
-
-const rowEdge = (edge: 'start' | 'end') => (search: Search) => {
-    const { origin, placed, rtl } = search;
-    const row = placed.filter(([, rect]) => shared(rect, origin, 'top', 'bottom') >= 0.5);
-    return row.length > 1 ? nearest({ ...search, placed: row }, (rect) => ((edge === 'start') === rtl ? -rect.right : rect.left)) : listEdge(edge)(search);
-};
-
-const page = (sign: 1 | -1) => (search: Search) =>
-    nearest(search, (rect) => {
-        const gap = sign * (rect.top - search.origin.top);
-        return gap <= 0 || gap > search.box.height ? Infinity : search.box.height - gap + Math.abs(rect.left - search.origin.left) * 2;
-    });
-
-const steps: Record.ReadonlyRecord<string, readonly [step: (search: Search) => Option.Option<HTMLElement>, lap?: (search: Search) => Option.Option<HTMLElement>]> = {
-    ArrowLeft: [toward('x', -1), toward('x', -1, 1)],
-    ArrowRight: [toward('x', 1), toward('x', 1, 1)],
-    ArrowUp: [toward('y', -1), toward('y', -1, 1)],
-    ArrowDown: [toward('y', 1), toward('y', 1, 1)],
-    PageUp: [page(-1)],
-    PageDown: [page(1)],
-    Home: [rowEdge('start')],
-    End: [rowEdge('end')],
-    'Control+Home': [listEdge('start')],
-    'Control+End': [listEdge('end')],
-};
 
 // --- [ELEMENTS]
 
@@ -157,13 +103,13 @@ const place = (node: HTMLElement, current: string | undefined): void => {
 
 // --- [KEYS]
 
-const search = (node: HTMLElement, row: HTMLElement): Search => ({ placed: rowsOf(node).map((element) => [element, element.getBoundingClientRect()]), origin: row.getBoundingClientRect(), box: node.getBoundingClientRect(), rtl: node.matches(':dir(rtl)') });
-
 const move = (node: HTMLElement, row: HTMLElement, { key, ctrlKey }: KeyboardEvent, wrap: boolean): Option.Option<HTMLElement> =>
     Option.orElse(ctrlKey ? Record.get(steps, `Control+${key}`) : Option.none(), () => Record.get(steps, key)).pipe(
         Option.flatMap(([step, lap]) => {
-            const from = search(node, row);
-            return Option.orElse(step(from), () => (wrap ? (lap?.(from) ?? Option.none()) : Option.none()));
+            const rows = rowsOf(node);
+            const from = { rects: rows.map((element) => element.getBoundingClientRect()), origin: row.getBoundingClientRect(), box: node.getBoundingClientRect(), rtl: node.matches(':dir(rtl)') };
+            const reached = Option.orElse(step?.(from) ?? Option.none(), () => (wrap ? (lap?.(from) ?? Option.none()) : Option.none()));
+            return Option.flatMap(reached, (index) => Array.get(rows, index));
         }),
         Option.map(holder),
     );

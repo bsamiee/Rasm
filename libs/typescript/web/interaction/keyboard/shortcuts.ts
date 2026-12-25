@@ -1,4 +1,4 @@
-import { type AppHotkeys, areHotkeysEqual, getAppHotkeyRegistrationOptions, getHotkeyManager, resolveHotkeys } from '@tanstack/hotkeys';
+import { type AppHotkey, areHotkeysEqual, getAppHotkeyRegistrationOptions, getHotkeyManager, resolveHotkeys } from '@tanstack/hotkeys';
 import { Array, Effect, Formatter, Queue, Record, Stream } from 'effect';
 import { Subscription } from 'effect/ui';
 
@@ -16,7 +16,7 @@ interface Options {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const stream = <const Keys extends AppHotkeys>(keys: Keys, { target, exclusive = false, whileModal = false }: Options = {}): Stream.Stream<keyof Keys & string> =>
+const stream = <const Keys extends Readonly<Record<string, Pick<AppHotkey, 'hotkey' | 'meta' | 'scope' | 'options'>>>>(keys: Keys, { target, exclusive = false, whileModal = false }: Options = {}): Stream.Stream<keyof Keys & string> =>
     Stream.callback<keyof Keys & string>((queue) => {
         const manager = getHotkeyManager();
         const scopes = Array.dedupe(Record.values(keys).flatMap(({ scope }) => Array.fromNullishOr(scope)));
@@ -39,7 +39,7 @@ const stream = <const Keys extends AppHotkeys>(keys: Keys, { target, exclusive =
                                       requireReset: true,
                                       ignoreInputs: resolveHotkeys(key.hotkey).some((resolved) => edits.some((edit) => areHotkeysEqual(resolved, edit))) || ('auto' as const),
                                       enabled: () => whileModal || target instanceof HTMLElement || document.querySelector(':modal') === null,
-                                      ...getAppHotkeyRegistrationOptions(key),
+                                      ...getAppHotkeyRegistrationOptions({ '~appHotkey': true, id, defaultHotkey: key.hotkey, ...key }),
                                       ...(target !== undefined && { target }),
                                   },
                               },
@@ -63,7 +63,7 @@ const stream = <const Keys extends AppHotkeys>(keys: Keys, { target, exclusive =
     });
 
 const Shortcuts = Object.assign(
-    <const Keys extends AppHotkeys, Message>(keys: Keys, toMessage: (id: keyof Keys & string) => Message, options?: Options): Subscription.Subscription<Message> =>
+    <const Keys extends Readonly<Record<string, Pick<AppHotkey, 'hotkey' | 'meta' | 'scope' | 'options'>>>, Message>(keys: Keys, toMessage: (id: keyof Keys & string) => Message, options?: Options): Subscription.Subscription<Message> =>
         Subscription.make(
             'Shortcuts',
             Record.toEntries(keys).flatMap(([id, { hotkey, scope = '' }]) => [id, Formatter.formatJson(hotkey), scope]),

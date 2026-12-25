@@ -1,6 +1,7 @@
 import { Array, Effect, MutableHashMap, Number, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Move } from '#/pointer/move';
+import { Rects } from '#/rects';
 import { EdgeScroll } from '#/scroll/edge';
 import { withLatest } from '#/with-latest';
 
@@ -30,7 +31,8 @@ const cover = (node: Element, item: string, known: MutableHashMap.MutableHashMap
         const at = inContent(node, { x: rect.left, y: rect.top });
         MutableHashMap.set(known, element.getAttribute(item) ?? '', new DOMRect(at.x, at.y, rect.width, rect.height));
     });
-    return Array.fromIterable(known).flatMap(([id, rect]) => (Math.round(rect.left) < x + width && Math.round(rect.right) > x && Math.round(rect.top) < y + height && Math.round(rect.bottom) > y ? [id] : []));
+    const covered = new DOMRect(x, y, width, height);
+    return Array.fromIterable(known).flatMap(([id, rect]) => (Rects.crosses(rect, covered) ? [id] : []));
 };
 
 const combine = ({ shift, ctrl, meta }: { readonly shift: boolean; readonly ctrl: boolean; readonly meta: boolean }) => {

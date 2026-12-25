@@ -13,19 +13,20 @@ interface Point {
 
 const session = (): CDPSession => cdp();
 
+const center = (locator: Locator): Point => {
+    const { left, top, width, height } = locator.element().getBoundingClientRect();
+    return { x: left + width / 2, y: top + height / 2 };
+};
+
+const onScreen = ({ x, y }: Point): Point => {
+    const frame = window.frameElement?.getBoundingClientRect() ?? new DOMRect();
+    return { x: x + frame.left, y: y + frame.top };
+};
+
 const DeviceInput = {
     touch: (locator: Locator) => {
-        const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: readonly Point[]) =>
-            Effect.asVoid(
-                Effect.promise(() => {
-                    const frame = window.frameElement?.getBoundingClientRect() ?? new DOMRect();
-                    return session().send('Input.dispatchTouchEvent', { type, touchPoints: points.map(({ x, y }) => ({ x: x + frame.left, y: y + frame.top })) });
-                }),
-            );
-        const place = Effect.sync(() => {
-            const { left, top, width, height } = locator.element().getBoundingClientRect();
-            return { x: left + width / 2, y: top + height / 2 };
-        });
+        const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: readonly Point[]) => Effect.asVoid(Effect.promise(() => session().send('Input.dispatchTouchEvent', { type, touchPoints: points.map(onScreen) })));
+        const place = Effect.sync(() => center(locator));
         const press = place.pipe(Effect.flatMap((at) => send('touchStart', [at])));
         const release = send('touchEnd', []);
         return {
@@ -44,6 +45,11 @@ const DeviceInput = {
             }),
         };
     },
+    files: (locator: Locator, files: readonly string[]) => {
+        const send = (type: 'dragEnter' | 'dragOver' | 'drop' | 'dragCancel') => Effect.asVoid(Effect.promise(() => session().send('Input.dispatchDragEvent', { type, ...onScreen(center(locator)), data: { items: [], files: [...files], dragOperationsMask: 1 } })));
+        return { over: Effect.andThen(send('dragEnter'), send('dragOver')), leave: send('dragCancel'), drop: send('drop') };
+    },
+    compose: (text: string) => ({ begin: Effect.asVoid(Effect.promise(() => session().send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length }))), end: Effect.asVoid(Effect.promise(() => session().send('Input.insertText', { text }))) }),
     press: ({ key, code, modifiers = [] }: { readonly key: string; readonly code: `Key${Uppercase<string>}` | `Digit${number}`; readonly modifiers?: readonly ('Alt' | 'Control' | 'Meta' | 'Shift')[] }) =>
         Effect.andThen(
             Effect.sync(() => window.focus()),

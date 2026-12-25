@@ -13,8 +13,13 @@
     },
     "exports": {
         "./clipboard": "./clipboard.ts",
+        "./drag/file-drop-target": "./drag/file-drop-target.ts",
+        "./drag/placement": "./drag/placement.ts",
+        "./drag/transfer": "./drag/transfer.ts",
         "./focus/roving": "./focus/roving.ts",
         "./focus/scope": "./focus/scope.ts",
+        "./focus/within": "./focus/within.ts",
+        "./keyboard/edit": "./keyboard/edit.ts",
         "./keyboard/switcher-session": "./keyboard/switcher-session.ts",
         "./keyboard/shortcuts": "./keyboard/shortcuts.ts",
         "./panes": "./panes.ts",
@@ -31,7 +36,8 @@
     },
     "dependencies": {
         "@tanstack/hotkeys": "catalog:",
-        "focus-trap": "catalog:"
+        "focus-trap": "catalog:",
+        "tabbable": "catalog:"
     },
     "devDependencies": {
         "effect": "catalog:"

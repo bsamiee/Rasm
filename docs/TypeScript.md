@@ -159,7 +159,7 @@ Each check compiles the files one project owns under each runtime listing them:
 - WebKit on Linux names itself a Mac in its user agent, so pages expect Meta there while `ControlOrMeta` presses Control
 - Named states of a component sit in `<module>.cases.ts` beside its suites, as `Case.make` of `effect/ui/testing`
 - `openCase(state)` mounts a named state and drives it by pointer, keys, focus and its outputs
-- `DeviceInput` sends touch and keys of other layouts through Chromium's protocol, so its cases sit in a file naming that engine
+- `DeviceInput` sends touch, dropped files, input methods and keys of other layouts through Chromium's protocol, so its cases sit in a file naming that engine
 - `emulateMedia` sets color scheme, reduced motion, contrast or forced colors until its scope ends, then gives an outer scope its values back
 - It goes on once the page has heard the change, and fails where an engine keeps its answer
 - `animationsOf(root).seek` pauses what moves under an element at `{ progress: 0.5 }` or `{ elapsed: '120 millis' }`, and fails where nothing moves
