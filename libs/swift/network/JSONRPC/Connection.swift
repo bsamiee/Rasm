@@ -163,7 +163,9 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
         let (reply, acknowledge) = inbox.next(acknowledging: previous)
         let ack = try acknowledge ? control(.ack, id: id) : nil
         let read = await Result { () async throws(JSONRPCError) -> [Item]? in
-            let frame = try await withinDeadline(sending: ack) { () async throws(JSONRPCError) in try await reply.value() }
+            let frame = try await withinDeadline(sending: ack) { () async throws(JSONRPCError) in
+                do throws(CancellationError) { return try await reply.value() } catch { throw .cancelled }
+            }
             switch frame {
             case .chunk(let line):
                 let message = try Self.decode(Message<[Item], JSONRPCError.ErrorObject>.self, from: line, using: decoder)
