@@ -101,7 +101,7 @@ private struct ProxyScene {
         switch (requests.isEmpty || (pixelBudget.map { $0 <= 0 } ?? false), MTLCreateSystemDefaultDevice()) {
         case (false, let device?):
             let capture = CaptureService(connection: connection, method: .backingStore, includesChildWindows: false)
-            let catalog = await capture.catalog()
+            let catalog = try? await capture.catalog()
             let area = requests.reduce(CGFloat.zero) { total, item in total + item.proxy.bounds.width * item.proxy.bounds.height }
             let budget: CGFloat =
                 switch pixelBudget {

@@ -225,8 +225,8 @@ package struct WindowCaptureSource: Sendable {
 
     // --- [CAPTURE]
 
-    @concurrent public func catalog() async -> Catalog {
-        let windows = connection.windows(reading: [])
+    @concurrent public func catalog() async throws(WindowServerError) -> Catalog {
+        let windows = try connection.windows(reading: [])
         let screen =
             switch method {
             case .backingStore: Optional<Result<SCShareableContent, WindowServerError>>.none
@@ -239,7 +239,11 @@ package struct WindowCaptureSource: Sendable {
         _ windowID: CGWindowID, region: CGRect? = nil, options: CaptureOptions = CaptureOptions(), catalog: Catalog? = nil, ownerPID: pid_t? = nil
     ) async throws(WindowServerError) -> CapturedWindowFrame {
         try WindowServerError.checkCancellation()
-        let windows = catalog?.windows ?? connection.windows(reading: [])
+        let windows =
+            switch catalog {
+            case let catalog?: catalog.windows
+            case nil: try connection.windows(reading: [])
+            }
         let root = windows.first { window in window.id == windowID && (ownerPID.map { $0 == window.ownerPID } ?? true) }
         let family: [WindowRecord]
         switch root {
