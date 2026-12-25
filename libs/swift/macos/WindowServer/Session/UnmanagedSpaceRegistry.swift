@@ -523,10 +523,7 @@ public struct LockScreenSpace: ~Copyable, Sendable {
                     let memberships = copySkyLightWindowSpaces(connection: space.connection, windows: [id].span, options: 0x7, backend: backend) as? [NSNumber]
                     return memberships?.contains { membership in membership.uint64Value == space.id } == true
                 }
-        switch bound {
-        case true: ()
-        case false: throw WindowServerError.refused
-        }
+        try WindowServerError.check(bound ? .success : .cannotComplete)
     }
 
     @MainActor public func bind(_ window: NSWindow) throws(WindowServerError) {

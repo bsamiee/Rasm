@@ -684,7 +684,7 @@ struct EventTapClient: Sendable {
     static let live = Self(
         start: { location, mask, options, handler throws(WindowControlError) in
             let tap = try WindowControlError.catching {
-                try EventTap(location: location, eventsOfInterest: mask, options: options) { kind, event in
+                try EventTap(.location(location), eventsOfInterest: mask, options: options) { _, kind, event in
                     event.getIntegerValueField(.eventSourceUserData) == replayMarker || !handler(kind, event) ? event : nil
                 }
             }

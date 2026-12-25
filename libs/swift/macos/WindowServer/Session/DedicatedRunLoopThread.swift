@@ -27,9 +27,9 @@ public import Foundation
 }
 
 public final class DedicatedRunLoopThread: Sendable {
-    public static let accessibilityObservers = DedicatedRunLoopThread(name: "WindowServer.ax.observers", qualityOfService: .userInitiated)
-    public static let eventTaps = DedicatedRunLoopThread(name: "WindowServer.eventtap", qualityOfService: .userInteractive)
-    public static let notifications = DedicatedRunLoopThread(name: "WindowServer.notifications", qualityOfService: .userInitiated)
+    package static let accessibilityObservers = DedicatedRunLoopThread(name: "WindowServer.ax.observers", qualityOfService: .userInitiated)
+    package static let eventTaps = DedicatedRunLoopThread(name: "WindowServer.eventtap", qualityOfService: .userInteractive)
+    package static let notifications = DedicatedRunLoopThread(name: "WindowServer.notifications", qualityOfService: .userInitiated)
 
     public let runLoop: CFRunLoop
 
@@ -46,20 +46,18 @@ public final class DedicatedRunLoopThread: Sendable {
         runLoop = started.wait().get()
     }
 
-    deinit { stop() }
-
-    public func stop() { runLoop.perform { CFRunLoopStop(CFRunLoopGetCurrent()) } }
+    deinit { runLoop.perform { CFRunLoopStop(CFRunLoopGetCurrent()) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CFRunLoop {
-    public func perform(_ work: @escaping @Sendable () -> Void) {
+    package func perform(_ work: @escaping @Sendable () -> Void) {
         CFRunLoopPerformBlock(self, CFRunLoopMode.commonModes.rawValue, work)
         CFRunLoopWakeUp(self)
     }
 
-    public func run<Value: Sendable, Failure: Error>(_ work: @escaping @Sendable () throws(Failure) -> Value) throws(Failure) -> Value {
+    package func run<Value: Sendable, Failure: Error>(_ work: @escaping @Sendable () throws(Failure) -> Value) throws(Failure) -> Value {
         let finished = Deferred<Value, Failure>()
         let run: @Sendable () -> Void = { finished.resolve(with: Result(catching: work)) }
         CFRunLoopGetCurrent() === self ? run() : perform(run)
