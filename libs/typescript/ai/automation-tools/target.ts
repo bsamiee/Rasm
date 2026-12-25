@@ -84,7 +84,7 @@ const watchAttached = Effect.gen(function* () {
         );
     const isRunning = (instance: Id) => Effect.map(client.instances.get, (now) => now.isRunning(instance));
     yield* server.deliver(Stream.fromPubSub(failed), ({ row, failure }, context) => (Context.get(context, Current).isAttached(row) ? Option.some({ notice: { event: { application: row.name ?? row.identifier, instance: row.instance, change: { _tag: 'unwatched', failure: failure.message } } } }) : Option.none()));
-    yield* Stream.zipLatestAll(server.states(Current), client.instances.changes, client.connections).pipe(
+    yield* Stream.zipLatestAll(Stream.changes(server.states(Current)), client.instances.changes, client.connections).pipe(
         Stream.mapAccum(
             () => HashMap.empty<Id, { readonly connection: number; readonly mode: typeof Instance.ObservationMode.Type }>(),
             (before, [states, instances, connection]) => {
