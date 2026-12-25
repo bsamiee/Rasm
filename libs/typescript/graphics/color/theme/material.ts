@@ -30,8 +30,8 @@ const material = (
                 const inks = legible.map((token) => scheme.colors[token][mode]);
                 const fills = Array.map(tints, (ratio) => canvas.mix(elevated, { ratio }).to(Color.gamuts[scheme.gamut].space));
                 const laid = (alpha: number) => ({ alpha, surfaces: Array.flatMap(fills, (fill) => Array.map(backdrops, (backdrop) => fill.withAlpha(alpha).compositeOver(backdrop))) });
-                return Color.solve(laid, ({ surfaces }) => inks.every((color) => color.meetsMinimum(surfaces, level, view)), { start: 0, end: 1 }).pipe(
-                    Result.fromOption(() => ColorError.of({ _tag: 'Unsolved', residual: 1 - Number.ReducerMin.combineAll(inks.map((color) => color.margin(laid(1).surfaces, level, view))) }, `${mode} material`)),
+                return Color.solve(laid, ({ surfaces }) => inks.every((color) => color.meetsMinimum(surfaces, { level, view })), { start: 0, end: 1 }).pipe(
+                    Result.fromOption(() => ColorError.of({ _tag: 'Unsolved', residual: 1 - Number.ReducerMin.combineAll(inks.map((color) => color.margin(laid(1).surfaces, { level, view }))) }, `${mode} material`)),
                     Result.map(({ alpha, surfaces }) => ({ fills: Array.map(fills, (fill) => fill.withAlpha(alpha)), hairline: conditions.tint(ink, 2 * scheme.distinction, surfaces), specular: conditions.tint(Color.white, Math.min(4 * scheme.distinction, canvas.deltaE(Color.white, 'OK') / 2), [canvas]) })),
                 );
             }),

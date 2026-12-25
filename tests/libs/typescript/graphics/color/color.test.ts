@@ -14,6 +14,10 @@ const oklch = (color: Color) => {
     return { lightness: lightness ?? Number.NaN, chroma: chroma ?? Number.NaN, hue: hue ?? Number.NaN };
 };
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Component = Schema.NullOr(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const LIGHT = Color.of(spaces.sRGB_Linear, [0.8, 0.8, 0.8]);
@@ -56,6 +60,11 @@ describe(Color, () => {
         assert.strictEqual(shown.alpha, 1);
         assert.deepStrictEqual(deviations(shown.coords, [0.5, 0.5, 0.5], 1e-9), []);
         assert.closeTo(veil.contrast(Color.white), 3.97665, 1e-5);
+    });
+
+    it.prop('paints a component or an alpha a color leaves out as zero', { coords: Schema.Tuple([Component, Component, Component]), alpha: Component }, ({ coords: [red, green, blue], alpha }) => {
+        const shown = (color: Color) => [...color.compositeOver(Color.white).components(), color.contrast(Color.white)];
+        assert.deepStrictEqual(shown(Color.of(spaces.sRGB, [red, green, blue], alpha)), shown(Color.of(spaces.sRGB, [red ?? 0, green ?? 0, blue ?? 0], alpha ?? 0)));
     });
 
     it.each([

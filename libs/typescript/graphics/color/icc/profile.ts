@@ -7,11 +7,21 @@ import { embeddedContainerType, extractEmbeddedProfile, findProfileInBytes } fro
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
 import { GamutBoundary } from '#/icc/gamut-boundary';
-import { ramps } from '#/image/ramps';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const RGB_SPACES = Record.values(spaces).filter(Schema.is(Schema.instanceOf(RGBColorSpace)));
+
+const RAMPS = Array.flatMap(
+    Array.makeBy(256, (step) => step / 255),
+    (level) =>
+        [
+            [level, 0, 0],
+            [0, level, 0],
+            [0, 0, level],
+            [level, level, level],
+        ] as const,
+);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -68,15 +78,15 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
             IccProfile.decode,
         );
 
-    engine() {
-        return load(this.source);
+    load() {
+        return loadProfile(this.source);
     }
 
     gamut({ resolution }: { readonly resolution?: typeof GamutBoundary.Resolution.Type | undefined } = {}): Result.Result<GamutBoundary, ColorError> {
         return Result.gen(this, function* () {
-            const engine = yield* this.engine();
-            const channels = engine.outputChannels;
-            const fail = ColorError.from({ _tag: 'Profile' }, engine.name);
+            const loaded = yield* this.load();
+            const channels = loaded.outputChannels;
+            const fail = ColorError.from({ _tag: 'Profile' }, loaded.name);
             const grid =
                 resolution ??
                 (yield* Result.try({
@@ -96,15 +106,15 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
             const levels = Array.makeBy(grid, (step) => step / (grid - 1));
             const faces = (remaining: number, onSurface: boolean, coordinates: readonly number[]): Iterable<readonly number[]> =>
                 remaining === 1 ? Iterable.map(onSurface ? levels : [Array.headNonEmpty(levels), Array.lastNonEmpty(levels)], (level) => [...coordinates, level]) : Iterable.flatMap(levels, (level) => faces(remaining - 1, onSurface || level === 0 || level === 1, [...coordinates, level]));
-            const surface = yield* Array.match(channels > 0 ? Array.fromIterable(faces(channels, false, [])) : [], { onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: channels }, engine.name)), onNonEmpty: Result.succeed });
-            return GamutBoundary.fromSurface(yield* measure(engine, surface), grid);
+            const surface = yield* Array.match(channels > 0 ? Array.fromIterable(faces(channels, false, [])) : [], { onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: channels }, loaded.name)), onNonEmpty: Result.succeed });
+            return GamutBoundary.fromSurface(yield* measure(loaded, surface), grid);
         });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const load = Function.memoize((source: IccProfile['source']) => {
+const loadProfile = Function.memoize((source: IccProfile['source']) => {
     const { input, subject } = Source.match(source, { Builtin: ({ name }) => ({ input: name, subject: name }), Bytes: ({ bytes }) => ({ input: bytes, subject: 'ICC profile' }) });
     return Result.try({ try: () => new jsColorEngine.Profile(input), catch: ColorError.from({ _tag: 'Profile' }, subject) }).pipe(
         Result.filterOrFail(
@@ -116,23 +126,23 @@ const load = Function.memoize((source: IccProfile['source']) => {
 
 const described = (source: IccProfile['source']) =>
     Result.gen(function* () {
-        const engine = yield* load(source);
-        const { header, version } = yield* decodeFacts({ header: { profileClass: engine.header.pClass, dataSpace: engine.colorSpace, pcs: engine.pcs }, version: Predicate.isString(engine.header.version) ? engine.header.version : `${engine.version}.0.0` }).pipe(
-            Result.mapError(ColorError.from({ _tag: 'Profile' }, engine.name)),
+        const loaded = yield* loadProfile(source);
+        const { header, version } = yield* decodeFacts({ header: { profileClass: loaded.header.pClass, dataSpace: loaded.colorSpace, pcs: loaded.pcs }, version: Predicate.isString(loaded.header.version) ? loaded.header.version : `${loaded.version}.0.0` }).pipe(
+            Result.mapError(ColorError.from({ _tag: 'Profile' }, loaded.name)),
         );
         const measured = yield* Result.transposeMapOption(
             Option.liftPredicate(header, ({ profileClass, dataSpace }) => profileClass !== 'link' && dataSpace === 'RGB'),
-            () => measure(engine, ramps),
+            () => measure(loaded, RAMPS),
         );
         return IccProfile.make({
             source,
-            description: Option.liftPredicate(engine.name, String.isNonEmpty),
+            description: Option.liftPredicate(loaded.name, String.isNonEmpty),
             version,
             header,
-            fingerprint: Option.liftPredicate(engine.profileFingerprint, Predicate.isString),
+            fingerprint: Option.liftPredicate(loaded.profileFingerprint, Predicate.isString),
             space: Option.flatMap(measured, (samples) => {
                 const seen = Array.zip(
-                    ramps,
+                    RAMPS,
                     Array.map(samples, (sample) => to(sample, spaces.OKLab)),
                 );
                 return Array.findFirst(RGB_SPACES, (space) => seen.every(([[r, g, b], sample]) => deltaEOK({ space, coords: [r, g, b], alpha: 1 }, sample) <= Color.jnd));
@@ -140,11 +150,11 @@ const described = (source: IccProfile['source']) =>
         });
     });
 
-const measure = (engine: jsColorEngine.Profile, points: Array.NonEmptyReadonlyArray<readonly number[]>) =>
+const measure = (loaded: jsColorEngine.Profile, points: Array.NonEmptyReadonlyArray<readonly number[]>) =>
     Result.try({
         try: () => {
             const probe = new jsColorEngine.Transform({ dataFormat: 'device', roundOutput: false });
-            probe.create(engine, '*LabD50', jsColorEngine.eIntent.relative);
+            probe.create(loaded, '*LabD50', jsColorEngine.eIntent.relative);
             const encoding = jsColorEngine.convert.labEncoding.v4;
             return Array.map(points, (point): PlainColorObject => {
                 const [uL = 0, ua = 0, ub = 0] = probe.transform<number[]>(point).map((channel) => channel * encoding.labNumerator);
@@ -152,7 +162,7 @@ const measure = (engine: jsColorEngine.Profile, points: Array.NonEmptyReadonlyAr
                 return { space: spaces.Lab, coords: [L, a, b], alpha: 1 };
             });
         },
-        catch: ColorError.from({ _tag: 'Profile' }, engine.name),
+        catch: ColorError.from({ _tag: 'Profile' }, loaded.name),
     });
 
 const decodeResolution = Schema.decodeUnknownResult(GamutBoundary.Resolution);

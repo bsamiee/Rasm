@@ -95,14 +95,7 @@ describe('@rasm/color', () => {
             (workload) => [
                 workload('raster.to pixels', { work: (raster) => raster.to(spaces.P3), verify: (output, raster) => assertPixels(output, raster, { expected: displayP3, tolerance: 1 }), digest: Struct.get('data') }),
                 workload('lut.apply pixels', { work: (raster) => lut.apply(raster), verify: (output, raster) => assertPixels(output, raster, { expected: graded, tolerance: 1 }), digest: Struct.get('data') }),
-                workload('transform.convertBuffer pixels', {
-                    work: (raster) => Result.getOrThrow(transform.convertBuffer(raster)),
-                    verify: (output, raster) => {
-                        assert.instanceOf(output, Raster);
-                        assertPixels(output, raster, { expected: displayP3, tolerance: 3 });
-                    },
-                    digest: Struct.get('data'),
-                }),
+                workload('transform.apply pixels', { work: (raster) => Result.getOrThrow(transform.apply(raster)), verify: (output, raster) => assertPixels(output, raster, { expected: displayP3, tolerance: 3 }), digest: Struct.get('data') }),
             ],
         );
     });

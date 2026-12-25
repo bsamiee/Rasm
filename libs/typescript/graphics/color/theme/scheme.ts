@@ -233,7 +233,7 @@ const prepare = ({ viewing, ...given }: Options<string>) =>
             });
             const { light, dark } = Record.map(settings.canvas, tune.canvas);
             const tones = Record.map(settings.tones, tune.tone);
-            const viewed = viewing ?? Record.map({ light, dark }, (canvas) => ViewingConditions.srgb.withBackground(ViewingConditions.srgb.seen(canvas)));
+            const viewed = viewing ?? Record.map({ light, dark }, (canvas) => ViewingConditions.srgb.withBackground(ViewingConditions.srgb.addGlare(canvas)));
             const side = { ...settings, levels: demanded(settings), tones, accent: tune.tone(settings.tones.accent), lines: Record.map(tones, (tone) => viewed.light.correlates(tone)) };
             return { settings, viewing: viewed, sides: { light: { ...side, mode: 'light' as const, canvas: light, pole: dark, viewing: viewed.light }, dark: { ...side, mode: 'dark' as const, canvas: dark, pole: light, viewing: viewed.dark } } };
         }),
@@ -256,7 +256,7 @@ const arrange = ({ mode, canvas, pole, tones, levels, steps, distinction, gamut,
                     .quantize(space),
             ),
         ];
-        return Record.values(levels).every((level) => extreme.meetsMinimum(surfaces, level, view));
+        return Record.values(levels).every((level) => extreme.meetsMinimum(surfaces, { level, view }));
     };
     const [lightness, , hue] = canvas.to(spaces.OKLCH).coords;
     const ends = [pole, opposite, ...[0, 180].map((turn) => (hue === null ? pole : canvas).withOklch({ lightness: () => lightness ?? 0, chroma: Function.constant(1), hue: (own) => own + turn }, space))];
@@ -322,18 +322,18 @@ const solveSide = (side: Side) =>
             const label = Color.mostReadable([fill], { candidates: [canvas, pole], level: levels.text, view });
             const away = label.luminance() > fill.luminance() ? Color.black : Color.white;
             const shift = (end: Color, step: number) => viewing.toward(fill, end, step * distinction).quantize(space);
-            const end = label.meetsMinimum([shift(label, steps.fill.pressed)], levels.text, view) ? label : away;
+            const end = label.meetsMinimum([shift(label, steps.fill.pressed)], { level: levels.text, view }) ? label : away;
             return { label, fills: [fill, shift(end, steps.fill.hover), shift(end, steps.fill.pressed)] as const };
         };
         const channels = (tone: string, { text, fill, border }: { readonly text: Color; readonly fill: Color; readonly border: Color }) => {
             const { label, fills } = states(fill);
             const [rest, hover, pressed] = fills;
-            const onFill = solve(viewing.correlates(label), (color) => color.meetsMinimum(fills, levels.text, view), { ends: Record.values(bounds) });
+            const onFill = solve(viewing.correlates(label), (color) => color.meetsMinimum(fills, { level: levels.text, view }), { ends: Record.values(bounds) });
             return { [`${tone}-text`]: text, [`${tone}-fill`]: rest, [`${tone}-fill-hover`]: hover, [`${tone}-fill-pressed`]: pressed, [`${tone}-on-fill`]: onFill, [`${tone}-border`]: border };
         };
         const everywhere = under(Record.keys(inks));
-        const text = solve(viewing.correlates(pole), (color) => color.meetsMinimum(everywhere, levels.body, view));
-        const { muted, border } = Record.map({ muted: levels.text, border: levels.ui }, (level) => solve(viewing.correlates(canvas), (color) => color.meetsMinimum(everywhere, level, view)));
+        const text = solve(viewing.correlates(pole), (color) => color.meetsMinimum(everywhere, { level: levels.body, view }));
+        const { muted, border } = Record.map({ muted: levels.text, border: levels.ui }, (level) => solve(viewing.correlates(canvas), (color) => color.meetsMinimum(everywhere, { level, view })));
         const farthest = Array.max(
             surfaces,
             Order.mapInput(Number.Order, (surface) => viewing.distance(canvas, surface)),
@@ -358,8 +358,8 @@ const solveSide = (side: Side) =>
             ...channels('neutral', { text, fill: text, border }),
             ...Array.reduce(Record.toEntries(lines), Record.empty<string, Color>(), (solved, [tone, line]) => {
                 const read = under(['neutral', 'accent', tone]);
-                const held = Record.map({ text: levels.text, border: levels.ui }, (level) => solve(line, (color) => color.meetsMinimum(read, level, view)));
-                const fill = solve(line, (color) => color.meetsMinimum(surfaces, levels.ui, view) && [Color.black, Color.white].some((label) => label.meetsMinimum(states(color).fills, levels.text, view)), { ends: Record.values(bounds), samples: 8 });
+                const held = Record.map({ text: levels.text, border: levels.ui }, (level) => solve(line, (color) => color.meetsMinimum(read, { level, view })));
+                const fill = solve(line, (color) => color.meetsMinimum(surfaces, { level: levels.ui, view }) && [Color.black, Color.white].some((label) => label.meetsMinimum(states(color).fills, { level: levels.text, view })), { ends: Record.values(bounds), samples: 8 });
                 return { ...solved, ...channels(tone, { ...held, fill }) };
             }),
         };

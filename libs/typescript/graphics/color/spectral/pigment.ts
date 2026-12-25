@@ -83,11 +83,11 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
                 return Array.map(palette, (_pigment, index) => Array.getUnsafe(concentrations, index) / total);
             };
             const seed = fcnnlsVector([...Array.map(ratios, (quotient, band) => bands.map(({ absorption, scattering }) => Array.getUnsafe(absorption, band) - quotient * Array.getUnsafe(scattering, band))), palette.map(Function.constant(1))], [...ratios.map(Function.constant(0)), 1]).K.to1DArray();
-            const goal = oklab(objective);
+            const goal = objective.components(spaces.OKLab);
             const { parameterValues } = levenbergMarquardt(
                 { x: goal.map((_coord, axis) => axis), y: goal },
                 (concentrations) => {
-                    const coords = Option.match(mixed(concentrations), { onNone: () => goal.map(Function.constant(Number.Number.NaN)), onSome: (mixture) => oklab(Pigment.mix(mixture).color(viewing)) });
+                    const coords = Option.match(mixed(concentrations), { onNone: () => goal.map(Function.constant(Number.Number.NaN)), onSome: (mixture) => Pigment.mix(mixture).color(viewing).components(spaces.OKLab) });
                     return (axis) => coords[axis] ?? Number.Number.NaN;
                 },
                 { initialValues: shares(seed), minValues: seed.map(Function.constant(0)) },
@@ -165,8 +165,6 @@ const ratio = (reflectance: number) => {
     const floored = Math.max(Number.Number.EPSILON, reflectance);
     return (1 - floored) ** 2 / (2 * floored);
 };
-
-const oklab = (color: Color) => color.to(spaces.OKLab).coords.map((coord) => coord ?? 0);
 
 const isSpectrum = Schema.is(Spectrum);
 

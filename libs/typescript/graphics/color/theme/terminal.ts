@@ -47,7 +47,7 @@ class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>
     quantize(color: Color, { background, level = {}, separation }: Omit<NonNullable<Parameters<Color['nearest']>[1]>, 'method'> = {}) {
         const shown = color.compositeOver(background).toGamut({ space: spaces.sRGB });
         const direct = Option.fromUndefinedOr(background).pipe(
-            Option.filter((backdrop) => shown.margin([backdrop], level) < 1),
+            Option.filter((backdrop) => shown.margin([backdrop], { level }) < 1),
             Option.match({ onNone: () => shown, onSome: (backdrop) => shown.withContrast([backdrop], { level }).toGamut({ space: spaces.sRGB }) }),
         );
         return Depth.match(this.depth, {

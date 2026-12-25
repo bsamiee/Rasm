@@ -18,6 +18,11 @@ const header = Match.type<ChildNode>().pipe(
     Match.orElse(() => []),
 );
 
+const crowded = (scheme: ColorScheme, mode: 'light' | 'dark') =>
+    Array.cartesian(ColorScheme.Ground.literals, ColorScheme.Ground.literals)
+        .map(([near, far]) => ({ near, far, distance: scheme.viewing[mode].distance(scheme.colors[near][mode], scheme.colors[far][mode]) }))
+        .filter(({ near, far, distance }) => near !== far && distance < 0.85 * scheme.distinction);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const unregistered = emit({ declarations: 'unregistered' }).filter((node) => node.type === 'decl');
@@ -45,6 +50,7 @@ describe(ColorScheme, () => {
             assert.isAtLeast(Number.min(least('brand-text', surfaces), least('brand-on-fill', fills)), contrast._tag === 'High' ? 7 : 4.5);
             assert.isAtLeast(Number.min(least('brand-border', surfaces), least('brand-fill', grounds)), 3);
             assert.isAtLeast(least('neutral-text', surfaces), 7);
+            assert.deepStrictEqual(crowded(scheme, mode), []);
         },
         { arbitrary: { runs: 12, seed: 11 } },
     );
@@ -54,11 +60,12 @@ describe(ColorScheme, () => {
         { theme: 'Dracula', mode: 'dark', canvas: '#282a36' },
         { theme: 'Nord', mode: 'dark', canvas: '#2e3440' },
         { theme: 'pure white', mode: 'light', canvas: '#ffffff' },
-    ] as const)('keeps the canvas of $theme and lifts overlays above it where light is left', ({ mode, canvas }) => {
-        const { colors } = Result.getOrThrow(ColorScheme.derive({ canvas: { [mode]: canvas } }));
-        const ground = colors.canvas[mode];
+    ] as const)('keeps the canvas of $theme, lifts overlays above it where light is left and tells every ground from the others', ({ mode, canvas }) => {
+        const scheme = Result.getOrThrow(ColorScheme.derive({ canvas: { [mode]: canvas } }));
+        const ground = scheme.colors.canvas[mode];
         assert.strictEqual(ground.toHex(), canvas);
-        assert.strictEqual(colors.overlay[mode].luminance() > ground.luminance(), canvas !== '#ffffff');
+        assert.strictEqual(scheme.colors.overlay[mode].luminance() > ground.luminance(), canvas !== '#ffffff');
+        assert.deepStrictEqual(crowded(scheme, mode), []);
     });
 
     it.each([

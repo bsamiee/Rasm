@@ -14,7 +14,7 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
             gamut: name = 'sRGB',
             shift = 0,
             view,
-        }: { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly targets: Array.NonEmptyReadonlyArray<typeof Color.Contrast.Type>; readonly gamut?: typeof Color.Gamut.Type | undefined; readonly shift?: number; readonly view?: Parameters<Color['margin']>[2] },
+        }: { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly targets: Array.NonEmptyReadonlyArray<typeof Color.Contrast.Type>; readonly gamut?: typeof Color.Gamut.Type | undefined; readonly shift?: number } & Pick<NonNullable<Parameters<Color['margin']>[1]>, 'view'>,
     ): Scale => {
         const { [name]: gamut } = Color.gamuts;
         const [anchor, chroma, hue] = seed.to(spaces.OKLCH).coords;
@@ -38,7 +38,7 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
             Order.mapInput(Number.Order, (end: number) => {
                 const color = tone(end);
                 return Array.min(
-                    Array.map(targets, (level) => color.margin(backdrops, level, view)),
+                    Array.map(targets, (level) => color.margin(backdrops, { level, view })),
                     Number.Order,
                 );
             }),
@@ -49,7 +49,7 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
         );
         const rawStops = Array.map(targets, (level) =>
             Option.getOrElse(
-                Color.solve(tone, (color) => color.meetsMinimum(backdrops, level, view), { start, end: extreme }),
+                Color.solve(tone, (color) => color.meetsMinimum(backdrops, { level, view }), { start, end: extreme }),
                 () => tone(extreme),
             ),
         );
@@ -67,13 +67,13 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
     };
 
     at(level: typeof Color.Contrast.Type): Option.Option<Color> {
-        return Array.findFirst(this.stops, (color) => color.meetsMinimum(this.backdrops, level));
+        return Array.findFirst(this.stops, (color) => color.meetsMinimum(this.backdrops, { level }));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const backdropLightnesses = Function.memoize((backdrops: Array.NonEmptyReadonlyArray<Color>): Array.NonEmptyReadonlyArray<number> => Array.map(backdrops, (backdrop) => backdrop.to(spaces.OKLCH).coords[0] ?? 0));
+const backdropLightnesses = Function.memoize((backdrops: Array.NonEmptyReadonlyArray<Color>): Array.NonEmptyReadonlyArray<number> => Array.map(backdrops, (backdrop) => backdrop.components(spaces.OKLCH)[0]));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

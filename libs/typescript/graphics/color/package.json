@@ -47,6 +47,7 @@
         "color-space": "catalog:",
         "colorjs.io": "catalog:",
         "culori": "catalog:",
+        "d3-array": "catalog:",
         "jscolorengine": "catalog:",
         "ml-fcnnls": "catalog:",
         "ml-levenberg-marquardt": "catalog:",
@@ -54,6 +55,7 @@
         "yaml": "catalog:"
     },
     "devDependencies": {
+        "@types/d3-array": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {

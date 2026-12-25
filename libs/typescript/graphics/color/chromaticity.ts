@@ -12,7 +12,7 @@ class Chromaticity extends Schema.Class<Chromaticity, { readonly brand: unique s
     static readonly Illuminant = Schema.Literals(Struct.keys(whitepoint[2]).filter((name) => Record.has(whitepoint[10], name))).pipe(Schema.brand('Illuminant'));
 
     static readonly of = (color: Color): Chromaticity => {
-        const [x = 0, y = 0, z = 0] = color.to(spaces.XYZ_D65).coords.map((coord) => coord ?? 0);
+        const [x, y, z] = color.components(spaces.XYZ_D65);
         const [cx, cy] = xy({ space: spaces.XYZ_D65, coords: x + y + z > 0 ? [x, y, z] : getWhite('D65'), alpha: 1 });
         return Chromaticity.make({ x: cx, y: cy, luminance: y });
     };

@@ -27,7 +27,7 @@ type Settings = {
 
 const categoricalPalette = <Name extends string>(
     seed: Color,
-    surfaces: Record.ReadonlyRecord<Name, { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly level?: typeof Color.Contrast.Type | undefined; readonly view?: Parameters<Color['margin']>[2] }>,
+    surfaces: Record.ReadonlyRecord<Name, NonNullable<Parameters<Color['margin']>[1]> & { readonly backdrops: Array.NonEmptyReadonlyArray<Color> }>,
     { hues, count = 8, gamut = 'sRGB', chroma = { minimum: 0.1, target: 0.17 }, separation = { normal: 0.15, deficient: 0.08 }, deficiencies = DICHROMACIES, anyOrder = 3, spread = 0.26 }: { readonly [Setting in keyof Settings]?: Settings[Setting] | undefined } = {},
 ): readonly Record.ReadonlyRecord<Name, Color>[] => {
     const { space } = Color.gamuts[gamut];
@@ -36,7 +36,7 @@ const categoricalPalette = <Name extends string>(
     const marks = Record.values(surfaces).map(({ backdrops, level = Color.levels.ui, view }) => {
         const ground = Array.headNonEmpty(backdrops);
         const faintest = ground.withOklch({ chroma: Function.constant(0) }, space).withContrast(backdrops, { level, gamut: space, view });
-        return { faintest, strongest: faintest.luminance() > ground.luminance() ? Color.white : Color.black, reads: (color: Color) => color.meetsMinimum(backdrops, level, view) };
+        return { faintest, strongest: faintest.luminance() > ground.luminance() ? Color.white : Color.black, reads: (color: Color) => color.meetsMinimum(backdrops, { level, view }) };
     });
     const settings = { count, hues, gamut, chroma, separation, deficiencies, anyOrder, spread };
     const slots = hue === null && hues === undefined ? grays(marks, settings) : chromatic(hue ?? 0, marks, settings);
@@ -50,7 +50,7 @@ const grays = (marks: readonly Mark[], { count, gamut, separation }: Settings): 
 };
 
 const chromatic = (hue: number, marks: readonly Mark[], { count, hues, gamut, chroma, separation, deficiencies, anyOrder, spread }: Settings): readonly (readonly Color[])[] => {
-    const visions = Function.memoize((color: Color) => [{ seen: oklab(color), minimum: separation.normal }, ...deficiencies.map((deficiency) => ({ seen: oklab(Deficiency.simulate(deficiency, color)), minimum: separation.deficient }))]);
+    const visions = Function.memoize((color: Color) => [{ seen: color.components(spaces.OKLab), minimum: separation.normal }, ...deficiencies.map((deficiency) => ({ seen: Deficiency.simulate(deficiency, color).components(spaces.OKLab), minimum: separation.deficient }))]);
     const apart = Function.memoize((from: Color) => Function.memoize((into: Color) => Number.ReducerMin.combineAll(Array.zipWith(visions(from), visions(into), ({ seen: [l, a, b], minimum }, { seen: [x, y, z] }) => Math.hypot(l - x, a - y, b - z) / minimum))));
     const candidates = (turn: number) =>
         marks.map(({ faintest, strongest, reads }) =>
@@ -99,11 +99,6 @@ const chromatic = (hue: number, marks: readonly Mark[], { count, hues, gamut, ch
         ),
     );
     return Array.findLast(grown, (series) => series.some(({ weakest }) => weakest >= 1)).pipe(Option.flatMap(Array.head), Option.match({ onNone: () => [], onSome: ({ slots }) => slots }));
-};
-
-const oklab = (color: Color) => {
-    const [lightness, a, b] = color.to(spaces.OKLab).coords;
-    return [lightness ?? 0, a ?? 0, b ?? 0] as const;
 };
 
 const BY_GAP = Order.mapInput(Number.Order, ({ gap }: { readonly gap: number }) => gap);
