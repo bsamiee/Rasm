@@ -46,7 +46,7 @@ const setField = (value: unknown, path: readonly string[], next: string): unknow
         },
     });
 
-const crate = Effect.fnUntraced(function* <M extends { readonly file: string; readonly text: string; readonly manifest: { readonly document: unknown; readonly stated: typeof Manifest.Type } }, E, R>(
+const readCrate = Effect.fnUntraced(function* <M extends { readonly file: string; readonly text: string; readonly manifest: { readonly document: unknown; readonly stated: typeof Manifest.Type } }, E, R>(
     member: M & { readonly read: (file: string) => Effect.Effect<M, E, R>; readonly options: { readonly workspace?: string } },
 ) {
     const { file, options, read } = member;
@@ -82,7 +82,7 @@ const RustVersionActions = versionActions({
 })({
     validate: (release) => {
         const { projectGraphNode, releaseGroup } = release.actions;
-        return Effect.flatMap(release.read(), (member) => crate({ ...release, ...member })).pipe(
+        return Effect.flatMap(release.read(), (member) => readCrate({ ...release, ...member })).pipe(
             Effect.filterOrFail(
                 ({ version }) => !version.inherited || releaseGroup.projectsRelationship !== 'independent',
                 ({ version }) => new Cause.UnknownError(version, `${projectGraphNode.data.root}: version inherited from ${version.file}, ${projectGraphNode.name} needs a fixed release group, ${releaseGroup.name} is independent`),
@@ -90,7 +90,7 @@ const RustVersionActions = versionActions({
             Effect.asVoid,
         );
     },
-    readVersion: (release) => Effect.map(crate(release), ({ version }) => ({ manifestPath: version.file, currentVersion: version.current })),
+    readVersion: (release) => Effect.map(readCrate(release), ({ version }) => ({ manifestPath: version.file, currentVersion: version.current })),
     readRegistry: Effect.fnUntraced(function* ({ tree, root, options, read }) {
         const crateName = yield* Effect.fromNullishOr((yield* read()).manifest.stated.package?.name);
         const index = yield* UndefinedOr.match(options.registry, {
@@ -117,14 +117,17 @@ const RustVersionActions = versionActions({
         return { versions, logText: `the sparse index of ${options.registry ?? 'crates.io'}` };
     }),
     readDependency: (release, graph, name) =>
-        Effect.map(Effect.flatMap(release.read(), (member) => crate({ ...release, ...member })), ({ required }) => {
-            const matching = required.filter(({ root }) => root === graph.nodes[name]?.data.root);
-            const stated = matching.find(({ current }) => current !== undefined);
-            return Option.as(Array.head(matching), { currentVersion: stated?.current ?? null, dependencyCollection: stated?.at.join('.') ?? null });
-        }),
-    updateVersion: (release, value) => Effect.map(crate(release), ({ edit, version }) => edit([{ ...version, value }])),
+        Effect.map(
+            Effect.flatMap(release.read(), (member) => readCrate({ ...release, ...member })),
+            ({ required }) => {
+                const matching = required.filter(({ root }) => root === graph.nodes[name]?.data.root);
+                const stated = matching.find(({ current }) => current !== undefined);
+                return Option.as(Array.head(matching), { currentVersion: stated?.current ?? null, dependencyCollection: stated?.at.join('.') ?? null });
+            },
+        ),
+    updateVersion: (release, value) => Effect.map(readCrate(release), ({ edit, version }) => edit([{ ...version, value }])),
     updateDependencies: Effect.fnUntraced(function* (release, { graph, versions }) {
-        const { edit, required } = yield* crate(release);
+        const { edit, required } = yield* readCrate(release);
         const updates = required.flatMap((row) => Option.toArray(Option.all({ current: Option.fromUndefinedOr(row.current), value: Record.findFirst(graph.nodes, ({ data }) => data.root === row.root).pipe(Option.flatMap(([name]) => Record.get(versions, name))) })).map((stated) => ({ ...row, ...stated })));
         return edit(
             yield* Effect.filter(updates, ({ current, value, kind, key, file }) => {

@@ -13,7 +13,7 @@ import { computeWallClockMs } from 'nx/src/utils/perf-report';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const executed = ['failure', 'stopped', 'miss', 'uncacheable'] as const;
+const EXECUTED_OUTCOMES = ['failure', 'stopped', 'miss', 'uncacheable'] as const;
 const caches = { compiler: 'sccache', lint: 'clang-tidy-cache' } as const;
 const CLOCK_TICKS = 100;
 const SELECTING: ReadonlySet<string> = new Set(['affected', 'run-many']);
@@ -98,7 +98,7 @@ const lintRows = Effect.flatMap(child, ({ run }) => run([caches.lint, '--print-s
     Effect.orElseSucceed(() => []),
 );
 
-const compilerCache = Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
+const recordCacheRequests = Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
     Config.orElse(() => Config.URL('OTEL_EXPORTER_OTLP_ENDPOINT')),
     Effect.andThen(Effect.all([compilerRows, lintRows])),
     Effect.flatMap((tools) => Effect.forEach(tools.flat(), ([requests, attributes, count]) => requests.pipe(Metric.withAttributes(attributes), Metric.update(count)), { discard: true })),
@@ -108,16 +108,12 @@ const compilerCache = Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
 
 const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<ReturnType<typeof classify>>, { argv, workspaceRoot, startTime, endTime }: Parameters<PostTasksExecution>[1]) {
     const groups = Array.groupBy(rows, Struct.get('outcome'));
-    const verdict = (['failure', 'stopped'] as const).find((outcome) => groups[outcome] !== undefined) ?? 'success';
-    const ran = executed.flatMap((outcome) => (groups[outcome] ?? []).flatMap(({ target, interval }) => (interval === undefined ? [] : [{ target, interval }])));
+    const runOutcome = (['failure', 'stopped'] as const).find((outcome) => groups[outcome] !== undefined) ?? 'success';
+    const ran = EXECUTED_OUTCOMES.flatMap((outcome) => (groups[outcome] ?? []).flatMap(({ target, interval }) => (interval === undefined ? [] : [{ target, interval }])));
     yield* Effect.forEach(rows, ({ outcome }) => tasks.pipe(Metric.withAttributes({ 'nx.task.outcome': outcome }), Metric.update(1)), { discard: true });
-    yield* ran.length === 0 ? Effect.void : compilerCache;
-    yield* Effect.forEach(
-        Record.toEntries(Array.groupBy(ran, Struct.get('target'))),
-        ([target, members]) => taskMetrics.record(Duration.millis(computeWallClockMs(members.map(({ interval: [from, until] }) => ({ startTime: from, duration: until - from })))), { 'nx.task.target': target }),
-        { discard: true },
-    );
-    yield* runMetrics.record(Duration.millis(endTime - startTime), { 'nx.run.outcome': verdict });
+    yield* ran.length === 0 ? Effect.void : recordCacheRequests;
+    yield* Effect.forEach(Record.toEntries(Array.groupBy(ran, Struct.get('target'))), ([target, members]) => taskMetrics.record(Duration.millis(computeWallClockMs(members.map(({ interval: [from, until] }) => ({ startTime: from, duration: until - from })))), { 'nx.task.target': target }), { discard: true });
+    yield* runMetrics.record(Duration.millis(endTime - startTime), { 'nx.run.outcome': runOutcome });
     const tracer = yield* Effect.tracer;
     const record = (name: string, [start, end]: readonly [number, number], failure: string | undefined, attributes: Record.ReadonlyRecord<string, unknown>, parent?: Tracer.Span) => {
         const span = tracer.span({ name, parent: Option.fromUndefinedOr(parent), annotations: Context.empty(), links: [], startTime: nanos(start), kind: 'internal', root: parent === undefined, sampled: true });
@@ -128,7 +124,7 @@ const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<R
     const targets = new Set(rows.map(Struct.get('target')));
     const command = argv.slice(2);
     const asked = Array.dedupe(command.flatMap((word) => word.split(/[,:=]/v)).filter((word) => targets.has(word)));
-    const run = record(['nx', ...asked].join(' '), [startTime, endTime], verdict === 'failure' ? verdict : undefined, { ...(yield* cpuTime), 'nx.run.outcome': verdict, [ATTR_PROCESS_COMMAND_ARGS]: command, [ATTR_PROCESS_WORKING_DIRECTORY]: workspaceRoot });
+    const run = record(['nx', ...asked].join(' '), [startTime, endTime], runOutcome === 'failure' ? runOutcome : undefined, { ...(yield* cpuTime), 'nx.run.outcome': runOutcome, [ATTR_PROCESS_COMMAND_ARGS]: command, [ATTR_PROCESS_WORKING_DIRECTORY]: workspaceRoot });
     yield* Effect.forEach(
         rows,
         ({ interval, ...row }) => {

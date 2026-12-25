@@ -45,16 +45,16 @@ const CargoConfig = {
         const { build, resolver, unstable, env = {}, registries, install } = yield* NxWorkspace.decode(Merged, subject, { parse: Toml.parse })(stdout);
         const lines = stdout.split('\n');
         const defining = Array.dedupe(lines.flatMap((line) => Array.fromNullishOr(ORIGIN.exec(line)?.groups?.['file'])));
-        const placed = (key: string, value: string) => resolve(Array.findFirst(lines, (line) => Option.fromNullishOr(line.startsWith(`${key} = `) ? ORIGIN.exec(line)?.groups?.['file'] : undefined)).pipe(Option.match({ onNone: () => directory, onSome: (file) => dirname(dirname(file)) })), value);
+        const configRelative = (key: string, value: string) => resolve(Array.findFirst(lines, (line) => Option.fromNullishOr(line.startsWith(`${key} = `) ? ORIGIN.exec(line)?.groups?.['file'] : undefined)).pipe(Option.match({ onNone: () => directory, onSome: (file) => dirname(dirname(file)) })), value);
         const stated = <A>(variable: string, value: A | undefined) => Option.orElse(readEnv(variable), () => Option.fromUndefinedOr(value));
         const located = (variable: string, key: string, value: string | undefined) =>
             readEnv(variable).pipe(
                 Option.map(fromDirectory),
-                Option.orElse(() => Option.map(Option.fromUndefinedOr(value), (at) => placed(key, at))),
+                Option.orElse(() => Option.map(Option.fromUndefinedOr(value), (at) => configRelative(key, at))),
             );
         const variables = Record.map(env, (entry) => ({ force: false, relative: false, ...(Predicate.isString(entry) ? { value: entry } : entry) }));
         const clippy = Record.get(variables, 'CLIPPY_CONF_DIR');
-        const configured = Option.map(clippy, ({ value, relative }) => (relative ? placed('env.CLIPPY_CONF_DIR.value', value) : fromDirectory(value)));
+        const configured = Option.map(clippy, ({ value, relative }) => (relative ? configRelative('env.CLIPPY_CONF_DIR.value', value) : fromDirectory(value)));
         const exported = Option.map(readEnv('CLIPPY_CONF_DIR'), fromDirectory);
         const custom = Record.keys(Record.filter(variables, ({ force }, name) => !force && !NxWorkspace.isMachineVariable(name) && !PLACEMENT.test(name) && !TOOL_ENV.test(name)));
         const wrappers = WRAPPERS.flatMap((key) => {

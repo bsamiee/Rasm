@@ -25,9 +25,9 @@ const sanitizedEnv = Effect.fnUntraced(function* (overrides?: ChildProcess.Comma
 const runSanitized = Object.assign(
     Effect.fnUntraced(function* (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: Parameters<typeof run>[1]) {
         const fs = yield* FileSystem.FileSystem;
-        const named = (flag: string) => argv.flatMap((word, index) => (word === flag ? argv.slice(index + 1, index + 2).filter(Predicate.isString) : [])).map((at) => resolve(options?.cwd ?? '.', at));
-        const products = argv.includes('build-for-testing') ? named('-testProductsPath').at(-1) : undefined;
-        const locks = Array.dedupe(LOCKED_FLAGS.flatMap(named)).toSorted();
+        const valuesOf = (flag: string) => argv.flatMap((word, index) => (word === flag ? argv.slice(index + 1, index + 2).filter(Predicate.isString) : [])).map((at) => resolve(options?.cwd ?? '.', at));
+        const products = argv.includes('build-for-testing') ? valuesOf('-testProductsPath').at(-1) : undefined;
+        const locks = Array.dedupe(LOCKED_FLAGS.flatMap(valuesOf)).toSorted();
         yield* Effect.forEach(locks, (at) => Runtime.hold(`${at}.lock`), { discard: true });
         const staged = products === undefined ? undefined : join(yield* fs.makeDirectory(dirname(products), { recursive: true }).pipe(Effect.andThen(fs.makeTempDirectoryScoped({ directory: dirname(products) }))), basename(products));
         const args = staged === undefined ? argv.slice(1) : argv.slice(1).with(argv.lastIndexOf('-testProductsPath'), staged);

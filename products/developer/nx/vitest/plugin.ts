@@ -75,11 +75,11 @@ const plugin = Plugin({
                                   listed.flatMap((project) => Option.toArray(packageName(project.root)).map((name) => ({ project, owner: { root: project.root, name }, kind: project.project.replaceAll(name, '') }))),
                                   (one, other) => one.kind === other.kind,
                               );
-                              const taken = new Set(listed.map(Struct.get('root')));
+                              const listedRoots = new Set(listed.map(Struct.get('root')));
                               const elsewhere = (suite.listed ? Array.dedupe((yield* glob(manifests)).flat().map((at) => posix.dirname(at))) : []).filter(
                                   (root) =>
                                       isProject(root) &&
-                                      !taken.has(root) &&
+                                      !listedRoots.has(root) &&
                                       !settings(root).platforms.some((system) => system === process.platform) &&
                                       Option.exists(
                                           Array.findFirst(NxWorkspace.ancestors(posix.join(root, 'package.json')), (at) => configured.has(at)),
@@ -90,15 +90,15 @@ const plugin = Plugin({
                                   elsewhere.flatMap((root) =>
                                       Option.toArray(packageName(root)).flatMap((name) =>
                                           kinds.map(({ project, owner }) => {
-                                              const moved = (text: string) => text.replaceAll(owner.root, root).replaceAll(owner.name, name);
+                                              const substitute = (text: string) => text.replaceAll(owner.root, root).replaceAll(owner.name, name);
                                               return {
                                                   ...project,
-                                                  project: moved(project.project),
+                                                  project: substitute(project.project),
                                                   root,
-                                                  home: moved(project.home),
+                                                  home: substitute(project.home),
                                                   folders: NxWorkspace.ancestors(posix.join(root, 'package.json')),
-                                                  setup: project.setup.map(moved).filter((at) => existsSync(join(workspaceRoot, at))),
-                                                  written: project.written.map(moved),
+                                                  setup: project.setup.map(substitute).filter((at) => existsSync(join(workspaceRoot, at))),
+                                                  written: project.written.map(substitute),
                                               };
                                           }),
                                       ),
@@ -119,7 +119,7 @@ const plugin = Plugin({
                                   }),
                                   { concurrency: 'unbounded' },
                               );
-                              const evaluatedSuites = prepared.map(({ root, group, setup, loadedConfigFiles, benches, tests }) => {
+                              const projectNodes = prepared.map(({ root, group, setup, loadedConfigFiles, benches, tests }) => {
                                   const output = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, root));
                                   const { host, platforms, implicitDependencies } = settings(root);
                                   const hosted = host !== undefined && host !== 'browser';
@@ -181,13 +181,18 @@ const plugin = Plugin({
                                   ];
                                   return { root, node: { metadata: { technologies: Array.dedupe(['vitest', ...group.flatMap(Struct.get('providers'))]) }, targets }, tsconfigs: configInput.tsconfigs, installed };
                               });
-                              const nodes = Record.fromIterableWith(evaluatedSuites, ({ root, node }) => [root, node]);
+                              const nodes = Record.fromIterableWith(projectNodes, ({ root, node }) => [root, node]);
                               const patterns = prepared.flatMap(({ benches, tests }) => [...benches, ...tests]);
                               const listings = suite.listed
-                                  ? [...manifests, '**/{playwright,vite,vitest}.config.*', ...suite.globs.map(relativize).filter(NxWorkspace.isContained), ...patterns.flatMap(({ kept, positive }) => (kept.every((raw) => NxWorkspace.isContained(posix.normalize(normalizePath(raw)))) ? kept.map((raw) => posix.join('**', normalizePath(raw))) : positive))]
+                                  ? [
+                                        ...manifests,
+                                        '**/{playwright,vite,vitest}.config.*',
+                                        ...suite.globs.map(relativize).filter(NxWorkspace.isContained),
+                                        ...patterns.flatMap(({ kept, positive }) => (kept.every((raw) => NxWorkspace.isContained(posix.normalize(normalizePath(raw)))) ? kept.map((raw) => posix.join('**', normalizePath(raw))) : positive)),
+                                    ]
                                   : [posix.join(escapeGlob(folder), 'playwright.config.*'), ...patterns.flatMap(Struct.get('positive'))];
                               return {
-                                  projects: Option.match(evaluatedSuites.length > 0 ? Array.findFirst(NxWorkspace.ancestors(file), isProject) : Option.none(), {
+                                  projects: Option.match(projectNodes.length > 0 ? Array.findFirst(NxWorkspace.ancestors(file), isProject) : Option.none(), {
                                       onNone: () => nodes,
                                       onSome: (owner) => ({
                                           ...nodes,
@@ -200,8 +205,8 @@ const plugin = Plugin({
                                           },
                                       }),
                                   }),
-                                  installed: [...config.installed, ...evaluatedSuites.flatMap(Struct.get('installed'))],
-                                  sources: [...config.sources, ...evaluatedSuites.flatMap(Struct.get('tsconfigs')).map(escapeGlob)],
+                                  installed: [...config.installed, ...projectNodes.flatMap(Struct.get('installed'))],
+                                  sources: [...config.sources, ...projectNodes.flatMap(Struct.get('tsconfigs')).map(escapeGlob)],
                                   listings,
                                   folders: [...NxWorkspace.ancestors(file), ...projects.flatMap(Struct.get('folders'))],
                                   environment: ['NODE_ENV', 'ARTIFACTS_DIR', ...(projects.some(({ providers }) => providers.length > 0) ? ['CI'] : [])],

@@ -18,7 +18,7 @@ import { CMakeLists } from '#/cmake-lists';
 
 const CLIENT = `client-${basename(NxWorkspace.readPackageManifest(import.meta.url).name)}`;
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
-const STEPS = ['configure', 'build', 'test', 'package'] as const;
+const STEP_TYPES = ['configure', 'build', 'test', 'package'] as const;
 const MACRO = /\$(?<ns>p?env|vendor)?\{(?<name>[^\}]+)\}/gv;
 const OVERLAYS = { 'overlay-ports': 'VCPKG_OVERLAY_PORTS', 'overlay-triplets': 'VCPKG_OVERLAY_TRIPLETS' } as const;
 const MANIFESTS = ['vcpkg.json', 'vcpkg-configuration.json'] as const;
@@ -38,7 +38,7 @@ const BENCHMARK_TARGETS = new Set(['benchmark::benchmark', 'benchmark::benchmark
 
 // --- [ALIASES]
 
-type Step = (typeof STEPS)[number];
+type Step = (typeof STEP_TYPES)[number];
 type Condition = typeof Comparison.Type | { readonly type: 'anyOf' | 'allOf'; readonly conditions: readonly Condition[] } | { readonly type: 'not'; readonly condition: Condition };
 type PresetEntry = { readonly preset: typeof Preset.Type; readonly fileDir: string };
 
@@ -72,7 +72,7 @@ const Preset = Schema.Struct({
 const Presets = Schema.Struct({
     include: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     ...Struct.Record(['configurePresets', 'buildPresets', 'testPresets', 'packagePresets'], Preset.pipe(Schema.Array, Schema.optionalKey)),
-    workflowPresets: Schema.Struct({ name: Schema.String, steps: Schema.NonEmptyArray(Schema.Struct({ type: Schema.Literals(STEPS), name: Schema.String })) }).pipe(Schema.Array, Schema.optionalKey),
+    workflowPresets: Schema.Struct({ name: Schema.String, steps: Schema.NonEmptyArray(Schema.Struct({ type: Schema.Literals(STEP_TYPES), name: Schema.String })) }).pipe(Schema.Array, Schema.optionalKey),
 }).pipe(Schema.fromJsonString);
 
 const TargetRef = Schema.Struct({ jsonFile: Schema.String, projectIndex: Schema.Int });
@@ -108,7 +108,7 @@ const Registries = Schema.Struct({
     'default-features': Schema.Array(Schema.String).pipe(Schema.optionalKey),
     features: Schema.Record(Schema.String, Schema.Struct({ dependencies: Dependencies })).pipe(Schema.optionalKey),
 }).pipe(Schema.fromJsonString);
-const Commands = Schema.Struct({ output: Schema.String }).pipe(Schema.Array, Schema.fromJsonString);
+const CompileCommands = Schema.Struct({ output: Schema.String }).pipe(Schema.Array, Schema.fromJsonString);
 const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String, dependencies: Dependencies }));
 const decodePools = Schema.String.pipe(Schema.decodeTo(Schema.Record(Schema.String, Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0))), SchemaTransformation.splitKeyValue({ separator: ';' })), Schema.decodeEffect);
 
@@ -156,14 +156,14 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
         const { workspaceRoot } = this;
         return Effect.gen({ self: this }, function* () {
             const { cwd, shell, presets, folder, parallel } = yield* this.configure(preset);
-            const { ninja, rules, projects, targets, fixes, ...configured } = yield* loadReply(workspaceRoot, cwd, folder, presets.configuration(build));
+            const { ninja, buildFile, projects, targets, fixes, ...configured } = yield* loadReply(workspaceRoot, cwd, folder, presets.configuration(build));
             const located = (at: string) => NxWorkspace.relativize(folder, resolve(folder, at));
             const analyzing = presets.tidy(preset).length > 0;
-            const compiled = (analyzing ? yield* NxWorkspace.decodeFile(Commands, join(folder, 'compile_commands.json')) : []).map(({ output }) => located(output));
+            const compiled = (analyzing ? yield* NxWorkspace.decodeFile(CompileCommands, join(folder, 'compile_commands.json')) : []).map(({ output }) => located(output));
             const directories = new Map(projects.map(({ root, directory }) => [root, directory] as const));
             const folders = new Map(projects.map(({ root, directory }) => [located(directory), root] as const));
             const artifacts = new Map(targets.flatMap(({ root, artifacts: held = [] }) => held.map(({ path }) => [located(path), root] as const)));
-            const query = (...asked: readonly string[]) => Effect.map(run(['ninja', '-C', folder, '-f', join(folder, rules), ...asked], shell), Struct.get('stdout'));
+            const query = (...asked: readonly string[]) => Effect.map(run(['ninja', '-C', folder, '-f', join(folder, buildFile), ...asked], shell), Struct.get('stdout'));
             const pending = (units: readonly string[]) => Effect.map(query('-n', ...units), (stdout) => stepsOf(stdout).map(Struct.get('name')));
             const buildTogether = Effect.fnUntraced(function* <M extends { readonly root: string; readonly units: readonly string[] }>(command: readonly [string, ...string[]], members: readonly M[], report: (member: M, exit: Exit.Exit<string, Error>) => Effect.Effect<unknown>) {
                 const total = tally(yield* pending(members.flatMap(Struct.get('units'))));
@@ -332,11 +332,11 @@ const evaluateCondition = (condition: Condition, expand: (text: string) => strin
 
 // --- [VCPKG]
 
-const registries = Effect.fnUntraced(function* (manifest: string) {
+const readManifests = Effect.fnUntraced(function* (manifest: string) {
     const entries = yield* Effect.forEach(MANIFESTS, (name) => NxWorkspace.decodeOptionalFile(Registries, join(manifest, name)).pipe(Effect.map(Option.map((document) => ({ file: join(manifest, name), document })))), UNBOUNDED);
     return Array.getSomes(entries);
 });
-const named = (dependencies: typeof Dependencies.Type = []) => dependencies.map((dependency) => (Predicate.isString(dependency) ? dependency : dependency.name));
+const dependencyNames = (dependencies: typeof Dependencies.Type = []) => dependencies.map((dependency) => (Predicate.isString(dependency) ? dependency : dependency.name));
 const overlayPorts = Effect.fnUntraced(function* (directory: string) {
     const entries = yield* NxWorkspace.list(directory);
     const folders = entries.includes('vcpkg.json') || entries.includes('CONTROL') ? [directory] : entries.map((entry) => join(directory, entry)).filter((path) => statSync(path, { throwIfNoEntry: false })?.isDirectory());
@@ -345,7 +345,7 @@ const overlayPorts = Effect.fnUntraced(function* (directory: string) {
         Effect.fnUntraced(function* (root) {
             const manifest = join(root, 'vcpkg.json');
             const control = join(root, 'CONTROL');
-            const document = Option.map(yield* NxWorkspace.decodeOptionalFile(Port, manifest), ({ name, dependencies }) => ({ root, manifest, name, dependencies: named(dependencies) }));
+            const document = Option.map(yield* NxWorkspace.decodeOptionalFile(Port, manifest), ({ name, dependencies }) => ({ root, manifest, name, dependencies: dependencyNames(dependencies) }));
             return Option.isSome(document) ? document : Option.map(yield* NxWorkspace.read(control), (text) => ({ root, manifest: control, name: /^source:[\t ]*(?<name>\S+)/imv.exec(text)?.groups?.['name'] ?? basename(root), dependencies: Array.empty<string>() }));
         }),
         UNBOUNDED,
@@ -439,7 +439,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
     const value = (name: string, key: string) => effective.get(name)?.cache[key];
     const list = (name: string, key: string) => (value(name, key) ?? '').split(';').filter(String.isNonEmpty);
     const binaryDir = (name: string) => effective.get(name)?.binary ?? sourceDir;
-    const manifestsByDir = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: registries });
+    const manifestsByDir = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: readManifests });
     const overlays = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: overlayPorts });
     const includes = yield* Cache.make({
         capacity: Number.POSITIVE_INFINITY,
@@ -463,7 +463,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         });
         const staged = options.flatMap((option) => Array.fromNullishOr(/^--x-(?:buildtrees|packages)-root=(?<dir>.+)$/v.exec(option)?.groups?.['dir']));
         const defaults = !/^(?:1|on|true|y|yes)$/iv.test(value(name, 'VCPKG_MANIFEST_NO_DEFAULT_FEATURES') ?? '');
-        const direct = manifests.flatMap(({ document }) => [...named(document.dependencies), ...[...list(name, 'VCPKG_MANIFEST_FEATURES'), ...(defaults ? (document['default-features'] ?? []) : [])].flatMap((feature) => named(document.features?.[feature]?.dependencies))]);
+        const direct = manifests.flatMap(({ document }) => [...dependencyNames(document.dependencies), ...[...list(name, 'VCPKG_MANIFEST_FEATURES'), ...(defaults ? (document['default-features'] ?? []) : [])].flatMap((feature) => dependencyNames(document.features?.[feature]?.dependencies))]);
         const triplets = ['VCPKG_TARGET_TRIPLET', 'VCPKG_HOST_TRIPLET'].flatMap((key) => list(name, key)).flatMap((triplet) => overlay['overlay-triplets'].map((folder) => join(folder, `${triplet}.cmake`)));
         const found = (yield* Effect.forEach(overlay['overlay-ports'], (at) => Cache.get(overlays, at), UNBOUNDED)).flat();
         const held = new Map(found.toReversed().map((port) => [port.name, port] as const));
@@ -577,7 +577,7 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
     const generator = cache.get('CMAKE_GENERATOR') ?? '';
     return {
         ninja: generator.startsWith('Ninja'),
-        rules: generator === 'Ninja Multi-Config' ? `build-${model.name}.ninja` : 'build.ninja',
+        buildFile: generator === 'Ninja Multi-Config' ? `build-${model.name}.ninja` : 'build.ninja',
         configuration: model.name,
         installPrefix: Option.fromUndefinedOr(cache.get('CMAKE_INSTALL_PREFIX')),
         projects,

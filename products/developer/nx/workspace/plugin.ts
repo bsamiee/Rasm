@@ -25,7 +25,7 @@ const plugin = Plugin({
                 ? Effect.gen(function* () {
                       const [flakes = [], locks = [], ...actionGlobs] = yield* glob(UPGRADE_INPUTS);
                       const actions = actionGlobs.flat();
-                      const flake = flakes.length > 0;
+                      const hasFlake = flakes.length > 0;
                       const moves = [
                           ...Array.map(flakes, () => ({ apply: ['nix', 'flake', 'update'], preview: ['nix', 'flake', 'update', '--output-lock-file', '/dev/null'], environment: ['nix', 'develop', '--command', 'env', '-0'] }) as const),
                           ...Array.map(locks, (lock) => ({ apply: ['rm', lock] }) as const),
@@ -42,11 +42,11 @@ const plugin = Plugin({
                                       onEmpty: Array.empty,
                                       onNonEmpty: (commands) => [
                                           upgrade({
-                                              technology: flake ? 'nix' : 'github-actions',
+                                              technology: hasFlake ? 'nix' : 'github-actions',
                                               options: { commands },
                                               inputs: [],
                                               description: 'Updates flake inputs and action references, then moves what the flake lock decides: actions of its GitHub inputs and the runner plan, and last the Actions lock',
-                                              help: flake ? 'nix flake update --help' : 'arbitre update --help',
+                                              help: hasFlake ? 'nix flake update --help' : 'arbitre update --help',
                                           }),
                                       ],
                                   }),

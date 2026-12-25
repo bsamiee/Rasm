@@ -83,12 +83,12 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
         };
         const top: Scope = { folder: tree, binary: '.', project: '', source: tree, conditions: [], active: [] };
         const root = expand(tree, top);
-        const naming = (variable: string) =>
+        const pathsOf = (variable: string) =>
             (read(lists) ?? []).flatMap(({ words }) => {
                 const [, ...paths] = Array.dropWhile(words, ({ value }) => value !== variable);
                 return paths.map((word) => CMakeLists.locate(root(word), tree));
             });
-        const modulePath = naming('CMAKE_MODULE_PATH');
+        const modulePath = pathsOf('CMAKE_MODULE_PATH');
         const follow = (file: string, outer: Scope): readonly (Unit & { readonly member: boolean })[] => {
             const commands = outer.active.includes(file) ? undefined : read(file);
             const name = file === posix.join(outer.folder, CMakeLists.filename) ? commands?.find((call) => call.name === 'project' && call.definition === undefined)?.words[0]?.value : undefined;
@@ -110,7 +110,7 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
             return commands === undefined ? [] : [{ file, scope, commands, member: name !== undefined }, ...nested];
         };
         const units = follow(lists, top);
-        const shared = naming('CMAKE_PROJECT_INCLUDE').flatMap((file) => follow(file, top));
+        const shared = pathsOf('CMAKE_PROJECT_INCLUDE').flatMap((file) => follow(file, top));
         const reached = [...units, ...shared];
         const functions = new Map(
             reached.flatMap(({ file, commands }) => {

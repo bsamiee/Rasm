@@ -34,7 +34,7 @@ const decodeEntry = Schema.decodeUnknownResult(Suite.Case);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const causes = (error: SerializedError): readonly SerializedError[] => [error, ...Array.fromNullishOr(error.cause).flatMap(causes)];
-const titled = ({ project, module, fullName }: TestCase): string => `${project.name} ${module.relativeModuleId} > ${fullName}`;
+const titleOf = ({ project, module, fullName }: TestCase): string => `${project.name} ${module.relativeModuleId} > ${fullName}`;
 const failure = (cause: Cause.Cause<unknown>) => Effect.succeed({ success: false, terminalOutput: Cause.pretty(cause) });
 
 const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, attachmentsDir, projects, benchmark }: typeof Request.Type) {
@@ -114,15 +114,15 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
         ...testModules.flatMap((mod) => [{ title: mod.relativeModuleId, errors: mod.errors() }, ...mod.children.allSuites().map((suite) => ({ title: `${mod.relativeModuleId} > ${suite.fullName}`, errors: suite.errors() }))].map(({ title, errors }) => ({ title: `FAIL ${mod.project.name} ${title}`, errors }))),
         ...cases.flatMap((testCase) => {
             const result = testCase.result();
-            return result.state === 'failed' ? [{ title: `FAIL ${titled(testCase)}`, errors: result.errors }] : [];
+            return result.state === 'failed' ? [{ title: `FAIL ${titleOf(testCase)}`, errors: result.errors }] : [];
         }),
-    ].flatMap(({ title, errors }) => errors.map((error) => ({ said: error.message, text: [title, ...causes(error).map(({ stack, message }) => stack ?? message)].join('\n') })));
-    const unhandled = (vitest.config.dangerouslyIgnoreUnhandledErrors ? [] : unhandledErrors).map((error) => ({ said: Error.isError(error) ? error.message : format(error), text: `unhandled error: ${format(error)}` }));
+    ].flatMap(({ title, errors }) => errors.map((error) => ({ message: error.message, text: [title, ...causes(error).map(({ stack, message }) => stack ?? message)].join('\n') })));
+    const unhandled = (vitest.config.dangerouslyIgnoreUnhandledErrors ? [] : unhandledErrors).map((error) => ({ message: Error.isError(error) ? error.message : format(error), text: `unhandled error: ${format(error)}` }));
     const broken = [...failures, ...unhandled];
     const refusals = [
         ...(cases.length === 0 && !sharded ? [`No ${benchmark ? 'benchmarks' : 'tests'} ran in ${config}`] : []),
         ...cases.flatMap((testCase) => {
-            const title = `FAIL ${titled(testCase)}`;
+            const title = `FAIL ${titleOf(testCase)}`;
             return Match.value(testCase.result()).pipe(
                 Match.when({ state: 'skipped' }, ({ note }) => [`${title}\n${note ?? 'Test skipped'}`]),
                 Match.when({ state: 'pending' }, () => [`${title}\nTest did not finish`]),
@@ -131,7 +131,7 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
         }),
     ];
     const printed = MutableRef.get(errorText);
-    const terminalOutput = [printed, ...broken.flatMap(({ said, text }) => (printed.includes(said) ? [] : [text])), ...refusals].filter(String.isNonEmpty).join('\n');
+    const terminalOutput = [printed, ...broken.flatMap(({ message, text }) => (printed.includes(message) ? [] : [text])), ...refusals].filter(String.isNonEmpty).join('\n');
     const span = UndefinedOr.makeReducer(Struct.makeCombiner({ startTime: Number.ReducerMin, endTime: Number.ReducerMax }));
     const times = cases.values().map((testCase) => UndefinedOr.map(testCase.diagnostic(), ({ startTime, duration }) => ({ startTime: Math.round(startTime), endTime: Math.round(startTime + duration) })));
     const measuredTests = benchmark ? cases : [];
