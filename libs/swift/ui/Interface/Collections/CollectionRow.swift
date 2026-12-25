@@ -34,8 +34,8 @@ public struct CollectionRow<Leading: View, Trailing: View>: View {
         HStack(spacing: theme.spacing.item) {
             leading
             VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                title.font(theme.typography.body).foregroundStyle(ink.title).lineLimit(1)
-                subtitle?.font(theme.typography.caption).foregroundStyle(ink.subtitle).lineLimit(1)
+                title.font(theme.typography.body).foregroundStyle(ink.title).lineLimit(1).helpWhenTruncated(title)
+                subtitle.map { subtitle in subtitle.font(theme.typography.caption).foregroundStyle(ink.subtitle).lineLimit(1).helpWhenTruncated(subtitle) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }.padding(.vertical, theme.spacing.xs).padding(.horizontal, theme.spacing.sm).background {

@@ -387,7 +387,7 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
             Button(action: onActivate) {
                 HStack(spacing: metrics.headerLabelSpacing ?? theme.spacing.xs) {
                     panel.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
-                    Text(panel.title).lineLimit(1)
+                    Text(panel.title).lineLimit(1).helpWhenTruncated(Text(panel.title))
                     panel.isDirty ? Image(systemName: "circle.fill").font(.system(size: theme.controls.dirtyIndicatorSize)).accessibilityLabel(Text("Unsaved Changes", bundle: .module)) : nil
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
             }.buttonStyle(.plain).focused($isHeaderFocused).focusEffectDisabled().focusVisibleRing(isFocused: isHeaderFocused).draggable(SplitDropPayload.self) { drag() }
