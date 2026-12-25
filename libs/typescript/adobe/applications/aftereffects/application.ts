@@ -1,4 +1,3 @@
-import { InterfaceSource } from '@rasm/macos-automation/interface/source';
 import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
@@ -7,7 +6,7 @@ import type { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
-import { Context, Effect, Option, Predicate, Record, Schema } from 'effect';
+import { Context, Effect, Layer, Option, Predicate, Record, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,6 +44,8 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
         };
     }),
 }) {
+    static readonly layer = Layer.effect(this, this.make);
+
     // --- [EXECUTION]
 
     static readonly #bracket = (subject: string, { begin, end }: Record.ReadonlyRecord<'begin' | 'end', (app: typeof Application.Type) => unknown>) =>
@@ -64,24 +65,22 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
         yield* Effect.try({ try: () => deferred.wait(), catch: refused });
     }, Effect.scoped);
 
-    // --- [INTERFACE]
+    // --- [TOOLS]
 
-    static readonly toolbar = {
-        current: AfterEffects.use(({ app: { project }, ToolType }) =>
-            Effect.fromOption(
-                Record.findFirst(ToolType, (type) => type === project.toolType),
-                () => SearchError.from({ _tag: 'Missing' }, 'tool type', { query: `${project.toolType}`, candidates: Record.keys(ToolType) })(),
+    static readonly activeTool = AfterEffects.use(({ app: { project }, ToolType }) =>
+        Effect.fromOption(
+            Record.findFirst(ToolType, (type) => type === project.toolType),
+            SearchError.from({ _tag: 'Missing' }, 'tool type', { query: `${project.toolType}`, candidates: Record.keys(ToolType) }),
+        ),
+    ).pipe(Effect.map(([id]) => ({ id, label: id })));
+    static readonly tools = AfterEffects.useSync(({ ToolType }) => Record.collect(ToolType, (id) => ({ id, label: id })));
+    static readonly selectTool = (id: string) =>
+        AfterEffects.use(({ app: { project }, ToolType }) =>
+            Effect.fromOption(Record.get(ToolType, id), SearchError.from({ _tag: 'Missing' }, 'tool type', { query: id, candidates: Record.keys(ToolType) })).pipe(
+                Effect.flatMap((toolType) => Effect.try({ try: () => Object.assign(project, { toolType } satisfies Partial<typeof project>), catch: ObjectModelError.refused(`tool type ${id}`) })),
+                Effect.asVoid,
             ),
-        ).pipe(Effect.map(([id]) => ({ id, label: id }))),
-        listed: AfterEffects.useSync(({ ToolType }) => Record.collect(ToolType, (id) => ({ id, label: id }))),
-        select: (id: string) =>
-            AfterEffects.use(({ app: { project }, ToolType }) =>
-                Effect.fromOption(Record.get(ToolType, id), () => SearchError.from({ _tag: 'Missing' }, 'tool type', { query: id, candidates: Record.keys(ToolType) })()).pipe(
-                    Effect.flatMap((toolType) => Effect.try({ try: () => Object.assign(project, { toolType } satisfies Partial<typeof project>), catch: ObjectModelError.refused(`tool type ${id}`) })),
-                ),
-            ),
-    };
-    static readonly interface = InterfaceSource.toolbar(AfterEffects.toolbar);
+        );
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

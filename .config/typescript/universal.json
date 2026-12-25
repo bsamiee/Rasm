@@ -1,7 +1,7 @@
 {
     "extends": "./base.json",
     "compilerOptions": { "lib": ["esnext", "webworker"] },
-    "files": ["../../libs/typescript/adobe/applications/indesign/protocol.d.ts", "../../libs/typescript/adobe/applications/indesign/undo.ts"],
+    "files": ["../../libs/typescript/adobe/applications/indesign/protocol.d.ts", "../../libs/typescript/adobe/applications/indesign/undo-step.ts"],
     "include": ["../../libs/typescript", "../../plugins", "../../products"],
     "exclude": [
         "../../libs/typescript/adobe/applications",

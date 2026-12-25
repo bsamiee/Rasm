@@ -1,0 +1,54 @@
+import type { Action } from '@rasm/macos-automation/action';
+import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import { InterfaceSource } from '@rasm/macos-automation/interface/source';
+import { ObjectModelError } from '@rasm/object-model/errors';
+import { Array, Effect, Match, Predicate, Schema, Stream, Struct } from 'effect';
+import { Photoshop } from '#/application';
+import { PhotoshopTool } from '#/tool';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isStrokeModifier = Schema.is(Schema.Literals(['option', 'shift']));
+const stateValue = Match.type<boolean | number | string>().pipe(
+    Match.withReturnType<NonNullable<InterfaceDescription['containers'][number]['controls'][number]['value']>>(),
+    Match.when(Match.boolean, (value) => ({ _tag: 'bool', value })),
+    Match.when(Match.number, (value) => ({ _tag: 'real', value })),
+    Match.orElse((value) => ({ _tag: 'text', value })),
+);
+
+const PhotoshopInterface = InterfaceSource.toolbar({
+    current: Effect.map(Photoshop.activeTool, Struct.pick(['id', 'label'])),
+    select: Photoshop.selectTool,
+    changes: Stream.unwrap(Photoshop.useSync(Struct.get('notifications'))),
+    pointer: Effect.map(Photoshop.use(Struct.get('operations')), (operations) => ({ operations })),
+    options: {
+        describe: (at: typeof InterfaceDescription.LocatorPath.Type) =>
+            Effect.flatMap(PhotoshopTool.active, (tool) => tool.options()).pipe(
+                Effect.map(
+                    Array.map(({ path, kind, value }): InterfaceDescription['containers'][number]['controls'][number] => ({
+                        locator: [...at, ...Array.map(path, (key) => ['option', key] as const)],
+                        kind,
+                        label: { text: Array.lastNonEmpty(path) },
+                        value: stateValue(value),
+                        ...(kind === 'choice' && { selected: 'attribute' as const }),
+                    })),
+                ),
+            ),
+        operate: (tool: string, path: Array.NonEmptyReadonlyArray<string>, to: unknown) =>
+            Predicate.isString(to) || Predicate.isNumber(to) || Predicate.isBoolean(to) ? Effect.flatMap(PhotoshopTool.active, (active) => new PhotoshopTool({ ...active, id: tool }).set(path, to)) : ObjectModelError.invalid(`option ${path.join(' ')} of tool ${tool} takes a boolean, number or text`)(),
+    },
+    canvas: {
+        view: Photoshop.viewport,
+        apply: Effect.fnUntraced(function* ({ pointer, path = [], modifiers, hold, every, jitter }: typeof Action.PointerInput.Type) {
+            const samples = Array.prepend(path, pointer);
+            const tool = yield* PhotoshopTool.active;
+            const { member, approximated } = yield* tool.draw({ points: Array.map(samples, ([x, y, pressure = 1]) => [x, y, pressure] as const), modifiers: modifiers.filter(isStrokeModifier) });
+            const lost = { tilt: samples.some((sample) => sample[3] !== undefined), timing: [hold, every, jitter].some(Predicate.isNotUndefined), modifiers: !modifiers.every(isStrokeModifier) };
+            return { member, approximated: Array.dedupe([...approximated, ...Struct.keys(lost).filter((name) => lost[name])]) };
+        }),
+    },
+});
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { PhotoshopInterface };

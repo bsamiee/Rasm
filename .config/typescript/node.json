@@ -2,6 +2,7 @@
     "extends": "./base.json",
     "compilerOptions": { "allowArbitraryExtensions": true, "checkJs": true, "types": ["node"] },
     "files": [
+        "../../libs/typescript/adobe/applications/aftereffects/dist/reference.ts",
         "../../tests/libs/typescript/adobe/applications/acrobat/contract.test.ts",
         "../../tests/libs/typescript/adobe/applications/acrobat/script.test.ts",
         "../../tests/libs/typescript/adobe/applications/acrobat/suppress-dialogs.test.ts",

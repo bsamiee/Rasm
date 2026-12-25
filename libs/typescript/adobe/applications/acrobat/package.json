@@ -14,8 +14,7 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/extendscript": "workspace:*",
-        "@rasm/object-model": "workspace:*"
+        "@rasm/extendscript": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "catalog:",

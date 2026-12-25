@@ -184,7 +184,7 @@ const hostSettings = {
         ),
     }),
 };
-class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique symbol }>('Settings')({
+class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique symbol }>('TextSettings')({
     paragraph: Schema.Struct(Struct.pick(ParagraphStyle.fields, ['direction', 'alignment', 'spacing', 'kashida', 'space'])),
     character: Schema.Struct({
         size: CharacterStyle.fields.size.annotate({ description: 'Output units per em. Use 1 for em units' }),

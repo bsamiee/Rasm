@@ -33,8 +33,10 @@ class Scripts extends Context.Service<Scripts>()('@rasm/test-indesign/contract.t
             }),
         };
     }),
-}) {}
+}) {
+    static readonly layer = Layer.effect(this, this.make);
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-inDesign.onDouble(Layer.effect(Scripts, Scripts.make).pipe(Layer.provide(Layer.effect(FakeInDesign, FakeInDesign.make))), { execute: (code) => Scripts.use(({ run }) => run(code)), state: Effect.succeed({ document: 7, page: 11 }) });
+inDesign.onDouble(Scripts.layer.pipe(Layer.provide(FakeInDesign.layer)), { execute: (code) => Scripts.use(({ run }) => run(code)), state: Effect.succeed({ document: 7, page: 11 }) });

@@ -20,7 +20,6 @@ import indesign, {
     type Font,
     type InDesignDOMObject,
     type InDesignEventMap,
-    type Layer,
     type Link,
     type MasterSpread,
     type MenuAction,
@@ -41,9 +40,9 @@ import indesign, {
     type XmlStory,
 } from 'adobe:indesign';
 import type { File } from 'adobe:uxp';
-import { Array, Cause, Context, Deferred, Effect, Equal, Fiber, flow, Match, MutableHashSet, Number, Option, Predicate, PubSub, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Deferred, Effect, Equal, Fiber, flow, Layer, Match, MutableHashSet, Number, Option, Predicate, PubSub, Record, Result, Schema, Stream, Struct } from 'effect';
 import { objectModel } from '#/dist/object-model';
-import { runInUndoStep } from '#/undo';
+import { runInUndoStep } from '#/undo-step';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -88,6 +87,8 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
         });
     }),
 }) {
+    static readonly layer = Layer.effect(this, this.make);
+
     // --- [KINDS]
 
     static readonly #owning =
@@ -104,7 +105,7 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
         Page: InDesign.#owning<Page>('documentOffset'),
         Spread: InDesign.#owning<Spread>('spreadHidden'),
         MasterSpread: InDesign.#owning<MasterSpread>('namePrefix'),
-        Layer: InDesign.#owning<Layer>('layerColor'),
+        Layer: InDesign.#owning<indesign.Layer>('layerColor'),
         Link: InDesign.#owning<Link>('linkResourceURI'),
         Swatch: InDesign.#owning<AnySwatch>('parentColorGroup'),
         PageItem: InDesign.#owning<PageItem>('itemLayer'),

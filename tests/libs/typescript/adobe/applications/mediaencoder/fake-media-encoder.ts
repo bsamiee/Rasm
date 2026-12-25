@@ -23,7 +23,7 @@ class FakeMediaEncoder extends Context.Service<FakeMediaEncoder>()('@rasm/test-m
             { referenceId: 42, getProgressState: () => 'pending' },
             { referenceId: 71, getProgressState: () => 'encoding' },
         ] as const;
-        const presets = ['H.264', 'QuickTime'].map((format) => ({ getID: () => `${format} preset`, getFormatName: () => format, getSummaryJSON: () => '{}' }));
+        const presets = ['H.264', 'QuickTime'].map((format) => ({ getID: () => `${format} preset`, getFormatName: () => format, getSummaryJSON: () => '{"width":1920}' }));
         const queueEvents = { RENDER_QUEUE_STATUS_CHANGED: 'RenderQueueStatusEvent', NEXT_JOB_ENCODING_EVENT: 'RenderNextJobEvent', MEDIA_ITEM_CREATED_EVENT: 'RenderMediaInfoCreatedEvent', ENCODE_COMPLETE_EVENT: 'RenderQueueEncodeCompleteEvent' };
         const folderEvents = { WATCH_FOLDER_ENCODER_STATUS_CHANGED: 'WatchFolderStatusEvent' };
         const queue = new HostEmitter(Object.values(queueEvents));
@@ -45,7 +45,8 @@ class FakeMediaEncoder extends Context.Service<FakeMediaEncoder>()('@rasm/test-m
         return { ...module, queue, folder, job, progressItems, presets };
     }),
 }) {
-    static readonly suite = layer(Layer.effect(MediaEncoder, MediaEncoder.make).pipe(Layer.provideMerge(Layer.effect(this, this.make))), { buildPerTest: true });
+    static readonly layer = Layer.effect(this, this.make);
+    static readonly suite = layer(MediaEncoder.layer.pipe(Layer.provideMerge(this.layer)), { buildPerTest: true });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -2,7 +2,7 @@ import { Specifier } from '@rasm/object-model/specifier';
 import type indesign from 'adobe:indesign';
 import { Schema, SchemaTransformation, Struct } from 'effect';
 import type { Fields } from '#/fields';
-import { PreflightProcess } from '#/preflight';
+import { PreflightProcess } from '#/preflight-process';
 import { TextSettings } from '#/text-settings';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,7 +30,7 @@ const spreadFields = { index: Schema.Int, showMasterItems: Schema.Boolean, appli
 >;
 const Spread = Schema.TaggedStruct('Spread', { ...spreadFields, allowPageShuffle: Schema.Boolean } satisfies Fields<indesign.Spread>);
 const MasterSpread = Schema.TaggedStruct('MasterSpread', { ...spreadFields, namePrefix: Schema.String, baseName: Schema.String } satisfies Fields<indesign.MasterSpread>);
-const ParagraphAttributes = {
+const paragraphFields = {
     nestedGrepStyles: Schema.Array(Schema.Struct({ grepExpression: Schema.String, appliedCharacterStyle: Specifier.Reference } satisfies Fields<indesign.NestedGrepStyle>)),
     nestedStyles: Schema.Array(Schema.Struct({ appliedCharacterStyle: Specifier.Reference, delimiter: Schema.Json, repetition: Schema.Int, inclusive: Schema.Boolean } satisfies Fields<indesign.NestedStyle>)),
     nestedLineStyles: Schema.Array(Schema.Struct({ appliedCharacterStyle: Specifier.Reference, lineCount: Schema.Int, repeatLast: Schema.Int } satisfies Fields<indesign.NestedLineStyle>)),
@@ -66,7 +66,7 @@ const Document = Schema.TaggedStruct('Document', {
         preflightWorkingProfile: Schema.Union([Schema.String, Specifier.Reference]),
     } satisfies Fields<indesign.PreflightOption>),
     activeProcess: Schema.OptionFromOptionalKey(Specifier.Reference),
-    textDefaults: Schema.Struct(ParagraphAttributes),
+    textDefaults: Schema.Struct(paragraphFields),
 } satisfies Fields<indesign.Document, 'overset'>);
 
 // --- [SWATCHES]
@@ -82,7 +82,7 @@ const MixedInkGroup = Schema.TaggedStruct('MixedInkGroup', swatchFields);
 // --- [STYLES]
 
 const styleFields = { group: Schema.Array(Schema.String), basedOn: Schema.Array(Specifier.Reference), differing: Schema.JsonObject } satisfies Fields<indesign.ParagraphStyle | indesign.CharacterStyle | indesign.ObjectStyle | indesign.TableStyle | indesign.CellStyle, 'group' | 'differing'>;
-const ParagraphStyle = Schema.TaggedStruct('ParagraphStyle', { ...styleFields, nextStyle: Specifier.Reference, ...ParagraphAttributes } satisfies Fields<indesign.ParagraphStyle, 'group' | 'differing'>);
+const ParagraphStyle = Schema.TaggedStruct('ParagraphStyle', { ...styleFields, nextStyle: Specifier.Reference, ...paragraphFields } satisfies Fields<indesign.ParagraphStyle, 'group' | 'differing'>);
 const CharacterStyle = Schema.TaggedStruct('CharacterStyle', styleFields);
 const ObjectStyle = Schema.TaggedStruct('ObjectStyle', styleFields);
 const TableStyle = Schema.TaggedStruct('TableStyle', styleFields);
@@ -149,7 +149,7 @@ const Text = Schema.TaggedStruct('Text', {
             } satisfies Fields<indesign.TextStyleRange, 'settings' | 'differing'>),
         ),
     ),
-    ...ParagraphAttributes,
+    ...paragraphFields,
 } satisfies Fields<indesign.Text, 'overrides' | 'runs'>);
 
 // --- [VIEWS]

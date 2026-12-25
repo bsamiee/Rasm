@@ -11,6 +11,7 @@
         "./alert-suppression.es5": "./alert-suppression.es5.ts",
         "./application": "./application.ts",
         "./declarations.node": "./declarations.node.ts",
+        "./interface": "./interface.ts",
         "./preferences.node": "./preferences.node.ts",
         "./shortcuts.node": "./shortcuts.node.ts",
         "./package.json": "./package.json"
@@ -18,22 +19,26 @@
     "dependencies": {
         "@rasm/adobe-installation": "workspace:*",
         "@rasm/extendscript": "workspace:*",
-        "@rasm/macos-automation": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@rasm/macos-automation": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
         "@adobe-uxp-types/uxp": "catalog:peers",
+        "@rasm/macos-automation": "workspace:^",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
         "@adobe-uxp-types/uxp": {
+            "optional": true
+        },
+        "@rasm/macos-automation": {
             "optional": true
         }
     }

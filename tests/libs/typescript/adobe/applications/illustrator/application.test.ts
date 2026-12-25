@@ -90,7 +90,7 @@ FakeIllustrator.suite('Illustrator', (it) => {
         Effect.fnUntraced(function* () {
             const { app } = yield* FakeIllustrator;
             app.selectedTool = '';
-            assert.instanceOf(yield* Effect.flip(Illustrator.toolbar.current), Schema.SchemaError);
+            assert.instanceOf(yield* Effect.flip(Illustrator.activeTool), Schema.SchemaError);
         }),
     );
 
@@ -101,7 +101,7 @@ FakeIllustrator.suite('Illustrator', (it) => {
             vi.spyOn(app, 'selectTool').mockImplementation(() => {
                 throw new Error('no such tool');
             });
-            const failed = yield* Illustrator.toolbar.select('Adobe Missing Tool').pipe(Effect.asVoid, Effect.flip);
+            const failed = yield* Illustrator.selectTool('Adobe Missing Tool').pipe(Effect.asVoid, Effect.flip);
             assert.instanceOf(failed, ObjectModelError);
             assert.strictEqual(failed.reason._tag, 'Refused');
             assert.include(failed.subject, 'Adobe Missing Tool');

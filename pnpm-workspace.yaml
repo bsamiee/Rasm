@@ -496,6 +496,7 @@ catalogs:
         onnxruntime-node: ^1.33.0-0
         onnxruntime-web: ^1.33.0-0
         oxlint: ^1.99.0
+        parse5: ^8.1.1
         pdfjs-dist: ^6.0.0
         playwright-core: ^1.67.0-0
         postcss: ^8.5.35

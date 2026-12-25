@@ -1,7 +1,7 @@
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Formatter, Function } from 'effect';
 import type { InDesignDOMObject } from 'indesign-uxp-types/flat';
-import { runInUndoStep } from '#/undo';
+import { runInUndoStep } from '#/undo-step';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

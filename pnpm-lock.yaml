@@ -1410,9 +1410,6 @@ importers:
       '@rasm/extendscript':
         specifier: workspace:*
         version: link:../../platform/extendscript
-      '@rasm/object-model':
-        specifier: workspace:*
-        version: link:../../platform/object-model
     devDependencies:
       '@types/node':
         specifier: 26.6.12
@@ -1426,12 +1423,6 @@ importers:
 
   libs/typescript/adobe/applications/aftereffects:
     dependencies:
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      '@rasm/macos-automation':
-        specifier: workspace:*
-        version: link:../../../macos/automation
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
@@ -1445,6 +1436,9 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@rasm/macos-automation':
+        specifier: workspace:*
+        version: link:../../../macos/automation
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -1460,9 +1454,6 @@ importers:
       '@rasm/extendscript':
         specifier: workspace:*
         version: link:../../platform/extendscript
-      '@rasm/macos-automation':
-        specifier: workspace:*
-        version: link:../../../macos/automation
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
@@ -1476,6 +1467,9 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@rasm/macos-automation':
+        specifier: workspace:*
+        version: link:../../../macos/automation
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -1491,9 +1485,6 @@ importers:
       '@rasm/format':
         specifier: workspace:*
         version: link:../../../data/format
-      '@rasm/macos-automation':
-        specifier: workspace:*
-        version: link:../../../macos/automation
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
@@ -1506,13 +1497,13 @@ importers:
       '@rasm/uxp':
         specifier: workspace:*
         version: link:../../platform/uxp
-      parse5:
-        specifier: 'catalog:'
-        version: 8.1.1
     devDependencies:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@rasm/macos-automation':
+        specifier: workspace:*
+        version: link:../../../macos/automation
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -1522,6 +1513,9 @@ importers:
       indesign-uxp-types:
         specifier: 'catalog:'
         version: 2.0.0(@adobe/cc-ext-uxp-types@7.3.1)
+      parse5:
+        specifier: 'catalog:'
+        version: 8.1.1
 
   libs/typescript/adobe/applications/mediaencoder:
     dependencies:
@@ -1547,9 +1541,6 @@ importers:
       '@rasm/adobe-installation':
         specifier: workspace:*
         version: link:../../platform/installation
-      '@rasm/macos-automation':
-        specifier: workspace:*
-        version: link:../../../macos/automation
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
@@ -1566,6 +1557,9 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
+      '@rasm/macos-automation':
+        specifier: workspace:*
+        version: link:../../../macos/automation
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4839,9 +4833,6 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)

@@ -26,7 +26,7 @@ const nest = (rows: readonly indesign.PreflightAggregatedError[]): readonly Pref
 class PreflightProcess extends Schema.Opaque<PreflightProcess>()(
     Schema.TaggedStruct('PreflightProcess', { targetObject: Specifier.Reference, appliedProfile: Schema.OptionFromOptionalKey(Specifier.Reference), aggregatedResults: Schema.Result(Schema.Array(PreflightIssue), Schema.Defect()) } satisfies Fields<indesign.PreflightProcess>),
 ) {
-    static readonly Run = Schema.Struct({ targetObject: Specifier.Reference, appliedProfile: Specifier.Reference, aggregatedResults: Schema.Array(PreflightIssue) });
+    static readonly Result = Schema.Struct({ targetObject: Specifier.Reference, appliedProfile: Specifier.Reference, aggregatedResults: Schema.Array(PreflightIssue) });
     static readonly aggregated = (process: indesign.PreflightProcess) => Result.try(() => nest(process.aggregatedResults[2]));
     static readonly run = Effect.fn('preflight')(function* ({ document, profile }: { readonly document?: indesign.Document | undefined; readonly profile?: string | undefined } = {}) {
         const { app } = yield* InDesign;

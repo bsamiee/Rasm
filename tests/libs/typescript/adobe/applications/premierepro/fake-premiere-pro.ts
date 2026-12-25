@@ -12,6 +12,7 @@ class Sequence {
     readonly guid: { readonly toString: () => string };
     readonly position: { readonly seconds: number };
     readonly frame: { readonly width: number; readonly height: number };
+    readonly events = new HostEmitter(['SequenceEvent.SelectionChanged']);
 
     constructor(name: string, guid: string, seconds: number, frame: Sequence['frame']) {
         this.name = name;
@@ -68,13 +69,27 @@ class Project {
 class FakePremierePro extends Context.Service<FakePremierePro>()('@rasm/test-premierepro/fake-premiere-pro/FakePremierePro', {
     make: Effect.sync(() => {
         const sequences = [new Sequence('Assembly', 'a1', 2, { width: 1920, height: 1080 }), new Sequence('Final', 'b2', 5, { width: 1080, height: 1920 })] as const;
-        const Constants = { ProjectEvent: { OPENED: 'ProjectEvent.Opened', ACTIVATED: 'ProjectEvent.Activated', CLOSED: 'ProjectEvent.Closed' }, SequenceEvent: { ACTIVATED: 'SequenceEvent.Activated', CLOSED: 'SequenceEvent.Closed' } };
+        const Constants = {
+            ProjectEvent: { OPENED: 'ProjectEvent.Opened', ACTIVATED: 'ProjectEvent.Activated', CLOSED: 'ProjectEvent.Closed' },
+            SequenceEvent: { ACTIVATED: 'SequenceEvent.Activated', CLOSED: 'SequenceEvent.Closed', SELECTION_CHANGED: 'SequenceEvent.SelectionChanged' },
+            ExportArea: { IN_TO_OUT: 0, FULL: 1, WORK_AREA: 2 },
+            ExportType: { IMMEDIATELY: 2, QUEUE_TO_AME: 0 },
+        };
         const project = new Project(sequences);
-        const emitter = new HostEmitter([...Record.values(Constants.ProjectEvent), ...Record.values(Constants.SequenceEvent)]);
+        const emitter = new HostEmitter([...Record.values(Constants.ProjectEvent), Constants.SequenceEvent.ACTIVATED, Constants.SequenceEvent.CLOSED]);
+        const manager = { exportSequenceWithArea: vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(() => Promise.resolve(true)) };
         const module = {
             Project: { getActiveProject: (): Promise<unknown> => Promise.resolve(project) },
             Exporter: { exportSequenceFrame: vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(() => Promise.resolve(true)) },
+            EncoderManager: { getManager: () => manager },
+            ProjectConverter: { exportAsOpenTimelineIO: vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(() => Promise.resolve(true)), exportAsFinalCutProXML: vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(() => Promise.resolve(true)) },
             EventManager: {
+                addEventListener: ({ events }: Sequence, name: string, listener: EventListener) => {
+                    events.addEventListener(name, listener);
+                },
+                removeEventListener: ({ events }: Sequence, name: string, listener: EventListener) => {
+                    events.removeEventListener(name, listener);
+                },
                 addGlobalEventListener: (name: string, listener: EventListener) => {
                     emitter.addEventListener(name, listener);
                 },
@@ -85,10 +100,11 @@ class FakePremierePro extends Context.Service<FakePremierePro>()('@rasm/test-pre
             Constants,
         };
         vi.stubGlobal('require', hostRequire({ premierepro: module }));
-        return { ...module, project, sequences, emitter };
+        return { ...module, project, sequences, emitter, manager };
     }),
 }) {
-    static readonly suite = layer(Layer.effect(PremierePro, PremierePro.make).pipe(Layer.merge(Path.layer), Layer.provideMerge(Layer.effect(this, this.make))), { buildPerTest: true });
+    static readonly layer = Layer.effect(this, this.make);
+    static readonly suite = layer(PremierePro.layer.pipe(Layer.merge(Path.layer), Layer.provideMerge(this.layer)), { buildPerTest: true });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

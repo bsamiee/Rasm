@@ -14,7 +14,7 @@
         "./inspect": "./inspect.ts",
         "./interface": "./interface.ts",
         "./object": "./object.ts",
-        "./preflight": "./preflight.ts",
+        "./preflight-process": "./preflight-process.ts",
         "./protocol": {
             "types": "./protocol.d.ts"
         },
@@ -28,21 +28,31 @@
     "dependencies": {
         "@rasm/adobe-installation": "workspace:*",
         "@rasm/format": "workspace:*",
-        "@rasm/macos-automation": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/typography": "workspace:*",
-        "@rasm/uxp": "workspace:*",
-        "parse5": "catalog:"
+        "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@rasm/macos-automation": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "indesign-uxp-types": "catalog:"
+        "indesign-uxp-types": "catalog:",
+        "parse5": "catalog:"
     },
     "peerDependencies": {
+        "@rasm/macos-automation": "workspace:^",
         "effect": "catalog:peers",
-        "indesign-uxp-types": "catalog:peers"
+        "indesign-uxp-types": "catalog:peers",
+        "parse5": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@rasm/macos-automation": {
+            "optional": true
+        },
+        "parse5": {
+            "optional": true
+        }
     }
 }

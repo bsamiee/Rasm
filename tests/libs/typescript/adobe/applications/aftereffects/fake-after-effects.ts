@@ -48,7 +48,8 @@ class FakeAfterEffects extends Context.Service<FakeAfterEffects>()('@rasm/test-a
         return { app, comp, other, folder, footage };
     }),
 }) {
-    static readonly suite = layer(Layer.effect(AfterEffects, AfterEffects.make).pipe(Layer.provideMerge(Layer.effect(this, this.make))), { buildPerTest: true });
+    static readonly layer = Layer.effect(this, this.make);
+    static readonly suite = layer(AfterEffects.layer.pipe(Layer.provideMerge(this.layer)), { buildPerTest: true });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

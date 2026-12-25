@@ -1,5 +1,5 @@
 import { assert } from '@effect/vitest';
-import { PreflightProcess } from '@rasm/indesign/preflight';
+import { PreflightProcess } from '@rasm/indesign/preflight-process';
 import { Effect, Option } from 'effect';
 import { vi } from 'vitest';
 import { FakeInDesign } from '#/fake-indesign';

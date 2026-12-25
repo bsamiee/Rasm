@@ -1,12 +1,13 @@
 import { Declaration } from '@rasm/object-model/declaration';
 import { DeclarationCatalog } from '@rasm/object-model/declaration-catalog';
-import { Array, Effect, FileSystem, Filter, flow, Path, type PlatformError, Schema } from 'effect';
+import { Array, Effect, FileSystem, Filter, flow, Option, Path, type PlatformError, Schema, SchemaGetter, String } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const TypeName = Schema.Trim.pipe(Schema.decodeTo(Schema.Option(Schema.String), { decode: SchemaGetter.transform(Option.liftPredicate(String.isNonEmpty)), encode: SchemaGetter.forbiddenEncoding }));
 const Flag = Schema.Literals(['true', 'false']).transform([true, false]);
-const Member = { name: Schema.String, dataType: Declaration.TrimmedText, propKind: Schema.Literals(['class', 'instance']).transform([true, false]), async: Flag };
-const Callable = Schema.Struct({ ...Member, params: Schema.Array(Schema.Struct({ name: Schema.optionalKey(Schema.String), dataType: Declaration.TrimmedText, optional: Flag })) });
+const Member = { name: Schema.String, dataType: TypeName, propKind: Schema.Literals(['class', 'instance']).transform([true, false]), async: Flag };
+const Callable = Schema.Struct({ ...Member, params: Schema.Array(Schema.Struct({ name: Schema.optionalKey(Schema.String), dataType: TypeName, optional: Flag })) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

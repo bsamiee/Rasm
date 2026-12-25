@@ -9,7 +9,7 @@ import { Fields } from '#/fields';
 import { findChange } from '#/find-change';
 import { Inspection } from '#/inspection';
 import { InDesignObject } from '#/object';
-import { PreflightProcess } from '#/preflight';
+import { PreflightProcess } from '#/preflight-process';
 import { InDesignText } from '#/text';
 
 // --- [TYPES] ---------------------------------------------------------------------------

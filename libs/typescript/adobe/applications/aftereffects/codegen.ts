@@ -1,6 +1,5 @@
-import { layer } from '@effect/platform-node/NodeServices';
 import { Declaration } from '@rasm/object-model/declaration';
-import { Array, Config, Effect, FileSystem, Match, Option, Path, Record, Result, Schema, SchemaGetter, String, Struct } from 'effect';
+import { Array, Codegen, Effect, FileSystem, Match, Option, Path, Record, Result, Schema, SchemaGetter, String, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { type Markdown, MarkdownParser } from 'effect/ui/html';
 
@@ -57,14 +56,13 @@ const readPage = Effect.fnUntraced(function* (page: string) {
     return Declaration.cases.Class.make({ name: title, description, parents: [], constructible: false, fields: Array.map(fields, (row) => Declaration.Field.make(row)), methods });
 });
 
-const readReference = (): Promise<string> =>
-    Effect.gen(function* () {
-        const [files, path, root] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.String('AFTER_EFFECTS_REFERENCE')]);
-        const pages = Array.filter(yield* files.readDirectory(root), String.endsWith('.md'));
-        const classes = yield* Effect.forEach(pages, (page) => Effect.flatMap(files.readFileString(path.join(root, page)), readPage), { concurrency: 'unbounded' });
-        return yield* encodeClasses(classes.filter(({ fields, methods }) => fields.length + methods.length > 0));
-    }).pipe(Effect.provide(layer), Effect.runPromise);
+const reference = Effect.fnUntraced(function* ({ pages }: { readonly pages: string }) {
+    const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    const root = path.join(pages, 'after-effects-api');
+    const classes = yield* Effect.forEach(Array.filter(yield* files.readDirectory(root), String.endsWith('.md')), (page) => Effect.flatMap(files.readFileString(path.join(root, page)), readPage), { concurrency: 'unbounded' });
+    return `const reference: string = ${Codegen.literal(yield* encodeClasses(classes.filter(({ fields, methods }) => fields.length + methods.length > 0)))};\n\nexport { reference };\n`;
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { readReference };
+export default { 'dist/reference.ts': { sources: { pages: { package: 'aftereffects-reference', inputs: ['aftereffectsReference'], system: 'x86_64-linux' } }, make: reference } };

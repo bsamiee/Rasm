@@ -351,7 +351,6 @@
 
         ts = {
           requires = [ "base" ];
-          variables.AFTER_EFFECTS_REFERENCE = "${inputs.aftereffects-reference}/src/pages/after-effects-api";
           packages = [
             config.packages.claude-code
             pkgs.local.mq

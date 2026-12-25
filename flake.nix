@@ -66,6 +66,9 @@
                 };
             };
             generators = {
+              aftereffects-reference = pkgs.linkFarm "aftereffects-reference" {
+                after-effects-api = "${inputs.aftereffects-reference}/src/pages/after-effects-api";
+              };
               typography-data = product ./libs/typescript/typography/typesetting/typography-data.nix { };
               harfbuzz = product ./libs/typescript/typography/harfbuzz/harfbuzz.nix { };
               icu4x = product ./libs/typescript/typography/icu/icu4x.nix { };

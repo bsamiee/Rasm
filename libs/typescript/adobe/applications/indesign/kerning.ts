@@ -21,7 +21,7 @@ const glyphsOf = ({ characters }: Pick<Text, 'characters'>) => {
             Result.try(() => {
                 const character = characters.item(at);
                 const { contents } = character;
-                return { mark: Predicate.isString(contents) && MARK.test(contents), separator: !Predicate.isString(contents) || SEPARATOR.test(contents), extent: character.endHorizontalOffset - character.horizontalOffset } as const;
+                return { mark: Predicate.isString(contents) && MARK.test(contents), separator: !Predicate.isString(contents) || SEPARATOR.test(contents), advance: character.endHorizontalOffset - character.horizontalOffset } as const;
             }),
         );
     const read: Partial<Record<number, ReturnType<typeof laid>>> = {};
@@ -31,11 +31,11 @@ const runStart = (glyphs: Glyphs, end: number, holds: Predicate.Predicate<Option
 const gap = (glyphs: Glyphs, boundary: number) =>
     Option.flatMap(glyphs(boundary - 1), (last) => {
         const marked = runStart(glyphs, boundary, Struct.get('mark'));
-        const start = runStart(glyphs, marked - 1, ({ extent, separator }) => extent === 0 && !separator);
+        const start = runStart(glyphs, marked - 1, ({ advance, separator }) => advance === 0 && !separator);
         const marks = Array.filter(Array.range(start, boundary - 1), (at) => Option.exists(glyphs(at), Struct.get('mark'))).length;
-        return Match.value({ last, based: marked > 0, ltr: last.extent > 0, marks }).pipe(
+        return Match.value({ last, based: marked > 0, ltr: last.advance > 0, marks }).pipe(
             Match.when({ last: { separator: true } }, () => Option.some({ point: boundary, start: boundary - 1 })),
-            Match.whenOr({ last: { extent: 0 } }, { based: false }, () => Option.none()),
+            Match.whenOr({ last: { advance: 0 } }, { based: false }, () => Option.none()),
             Match.whenOr({ ltr: true }, { marks: 0 }, () => Option.some({ point: start + 1, start })),
             Match.orElse(() => Option.none()),
         );

@@ -46,7 +46,8 @@ class FakeIllustrator extends Context.Service<FakeIllustrator>()('@rasm/test-ill
         return { app, documents };
     }),
 }) {
-    static readonly suite = layer(Layer.effect(Illustrator, Illustrator.make).pipe(Layer.provideMerge(Layer.effect(this, this.make))), { buildPerTest: true });
+    static readonly layer = Layer.effect(this, this.make);
+    static readonly suite = layer(Illustrator.layer.pipe(Layer.provideMerge(this.layer)), { buildPerTest: true });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

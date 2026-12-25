@@ -1,4 +1,3 @@
-import { InterfaceSource } from '@rasm/macos-automation/interface/source';
 import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
@@ -7,13 +6,13 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
-import { Array, Context, Effect, Path, Predicate, Schema, Struct } from 'effect';
+import { Array, Context, Effect, Layer, Path, Predicate, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Application = HostObject({ name: Schema.NonEmptyString, path: Schema.NonEmptyString, userInteractionLevel: Schema.String, documents: HostObject.Collection, getSelectedToolName: HostObject.Callable, selectTool: HostObject.Callable });
-const Filed = Schema.Struct({ fullName: Schema.Unknown });
-const Document = HostObject({ ...Filed.fields, ...Struct.Record(['artboards', 'layers', 'pageItems'], HostObject.Collection), getPageItemFromUuid: HostObject.Callable, imageCapture: HostObject.Callable });
+const DocumentKey = Schema.Struct({ fullName: Schema.Unknown });
+const Document = HostObject({ ...DocumentKey.fields, ...Struct.Record(['artboards', 'layers', 'pageItems'], HostObject.Collection), getPageItemFromUuid: HostObject.Callable, imageCapture: HostObject.Callable });
 const Identified = Schema.Struct({ uuid: Schema.String });
 const Rect = Schema.Struct({ bounds: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]) });
 const Globals = Schema.Struct({ UserInteractionLevel: Schema.Struct({ DONTDISPLAYALERTS: Schema.String }), ImageCaptureOptions: Schema.declare((value): value is new (options: { readonly resolution: number; readonly transparency: boolean; readonly antiAliasing: boolean }) => object => Predicate.isFunction(value)) });
@@ -23,7 +22,7 @@ class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/appl
         ...globals,
         app,
         containment: new Containment(app, {
-            document: Containment.kind({ items: ({ documents }: typeof Application.Type) => documents, key: Filed, is: Schema.is(Document)<object> }),
+            document: Containment.kind({ items: ({ documents }: typeof Application.Type) => documents, key: DocumentKey, is: Schema.is(Document)<object> }),
             artboard: Containment.kind({ items: ({ artboards }: typeof Document.Type) => artboards }),
             layer: Containment.kind({ items: ({ layers }: typeof Document.Type) => layers }),
             pageItem: Containment.kind({
@@ -36,6 +35,8 @@ class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/appl
         }),
     })),
 }) {
+    static readonly layer = Layer.effect(this, this.make);
+
     static readonly application = Illustrator.use(({ app }) => Path.Path.use((path) => path.toFileUrl(`${app.path}/${app.name}.app/`)));
 
     // --- [EXECUTION]
@@ -49,16 +50,13 @@ class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/appl
         yield* Effect.try({ try: () => document.imageCapture(file, bounds, new ImageCaptureOptions({ resolution, transparency, antiAliasing })), catch: ObjectModelError.refused(`imageCapture of ${bounds.join(' ')} to ${file.nativePath}`) });
     });
 
-    // --- [INTERFACE]
+    // --- [TOOLS]
 
-    static readonly toolbar = {
-        current: Illustrator.use(({ app }) => Effect.try({ try: (): unknown => app.getSelectedToolName(), catch: ObjectModelError.refused('selected tool') })).pipe(
-            Effect.flatMap(Schema.decodeUnknownEffect(Schema.NonEmptyString)),
-            Effect.map((id) => ({ id, label: id })),
-        ),
-        select: (id: string) => Illustrator.use(({ app }) => Effect.try({ try: (): unknown => app.selectTool(id), catch: ObjectModelError.refused(`tool ${id}`) })),
-    };
-    static readonly interface = InterfaceSource.toolbar(Illustrator.toolbar);
+    static readonly activeTool = Illustrator.use(({ app }) => Effect.try({ try: (): unknown => app.getSelectedToolName(), catch: ObjectModelError.refused('selected tool') })).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(Schema.NonEmptyString)),
+        Effect.map((id) => ({ id, label: id })),
+    );
+    static readonly selectTool = (id: string) => Illustrator.use(({ app }) => Effect.asVoid(Effect.try({ try: (): unknown => app.selectTool(id), catch: ObjectModelError.refused(`tool ${id}`) })));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -1,55 +1,28 @@
-import { layer } from '@effect/platform-node/NodeServices';
-import { assert, it } from '@effect/vitest';
+import { assert, describe, it } from '@effect/vitest';
 import { AfterEffectsDeclarations } from '@rasm/aftereffects/declarations.node';
-import { temporaryFolder } from '@rasm/testing/temporary-folder';
-import { Effect, Option, Struct } from 'effect';
-import { vi } from 'vitest';
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const PAGES = {
-    'index.md': '---\ntitle: API\n---\n\n# API\n\n## Browse the API\n\n| Area | Use it to |\n| --- | --- |\n| [Layer](layer.md) | Move a layer. |\n',
-    'layer.md': [
-        '---\ntitle: Layer\ndescription: "Layer object"\nkeywords:\n  - UXP\n---\n\n# Layer  ',
-        '## Properties\n\n| Name | Type | Access | Min Version | Description |\n| :-- | :-- | :-- | :-- | :-- |\n| opacity | *number \\| null* | RW | 25.0 | Opacité de la `couche` ✓ |\n| id | *number* | R |  |  |',
-        '## Instance Methods\n\n### rename\n\nReturns: *boolean*\n\nSince: **24.1**\n\nRename the [layer](./layer.md).\n\nKeeps its index.',
-        '#### Parameters\n\n| Name | Type | Description |\n| :-- | :-- | :-- |\n| name | *string* | New name |\n| scope |  |  |\n\n<HorizontalLine />',
-        '### remove\n\nReturns: *void*\n\n<HorizontalLine />\n',
-    ].join('\n\n'),
-};
+import { Declaration } from '@rasm/object-model/declaration';
+import { Array, Effect, Option, Struct } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(layer)('AfterEffectsDeclarations', (suite) => {
-    suite.effect(
-        'reads each property and method of a reference page with its parameters, and leaves out a page documenting neither',
+describe('AfterEffectsDeclarations', () => {
+    it.effect(
+        "states a class as its page in Adobe's reference does: access, version and prose of a property, and each parameter of a method",
         Effect.fnUntraced(function* () {
-            vi.stubEnv('AFTER_EFFECTS_REFERENCE', yield* temporaryFolder(PAGES));
-            const { index, definition } = yield* AfterEffectsDeclarations;
-            assert.deepStrictEqual(index.classes, ['Layer']);
-            const layerClass = yield* definition('Layer');
-            assert(layerClass._tag === 'Class');
-            assert.deepStrictEqual(layerClass.description, Option.some('Layer object'));
-            assert.deepStrictEqual(layerClass.fields.map(Struct.pick(['name', 'type', 'readonly', 'version', 'description'])), [
-                { name: 'opacity', type: Option.some('number | null'), readonly: false, version: Option.some('25.0'), description: Option.some('Opacité de la couche ✓') },
-                { name: 'id', type: Option.some('number'), readonly: true, version: Option.none(), description: Option.none() },
+            const { definition } = yield* AfterEffectsDeclarations;
+            const { fields, methods } = yield* Effect.filterOrFail(definition('CompItem'), Declaration.guards.Class);
+            assert.deepStrictEqual(fields.filter(({ name }) => ['activeCamera', 'bgColor'].includes(name)).map(Struct.pick(['name', 'type', 'readonly', 'version', 'description'])), [
+                { name: 'activeCamera', type: Option.some('CameraLayer | null'), readonly: true, version: Option.some('27.0'), description: Option.some('The active camera, which is the front-most camera layer that is enabled. The value is null if the composition contains no enabled camera layers.') },
+                { name: 'bgColor', type: Option.some('number[]'), readonly: false, version: Option.some('27.0'), description: Option.some('The background color of the composition. The three array values specify the red, green, and blue components of the color.') },
             ]);
-            assert.deepStrictEqual(
-                layerClass.methods.map(({ name, type, version, description, parameters }) => ({ name, type, version, description, parameters: parameters.map(Struct.pick(['name', 'type', 'description'])) })),
-                [
-                    {
-                        name: 'rename',
-                        type: Option.some('boolean'),
-                        version: Option.some('24.1'),
-                        description: Option.some('Rename the layer.\nKeeps its index.'),
-                        parameters: [
-                            { name: 'name', type: Option.some('string'), description: Option.some('New name') },
-                            { name: 'scope', type: Option.none(), description: Option.none() },
-                        ],
-                    },
-                    { name: 'remove', type: Option.some('void'), version: Option.none(), description: Option.none(), parameters: [] },
-                ],
-            );
+            const template = yield* Effect.fromOption(Array.findFirst(methods, ({ name }) => name === 'exportAsMotionGraphicsTemplate'));
+            assert.deepStrictEqual([template.type, template.version, Option.map(template.description, (prose) => prose.split('.')[0])], [Option.some('boolean'), Option.some('27.0'), Option.some('Exports the composition as a Motion Graphics template')]);
+            assert.deepStrictEqual(template.parameters.map(Struct.pick(['name', 'type', 'description'])), [
+                { name: 'overwrite_existing_file', type: Option.some('boolean'), description: Option.some('Whether to overwrite an existing file of the same name.') },
+                { name: 'destination_path', type: Option.some('string'), description: Option.some('Optional. Path to the folder where the file will be saved.') },
+            ]);
         }),
     );
+
+    it.effect('leaves out the overview page, which documents no property and no method', () => Effect.map(AfterEffectsDeclarations, ({ index }) => assert.deepStrictEqual([index.classes.includes('AVLayer'), index.classes.some((name) => name.startsWith('After Effects'))], [true, false])));
 });

@@ -5,4 +5,4 @@ import { FakeMediaEncoder } from '#/fake-media-encoder';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-mediaEncoder.onDouble(Layer.effect(MediaEncoder, MediaEncoder.make).pipe(Layer.provideMerge(Layer.effect(FakeMediaEncoder, FakeMediaEncoder.make))), { execute: MediaEncoder.execute, state: FakeMediaEncoder.useSync(({ PresetManager }) => ({ format: PresetManager.getFormatNameList()[0] ?? '' })) });
+mediaEncoder.onDouble(MediaEncoder.layer.pipe(Layer.provideMerge(FakeMediaEncoder.layer)), { execute: MediaEncoder.execute, state: FakeMediaEncoder.useSync(({ PresetManager }) => ({ format: PresetManager.getFormatNameList()[0] ?? '' })) });
