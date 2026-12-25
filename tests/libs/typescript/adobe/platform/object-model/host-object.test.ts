@@ -36,9 +36,9 @@ describe(HostObject, () => {
 
     it('names every member a host module lacks or mistypes by its path', () => {
         const Module = HostObject({ app: HostObject({ version: Schema.String, beginUndoGroup: HostObject.Callable, endUndoGroup: HostObject.Callable }), constants: Schema.Unknown });
-        const refused = Schema.decodeUnknownResult(Module)({ app: { version: 27, endUndoGroup: () => undefined } });
+        const refusal = Schema.decodeUnknownResult(Module)({ app: { version: 27, endUndoGroup: () => undefined } });
         assert.deepStrictEqual(
-            Result.mapError(refused, ({ message }) => message.split(/\n(?! )/v)),
+            Result.mapError(refusal, ({ message }) => message.split(/\n(?! )/v)),
             Result.fail(['Expected string\n  at ["app"]["version"]', 'Missing key\n  at ["app"]["beginUndoGroup"]', 'Missing key\n  at ["constants"]']),
         );
     });

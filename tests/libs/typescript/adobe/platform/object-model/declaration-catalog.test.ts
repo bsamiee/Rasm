@@ -35,8 +35,8 @@ describe(DeclarationCatalog, () => {
     ] as const)(
         'refuses $name as $reason._tag among $candidates without reading a declaration',
         Effect.fnUntraced(function* ({ name, enumerations, reason, candidates }) {
-            const refused = yield* Effect.flip(new DeclarationCatalog(() => ({ classes: { Atlas: failOnRead }, enumerations })).declaration(name));
-            assert.deepStrictEqual(Struct.pick(refused, ['_tag', 'reason', 'query', 'candidates']), { _tag: 'SearchError', reason, query: name, candidates });
+            const refusal = yield* Effect.flip(new DeclarationCatalog(() => ({ classes: { Atlas: failOnRead }, enumerations })).declaration(name));
+            assert.deepStrictEqual(Struct.pick(refusal, ['_tag', 'reason', 'query', 'candidates']), { _tag: 'SearchError', reason, query: name, candidates });
         }),
     );
 });

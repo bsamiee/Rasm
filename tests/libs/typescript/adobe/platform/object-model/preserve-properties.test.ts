@@ -1,18 +1,18 @@
 import { assert, describe, it } from '@effect/vitest';
-import { preserve } from '@rasm/object-model/preserve';
+import { preserveProperties } from '@rasm/object-model/preserve-properties';
 import { Effect, Option } from 'effect';
 import { vi } from 'vitest';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe(preserve, () => {
+describe(preserveProperties, () => {
     it.effect(
         'holds replaced preferences inside the scope and restores them when the body fails',
         Effect.fnUntraced(function* () {
             const preferences = { level: 'interactive', visible: true };
-            const held = vi.fn<(during: object) => void>();
-            const failed = yield* Effect.flip(preserve(preferences, { level: 'silent' }).pipe(Effect.andThen(Effect.sync(() => held({ ...preferences }))), Effect.andThen(Effect.fail('cancelled')), Effect.scoped));
-            assert.deepStrictEqual([failed, held.mock.calls, preferences], ['cancelled', [[{ level: 'silent', visible: true }]], { level: 'interactive', visible: true }]);
+            const observe = vi.fn<(values: object) => void>();
+            const failure = yield* Effect.flip(preserveProperties(preferences, { level: 'silent' }).pipe(Effect.andThen(Effect.sync(() => observe({ ...preferences }))), Effect.andThen(Effect.fail('cancelled')), Effect.scoped));
+            assert.deepStrictEqual([failure, observe.mock.calls, preferences], ['cancelled', [[{ level: 'silent', visible: true }]], { level: 'interactive', visible: true }]);
         }),
     );
 
@@ -28,8 +28,8 @@ describe(preserve, () => {
                     Option.liftPredicate(next, Boolean).pipe(Option.getOrThrowWith(() => new Error('locked')));
                 },
             };
-            const failed = yield* Effect.flip(preserve(preferences, { level: 'silent', visible: false }).pipe(Effect.scoped));
-            assert.deepStrictEqual([failed.reason, failed.subject, preferences.level], [{ _tag: 'Refused' }, 'property visible', 'interactive']);
+            const failure = yield* Effect.flip(preserveProperties(preferences, { level: 'silent', visible: false }).pipe(Effect.scoped));
+            assert.deepStrictEqual([failure.reason, failure.subject, preferences.level], [{ _tag: 'Refused' }, 'property visible', 'interactive']);
         }),
     );
 
@@ -37,7 +37,7 @@ describe(preserve, () => {
         'writes back the values it was handed in place of those the target held',
         Effect.fnUntraced(function* () {
             const preferences = { level: 'interactive', visible: true };
-            yield* preserve(preferences, { visible: false }, { level: 'silent', visible: true }).pipe(Effect.scoped);
+            yield* preserveProperties(preferences, { visible: false }, { level: 'silent', visible: true }).pipe(Effect.scoped);
             assert.deepStrictEqual(preferences, { level: 'silent', visible: true });
         }),
     );

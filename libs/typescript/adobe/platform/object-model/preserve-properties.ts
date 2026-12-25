@@ -3,7 +3,7 @@ import { ObjectModelError } from '#/errors';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const preserve = <T extends object>(target: T, replacements: Partial<T>, saved?: Record.ReadonlyRecord<string, unknown>) => {
+const preserveProperties = <T extends object>(target: T, replacements: Partial<T>, saved?: Record.ReadonlyRecord<string, unknown>) => {
     const access = <A>(key: string, run: () => A) => Effect.try({ try: run, catch: ObjectModelError.refused(`property ${key}`) });
     const write = ([key, value]: readonly [string, unknown]) => access(key, () => Object.assign(target, { [key]: value }));
     const keys = Struct.keys(replacements);
@@ -16,4 +16,4 @@ const preserve = <T extends object>(target: T, replacements: Partial<T>, saved?:
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { preserve };
+export { preserveProperties };

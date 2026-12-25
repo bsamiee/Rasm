@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { preserve } from '@rasm/object-model/preserve';
+import { preserveProperties } from '@rasm/object-model/preserve-properties';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Effect, Fiber, Option, Struct } from 'effect';
 import { vi } from 'vitest';
@@ -193,10 +193,10 @@ describe('Containment of a host that answers its collections as promises', () =>
     });
 
     it.effect.each([
-        { given: 'a promise of an object behind a promise', body: '(async function () { return (await resolve(\'/project/projectItem[@id="c1"]\')).name; })', expected: Option.some('Harbor.mov') },
-        { given: 'the object itself where no promise stands in its way', body: "(function () { return resolve('/').getActiveProject === undefined; })", expected: Option.some(false) },
+        { subject: 'a promise of an object behind a promise', body: '(async function () { return (await resolve(\'/project/projectItem[@id="c1"]\')).name; })', expected: Option.some('Harbor.mov') },
+        { subject: 'the object itself where no promise stands in its way', body: "(function () { return resolve('/').getActiveProject === undefined; })", expected: Option.some(false) },
     ])(
-        'hands a body $given',
+        'hands a body $subject',
         Effect.fnUntraced(function* ({ body, expected }) {
             assert.deepStrictEqual(yield* bins.evaluate(body), expected);
         }),
@@ -205,26 +205,26 @@ describe('Containment of a host that answers its collections as promises', () =>
     it.effect(
         'refuses a body whose resolved promise finds nothing, by the message of the search',
         Effect.fnUntraced(function* () {
-            const failed = yield* Effect.flip(bins.evaluate('(async function () {\n    return await resolve(\'/project/projectItem[@id="c9"]\');\n})'));
-            assert.include(failed.message, 'projectItem');
+            const failure = yield* Effect.flip(bins.evaluate('(async function () {\n    return await resolve(\'/project/projectItem[@id="c9"]\');\n})'));
+            assert.include(failure.message, 'projectItem');
         }),
     );
 });
 
 describe('Containment host reads', () => {
-    const listing = () => {
+    const makeLayers = () => {
         const layers = ['Ink', 'Art', 'Type', 'Paper'].map((name) => ({ typename: 'Layer', name }));
-        const read = vi.fn<(field: string) => void>();
+        const onRead = vi.fn<(field: string) => void>();
         const root = {
             layers: new Proxy(layers, {
-                get: (held, field, receiver) => {
-                    read(String(field));
-                    const item: unknown = Reflect.get(held, field, receiver);
+                get: (target, field, receiver) => {
+                    onRead(String(field));
+                    const item: unknown = Reflect.get(target, field, receiver);
                     return item;
                 },
             }),
         };
-        return { layers, read, containment: new Containment(root, { layer: Containment.kind({ items: (owner: typeof root) => owner.layers, key: NAME_KEY }) }) };
+        return { layers, onRead, containment: new Containment(root, { layer: Containment.kind({ items: (owner: typeof root) => owner.layers, key: NAME_KEY }) }) };
     };
 
     it.effect.each([
@@ -234,22 +234,22 @@ describe('Containment host reads', () => {
     ])(
         'reads only items $items of a list to find $specifier',
         Effect.fnUntraced(function* ({ specifier, items }) {
-            const { read, containment } = listing();
+            const { onRead, containment } = makeLayers();
             yield* resolve(containment, specifier);
             assert.deepStrictEqual(
-                read.mock.calls.flat().filter((field) => /^\d+$/v.test(field)),
+                onRead.mock.calls.flat().filter((field) => /^\d+$/v.test(field)),
                 items,
             );
         }),
     );
 
     it('names keyed objects without reading their list', () => {
-        const { layers, read, containment } = listing();
+        const { layers, onRead, containment } = makeLayers();
         assert.deepStrictEqual(
             layers.map((layer) => Option.map(containment.reference(layer), Struct.get('specifier'))),
             layers.map(({ name }) => Option.some(`/layer[@name="${name}"]`)),
         );
-        assert.isEmpty(read.mock.calls);
+        assert.isEmpty(onRead.mock.calls);
     });
 });
 
@@ -313,9 +313,9 @@ describe('Containment.evaluate', () => {
     it.effect(
         'names the body line an error was built on when the body read its stack before throwing',
         Effect.fnUntraced(function* () {
-            const failed = yield* Effect.flip(new Containment({}, {}).evaluate("(function body() {\n    const first = 1;\n    const error = new Error('early ' + first);\n    void error.stack;\n    throw error;\n})"));
-            assert.instanceOf(failed, ObjectModelError);
-            assert.deepStrictEqual([failed.reason, failed.subject], [{ _tag: 'Thrown', line: Option.some(3) }, 'early 1']);
+            const failure = yield* Effect.flip(new Containment({}, {}).evaluate("(function body() {\n    const first = 1;\n    const error = new Error('early ' + first);\n    void error.stack;\n    throw error;\n})"));
+            assert.instanceOf(failure, ObjectModelError);
+            assert.deepStrictEqual([failure.reason, failure.subject], [{ _tag: 'Thrown', line: Option.some(3) }, 'early 1']);
         }),
     );
 
@@ -337,7 +337,7 @@ describe('Containment.evaluate', () => {
             yield* Effect.yieldNow;
             gates.last.resolve();
             assert.deepStrictEqual(
-                (yield* Fiber.join(running)).map((failed) => failed.reason),
+                (yield* Fiber.join(running)).map((failure) => failure.reason),
                 [
                     { _tag: 'Thrown', line: Option.some(3) },
                     { _tag: 'Thrown', line: Option.some(5) },
@@ -350,26 +350,26 @@ describe('Containment.evaluate', () => {
         'runs an async body under the step wrapper, resolves object specifiers, and encodes undefined fields and non-finite numbers',
         Effect.fnUntraced(function* () {
             const root = { document: { title: 'Plan' } };
-            const result = yield* new Containment(root, {}).evaluate("(async function () { return { title: resolve('/document').title, pages: [undefined, Infinity], missing: undefined }; })", { step: (run) => preserve(root.document, { title: 'During' }).pipe(Effect.andThen(run), Effect.scoped) });
+            const result = yield* new Containment(root, {}).evaluate("(async function () { return { title: resolve('/document').title, pages: [undefined, Infinity], missing: undefined }; })", { step: (run) => preserveProperties(root.document, { title: 'During' }).pipe(Effect.andThen(run), Effect.scoped) });
             assert.deepStrictEqual(result, Option.some({ title: 'During', pages: [null, null] }));
             assert.strictEqual(root.document.title, 'Plan');
         }),
     );
 
     it.effect.each([
-        { given: 'a name that is no identifier', scope: { 'page-size': 1, tint: 40 }, body: '() => tint', expected: 40 },
-        { given: 'a name that would run as a parameter', scope: { 'tint = leak()': 1, leak: () => assert.fail('ran a name') }, body: '() => typeof tint', expected: 'undefined' },
-        { given: 'the name of a global', scope: { parseInt: () => 'own' }, body: "() => parseInt('3')", expected: 'own' },
-        { given: 'a name every object inherits', scope: {}, body: '() => constructor === globalThis.constructor', expected: true },
-        { given: 'a name the body assigns', scope: { tint: 40 }, body: '() => { tint = 5; return tint; }', expected: 5 },
-        { given: 'a name the body declares', scope: { tint: 40 }, body: 'var tint = 5; (() => tint)', expected: 5 },
-        { given: 'a strict body', scope: { tint: 40 }, body: "'use strict'; (() => tint)", expected: 40 },
+        { subject: 'a name that is no identifier', scope: { 'page-size': 1, tint: 40 }, body: '() => tint', expected: 40 },
+        { subject: 'a name that would run as a parameter', scope: { 'tint = leak()': 1, leak: () => assert.fail('ran a name') }, body: '() => typeof tint', expected: 'undefined' },
+        { subject: 'the name of a global', scope: { parseInt: () => 'own' }, body: "() => parseInt('3')", expected: 'own' },
+        { subject: 'a name every object inherits', scope: {}, body: '() => constructor === globalThis.constructor', expected: true },
+        { subject: 'a name the body assigns', scope: { tint: 40 }, body: '() => { tint = 5; return tint; }', expected: 5 },
+        { subject: 'a name the body declares', scope: { tint: 40 }, body: 'var tint = 5; (() => tint)', expected: 5 },
+        { subject: 'a strict body', scope: { tint: 40 }, body: "'use strict'; (() => tint)", expected: 40 },
     ])(
-        'gives a body $given of its scope and leaves the caller its values',
+        'gives a body $subject of its scope and leaves the caller its values',
         Effect.fnUntraced(function* ({ scope, body, expected }) {
-            const before = { ...scope };
+            const originalScope = { ...scope };
             assert.deepStrictEqual(yield* new Containment({}, {}).evaluate(body, { scope }), Option.some(expected));
-            assert.deepStrictEqual(scope, before);
+            assert.deepStrictEqual(scope, originalScope);
         }),
     );
 

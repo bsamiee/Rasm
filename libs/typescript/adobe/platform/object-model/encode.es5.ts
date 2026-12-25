@@ -20,8 +20,8 @@ const encode = (value: unknown, { describe, replace }: { readonly describe?: (va
         if (ancestors.some((each) => each === object)) {
             throw new TypeError('Converting circular structure to JSON');
         }
-        const described = describe?.(object);
-        return described === undefined ? walkReplaced(object, ancestors.concat([object]), key) : described;
+        const description = describe?.(object);
+        return description === undefined ? walkReplaced(object, ancestors.concat([object]), key) : description;
     };
     const walkReplaced = (object: object, path: readonly object[], key: string): Schema.Json | undefined => {
         const replaced = replace === undefined ? object : replace(object);

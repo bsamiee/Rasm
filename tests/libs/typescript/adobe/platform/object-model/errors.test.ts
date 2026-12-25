@@ -16,12 +16,12 @@ describe(ObjectModelError, () => {
     it.effect(
         'hands the host error number to error reporters',
         Effect.fnUntraced(function* () {
-            const received = yield* Queue.unbounded<unknown>();
+            const reports = yield* Queue.unbounded<unknown>();
             const reporter = ErrorReporter.make(({ severity, attributes }) => {
-                Queue.offerUnsafe(received, { severity, attributes });
+                Queue.offerUnsafe(reports, { severity, attributes });
             });
             yield* Effect.fail(ObjectModelError.unavailable('application')({ number: -1712 })).pipe(Effect.withErrorReporting, Effect.provideService(ErrorReporter.CurrentErrorReporters, new Set([reporter])), Effect.flip);
-            assert.deepStrictEqual(yield* Queue.clear(received), [{ severity: 'Warn', attributes: { subject: 'application', reason: 'Unavailable', number: -1712 } }]);
+            assert.deepStrictEqual(yield* Queue.clear(reports), [{ severity: 'Warn', attributes: { subject: 'application', reason: 'Unavailable', number: -1712 } }]);
         }),
     );
 });
