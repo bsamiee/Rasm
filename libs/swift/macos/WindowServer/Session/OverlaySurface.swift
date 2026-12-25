@@ -19,7 +19,7 @@ public enum OverlayCapability: CaseIterable, Sendable {
                 && [#selector(setter: CALayer.cornerRadii), #selector(setter: CALayer.rimColor), #selector(setter: CALayer.rimWidth), #selector(setter: CALayer.rimOpacity)].allSatisfy(
                     CALayer.instancesRespond(to:))
         case .layerContext:
-            SLSSetWindowLayerContext != nil && SLSSetWindowTags != nil && isLayerContextAvailable() && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
+            unsafe SLSSetWindowLayerContext != nil && SLSSetWindowTags != nil && isLayerContextAvailable() && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
                 && [#selector(setter: CAContext.layer), #selector(setter: CAContext.colorSpace), #selector(CAContext.invalidate)].allSatisfy(CAContext.instancesRespond(to:))
         case .glassVariant: [#selector(getter: NSGlassEffectView._variant), #selector(setter: NSGlassEffectView._variant)].allSatisfy(NSGlassEffectView.instancesRespond(to:))
         case .sdfLayer: isSDFLayerAvailable()

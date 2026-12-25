@@ -10,6 +10,7 @@ internal import MemberwiseInit
 internal import OTelSemanticConventions
 internal import Processes
 public import ServiceLifecycle
+internal import ServiceManagement
 internal import System
 public import UnixSignals
 

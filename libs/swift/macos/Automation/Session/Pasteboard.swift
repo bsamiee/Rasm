@@ -80,7 +80,7 @@ extension Pasteboard {
                 await Result { () async throws(AutomationError) in
                     try await AutomationError.catching {
                         async let found = NSPasteboard(name: name).__detectPatterns(forPatterns: detecting)
-                        async let file = types.contains(.fileURL) ? NSPasteboard(name: name).detectedMetadata(for: [\.contentType]).contentType : nil
+                        async let file = types.contains(.fileURL) ? NSPasteboard(name: name).__detectMetadata(forTypes: [.__contentType])[.__contentType] as? UTType : nil
                         return try await (found, file)
                     }
                 }

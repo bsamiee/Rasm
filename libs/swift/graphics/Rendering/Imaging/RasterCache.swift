@@ -498,14 +498,14 @@ public final class RasterCache: Sendable {
             return (cached, preparation)
         }
         defer { state.withLock { held in held.waiters[waiter] = nil } }
+        @Sendable func render() async throws(RenderingError) -> any MTLTexture {
+            let texture = try await commit()
+            try Self.validate(texture, for: key)
+            return publish(texture, from: preparation)
+        }
         return switch cached {
         case let cached?: cached
-        case nil:
-            try await preparations.value(for: preparation) { [self] () async throws(RenderingError) in
-                let texture = try await commit()
-                try Self.validate(texture, for: key)
-                return publish(texture, from: preparation)
-            }
+        case nil: try await preparations.value(for: preparation, render)
         }
     }
 

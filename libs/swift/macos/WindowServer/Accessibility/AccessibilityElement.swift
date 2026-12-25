@@ -649,7 +649,9 @@ extension AXUIElement {
         let rows: Int? = isAsked(.rowCount) && isCollection ? try? count(of: .rows) : nil
         let element = AccessibilityElement(id: AccessibilityElement.ID(rawValue: 0), values: values, actions: actions, window: window, descriptions: descriptions, settable: settable, rows: rows)
         let placed = request.details.contains(.window) || (role != nil && !isWindow)
-        let isSettled = isAsked(.actions) && placed && [offered, drawn].allSatisfy { answer in answer == .success || answer.isAbsent }
+        let answers: [AXError] = [offered, drawn]
+        let isAnswered = answers.allSatisfy { answer in answer == .success || answer.isAbsent }
+        let isSettled = isAsked(.actions) && placed && isAnswered
         return (
             AccessibilityElement.Read(element: element, attributes: attributes),
             isSettled ? AccessibilityElement.Facts(role: role, actions: actions, descriptions: element.descriptions, window: window) : nil

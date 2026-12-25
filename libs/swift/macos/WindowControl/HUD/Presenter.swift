@@ -333,7 +333,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         let restore = { (windows: [ProxyAnimationItem]) in restorations.append(Result { () throws(WindowServerError) in try animation.restore(windows) }) }
         let written = await apply { report in restore(items.filter { item in report.outcomes[item.id] != nil }) }
         restore(items.filter { item in written.writes[item.id] == nil })
-        return (written.writes, [animationResult].compactMap(\.[case: \.failure]) + written.failures + restorations.compactMap(\.[case: \.failure]))
+        return (written.writes, ([animationResult] + restorations).compactMap { outcome in outcome[case: \.failure] } + written.failures)
     }
 
     private func proxyPaintOrder(_ items: [ProxyAnimationItem], on connection: ServerConnection) -> [ProxyAnimationItem] {

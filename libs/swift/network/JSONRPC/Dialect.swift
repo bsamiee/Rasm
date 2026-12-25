@@ -1,6 +1,6 @@
 internal import Encoding
 internal import Foundation
-public import MemberwiseInit
+internal import MemberwiseInit
 internal import NIOCore
 internal import NIOFoundationCompat
 
