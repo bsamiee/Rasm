@@ -68,7 +68,7 @@ class Grade(msgspec.Struct, frozen=True, kw_only=True):
         worst = next((f"{found.value} at {found.place.picture} x {found.place.x} y {found.place.y}: {found.place.ours} -> {found.crop}" for found in self.places), "")
         over = ", ".join(f"{name} {multiple:.1f}x" for name, multiple in sorted(self.measures.items(), key=lambda held: -held[1])[:3])
         state = f"void: {'; '.join(self.void)}" if self.void else "passed" if self.passed else f"provisional: {'; '.join(self.provisional)}" if self.provisional else ""
-        return "  ".join(filter(None, ("void" if self.overall is None else f"{self.overall:.1f}", self.subject, grades, state, worst, over)))
+        return "  ".join(filter(None, ("void" if self.void else "open" if self.overall is None else f"{self.overall:.1f}", self.subject, grades, state, worst, over)))
 
 
 _GRADE: Final = msgspec.json.Decoder(Grade)

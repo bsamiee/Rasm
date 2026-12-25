@@ -1,0 +1,8 @@
+[
+  {
+    "name": "imperfections-ambientcg-surface-imperfections-003",
+    "title": "Surface Imperfections 003_ambientCG",
+    "width": 1.0,
+    "chain": "material_molded/abs_gloss{\"body\":{\"color\":[0.42,0.4,0.33],\"roughness\":0.35}}+material_growth/algae{\"age\":9.0,\"fronts\":{\"drift\":[0.0,0.25],\"wander\":0.004,\"sites\":{\"spacing\":0.06,\"generations\":5}},\"matter\":{\"aged\":[0.016,0.016,0.012,1.0]}}"
+  }
+]

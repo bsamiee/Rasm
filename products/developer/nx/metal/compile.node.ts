@@ -1,7 +1,7 @@
 import { join, relative } from 'node:path';
 import process from 'node:process';
 import { Runtime } from '@rasm/nx/runtime';
-import { Console, Effect, FileSystem, Record } from 'effect';
+import { Clock, Console, Effect, FileSystem, Record } from 'effect';
 import { MetalCompiler } from '#/compiler';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -16,7 +16,8 @@ process.exitCode = await Runtime(
         const read = Record.keys(files).map((file) => join(root, file).replaceAll(' ', String.raw`\ `));
         const place = Effect.gen(function* () {
             yield* fs.copyFile(at, output);
-            yield* fs.utimes(output, new Date(), new Date());
+            const now = (yield* Clock.currentTimeMillis) / 1000;
+            yield* fs.utimes(output, now, now);
             yield* fs.writeFileString(`${output}.d`, `${output.replaceAll(' ', String.raw`\ `)}: ${read.join(' ')}\n`);
         });
         yield* text === '' ? Effect.void : Console.error(text);

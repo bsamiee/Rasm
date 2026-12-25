@@ -65,7 +65,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True):
 
     A frame without a view is a picture as its file holds it, one with a `channel` a map, `crop`
     counts the crops at full size from 1, and `reduced` marks a whole that was made smaller to
-    reach a judge. `width` is the meters it spans where known.
+    reach a judge. `columns` counts its pixels across and `width` the meters they span where known.
     """
 
     side: Side
@@ -75,6 +75,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True):
     crop: int = 0
     reduced: bool = False
     row: int = 0
+    columns: int = 0
     width: float | None = None
 
     @property
@@ -125,7 +126,7 @@ class Kit(msgspec.Struct, frozen=True, kw_only=True):
     def planes(self, side: Side, /) -> Mapping[Channel, NDArray[numpy.float64]]:
         """Reads the linear color, roughness and height of one side, from its map frames where no measured planes lie beside them."""
         stored = self.folder / f"planes-{side}.npz"
-        shown = ((frame.channel, _read(self.folder / frame.file)) for frame in self.frames if frame.side is side and frame.channel is not None)
+        shown = ((frame.channel, read(self.folder / frame.file)) for frame in self.frames if frame.side is side and frame.channel is not None)
         decoded = {Channel.COLOR: lambda codes: srgb_eotf(codes / 255.0)}
         return (
             {Channel(name): plane for name, plane in numpy.load(stored).items()}
@@ -136,7 +137,7 @@ class Kit(msgspec.Struct, frozen=True, kw_only=True):
     def colors(self, side: Side, /) -> Iterator[NDArray[numpy.float64]]:
         """Yields the display-linear color of each lit frame of one side at full size."""
         lit = (frame for frame in self.frames if frame.side is side and frame.channel is None and not frame.reduced)
-        return (srgb_eotf(held.ok / 255.0) for frame in lit for held in (_read(self.folder / frame.file),) if isinstance(held, Ok))
+        return (srgb_eotf(held.ok / 255.0) for frame in lit for held in (read(self.folder / frame.file),) if isinstance(held, Ok))
 
 
 _KIT: Final = msgspec.json.Decoder(Kit)
@@ -189,13 +190,13 @@ def pictured(path: Path, name: str, kind: Kind, /, *, panels: tuple[View | Chann
             for column, panel in enumerate(panels or (None,))
         )
         made = tuple(
-            (numpy.ascontiguousarray(part), msgspec.structs.replace(frame, crop=crop, reduced=reduced, width=None if frame.width is None else frame.width * part.shape[1] * step / panel.shape[1]))
+            (numpy.ascontiguousarray(part), msgspec.structs.replace(frame, crop=crop, reduced=reduced, columns=part.shape[1], width=None if frame.width is None else frame.width * part.shape[1] * step / panel.shape[1]))
             for frame, panel in whole
             for crop, reduced, step, part in parts(panel, key)
         )
         return framed(Kit(subject=name, kind=kind, digest=key, source=str(path), frames=tuple(frame for _, frame in made)), (part for part, _ in made), seed)
 
-    return Ok(found) if (found := held(key)) is not None else _read(path).bind(cut)
+    return Ok(found) if (found := held(key)) is not None else read(path).bind(cut)
 
 
 def framed(kit: Kit, pictures: Iterable[Codes], seed: int, /) -> Outcome[Kit]:
@@ -260,7 +261,7 @@ def faults(frames: tuple[Frame, ...], codes: Mapping[str, Codes], /) -> Iterator
     """Yields the void causes a program finds in our frames: a black sheet, or one flat color without relief."""
     ours = {frame: codes[frame.file] / 255.0 for frame in frames if frame.side is Side.OURS}
     flat = {frame.channel: float(picture.std()) < FLAT for frame, picture in ours.items()}
-    yield from (f"{frame.file} is black" for frame, picture in ours.items() if float(picture.mean()) < BLACK and frame.channel is not Channel.HEIGHT)
+    yield from (f"{frame.file} is black" for frame, picture in ours.items() if float(picture.mean()) < BLACK and frame.channel in {None, Channel.COLOR})
     yield from (f"{Channel.COLOR} and {Channel.HEIGHT} are flat" for _ in range(flat.get(Channel.COLOR, False) and flat.get(Channel.HEIGHT, False)))
 
 
@@ -275,10 +276,10 @@ def marked(kit: Kit, picture: str, at: tuple[int, int], across: int, target: Pat
         crop[numpy.abs(numpy.hypot(columns - x, rows - y) - reach) < 1.5] = (255, 0, 255)
         return _written(target, crop)
 
-    return _read(kit.folder / picture).bind(ringed)
+    return read(kit.folder / picture).bind(ringed)
 
 
-def _read(path: Path, /) -> Outcome[Codes]:
+def read(path: Path, /) -> Outcome[Codes]:
     """Reads a picture as 8 bits of red, green and blue a pixel, as stored."""
 
     def bytes_of(codes: NDArray[numpy.uint8 | numpy.uint16], /) -> Codes:
@@ -295,4 +296,4 @@ def _written(path: Path, codes: Codes, /) -> Outcome[Path]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CACHE", "Frame", "Half", "Kit", "Pair", "Role", "Side", "digest", "framed", "held", "kept", "marked", "pictured"]
+__all__ = ["CACHE", "READER", "Frame", "Half", "Kit", "Pair", "Role", "Side", "digest", "framed", "held", "kept", "marked", "pictured", "read"]

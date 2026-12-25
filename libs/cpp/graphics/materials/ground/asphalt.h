@@ -3,10 +3,8 @@
 #include "granular.h"
 #include "../../shading/primitives.h"
 #include "../../shading/parameter.h"
-#include "../aggregates/packing.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
-#include "../structure/relief.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,6 +23,9 @@ typedef struct ROLE(substance, 0.5F) material_asphalt {
 } material_asphalt;
 
 #ifdef __METAL_VERSION__
+
+#include "../aggregates/packing.h"
+#include "../structure/relief.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

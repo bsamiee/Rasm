@@ -190,7 +190,10 @@ Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy 
 - `CustomChecks` matchers run as `custom-*` checks, naming included, and hold each shape whose test reads a type
 - `ast-grep` keeps what a matcher cannot see (macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
 - Metal shaders take the compiler, a search of AIR for recursion and for loops past an instruction limit, and the static analyzer through `nx check <project>`
-- `nx run-many -t check--metal -- <path>` checks the shaders below a path, or those that include a header there
+- `nx run-many -t check--metal -- <path>` checks the shaders below a path, or a header there and the shaders that include it
+- `nx run-many -t check--metal --owners=<file>` runs on beside editing agents and checks a snapshot of each new state, clangd included
+- That file maps each owner to a path pattern (`{ "stone": "^libs/cpp/graphics/materials/stone" }`), and `found/<owner>.md` beside it lists their findings
+- `--also='<command>'` adds the findings of a build or another check to each round
 
 ### [04.8]-[CROSS_LANGUAGE]
 

@@ -86,6 +86,7 @@ typedef struct ROLE(finish, 1.0F) material_units {
     float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the whole layout, which then repeats by no tile");
     material_cell cell MEANING("Pattern the units are laid in");
     simd_float2 scatter PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Departure of corners the units share, in lengths and heights, neighbors staying joined");
+    float stagger PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Largest departure of a whole straight course along its line, over the length of a unit") USUAL(0.0F, 0.25F);
     material_tolerance tolerance;
     material_edge_section edge;
     material_crown crown MEANING("Shape of a face between its edges");
@@ -440,7 +441,9 @@ struct Unit_layout {
         };
 
         const auto entered = [&](const uint next) {
-            const float2 from = float(rows.first + int(next)) * step[1];
+            const float2 laid = float(rows.first + int(next)) * step[1];
+            const auto staggered = [&] { return laid + float2(units.stagger * grid.pitch.x * (2.0F * unit_draws(int4(address(float2(0.0F, middle.y + laid.y)), 0, 6), units.seed).x - 1.0F), 0.0F); };
+            const float2 from = units.stagger > 0.0F && step[0].y == 0.0F ? staggered() : laid;
             const float2 across = span(offset.x - from.x, step[0].x, reach.x);
             const float2 along = span(offset.y - from.y, step[0].y, reach.y);
             const Run columns = Run::within(float2(metal::max(across.x, along.x), metal::min(across.y, along.y)));

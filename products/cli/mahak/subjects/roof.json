@@ -1,0 +1,145 @@
+[
+  {
+    "name": "roof-polyhaven-clay-roof-tiles-02",
+    "title": "Clay Roof Tiles 02_Poly Haven",
+    "width": 4.5,
+    "chain": "material_units/barrel_tiles+material_matrix/clay_terracotta+material_firing/clamp+material_growth/soot",
+    "values": {
+      "material_units": {
+        "size": [
+          0.163,
+          0.36
+        ]
+      },
+      "material_matrix": {
+        "color": [
+          0.33,
+          0.1,
+          0.036
+        ]
+      },
+      "material_firing": {
+        "spread": 0.4
+      }
+    }
+  },
+  {
+    "name": "roof-polyhaven-grey-roof-tiles",
+    "title": "Grey Roof Tiles_Poly Haven",
+    "width": 3.4,
+    "chain": "material_units/pantiles+material_concrete/worn+material_growth/lichen+material_growth/moss",
+    "values": {
+      "material_units": {
+        "size": [
+          0.21,
+          0.34
+        ]
+      },
+      "material_concrete": {
+        "paste": {
+          "cement": {
+            "color": [
+              0.125,
+              0.115,
+              0.09
+            ]
+          }
+        }
+      },
+      "material_growth": [
+        {},
+        {}
+      ]
+    }
+  },
+  {
+    "name": "roof-polyhaven-reed-roof-04",
+    "title": "Reed Roof 04_Poly Haven",
+    "width": 3,
+    "chain": "material_units/barrel_tiles+material_matrix/clay_buff+material_unit_variety/slight",
+    "values": {
+      "material_units": {
+        "size": [
+          0.006,
+          0.22
+        ],
+        "joint": [
+          0.0004,
+          0
+        ],
+        "depth": 0.006,
+        "cell": "third",
+        "scatter": [
+          0.25,
+          0.45
+        ],
+        "tolerance": {
+          "shift": [
+            0.002,
+            0.03
+          ],
+          "size": [
+            0.001,
+            0
+          ],
+          "tilt": [
+            0.15,
+            0.03
+          ],
+          "turn": 0.08,
+          "thickness": 0.004,
+          "wander": 0.0003,
+          "reach": 0.03,
+          "raggedness": 0.5,
+          "drift": 0.02,
+          "span": 0.6
+        },
+        "edge": {
+          "width": 0.0015,
+          "depth": 0.001,
+          "fullness": 2,
+          "corner": 0.001
+        },
+        "crown": {
+          "rise": [
+            0.0026,
+            0
+          ],
+          "fullness": 2,
+          "share": 1,
+          "rolls": 1
+        },
+        "lap": [
+          0,
+          0.045
+        ]
+      },
+      "material_matrix": {
+        "color": [
+          0.37,
+          0.27,
+          0.155
+        ],
+        "porosity": 0.3,
+        "relief": 0.00004,
+        "mottle": 0.12,
+        "roughness": 0.85,
+        "sand": {
+          "share": 0
+        },
+        "grit": {
+          "share": 0
+        }
+      },
+      "material_unit_variety": {
+        "density": [
+          0.3,
+          0.32,
+          0.36
+        ],
+        "roughness": 0.05,
+        "rise": 0.001
+      }
+    }
+  }
+]

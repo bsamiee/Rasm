@@ -1,0 +1,1065 @@
+[
+  {
+    "name": "fabric-boucle",
+    "title": "Boucle Furniture Upholstery Fabric, Cream_13423_Poliigon",
+    "width": 0.4,
+    "chain": "material_weave/houndstooth",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.7,
+          0.62,
+          0.5
+        ],
+        "warp.yarn.diameter": 0.0042,
+        "warp.yarn.slubs": 110.0,
+        "warp.yarn.slub_length": 0.007,
+        "warp.yarn.slub_swell": 0.8,
+        "warp.yarn.looseness": 0.7,
+        "warp.sett.runs": 0,
+        "warp.pitch": 0.0056,
+        "warp.crimp": 0.25,
+        "weft.yarn.color": [
+          0.48,
+          0.39,
+          0.29
+        ],
+        "weft.yarn.diameter": 0.0008,
+        "weft.sett.runs": 0,
+        "weft.pitch": 0.0009,
+        "ground.crossings": [
+          11183445
+        ],
+        "ground.ends": 2,
+        "ground.picks": 12,
+        "rise": 0.02
+      }
+    }
+  },
+  {
+    "name": "fabric-polyhaven-wool-boucle",
+    "title": "Wool Boucle_Poly Haven",
+    "width": null,
+    "chain": "material_weave/houndstooth",
+    "values": {
+      "material_weave": {
+        "warp.sett.dyes": [
+          1,
+          2,
+          1,
+          2,
+          1,
+          2,
+          1,
+          2,
+          1,
+          2,
+          3,
+          2,
+          1,
+          2,
+          4,
+          2
+        ],
+        "warp.sett.counts": [
+          4,
+          4,
+          4,
+          4,
+          4,
+          4,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          4,
+          4
+        ],
+        "warp.sett.runs": 16,
+        "warp.sett.mirrored": 0,
+        "warp.pitch": 0.0019,
+        "warp.yarn.diameter": 0.0015,
+        "weft.sett.dyes": [
+          1,
+          2,
+          1,
+          2,
+          1,
+          2,
+          1,
+          2,
+          1,
+          2,
+          3,
+          2,
+          1,
+          2,
+          4,
+          2
+        ],
+        "weft.sett.counts": [
+          4,
+          4,
+          4,
+          4,
+          4,
+          4,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          4,
+          4
+        ],
+        "weft.sett.runs": 16,
+        "weft.sett.mirrored": 0,
+        "weft.pitch": 0.0019,
+        "weft.yarn.diameter": 0.0015,
+        "dyes": [
+          [
+            0.62,
+            0.59,
+            0.52
+          ],
+          [
+            0.018,
+            0.016,
+            0.017
+          ],
+          [
+            0.62,
+            0.33,
+            0.02
+          ],
+          [
+            0.6,
+            0.33,
+            0.31
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "name": "fabric-polyhaven-denim-fabric-06",
+    "title": "Denim Fabric 06_Poly Haven",
+    "width": null,
+    "chain": "material_weave/denim",
+    "values": {
+      "material_weave": {
+        "ground.crossings": [
+          238
+        ],
+        "ground.ends": 3,
+        "ground.picks": 3
+      }
+    }
+  },
+  {
+    "name": "fabric-linen-crumpled",
+    "title": "Crumpled Linen Bedding Fabric_13200_Poliigon",
+    "width": 0.3,
+    "chain": "material_weave/linen+material_folds/crumpled",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.8,
+          0.78,
+          0.75
+        ],
+        "warp.yarn.diameter": 0.00026,
+        "warp.pitch": 0.00036,
+        "weft.yarn.color": [
+          0.8,
+          0.78,
+          0.75
+        ],
+        "weft.yarn.diameter": 0.00026,
+        "weft.pitch": 0.00036
+      },
+      "material_folds": {
+        "lines.length": 0.09,
+        "lines.width": 0.006,
+        "lines.depth": 0.0009,
+        "wear": 0.0
+      }
+    }
+  },
+  {
+    "name": "fabric-polyhaven-rough-linen",
+    "title": "Rough Linen_Poly Haven",
+    "width": null,
+    "chain": "material_weave/linen"
+  },
+  {
+    "name": "fabric-polyhaven-velour-velvet",
+    "title": "Velour Velvet_Poly Haven",
+    "width": null,
+    "chain": "material_pile/velvet"
+  },
+  {
+    "name": "fabric-polyhaven-fabric-pattern-05",
+    "title": "Fabric Pattern 05_Poly Haven",
+    "width": 0.5,
+    "chain": "material_weave/linen",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.36,
+          0.36,
+          0.26
+        ],
+        "warp.yarn.diameter": 0.00105,
+        "warp.yarn.plies": 2,
+        "warp.pitch": 0.0016,
+        "warp.sett.dyes": [
+          1,
+          2
+        ],
+        "warp.sett.counts": [
+          96,
+          8
+        ],
+        "warp.sett.runs": 2,
+        "warp.sett.mirrored": 0,
+        "warp.yarn.slubs": 1.0,
+        "weft.yarn.color": [
+          0.36,
+          0.36,
+          0.26
+        ],
+        "weft.yarn.diameter": 0.00105,
+        "weft.yarn.plies": 2,
+        "weft.pitch": 0.0016,
+        "weft.sett.dyes": [
+          1,
+          2
+        ],
+        "weft.sett.counts": [
+          96,
+          8
+        ],
+        "weft.sett.runs": 2,
+        "weft.sett.mirrored": 0,
+        "weft.yarn.slubs": 1.0,
+        "dyes": [
+          [
+            0.36,
+            0.36,
+            0.26
+          ],
+          [
+            0.03,
+            0.13,
+            0.075
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "name": "fabric-polyhaven-floral-jacquard",
+    "title": "Floral Jacquard_Poly Haven",
+    "width": 0.2529498182468769,
+    "chain": "material_weave/damask",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.05,
+          0.05,
+          0.06
+        ],
+        "weft.yarn.color": [
+          0.075,
+          0.075,
+          0.088
+        ],
+        "warp.yarn.fiber.roughness": 0.35,
+        "weft.yarn.fiber.roughness": 0.35,
+        "figure.extent": [
+          0.063,
+          0.063
+        ],
+        "rise": 0.05
+      }
+    },
+    "missing": "A drawing finer than 64 by 64 places, which a figure read from an image would give"
+  },
+  {
+    "name": "fabric-polyhaven-gingham-check",
+    "title": "Gingham Check_Poly Haven",
+    "width": 0.2836512307368927,
+    "chain": "material_weave/gingham",
+    "values": {
+      "material_weave": {
+        "warp.sett.counts": [
+          56,
+          56
+        ],
+        "weft.sett.counts": [
+          44,
+          44
+        ]
+      }
+    }
+  },
+  {
+    "name": "fabric-substance-lehenga-fabric",
+    "title": "Lehenga Fabric_Substance",
+    "width": null,
+    "chain": "material_weave/satin+material_embroidery/satin_stitch+material_sequins/gold",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.13,
+          0.006,
+          0.006
+        ],
+        "weft.yarn.color": [
+          0.13,
+          0.006,
+          0.006
+        ]
+      },
+      "material_embroidery": {
+        "yarn.color": [
+          0.66,
+          0.42,
+          0.17
+        ],
+        "figure.extent": [
+          0.09,
+          0.11
+        ]
+      },
+      "material_sequins": {
+        "radius": 0.0013,
+        "pitch": [
+          0.0024,
+          0.0014
+        ],
+        "figure.rows": [
+          0,
+          0,
+          2147483648,
+          4026531840,
+          4160749568,
+          4227858432,
+          503316480,
+          234881024,
+          234881024,
+          251658240,
+          251658240,
+          234881024,
+          234881024,
+          503316480,
+          4227858432,
+          4160749568,
+          4026531840,
+          2147483648,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          4294967295,
+          4294967295,
+          4294967295,
+          4294967295,
+          4294967295
+        ],
+        "figure.extent": [
+          0.09,
+          0.22
+        ]
+      }
+    },
+    "missing": "Borders of several motifs one beside the other, a drawing being one motif repeated"
+  },
+  {
+    "name": "fabric-polyhaven-quatrefoil-jacquard-fabric",
+    "title": "Quatrefoil Jacquard Fabric_Poly Haven",
+    "width": null,
+    "chain": "material_weave/damask",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.33,
+          0.006,
+          0.018
+        ],
+        "weft.yarn.color": [
+          0.33,
+          0.006,
+          0.018
+        ],
+        "figure.rows": [
+          3145791,
+          7340095,
+          7340095,
+          7340063,
+          14680095,
+          14680071,
+          29360128,
+          62914560,
+          260046848,
+          2130706432,
+          4227858432,
+          4026531840,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          15,
+          63,
+          254,
+          496,
+          960,
+          896,
+          3758098176,
+          4160751360,
+          4160753152,
+          4227862016,
+          4227862016,
+          4227861504
+        ],
+        "figure.extent": [
+          0.017,
+          0.017
+        ],
+        "rise": 0.14
+      }
+    }
+  },
+  {
+    "name": "fabric-plaid-cotton",
+    "title": "Woven Cotton Plaid Fabric, Green_13577_Poliigon",
+    "width": 0.4,
+    "chain": "material_weave/canvas",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.66,
+          0.65,
+          0.6
+        ],
+        "warp.yarn.diameter": 0.00075,
+        "warp.yarn.plies": 2,
+        "warp.pitch": 0.00105,
+        "warp.sett.dyes": [
+          1,
+          3,
+          2,
+          4,
+          2,
+          3
+        ],
+        "warp.sett.counts": [
+          26,
+          6,
+          18,
+          2,
+          18,
+          6
+        ],
+        "warp.sett.runs": 6,
+        "warp.sett.mirrored": 0,
+        "warp.squeeze": 0.25,
+        "weft.yarn.color": [
+          0.66,
+          0.65,
+          0.6
+        ],
+        "weft.yarn.diameter": 0.00075,
+        "weft.yarn.plies": 2,
+        "weft.pitch": 0.00105,
+        "weft.sett.dyes": [
+          1,
+          3,
+          2,
+          4,
+          2,
+          3
+        ],
+        "weft.sett.counts": [
+          26,
+          6,
+          18,
+          2,
+          18,
+          6
+        ],
+        "weft.sett.runs": 6,
+        "weft.sett.mirrored": 0,
+        "weft.squeeze": 0.25,
+        "dyes": [
+          [
+            0.55,
+            0.53,
+            0.47
+          ],
+          [
+            0.74,
+            0.74,
+            0.72
+          ],
+          [
+            0.36,
+            0.4,
+            0.07
+          ],
+          [
+            0.55,
+            0.5,
+            0.16
+          ]
+        ],
+        "ground.crossings": [
+          1609219925,
+          1442753525,
+          4116703935,
+          352386731,
+          22022784,
+          2148860072,
+          10
+        ],
+        "ground.ends": 14,
+        "ground.picks": 14,
+        "rise": 0.12
+      }
+    }
+  },
+  {
+    "name": "fabric-eyelet-lace",
+    "title": "Cotton Eyelet Lace Fabric, White_13072_Poliigon",
+    "width": 0.4,
+    "chain": "material_weave/poplin+material_embroidery/eyelet",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.78,
+          0.77,
+          0.78
+        ],
+        "warp.pitch": 0.00034,
+        "warp.yarn.diameter": 0.00019,
+        "weft.yarn.color": [
+          0.78,
+          0.77,
+          0.78
+        ],
+        "weft.pitch": 0.00034,
+        "weft.yarn.diameter": 0.00019
+      }
+    }
+  },
+  {
+    "name": "fabric-ambientcg-fabric-004",
+    "title": "Fabric 004_ambientCG",
+    "width": null,
+    "chain": "material_composite/twill_carbon",
+    "values": {
+      "material_composite": {
+        "cloth.warp.pitch": 0.01,
+        "cloth.weft.pitch": 0.01,
+        "cloth.warp.yarn.diameter": 0.0018,
+        "cloth.weft.yarn.diameter": 0.0018
+      }
+    }
+  },
+  {
+    "name": "fabric-substance-stretch-polyamide-fabric",
+    "title": "Stretch Polyamide Fabric_Substance",
+    "width": null,
+    "chain": "material_knit/jersey",
+    "values": {
+      "material_knit": {
+        "yarn.color": [
+          0.86,
+          0.56,
+          0.42
+        ],
+        "yarn.blend_share": 0.0,
+        "yarn.fiber.roughness": 0.22,
+        "yarn.fiber.disorder": 0.03,
+        "yarn.diameter": 0.00012,
+        "yarn.looseness": 0.05,
+        "loop.gauge": [
+          0.0004,
+          0.00028
+        ],
+        "hairs.strands.density": 0.0,
+        "hairs.fuzz": 0.05
+      }
+    }
+  },
+  {
+    "name": "fabric-waffle-weave",
+    "title": "Cotton Waffle Weave Fabric, Yellow_13567_Poliigon",
+    "width": 0.4,
+    "chain": "material_weave/waffle",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.42,
+          0.17,
+          0.035
+        ],
+        "warp.yarn.diameter": 0.00125,
+        "warp.pitch": 0.00143,
+        "warp.sett.dyes": [
+          1,
+          2,
+          1
+        ],
+        "warp.sett.counts": [
+          2,
+          6,
+          2
+        ],
+        "warp.sett.runs": 3,
+        "warp.sett.mirrored": 0,
+        "weft.yarn.color": [
+          0.42,
+          0.17,
+          0.035
+        ],
+        "weft.yarn.diameter": 0.00125,
+        "weft.pitch": 0.00143,
+        "weft.sett.dyes": [
+          1,
+          2,
+          1
+        ],
+        "weft.sett.counts": [
+          2,
+          6,
+          2
+        ],
+        "weft.sett.runs": 3,
+        "weft.sett.mirrored": 0,
+        "dyes": [
+          [
+            0.52,
+            0.23,
+            0.045
+          ],
+          [
+            0.1,
+            0.035,
+            0.012
+          ]
+        ],
+        "hairs.strands.density": 0.08,
+        "rise": 0.32
+      }
+    }
+  },
+  {
+    "name": "fabric-polyhaven-terry-cloth",
+    "title": "Terry Cloth_Poly Haven",
+    "width": null,
+    "chain": "material_pile/terry"
+  },
+  {
+    "name": "fabric-polyhaven-waffle-pique-cotton",
+    "title": "Waffle Pique Cotton_Poly Haven",
+    "width": 0.280787176718274,
+    "chain": "material_weave/waffle",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.78,
+          0.35,
+          0.004
+        ],
+        "warp.yarn.diameter": 0.00046,
+        "warp.pitch": 0.0005,
+        "weft.yarn.color": [
+          0.78,
+          0.35,
+          0.004
+        ],
+        "weft.yarn.diameter": 0.00046,
+        "weft.pitch": 0.0005,
+        "ground.crossings": [
+          262656,
+          2178940976,
+          2139426752,
+          4250271530,
+          1431825067,
+          1434102447,
+          1609214965,
+          4280975317,
+          3229743184,
+          393219,
+          0
+        ],
+        "ground.ends": 18,
+        "ground.picks": 18,
+        "rise": 0.14
+      }
+    }
+  },
+  {
+    "name": "fabric-substance-cotton-tricotine-weave-front-side",
+    "title": "Cotton Tricotine Weave Front Side_Substance",
+    "width": null,
+    "chain": "material_weave/canvas",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.7,
+          0.61,
+          0.5
+        ],
+        "weft.yarn.color": [
+          0.7,
+          0.61,
+          0.5
+        ],
+        "warp.yarn.diameter": 0.00036,
+        "warp.pitch": 0.00036,
+        "weft.yarn.diameter": 0.0003,
+        "weft.pitch": 0.00042,
+        "ground.crossings": [
+          14342987
+        ],
+        "ground.ends": 5,
+        "ground.picks": 5,
+        "rise": 0.08
+      }
+    }
+  },
+  {
+    "name": "fabric-ambientcg-fabric-061",
+    "title": "Fabric 061_ambientCG",
+    "width": null,
+    "chain": "material_weave/basket"
+  },
+  {
+    "name": "fabric-polyhaven-hessian-380",
+    "title": "Hessian 380_Poly Haven",
+    "width": null,
+    "chain": "material_weave/hessian"
+  },
+  {
+    "name": "fabric-jute",
+    "title": "Jute Fabric_Textures",
+    "width": 0.3,
+    "chain": "material_weave/hessian",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.27,
+          0.18,
+          0.12
+        ],
+        "warp.yarn.blend": [
+          0.36,
+          0.25,
+          0.17
+        ],
+        "warp.yarn.looseness": 0.8,
+        "warp.yarn.diameter": 0.0015,
+        "warp.pitch": 0.0031,
+        "weft.yarn.color": [
+          0.27,
+          0.18,
+          0.12
+        ],
+        "weft.yarn.blend": [
+          0.36,
+          0.25,
+          0.17
+        ],
+        "weft.yarn.looseness": 0.8,
+        "weft.yarn.diameter": 0.0015,
+        "weft.pitch": 0.0031,
+        "hairs.strands.density": 0.35,
+        "hairs.fuzz": 0.3
+      }
+    }
+  },
+  {
+    "name": "fabric-corduroy",
+    "title": "Pleated Corduroy Fabric, Maroon_13075_Poliigon",
+    "width": 0.4,
+    "chain": "material_pile/corduroy",
+    "values": {
+      "material_pile": {
+        "yarn.color": [
+          0.055,
+          0.028,
+          0.034
+        ],
+        "yarn.blend": [
+          0.1,
+          0.04,
+          0.09
+        ],
+        "yarn.blend_share": 0.25,
+        "yarn.diameter": 0.00034,
+        "tufts.pitch": [
+          0.00032,
+          0.00034
+        ],
+        "nap.length": 0.0022,
+        "wales.width": 0.005,
+        "wales.valley": 0.38,
+        "backing": [
+          0.012,
+          0.007,
+          0.008
+        ]
+      }
+    }
+  },
+  {
+    "name": "fabric-polyhaven-ribbed-corduroy",
+    "title": "Ribbed Corduroy_Poly Haven",
+    "width": 0.2664041751752189,
+    "chain": "material_pile/corduroy",
+    "values": {
+      "material_pile": {
+        "yarn.color": [
+          0.36,
+          0.4,
+          0.3
+        ],
+        "nap.length": 0.0009,
+        "wales.width": 0.00165,
+        "wales.valley": 0.25,
+        "backing": [
+          0.2,
+          0.23,
+          0.17
+        ]
+      }
+    }
+  },
+  {
+    "name": "fabric-canvas",
+    "title": "Rough Canvas Fabric, White_13181_Poliigon",
+    "width": 0.4,
+    "chain": "material_weave/canvas",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.8,
+          0.79,
+          0.77
+        ],
+        "weft.yarn.color": [
+          0.8,
+          0.79,
+          0.77
+        ]
+      }
+    }
+  },
+  {
+    "name": "fabric-woven-ochre",
+    "title": "Woven Ochre Fabric Upholstery, Orange_13433_Poliigon",
+    "width": 0.4,
+    "chain": "material_weave/canvas",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.5,
+          0.17,
+          0.045
+        ],
+        "warp.yarn.plies": 3,
+        "weft.yarn.color": [
+          0.5,
+          0.17,
+          0.045
+        ],
+        "weft.yarn.plies": 3,
+        "warp.yarn.diameter": 0.0014,
+        "warp.pitch": 0.0037,
+        "warp.sett.dyes": [
+          0
+        ],
+        "warp.sett.counts": [
+          1
+        ],
+        "warp.sett.runs": 1,
+        "warp.sett.mirrored": 0,
+        "weft.yarn.diameter": 0.0015,
+        "weft.pitch": 0.0021,
+        "weft.sett.dyes": [
+          0,
+          1
+        ],
+        "weft.sett.counts": [
+          1,
+          1
+        ],
+        "weft.sett.runs": 2,
+        "weft.sett.mirrored": 0,
+        "dyes": [
+          [
+            0.62,
+            0.5,
+            0.31
+          ]
+        ],
+        "ground.crossings": [
+          9
+        ],
+        "ground.ends": 2,
+        "ground.picks": 2,
+        "hairs.strands.density": 0.02
+      }
+    }
+  },
+  {
+    "name": "fabric-cable-knit",
+    "title": "Cable Knit Fabric_13559_Poliigon",
+    "width": 0.4,
+    "chain": "material_knit/cable",
+    "values": {
+      "material_knit": {
+        "yarn.color": [
+          0.14,
+          0.36,
+          0.17
+        ]
+      }
+    }
+  },
+  {
+    "name": "fabric-polyhaven-faux-fur-geometric",
+    "title": "Faux Fur Geometric_Poly Haven",
+    "width": 0.3019999563694,
+    "chain": "material_pile/sheared_fur"
+  },
+  {
+    "name": "fabric-knitted-blanket",
+    "title": "Knitted Blanket_Textures",
+    "width": 0.22,
+    "chain": "material_knit/purl",
+    "values": {
+      "material_knit": {
+        "yarn.color": [
+          0.55,
+          0.55,
+          0.55
+        ],
+        "yarn.diameter": 0.0013,
+        "loop.gauge": [
+          0.0026,
+          0.0021
+        ],
+        "chart.purls": [
+          12,
+          12,
+          3,
+          3
+        ],
+        "chart.wales": 4,
+        "chart.courses": 4
+      }
+    }
+  },
+  {
+    "name": "fabric-polyhaven-knitted-fleece",
+    "title": "Knitted Fleece_Poly Haven",
+    "width": 0.26635669526830075,
+    "chain": "material_knit/jersey",
+    "values": {
+      "material_knit": {
+        "yarn.color": [
+          0.13,
+          0.105,
+          0.073
+        ],
+        "yarn.blend_share": 0.0,
+        "yarn.diameter": 0.00075,
+        "yarn.looseness": 0.5,
+        "loop.gauge": [
+          0.0021,
+          0.0016
+        ],
+        "hairs.strands.density": 0.03,
+        "hairs.fuzz": 0.25
+      }
+    }
+  },
+  {
+    "name": "fabric-polyhaven-polar-fleece",
+    "title": "Polar Fleece_Poly Haven",
+    "width": null,
+    "chain": "material_pile/boucle",
+    "values": {
+      "material_pile": {
+        "yarn.color": [
+          0.74,
+          0.5,
+          0.29
+        ],
+        "yarn.diameter": 0.0004,
+        "yarn.looseness": 0.75,
+        "tufts.pitch": [
+          0.00055,
+          0.00055
+        ],
+        "tufts.looped": 1.0,
+        "tufts.bow": 1.4,
+        "tufts.reach": 2.0,
+        "nap.length": 0.0014,
+        "nap.clump": 0.0035,
+        "nap.disorder": 1.1,
+        "nap.hollow": 0.12,
+        "backing": [
+          0.55,
+          0.36,
+          0.2
+        ],
+        "hairs.strands.density": 0.3
+      }
+    }
+  },
+  {
+    "name": "fabric-polyhaven-poly-wool-herringbone",
+    "title": "Poly Wool Herringbone_Poly Haven",
+    "width": null,
+    "chain": "material_weave/herringbone"
+  },
+  {
+    "name": "fabric-wool-speckled",
+    "title": "Speckled Knit Wool Fabric, Black_13579_Poliigon",
+    "width": 0.4,
+    "chain": "material_weave/donegal",
+    "values": {
+      "material_weave": {
+        "warp.yarn.diameter": 0.0019,
+        "warp.yarn.slub_length": 0.006,
+        "warp.yarn.slubs": 9.0,
+        "warp.pitch": 0.0021,
+        "weft.yarn.diameter": 0.0019,
+        "weft.yarn.slub_length": 0.006,
+        "weft.yarn.slubs": 9.0,
+        "weft.pitch": 0.0021
+      }
+    }
+  }
+]

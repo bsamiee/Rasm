@@ -1,0 +1,49 @@
+[
+  {
+    "name": "snow-dirty",
+    "title": "Dirty Snow_12001_Poliigon",
+    "width": 2.5,
+    "chain": "material_snow/melting"
+  },
+  {
+    "name": "snow-footprints-cracked",
+    "title": "Footprints On Cracked Snow_11994_Poliigon",
+    "width": 2.5,
+    "chain": "material_snow/trodden"
+  },
+  {
+    "name": "snow-fresh-scan",
+    "title": "Fresh Snow_Textures",
+    "width": 2.5,
+    "chain": "material_snow/drifted"
+  },
+  {
+    "name": "snow-fresh-thick",
+    "title": "Fresh Thick Snow_11632_Poliigon",
+    "width": 2.5,
+    "chain": "material_snow/fresh"
+  },
+  {
+    "name": "snow-ambientcg-snow-006",
+    "title": "Snow 006_ambientCG",
+    "width": null,
+    "chain": "material_snow/drifted"
+  },
+  {
+    "name": "snow-polyhaven-snow-02",
+    "title": "Snow 02_Poly Haven",
+    "width": null,
+    "chain": "material_snow/trodden",
+    "values": {
+      "material_snow": {
+        "bed.treads.share": 0.12
+      }
+    }
+  },
+  {
+    "name": "snow-tire-marks",
+    "title": "Tire Marks On Single Lane Snow_11804_Poliigon",
+    "width": 2.5,
+    "chain": "material_snow/driven"
+  }
+]

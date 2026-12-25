@@ -1,0 +1,225 @@
+[
+  {
+    "name": "paper-ambientcg-cardboard-002",
+    "title": "Cardboard 002_ambientCG",
+    "width": null,
+    "chain": "material_paper/kraft",
+    "values": {
+      "material_paper": {
+        "color": [
+          0.495,
+          0.279,
+          0.074
+        ],
+        "mold.laid": 0.0034,
+        "mold.wire": 0.003,
+        "mold.mark": 0.00012,
+        "mold.direction": 1.5708,
+        "thickness": 0.0012,
+        "translucency": 0.0,
+        "formation": 0.12,
+        "floc": 0.03,
+        "mottle": 0.14
+      }
+    }
+  },
+  {
+    "name": "paper-corrugated-cardboard",
+    "title": "Corrugated Paper Cardboard_13202_Poliigon",
+    "width": 0.4,
+    "chain": "material_paper/kraft",
+    "values": {
+      "material_paper": {
+        "color": [
+          0.265,
+          0.152,
+          0.064
+        ],
+        "mold.laid": 0.0078,
+        "mold.wire": 0.0062,
+        "mold.mark": 0.00016,
+        "mold.direction": 1.5708,
+        "thickness": 0.004,
+        "translucency": 0.0,
+        "formation": 0.1,
+        "floc": 0.002,
+        "tooth": 0.000012,
+        "mottle": 0.08
+      }
+    }
+  },
+  {
+    "name": "paper-cotton-canvas",
+    "title": "Natural Cotton Canvas Paper_13183_Poliigon",
+    "width": 0.4,
+    "chain": "material_weave/canvas",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.61,
+          0.538,
+          0.47
+        ],
+        "weft.yarn.color": [
+          0.61,
+          0.538,
+          0.47
+        ],
+        "warp.yarn.unevenness": 0.22,
+        "weft.yarn.unevenness": 0.25,
+        "warp.yarn.slubs": 4.0,
+        "warp.yarn.slub_length": 0.012,
+        "warp.yarn.slub_swell": 0.5,
+        "warp.compression": 0.5,
+        "weft.compression": 0.5
+      }
+    }
+  },
+  {
+    "name": "paper-ambientcg-paper-001",
+    "title": "Paper 001_ambientCG",
+    "width": null,
+    "chain": "material_paper/watercolor",
+    "values": {
+      "material_paper": {
+        "color": [
+          0.909,
+          0.9,
+          0.885
+        ],
+        "tooth": 0.00007,
+        "felt": 0.0011
+      }
+    }
+  },
+  {
+    "name": "paper-lokta",
+    "title": "Raw Nepalese Lokta Paper_10072_Poliigon",
+    "width": 0.3,
+    "chain": "material_paper/tissue+material_hairs/lint+material_crumpling/smoothed_paper",
+    "values": {
+      "material_paper": {
+        "color": [
+          0.8,
+          0.8,
+          0.8
+        ],
+        "formation": 0.3,
+        "floc": 0.012,
+        "translucency": 0.2
+      },
+      "material_hairs": {
+        "strands.length": 0.022,
+        "strands.length_spread": 0.8,
+        "strands.width": 0.00022,
+        "strands.width_spread": 0.5,
+        "strands.depth": 0.00007,
+        "strands.curvature_spread": 160.0,
+        "strands.orientation_spread": 3.1416,
+        "strands.density": 0.16,
+        "strands.density_spread": 0.8,
+        "strands.taper": 0.3,
+        "strands.seed": 11,
+        "color": [
+          0.9,
+          0.9,
+          0.89
+        ],
+        "paling": 1.0,
+        "curl": 120.0,
+        "lift": 0.0,
+        "fuzz": 0.0
+      },
+      "material_crumpling": {
+        "tilt": 0.05,
+        "cracking": 0.0
+      }
+    }
+  },
+  {
+    "name": "paper-mulberry-fibre",
+    "title": "Thai Unryu Mulberry Paper Festival, White_10073_Poliigon",
+    "width": 0.3,
+    "chain": "material_paper/tissue+material_hairs/lint+material_hairs/lint+material_hairs/lint",
+    "values": {
+      "material_paper": {
+        "color": [
+          0.785,
+          0.776,
+          0.773
+        ],
+        "formation": 0.22,
+        "floc": 0.01,
+        "translucency": 0.2
+      },
+      "material_hairs": [
+        {
+          "strands.length": 0.02,
+          "strands.length_spread": 0.8,
+          "strands.width": 0.00016,
+          "strands.width_spread": 0.5,
+          "strands.depth": 0.00003,
+          "strands.curvature_spread": 160.0,
+          "strands.orientation_spread": 3.1416,
+          "strands.density": 0.1,
+          "strands.density_spread": 0.8,
+          "strands.taper": 0.3,
+          "strands.seed": 11,
+          "color": [
+            0.9,
+            0.9,
+            0.88
+          ],
+          "paling": 1.0,
+          "curl": 120.0,
+          "lift": 0.0,
+          "fuzz": 0.0
+        },
+        {
+          "strands.length": 0.013,
+          "strands.length_spread": 0.8,
+          "strands.width": 0.00016,
+          "strands.width_spread": 0.5,
+          "strands.depth": 0.00003,
+          "strands.curvature_spread": 160.0,
+          "strands.orientation_spread": 3.1416,
+          "strands.density": 0.012,
+          "strands.density_spread": 0.8,
+          "strands.taper": 0.3,
+          "strands.seed": 12,
+          "color": [
+            0.5,
+            0.07,
+            0.05
+          ],
+          "paling": 1.0,
+          "curl": 120.0,
+          "lift": 0.0,
+          "fuzz": 0.0
+        },
+        {
+          "strands.length": 0.013,
+          "strands.length_spread": 0.8,
+          "strands.width": 0.00016,
+          "strands.width_spread": 0.5,
+          "strands.depth": 0.00003,
+          "strands.curvature_spread": 160.0,
+          "strands.orientation_spread": 3.1416,
+          "strands.density": 0.012,
+          "strands.density_spread": 0.8,
+          "strands.taper": 0.3,
+          "strands.seed": 13,
+          "color": [
+            0.03,
+            0.045,
+            0.05
+          ],
+          "paling": 1.0,
+          "curl": 120.0,
+          "lift": 0.0,
+          "fuzz": 0.0
+        }
+      ]
+    }
+  }
+]

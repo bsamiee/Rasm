@@ -1,0 +1,110 @@
+[
+  {
+    "name": "metal-substance-aluminium-close-cell-foam",
+    "title": "Aluminium Close Cell Foam_Substance",
+    "width": 0.05,
+    "chain": "material_alloy/aluminum+material_finish/bead_blasted+material_foaming/closed_cell_metal"
+  },
+  {
+    "name": "metal-ambientcg-metal-046b",
+    "title": "Metal 046B_ambientCG",
+    "width": 0.5,
+    "chain": "material_treated_metal/hot_rolled_steel"
+  },
+  {
+    "name": "metal-substance-cross-brushed-copper",
+    "title": "Cross Brushed Copper_Substance",
+    "width": 1.0,
+    "chain": "material_metal/crosshatched_copper"
+  },
+  {
+    "name": "metal-polyhaven-corrugated-iron",
+    "title": "Corrugated Iron_Poly Haven",
+    "width": 1.1200000047683716,
+    "chain": "material_profile/corrugated+material_alloy/zinc+material_finish/rolled+material_corrosion/white_rust"
+  },
+  {
+    "name": "metal-polyhaven-blue-metal-plate",
+    "title": "Blue Metal Plate_Poly Haven",
+    "width": 2.5,
+    "chain": "material_profile/lapped_plates+material_treated_metal/painted_plate"
+  },
+  {
+    "name": "metal-ambientcg-painted-metal-004",
+    "title": "Painted Metal 004_ambientCG",
+    "width": 0.5,
+    "chain": "material_treated_metal/scratched_red"
+  },
+  {
+    "name": "metal-ambientcg-chainmail-004",
+    "title": "Chainmail 004_ambientCG",
+    "width": 0.15,
+    "chain": "material_mail/riveted+material_alloy/chromium+material_finish/scuffed+material_tarnish/straw{thickness=0.00000004}+material_corrosion/flash_rust{age=0.02}"
+  },
+  {
+    "name": "metal-polyhaven-metal-grate-rusty",
+    "title": "Metal Grate Rusty_Poly Haven",
+    "width": 0.5,
+    "chain": "material_stamping/tread_grate+material_alloy/carbon_steel+material_finish/rolled+material_corrosion/pitted_rust"
+  },
+  {
+    "name": "metal-polyhaven-green-metal-rust",
+    "title": "Green Metal Rust_Poly Haven",
+    "width": 1.0,
+    "chain": "material_painted_metal/peeling_steel"
+  },
+  {
+    "name": "metal-ambientcg-rust-004",
+    "title": "Rust 004_ambientCG",
+    "width": 0.4,
+    "chain": "material_alloy/carbon_steel+material_finish/rolled+material_corrosion/pitted_rust"
+  },
+  {
+    "name": "metal-polyhaven-rust-coarse-01",
+    "title": "Rust Coarse 01_Poly Haven",
+    "width": 2.1999998092651367,
+    "chain": "material_alloy/carbon_steel+material_finish/rolled+material_corrosion/weathering_steel_10_years"
+  },
+  {
+    "name": "metal-ambientcg-diamond-plate-008c",
+    "title": "Diamond Plate 008C_ambientCG",
+    "width": 0.4,
+    "chain": "material_stamping/teardrop+material_treated_metal/hot_rolled_steel"
+  },
+  {
+    "name": "metal-substance-battered-nickel",
+    "title": "Battered Nickel_Substance",
+    "width": 1.0,
+    "chain": "material_dents/battered+material_alloy/nickel+material_finish/grit_blasted"
+  },
+  {
+    "name": "metal-ambientcg-foil-002",
+    "title": "Foil 002_ambientCG",
+    "width": 0.3,
+    "chain": "material_alloy/gold+material_finish/mirror+material_crumpling/foil"
+  },
+  {
+    "name": "metal-ambientcg-metal-009",
+    "title": "Metal 009_ambientCG",
+    "width": 0.3,
+    "chain": "material_alloy/stainless_steel+material_finish/satin+material_tarnish/straw"
+  },
+  {
+    "name": "metal-ambientcg-metal-032",
+    "title": "Metal 032_ambientCG",
+    "width": 0.3,
+    "chain": "material_alloy/carbon_steel+material_finish/satin+material_tarnish/blued"
+  },
+  {
+    "name": "metal-polyhaven-metal-plate",
+    "title": "Metal Plate_Poly Haven",
+    "width": 0.5,
+    "chain": "material_stamping/teardrop+material_painted_metal/peeling_steel+material_dust/household"
+  },
+  {
+    "name": "metal-substance-random-brushed-titanium",
+    "title": "Random Brushed Titanium_Substance",
+    "width": 1.0,
+    "chain": "material_metal/angel_hair_titanium"
+  }
+]

@@ -177,7 +177,8 @@ async def asked[T: msgspec.Struct](judge: Judge, kit: Kit, stage: str, prompt: s
     for name, source in {**files, DOCUMENT.name: Path(str(DOCUMENT))}.items():
         (room / name).exists() or os.link(source, room / name)
     (room / f"{form.__name__}.json").write_bytes(schema(form))
-    line = command(judge, prompt, room / f"{form.__name__}.json", tuple(room / name for name in files), room / f"{judge}.json")
+    written = stored.with_suffix(".out")
+    line = command(judge, prompt, room / f"{form.__name__}.json", tuple(room / name for name in files), written)
     async with limiter:
         with anyio.move_on_after(PATIENCE) as scope:
             run = await anyio.run_process(line, cwd=room, check=False, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -185,7 +186,7 @@ async def asked[T: msgspec.Struct](judge: Judge, kit: Kit, stage: str, prompt: s
         return Error(Fault.of(Reason.FAILED, f"{judge} on {kit.subject}", f"no answer in {PATIENCE:.0f} s"))
     if run.returncode:
         return Error(Fault.of(Reason.FAILED, f"{judge} on {kit.subject}", run.stderr.decode(errors="replace")[-400:]))
-    found = catch(structured, exception=(msgspec.DecodeError, OSError))(judge, run.stdout, room / f"{judge}.json").bind(decode).map_error(partial(Fault.of, Reason.INVALID, f"answer of {judge} on {kit.subject}"))
+    found = catch(structured, exception=(msgspec.DecodeError, OSError))(judge, run.stdout, written).bind(decode).map_error(partial(Fault.of, Reason.INVALID, f"answer of {judge} on {kit.subject}"))
     return found.map(lambda answer: (stored.write_bytes(msgspec.json.encode(answer)), answer)[1])
 
 

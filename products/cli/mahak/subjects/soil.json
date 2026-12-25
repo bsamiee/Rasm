@@ -1,0 +1,26 @@
+[
+  {
+    "name": "soil-cracked-clay-wet",
+    "title": "Cracked Clay Ground_12358_Poliigon",
+    "width": 2.5,
+    "chain": "material_soil/drying_clay"
+  },
+  {
+    "name": "soil-cracked-playa",
+    "title": "Cracked Clay Playa Dry Lakebed Ground_12355_Poliigon",
+    "width": 2.5,
+    "chain": "material_soil/playa"
+  },
+  {
+    "name": "soil-laterite-topsoil",
+    "title": "Loose Laterite Topsoil, Red Brown_11117_Poliigon",
+    "width": 2.5,
+    "chain": "material_soil/laterite"
+  },
+  {
+    "name": "soil-mixed-loose",
+    "title": "Loose Mixed Soil And Crushed Aggregate Earth, Brown_11789_Poliigon",
+    "width": 2.5,
+    "chain": "material_soil/loose_earth"
+  }
+]

@@ -1,0 +1,445 @@
+[
+  {
+    "name": "plaster-polyhaven-beige-wall-001",
+    "title": "Beige Wall 001_Poly Haven",
+    "width": null,
+    "chain": "material_drywall/painted",
+    "values": {
+      "material_drywall": {
+        "paint.color": [
+          0.34,
+          0.262,
+          0.189
+        ],
+        "paint.roughness": 0.62,
+        "stipple": 0.00006,
+        "fixings": [
+          0.0,
+          0.0
+        ],
+        "compound.relief": 0.0,
+        "flashing": 0.0
+      }
+    }
+  },
+  {
+    "name": "plaster-troweled-yellow",
+    "title": "Painted Troweled Plaster Wall, Yellow_12521_Poliigon",
+    "width": 2.5,
+    "chain": "material_plaster/skip_trowel",
+    "values": {
+      "material_plaster": {
+        "undercoat.mix.color": [
+          0.7138,
+          0.5181,
+          0.2678
+        ],
+        "undercoat.mix.sand.color": [
+          0.9009,
+          0.6539,
+          0.338
+        ],
+        "undercoat.mix.sand.dark": [
+          0.3465,
+          0.2515,
+          0.13
+        ],
+        "top.mix.color": [
+          0.7138,
+          0.5181,
+          0.2678
+        ],
+        "top.mix.sand.color": [
+          0.9009,
+          0.6539,
+          0.338
+        ],
+        "top.mix.sand.dark": [
+          0.3465,
+          0.2515,
+          0.13
+        ],
+        "top.mix.sand.share": 0.0,
+        "top.mix.relief": 0.0012,
+        "top.mix.pitch": 0.25,
+        "top.thickness": 0.006,
+        "top.struck": 0.005,
+        "top.tear": 0.003,
+        "top.tool.bead": 0.0025,
+        "top.tool.missed": 0.0
+      }
+    }
+  },
+  {
+    "name": "plaster-striated-white",
+    "title": "Striated Plaster Wall, White_12874_Poliigon",
+    "width": 2.5,
+    "chain": "material_plaster/dragged_stucco",
+    "values": {
+      "material_plaster": {
+        "undercoat.mix.color": [
+          0.412,
+          0.3553,
+          0.2781
+        ],
+        "undercoat.mix.sand.color": [
+          0.52,
+          0.4485,
+          0.351
+        ],
+        "undercoat.mix.sand.dark": [
+          0.2,
+          0.1725,
+          0.135
+        ],
+        "top.mix.color": [
+          0.5562,
+          0.4944,
+          0.4017
+        ],
+        "top.mix.sand.color": [
+          0.702,
+          0.624,
+          0.507
+        ],
+        "top.mix.sand.dark": [
+          0.27,
+          0.24,
+          0.195
+        ],
+        "top.struck": 0.0026,
+        "top.thickness": 0.0035
+      }
+    }
+  },
+  {
+    "name": "plaster-polyhaven-cracked-concrete-wall",
+    "title": "Cracked Concrete Wall_Poly Haven",
+    "width": null,
+    "chain": "material_concrete/worn+material_paint/peeling_plaster+material_fractures/hairlines",
+    "values": {
+      "material_concrete": {
+        "paste.cement.color": [
+          0.636,
+          0.5512,
+          0.4346
+        ],
+        "paste.shade": [
+          0.45,
+          0.39,
+          0.3075
+        ],
+        "dressing.share": 0.55,
+        "dressing.patch": 0.16,
+        "dressing.depth": 0.006,
+        "dressing.relief": 0.005,
+        "dressing.pitch": 0.04,
+        "dressing.persistence": 0.62,
+        "dressing.exposure.recess": 0.001,
+        "dressing.fray": 0.3
+      },
+      "material_fractures": {
+        "across": 0.2,
+        "along": 0.3,
+        "aperture": 0.0015,
+        "share": 0.5
+      },
+      "material_paint": {
+        "color.film.thickness": 0.0018
+      }
+    }
+  },
+  {
+    "name": "plaster-peeling-paint",
+    "title": "Peeling Painted Plaster, White_12243_Poliigon",
+    "width": 2.5,
+    "chain": "material_plaster/sand_float+material_paint/peeling_plaster"
+  },
+  {
+    "name": "plaster-ambientcg-painted-plaster-017",
+    "title": "Painted Plaster 017_ambientCG",
+    "width": null,
+    "chain": "material_plaster/stucco_fine",
+    "values": {
+      "material_plaster": {
+        "undercoat.mix.color": [
+          0.5315,
+          0.5377,
+          0.515
+        ],
+        "undercoat.mix.sand.color": [
+          0.6708,
+          0.6786,
+          0.65
+        ],
+        "undercoat.mix.sand.dark": [
+          0.258,
+          0.261,
+          0.25
+        ],
+        "top.mix.color": [
+          0.53,
+          0.535,
+          0.515
+        ],
+        "top.mix.grit.size": 0.009,
+        "top.mix.roughness": 0.55,
+        "top.struck": 0.0012
+      }
+    }
+  },
+  {
+    "name": "plaster-polyhaven-painted-plaster-wall",
+    "title": "Painted Plaster Wall_Poly Haven",
+    "width": null,
+    "chain": "material_plaster/sand_float",
+    "values": {
+      "material_plaster": {
+        "undercoat.mix.color": [
+          0.4192,
+          0.378,
+          0.3615
+        ],
+        "undercoat.mix.sand.color": [
+          0.5291,
+          0.4771,
+          0.4563
+        ],
+        "undercoat.mix.sand.dark": [
+          0.2035,
+          0.1835,
+          0.1755
+        ],
+        "undercoat.mix.mottle": 0.1,
+        "undercoat.mix.patch": 0.35
+      }
+    }
+  },
+  {
+    "name": "plaster-painted-blue",
+    "title": "Painted Plaster, Blue Grey_12522_Poliigon",
+    "width": 2.5,
+    "chain": "material_plaster/gypsum_skim",
+    "values": {
+      "material_plaster": {
+        "undercoat.mix.color": [
+          0.0927,
+          0.1597,
+          0.242
+        ],
+        "undercoat.mix.sand.color": [
+          0.117,
+          0.2015,
+          0.3055
+        ],
+        "undercoat.mix.sand.dark": [
+          0.045,
+          0.0775,
+          0.1175
+        ],
+        "top.mix.color": [
+          0.1318,
+          0.206,
+          0.2915
+        ],
+        "top.mix.sand.color": [
+          0.1664,
+          0.26,
+          0.3679
+        ],
+        "top.mix.sand.dark": [
+          0.064,
+          0.1,
+          0.1415
+        ],
+        "top.mix.mottle": 0.08,
+        "top.mix.patch": 0.3,
+        "top.mix.roughness": 0.76,
+        "top.mix.relief": 0.0009,
+        "top.mix.pitch": 0.35,
+        "top.mix.persistence": 0.6,
+        "top.mix.seed": 71,
+        "top.thickness": 0.0012,
+        "top.tool": {
+          "pass": [
+            0.45,
+            0.25
+          ],
+          "overlap": 0.3,
+          "swing": 3.1416,
+          "bow": 4.0,
+          "feather": 0.03,
+          "load": 0.35,
+          "missed": 0.06,
+          "seed": 72
+        }
+      }
+    }
+  },
+  {
+    "name": "plaster-dragged-stucco",
+    "title": "Dragged Stucco Plaster Wall, Sage Green_12872_Poliigon",
+    "width": 2.5,
+    "chain": "material_plaster/dragged_stucco",
+    "values": {
+      "material_plaster": {
+        "undercoat.mix.color": [
+          0.1442,
+          0.1318,
+          0.0999
+        ],
+        "undercoat.mix.sand.color": [
+          0.182,
+          0.1664,
+          0.1261
+        ],
+        "undercoat.mix.sand.dark": [
+          0.07,
+          0.064,
+          0.0485
+        ],
+        "top.mix.color": [
+          0.1627,
+          0.1493,
+          0.1133
+        ],
+        "top.mix.sand.color": [
+          0.2054,
+          0.1885,
+          0.143
+        ],
+        "top.mix.sand.dark": [
+          0.079,
+          0.0725,
+          0.055
+        ],
+        "top.mix.sand.size": 0.0015,
+        "top.struck": 0.0014,
+        "top.thickness": 0.0025
+      }
+    }
+  },
+  {
+    "name": "plaster-rough-cast",
+    "title": "Rough Cast Plaster, Off White_12514_Poliigon",
+    "width": 2.5,
+    "chain": "material_plaster/rough_cast",
+    "values": {
+      "material_plaster": {
+        "top.mix.color": [
+          0.479,
+          0.4511,
+          0.4305
+        ],
+        "top.mix.sand.color": [
+          0.6045,
+          0.5694,
+          0.5434
+        ],
+        "top.mix.sand.dark": [
+          0.2325,
+          0.219,
+          0.209
+        ],
+        "top.mix.grit.size": 0.011
+      }
+    }
+  },
+  {
+    "name": "plaster-skip-trowel",
+    "title": "Swirled Skip Trowel Stucco Wall, Golden Yellow_12215_Poliigon",
+    "width": 2.5,
+    "chain": "material_plaster/skip_trowel",
+    "values": {
+      "material_plaster": {
+        "undercoat.mix.color": [
+          0.6365,
+          0.4697,
+          0.2513
+        ],
+        "undercoat.mix.sand.color": [
+          0.8034,
+          0.5928,
+          0.3172
+        ],
+        "undercoat.mix.sand.dark": [
+          0.309,
+          0.228,
+          0.122
+        ],
+        "top.mix.color": [
+          0.6489,
+          0.479,
+          0.2575
+        ],
+        "top.mix.sand.color": [
+          0.819,
+          0.6045,
+          0.325
+        ],
+        "top.mix.sand.dark": [
+          0.315,
+          0.2325,
+          0.125
+        ],
+        "top.mix.relief": 0.0016,
+        "top.mix.pitch": 0.4,
+        "top.tear": 0.006
+      }
+    }
+  },
+  {
+    "name": "plaster-lime-render-aged",
+    "title": "Aged Painted Lime Render Plaster, Grey Lavender_12517_Poliigon",
+    "width": 2.5,
+    "chain": "material_plaster/gypsum_skim+material_fractures/hairlines",
+    "values": {
+      "material_plaster": {
+        "undercoat.mix.color": [
+          0.5562,
+          0.4439,
+          0.3708
+        ],
+        "undercoat.mix.sand.color": [
+          0.702,
+          0.5603,
+          0.468
+        ],
+        "undercoat.mix.sand.dark": [
+          0.27,
+          0.2155,
+          0.18
+        ],
+        "undercoat.mix.mottle": 0.05,
+        "undercoat.mix.roughness": 0.83,
+        "undercoat.mix.relief": 0.0009,
+        "undercoat.mix.pitch": 0.5
+      },
+      "material_fractures": {
+        "across": 0.45,
+        "along": 0.6,
+        "aperture": 0.0009,
+        "share": 0.5,
+        "zone": 1.2,
+        "zoning": 0.9,
+        "filling.body.color": [
+          0.16,
+          0.1,
+          0.075
+        ]
+      }
+    }
+  },
+  {
+    "name": "plaster-lime-wash-orange",
+    "title": "Lime Wash Plaster Wall, Orange_14109_Poliigon",
+    "width": 2.5,
+    "chain": "material_plaster/sand_float+material_paint/limewash",
+    "values": {
+      "material_plaster": {
+        "undercoat.mix.relief": 0.0002,
+        "undercoat.mix.sand.size": 0.0006
+      }
+    }
+  }
+]

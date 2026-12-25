@@ -1,0 +1,32 @@
+[
+  {
+    "name": "copper-brushed-satin",
+    "title": "Brushed Satin Copper Metal_13322_Poliigon",
+    "width": 0.3,
+    "chain": "material_metal/satin_copper"
+  },
+  {
+    "name": "copper-crosshatched",
+    "title": "Crosshatched Copper Metal_13326_Poliigon",
+    "width": 0.3,
+    "chain": "material_metal/crosshatched_copper"
+  },
+  {
+    "name": "copper-cast-pitted",
+    "title": "Pitted Cast Copper Metal_13325_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/copper+material_finish/cast"
+  },
+  {
+    "name": "copper-polished",
+    "title": "Polished Copper Metal_13327_Poliigon",
+    "width": 0.3,
+    "chain": "material_metal/polished_copper"
+  },
+  {
+    "name": "copper-patina-panels",
+    "title": "Weathered Oxidized Copper Metal WallTexture_11588_Poliigon",
+    "width": 2.5,
+    "chain": "material_alloy/copper+material_finish/rolled+material_profile/standing_seam{pitch=0.278,sheet_width=0.278,sheet_length=1.0,end_lap=0.02}+material_corrosion/green_copper{age=80,climate=marine}"
+  }
+]

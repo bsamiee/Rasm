@@ -1,0 +1,14 @@
+[
+  {
+    "name": "grass-ambientcg-grass-004",
+    "title": "Grass 004_ambientCG",
+    "width": 1.4,
+    "chain": "material_soil/loose_earth+material_litter/grass"
+  },
+  {
+    "name": "grass-polyhaven-sparse-grass",
+    "title": "Sparse Grass_Poly Haven",
+    "width": 2.0,
+    "chain": "material_soil/loose_earth+material_litter/straw+material_litter/sparse_grass"
+  }
+]

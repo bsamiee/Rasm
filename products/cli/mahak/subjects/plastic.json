@@ -1,0 +1,50 @@
+[
+  {
+    "name": "plastic-dimpled",
+    "title": "Dimpled Plastic_8469_Poliigon",
+    "width": 0.3,
+    "chain": "material_molded/polyethylene_dimpled{\"body\":{\"color\":[0.016,0.016,0.016],\"roughness\":0.3}}"
+  },
+  {
+    "name": "plastic-dry-blast-mold",
+    "title": "Dry Blast Mold Plastic, Black_7495_Poliigon",
+    "width": 0.3,
+    "chain": "material_molded/abs_eroded{\"body\":{\"color\":[0.057,0.057,0.056]},\"erosion\":{\"base\":\"vdi_24\"}}"
+  },
+  {
+    "name": "plastic-ambientcg-plastic-010",
+    "title": "Plastic 010_ambientCG",
+    "width": 0.3,
+    "chain": "material_molded/abs_worn{\"body\":{\"color\":[0.366,0.385,0.407],\"roughness\":0.33},\"scuffs\":[{\"strokes\":{\"length\":0.03,\"length_spread\":1.5,\"width\":5e-05,\"density\":0.03,\"density_spread\":4.0,\"curvature_spread\":18.0,\"orientation_spread\":0.9}},{\"direction\":1.1,\"strokes\":{\"length\":0.03,\"density\":0.02,\"density_spread\":5.0,\"curvature_spread\":14.0,\"orientation_spread\":0.5}}]}"
+  },
+  {
+    "name": "plastic-ambientcg-sponge-001",
+    "title": "Sponge 001_ambientCG",
+    "width": 0.1,
+    "chain": "material_molded/sponge{\"body\":{\"color\":[0.459,0.268,0.018]}}"
+  },
+  {
+    "name": "plastic-abs-worn",
+    "title": "Worn ABS Plastic, Gray_7486_Poliigon",
+    "width": 0.3,
+    "chain": "material_molded/abs_worn{\"body\":{\"color\":[0.387,0.387,0.387],\"roughness\":0.2}}"
+  },
+  {
+    "name": "plastic-padded-envelope",
+    "title": "Padded Plastic Envelope Packaging_13201_Poliigon",
+    "width": 0.3,
+    "chain": "material_molded/bubble_wrap{\"body\":{\"color\":[0.537,0.513,0.526]}}"
+  },
+  {
+    "name": "plastic-polyhaven-polystyrene",
+    "title": "Polystyrene_Poly Haven",
+    "width": 0.6,
+    "chain": "material_molded/polystyrene_beads{\"granules\":{\"bed\":{\"steepness\":0.08}},\"scuffs\":[{\"base\":\"nicks\",\"strokes\":{\"length\":0.12,\"length_spread\":2.0,\"width\":0.0025,\"depth\":-0.0012,\"curvature_spread\":1.0,\"orientation\":1.5,\"orientation_spread\":0.7,\"density\":0.004,\"displaced\":0.2}}]}"
+  },
+  {
+    "name": "plastic-substance-quartz-acrylic-polymer",
+    "title": "Quartz Acrylic Polymer_Substance",
+    "width": 0.2,
+    "chain": "material_translucent/resin{\"body\":{\"matrix\":{\"absorption\":[9000,2200,420],\"scattering\":[2600,2600,2600],\"ior\":1.49},\"zoning\":{\"second\":{\"absorption\":[1500,700,260],\"scattering\":[6000,6000,6000],\"ior\":1.49},\"share\":0.35,\"clouding\":2.6,\"cloud\":0.012,\"stretch\":0.0,\"hurst\":0.25},\"inclusions\":[{\"content\":0.0},{\"content\":0.0}],\"cords\":[0.0,0.0],\"faces\":[{\"swell\":[0.0,0.0],\"roughness\":0.48},{\"swell\":[0.0,0.0]}],\"thickness\":0.012}}"
+  }
+]

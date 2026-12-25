@@ -1,0 +1,41 @@
+[
+  {
+    "name": "ceramic-ambientcg-clay-001",
+    "title": "Clay 001_ambientCG",
+    "width": 0.5,
+    "chain": "material_matrix/clay_terracotta+material_forming/waterstruck",
+    "values": {
+      "material_matrix": {
+        "color": [
+          0.3,
+          0.097,
+          0.045
+        ],
+        "roughness": 0.58
+      }
+    }
+  },
+  {
+    "name": "ceramic-ambientcg-porcelain-001",
+    "title": "Porcelain 001_ambientCG",
+    "width": 0.5,
+    "chain": "material_matrix/clay_porcelain+material_glaze/clear"
+  },
+  {
+    "name": "ceramic-ambientcg-glazed-terracotta-001",
+    "title": "Glazed Terracotta 001_ambientCG",
+    "width": 0.5,
+    "chain": "material_matrix/clay_terracotta+material_glaze/clear",
+    "values": {
+      "material_matrix": {
+        "color": [
+          0.36,
+          0.12,
+          0.045
+        ],
+        "mottle": 0.3,
+        "patch": 0.08
+      }
+    }
+  }
+]

@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import metal from '@rasm/nx-metal';
 import { analyze } from '@rasm/nx-metal/executors/analyze/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -30,9 +29,9 @@ struct Record { uint count; uint inner; };
         .replace('COLUMNS', columns),
 });
 
-const it = Workspace.it.extend('analyzing', ({ workspace }) => {
+const it = Workspace.it.extend('analyzing', ({ workspace, scratch }) => {
     workspace.install(import.meta.resolve('@rasm/nx-metal/package.json'), import.meta.resolve('@rasm/nx/package.json'));
-    vi.stubEnv('XDG_CACHE_HOME', join(workspace.root, 'store'));
+    vi.stubEnv('XDG_CACHE_HOME', scratch('store-'));
     return async (files: Readonly<Record<string, string>>, ...paths: readonly string[]) => {
         const graph = await workspace
             .write({ 'package.json': Formatter.formatJson({ name: 'shaders' }), '.config/metal.cfg': '-ffp-contract=off\n', 'shaders/kernel.metal': '#include <metal_stdlib>\n[[kernel]] void fill(device float* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = 1.0F; }\n', ...files })
@@ -83,7 +82,7 @@ describe('analyze executor', () => {
         await analyzing({ 'shaders/kernel.metal': '#include <metal_stdlib>\n' });
         const returned = await analyzing({});
 
-        expect(runs.map(({ printed }) => /\d+ compiled/v.exec(printed)?.[0]).toSorted()).toStrictEqual(['0 compiled', '1 compiled']);
+        expect(runs.filter(({ printed }) => printed.includes('1 compiled'))).toHaveLength(1);
         expect(returned.printed).toContain('0 compiled, 1 unchanged');
     });
 

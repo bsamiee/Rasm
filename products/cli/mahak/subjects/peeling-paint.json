@@ -1,0 +1,658 @@
+[
+  {
+    "name": "peeling-paint-metal-panel",
+    "title": "Peeling Painted Metal Panel Wall, White_9946_Poliigon",
+    "width": 2.5,
+    "chain": [
+      {
+        "stage": "material_profile",
+        "section": {
+          "corners": [
+            {
+              "place": 0.0,
+              "height": 0.0,
+              "radius": 0.004
+            },
+            {
+              "place": 0.012,
+              "height": 0.02,
+              "radius": 0.01
+            },
+            {
+              "place": 0.04,
+              "height": 0.02,
+              "radius": 0.012
+            },
+            {
+              "place": 0.055,
+              "height": 0.0,
+              "radius": 0.004
+            }
+          ],
+          "count": 4,
+          "mirrored": 1
+        },
+        "fasteners": {
+          "base": "material_fasteners_pan_screws",
+          "spacing": 2.4,
+          "place": 0.16
+        },
+        "sheet_width": 0.62,
+        "pitch": 0.62,
+        "gauge": 0.0008,
+        "tolerance": 0.0015,
+        "canning": 0.004,
+        "buckle": 0.9,
+        "coil": 8.0
+      },
+      {
+        "stage": "material_coating",
+        "film": {
+          "colorants": [
+            {
+              "pigment": "pigment_titanium_white",
+              "share": 0.15
+            },
+            {
+              "pigment": "pigment_ultramarine",
+              "share": 0.02156
+            },
+            {
+              "pigment": "pigment_ivory_black",
+              "share": 0.00612
+            }
+          ],
+          "thickness": 0.00012,
+          "leveling": 0.002,
+          "cling": 0.3,
+          "unevenness": 0.2,
+          "reach": 0.4,
+          "roughness": 0.5,
+          "ior": 1.5,
+          "chalking": 0.3
+        },
+        "strokes": "spray",
+        "seed": 71
+      },
+      {
+        "stage": "material_coating",
+        "film": {
+          "colorants": [
+            {
+              "pigment": "pigment_titanium_white",
+              "share": 0.15
+            },
+            {
+              "pigment": "pigment_iron_oxide_yellow",
+              "share": 0.01738
+            },
+            {
+              "pigment": "pigment_iron_oxide_red",
+              "share": 0.004
+            }
+          ],
+          "thickness": 0.00025,
+          "leveling": 0.002,
+          "cling": 0.3,
+          "unevenness": 0.2,
+          "reach": 0.4,
+          "roughness": 0.55,
+          "ior": 1.5,
+          "chalking": 0.3
+        },
+        "strokes": "spray",
+        "seed": 72,
+        "loss": {
+          "fronts": {
+            "preference": {
+              "reach": 0.01,
+              "clustering": 1.4,
+              "cluster": 0.8
+            },
+            "sites": {
+              "spacing": 0.25,
+              "delay": 3.0,
+              "speed": 0.03,
+              "speed_spread": 1.5,
+              "raggedness": 0.9,
+              "generations": 7
+            },
+            "seed": 81
+          },
+          "dose": 2.2
+        }
+      }
+    ],
+    "missing": "Screws that rust through the paint: the rim of a screw is not in the edge a front reads"
+  },
+  {
+    "name": "peeling-paint-multi-coat-plaster",
+    "title": "Peeling Multi-Coat Painted Plaster, Cream_12249_Poliigon",
+    "width": 2.5,
+    "chain": [
+      "material_plaster/gypsum_skim",
+      {
+        "stage": "material_coating",
+        "film": {
+          "colorants": [
+            {
+              "pigment": "pigment_titanium_white",
+              "share": 0.03
+            },
+            {
+              "pigment": "pigment_iron_oxide_red",
+              "share": 0.10407
+            },
+            {
+              "pigment": "pigment_ivory_black",
+              "share": 0.01774
+            }
+          ],
+          "thickness": 0.0002,
+          "leveling": 0.002,
+          "cling": 0.3,
+          "unevenness": 0.2,
+          "reach": 0.4,
+          "roughness": 0.85,
+          "ior": 1.5,
+          "chalking": 0.3
+        },
+        "strokes": "brush",
+        "seed": 73,
+        "loss": {
+          "fronts": {
+            "preference": {
+              "reach": 0.01,
+              "clustering": 1.4,
+              "cluster": 1.1
+            },
+            "sites": {
+              "spacing": 0.45,
+              "delay": 3.5,
+              "speed": 0.06,
+              "speed_spread": 1.5,
+              "raggedness": 0.9,
+              "generations": 7
+            },
+            "seed": 82
+          },
+          "dose": 1.0
+        }
+      },
+      {
+        "stage": "material_coating",
+        "film": {
+          "colorants": [
+            {
+              "pigment": "pigment_titanium_white",
+              "share": 0.15
+            },
+            {
+              "pigment": "pigment_ivory_black",
+              "share": 0.0458
+            },
+            {
+              "pigment": "pigment_cobalt_turquoise",
+              "share": 0.00138
+            }
+          ],
+          "thickness": 0.0002,
+          "leveling": 0.002,
+          "cling": 0.3,
+          "unevenness": 0.2,
+          "reach": 0.4,
+          "roughness": 0.8,
+          "ior": 1.5,
+          "chalking": 0.3
+        },
+        "strokes": "brush",
+        "seed": 74,
+        "loss": {
+          "fronts": {
+            "preference": {
+              "reach": 0.01,
+              "clustering": 1.4,
+              "cluster": 1.1
+            },
+            "sites": {
+              "spacing": 0.45,
+              "delay": 3.5,
+              "speed": 0.06,
+              "speed_spread": 1.5,
+              "raggedness": 0.9,
+              "generations": 7
+            },
+            "seed": 82
+          },
+          "dose": 1.35
+        }
+      },
+      {
+        "stage": "material_coating",
+        "film": {
+          "colorants": [
+            {
+              "pigment": "pigment_titanium_white",
+              "share": 0.15
+            },
+            {
+              "pigment": "pigment_iron_oxide_yellow",
+              "share": 0.03556
+            },
+            {
+              "pigment": "pigment_iron_oxide_red",
+              "share": 0.00624
+            }
+          ],
+          "thickness": 0.0002,
+          "leveling": 0.002,
+          "cling": 0.3,
+          "unevenness": 0.2,
+          "reach": 0.4,
+          "roughness": 0.8,
+          "ior": 1.5,
+          "chalking": 0.3
+        },
+        "strokes": "brush",
+        "seed": 75,
+        "loss": {
+          "fronts": {
+            "preference": {
+              "reach": 0.01,
+              "clustering": 1.4,
+              "cluster": 1.1
+            },
+            "sites": {
+              "spacing": 0.45,
+              "delay": 3.5,
+              "speed": 0.06,
+              "speed_spread": 1.5,
+              "raggedness": 0.9,
+              "generations": 7
+            },
+            "seed": 82
+          },
+          "dose": 1.7
+        }
+      },
+      {
+        "stage": "material_coating",
+        "film": {
+          "colorants": [
+            {
+              "pigment": "pigment_titanium_white",
+              "share": 0.15
+            },
+            {
+              "pigment": "pigment_ultramarine",
+              "share": 0.02156
+            },
+            {
+              "pigment": "pigment_ivory_black",
+              "share": 0.00612
+            }
+          ],
+          "thickness": 0.0002,
+          "leveling": 0.002,
+          "cling": 0.3,
+          "unevenness": 0.2,
+          "reach": 0.4,
+          "roughness": 0.8,
+          "ior": 1.5,
+          "chalking": 0.3
+        },
+        "strokes": "brush",
+        "seed": 76,
+        "loss": {
+          "fronts": {
+            "preference": {
+              "reach": 0.01,
+              "clustering": 1.4,
+              "cluster": 1.1
+            },
+            "sites": {
+              "spacing": 0.45,
+              "delay": 3.5,
+              "speed": 0.06,
+              "speed_spread": 1.5,
+              "raggedness": 0.9,
+              "generations": 7
+            },
+            "seed": 82
+          },
+          "dose": 2.0
+        }
+      },
+      {
+        "stage": "material_coating",
+        "film": {
+          "colorants": [
+            {
+              "pigment": "pigment_titanium_white",
+              "share": 0.15
+            },
+            {
+              "pigment": "pigment_iron_oxide_yellow",
+              "share": 0.01738
+            },
+            {
+              "pigment": "pigment_iron_oxide_red",
+              "share": 0.004
+            }
+          ],
+          "thickness": 0.0003,
+          "leveling": 0.002,
+          "cling": 0.3,
+          "unevenness": 0.2,
+          "reach": 0.4,
+          "roughness": 0.8,
+          "ior": 1.5,
+          "chalking": 0.3
+        },
+        "strokes": "brush",
+        "seed": 77,
+        "loss": {
+          "fronts": {
+            "preference": {
+              "reach": 0.01,
+              "clustering": 1.4,
+              "cluster": 1.1
+            },
+            "sites": {
+              "spacing": 0.45,
+              "delay": 3.5,
+              "speed": 0.06,
+              "speed_spread": 1.5,
+              "raggedness": 0.9,
+              "generations": 7
+            },
+            "seed": 82
+          },
+          "dose": 2.3
+        }
+      }
+    ],
+    "missing": "A band of the wall where every coat failed further than below it"
+  },
+  {
+    "name": "peeling-paint-concrete-ceiling",
+    "title": "Weathered Peeling Paint Concrete Ceiling, Grey_12128_Poliigon",
+    "width": 2.5,
+    "chain": [
+      "material_concrete/plywood_formed",
+      {
+        "stage": "material_coating",
+        "film": {
+          "colorants": [
+            {
+              "pigment": "pigment_titanium_white",
+              "share": 0.15
+            },
+            {
+              "pigment": "pigment_ivory_black",
+              "share": 0.0044
+            },
+            {
+              "pigment": "pigment_chrome_oxide_green",
+              "share": 0.02561
+            }
+          ],
+          "thickness": 0.0003,
+          "leveling": 0.002,
+          "cling": 0.3,
+          "unevenness": 0.2,
+          "reach": 0.4,
+          "roughness": 0.8,
+          "ior": 1.5,
+          "chalking": 0.3
+        },
+        "strokes": "brush",
+        "seed": 78,
+        "loss": {
+          "fronts": {
+            "preference": {
+              "reach": 0.01,
+              "clustering": 1.4,
+              "cluster": 0.7
+            },
+            "sites": {
+              "spacing": 0.35,
+              "delay": 2.5,
+              "speed": 0.05,
+              "speed_spread": 1.5,
+              "raggedness": 0.9,
+              "generations": 7
+            },
+            "seed": 83
+          },
+          "dose": 2.6
+        }
+      }
+    ],
+    "missing": "Cover spalled in lines along the bars, with the rusted bars in the bottom of the groove"
+  },
+  {
+    "name": "peeling-paint-wood-board",
+    "title": "Peeling Paint Oak Wood Board, Brown_11269_Poliigon",
+    "width": 2.5,
+    "chain": [
+      {
+        "stage": "material_timber",
+        "base": "larch_fence"
+      },
+      {
+        "stage": "material_coating",
+        "film": {
+          "colorants": [
+            {
+              "pigment": {
+                "color": [
+                  0.075,
+                  0.036,
+                  0.028
+                ],
+                "scattering": 200000.0
+              },
+              "share": 0.3
+            }
+          ],
+          "thickness": 0.00025,
+          "leveling": 0.002,
+          "cling": 0.3,
+          "unevenness": 0.2,
+          "reach": 0.4,
+          "roughness": 0.72,
+          "ior": 1.5,
+          "chalking": 0.3
+        },
+        "strokes": "brush",
+        "seed": 86,
+        "loss": {
+          "fronts": {
+            "preference": {
+              "reach": 0.01,
+              "clustering": 1.6,
+              "cluster": 0.5
+            },
+            "sites": {
+              "spacing": 0.25,
+              "delay": 1.6,
+              "speed": 0.03,
+              "speed_spread": 1.5,
+              "raggedness": 0.9,
+              "generations": 7
+            },
+            "seed": 84,
+            "drift": [
+              0.0,
+              0.05
+            ]
+          },
+          "dose": 1.8,
+          "breakage": 0.4,
+          "scatter": 0.02,
+          "refuge": 2.5,
+          "crazing": 0.04
+        },
+        "cracks": {
+          "walls": {
+            "amplitude": 0.0012,
+            "reach": 0.03,
+            "hurst": 0.9
+          },
+          "across": 0.01,
+          "along": 0.14,
+          "attitude": {
+            "strike": 1.5708
+          },
+          "turn": 0.2,
+          "spread": 0.8,
+          "bend": 0.5,
+          "share": 1.0,
+          "aperture": 0.0004,
+          "aperture_spread": 0.6,
+          "scaling": 0.7,
+          "divisions": 5,
+          "division": 1.0,
+          "curl": 0.0012,
+          "curl_reach": 0.005,
+          "seed": 84
+        }
+      }
+    ]
+  },
+  {
+    "name": "peeling-paint-wood-wall",
+    "title": "Peeling Painted Wood Wall_10005_Poliigon",
+    "width": 2.5,
+    "chain": [
+      {
+        "stage": "material_timber",
+        "base": "larch_fence",
+        "boards": {
+          "size": [
+            1.05,
+            0.092
+          ],
+          "joint": [
+            0.002,
+            0.004
+          ]
+        }
+      },
+      {
+        "stage": "material_coating",
+        "film": {
+          "colorants": [
+            {
+              "pigment": "pigment_titanium_white",
+              "share": 0.12
+            },
+            {
+              "pigment": "pigment_chrome_oxide_green",
+              "share": 0.08823
+            },
+            {
+              "pigment": "pigment_phthalo_green",
+              "share": 0.12878
+            }
+          ],
+          "thickness": 0.0002,
+          "leveling": 0.002,
+          "cling": 0.3,
+          "unevenness": 0.2,
+          "reach": 0.4,
+          "roughness": 0.7,
+          "ior": 1.5,
+          "chalking": 0.3
+        },
+        "strokes": "brush",
+        "seed": 87
+      },
+      {
+        "stage": "material_coating",
+        "film": {
+          "colorants": [
+            {
+              "pigment": {
+                "color": [
+                  0.062,
+                  0.036,
+                  0.026
+                ],
+                "scattering": 200000.0
+              },
+              "share": 0.3
+            }
+          ],
+          "thickness": 0.00035,
+          "leveling": 0.002,
+          "cling": 0.3,
+          "unevenness": 0.3,
+          "reach": 0.4,
+          "roughness": 0.8,
+          "ior": 1.5,
+          "chalking": 0.3
+        },
+        "strokes": "brush",
+        "seed": 88,
+        "loss": {
+          "fronts": {
+            "preference": {
+              "reach": 0.01,
+              "clustering": 1.4,
+              "cluster": 0.8,
+              "seam": 1.5
+            },
+            "sites": {
+              "spacing": 0.5,
+              "delay": 9.0,
+              "speed": 0.03,
+              "speed_spread": 1.5,
+              "raggedness": 0.5,
+              "generations": 7
+            },
+            "seed": 85
+          },
+          "dose": 1.5,
+          "breakage": 0.6,
+          "scatter": 0.01,
+          "crazing": 0.04
+        },
+        "cracks": {
+          "walls": {
+            "amplitude": 0.0012,
+            "reach": 0.03,
+            "hurst": 0.9
+          },
+          "across": 0.03,
+          "along": 0.09,
+          "attitude": {
+            "strike": 1.5708
+          },
+          "turn": 0.2,
+          "spread": 0.8,
+          "bend": 0.5,
+          "share": 1.0,
+          "aperture": 0.0004,
+          "aperture_spread": 0.6,
+          "scaling": 0.7,
+          "divisions": 4,
+          "division": 1.0,
+          "curl": 0.0012,
+          "curl_reach": 0.005,
+          "seed": 84
+        }
+      },
+      {
+        "stage": "material_growth",
+        "base": "moss",
+        "fronts": {
+          "sites": {
+            "delay": 60.0
+          }
+        }
+      }
+    ]
+  }
+]

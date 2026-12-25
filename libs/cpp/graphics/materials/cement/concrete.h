@@ -98,6 +98,7 @@ typedef struct ROLE(finish, 0.5F) material_dressing {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face that lost its skin");
     float patch PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Size of the largest place that lost it");
     float fray PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How ragged the border of such a place runs, smooth at 0") USUAL(0.1F, 0.5F);
+    float tearing PARAMETER(parameter_unit_one, 0.0F, 8.0F, "How much sooner the skin fails beside a joint of the form, in standard deviations of its strength") USUAL(0.0F, 3.0F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the stones where nothing polished them") USUAL(0.5F, 0.9F);
     float polish PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the roughness the last abrasive took") USUAL(0.0F, 0.8F);
     uint32_t seed MEANING("Draw of the blows");
@@ -294,7 +295,12 @@ inline auto material_dressing::operator()(const Surface_state held) const -> Sur
 
     const auto struck = [&](const Surface_location place) -> Struck {
         constexpr float sharpness = 0.8F;
-        const auto worn = [&] { return patched(wander(place.point, patch, 1.0F - fray, 1.0F, place.footprint(), branch(seed, 1U)).uneven(0), share, sharpness); };
+        constexpr float lip = 0.1F;
+        const auto worn = [&] {
+            const Unevenness strength = wander(place.point, patch, 1.0F - fray, 1.0F, place.footprint(), branch(seed, 1U)).uneven(0);
+            const float torn = tearing > 0.0F ? tearing * metal::exp(metal::min(held.edge.value, 0.0F) / (lip * patch)) : 0.0F;
+            return patched(Unevenness{strength.standard + torn, strength.seen}, share, sharpness);
+        };
         const float bare = share > 0.0F && share < 1.0F ? worn() : share;
         const Dual<2> blow = relief * pitch > 0.0F ? ruggedness(place, pitch, persistence, seed) * relief : Dual<2>();
         return {bare, blow, min(blow - depth, 0.0F) * bare};

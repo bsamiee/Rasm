@@ -2,10 +2,8 @@
 
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
-#include "../aggregates/packing.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
-#include "../structure/relief.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -35,7 +33,7 @@ typedef struct ROLE(wear, 0.5F) material_litter {
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the pieces point in");
     float disorder PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of a piece from it");
     float clumping PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Sharpness of the places the pieces gather in, 0 spreading them evenly") USUAL(0.0F, 3.0F);
-    float clump PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Distance between those places") USUAL(0.1F, 2.0F);
+    float clump PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between those places, 0 for none") USUAL(0.1F, 2.0F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of tone between pieces") USUAL(0.05F, 0.4F);
     float turning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of a piece that turned to a second kind, from its margins inward");
     float mottle PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Size of a place that turned") USUAL(0.002F, 0.03F);
@@ -50,6 +48,8 @@ typedef struct ROLE(wear, 0.5F) material_litter {
 
 #include "../../shading/gradient_noise.h"
 #include "../../shading/strewing.h"
+#include "../aggregates/packing.h"
+#include "../structure/relief.h"
 
 struct Litter_piece {
     Dual<2> rise = -INFINITY;
@@ -82,6 +82,7 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
     const Surface_location at = held.stock;
     const float pixel = at.footprint();
     const bool sprung = blades > 1U;
+    const bool clumped = clumping * clump > 0.0F;
     const Dual<2> laid_on = held.height * draping;
     const Dual<2> strayed = mottle > 0.0F ? ruggedness(at, mottle, brownian, branch(seed, 4U)) : Dual<2>();
 
@@ -119,7 +120,7 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
         const uint4 words = pcg(plant.words + 1U);
         const float4 draw = unit_draws(words);
         const float2 center = at.point.xy - plant.local.value() * plant.radius;
-        const bool standing = clumping == 0.0F || normal_quantile(draw.x) < gathered(center);
+        const bool standing = !clumped || normal_quantile(draw.x) < gathered(center);
         const auto loose = [&] { return heap.with(piece(rotation(-direction - disorder * (2.0F * draw.y - 1.0F)) * plant.local * plant.radius + float2(plant.radius, 0.0F), 2.0F * plant.radius, words.w)); };
         const auto rooted = [&] {
             const auto local = rotation(-direction) * plant.local;
@@ -150,7 +151,7 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
     const auto strewn_over = [&] {
         const float size = sprung ? 2.0F * length : length;
         const float portion = filled * width * (sprung ? 0.25F * float(blades) * metal::mix(least * least, 1.0F, 0.5F) : 1.0F) * M_2_PI_F * 2.0F;
-        const float crowd = safe_div(share, portion) * (clumping > 0.0F ? 2.0F : 1.0F);
+        const float crowd = safe_div(share, portion) * (clumped ? 2.0F : 1.0F);
         const Strewing law{.share = crowd, .size = size, .least = sprung ? 1.0F : least, .ratio = 1.0F, .levels = Steps<4U>(metal::ceil(crowd / fullest)).count, .stray = 0.5F * bow};
         const Litter_heap heap = strewn<2>(law, at, seed, Litter_heap{}, grown, [](const Litter_heap so, const Litter_heap drawn, const Strewn_level) { return so.with(drawn.under).with(drawn.top); });
         const float seen = noise_visibility(safe_div(pixel, length * width));
@@ -174,7 +175,7 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
                 float weight;
             };
 
-            const float hiding = (1.0F - metal::exp(-share * (clumping > 0.0F ? 2.0F * normal_survival(-gathered(at.point.xy)) : 1.0F))) * (1.0F - seen);
+            const float hiding = (1.0F - metal::exp(-share * (clumped ? 2.0F * normal_survival(-gathered(at.point.xy)) : 1.0F))) * (1.0F - seen);
             const Sum all = fold(Steps<material_litter_kinds>(), Sum{float3(0.0F), 0.0F, 0.0F}, [&](const uint index, const Sum so) {
                 const material_constituent body = kinds[index].body;
                 return Sum{so.color + float3(body.color) * kinds[index].share, so.roughness + body.roughness * kinds[index].share, so.weight + kinds[index].share};

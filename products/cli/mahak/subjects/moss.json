@@ -1,0 +1,91 @@
+[
+  {
+    "name": "moss-reindeer-lichen",
+    "title": "Grey Reindeer Lichen_Textures",
+    "width": 1.0,
+    "chain": "material_soil/loose_earth+material_litter/reindeer_lichen"
+  },
+  {
+    "name": "moss-forest-carpet",
+    "title": "Moss Forest Ground_Textures",
+    "width": 1.0,
+    "chain": "material_soil/trodden_clay+material_litter/moss_shoots"
+  },
+  {
+    "name": "moss-cobblestone",
+    "title": "Mossy Cobblestone Ground_11445_Poliigon",
+    "width": 2.5,
+    "chain": "material_granular/river_pebbles",
+    "values": {
+      "material_granular": {
+        "bed.body.color": [
+          0.075,
+          0.085,
+          0.016
+        ],
+        "bed.grain": 0.012,
+        "bed.relief": 0.0022,
+        "bed.speckle": 0.3,
+        "stones.exposure.recess": 0.016,
+        "stones.aggregate.packing.volume": 0.55,
+        "stones.aggregate.packing.grading.sieves[0].opening": 0.15,
+        "stones.aggregate.packing.grading.sieves[1].opening": 0.1,
+        "stones.aggregate.packing.grading.sieves[2].opening": 0.07,
+        "stones.aggregate.packing.grading.sieves[3].opening": 0.05,
+        "stones.aggregate.packing.grading.finest": 0.03,
+        "stones.aggregate.packing.film": 0.008,
+        "stones.dusting": 0.35,
+        "stones.aggregate.parts[0].share": 0.05,
+        "stones.aggregate.parts[1].share": 0.55,
+        "stones.aggregate.parts[3].share": 0.1
+      }
+    }
+  },
+  {
+    "name": "moss-concrete-wall",
+    "title": "Mossy Concrete Wall_12393_Poliigon",
+    "width": 2.5,
+    "chain": "material_concrete/steel_formed+material_growth/algae+material_growth/moss",
+    "values": {
+      "material_growth": {
+        "matter.fresh.color": [
+          0.13,
+          0.12,
+          0.03
+        ],
+        "matter.aged.color": [
+          0.07,
+          0.062,
+          0.025
+        ]
+      }
+    }
+  },
+  {
+    "name": "moss-grassy-field",
+    "title": "Mossy Grassy Field Ground_12588_Poliigon",
+    "width": 24.0,
+    "chain": "material_soil/trodden_clay+material_litter/straw+material_litter/sparse_grass",
+    "values": {
+      "material_litter": {
+        "kinds[0].body.color": [
+          0.2,
+          0.17,
+          0.07
+        ],
+        "kinds[1].body.color": [
+          0.1,
+          0.1,
+          0.035
+        ],
+        "kinds[2].body.color": [
+          0.3,
+          0.25,
+          0.14
+        ],
+        "share": 2.5,
+        "clump": 0.6
+      }
+    }
+  }
+]

@@ -450,6 +450,7 @@ Tags:
       SwiftName: FilmBurn
       Fields:
           - { Name: blister_spread, SwiftName: blisterSpread }
+          - { Name: crease_width, SwiftName: creaseWidth }
     - { Name: Flicker_gain, SwiftName: FlickerGain }
     - { Name: Flicker_stops, SwiftName: FlickerStops }
     - { Name: Glitch, SwiftName: GlitchParameters }

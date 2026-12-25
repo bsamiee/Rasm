@@ -1,0 +1,29 @@
+[
+  {
+    "name": "mosaic-polyhaven-old-mosaic-floor",
+    "title": "Old Mosaic Floor_Poly Haven",
+    "width": 2.000000238418579,
+    "chain": "material_terrazzo/palladiana+material_dust/household",
+    "values": {
+      "material_terrazzo": {
+        "layout": {
+          "size": [
+            0.62,
+            0.62
+          ],
+          "joint": [
+            0.05,
+            0.05
+          ],
+          "depth": 0.003,
+          "cell": "stack"
+        },
+        "chips": {
+          "packing": {
+            "volume": 0.25
+          }
+        }
+      }
+    }
+  }
+]

@@ -1,0 +1,120 @@
+[
+  {
+    "name": "ground-polyhaven-mud-cracked-dry-03",
+    "title": "Mud Cracked Dry 03_Poly Haven",
+    "width": null,
+    "chain": "material_soil/dried_mud"
+  },
+  {
+    "name": "ground-polyhaven-brown-mud-leaves-01",
+    "title": "Brown Mud Leaves 01_Poly Haven",
+    "width": null,
+    "chain": "material_soil/laterite+material_litter/straw+material_litter/seedlings"
+  },
+  {
+    "name": "ground-polyhaven-forest-leaves-02",
+    "title": "Forest Leaves 02_Poly Haven",
+    "width": 3.0009725093841553,
+    "chain": "material_soil/loose_earth+material_growth/moss+material_litter/dry_leaves+material_litter/twigs",
+    "values": {
+      "material_litter": {
+        "share": 0.18
+      },
+      "material_growth": {
+        "matter.fresh.color": [
+          0.2,
+          0.14,
+          0.02
+        ],
+        "matter.aged.color": [
+          0.11,
+          0.075,
+          0.014
+        ]
+      }
+    }
+  },
+  {
+    "name": "ground-ambientcg-scattered-leaves-008",
+    "title": "Scattered Leaves 008_ambientCG",
+    "width": 2.3,
+    "chain": "material_soil/loose_earth+material_litter/autumn_leaves"
+  },
+  {
+    "name": "ground-polyhaven-forrest-ground-01",
+    "title": "Forrest Ground 01_Poly Haven",
+    "width": null,
+    "chain": "material_soil/loose_earth+material_litter/sparse_grass+material_litter/dry_leaves+material_litter/twigs"
+  },
+  {
+    "name": "ground-forest-floor",
+    "title": "Ground Forest_Textures",
+    "width": 2.0,
+    "chain": "material_soil/loose_earth+material_growth/moss+material_litter/needles+material_litter/dry_leaves",
+    "values": {
+      "material_growth": {
+        "matter.fresh.color": [
+          0.1,
+          0.105,
+          0.014
+        ],
+        "matter.aged.color": [
+          0.05,
+          0.052,
+          0.012
+        ]
+      }
+    }
+  },
+  {
+    "name": "ground-polyhaven-leafy-grass",
+    "title": "Leafy Grass_Poly Haven",
+    "width": null,
+    "chain": "material_soil/loose_earth+material_litter/straw+material_litter/sparse_grass+material_litter/dry_leaves",
+    "values": {
+      "material_litter": null
+    }
+  },
+  {
+    "name": "ground-polyhaven-ganges-river-pebbles",
+    "title": "Ganges River Pebbles_Poly Haven",
+    "width": null,
+    "chain": "material_granular/river_pebbles"
+  },
+  {
+    "name": "ground-ambientcg-moss-001",
+    "title": "Moss 001_ambientCG",
+    "width": null,
+    "chain": "material_soil/loose_earth+material_litter/moss_shoots+material_litter/dry_leaves"
+  },
+  {
+    "name": "ground-polyhaven-moon-dusted-01",
+    "title": "Moon Dusted 01_Poly Haven",
+    "width": null,
+    "chain": "material_granular/regolith"
+  },
+  {
+    "name": "ground-substance-moon-surface",
+    "title": "Moon Surface_Substance",
+    "width": null,
+    "chain": "material_granular/regolith+material_spots/craters"
+  },
+  {
+    "name": "ground-polyhaven-sand-01",
+    "title": "Sand 01_Poly Haven",
+    "width": null,
+    "chain": "material_soil/trodden_clay"
+  },
+  {
+    "name": "ground-ambientcg-wood-chips-002",
+    "title": "Wood Chips 002_ambientCG",
+    "width": 1.8,
+    "chain": "material_soil/loose_earth+material_litter/wood_chips"
+  },
+  {
+    "name": "ground-polyhaven-wood-chips",
+    "title": "Wood Chips_Poly Haven",
+    "width": 2.0,
+    "chain": "material_soil/loose_earth+material_litter/bark_mulch"
+  }
+]

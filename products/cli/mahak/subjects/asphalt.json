@@ -1,0 +1,147 @@
+[
+  {
+    "name": "asphalt-polyhaven-asphalt-02",
+    "title": "Asphalt 02_Poly Haven",
+    "width": null,
+    "chain": "material_asphalt/cracked",
+    "values": {
+      "material_asphalt": {
+        "cracks.across": 1.3,
+        "cracks.along": 3.0,
+        "cracks.share": 0.5,
+        "cracks.aperture": 0.012,
+        "cracks.filling.body.color": [
+          0.02,
+          0.02,
+          0.018
+        ],
+        "mastic.body.color": [
+          0.075,
+          0.074,
+          0.066
+        ]
+      }
+    }
+  },
+  {
+    "name": "asphalt-polyhaven-asphalt-pit-lane",
+    "title": "Asphalt Pit Lane_Poly Haven",
+    "width": null,
+    "chain": "material_asphalt/worn",
+    "values": {
+      "material_asphalt": {
+        "mastic.body.color": [
+          0.04,
+          0.034,
+          0.028
+        ],
+        "wear": 0.00008,
+        "stones.exposure.recess": 0.0007,
+        "stones.aggregate.parts[0].kind.body.color": [
+          0.12,
+          0.085,
+          0.055
+        ],
+        "stones.aggregate.parts[0].kind.figure.color": [
+          0.19,
+          0.14,
+          0.095
+        ]
+      }
+    }
+  },
+  {
+    "name": "asphalt-fine-aggregate-charcoal",
+    "title": "Fine Aggregate Unmarked Asphalt, Charcoal Grey_11990_Poliigon",
+    "width": 2.5,
+    "chain": "material_asphalt/new",
+    "values": {
+      "material_asphalt": {
+        "mastic.body.color": [
+          0.045,
+          0.044,
+          0.046
+        ]
+      }
+    }
+  },
+  {
+    "name": "asphalt-cracked-damaged",
+    "title": "Damaged Cracked Asphalt Road_12079_Poliigon",
+    "width": 2.5,
+    "chain": "material_asphalt/cracked",
+    "values": {
+      "material_asphalt": {
+        "cracks.attitude.strike": 0.0,
+        "cracks.across": 0.13,
+        "cracks.along": 1.8,
+        "cracks.share": 0.95,
+        "cracks.aperture": 0.02,
+        "cracks.aperture_spread": 1.0,
+        "cracks.filling.body.color": [
+          0.36,
+          0.32,
+          0.28
+        ],
+        "cracks.filling.margin.color": [
+          0.3,
+          0.27,
+          0.24
+        ],
+        "cracks.divisions": 1,
+        "mastic.body.color": [
+          0.03,
+          0.026,
+          0.025
+        ],
+        "wear": 0.0
+      }
+    }
+  },
+  {
+    "name": "asphalt-mossy-coarse",
+    "title": "Mossy Coarse Aggregate Asphalt_11674_Poliigon",
+    "width": 2.5,
+    "chain": "material_asphalt/worn+material_growth/moss+material_litter/needles",
+    "values": {
+      "material_litter": {
+        "share": 0.12
+      },
+      "material_growth": {
+        "matter.fresh.color": [
+          0.085,
+          0.09,
+          0.012
+        ],
+        "matter.aged.color": [
+          0.04,
+          0.045,
+          0.012
+        ]
+      }
+    }
+  },
+  {
+    "name": "asphalt-worn-cracked",
+    "title": "Worn Cracked Asphalt_12140_Poliigon",
+    "width": 2.5,
+    "chain": "material_asphalt/worn+material_rind/bitumen+material_fractures/hairlines",
+    "values": {
+      "material_asphalt": {
+        "mastic.body.color": [
+          0.27,
+          0.22,
+          0.17
+        ],
+        "stones.aggregate.packing.volume": 0.55
+      },
+      "material_rind": {
+        "tint": [
+          0.28,
+          0.29,
+          0.31
+        ]
+      }
+    }
+  }
+]

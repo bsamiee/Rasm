@@ -14,7 +14,6 @@ const VERSIONS = 6;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Held = Schema.fromJsonString(Schema.Struct({ files: Schema.Record(Schema.String, Schema.String), text: Schema.String, failed: Schema.Boolean }));
-type Made = { readonly files: Option.Option<readonly string[]>; readonly text: string; readonly failed: boolean };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -28,7 +27,13 @@ const ContentStore = Object.assign(
 
         const free = Effect.sync(() => Array.makeBy(PLACES, (index) => new FileLock(join(store, 'places', `${index}`))).find((lock) => lock.tryLock()));
         const taken = Effect.scoped(Effect.andThen(Runtime.hold(join(store, 'places', 'line')), Effect.repeat(free, { until: Predicate.isNotUndefined, schedule: Schedule.spaced('50 millis') })));
-        const seat = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.scoped(Effect.andThen(Effect.acquireRelease(taken, (lock) => Effect.sync(() => lock?.unlock()), { interruptible: true }), work));
+        const seat = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+            Effect.scoped(
+                Effect.andThen(
+                    Effect.acquireRelease(taken, (lock) => Effect.sync(() => lock?.unlock()), { interruptible: true }),
+                    work,
+                ),
+            );
 
         const recall = Effect.fnUntraced(function* (folder: string) {
             const records = (yield* NxWorkspace.list(folder)).filter((name) => extname(name) === '.json');
@@ -49,20 +54,23 @@ const ContentStore = Object.assign(
             ).pipe(Effect.map(Option.all));
         const evict = Effect.fnUntraced(function* (folder: string) {
             const records = (yield* NxWorkspace.list(folder)).filter((name) => extname(name) === '.json');
-            const dated = yield* Effect.forEach(records, (name) => Effect.map(Effect.option(fs.stat(join(folder, name))), (info) => ({ at: join(folder, basename(name, '.json')), used: Option.flatMap(info, Struct.get('mtime')).pipe(Option.match({ onNone: () => 0, onSome: (at) => at.getTime() })) })));
+            const dated = yield* Effect.forEach(records, (name) => Effect.map(Effect.option(fs.stat(join(folder, name))), (info) => ({ at: join(folder, basename(name, '.json')), used: Option.match(Option.flatMap(info, Struct.get('mtime')), { onNone: () => 0, onSome: (at) => at.getTime() }) })));
             const old = dated.toSorted(Order.mapInput(Order.flip(Order.Number), Struct.get('used'))).slice(VERSIONS);
             yield* Effect.forEach(old, ({ at }) => Effect.andThen(fs.remove(`${at}.json`, { force: true }), fs.remove(at, { recursive: true, force: true })), { discard: true });
         });
 
         return {
             seat,
-            remember: Effect.fnUntraced(function* <E, R>(key: string, make: (output: string) => Effect.Effect<Made, E, R>) {
+            remember: Effect.fnUntraced(function* <E, R>(key: string, make: (output: string) => Effect.Effect<{ readonly started: number; readonly files: Option.Option<readonly string[]>; readonly text: string; readonly failed: boolean }, E, R>) {
                 const folder = join(store, key.slice(0, 2), key);
                 const produce = Effect.gen(function* () {
                     const output = join(scratch, key);
-                    const started = yield* Clock.currentTimeMillis;
-                    const { files, ...made } = yield* make(output);
-                    const read = yield* Effect.map(Effect.transposeOption(Option.map(files, (paths) => settled(paths, started))), Option.flatten);
+                    const { files, started, ...made } = yield* make(output);
+                    const read = yield* files.pipe(
+                        Option.map((paths) => settled(paths, started)),
+                        Effect.transposeOption,
+                        Effect.map(Option.flatten),
+                    );
                     const kept = { ...made, files: Record.fromEntries(Option.getOrElse(read, () => Option.getOrElse(files, () => []).map((file) => [file, ''] as const))) };
                     const at = Option.isNone(read) ? output : join(folder, hashObject(kept.files));
                     const keep = Effect.gen(function* () {
@@ -75,7 +83,7 @@ const ContentStore = Object.assign(
                     return { ...kept, at, reused: false };
                 });
                 const otherwise = <E2, R2>(miss: Effect.Effect<Effect.Success<typeof produce>, E2, R2>) => Effect.flatMap(recall(folder), Option.match({ onNone: () => miss, onSome: Effect.succeed }));
-                return yield* otherwise(Effect.scoped(Effect.andThen(Runtime.hold(join(folder, 'lock')), otherwise(produce))));
+                return yield* Runtime.hold(join(folder, 'lock')).pipe(Effect.andThen(otherwise(produce)), Effect.scoped, otherwise);
             }),
         };
     }),

@@ -116,7 +116,8 @@ internal static class Impressions {
             => scope.Dispatch(
                    Parameters.Of(raster.Diffusion with { seed = unchecked(raster.Diffusion.seed + half.Index) })
                        .Called(PixelKernel.DefaultEntry<Plate_diffusion>(), (long)Diffusion_tile.span * (long)Diffusion_tile.rows) with {
-                       GroupLimit = Some(new MTLSize((nint)Diffusion_tile.rows, 1, 1)), Block = ((int)Diffusion_tile.width, (int)Diffusion_tile.height),
+                       GroupLimit = Some(new MTLSize((nint)Diffusion_tile.rows, 1, 1)),
+                       Block = ((int)Diffusion_tile.width, (int)Diffusion_tile.height),
                    }, half.Dots, [half.Tones])
                    .Bind(_ => scope.Dispatch(Parameters.Of(raster.Marks with { texel_size = texel }).Called("raster_marks", 25L), half.Plate, [half.Dots]));
     }

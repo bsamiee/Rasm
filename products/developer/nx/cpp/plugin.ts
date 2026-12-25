@@ -13,7 +13,6 @@ import { CMakeLists } from '#/cmake-lists';
 
 const HEADERS = ['**', '*.{h,hh,hpp,hxx,inc,inl,ipp,tpp,modulemap}'] as const;
 const CONFIGURED = ['**/{.cmake,CMakeFiles,Testing}/**', '**/{*.ninja,.ninja_*,CMakeCache.txt,compile_commands.json,cmake_install.cmake,CTestTestfile.cmake}'] as const;
-const CLANGD_SOURCES = '**/*.{h,hpp,c,cc,cpp,m,mm}';
 const FOLLOWING = new Set(['add_subdirectory', 'foreach', 'include']);
 const DECLARING = new Set(['add_library', 'add_executable']);
 const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'gpu', CUDA: 'gpu', OpenCL: 'gpu', OpenGL: 'gpu' };
@@ -315,7 +314,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
                         weight: parallel,
                         cache: true,
                         dependsOn: [{ target: targetName('configure'), configuration: configure }],
-                        inputs: [NxWorkspace.fileset(tree, CLANGD_SOURCES), NxWorkspace.fileset(clangd), NxWorkspace.fileset(tree, '**', '.clang-tidy'), ...treeInputs, ...toolchains(linting), { runtime: 'clangd --version' }],
+                        inputs: [NxWorkspace.fileset(tree, '**/*.{c,cc,cpp,h,hpp,m,mm}'), NxWorkspace.fileset(clangd), NxWorkspace.fileset(tree, '**', '.clang-tidy'), ...treeInputs, ...toolchains(linting), { runtime: 'clangd --version' }],
                         options: {},
                         metadata: describe('Reports every finding clangd shows in an editor over C, C++ and Objective-C files', 'clangd --help'),
                     },

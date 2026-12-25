@@ -1,0 +1,122 @@
+[
+  {
+    "name": "rock-sandstone-cliff",
+    "title": "Eroded Sandstone Cliff_13497_Poliigon",
+    "width": 24.0,
+    "chain": "material_granular/cliff"
+  },
+  {
+    "name": "rock-polyhaven-rock-face-03",
+    "title": "Rock Face 03_Poly Haven",
+    "width": null,
+    "chain": "material_granular/ironstone+material_rind/spalled+material_rind/patina+material_fractures/joints",
+    "values": {
+      "material_rind": null
+    }
+  },
+  {
+    "name": "rock-polyhaven-sandstone-cracks",
+    "title": "Sandstone Cracks_Poly Haven",
+    "width": null,
+    "chain": "material_granular/sandstone+material_rind/spalled+material_fractures/weathering"
+  },
+  {
+    "name": "rock-volcanic-flow",
+    "title": "Ashy Flowy Volcanic Rock_11472_Poliigon",
+    "width": 2.5,
+    "chain": "material_lava/ropy"
+  },
+  {
+    "name": "rock-ironstone",
+    "title": "Ironstone Bedrock_12161_Poliigon",
+    "width": 2.5,
+    "chain": "material_granular/ironstone+material_rind/spalled+material_rind/patina"
+  },
+  {
+    "name": "rock-polyhaven-lichen-rock",
+    "title": "Lichen Rock_Poly Haven",
+    "width": 2.0,
+    "chain": "material_granular/ironstone+material_rind/spalled+material_growth/lichen",
+    "values": {
+      "material_granular": {
+        "bed.body.color": [
+          0.045,
+          0.024,
+          0.018
+        ],
+        "bed.grain": 0.02
+      },
+      "material_growth": {
+        "matter.fresh.color": [
+          0.38,
+          0.42,
+          0.36
+        ],
+        "matter.aged.color": [
+          0.24,
+          0.27,
+          0.23
+        ],
+        "fronts.sites.spacing": 0.025,
+        "age": 13.0
+      }
+    }
+  },
+  {
+    "name": "rock-polyhaven-mossy-rock",
+    "title": "Mossy Rock_Poly Haven",
+    "width": null,
+    "chain": "material_granular/basalt+material_rind/spalled+material_fractures/joints+material_growth/lichen",
+    "values": {
+      "material_granular": {
+        "bed.body.color": [
+          0.17,
+          0.17,
+          0.16
+        ]
+      },
+      "material_growth": {
+        "matter.fresh.color": [
+          0.26,
+          0.28,
+          0.045
+        ],
+        "matter.aged.color": [
+          0.09,
+          0.095,
+          0.075
+        ],
+        "fronts.sites.spacing": 0.04
+      }
+    }
+  },
+  {
+    "name": "rock-polyhaven-rock-pitted-mossy",
+    "title": "Rock Pitted Mossy_Poly Haven",
+    "width": 1.0,
+    "chain": "material_granular/sandstone+material_rind/spalled+material_fractures/joints+material_growth/lichen",
+    "values": {
+      "material_granular": {
+        "bed.body.color": [
+          0.58,
+          0.34,
+          0.2
+        ]
+      },
+      "material_growth": {
+        "matter.fresh.color": [
+          0.42,
+          0.33,
+          0.2
+        ],
+        "matter.aged.color": [
+          0.2,
+          0.2,
+          0.18
+        ],
+        "fronts.sites.spacing": 0.03,
+        "age": 22.0
+      }
+    }
+  }
+]

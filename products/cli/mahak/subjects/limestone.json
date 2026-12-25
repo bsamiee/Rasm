@@ -1,0 +1,255 @@
+[
+  {
+    "name": "limestone-cracked-rock",
+    "title": "Cracked Limestone Rock_12408_Poliigon",
+    "width": 2.5,
+    "chain": "material_granular/scree",
+    "values": {
+      "material_granular": {
+        "bed.body.color": [
+          0.21,
+          0.135,
+          0.07
+        ],
+        "stones.aggregate.packing.grading.sieves": [
+          {
+            "opening": 0.26,
+            "passing": 1
+          },
+          {
+            "opening": 0.09,
+            "passing": 0.72
+          },
+          {
+            "opening": 0.03,
+            "passing": 0.46
+          },
+          {
+            "opening": 0.01,
+            "passing": 0.2
+          }
+        ],
+        "stones.aggregate.packing.shape": "material_particle_shape_crushed",
+        "stones.aggregate.packing.volume": 0.6,
+        "stones.aggregate.packing.alignment": 0.9,
+        "stones.aggregate.parts[0].kind.body.color": [
+          0.27,
+          0.205,
+          0.13
+        ],
+        "stones.aggregate.parts[0].kind.figure.color": [
+          0.3,
+          0.17,
+          0.075
+        ],
+        "stones.exposure.recess": 0.012
+      }
+    },
+    "missing": "Slabs that crazed in place, their pieces still fitting along the cracks, beside the fines they crumble to: stones are strewn alone, never broken from one slab"
+  },
+  {
+    "name": "limestone-striated-rock",
+    "title": "Striated Limestone Rock Wall_12470_Poliigon",
+    "width": 2.5,
+    "chain": "material_banded_stone/sandstone_split",
+    "values": {
+      "material_banded_stone": {
+        "rock.minerals[0].body.color": [
+          0.16,
+          0.13,
+          0.1
+        ],
+        "rock.minerals[1].body.color": [
+          0.085,
+          0.066,
+          0.052
+        ],
+        "rock.minerals[2].body.color": [
+          0.06,
+          0.05,
+          0.045
+        ],
+        "rock.minerals[3].body.color": [
+          0.27,
+          0.24,
+          0.21
+        ],
+        "slabs.turn": -0.86,
+        "rock.cleft.amplitude": 0.03,
+        "rock.cleft.reach": 0.3,
+        "rock.cleft.hurst": 0.7,
+        "rock.riser": 0.35,
+        "rock.layering.foreset": 0,
+        "rock.layering.beds.thickness": 0.05,
+        "rock.layering.laminae.thickness": 0.008,
+        "rock.grain.relief": 0.0006,
+        "rock.recession": 0.022
+      }
+    }
+  },
+  {
+    "name": "limestone-honed-panel",
+    "title": "Honed Panel Limestone_12995_Poliigon",
+    "width": 2.5,
+    "chain": "material_units/wall_tile+material_banded_stone/limestone_shell",
+    "values": {
+      "material_units": {
+        "size": [
+          0.835,
+          3.0
+        ],
+        "joint": [
+          0.004,
+          0.004
+        ],
+        "depth": 0.007,
+        "cell": "material_cell_stack",
+        "cut": [
+          1.6,
+          1.6,
+          1.6
+        ]
+      },
+      "material_banded_stone": {
+        "slabs.turn": 1.25,
+        "finish.roughness": 0.42
+      }
+    }
+  },
+  {
+    "name": "limestone-polished-slab",
+    "title": "Polished Limestone Slab_13398_Poliigon",
+    "width": 2.5,
+    "chain": "material_banded_stone/limestone_shell",
+    "values": {
+      "material_banded_stone": {
+        "rock.minerals[0].body.color": [
+          0.36,
+          0.31,
+          0.252
+        ],
+        "rock.minerals[1].body.color": [
+          0.27,
+          0.23,
+          0.185
+        ],
+        "rock.minerals[2].body.color": [
+          0.19,
+          0.165,
+          0.135
+        ],
+        "rock.minerals[3].body.color": [
+          0.45,
+          0.4,
+          0.335
+        ],
+        "rock.inclusions[0].occupancy": 0.14,
+        "rock.inclusions[1].occupancy": 0.06,
+        "rock.inclusions[2].occupancy": 0.2,
+        "rock.mottling.wavelength": 0.035,
+        "rock.mottling.elongation": [
+          3,
+          3
+        ],
+        "rock.minerals[1].swing": 2.4,
+        "rock.minerals[3].swing": -2.4,
+        "rock.minerals[3].share": 0.2,
+        "finish.roughness": 0.06
+      }
+    }
+  },
+  {
+    "name": "limestone-slim-block-wall",
+    "title": "Slim Weathered Limestone Stone Block Wall_12469_Poliigon",
+    "width": 2.5,
+    "chain": "material_units/wall_tile+material_banded_stone/sandstone_pecked+material_pointing/lime+material_growth/soot",
+    "values": {
+      "material_units": {
+        "size": [
+          0.62,
+          0.15
+        ],
+        "joint": [
+          0.03,
+          0.028
+        ],
+        "depth": 0.012,
+        "cell": "material_cell_running",
+        "cut": [
+          2,
+          2,
+          2
+        ],
+        "scatter": [
+          0.3,
+          0.04
+        ],
+        "tolerance.shift": [
+          0.004,
+          0.004
+        ],
+        "tolerance.size": [
+          0.02,
+          0.006
+        ],
+        "tolerance.thickness": 0.005,
+        "tolerance.wander": 0.003,
+        "tolerance.reach": 0.08,
+        "edge": "material_edge_tumbled"
+      },
+      "material_banded_stone": {
+        "rock.minerals[0].body.color": [
+          0.42,
+          0.33,
+          0.23
+        ],
+        "rock.minerals[1].body.color": [
+          0.36,
+          0.17,
+          0.11
+        ],
+        "rock.minerals[2].body.color": [
+          0.17,
+          0.13,
+          0.09
+        ],
+        "rock.minerals[3].body.color": [
+          0.55,
+          0.48,
+          0.38
+        ],
+        "rock.minerals[1].beds.contrast": 1.6,
+        "rock.layering.beds.thickness": 0.2,
+        "margin.width": 0.025,
+        "margin.depth": 0.006,
+        "margin.shoulder": 0.012,
+        "margin.marks": {
+          "pitch": [
+            0.0025,
+            0
+          ],
+          "depth": -0.0004,
+          "rounding": 0.3
+        }
+      },
+      "material_pointing": {
+        "mortar.color": [
+          0.4,
+          0.31,
+          0.21
+        ],
+        "joint.recess": 0.002,
+        "smear": 0.25,
+        "reach": 0.03
+      },
+      "material_growth": {
+        "fronts.preference.facing": [
+          0,
+          1.5,
+          0.3
+        ],
+        "age": 14
+      }
+    }
+  }
+]

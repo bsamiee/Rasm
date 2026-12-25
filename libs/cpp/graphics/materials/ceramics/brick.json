@@ -214,7 +214,7 @@
                 "relief": 0.00025,
                 "seed": 4
             },
-            "joint": { "recess": 0.004, "hollow": 0.002, "fullness": 2.0, "shed": 1.5708, "feather": 3.0 },
+            "joint": { "recess": 0.0012, "hollow": 0.0006, "fullness": 2.0, "shed": 1.5708, "feather": 3.0, "splay": 0.0045 },
             "smear": 0.03,
             "reach": 0.005,
             "raggedness": 0.6,
@@ -228,7 +228,7 @@
                 "relief": 0.0006,
                 "seed": 4
             },
-            "joint": { "recess": 0.0032, "hollow": 0.0008, "fullness": 2.0, "shed": 1.5708, "feather": 0.8 },
+            "joint": { "recess": 0.002, "hollow": 0.0008, "fullness": 2.0, "shed": 1.5708, "feather": 0.8, "splay": 0.002 },
             "missing": 0.02,
             "cavity": 0.01,
             "crumble": 0.04,
@@ -245,7 +245,7 @@
                 "relief": 0.00045,
                 "seed": 4
             },
-            "joint": { "recess": 0.0045, "hollow": 0.0016, "fullness": 2.0, "shed": 1.5708, "feather": 2.0 },
+            "joint": { "recess": 0.002, "hollow": 0.0008, "fullness": 2.0, "shed": 1.5708, "feather": 2.0, "splay": 0.0036 },
             "missing": 0.012,
             "cavity": 0.007,
             "crumble": 0.035,
@@ -256,7 +256,7 @@
         }
     },
     "material_brick": {
-        "extruded": { "clay": "clay_buff", "forming": "extruded", "firing": "even", "units": { "cell": "third", "tolerance": "machined", "edge": "bevelled", "size": [0.24, 0.0669], "joint": [0.01, 0.01], "depth": 0.02, "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5 }, "pointing": "cement" },
+        "extruded": { "clay": "clay_buff", "forming": "extruded", "firing": "even", "units": { "cell": "third", "tolerance": "machined", "edge": "bevelled", "size": [0.24, 0.0669], "joint": [0.01, 0.01], "depth": 0.02, "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5, "stagger": 0.05 }, "pointing": "cement" },
         "dragged": {
             "clay": {
                 "sand": { "color": [0.16800001, 0.046200003, 0.02556], "dark": [0.044800002, 0.0112000005, 0.0062480005], "opacity": 0.5, "size": 0.0008, "share": 0.2, "relief": 0.2, "raggedness": 0.15, "roughness": 0.82, "halvings": 1, "seed": 3 },
@@ -275,14 +275,14 @@
             },
             "forming": "dragged",
             "firing": "even",
-            "units": { "cell": "running", "tolerance": "machined", "edge": "crisp", "size": [0.2365, 0.07], "joint": [0.0105, 0.0095], "depth": 0.02, "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5 },
+            "units": { "cell": "running", "tolerance": "machined", "edge": "crisp", "size": [0.2365, 0.07], "joint": [0.0105, 0.0095], "depth": 0.02, "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5, "stagger": 0.12 },
             "pointing": "cement"
         },
         "wirecut": {
             "clay": "clay_ironstone",
             "forming": "wirecut",
             "firing": { "soft": [1.1, 1.22, 1.45], "hard": [0.92, 0.76, 0.55], "heart": [1.0, 0.95, 0.9], "sintered": 0.6, "flashed": 0.15, "spread": 0.2, "drift": 0.4, "strays": 0.02, "flash": 0.5, "front": 0.06, "reach": 0.07, "raggedness": 0.5, "rim": 0.1, "margin": 0.004, "seed": 3 },
-            "units": { "cell": "running", "tolerance": "machined", "edge": "crisp", "size": [0.2695, 0.0887], "joint": [0.0105, 0.0105], "depth": 0.02, "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5 },
+            "units": { "cell": "running", "tolerance": "machined", "edge": "crisp", "size": [0.2695, 0.0887], "joint": [0.0105, 0.0105], "depth": 0.02, "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5, "stagger": 0.12 },
             "pointing": {
                 "mortar": {
                     "sand": { "color": [0.37800002, 0.3927, 0.3948], "dark": [0.108, 0.102, 0.10340001], "opacity": 0.7, "size": 0.0012, "share": 0.5, "relief": 0.3, "raggedness": 0.2, "roughness": 0.87, "halvings": 2, "seed": 13 },
@@ -297,7 +297,7 @@
                     "roughness": 0.86,
                     "seed": 4
                 },
-                "joint": { "recess": 0.0065, "hollow": 0.002, "fullness": 2.0, "shed": 1.5708, "feather": 3.0 },
+                "joint": { "recess": 0.003, "hollow": 0.0008, "fullness": 2.0, "shed": 1.5708, "feather": 3.0, "splay": 0.0045 },
                 "smear": 0.03,
                 "reach": 0.005,
                 "raggedness": 0.6,
@@ -317,7 +317,8 @@
                 "depth": 0.02,
                 "cut": [1.0, 1.0, 1.0],
                 "turns": 2,
-                "seed": 5
+                "seed": 5,
+                "stagger": 0.18
             },
             "pointing": "cement"
         },
@@ -376,7 +377,7 @@
             },
             "forming": "sandfaced",
             "firing": "clamp",
-            "units": { "cell": "flemish", "tolerance": "molded", "edge": "handled", "size": [0.25, 0.0685], "joint": [0.0117, 0.0117], "depth": 0.02, "scatter": [0.03, 0.0], "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5 },
+            "units": { "cell": "flemish", "tolerance": "molded", "edge": "handled", "size": [0.25, 0.0685], "joint": [0.0117, 0.0117], "depth": 0.02, "scatter": [0.03, 0.0], "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5, "stagger": 0.08 },
             "pointing": "sanded"
         },
         "molded": {
@@ -397,7 +398,7 @@
             },
             "forming": "sandfaced",
             "firing": { "soft": [1.12, 1.22, 1.25], "hard": [0.55, 0.82, 1.0], "heart": [1.0, 0.95, 0.95], "sintered": 0.72, "flashed": 0.2, "spread": 0.18, "drift": 0.24, "strays": 0.06, "flash": 0.4, "front": 0.05, "reach": 0.12, "raggedness": 0.68, "rim": -0.2, "margin": 0.008, "seed": 3 },
-            "units": { "cell": "running", "tolerance": "molded", "edge": "handled", "size": [0.216, 0.0577], "joint": [0.015, 0.016], "depth": 0.02, "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5 },
+            "units": { "cell": "running", "tolerance": "molded", "edge": "handled", "size": [0.216, 0.0577], "joint": [0.015, 0.016], "depth": 0.02, "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5, "stagger": 0.15 },
             "pointing": {
                 "mortar": {
                     "sand": { "color": [0.301, 0.2849, 0.2436], "dark": [0.086, 0.074, 0.0638], "opacity": 0.7, "size": 0.0012, "share": 0.5, "relief": 0.3, "raggedness": 0.2, "roughness": 0.87, "halvings": 2, "seed": 13 },
@@ -412,14 +413,14 @@
                     "roughness": 0.86,
                     "seed": 4
                 },
-                "joint": { "recess": 0.0045, "hollow": 0.0018, "fullness": 2.0, "shed": 1.5708, "feather": 1.5 },
+                "joint": { "recess": 0.002, "hollow": 0.001, "fullness": 2.0, "shed": 1.5708, "feather": 1.5, "splay": 0.0036 },
                 "smear": 0.08,
                 "reach": 0.012,
                 "raggedness": 0.6,
                 "seed": 9
             }
         },
-        "handmade": { "clay": "clay_red", "forming": "handmade", "firing": "clamp", "units": { "cell": "flemish", "tolerance": "molded", "edge": "handled", "size": [0.225, 0.0703], "joint": [0.013, 0.013], "depth": 0.02, "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5 }, "pointing": "lime" },
+        "handmade": { "clay": "clay_red", "forming": "handmade", "firing": "clamp", "units": { "cell": "flemish", "tolerance": "molded", "edge": "handled", "size": [0.225, 0.0703], "joint": [0.013, 0.013], "depth": 0.02, "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5, "stagger": 0.1 }, "pointing": "lime" },
         "clinker": {
             "clay": {
                 "sand": { "color": [0.075, 0.067650005, 0.0684], "dark": [0.020000001, 0.0164, 0.01672], "opacity": 0.5, "size": 0.0008, "share": 0.2, "relief": 0.2, "raggedness": 0.15, "roughness": 0.82, "halvings": 1, "seed": 3 },
@@ -519,7 +520,7 @@
             },
             "forming": "handmade",
             "firing": { "soft": [1.75, 1.8, 1.85], "hard": [0.4, 0.5, 0.58], "heart": [1.15, 1.0, 0.9], "sintered": 0.75, "flashed": 0.3, "spread": 0.3, "drift": 0.42, "strays": 0.05, "flash": 0.6, "front": 0.03, "reach": 0.07, "raggedness": 0.55, "rim": 0.25, "margin": 0.004, "seed": 3 },
-            "units": { "cell": "flemish", "tolerance": "salvaged", "edge": "worn", "size": [0.186, 0.052], "joint": [0.014, 0.014], "depth": 0.02, "scatter": [0.1, 0.0], "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5 },
+            "units": { "cell": "flemish", "tolerance": "salvaged", "edge": "worn", "size": [0.186, 0.052], "joint": [0.014, 0.014], "depth": 0.02, "scatter": [0.1, 0.0], "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5, "stagger": 0.2 },
             "pointing": {
                 "mortar": {
                     "sand": { "color": [0.462, 0.40809998, 0.3276], "dark": [0.13200001, 0.106, 0.0858], "opacity": 0.7, "size": 0.0022, "share": 0.5, "relief": 0.3, "raggedness": 0.2, "roughness": 0.87, "halvings": 2, "seed": 13 },

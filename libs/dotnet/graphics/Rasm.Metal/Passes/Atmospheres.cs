@@ -74,9 +74,9 @@ internal static class Atmospheres {
 
     private static IO<IMTLTexture> Shaded(CommandScope scope, metal_cloud_layer clouds, shader_sky_air air, int cells)
         => from shade in scope.Rented(() => new() {
-               TextureType = MTLTextureType.k3D, PixelFormat = MTLPixelFormat.RGBA16Float, Width = (nuint)cells, Height = (nuint)(cells / 4), Depth = (nuint)cells,
-               StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
-           })
+            TextureType = MTLTextureType.k3D, PixelFormat = MTLPixelFormat.RGBA16Float, Width = (nuint)cells, Height = (nuint)(cells / 4), Depth = (nuint)cells,
+            StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
+        })
            from filled in (Parameters.Of(clouds).Called("cloud_shading", 4L * clouds.shadow_steps) with { Companion = Bytes(air) }).Encode(scope.Stream, shade, [])
            select shade;
 

@@ -1,0 +1,14 @@
+[
+  {
+    "name": "food-ambientcg-candy-001",
+    "title": "Candy 001_ambientCG",
+    "width": 0.1,
+    "chain": "material_translucent/soap{\"body\":{\"matrix\":{\"absorption\":[1.0,1.2,1.6],\"scattering\":[4000,4000,4000],\"ior\":1.53},\"zoning\":{\"layers\":{\"inclination\":1.5708,\"azimuth\":0.7,\"beds\":{\"thickness\":0.008,\"variation\":0.7,\"correlation\":0.2,\"extent\":25.0,\"pinching\":0.8,\"gradation\":0.6,\"doublings\":2}},\"grading\":{\"contrast\":2.6},\"second\":{\"absorption\":[140,6500,5200],\"scattering\":[4000,4000,4000],\"ior\":1.53},\"share\":0.8,\"clouding\":0.5,\"cloud\":0.004,\"stretch\":10.0,\"hurst\":0.5},\"inclusions\":[{\"content\":0.0},{\"content\":0.0}],\"faces\":[{\"swell\":[0.0002,0.02],\"roughness\":0.17},{\"swell\":[0.0,0.0]}],\"thickness\":0.02}}"
+  },
+  {
+    "name": "food-ambientcg-candy-003",
+    "title": "Candy 003_ambientCG",
+    "width": 0.1,
+    "chain": "material_translucent/soap{\"body\":{\"matrix\":{\"absorption\":[1.0,1.2,1.6],\"scattering\":[4000,4000,4000],\"ior\":1.53},\"zoning\":{\"layers\":{\"inclination\":1.5708,\"azimuth\":0.7,\"beds\":{\"thickness\":0.008,\"variation\":0.7,\"correlation\":0.2,\"extent\":25.0,\"pinching\":0.8,\"gradation\":0.6,\"doublings\":2}},\"grading\":{\"contrast\":2.6},\"second\":{\"absorption\":[350,450,9000],\"scattering\":[4000,4000,4000],\"ior\":1.53},\"share\":0.8,\"clouding\":1.4,\"cloud\":0.004,\"stretch\":10.0,\"hurst\":0.5},\"inclusions\":[{\"content\":0.0},{\"content\":0.0}],\"faces\":[{\"swell\":[0.0002,0.02],\"roughness\":0.17},{\"swell\":[0.0,0.0]}],\"thickness\":0.02}}"
+  }
+]

@@ -40,7 +40,7 @@ def written($fields; $record; $place; $lists): . as $value | if .constant != nul
           def text: if type == "object" and .constant != null then .constant elif $field.cases != null then "\($field.type)_\(.)" elif $field.scalar == "float32" then tojson | if test("[.eE]") then "\(.)F" else "\(.).0F" end
               elif $field.scalar != null then (if type == "string" then entry else . end) | if $field.scalar == "int32" then tojson else "\(.)U" end
               else written($fields; $field.type; if .name then "\($at).\(.name)" else $at end; $lists) end;
-          ".\($name) = " + if type == "array" then "{" + (map(text) | join(", ")) + "}" else text end]
+          ".\($name) = " + if type == "array" then "{" + (map(text) | (($field.lanes // 1) / ($field.count // 1)) as $wide | if $field.count != null and $wide > 1 then [range(0; length; $wide) as $first | "{" + (.[$first:$first + $wide] | join(", ")) + "}"] else . end | join(", ")) + "}" else text end]
     | "{" + join(", ") + "}" end;
 
 def called($fields; $record; $path): . as $value | $fields[$record] | to_entries[] | .key as $name | .value as $field | $value[$name] | select(. != null and $field.scalar == null and $field.cases == null)

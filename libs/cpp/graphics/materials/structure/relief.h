@@ -62,21 +62,22 @@ static inline auto lognormal(const float deviation, const float standard) -> flo
 // --- [SELF_AFFINE]
 
 static inline auto undulation(const Surface_location at, const float3 pitch, const uint seed) -> Dual<2> {
-    return along(gradient_noise(seed).scaled(1.0F / pitch)(at), at) * (1.0F / noise_deviation);
+    return along(gradient_noise(seed).scaled(1.0F / metal::max(pitch, finest_relief))(at), at) * (1.0F / noise_deviation);
 }
 
 static inline auto ruggedness(const Surface_location at, const float3 pitch, const float persistence, const uint seed) -> Dual<2> {
     constexpr Lattice_kernel support = lattice_quadratures[2];
     constexpr float steepness = (0.5F + support.falloff / 3.0F) / support.width;
-    const Surface_location scaled = at * (1.0F / pitch);
-    const float drawable = metal::max(metal::log2(metal::min3(pitch.x, pitch.y, pitch.z) / finest_relief), 0.0F);
+    const float3 frequency = 1.0F / metal::max(pitch, finest_relief);
+    const Surface_location scaled = at * frequency;
+    const float drawable = metal::max(-metal::log2(metal::max3(frequency.x, frequency.y, frequency.z) * finest_relief), 0.0F);
     const float octaves = metal::clamp(-metal::log2(scaled.footprint()), 0.0F, drawable);
     const float lasting = persistence * persistence;
     const float growth = 4.0F * lasting;
     const float finer = safe_div(metal::powr(growth, drawable + 1.0F) - metal::powr(growth, octaves + 1.0F), growth - 1.0F, drawable - octaves);
     const float kept = 1.0F - metal::powr(persistence, octaves + 1.0F);
     const float whole = kept * metal::sqrt((1.0F + persistence) / (1.0F - persistence)) / noise_deviation;
-    const Dual<2> drawn = along(fbm(seed, {.detail = octaves, .roughness = persistence, .lacunarity = 2.0F}).scaled(1.0F / pitch)(at), at) * whole;
+    const Dual<2> drawn = along(fbm(seed, {.detail = octaves, .roughness = persistence, .lacunarity = 2.0F}).scaled(frequency)(at), at) * whole;
     return drawn + scaled.hidden(2.0F * steepness * (1.0F - lasting) * finer);
 }
 
