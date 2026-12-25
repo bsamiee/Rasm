@@ -169,7 +169,9 @@ struct AccountCards: View {
 
     var body: some View {
         VStack(spacing: theme.spacing.xl) { ForEach(accounts) { model in AccountCard(model: model, menuBar: menuBar, now: now, remove: { removing = (model, model.isActive) }) }.reorderable() }
-            .reorderContainer(for: AccountModel.self, isEnabled: menuBar.store.canReorderAccounts, move: menuBar.store.moveAccounts).task(id: removing?.model.id) { await confirmRemoval() }
+            .accessibilityElement(children: .contain).reorderContainer(for: AccountModel.self, isEnabled: menuBar.store.canReorderAccounts, move: menuBar.store.moveAccounts).task(
+                id: removing?.model.id
+            ) { await confirmRemoval() }
     }
 
     private func confirmRemoval() async {
