@@ -144,7 +144,7 @@ Swift states a concept once through its type: synthesis and attached macros writ
 [NAMES]:
 - Initializers: `init` overloads, failable `init?`, and `init(_:) throws(E)` replace builders returning `Self`, as each type is its own constructor
 - Labels: argument labels state each parameter's role (`events(of:)`, `events(of:eventMask:)`), and base names join no preposition or noun
-- Nested types: parts of a type nest under it (`FileError.Reason`, `Download.Phase`), and one exported name holds them
+- Nested types: parts of a type nest under it (`Download.Phase`, `Cart.Line`), and one exported name holds them
 - Implicit members: static members and cases read as `.name` where the type is known, and types need no global constant beside them
 
 [SYNTHESIS]:

@@ -126,6 +126,7 @@ func walk<Node>(from root: Node, children: @escaping (Node) -> [Node]) -> some S
 ```
 
 - Tail calls carry no guarantee, so traversal of unbounded depth uses an explicit stack
+- Links from outside (symlinks, accessibility children, graphs) can form a cycle, so their walk keeps visited identities or a limit of elements
 - Releasing a long `indirect` chain recurses too and overflows a task's stack, so deep trees store nodes in one array and link by index
 - Use one owned stack for a depth-first sequence, and generate growing results with `map`, `flatMap`, or `joined()`
 - `sequence(first:next:)` and `lazy` operators store closures, so a parameter passed to them is `@escaping`
@@ -248,6 +249,8 @@ enum Wire<Known: RawRepresentable & Sendable>: Codable, Sendable where Known.Raw
 - `RawRepresentable` structs decode through `init?(rawValue:)` for `String`, `Bool`, integer, `Float`, and `Double` raw values alone
 - Other raw types (`UUID`, `Date`, `Decimal`) synthesize a `{"rawValue": ...}` object that skips `init?`, so each states both coder members
 - Synthesized decoding requires keys for nonoptional fields it initializes, defaults included, and an optional reads a missing key or `null` as `nil`
+- Settings a person edits decode each field over `Self()` through `decodeIfPresent`, as a file naming one field otherwise fails whole
+- `prefix(_:)`, `suffix(_:)`, `a..<b`, and `repeatElement(_:count:)` trap on negative or reversed numbers, so the type decoding them clamps
 - `container.contains(.field)` tells `null` from a missing key where both mean something
 - Enums with associated values code as `{"placed": {"at": 1}}`, an unlabeled value under `_0`, and more than one case key throws
 - Dictionaries keyed by anything but `String` or `Int` code as a flat `[key, value]` array unless the key type is `CodingKeyRepresentable`
@@ -318,7 +321,7 @@ Forms below turn `E` into `any Error`, which `throws(E)` then refuses:
 
 - Read failure types on overloads. `Optional.flatMap` and `Dictionary.compactMapKeyedValues` preserve typed errors
 - `??`, `&&`, and `||` take a `rethrows` autoclosure, so a throwing right operand converts as `Result { try a ?? b() }.mapError(Failure.init).get()`
-- Error types adopt a classifying protocol whose `init(_ error: any Error)` returns an error already `Self` unchanged and classifies any other
+- Errors of modules calling an SDK adopt a protocol whose `init(_ error: any Error)` returns an error already `Self` and classifies any other
 - Libraries add a typed overload where a widening member recurs, never a cast at its call site
 - `Task` initializers fix `Failure` at `Never` or `any Error`, so a stored handle is `Task<Result<T, E>, Never>`
 - `catch` after a body failing with `E` holds `error` as `E`, where `catch let error as E` warns and an arm per case never counts as exhaustive
@@ -326,38 +329,34 @@ Forms below turn `E` into `any Error`, which `throws(E)` then refuses:
 
 ### [04.2]-[ERROR_TYPES]
 
-Share a failure type across operations with the same recovery contract. Cases hold the source error or the affected domain value. Convert a host failure once at its boundary and derive display text and `NSError` bridging from the reason.
+Share a failure type across operations with the same recovery contract. Cases hold the source error or the affected domain value. Convert a host failure once at its boundary and derive display text and `NSError` bridging from the case.
 
 ```swift
-@CasePathable enum ArchiveReason: Sendable {
+@CasePathable @dynamicMemberLookup enum ArchiveError: Error {
     case unreadable(Errno, at: FilePath), undecodable(DecodingError), truncated(expected: Int, actual: Int)
-}
 
-struct ArchiveError: Error, Sendable {
-    let reason: ArchiveReason
-
-    static func catching<Value, Failure>(as reason: (Failure) -> ArchiveReason, _ body: () throws(Failure) -> Value) throws(Self) -> Value {
-        try Result(catching: body).mapError { Self(reason: reason($0)) }.get()
+    static func catching<Value, Failure>(as convert: (Failure) -> Self, _ body: () throws(Failure) -> Value) throws(Self) -> Value {
+        try Result(catching: body).mapError(convert).get()
     }
 }
 
 extension ArchiveError: LocalizedError, CustomNSError {
     var errorDescription: String? {
-        switch reason {
+        switch self {
         case .unreadable(let code, let path): "\(path) is unreadable (\(code))"
         case .undecodable(let error): "archive index does not decode: \(error)"
         case .truncated(let expected, let actual): "archive holds \(actual) of \(expected) bytes"
         }
     }
     var errorCode: Int {
-        switch reason {
+        switch self {
         case .unreadable: 1
         case .undecodable: 2
         case .truncated: 3
         }
     }
     var errorUserInfo: [String: Any] {
-        switch reason {
+        switch self {
         case .unreadable(let code, _): [NSUnderlyingErrorKey: code as NSError]
         case .undecodable(let error): [NSUnderlyingErrorKey: error as NSError]
         case .truncated: [:]
@@ -367,15 +366,15 @@ extension ArchiveError: LocalizedError, CustomNSError {
 ```
 
 - `try ArchiveError.catching(as: { .unreadable($0, at: path) }) { () throws(Errno) in try Stat(path) }` keeps `Errno` in the case it builds
-- Reasons synthesize `Equatable` when every payload has it, and one holding `DecodingError` or a framework error stays without it
+- Match a caught error by pattern (`catch .truncated`, `case .failure(.truncated)`), as `DecodingError` and framework payloads have no `==`
+- Conversion between own errors names its function (`as: AppError.init`), as an `init(_: any Error)` full of casts compiles without a type added later
 - `Codable` permits arbitrary errors. Wrap a failure as `DecodingError` or `EncodingError` when it needs a coding path or an encoding context
 - Spell `throws(any Error)` when a boundary intentionally forwards an open set of errors
 - Errors without `LocalizedError` give `localizedDescription` a type name and number, the text an alert or host log prints
 - Bridged errors take their type name as domain and number cases with associated values first, so `errorCode` fixes each number
-- `String(describing:)` on a reason prints Swift syntax and changes with each rename, so text a person reads comes from a `switch`
-- Modules sharing one error shape state it once as `Failed<Reason: FailureReason>`, each reason enum stating domain, code, and text
-- Generic types refuse static stored properties, so that shared error computes `static var errorDomain: String { Reason.domain }`
-- `@CasePathable` on a reason lets callers and tests match one case (`error.reason.truncated?.expected`), never its message text
+- `String(describing:)` on a case prints Swift syntax and changes with each rename, so text a person reads comes from a `switch`
+- Modules sharing domain, code, and text of errors state them once in a protocol over the enum, or in an attached macro reading its cases
+- `@CasePathable` lets callers and tests read one case (`error.truncated?.expected`), never its message text
 
 ## [05]-[EFFECTS]
 
@@ -525,6 +524,7 @@ public struct Session<Link: Transport>: Sendable {
 - `Session(over: .http(host))` infers `Link` from the constrained static, and a `Link` with `Failure == Never` calls `echo` without `try`
 - Defaults replace overloads that add a parameter, and a public default expression names public symbols alone
 - Overloads differing only in a defaulted label stay ambiguous at a call omitting both, and an overload with no default wins over one with it
+- Overloads differing only in `async` resolve to the `async` one inside every `async` function, so a synchronous call there needs `await`
 - Concrete defaults infer types that appear in one parameter and share constraints only with types inferred from the same default
 - Use a constrained initializer to select a default specialization when other arguments also infer its types
 - Group options that share units, invariants, or reuse. Supply defaults where the operation owns the policy
@@ -602,7 +602,10 @@ enum Buffer: Sendable {
 |  [01]   | `switch self { case .filling(let bytes): ... }`                | `switch consume self`, each arm returning the next case |
 |  [02]   | `reduce(into: [:]) { $0[$1.key] = ($0[$1.key] ?? []) + [$1] }` | `Dictionary(grouping: items, by: \.key)`                |
 |  [03]   | `reserveCapacity` ahead of each small append                   | `map` over the source, which allocates its count once   |
+|  [04]   | `flatMap { [$0.low, $0.high] }`                                | `[T](capacity: 2 * items.count) { output in ... }`      |
 
+- `isTriviallyIdentical(to:)` compares the storage of `Array`, `Dictionary`, `Set`, and `String` in O(1), and `false` leaves equality open
+- Caches keep the source value and compare by it, as a token changes at each construction and equal hashes prove no equal values
 - `String` stores up to 15 UTF-8 bytes inline, and one more byte allocates
 
 ### [07.3]-[TYPE_CHECKING]
