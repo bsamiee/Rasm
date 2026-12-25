@@ -28,6 +28,7 @@ struct PolicyTests {
         let bounds = CGRect(x: 0, y: 0, width: 1000, height: 1000)
         let window = StashedWindow(id: 1, edge: edge, restoredFrame: CGRect(x: 100, y: 100, width: 300, height: 200), displayID: 1)
         let visible = window.frame(in: bounds, policy: policy).intersection(bounds)
-        #expect(min(visible.width, visible.height) == 1)
+        let reachable: CGFloat = min(visible.width, visible.height)
+        expectNoDifference(reachable, 1)
     }
 }

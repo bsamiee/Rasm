@@ -8,7 +8,7 @@ internal import Fixtures
 internal import Foundation
 internal import IOSurface
 internal import Rendering
-@preconcurrency internal import ScreenCaptureKit
+@unsafe @preconcurrency internal import ScreenCaptureKit
 internal import Synchronization
 internal import TestSupport
 internal import Testing

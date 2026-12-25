@@ -1,7 +1,7 @@
 internal import AppKit
 internal import AsyncAlgorithms
 internal import CoreGraphics
-internal import Foundation
+public import Foundation
 internal import Host
 internal import Keyboard
 internal import MemberwiseInit

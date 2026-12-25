@@ -40,7 +40,8 @@ struct ResizeAndDynamicsRegressionTests {
         let step = 1e-5
         let derivative = (state(time + step).position - state(time - step).position) / (2 * step)
         let derivativeError: Double = abs(state(time).velocity - derivative)
-        #expect(state(0) == (-55, -28))
+        let start = state(0)
+        expectNoDifference([start.position, start.velocity], [-55, -28])
         #expect(derivativeError < 1e-4)
     }
 

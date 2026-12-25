@@ -226,7 +226,7 @@ struct AccessibilityTests {
         let cancelled = await Array(
             (0..<limit).async.map { index in
                 await Task {
-                    withUnsafeCurrentTask { task in task?.cancel() }
+                    unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() }
                     return await worker.outcome { index }
                 }.value
             })
@@ -264,7 +264,7 @@ struct AccessibilityTests {
             try await worker.perform { () throws(WindowServerError) in
                 try worker.visit(Array(repeating: worker.application, count: 20)) { _ in
                     visited.withLock { count in count += 1 }
-                    withUnsafeCurrentTask { task in unsafe task?.cancel() }
+                    unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() }
                 }.count
             }
         }
@@ -297,7 +297,7 @@ struct AccessibilityTests {
 
     @Test func refusesValuesNoNumberCanState() {
         let refused: [CFTypeRef?] = [
-            Double.nan as NSNumber, Float.infinity as NSNumber, AXValue.encode(CGPoint(x: .infinity, y: 4)), AXValue.encode(CGSize(width: 10, height: CGFloat.nan)), AXValue.encode(CGRect.null)
+            Double.nan as NSNumber, Float.infinity as NSNumber, AXValue.encode(CGPoint(x: CGFloat.infinity, y: 4)), AXValue.encode(CGSize(width: 10, height: CGFloat.nan)), AXValue.encode(CGRect.null)
         ]
         expectNoDifference(refused.map { value in value.map { value in AttributeValue.decode(value) } }, [.some(nil), .some(nil), .some(nil), .some(nil), .some(nil)])
         expectNoDifference(AXValue.encode(CGRect.zero).flatMap { value in AttributeValue.decode(value) }, .rect(value: .zero))

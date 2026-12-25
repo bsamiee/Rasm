@@ -367,7 +367,8 @@ struct ServerAndSpaceTests {
 
         spaceDouble.state.withLock { current in current.moveStatus = .cannotComplete }
         let refusal = #expect(throws: WindowServerError.self) { try registry.recoverPendingJournal() }
-        #expect(refusal?.is(\.recoveryPending) == true)
+        let isPending: Bool? = refusal?.is(\.recoveryPending)
+        expectNoDifference(isPending, true)
         expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
         expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [])
 
