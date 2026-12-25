@@ -39,6 +39,7 @@ counted) { printf '%s\\n' "\${BENCH_MALLOC_HEADER:-Malloc (total) }"; printf '%s
     for metric in retainCount releaseCount retainReleaseDelta; do printf '%s \\n0\\n' "$metric" > "$run.$metric.histogram.samples.tsv"; done ;;
 instructions) { printf 'Instructions \\n'; seq 10000 10019; } > "$run.instructions.histogram.samples.tsv" ;;
 esac
+for metric in \${BENCH_OMITTED:-}; do rm -f "$run.$metric.histogram.samples.tsv"; done
 case "\${BENCH_BASE_ONLY:-}\${out##*/}" in 1base-*) for file in "$run".*; do cp "$file" "$out/Current_run.PreviousBenchmarks.Basic_n=16.\${file#"$run".}"; done ;; esac
 `,
     });
@@ -69,7 +70,30 @@ describe(bench, () => {
         });
     });
 
+    it('accepts a case measured in one phase by its own metrics alone', async ({ installed, suite: { measured, report } }) => {
+        installed.committed();
+        vi.stubEnv('BENCH_OMITTED', 'instructions mallocCountTotal mallocBytesCount memoryLeakedBytes retainCount releaseCount retainReleaseDelta wallClock cpuTotal');
+
+        const { success } = await measured();
+        const { base, head } = await report();
+
+        expect({ success, metrics: [base, head].map((side) => side?.benchmarks.map(({ metrics }) => Record.keys(metrics))) }).toStrictEqual({ success: true, metrics: [[['gpu_ns']], [['gpu_ns']]] });
+    });
+
+    it('compiles both sides at the optimization apps are released with', async ({ installed, suite: { measured } }) => {
+        installed.write({ 'shared.xcconfig': 'SWIFT_OPTIMIZATION_LEVEL[config=Debug] = -Onone\nSWIFT_OPTIMIZATION_LEVEL[config=Release] = -Osize\n' }).committed();
+        vi.stubEnv('XCODE_XCCONFIG_FILE', 'shared.xcconfig');
+
+        const { success } = await measured();
+        const builds = readFileSync(join(installed.root, 'swift-args.log'), 'utf-8')
+            .split('\n')
+            .filter((line) => line.includes('|package '));
+
+        expect({ success, sides: new Set(builds.map((line) => line.split('|')[0])).size, levels: new Set(builds.map((line) => /-Xswiftc (?<level>\S+) benchmark/v.exec(line)?.groups?.['level'])) }).toStrictEqual({ success: true, sides: 2, levels: new Set(['-Osize']) });
+    });
+
     it.for([
+        { case: 'a phase holding one of its metrics and lacking another', overrides: {}, variables: { BENCH_OMITTED: 'cpuTotal' }, refusal: /cpu_ns missing from base-0-timed export/v },
         { case: 'a GPU export labelled as a count', overrides: {}, variables: { BENCH_GPU_HEADER: 'gpu_ns (#)' }, refusal: /undecodable.*gpu_ns/v },
         { case: 'a run reporting an export it failed to write', overrides: {}, variables: { BENCH_EXPORT_FAILURE: '1' }, refusal: /failed to write to file.*no space left on device/iv },
         { case: 'a hexadecimal allocation count', overrides: {}, variables: { BENCH_ALLOC_COUNT: '0x190' }, refusal: /undecodable.*mallocCountTotal/v },

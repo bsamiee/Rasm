@@ -67,7 +67,9 @@ BenchmarkCase("find-nearest", "scattered", 100_000, "rectangles", moves: [.instr
 
 - Each run removes the earlier `*.bench.json` files of its output folder and writes one report, `<project>.bench.json`, naming entries of a suite other than the project `<suite>/<case>`
 - Merge-base trees build in their own scratch path under `.cache/` of the merge-base checkout, reusing the user's SwiftPM downloads and build cache
-- Nx fails a run on a scaled export header, a missing or repeated metric, or a failure the benchmark output reports behind a clean exit
+- Nx fails a run on a scaled export header, a repeated metric, or a phase holding part of its native metrics
+- Failures the benchmark output reports behind a clean exit fail the run too
+- Both sides build at `SWIFT_OPTIMIZATION_LEVEL` of `XCODE_XCCONFIG_FILE` for `Release`, which apps are released with
 - Swift counts depend on the compiler, so every count stays a paired metric and no case holds a counted assertion
 - Profilers attach to a built executable started directly with `BENCHMARK_MODE` and `--filter`
 

@@ -7,9 +7,10 @@ import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { spawn } from '@rasm/process/child/spawn';
-import { Array, Cause, Config, Console, Effect, FileSystem, Iterable, Match, Option, Record, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, Console, Effect, FileSystem, Function, Iterable, Match, Option, Record, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { runSanitized } from '#/run-sanitized';
 import { SwiftPackage } from '#/swift-package';
+import { Xcconfig } from '#/xcconfig';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -38,7 +39,7 @@ const METRICS: Record.ReadonlyRecord<string, { readonly name: string; readonly u
     retainReleaseDelta: { name: 'retain_release_delta', budget: 'zero-tolerance', modes: ['counted'] },
     instructions: { name: 'instructions', budget: 'instructions', modes: ['instructions'] },
 };
-const REQUIRED = Record.map(MODES, (_, mode) => Record.values(METRICS).flatMap(({ name, modes }) => (modes.includes(mode) ? [name] : [])));
+const NATIVE = Record.map(MODES, (_, mode) => Record.values(METRICS).flatMap(({ name, modes }) => (modes.includes(mode) ? [name] : [])));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -94,7 +95,10 @@ const joined = (runs: readonly Effect.Success<ReturnType<typeof decodeRun>>[], s
             Effect.succeed({
                 benchmarks: Record.collect(measured, (name, metrics) => {
                     const faults = [
-                        ...runs.flatMap(({ mode, label }) => REQUIRED[mode].filter((metric) => !(metrics[metric] ?? []).some((row) => row.label === label)).map((metric) => `${metric} missing from ${label} export`)),
+                        ...runs.flatMap(({ mode, label }) => {
+                            const [absent, held] = Array.partition(NATIVE[mode], (metric) => ((metrics[metric] ?? []).some((row) => row.label === label) ? Result.succeed(metric) : Result.fail(metric)));
+                            return held.length === 0 ? [] : absent.map((metric) => `${metric} missing from ${label} export`);
+                        }),
                         ...Record.collect(metrics, (metric, [first, ...rest]) => [...(rest.some(({ mode }) => mode !== first.mode) ? [`${metric} measured in more than one mode`] : []), ...(rest.some(({ label }) => label === first.label) ? [`${metric} repeated within ${first.label} export`] : [])]).flat(),
                     ];
                     return { name, metrics: Record.map(metrics, ([{ series }]) => series), ...(faults.length > 0 && { error: faults.join('; ') }) };
@@ -130,6 +134,13 @@ const bench = benchmarkExecutor(
             });
             return output;
         }, Effect.scoped);
+        const released = yield* Config.String('XCODE_XCCONFIG_FILE').pipe(
+            Config.option,
+            Effect.map(Option.toArray),
+            Effect.flatMap(Effect.forEach((at) => Xcconfig.read(root, resolve(root, at)))),
+            Effect.map((files) => Xcconfig.evaluate(files.flatMap(Struct.get('assignments')), { conditions: { config: 'Release' }, unstated: Function.constUndefined }).setting('SWIFT_OPTIMIZATION_LEVEL')),
+        );
+        const compilation = Option.toArray(released).flatMap((level) => ['-Xswiftc', level]);
         const invoke = (selected: keyof typeof MODES, exported: readonly string[], at: { readonly cwd: string; readonly scratch: string; readonly environment: Record.ReadonlyRecord<string, string> }) => {
             const { environment, traits, flags } = MODES[selected];
             const argv = [
@@ -141,6 +152,7 @@ const bench = benchmarkExecutor(
                 [at.scratch, ...traits].join('-'),
                 '--force-resolved-versions',
                 SwiftPackage.caching,
+                ...compilation,
                 'benchmark',
                 ...flags,
                 ...exported,
@@ -153,7 +165,7 @@ const bench = benchmarkExecutor(
             Match.when('executable', () =>
                 Effect.fromNullishOr(executable).pipe(
                     Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)),
-                    Effect.flatMap((companion) => runSanitized(['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', SwiftPackage.caching, '-c', 'release', companion, ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
+                    Effect.flatMap((companion) => runSanitized(['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', SwiftPackage.caching, ...compilation, '-c', 'release', companion, ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
                     Effect.as(undefined),
                 ),
             ),
