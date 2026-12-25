@@ -307,14 +307,14 @@ public struct FinishingDehaze: ComputeEffect {
                 refined: try allocator.texture(width: width, height: height, pixelFormat: .r16Float, label: "Finishing.HazeRefined"))
         }
         let record = Pass.Argument.value(DehazeRecord(air: air, strength: strength, minimumTransmission: minimumTransmission))
-        let estimate = try estimate(source, destination: destination, fields: fields, record: record, in: graph)
+        let estimate = try estimate(source, destination: destination, fields: fields, record: record)
         let guide = refinement.guide ?? source
         try destination.requireExtent(of: [guide])
         let refine = try refinement.passes(fields.haze, guide: guide, channels: .scalar, output: fields.refined, session: session, in: graph)
         try EffectLibrary.encode(estimate + refine + [EffectLibrary.pass("dehaze", textures: [destination, source, fields.refined], buffers: [record])], into: &graph)
     }
 
-    private func estimate(_ source: any MTLTexture, destination: any MTLTexture, fields: Fields, record: Pass.Argument, in graph: borrowing PassGraph) throws(RenderingError) -> [Pass] {
+    private func estimate(_ source: any MTLTexture, destination: any MTLTexture, fields: Fields, record: Pass.Argument) throws(RenderingError) -> [Pass] {
         switch haze {
         case .depth(let depth, let density):
             try destination.requireExtent(of: [source, depth])

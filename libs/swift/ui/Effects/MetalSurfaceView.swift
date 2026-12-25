@@ -70,7 +70,7 @@ private struct SurfaceHostState: Sendable {
     private var screenProfileObserver: NotificationCenter.ObservationToken?
     private var runner: (id: UUID, renderer: SurfaceRenderer<State>, loop: DisplayLinkLoop)?
     private var hostState = SurfaceHostState()
-    private var progress: SurfaceRenderer<State>.Progress
+    private var progress: (clock: SurfaceRenderClock, pacing: FramePacing)
     private let requests: SurfacePresentationRequests
     private var pipelineError: RenderingError?
     private var leader: SurfaceFrame?
@@ -606,10 +606,7 @@ private struct SurfaceHostState: Sendable {
         reconcilePreparation()
         startPreparation()
         computeSession?.isResident = canSubmit && cadence == .display
-        switch needsPreparation && prepared == nil {
-        case true: stopRunner()
-        case false: syncRunner(invalidatingFrame: invalidatingDemand, invalidatingPresentation: invalidatingPresentation)
-        }
+        needsPreparation && prepared == nil ? stopRunner() : syncRunner(invalidatingFrame: invalidatingDemand, invalidatingPresentation: invalidatingPresentation)
         publishStatus()
     }
 
@@ -627,8 +624,7 @@ private struct SurfaceHostState: Sendable {
             let loop = content.program.execution?.displayLinkLoop() ?? DisplayLinkLoop.interface
             let renderer = SurfaceRenderer(
                 id: id, snapshot: snapshot, ring: ring, session: activeSession(for: ring), requests: requests, scheduler: loop.scheduler, resuming: progress,
-                willPresent: { [weak self] in self?.presentFrame() }
-            ) { [presentationContinuation] in _ = presentationContinuation?.yield(.statusChanged(runner: id)) }
+                willPresent: { [weak self] in self?.presentFrame() }, statusChanged: { [presentationContinuation] in _ = presentationContinuation?.yield(.statusChanged(runner: id)) })
             let wake = loop.register(id: id, layer: layer, delegate: renderer, playback: playback) { [weak renderer] in renderer?.needsDisplayTick() == true }
             renderer.setWakeAction(wake)
             wake()
@@ -691,20 +687,19 @@ private struct SurfaceHostState: Sendable {
             case 0:
                 let request = requests.retry(attempt)
                 let demand = runner?.renderer.retry(attempt) == true
-                switch request || demand {
-                case true: syncScheduling()
-                case false: (runner?.renderer.isLatest(attempt) == true ? presentFrame : nil)?()
-                }
+                request || demand ? syncScheduling() : presentLatest(attempt)
             case let time where time > 0 && time.isFinite && lastPresentation.map({ $0.order < order }) != false:
                 let previous = lastPresentation?.state
                 lastPresentation = (order, state)
-                (runner?.renderer.isLatest(attempt) == true ? presentFrame : nil)?()
+                presentLatest(attempt)
                 (state == previous ? nil : onPresentation)?(state)
             default: ()
             }
         default: ()
         }
     }
+
+    private func presentLatest(_ attempt: SurfaceAttempt) { (runner?.renderer.isLatest(attempt) == true ? presentFrame : nil)?() }
 
     // --- [STATUS]
 

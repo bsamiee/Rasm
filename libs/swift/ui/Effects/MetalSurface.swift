@@ -47,10 +47,6 @@ public enum MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
         case passes(bundle: ShaderBundle? = nil, @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass])
     }
 
-    private typealias Encoder = @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(RenderingError) -> Void
-    private typealias SessionEncoder = @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void
-    private typealias PassMaker = @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass]
-
     enum Form: Equatable, Sendable {
         case encoder
         case session
@@ -84,12 +80,14 @@ public enum MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
 
     var unisolated: Background {
         switch self {
-        case .main(.encoder(let encode)): .encoder(unsafe unsafeBitCast(encode, to: Encoder.self))
-        case .main(.session(let encode)): .session(unsafe unsafeBitCast(encode, to: SessionEncoder.self))
-        case .main(.passes(let bundle, let make)): .passes(bundle: bundle, unsafe unsafeBitCast(make, to: PassMaker.self))
+        case .main(.encoder(let encode)): .encoder(unsafe Self.free(encode))
+        case .main(.session(let encode)): .session(unsafe Self.free(encode))
+        case .main(.passes(let bundle, let make)): .passes(bundle: bundle, unsafe Self.free(make))
         case .background(let program, _): program
         }
     }
+
+    @unsafe private static func free<Isolated, Free>(_ closure: Isolated) -> Free { unsafe unsafeBitCast(closure, to: Free.self) }
 
     func isScheduled(like other: Self) -> Bool { form == other.form && execution == other.execution }
 }

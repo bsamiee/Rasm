@@ -39,6 +39,10 @@ utils:
         all:
             - not: { has: { stopBy: { matches: swift-function-scope }, kind: 'assignment, control_transfer_statement' } }
             - inside: { stopBy: { matches: swift-function-scope }, kind: 'function_declaration, property_declaration', has: { kind: modifiers, has: { kind: attribute, regex: '^@(\w+(\.|::))?\w*Builder\b' } } }
+    built-value:
+        all:
+            - not: { has: { stopBy: { matches: swift-function-scope }, kind: 'assignment, control_transfer_statement' } }
+            - has: { kind: switch_entry, has: { kind: statements, any: [{ regex: '^\w+$', has: { kind: simple_identifier } }, { regex: '^\p{Lu}\w*[(<{]', not: { regex: '^(Task|Logger)\b' } }] } }
     fed-back:
         all:
             - has: { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, has: { field: target, pattern: $SOURCE } } }
@@ -68,6 +72,6 @@ rule:
           not: { any: [{ has: { kind: await_expression } }, { has: { kind: value_binding_pattern }, any: [{ has: { kind: try_expression } }, { matches: fed-back }] }, { has: { kind: try_expression, has: { kind: await_expression } } }] }
         - kind: switch_statement
           has: { kind: switch_entry, has: { kind: switch_pattern, has: { kind: pattern, has: { kind: boolean_literal } } } }
-          not: { any: [{ matches: value-expression }, { matches: built-content }, { has: { kind: switch_entry, has: { kind: statements, regex: '^\w+$', has: { kind: simple_identifier } } } }, { has: { kind: switch_entry, has: { kind: statements, regex: '^(\([\t-\r ]*\)|break|return)[\t-\r ]*$' } } }] }
+          not: { any: [{ matches: value-expression }, { matches: built-content }, { matches: built-value }, { has: { kind: switch_entry, has: { kind: statements, regex: '^(\([\t-\r ]*\)|break|return)[\t-\r ]*$' } } }] }
         - { kind: ternary_expression, has: { kind: tuple_expression, regex: '^\([\t-\r ]*\)$' } }
 message: 'Select a value with an expression, call a member on the optional (`value?.close()`), set a field at construction so the question never comes up, return effects as values their caller performs (`[]` for none), or traverse with a named algorithm'

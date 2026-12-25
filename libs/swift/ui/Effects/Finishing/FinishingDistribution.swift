@@ -168,7 +168,7 @@ public struct FinishingStipple: ComputeEffect, Equatable {
         case (nil, _): try EffectLibrary.encode(settling, into: &graph)
         case (.some, true): ()
         case (.some, false):
-            try graph.prepare(storage.positions, onSubmission: { storage.hasDots.withLock { $0 = true } }) { graph throws(RenderingError) in try EffectLibrary.encode(settling, into: &graph) }
+            try graph.prepare(storage.positions, onSubmission: { storage.hasDots.withLock { $0 = true } }, { graph throws(RenderingError) in try EffectLibrary.encode(settling, into: &graph) })
         }
         let paint = EffectLibrary.pass("stipple_dots", textures: [destination, source, field], buffers: [cells, positions, record])
         try EffectLibrary.encode((rounds > 0 ? round : []) + flood + [paint], into: &graph)

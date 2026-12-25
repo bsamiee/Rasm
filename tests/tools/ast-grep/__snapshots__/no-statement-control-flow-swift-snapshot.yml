@@ -96,6 +96,28 @@ snapshots:
       style: primary
       start: 15
       end: 59
+  "func reload() { reset(); switch isLate { case true: Task { await refresh() }; case false: refresh() } }":
+    labels:
+    - source: "switch isLate { case true: Task { await refresh() }; case false: refresh() }"
+      style: primary
+      start: 25
+      end: 101
+    - source: "true"
+      style: secondary
+      start: 46
+      end: 50
+    - source: "true"
+      style: secondary
+      start: 46
+      end: 50
+    - source: "true"
+      style: secondary
+      start: 46
+      end: 50
+    - source: "case true: Task { await refresh() };"
+      style: secondary
+      start: 41
+      end: 77
   "func run() async { do throws(Refused) { for case let page? in [page] { try await send(page) } } catch { log(error) } }":
     labels:
     - source: for case let page? in [page] { try await send(page) }

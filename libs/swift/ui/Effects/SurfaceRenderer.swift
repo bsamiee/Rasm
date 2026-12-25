@@ -25,8 +25,6 @@ struct SurfaceSnapshot<State: Equatable & Sendable>: Sendable {
 }
 
 final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDisplayLinkDelegate, Sendable {
-    typealias Progress = (clock: SurfaceRenderClock, pacing: FramePacing)
-
     private struct Draft: Sendable {
         let tick: SurfaceTick
         let snapshot: SurfaceSnapshot<State>
@@ -67,8 +65,8 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
     private let completions: AsyncStream<SurfaceCompletion>.Continuation
 
     init(
-        id: UUID, snapshot: SurfaceSnapshot<State>, ring: FrameRing, session: ComputeEffectSession, requests: SurfacePresentationRequests, scheduler: SharedTickScheduler?, resuming progress: Progress,
-        willPresent: @escaping @MainActor @Sendable () -> Void, statusChanged: @escaping @Sendable () -> Void
+        id: UUID, snapshot: SurfaceSnapshot<State>, ring: FrameRing, session: ComputeEffectSession, requests: SurfacePresentationRequests, scheduler: SharedTickScheduler?,
+        resuming progress: (clock: SurfaceRenderClock, pacing: FramePacing), willPresent: @escaping @MainActor @Sendable () -> Void, statusChanged: @escaping @Sendable () -> Void
     ) {
         self.id = id
         self.ring = ring
@@ -124,7 +122,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
         session.isResident = snapshot.isActive && snapshot.isContinuous
     }
 
-    func stop() -> Progress {
+    func stop() -> (clock: SurfaceRenderClock, pacing: FramePacing) {
         let (progress, tasks) = held.withLock { current in
             current.schedule.stop()
             current.wakeLink = nil

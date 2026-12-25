@@ -403,18 +403,20 @@ public final class Renderer: Sendable {
         let attempts = try placed(passes).map { pass in Result { () throws(RenderingError) in try Self.prepare(pass.operation, device: device, history: ring.history, library: nil, bundle: bundle) } }
         let ready = try attempts.map { attempt throws(RenderingError) in try attempt.get() }
         let ordered = ready.compactMap(\.self)
-        let works = ordered.map(\.work)
-        switch ordered.count == ready.count && pacer.sendsAtOnce(works) {
-        case false: return .mustWait
-        case true:
-            let submission = try ring.trySubmit(drawable: { drawable }, presentation: .manual, label: label, ended: { [pacer] seconds in pacer.record(works, in: seconds) }) {
-                graph throws(RenderingError) in
+        return try ordered.count == ready.count && pacer.sendsAtOnce(ordered.map(\.work)) ? submit(ordered, on: ring, drawable: drawable, label: label, validate: validate) : .mustWait
+    }
+
+    private func submit(_ passes: [PreparedPass], on ring: FrameRing, drawable: any CAMetalDrawable, label: String?, validate: () throws(RenderingError) -> Void) throws(RenderingError) -> FrameAttempt
+    {
+        let works = passes.map(\.work)
+        let submission = try ring.trySubmit(
+            drawable: { drawable }, presentation: .manual, label: label, ended: { [pacer] seconds in pacer.record(works, in: seconds) },
+            encode: { graph throws(RenderingError) in
                 try validate()
-                try Self.encodePrepared(ordered, into: &graph, label: label)
+                try Self.encodePrepared(passes, into: &graph, label: label)
                 try validate()
-            }
-            return submission.map(FrameAttempt.submitted) ?? .skipped
-        }
+            })
+        return submission.map(FrameAttempt.submitted) ?? .skipped
     }
 
     private func placed(_ passes: [Pass]) throws(RenderingError) -> [Pass] {
