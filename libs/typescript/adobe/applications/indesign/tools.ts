@@ -169,7 +169,7 @@ const searchAndChange = Effect.fn('InDesignTools.find_change')(function* (reques
 });
 const adjustText = Effect.fn('InDesignTools.adjust')(function* ({ target, deltas }: Tool.Parameters<typeof InDesignTools.tools.adjust>) {
     const [{ app }, specifier] = yield* Effect.all([InDesign, Specifier.parse(target)]);
-    const text = yield* specifier.root ? Effect.succeed(new InDesignText({ text: app.textDefaults })) : Effect.flatMap(InDesign.resolve(specifier), InDesignText.of);
+    const text = yield* specifier.isRoot ? Effect.succeed(new InDesignText({ text: app.textDefaults })) : Effect.flatMap(InDesign.resolve(specifier), InDesignText.of);
     const written = yield* text.adjust(deltas);
     return InDesignTools.tools.adjust.successSchema.make({ ...(yield* new InDesignObject({ object: text.text }).reference), written });
 });

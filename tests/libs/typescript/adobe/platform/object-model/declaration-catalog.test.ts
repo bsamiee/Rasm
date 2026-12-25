@@ -16,7 +16,7 @@ const unread = (): never => {
 
 describe(DeclarationCatalog, () => {
     it('indexes names in order without reading a declaration', () => {
-        assert.deepStrictEqual(new DeclarationCatalog({ classes: { Chapter: unread, Atlas: unread }, enumerations: { Order: unread } }).index, Declaration.cases.Index.make({ classes: ['Atlas', 'Chapter'], enumerations: ['Order'] }));
+        assert.deepStrictEqual(new DeclarationCatalog(() => ({ classes: { Chapter: unread, Atlas: unread }, enumerations: { Order: unread } })).index, Declaration.cases.Index.make({ classes: ['Atlas', 'Chapter'], enumerations: ['Order'] }));
     });
 
     it.effect.each([
@@ -35,7 +35,7 @@ describe(DeclarationCatalog, () => {
     ] as const)(
         'refuses $name as $reason._tag among $candidates without reading a declaration',
         Effect.fnUntraced(function* ({ name, enumerations, reason, candidates }) {
-            const refused = yield* Effect.flip(new DeclarationCatalog({ classes: { Atlas: unread }, enumerations }).declaration(name));
+            const refused = yield* Effect.flip(new DeclarationCatalog(() => ({ classes: { Atlas: unread }, enumerations })).declaration(name));
             assert.deepStrictEqual(Struct.pick(refused, ['_tag', 'reason', 'query', 'candidates']), { _tag: 'SearchError', reason, query: name, candidates });
         }),
     );

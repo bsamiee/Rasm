@@ -108,6 +108,23 @@ describe(ExtendScriptHost.preserve, () => {
         assert.strictEqual(target.items, items);
     });
 
+    it('assigns an object of a host class whole in place of merging its fields', () => {
+        class Swatch {
+            readonly tint: number;
+            constructor(tint: number) {
+                this.tint = tint;
+            }
+        }
+        const ink = new Swatch(80);
+        const paper = new Swatch(5);
+        const target = { fill: ink };
+        assert.strictEqual(
+            ExtendScriptHost.preserve(target, { fill: paper }, () => target.fill),
+            paper,
+        );
+        assert.deepStrictEqual([target.fill === ink, ink.tint], [true, 80]);
+    });
+
     it.prop(
         'holds any subset of preferences while the body runs, then restores each on return and throw',
         { held: Schema.Struct(Struct.Record(PREFERENCES, Scalar)), values: Schema.Struct(Struct.Record(PREFERENCES, Schema.optionalKey(Scalar))) },

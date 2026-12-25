@@ -4,7 +4,7 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { preserve } from '@rasm/object-model/preserve';
 import { Specifier } from '@rasm/object-model/specifier';
 import { watchedReads } from '@rasm/testing-adobe/watched-reads';
-import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Fiber, Option, Record, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -71,6 +71,7 @@ describe('Containment.resolve', () => {
         { specifier: '/document[1]/page[0]', subject: 'page', candidates: [] },
         { specifier: '/folder[0]', subject: 'folder', candidates: ['document', 'page', 'layer'] },
         { specifier: '(/document[0]/page[0] to /document[0]/page[1])', subject: 'range', candidates: [] },
+        { specifier: '(/document[7]/page[0] to /document[0]/page[1])', subject: 'range', candidates: [] },
     ])(
         'refuses $specifier as a missing $subject among $candidates',
         Effect.fnUntraced(function* ({ specifier, subject, candidates }) {
@@ -241,11 +242,29 @@ describe('Containment.evaluate', () => {
     );
 
     it.effect(
-        'refuses evaluated code that is no body function, and restores the stack hook',
+        'refuses evaluated code that is no body function',
         Effect.fnUntraced(function* () {
-            const original: unknown = Reflect.get(Error, 'prepareStackTrace');
-            const invalid = yield* Effect.flip(new Containment({}, {}).evaluate('42'));
-            assert.deepStrictEqual([invalid.reason, Reflect.get(Error, 'prepareStackTrace')], [{ _tag: 'Invalid' }, original]);
+            assert.deepStrictEqual((yield* Effect.flip(new Containment({}, {}).evaluate('42'))).reason, { _tag: 'Invalid' });
+        }),
+    );
+
+    it.effect(
+        'names the line of each of two bodies that run at once, the one that fails last included',
+        Effect.fnUntraced(function* () {
+            const gates = { first: Promise.withResolvers<void>(), last: Promise.withResolvers<void>() };
+            const containment = new Containment({}, {});
+            const bodies = ["(async function () {\n    await first.promise;\n    throw new Error('first');\n})", "(async function () {\n    await last.promise;\n\n\n    throw new Error('last');\n})"];
+            const running = yield* Effect.forEach(bodies, (body) => Effect.flip(containment.evaluate(body, { scope: gates })), { concurrency: 'unbounded' }).pipe(Effect.forkChild({ startImmediately: true }));
+            gates.first.resolve();
+            yield* Effect.yieldNow;
+            gates.last.resolve();
+            assert.deepStrictEqual(
+                (yield* Fiber.join(running)).map((failed) => failed.reason),
+                [
+                    { _tag: 'Thrown', line: Option.some(3) },
+                    { _tag: 'Thrown', line: Option.some(5) },
+                ],
+            );
         }),
     );
 
@@ -256,6 +275,23 @@ describe('Containment.evaluate', () => {
             const result = yield* new Containment(root, {}).evaluate("(async function () { return { title: resolve('/document').title, pages: [undefined, Infinity], missing: undefined }; })", { step: (run) => preserve(root.document, { title: 'During' }).pipe(Effect.andThen(run), Effect.scoped) });
             assert.deepStrictEqual(result, Option.some({ title: 'During', pages: [null, null] }));
             assert.strictEqual(root.document.title, 'Plan');
+        }),
+    );
+
+    it.effect.each([
+        { given: 'a name that is no identifier', scope: { 'page-size': 1, tint: 40 }, body: '() => tint', expected: 40 },
+        { given: 'a name that would run as a parameter', scope: { 'tint = leak()': 1, leak: () => assert.fail('ran a name') }, body: '() => typeof tint', expected: 'undefined' },
+        { given: 'the name of a global', scope: { parseInt: () => 'own' }, body: "() => parseInt('3')", expected: 'own' },
+        { given: 'a name every object inherits', scope: {}, body: '() => constructor === globalThis.constructor', expected: true },
+        { given: 'a name the body assigns', scope: { tint: 40 }, body: '() => { tint = 5; return tint; }', expected: 5 },
+        { given: 'a name the body declares', scope: { tint: 40 }, body: 'var tint = 5; (() => tint)', expected: 5 },
+        { given: 'a strict body', scope: { tint: 40 }, body: "'use strict'; (() => tint)", expected: 40 },
+    ])(
+        'gives a body $given of its scope and leaves the caller its values',
+        Effect.fnUntraced(function* ({ scope, body, expected }) {
+            const before = { ...scope };
+            assert.deepStrictEqual(yield* new Containment({}, {}).evaluate(body, { scope }), Option.some(expected));
+            assert.deepStrictEqual(scope, before);
         }),
     );
 

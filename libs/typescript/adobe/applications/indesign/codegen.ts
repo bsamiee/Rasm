@@ -1,12 +1,12 @@
 import { join } from 'node:path';
-import { Declaration } from '@rasm/object-model/declaration';
+import { ObjectModel } from '@rasm/object-model/model';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { Codegen, Effect, Schema } from 'effect';
 import { inDesignDeclarations } from '#/declarations.node';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeModel = Schema.encodeEffect(Declaration.ModelJson);
+const encodeModel = Schema.encodeEffect(Schema.fromJsonString(ObjectModel));
 const model = () =>
     inDesignDeclarations.pipe(
         Effect.flatMap((declared) => encodeModel(declared.model())),

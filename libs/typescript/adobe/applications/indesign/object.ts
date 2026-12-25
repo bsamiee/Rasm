@@ -93,7 +93,10 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
     #named(kind: string, text: string): Effect.Effect<unknown, SearchError, InDesign> {
         const holder = Option.match(this.document, { onNone: () => Effect.option(InDesign.currentDocument), onSome: Effect.succeedSome });
         const findHeld = (document: Document) =>
-            Effect.map(InDesign.declaration(document.constructorName), ({ fields }) => Array.findFirst(['array', 'collection'] as const, (role) => Record.findFirst(fields, (field) => Option.contains(field[role], kind))).pipe(Option.map(([key]): unknown => Reflect.get(document, key))));
+            Effect.map(InDesign.declaration(document.constructorName), ({ fields }) => Option.orElse(
+                Record.findFirst(fields, ({ array }) => Option.exists(array, (classes) => classes.length === 1 && classes.includes(kind))),
+                () => Record.findFirst(fields, ({ collection }) => Option.contains(collection, kind)),
+            ).pipe(Option.map(([key]): unknown => Reflect.get(document, key))));
         const findNamed = holder.pipe(
             Effect.flatMap(flow(Option.map(findHeld), Effect.transposeOption)),
             Effect.flatMap(

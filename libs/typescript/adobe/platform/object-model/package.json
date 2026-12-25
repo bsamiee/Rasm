@@ -20,6 +20,7 @@
         "./host-object": "./host-object.ts",
         "./is-record.es5": "./is-record.es5.ts",
         "./listen": "./listen.ts",
+        "./model": "./model.ts",
         "./preserve": "./preserve.ts",
         "./specifier": "./specifier.ts",
         "./typescript-declarations.node": "./typescript-declarations.node.ts",

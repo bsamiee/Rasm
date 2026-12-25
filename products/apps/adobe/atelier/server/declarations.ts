@@ -42,15 +42,18 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                     {
                         onNone: () => Effect.void,
                         onSome: Effect.fnUntraced(function* (host) {
-                            const { index, check }: Effect.Success<ReturnType<NonNullable<AdobeProduct['declarations']>>> = yield* catalogOf(host);
+                            const catalog: Effect.Success<ReturnType<NonNullable<AdobeProduct['declarations']>>> = yield* catalogOf(host);
                             const { add } = yield* ToolCall;
-                            const diagnostics = check === undefined ? [] : yield* check(program.text);
-                            const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(diagnostics, ({ declared }) => declared))), [...index.classes, ...index.enumerations]);
-                            const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
-                            const refusal = new Cause.IllegalArgumentError(
-                                [`${row.name} declarations refused the body before it ran:`, ...Array.map(diagnostics, (diagnostic) => `${diagnostic.line.pipe(Option.flatMap(program.line), Option.match({ onNone: () => '', onSome: (at) => `line ${at}: ` }))}${diagnostic.text}`)].join('\n'),
-                            );
-                            yield* Array.isReadonlyArrayNonEmpty(diagnostics) ? Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true }).pipe(Effect.andThen(refusal)) : Effect.void;
+                            const { errors, deprecated } = catalog.check === undefined ? { errors: [], deprecated: [] } : yield* catalog.check(program.text);
+                            const describe = ({ line, text }: (typeof errors)[number]) => `${line.pipe(Option.flatMap(program.line), Option.match({ onNone: () => '', onSome: (at) => `line ${at}: ` }))}${text}`;
+                            const refuse = Effect.gen(function* () {
+                                const { classes, enumerations } = catalog.index;
+                                const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(errors, ({ declared }) => declared))), [...classes, ...enumerations]);
+                                const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
+                                yield* Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true });
+                                return yield* new Cause.IllegalArgumentError([`${row.name} declarations refused the body before it ran:`, ...Array.map(errors, describe)].join('\n'));
+                            });
+                            yield* Array.isReadonlyArrayNonEmpty(errors) ? refuse : Effect.forEach(deprecated, (each) => add(McpSchema.TextContent.make({ text: describe(each) })), { discard: true });
                         }),
                     },
                 ),
