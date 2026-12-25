@@ -55,7 +55,7 @@ struct ActivityCalendar: Equatable, Sendable {
     func days(inWeek index: Int) -> [Date] {
         let middle = (0..<weekCount).contains(index) ? calendar.date(byAdding: .weekOfYear, value: index, to: firstWeek.start + firstWeek.duration / 2) : nil
         let week = middle.flatMap { middle in calendar.dateInterval(of: .weekOfYear, for: middle) }.map { week in (week.start..<week.end).clamped(to: dates) }
-        return week.map { week in week.isEmpty ? [] : Array(calendar.dates(byAdding: .day, startingAt: week.lowerBound, in: week)) } ?? []
+        return week.map { week in week.isEmpty ? [] : [week.lowerBound] + calendar.dates(byAdding: .day, startingAt: week.lowerBound, in: week) } ?? []
     }
 
     func week(of date: Date) -> Int? {

@@ -175,7 +175,7 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
     }
 }
 
-@MemberwiseInit(.public) public struct Scatter: Equatable, Sendable {
+@MemberwiseInit(.public) public struct Scatter: Hashable, Sendable {
     public var spacing: Double
     public var size: Varying
     public var density: Varying = 0.35
@@ -188,6 +188,11 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
     public var onset: Double = 0.5
     public var parallax: Double = 0
     public var seed: UInt32 = 0
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(spacing)
+        hasher.combine(seed)
+    }
 
     private var coverages: [Coverage] { [density, size, brightness].compactMap(\.follows) }
 

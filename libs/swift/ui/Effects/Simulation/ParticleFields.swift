@@ -51,8 +51,7 @@ internal import simd
         let motion = SIMD4(Float(Double(speed) * side * elapsed), Float(min(Double(depositRate) * elapsed, Double(maximumDeposit))), maximumDeposit, angularStep)
         let relaxation = SIMD3(exp(-decay * deltaTime), -expm1(-diffusion * deltaTime), Float(Double(diffusionRadius) * side))
         try RenderingError.require(sensing.x.isFinite && sensing.z.isFinite && motion.x.isFinite && relaxation.z.isFinite, .parameters)
-        let start = starts?.record(at: 0) ?? ScatterRecord()
-        let cache = try session.resources(of: State.self, for: (width, height, count, seed, Data(elements: [start])), in: graph) { allocator throws(RenderingError) in
+        let cache = try session.resources(of: State.self, for: (width, height, count, seed, starts), in: graph) { allocator throws(RenderingError) in
             State(
                 agents: try allocator.buffer(of: SIMD4<Float>.self, count: count, label: "Trails.Agents"),
                 deposits: try allocator.buffer(of: UInt32.self, count: width * height, label: "Trails.Deposits"),
@@ -65,7 +64,8 @@ internal import simd
         let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
         let stepKey = SIMD2(seed, frame)
         let passes = [
-            EffectLibrary.seed("trail_agents_seed", arguments: cache.seeds, textures: [food], buffers: [.buffer(cache.agents), .value(seed), .value(starts?.record(at: context.time) ?? start)]),
+            EffectLibrary.seed(
+                "trail_agents_seed", arguments: cache.seeds, textures: [food], buffers: [.buffer(cache.agents), .value(seed), .value(starts?.record(at: context.time) ?? ScatterRecord())]),
             EffectLibrary.seed("field_zero", arguments: cache.seeds, record: 1, textures: [trail]), Pass.fill(cache.deposits, range: 0..<cache.deposits.length, value: 0),
             EffectLibrary.pass("trail_agents", textures: [trail, food], buffers: [.buffer(cache.agents), .buffer(cache.deposits), .value(sensing), .value(motion), .value(stepKey)], grid: points),
             EffectLibrary.pass("trail_agents_diffuse", textures: [destination, next, trail], buffers: [.buffer(cache.deposits), .value(relaxation), .value(ink)])
