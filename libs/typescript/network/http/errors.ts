@@ -1,23 +1,27 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { Array, DateTime, Duration, Effect, ErrorReporter, type LogLevel, Option, Schema } from 'effect';
+import { Array, DateTime, Duration, Effect, Option, Schema } from 'effect';
 import { HttpServerRespondable, type HttpStatus } from 'effect/http';
 import { problem } from '#/message/problem';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class HttpSecurityError extends ReasonError.tagged<HttpSecurityError>()('HttpSecurityError', {
-    Protocol: { protocol: Schema.String },
-    Credentials: {},
-    Port: { port: Schema.Int },
-    Host: { host: Schema.String },
-    Address: { address: Schema.String },
-    Redirect: { location: Schema.String },
-    Unsigned: {},
-    Mismatch: {},
-    Stale: { skew: Schema.Duration },
-    Origin: { origin: Schema.optionalKey(Schema.String), site: Schema.optionalKey(Schema.String) },
-    Authority: { authority: Schema.optionalKey(Schema.String) },
-}) {
+class HttpSecurityError extends ReasonError.tagged<HttpSecurityError>()(
+    'HttpSecurityError',
+    {
+        Protocol: { protocol: Schema.String },
+        Credentials: {},
+        Port: { port: Schema.Int },
+        Host: { host: Schema.String },
+        Address: { address: Schema.String },
+        Redirect: { location: Schema.String },
+        Unsigned: {},
+        Mismatch: {},
+        Stale: { skew: Schema.Duration },
+        Origin: { origin: Schema.optionalKey(Schema.String), site: Schema.optionalKey(Schema.String) },
+        Authority: { authority: Schema.optionalKey(Schema.String) },
+    },
+    { severity: { Protocol: 'Warn', Credentials: 'Warn', Port: 'Warn', Host: 'Warn', Address: 'Warn', Redirect: 'Warn', Unsigned: 'Info', Mismatch: 'Info', Stale: 'Info', Origin: 'Warn', Authority: 'Warn' } },
+) {
     static readonly #statuses = {
         Protocol: 'UnprocessableEntity',
         Credentials: 'UnprocessableEntity',
@@ -40,10 +44,6 @@ class HttpSecurityError extends ReasonError.tagged<HttpSecurityError>()('HttpSec
                 Effect.asVoid,
             ),
         );
-
-    override get [ErrorReporter.severity](): LogLevel.Severity {
-        return HttpSecurityError.#statuses[this.reason._tag] === 'Unauthorized' ? 'Info' : 'Warn';
-    }
 
     [HttpServerRespondable.symbol]() {
         return Effect.succeed(problem(HttpSecurityError.#statuses[this.reason._tag]));

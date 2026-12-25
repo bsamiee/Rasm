@@ -4,19 +4,19 @@ import { ByteSize, Cause, Duration, Effect, ErrorReporter, Match, Option, Queue,
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class UploadError extends ReasonError.tagged<UploadError>()('UploadError', { Cancelled: {}, SizeExceeded: { byteLimit: Schema.Int, partCount: Schema.Int }, Rejected: { detail: Schema.Unknown, hint: Schema.Unknown }, Refused: { subject: Schema.String, reason: Schema.String } }) {
-    static override describe(value: unknown) {
-        return Match.value(value).pipe(
-            Match.when('password', () => ''),
-            Match.when(Match.instanceOf(URL), ({ host }) => host),
-            Match.orElse(() => undefined),
-        );
-    }
-
-    override get [ErrorReporter.severity]() {
-        return this.reason._tag === 'Cancelled' ? ('Info' as const) : ('Warn' as const);
-    }
-}
+class UploadError extends ReasonError.tagged<UploadError>()(
+    'UploadError',
+    { Cancelled: {}, SizeExceeded: { byteLimit: Schema.Int, partCount: Schema.Int }, Rejected: { detail: Schema.Unknown, hint: Schema.Unknown }, Refused: { subject: Schema.String, reason: Schema.String } },
+    {
+        severity: { Cancelled: 'Info', Rejected: 'Warn' },
+        describe: (value) =>
+            Match.value(value).pipe(
+                Match.when('password', () => ''),
+                Match.when(Match.instanceOf(URL), ({ host }) => host),
+                Match.orElse(() => undefined),
+            ),
+    },
+) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -78,10 +78,10 @@ it.effect.each([
 );
 
 it.effect(
-    'reports the subject and reason of the error over fields of the same name',
+    'reports a reason of no stated severity as an error, its subject and reason over fields of the same name',
     Effect.fnUntraced(function* () {
         const reports = yield* reported(UploadError.of({ _tag: 'Refused', subject: 'field subject', reason: 'field reason' }, 'photo'));
-        assert.deepStrictEqual(reports, [{ severity: 'Warn', attributes: { subject: 'photo', reason: 'Refused' } }]);
+        assert.deepStrictEqual(reports, [{ severity: 'Error', attributes: { subject: 'photo', reason: 'Refused' } }]);
     }),
 );
 

@@ -1,13 +1,8 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { ErrorReporter, type LogLevel } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class MediaError extends ReasonError.tagged<MediaError>()('MediaError', { Unreadable: {}, Unsupported: {}, Unavailable: {} }) {
-    override get [ErrorReporter.severity](): LogLevel.Severity {
-        return this.reason._tag === 'Unavailable' ? 'Warn' : 'Info';
-    }
-}
+class MediaError extends ReasonError.tagged<MediaError>()('MediaError', { Unreadable: {}, Unsupported: {}, Unavailable: {} }, { severity: { Unreadable: 'Info', Unsupported: 'Info', Unavailable: 'Warn' } }) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

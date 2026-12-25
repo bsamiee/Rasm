@@ -1,9 +1,5 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { ErrorReporter, type LogLevel, Option, Record, Schema, Struct } from 'effect';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const SEVERITY = { Invalid: 'Info', Refused: 'Info', Unavailable: 'Warn', Cancelled: 'Info', Thrown: 'Info' } as const satisfies Record<ObjectModelError['reason']['_tag'], LogLevel.Severity>;
+import { ErrorReporter, Option, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,6 +8,7 @@ class ObjectModelError extends ReasonError.extend<ObjectModelError>('ObjectModel
     reason: Schema.TaggedUnion({ Invalid: {}, Refused: {}, Unavailable: {}, Cancelled: {}, Thrown: { line: Schema.OptionFromOptionalKey(Schema.Int) } }),
     number: Schema.OptionFromOptionalKey(Schema.Int),
 }) {
+    static readonly severity = { Invalid: 'Info', Refused: 'Info', Unavailable: 'Warn', Cancelled: 'Info', Thrown: 'Info' } as const;
     static readonly #numbered = Schema.decodeUnknownOption(Schema.Struct({ number: Schema.Int }));
     static readonly from = (reason: ObjectModelError['reason'], subject: string) => (cause?: unknown) => {
         const number = Option.map(ObjectModelError.#numbered(cause), Struct.get('number'));
@@ -22,10 +19,6 @@ class ObjectModelError extends ReasonError.extend<ObjectModelError>('ObjectModel
     static readonly refused = (subject: string) => ObjectModelError.from({ _tag: 'Refused' }, subject);
     static readonly unavailable = (subject: string) => ObjectModelError.from({ _tag: 'Unavailable' }, subject);
     static readonly thrown = (subject: string, line: Option.Option<number>) => ObjectModelError.from({ _tag: 'Thrown', line }, subject);
-
-    override get [ErrorReporter.severity](): LogLevel.Severity {
-        return SEVERITY[this.reason._tag];
-    }
 
     override get [ErrorReporter.attributes]() {
         return { ...super[ErrorReporter.attributes], ...Record.getSomes({ number: this.number }) };
