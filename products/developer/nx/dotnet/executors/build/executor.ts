@@ -65,7 +65,7 @@ const build = executor.batch(
                             : Effect.gen(function* () {
                                   const built = new Set(group.map(({ options }) => options.project));
                                   const solution = yield* restore.writeSolution(yield* fs.makeTempDirectoryScoped(), [
-                                      ...group.map((each) => ({ path: each.file, requires: (required.get(each) ?? []).filter(({ options }) => built.has(options.project)).map(Struct.get('file')), mode: modes[each.options.project] })),
+                                      ...group.map((each) => ({ path: each.file, requires: Array.dedupe((required.get(each) ?? []).filter((dependency) => dependency.file !== each.file && built.has(dependency.options.project)).map(Struct.get('file'))), mode: modes[each.options.project] })),
                                       ...Record.collect(
                                           Record.filter(modes, (_, reached) => !built.has(reached)),
                                           (reached, mode) => ({ path: resolve(root, reached), mode, built: false }),
