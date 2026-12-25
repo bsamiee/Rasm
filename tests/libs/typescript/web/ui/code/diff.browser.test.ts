@@ -33,6 +33,7 @@ it.live.each([
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: '10 unchanged lines' })));
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: '11 unchanged lines' })));
         yield* until(() => container.querySelectorAll("[part~='CodeDiff-expand']").length, 0);
+        yield* until(() => container.querySelector("[part~='CodeDiff']")?.contains(document.activeElement), true);
         const getTexts = (side: 'before' | 'after') =>
             state === DiffCases.joined
                 ? rows(container, [undefined, side === 'before' ? 'delete' : 'insert'])

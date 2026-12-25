@@ -18,7 +18,7 @@ const StreamedCode = Html.component({
         pieces: Schema.Array(Schema.String),
         language: Schema.String,
         meta: Schema.optionalKey(Schema.String),
-        label: Schema.String,
+        label: Schema.optionalKey(Schema.String),
         lineNumbers: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Natural])),
         streaming: Schema.optionalKey(Schema.Boolean),
         collapsed: Schema.optionalKey(Schema.Struct({ lineCount: Schema.Natural, from: Schema.optionalKey(Schema.Literals(['start', 'end'])) })),
@@ -47,6 +47,7 @@ const BlockCases = Case.make(StreamedCode, {
     output: { props: { code: output, pieces: [], language: 'ansi', label: 'Output' }, layer: codeLayer },
     streaming: { props: { code: log(1, 200), pieces: [log(201, 20), log(221, 20), log(241, 20)], language: 'ansi', label: 'Build', streaming: true }, layer: codeLayer },
     tail: { props: { code: log(1, 40).trimEnd(), pieces: [], language: 'ansi', label: 'Build', collapsed: { lineCount: 3, from: 'end' } }, layer: codeLayer },
+    unnamed: { props: { code: source, pieces: [], language: 'typescript' }, layer: codeLayer },
     refused: {
         props: { code: source, pieces: [], language: 'typescript', label: 'total.ts' },
         layer: Layer.merge(

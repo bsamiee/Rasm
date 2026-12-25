@@ -3,7 +3,7 @@ import { translate } from '@rasm/intl/translate';
 import { Array, Effect, Function, Match, Option, Record, Schema, Stream } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Command, Mount, Query, UiSchema } from 'effect/ui';
-import { Html, HtmlMount } from 'effect/ui/html';
+import { Html, HtmlCommand, HtmlMount } from 'effect/ui/html';
 import { Ansi } from '#/code/ansi';
 import { CodeHighlighter } from '#/code/highlighter';
 import { CodeLine } from '#/code/line';
@@ -28,10 +28,10 @@ const markKindsByName: Record.ReadonlyRecord<string, (typeof CodeLine.Mark.Kind)
 
 const messages = translate(
     'en',
-    { copy: 'Copy', copied: 'Copied', refused: 'Not copied. Select the text and copy it yourself.', expand: (count: number, format: Format) => `Show all ${format.number(count)} lines`, scrollToEnd: 'Go to the end' },
+    { code: 'Code', copy: 'Copy', copied: 'Copied', refused: 'Not copied. Select the text and copy it yourself.', expand: (count: number, format: Format) => `Show all ${format.number(count)} lines`, scrollToEnd: 'Go to the end' },
     {
-        ar: { copy: 'نسخ', copied: 'تم النسخ', refused: 'لم يتم النسخ. حدد النص وانسخه بنفسك.', expand: (count, format) => `عرض كل الأسطر (${format.number(count)})`, scrollToEnd: 'الانتقال إلى النهاية' },
-        fa: { copy: 'کپی', copied: 'کپی شد', refused: 'کپی نشد. متن را انتخاب و خودتان کپی کنید.', expand: (count, format) => `نمایش هر ${format.number(count)} خط`, scrollToEnd: 'رفتن به پایان' },
+        ar: { code: 'نص برمجي', copy: 'نسخ', copied: 'تم النسخ', refused: 'لم يتم النسخ. حدد النص وانسخه بنفسك.', expand: (count, format) => `عرض كل الأسطر (${format.number(count)})`, scrollToEnd: 'الانتقال إلى النهاية' },
+        fa: { code: 'کد', copy: 'کپی', copied: 'کپی شد', refused: 'کپی نشد. متن را انتخاب و خودتان کپی کنید.', expand: (count, format) => `نمایش هر ${format.number(count)} خط`, scrollToEnd: 'رفتن به پایان' },
     },
 );
 
@@ -58,7 +58,7 @@ class CopyText extends Command.Service<CopyText>()('code/CopyText', { args: { te
     static readonly layer = this.toLayer(({ text }) => Effect.match(Effect.tryPromise({ try: () => navigator.clipboard.writeText(text), catch: UiError.from({ _tag: 'Refused' }, 'clipboard') }), { onFailure: () => 'refused' as const, onSuccess: () => 'copied' as const }));
 }
 
-const Message = UiSchema.TaggedEnum({ CopyPressed: {}, CopySettled: { copyState: CopyState }, CopyBlurred: {}, Expanded: {}, FollowChanged: { follows: Schema.Boolean } });
+const Message = UiSchema.TaggedEnum({ CopyPressed: {}, CopySettled: { copyState: CopyState }, CopyBlurred: {}, Expanded: {}, EndPressed: {}, FollowChanged: { follows: Schema.Boolean } });
 
 const Props = Schema.Struct({
     code: Schema.String,
@@ -135,6 +135,10 @@ const parseFenceMeta = (meta: string, code: string) => ({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const CodeRef = Html.ref('CodeBlockCode', 'pre');
+
+const focusCode = Command.asNoop(HtmlCommand.Focus.make({ ref: CodeRef, options: { preventScroll: true } }));
 
 const getText = Function.memoize((line: Line): string => line.map(([text]) => text).join(''));
 
@@ -218,7 +222,8 @@ const Block = Html.component({
         },
         CopySettled: ($, { copyState }) => $.evolve({ copyState: () => copyState }),
         CopyBlurred: ($) => $.evolve({ copyState: () => 'idle' as const }),
-        Expanded: ($) => $.evolve({ isExpanded: () => true }),
+        Expanded: ($) => $.evolve({ isExpanded: () => true }).run(focusCode),
+        EndPressed: ($) => $.evolve({ follows: () => true }).run(focusCode),
         FollowChanged: ($, { follows }) => $.evolve({ follows: () => follows }),
     },
     view: (h, { copyState, isExpanded, follows }) => {
@@ -248,16 +253,17 @@ const Block = Html.component({
         );
         const pre = h.pre
             .key('code')
+            .ref(CodeRef)
             .attrs({
                 part: 'CodeBlock-code',
-                role: title === undefined ? undefined : 'group',
+                role: 'group',
                 tabindex: '0',
                 translate: 'no',
                 dir: 'ltr',
                 'data-line-numbers': lineNumbers === false ? undefined : '',
                 'data-line-wrapping': lineWrapping ? '' : undefined,
                 'data-streaming': streaming ? '' : undefined,
-                'aria-label': title,
+                'aria-label': title ?? words.code,
                 'aria-busy': streaming ? 'true' : undefined,
                 style: `--digits:${`${first + end - startIndex - 1}`.length}`,
             })
@@ -271,13 +277,7 @@ const Block = Html.component({
                 .children(copyState === 'idle' ? '' : words[copyState]),
             collapsed?.from === 'end' ? expandButton : undefined,
             streaming ? pre.onMount(FollowEnd({ follows }).pipe(Mount.map((isFollowing) => Message.FollowChanged({ follows: isFollowing })))) : pre,
-            streaming && !follows
-                ? h.button
-                      .key('end')
-                      .attrs({ part: 'CodeBlock-scrollToEnd', type: 'button' })
-                      .on('click', Message.FollowChanged({ follows: true }))
-                      .children(words.scrollToEnd)
-                : undefined,
+            streaming && !follows ? h.button.key('end').attrs({ part: 'CodeBlock-scrollToEnd', type: 'button' }).on('click', Message.EndPressed()).children(words.scrollToEnd) : undefined,
             collapsed?.from === 'end' ? undefined : expandButton,
         ]);
     },

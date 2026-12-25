@@ -3,8 +3,8 @@ import { translate } from '@rasm/intl/translate';
 import { RovingFocus } from '@rasm/web-interaction/focus/roving';
 import { Array, Function, HashSet, Iterable, Option, Predicate, Record, Schema, TextDiff, UndefinedOr } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
-import { Mount, UiSchema, type View } from 'effect/ui';
-import { Html } from 'effect/ui/html';
+import { Command, Mount, UiSchema, type View } from 'effect/ui';
+import { Html, HtmlCommand } from 'effect/ui/html';
 import { CodeBlock } from '#/code/block';
 import { CodeLine } from '#/code/line';
 import { LocaleProvider } from '#/localization';
@@ -283,6 +283,8 @@ const createSections = (source: typeof Source.Type, expandedGaps: HashSet.HashSe
     });
 };
 
+const RootRef = Html.ref('CodeDiffRoot', 'section');
+
 const Diff = Html.component({
     name: 'CodeDiff',
     props: Props,
@@ -293,7 +295,7 @@ const Diff = Html.component({
     queries: { sides: { queryMany: CodeBlock.HighlightCode, args: ({ props: { source, language } }) => Array.fromIterable(new Set(getSideTexts(source).map(({ code }) => code))).map((code) => ({ language, code })), restore: false } },
 }).make({
     init: () => ({ expandedGaps: HashSet.empty<number>() }),
-    update: { GapExpanded: ($, { from }) => $.evolve({ expandedGaps: HashSet.add(from) }), LinePressed: ($, { address }) => $.emit(Events.LinePressed({ address })), FocusMoved: ($) => $.model },
+    update: { GapExpanded: ($, { from }) => $.evolve({ expandedGaps: HashSet.add(from) }).run(Command.asNoop(HtmlCommand.Focus.make({ ref: RootRef, options: { preventScroll: true } }))), LinePressed: ($, { address }) => $.emit(Events.LinePressed({ address })), FocusMoved: ($) => $.model },
     parts: (p, { expandedGaps }) => {
         const { source, layout = 'unified', lineWrapping = layout === 'split', label, hasLineButtons } = p.props;
         const words = messages(p.reads.locale);
@@ -310,7 +312,7 @@ const Diff = Html.component({
                 return highlighted?.map(([segment]) => segment).join('') === text ? highlighted : CodeLine.fromText(text);
             },
             root: p.part('section', (b) => {
-                const section = b.attrs({ part: 'CodeDiff', role: hasLineButtons ? 'group' : 'region', tabindex: '0', translate: 'no', dir: 'ltr', 'aria-label': label, 'data-layout': layout, 'data-line-wrapping': lineWrapping ? '' : undefined, style: `--digits:${digits}` });
+                const section = b.ref(RootRef).attrs({ part: 'CodeDiff', role: hasLineButtons ? 'group' : 'region', tabindex: '0', translate: 'no', dir: 'ltr', 'aria-label': label, 'data-layout': layout, 'data-line-wrapping': lineWrapping ? '' : undefined, style: `--digits:${digits}` });
                 return hasLineButtons ? section.onMount(RovingFocus({}).pipe(Mount.map(() => Message.FocusMoved()))) : section;
             }),
             gap: 'file' in source ? undefined : p.part('button', (b, { from }: { readonly from: number }) => b.attrs({ part: 'CodeDiff-expand', type: 'button' }).on('click', Message.GapExpanded({ from }))),

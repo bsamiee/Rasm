@@ -277,6 +277,12 @@
 
         [part~='CodeDiff-row'][data-change='delete'] { border-inline-start: 3px dashed; }
 
+        [data-mark~='inserted'] { border-inline-start: 3px solid; }
+
+        [data-mark~='deleted'] { border-inline-start: 3px dashed; }
+
+        [data-mark~='changed'] { border-inline-start: 3px dotted; }
+
         :is([data-mark~='match'], [data-mark~='activeMatch'], [data-mark~='highlighted']) { color: HighlightText; forced-color-adjust: none; background: Highlight; }
     }
 }
