@@ -146,7 +146,7 @@ extension ActionStep {
             let heldHostedIn = { (candidate: CGWindowID) -> Bool in
                 let recordMatch: Bool =
                     heldRecord.map { record in
-                        let responsible = record.ownerPID == process || Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: record.ownerPID) }) == .success(process)
+                        let responsible = record.ownerPID == process || Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: record.ownerPID) }) == .success(process)
                         let hostRecord = windowRecords.first { row in row.id == candidate }
                         return responsible
                             && (record.parentID == candidate

@@ -518,7 +518,7 @@ public actor SessionRegistry {
             case (nil, nil):
                 (
                     { report in report.isWritten(by: Bundle.main) },
-                    Result { () throws(AutomationError) -> LogEntry.Source in try .process(AutomationError.catching(as: AutomationError.Reason.process, ProcessInstance.current)) }
+                    Result { () throws(AutomationError) -> LogEntry.Source in try .process(AutomationError.catching(as: AutomationError.Reason.system, ProcessInstance.current)) }
                 )
             }
         let earliest = [since.map { since in Date.now.addingTimeInterval(-(since / .seconds(1))) }, running?.launchDate].compactMap(\.self).max()

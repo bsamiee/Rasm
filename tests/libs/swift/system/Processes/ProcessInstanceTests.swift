@@ -1,47 +1,111 @@
+internal import CasePathsCore
 internal import CustomDump
 internal import Darwin
+internal import Encoding
+internal import Files
 internal import Foundation
 internal import Subprocess
 internal import System
+internal import TestSupport
 internal import Testing
 
 @testable internal import Processes
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private func openSocket(_ kind: Int32) throws(Errno) -> OwnedFileDescriptor { OwnedFileDescriptor(FileDescriptor(rawValue: try fileCall { socket(AF_INET, kind, 0) })) }
+
+private func withLoopback<Value>(port: in_port_t = 0, _ call: (UnsafeMutablePointer<sockaddr>, UnsafeMutablePointer<socklen_t>) -> Value) -> (value: Value, port: in_port_t) {
+    var address = sockaddr_in()
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    (address.sin_len, address.sin_family, address.sin_addr.s_addr, address.sin_port) = (UInt8(length), sa_family_t(AF_INET), INADDR_LOOPBACK.bigEndian, port.bigEndian)
+    let value = withUnsafeMutablePointer(to: &address) { address in unsafe address.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in unsafe call(address, &length) } }
+    return (value, in_port_t(bigEndian: address.sin_port))
+}
+
+private func bindLoopback(_ socket: Int32) throws(Errno) -> in_port_t {
+    _ = try fileCall { unsafe withLoopback { address, length in unsafe Darwin.bind(socket, address, length.pointee) }.value }
+    return unsafe withLoopback { address, length in unsafe getsockname(socket, address, length) }.port
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-struct ProcessInstanceTests {
-    private static func makeSocket(kind: Int32, state: Int32, port: UInt16) -> socket_fdinfo {
-        var info = socket_fdinfo()
-        info.psi.soi_kind = kind
-        unsafe info.psi.soi_proto.pri_tcp.tcpsi_state = state
-        unsafe info.psi.soi_proto.pri_tcp.tcpsi_ini.insi_lport = Int32(port.bigEndian)
-        return info
+@Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct ProcessInstanceTests {
+    @Test func listsTheListeningTCPPortsAlone() throws {
+        let listener = try openSocket(SOCK_STREAM)
+        let client = try openSocket(SOCK_STREAM)
+        let datagram = try openSocket(SOCK_DGRAM)
+        let (listening, sending) = (try bindLoopback(listener.descriptor.rawValue), try bindLoopback(datagram.descriptor.rawValue))
+        _ = try fileCall { listen(listener.descriptor.rawValue, 1) }
+        _ = try fileCall { unsafe withLoopback(port: listening) { address, length in unsafe connect(client.descriptor.rawValue, address, length.pointee) }.value }
+        let connected = unsafe withLoopback { address, length in unsafe getsockname(client.descriptor.rawValue, address, length) }.port
+        let listed = try ProcessInstance.current().listeningPorts()
+        expectNoDifference(Set(listed).intersection([listening, sending, connected]), [listening])
+        expectNoDifference(listed, listed.sorted())
     }
 
-    @Test func parsesListeningTCPPortsSortedAndDeduplicated() {
-        let sockets: [socket_fdinfo] = [
-            Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_LISTEN, port: 8443), Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_ESTABLISHED, port: 9000),
-            Self.makeSocket(kind: Int32(SOCKINFO_IN), state: TSI_S_LISTEN, port: 53), Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_LISTEN, port: 8080),
-            Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_LISTEN, port: 8443)
-        ]
-        expectNoDifference(ProcessInstance.parseListeningPorts(from: sockets), [8080, 8443])
+    @Test func readsTheArgumentsAndEnvironmentAChildStartedWith() async throws {
+        let executable = try ProcessInstance.current().executable()
+        let environment: [Environment.Key: String] = ["EMPTY": "", "FOO": "bar", "LINES": "a\nb=c"]
+        let command = Configuration(executable: .path(executable), arguments: ["", "-i"], environment: .custom(environment), platformOptions: PlatformOptions().spawning(startSuspended: true))
+        let isKilled = { (status: TerminationStatus) in status == .signaled(SIGKILL) }
+        let invocation = try await command.run(input: .none, output: .discarded, error: .discarded, accepting: isKilled) { child async throws(ProcessError) in
+            try ProcessError.catching {
+                let read = try ProcessInstance(of: child.processIdentifier.value).invocation()
+                try child.send(signal: .kill)
+                return read
+            }
+        }.closureResult
+        expectNoDifference(invocation, .init(arguments: [executable.string, "", "-i"], environment: environment))
     }
 
-    @Test func parsesArgumentsAndEnvironmentFromKernelProcsArgsBuffer() throws {
-        var bytes = Data()
-        let argc = Int32(2)
-        withUnsafeBytes(of: argc) { buffer in unsafe bytes.append(contentsOf: buffer) }
-        let executable = Array("/usr/bin/env\0".utf8)
-        bytes.append(contentsOf: executable)
-        let alignedPadding = MemoryLayout<user_addr_t>.size - (executable.count % MemoryLayout<user_addr_t>.size)
-        bytes.append(contentsOf: [UInt8](repeating: 0, count: alignedPadding))
-        bytes.append(contentsOf: "/usr/bin/env\0-i\0FOO=bar\0EMPTY=\0\0".utf8)
-        let invocation = try ProcessInstance.parseInvocation(from: Array(bytes))
-        expectNoDifference(invocation.arguments, ["/usr/bin/env", "-i"])
-        let fooKey = try #require(Environment.Key(rawValue: "FOO"))
-        let emptyKey = try #require(Environment.Key(rawValue: "EMPTY"))
-        expectNoDifference(invocation.environment, [fooKey: "bar", emptyKey: ""])
+    @Test func keepsAVariableWithAnEqualsSignOrALineBreakWhole() {
+        let records = ["A=1=2", "B=x\ny", "C=", "no sign", "A=later"].map { record in Array(record.utf8) }
+        expectNoDifference(Environment.variables(records), ["A": "1=2", "B": "x\ny", "C": ""])
     }
+
+    // --- [EXIT]
+
+    @Test func waitsForTheStatusAChildEndsWith() async throws {
+        let gate = try TemporaryFolder.current.url.appending(component: "gate")
+        let child = try ProcessInstance.spawn(executable: "/bin/sh", arguments: ["-c", #"until [ -e "$0" ]; do sleep 0.01; done; exit 3"#, gate.path(percentEncoded: false)])
+        let exit = Task.immediate { await Result(catching: child.waitForExit) }
+        #expect(!child.hasExited)
+        try Data().write(to: gate)
+        let ended = await exit.value
+        expectNoDifference(ended, .success(.exited(.exited(3), detail: [])))
+        #expect(child.hasExited)
+    }
+
+    @Test func waitsForTheSignalThatEndsAChildUntilItIsCancelled() async throws {
+        let child = try ProcessInstance.spawn(executable: "/bin/sleep", arguments: ["600"])
+        let (cancelled, exit) = (Task.immediate { await Result(catching: child.waitForExit) }, Task.immediate { await Result(catching: child.waitForExit) })
+        cancelled.cancel()
+        let abandoned = await cancelled.value
+        expectNoDifference(abandoned, .failure(.canceled))
+        try child.signal(SIGKILL)
+        let ended = await exit.value
+        expectNoDifference(ended, .success(.exited(.signaled(SIGKILL), detail: [])))
+    }
+
+    private static let crashReportCases: [(ProcessExit, Bool?)] = [
+        (.exited(.signaled(SIGSEGV), detail: []), true), (.exited(.signaled(SIGABRT), detail: []), true), (.exited(.signaled(SIGXCPU), detail: []), false),
+        (.exited(.signaled(SIGXFSZ), detail: []), false), (.exited(.signaled(SIGKILL), detail: []), false), (.exited(.exited(0), detail: [.codeSigning]), true), (.statusWithheld(detail: []), nil),
+        (.unobserved(.exited(3)), false), (.unobserved(.signaled(SIGSEGV)), true), (.unobserved(.signaled(SIGTERM)), nil)
+    ]
+
+    @Test(arguments: crashReportCases) func expectsACrashReportFromACrashingSignalOrACodeSigningKillAlone(exit: ProcessExit, reports: Bool?) { expectNoDifference(exit.producesReport, reports) }
+
+    // --- [IDENTITY]
+
+    @Test(arguments: [("42@123456", ProcessInstance(pid: 42, started: 123_456)), ("0@123", nil), ("42", nil), ("abc@123", nil), ("42@1@2", nil)]) func readsBackItsTextAndRefusesMalformedText(
+        text: String, instance: ProcessInstance?
+    ) {
+        expectNoDifference(ProcessInstance(rawValue: text), instance)
+        expectNoDifference(instance.map(\.rawValue) ?? text, text)
+    }
+
+    // --- [MAIN_THREAD]
 
     @Test(
         arguments: [
@@ -55,41 +119,16 @@ struct ProcessInstanceTests {
         (process.pbi_status, process.pbi_flags) = (UInt32(status), UInt32(flags))
         var thread = proc_threadinfo()
         thread.pth_run_state = run
-        let instant = SuspendingClock().systemEpoch
-        expectNoDifference(MainThread(process, thread, at: instant).state, state)
+        expectNoDifference(MainThread(process, thread, at: SuspendingClock().systemEpoch).state, state)
     }
 
-    @Test func computesMainThreadStatusTransitionsFromElapsedTime() {
-        let t0 = SuspendingClock().systemEpoch
-        let t1 = t0.advanced(by: .milliseconds(100))
-        var runningProcess = proc_bsdinfo()
-        runningProcess.pbi_status = UInt32(SRUN)
-        var earlierThread = proc_threadinfo()
-        earlierThread.pth_run_state = TH_STATE_RUNNING
-        earlierThread.pth_user_time = 10_000_000
-        let earlier = MainThread(runningProcess, earlierThread, at: t0)
-
-        var throttledLater = earlierThread
-        throttledLater.pth_user_time = 20_000_000
-        expectNoDifference(MainThread(runningProcess, throttledLater, at: t1).status(since: earlier), .runnable)
-
-        var activeLater = earlierThread
-        activeLater.pth_user_time = 80_000_000
-        expectNoDifference(MainThread(runningProcess, activeLater, at: t1).status(since: earlier), .running)
+    @Test(arguments: [(49, MainThread.Status.runnable), (50, .running), (51, .running)]) func runsOnceItRanForHalfOfTheInterval(milliseconds: UInt64, status: MainThread.Status) {
+        var process = proc_bsdinfo()
+        process.pbi_status = UInt32(SRUN)
+        var thread = proc_threadinfo()
+        thread.pth_run_state = TH_STATE_RUNNING
+        let earlier = MainThread(process, thread, at: SuspendingClock().systemEpoch)
+        thread.pth_user_time = milliseconds * NSEC_PER_MSEC
+        expectNoDifference(MainThread(process, thread, at: SuspendingClock().systemEpoch.advanced(by: .milliseconds(100))).status(since: earlier), status)
     }
-
-    @Test func roundTripsRawValueAndRejectsMalformedStrings() {
-        let valid = ProcessInstance(rawValue: "42@123456")
-        expectNoDifference(valid, ProcessInstance(pid: 42, started: 123_456))
-        expectNoDifference(valid?.rawValue, "42@123456")
-        ["0@123", "42", "abc@123"].forEach { malformed in expectNoDifference(ProcessInstance(rawValue: malformed), nil) }
-    }
-
-    private static let crashReportCases: [(ProcessExit, Bool?)] = [
-        (.exited(.signaled(SIGSEGV), detail: []), true), (.exited(.signaled(SIGABRT), detail: []), true), (.exited(.signaled(SIGXCPU), detail: []), false),
-        (.exited(.signaled(SIGXFSZ), detail: []), false), (.exited(.signaled(SIGKILL), detail: []), false), (.exited(.exited(0), detail: [.codeSigning]), true), (.statusWithheld(detail: []), nil),
-        (.unobserved(.exited(3)), false), (.unobserved(.signaled(SIGSEGV)), true), (.unobserved(.signaled(SIGTERM)), nil)
-    ]
-
-    @Test(arguments: crashReportCases) func expectsACrashReportFromACrashingSignalOrACodeSigningKillAlone(exit: ProcessExit, reports: Bool?) { expectNoDifference(exit.producesReport, reports) }
 }

@@ -44,7 +44,7 @@ extension AXUIElement {
                     let twins: [CGWindowID: WindowRecord] = rows.filter { row in row.bounds == drawing.bounds && row.title == drawing.title }.keyed(by: \.id)
                     return twins.count == 2 && twins[number]?.ownerPID == remote.answering ? twins.values.first { row in row.id != number } : nil
                 }.flatMap { (twin: WindowRecord) -> WindowRecord? in
-                    let served: pid_t = Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: remote.answering) })[case: \.success] ?? remote.process
+                    let served: pid_t = Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: remote.answering) })[case: \.success] ?? remote.process
                     return twin.ownerPID != remote.answering && twin.ownerPID == served ? twin : nil
                 }
             }

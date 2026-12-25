@@ -51,7 +51,7 @@ extension ActionStep {
         private func isUnrelated(window number: CGWindowID?) -> Bool {
             let process = session.instance.process.pid
             let owner = number.flatMap { number in windowRecords.first { row in row.id == number }?.ownerPID ?? session.connection.window(id: number, reading: [])?.ownerPID }
-            return owner.map { owner in owner != process && Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: owner) }) != .success(process) } ?? foreign
+            return owner.map { owner in owner != process && Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: owner) }) != .success(process) } ?? foreign
         }
 
         private func press(

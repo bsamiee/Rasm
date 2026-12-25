@@ -262,8 +262,9 @@ let exported: [(target: Target, suite: Suite?)] = [
         ["CDarwin", "Processes"]
     ),
     (
-        library("Processes", "libs/swift/system/Processes", ["CDarwin", "Concurrency", "Encoding", "Files", "CasePaths", "CasePathsCore", "Subprocess"], linker: [.linkedLibrary("bsm")]),
-        ["Encoding", "CasePathsCore", "Subprocess"]
+        library(
+            "Processes", "libs/swift/system/Processes", ["CDarwin", "Concurrency", "Encoding", "Files", "CasePaths", "CasePathsCore", "MemberwiseInit", "Subprocess"], linker: [.linkedLibrary("bsm")]),
+        ["Encoding", "Files", "CasePathsCore", "Subprocess"]
     ),
 
     // --- [TEST_SUPPORT]

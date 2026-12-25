@@ -81,8 +81,7 @@ extension RunningApplication {
         let matched: Bool =
             switch isTermination {
             case true: await first()
-            case false:
-                await Task.race(first, against: { [process] in await process.exits().results().first { result in result[case: \.success] != nil }.map { _ in Result<Bool, Never>.success(false) } })
+            case false: await Task.race(first, against: { [process] in await Result(catching: process.waitForExit)[case: \.success].map { _ in .success(false) } })
             }
         return matched && application[keyPath: property] == target && (isTermination || isAlive)
     }

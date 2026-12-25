@@ -69,7 +69,7 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
     case networkVolumes
     case removableVolumes
 
-    private static let responsible = Result { () throws(Errno) -> pid_t in try ProcessResponsibility.responsible(for: getpid()) }
+    private static let responsible = Result { () throws(Errno) -> pid_t in try ProcessInstance.responsible(for: getpid()) }
 
     private static let hid: [IOHIDAccessType: Status] = [kIOHIDAccessTypeGranted: .granted, kIOHIDAccessTypeDenied: .denied]
 

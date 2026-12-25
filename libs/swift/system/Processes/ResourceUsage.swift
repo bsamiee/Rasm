@@ -1,11 +1,13 @@
 public import Darwin
 internal import Encoding
+internal import Files
 internal import Foundation
+internal import MemberwiseInit
 public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ResourceUsage: Encodable, Equatable, Sendable {
+@MemberwiseInit(.package) public struct ResourceUsage: Encodable, Equatable, Sendable {
     public struct Interval: Encodable, Equatable, Sendable {
         public enum Cause: String, Encodable, Sendable {
             case running
@@ -137,43 +139,12 @@ public struct ResourceUsage: Encodable, Equatable, Sendable {
     public let descriptors: Int
     public let at: SuspendingClock.Instant
 
-    package init(instance: ProcessInstance, usage: rusage_info_current, task: proc_taskinfo, descriptors: Int, at: SuspendingClock.Instant) {
-        (self.instance, self.usage, self.task, self.descriptors, self.at) = (instance, usage, task, descriptors, at)
-    }
-
     var started: SuspendingClock.Instant { SuspendingClock().systemEpoch.advanced(by: Duration(machTicks: usage.ri_proc_start_abstime)) }
     public var lifetime: Interval { Interval(start: nil, end: self) }
 
     public static func == (left: Self, right: Self) -> Bool {
-        func same<Root, A: Equatable, B: Equatable, C: Equatable, D: Equatable, E: Equatable, F: Equatable>(_ record: (Self) -> Root, _ fields: (Root) -> (A, B, C, D, E, F)) -> Bool {
-            fields(record(left)) == fields(record(right))
-        }
-        return (left.instance, left.descriptors, left.at, UUID(uuid: left.usage.ri_uuid), left.usage.ri_user_time, left.usage.ri_system_time) == (
-            right.instance, right.descriptors, right.at, UUID(uuid: right.usage.ri_uuid), right.usage.ri_user_time, right.usage.ri_system_time
-        ) && same(\.usage) { usage in (usage.ri_pkg_idle_wkups, usage.ri_interrupt_wkups, usage.ri_pageins, usage.ri_wired_size, usage.ri_resident_size, usage.ri_phys_footprint) }
-            && same(\.usage) { usage in
-                (usage.ri_proc_start_abstime, usage.ri_proc_exit_abstime, usage.ri_child_user_time, usage.ri_child_system_time, usage.ri_child_pkg_idle_wkups, usage.ri_child_interrupt_wkups)
-            }
-            && same(\.usage) { usage in
-                (usage.ri_child_pageins, usage.ri_child_elapsed_abstime, usage.ri_diskio_bytesread, usage.ri_diskio_byteswritten, usage.ri_cpu_time_qos_default, usage.ri_cpu_time_qos_maintenance)
-            }
-            && same(\.usage) { usage in
-                (
-                    usage.ri_cpu_time_qos_background, usage.ri_cpu_time_qos_utility, usage.ri_cpu_time_qos_legacy, usage.ri_cpu_time_qos_user_initiated, usage.ri_cpu_time_qos_user_interactive,
-                    usage.ri_billed_system_time
-                )
-            }
-            && same(\.usage) { usage in (usage.ri_serviced_system_time, usage.ri_logical_writes, usage.ri_lifetime_max_phys_footprint, usage.ri_instructions, usage.ri_cycles, usage.ri_billed_energy) }
-            && same(\.usage) { usage in (usage.ri_serviced_energy, usage.ri_interval_max_phys_footprint, usage.ri_runnable_time, usage.ri_flags, usage.ri_user_ptime, usage.ri_system_ptime) }
-            && same(\.usage) { usage in (usage.ri_pinstructions, usage.ri_pcycles, usage.ri_energy_nj, usage.ri_penergy_nj, usage.ri_secure_time_in_system, usage.ri_secure_ptime_in_system) }
-            && same(\.usage) { usage in
-                (
-                    usage.ri_neural_footprint, usage.ri_lifetime_max_neural_footprint, usage.ri_interval_max_neural_footprint, usage.ri_conclave_footprint, usage.ri_page_wait_time_mach,
-                    usage.ri_page_cache_hits
-                )
-            } && same(\.task) { task in (task.pti_virtual_size, task.pti_resident_size, task.pti_total_user, task.pti_total_system, task.pti_threads_user, task.pti_threads_system) }
-            && same(\.task) { task in (task.pti_policy, task.pti_faults, task.pti_pageins, task.pti_cow_faults, task.pti_messages_sent, task.pti_messages_received) }
-            && same(\.task) { task in (task.pti_syscalls_mach, task.pti_syscalls_unix, task.pti_csw, task.pti_threadnum, task.pti_numrunning, task.pti_priority) }
+        (left.instance, left.descriptors, left.at) == (right.instance, right.descriptors, right.at)
+            && withUnsafeBytes(of: (left.usage, left.task)) { left in withUnsafeBytes(of: (right.usage, right.task)) { right in unsafe left.elementsEqual(right) } }
     }
 
     public func encode(to encoder: any Encoder) throws(EncodingError) {
@@ -229,18 +200,13 @@ public struct ResourceUsage: Encodable, Equatable, Sendable {
 extension ResourceUsage {
     public init(of instance: ProcessInstance) throws(Errno) {
         self = try instance.read { () throws(Errno) -> Self in
-            let task = try information(of: instance.pid, PROC_PIDTASKALLINFO, as: proc_taskallinfo.self)
-            let identity: Result<Void, Errno> = ProcessInstance(task.pbsd) == instance ? .success(()) : .failure(.noSuchProcess)
-            try identity.get()
-            let descriptors = try fileDescriptors(of: instance.pid).count
             var usage = rusage_info_current()
-            let status = withUnsafeMutablePointer(to: &usage) { usage in
-                unsafe usage.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { buffer in unsafe proc_pid_rusage(instance.pid, RUSAGE_INFO_CURRENT, buffer) }
+            _ = try fileCall {
+                withUnsafeMutablePointer(to: &usage) { usage in
+                    unsafe usage.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { buffer in unsafe proc_pid_rusage(instance.pid, RUSAGE_INFO_CURRENT, buffer) }
+                }
             }
-            return switch status {
-            case 0: Self(instance: instance, usage: usage, task: task.ptinfo, descriptors: descriptors, at: .now)
-            default: throw Errno(rawValue: errno)
-            }
+            return try Self(instance: instance, usage: usage, task: information(of: instance.pid, PROC_PIDTASKINFO), descriptors: fileDescriptors(of: instance.pid).count, at: .now)
         }
     }
 }
@@ -249,9 +215,10 @@ extension ResourceUsage.Interval {
     public init(since start: ResourceUsage) throws(Errno) { try self.init(from: start, to: ResourceUsage(of: start.instance)) }
 
     public init(from start: ResourceUsage, to end: ResourceUsage) throws(Errno) {
-        let valid: Result<Void, Errno> = start.instance == end.instance && start.at <= end.at ? .success(()) : .failure(.invalidArgument)
-        try valid.get()
-        self.init(start: start, end: end)
+        switch end.instance {
+        case start.instance where start.at <= end.at: self.init(start: start, end: end)
+        default: throw .invalidArgument
+        }
     }
 }
 

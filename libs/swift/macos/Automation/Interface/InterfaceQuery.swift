@@ -393,7 +393,7 @@ struct ScopedQueryElement: Sendable {
         switch owner.pid == scope.pid {
         case true: owner == scope && isLiving(scope)
         case false:
-            switch Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: owner.pid) }) {
+            switch Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: owner.pid) }) {
             case .success(scope.pid): isLiving(owner) && isLiving(scope)
             default: false
             }

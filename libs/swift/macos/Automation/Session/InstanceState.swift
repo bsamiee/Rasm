@@ -236,7 +236,7 @@ extension InstanceState.Window {
     static func servers(among rows: [Self], for owner: pid_t) throws(AutomationError) -> Set<pid_t> {
         try Set(
             rows.map(\.owner).uniqued().filter { server throws(AutomationError) -> Bool in
-                switch server == owner ? Result<pid_t, Errno>.success(owner) : Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: server) }) {
+                switch server == owner ? Result<pid_t, Errno>.success(owner) : Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: server) }) {
                 case .success(let responsible): responsible == owner
                 case .failure(.noSuchProcess): false
                 case .failure(let error): throw AutomationError(.system(error))
@@ -353,7 +353,7 @@ extension RunningApplication {
         terminating.onTermination = { _ in NSWorkspace.shared.notificationCenter.removeObserver(token) }
         terminating.yield(application.isTerminated)
         return InstanceState.lifetime(
-            exits: process.exits().results(), terminated: terminated,
+            exits: [process].async.map { process in await Result(catching: process.waitForExit) }, terminated: terminated,
             reportLookup: { [process] in
                 CrashReport.reports(since: Date(timeIntervalSince1970: TimeInterval(process.started / USEC_PER_SEC)), limit: 1) { report in report.kind == .crash && report.isWritten(by: process) }
                     .reports.first.map(Result.success)

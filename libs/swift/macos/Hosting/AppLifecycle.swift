@@ -156,7 +156,7 @@ public import UnixSignals
     }
 
     private static func disclaim(_ required: Bool) throws(HostingError) {
-        try HostingError.catching(as: HostingError.Reason.system) { () throws(Errno) in try (required ? ProcessResponsibility.disclaim : nil)?() }
+        try HostingError.catching(as: HostingError.Reason.system) { () throws(Errno) in try (required ? ProcessInstance.disclaimResponsibility : nil)?() }
     }
 
     private static func host(

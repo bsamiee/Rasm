@@ -722,7 +722,7 @@ extension AXUIElement {
         let processHolders: [AXUIElement] = try process.map { pid throws(AutomationError) in try AXUIElementCreateApplication(pid).elements(.focusedUIElement) } ?? []
         let remoteHolders: [AXUIElement] =
             try processHolders.isEmpty
-            ? ([actualProcess, process.flatMap { pid in Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: pid) })[case: \.success] }].compactMap(\.self).first { pid in
+            ? ([actualProcess, process.flatMap { pid in Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: pid) })[case: \.success] }].compactMap(\.self).first { pid in
                 pid != process
             }.map { pid throws(AutomationError) in try AXUIElementCreateApplication(pid).elements(.focusedUIElement) } ?? []) : []
         let holders = processHolders.isEmpty ? remoteHolders : processHolders

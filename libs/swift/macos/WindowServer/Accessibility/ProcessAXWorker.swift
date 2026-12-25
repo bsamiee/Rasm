@@ -548,12 +548,8 @@ package final class ProcessAXWorkerPool: Sendable {
 
     private func watch(_ identity: ProcessInstance) -> Task<Void, Never> {
         Task { [weak self] in
-            let exited = await identity.exits().results().first { outcome in outcome.is(\.success) || identity.hasExited }
-            let retired = exited.flatMap { _ in
-                self?.workers.withLock { table in
-                    table.flatMap { current in current[identity.pid] }.flatMap { held in held.identity == identity ? held : nil }.flatMap { _ in table?.removeValue(forKey: identity.pid) }
-                }
-            }
+            let hasExited = await Result(catching: identity.waitForExit)[case: \.success] != nil || identity.hasExited
+            let retired = self?.workers.withLock { table in hasExited && table?[identity.pid]?.identity == identity ? table?.removeValue(forKey: identity.pid) : nil }
             retired?.retire()
         }
     }

@@ -23,4 +23,15 @@ module CDarwin {
 
         export *
     }
+
+    module Responsibility {
+
+        // --- [HEADERS]
+
+        header "responsibility.h"
+
+        // --- [EXPORTS]
+
+        export *
+    }
 }

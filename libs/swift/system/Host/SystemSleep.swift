@@ -196,8 +196,7 @@ extension SystemSleep {
     }
 
     package static func assertions(of process: ProcessInstance) throws(HostError) -> [String: [String]] {
-        let classify: (Errno) -> HostError = { code in .init(.system(.process(process.pid), code)) }
-        return try process.read(classifyingIdentityFailure: classify) { () throws(HostError) in
+        try process.read(exited: HostError(.system(.process(process.pid), .noSuchProcess))) { () throws(HostError) in
             let table = try unsafe readAssertions(.assertionsByProcess, IOPMCopyAssertionsByProcess)
             return try parseAssertionsByProcess(table, pid: process.pid)
         }
