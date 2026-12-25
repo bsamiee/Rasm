@@ -16,6 +16,10 @@ utils:
         any:
             - matches: value-position
             - inside: { kind: if_statement, stopBy: { not: { kind: if_statement } }, matches: value-position }
+            - inside:
+                  kind: statements
+                  not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, multiline_comment' } } } } }
+                  inside: { kind: switch_entry, inside: { kind: switch_statement, matches: value-expression } }
     opaque-view:
         kind: opaque_type
         has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(View|Scene|Commands|ToolbarContent|CustomizableToolbarContent|TableRowContent|TableColumnContent)$' }
