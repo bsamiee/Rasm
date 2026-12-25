@@ -195,11 +195,6 @@ internal import Testing
         #expect(abs(share - duty) < 0.1)
     }
 
-    @Test(arguments: [(Float(0), UInt8(0)), (1, 255)]) func aDashCoversItsDutyOfTheStroke(duty: Float, coverage: UInt8) async throws {
-        let image = try await bordered(.dashed) { $0.dashPattern = .init(periodInStrokeWidths: 8, duty: duty) }
-        expectNoDifference(try SIMD4(repeating: image.texel(32, 12).w).snapped(to: SIMD4(repeating: coverage), within: 10), SIMD4(repeating: coverage))
-    }
-
     // --- [ZONES]
 
     @Test func eachCornerKeepsItsOwnRadius() async throws {

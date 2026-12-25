@@ -244,12 +244,12 @@ extension OverlayParameters {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SeedParameters {
-    init(seed: Int32, period: UInt32, stream: Any.Type) {
+    package init(seed: Int32, period: UInt32, stream: Any.Type) {
         self.init(seed: seed, period: period, stream: String(reflecting: stream).utf8.reduce(2_166_136_261) { key, byte in (key ^ UInt32(byte)) &* 16_777_619 })
     }
 }
 
-extension PackedFloat3 { init(_ value: SIMD3<Float>) { self.init(x: value.x, y: value.y, z: value.z) } }
+extension PackedFloat3 { package init(_ value: SIMD3<Float>) { self.init(x: value.x, y: value.y, z: value.z) } }
 
 extension PackedFloat4x4 { fileprivate static let identity = Self(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1))) }
 

@@ -109,8 +109,8 @@ internal import Rendering
 extension WindowSettings.Overlays {
     var shaders: [HUDShaderPass] {
         let menu: [HUDShaderPass] = radial.isHidden ? [] : [.radialMenu]
-        let preview: [HUDShaderPass] = zones.visibility == .hidden ? [] : [.zoneQuad(appearance: zones.appearance), .zoneField(appearance: zones.appearance)]
-        let border: [HUDShaderPass] = focusBorder.fitsLayer ? [] : [.focusBorder(style: focusBorder.style, glowEnabled: focusBorder.halo > 0)]
+        let preview: [HUDShaderPass] = zones.visibility == .hidden ? [] : [.zoneQuad, .zoneField]
+        let border: [HUDShaderPass] = focusBorder.fitsLayer ? [] : [.focusBorder]
         return menu + preview + border
     }
 }
