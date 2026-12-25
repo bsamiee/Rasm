@@ -123,7 +123,7 @@ private struct SurfacePanelRootView<Content: View>: View {
         switch box.notchBehavior {
         case nil: box.content
         case let behavior?:
-            let geometry = behavior.state.geometry
+            let geometry = behavior.geometry
             NotchCompanionLayerLayout(geometry: geometry, notchOffset: box.notchOffset, spacing: box.panelTheme.spacing.sm, direction: direction) { box.content }.environment(behavior)
                 .accessibilityHidden(!box.notchKeepsContentVisible)
         }
@@ -324,7 +324,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
                         default: nil
                         }
                     }
-                    created.refreshPointer = { [weak self] in self?.refreshPointer() }
+                    created.refreshPointer = { [weak self] in self?.followPointer() }
                     root.addSubview(created, positioned: .above, relativeTo: nil)
                     dragOverlayView = created
                     return created
@@ -468,7 +468,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         case nil: offscreenFrame = frame.isFiniteNonEmpty ? frame : nil
         default: break
         }
-        refreshPointer()
+        admitPointer()
     }
 
     // --- [PRESENTATION]
@@ -609,6 +609,15 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         previous.map(presenter.yieldActivation)
     }
 
+    private func yieldKeyboard(of window: NSWindow) {
+        let next = NSApp.isActive ? NSApp.orderedWindows.first { $0 !== window && $0.isVisible && $0.canBecomeKey } : nil
+        switch (window.isKeyWindow, next) {
+        case (true, let next?): next.makeKey()
+        case (true, nil): NSApp.deactivate()
+        case (false, _): break
+        }
+    }
+
     private func finishLeaving(id: UUID, reason: DismissReason) {
         switch phase {
         case .leaving(id, _):
@@ -724,7 +733,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
             switch (window.isKeyWindow, profile.allowsKeyWindow) {
             case (true, false):
                 notchKeyboardPin.take()?.invalidate()
-                window.resignKey()
+                yieldKeyboard(of: window)
             default: break
             }
             switch phase {
@@ -787,22 +796,18 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
                 default: break
                 }
             }
-            let needsGlobalNotchHover = !profile.ignoresMouseEvents && profile.notchPresentation == .onHover && contentBox.notchBehavior != nil
-            let needsWindowRegionTracking = !profile.ignoresMouseEvents && (hitRegion != nil || contentBox.notchOutline != nil)
-            let pointer: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseUp, .rightMouseUp, .otherMouseUp]
+            let pointer: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp, .rightMouseUp, .otherMouseUp]
             let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-            let pointerMonitors: [EventMonitor] =
-                needsGlobalNotchHover
-                ? monitors(matching: pointer) { panel, _ in panel?.refreshPointer() }
-                : (needsWindowRegionTracking
-                    ? [
-                        .local(matching: pointer) { [weak self] event in
-                            self?.refreshPointer()
-                            return event
-                        }
-                    ] : [])
+            let pointerMonitors =
+                tracksPointer
+                ? monitors(matching: pointer) { panel, event in
+                    switch event.type {
+                    case .leftMouseDragged: panel?.admitPointer()
+                    default: panel?.followPointer()
+                    }
+                } : []
             inputMonitors = pointerMonitors + (activeProfile.dismissal.dismissOnOutsideClick ? monitors(matching: clicks) { panel, event in panel?.dismissForOutsideClick(event) } : [])
-            refreshPointer()
+            admitPointer()
         }
     }
 
@@ -828,10 +833,10 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         case .willMove where isPresented && profile.allowsPinning: isPinned = true
         case .didEndSheet where isPresented: layoutNotch(animate: false)
         case .screenParametersChanged where isPresented && contentBox.notchBehavior == nil: refit()
-        case .changedBackingProperties where contentBox.notchBehavior == nil: refreshPointer()
+        case .changedBackingProperties where contentBox.notchBehavior == nil: admitPointer()
         case .activeSpaceChanged where isPresented, .changedScreen where isPresented:
             panelWindow.map { spaceBinder($0) }
-            refreshPointer()
+            admitPointer()
         case .willClose: dismiss(reason: .closed, animated: false)
         default: break
         }
@@ -868,8 +873,14 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     }
 
     @discardableResult private func requestInteractiveDismiss(_ reason: DismissReason) -> Bool {
-        switch (phase, panelWindow?.attachedSheet) {
-        case (.presented, nil):
+        switch (phase, panelWindow?.attachedSheet, hoverNotch) {
+        case (.presented, nil, let notch?):
+            let wasExpanded = notch.isExpanded
+            notchKeyboardPin.take()?.invalidate()
+            notch.close()
+            panelWindow.map(yieldKeyboard)
+            return wasExpanded
+        case (.presented, nil, nil):
             switch onInteractiveDismissRequest {
             case let request?: request(reason)
             case nil: dismiss(reason: reason)
@@ -893,10 +904,11 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     // --- [HIT_TESTING]
 
     public func setHitRegion(_ predicate: (@MainActor (CGPoint, CGRect) -> Bool)?) {
+        let tracked = tracksPointer
         hitRegion = predicate
         switch phase {
-        case .presented: attachLifecycleMonitors()
-        case .hidden, .leaving: refreshPointer()
+        case .presented where tracksPointer != tracked: attachLifecycleMonitors()
+        case .presented, .hidden, .leaving: admitPointer()
         }
     }
 
@@ -912,14 +924,24 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         return inOutline && (hitRegion?(point, bounds) ?? true)
     }
 
-    private func refreshPointer() {
+    private var hoverNotch: NotchBehavior? { profile.notchPresentation == .onHover && !profile.ignoresMouseEvents ? contentBox.notchBehavior : nil }
+
+    private var tracksPointer: Bool { !profile.ignoresMouseEvents && (hitRegion != nil || contentBox.notchOutline != nil || hoverNotch != nil) }
+
+    private func followPointer() {
+        let point = NSEvent.mouseLocation
+        (isPresented ? hoverNotch : nil)?.follow(point, within: notchAnimation == nil ? nil : notchRegion) { isOverOwnWindow(point) }
+        admitPointer()
+    }
+
+    private func isOverOwnWindow(_ point: CGPoint) -> Bool {
+        NSApp.window(withWindowNumber: NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)).map { $0 !== panelWindow && containsWindow($0) } ?? false
+    }
+
+    private func admitPointer() {
         switch (panelWindow, hostingView) {
         case (let window?, let host?):
             let point = NSEvent.mouseLocation
-            switch (isPresented, profile.ignoresMouseEvents, profile.notchPresentation) {
-            case (true, false, .onHover): contentBox.notchBehavior?.evaluatePointerLocation(point, retainingWithin: notchAnimation == nil ? nil : notchRegion)
-            default: break
-            }
             let ignores: Bool =
                 switch (ignoresPointerInput, hitRegion == nil && contentBox.notchOutline == nil, window.attachedSheet) {
                 case (true, _, _): true
@@ -943,17 +965,16 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         let behavior = notchBehavior ?? NotchBehavior()
         notchBehavior = behavior
         contentBox.notchBehavior = behavior
-        behavior.presentationStateChanged = nil
+        behavior.onChange = nil
         let requestedSize = size.flatMap { $0.isPositiveFinite ? $0 : nil }
         let describedSize = geometry.expandedSize != NotchGeometry.defaultExpandedSize ? geometry.expandedSize : nil
         let hover = profile.notchPresentation == .onHover && !profile.ignoresMouseEvents
         let fitting = requestedSize ?? behavior.requestedSize ?? describedSize ?? behavior.initialSize ?? followedSize(within: geometry.screenFrame.size).value ?? geometry.expandedSize
         behavior.place(geometry, size: fitting, bleed: bleed, fallback: screen, hover: hover, offscreen: presenter.offscreen != nil)
-        behavior.presentationStateChanged = { [weak self] previous, next in
+        behavior.onChange = { [weak self] isSameGeometry in
             switch self {
-            case let owner? where owner.isPresented && (previous.geometry != next.geometry || previous.isExpanded != next.isExpanded):
-                owner.layoutNotch(animate: previous.geometry == next.geometry && previous.isExpanded != next.isExpanded)
-            default: break
+            case let owner? where owner.isPresented: owner.layoutNotch(animate: isSameGeometry)
+            case .some, nil: break
             }
         }
         layoutNotch(animate: false)
@@ -962,7 +983,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     private func layoutNotch(animate: Bool) {
         switch (contentBox.notchBehavior, panelWindow, source) {
         case (let behavior?, let window, .placement(.notch(_, let bleed), _, _)) where window?.attachedSheet == nil:
-            let geometry = behavior.state.geometry
+            let geometry = behavior.geometry
             let interactive = profile.notchPresentation == .onHover
             let expanded = !interactive || behavior.isExpanded
             let destination = expanded ? geometry.expandedFrame(bleed: bleed) : geometry.collapsedFrame()
@@ -1040,7 +1061,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     private func stopNotchMonitoring() {
         notchAnimation.take()?.stop()
         notchDynamics = nil
-        contentBox.notchBehavior?.presentationStateChanged = nil
+        contentBox.notchBehavior?.onChange = nil
         dragOverlayView?.finishDrag()
         notchKeyboardPin.take()?.invalidate()
         contentBox.notchBehavior?.stopMonitoring()

@@ -170,7 +170,7 @@ extension Edge {
 
     // --- [STATUS_ITEMS]
 
-    static func statusScreen(at point: CGPoint) -> NSScreen? { NSScreen.screens.first { NotchBehavior.containsInclusiveMaxY(point, in: statusBand(of: $0)) } }
+    static func statusScreen(at point: CGPoint) -> NSScreen? { NSScreen.screens.first { statusBand(of: $0).includes(point) } }
 
     static func below(_ control: NSControl?, retaining anchor: inout PanelPlacement.StatusAnchor?, pressedAt point: CGPoint? = nil) -> Fitting? {
         let screens = NSScreen.screens
@@ -187,7 +187,7 @@ extension Edge {
         anchor = current?.1 ?? clicked ?? (savedScreen == nil ? nil : anchor)
         let screen = pinnedScreen ?? current?.0 ?? NSScreen.main ?? screens.first
         return screen.map { display in
-            let usableAnchor = anchor.flatMap { saved in NotchBehavior.containsInclusiveMaxY(CGPoint(x: saved.centerX, y: saved.bottomY), in: statusBand(of: display)) ? saved : nil }
+            let usableAnchor = anchor.flatMap { saved in statusBand(of: display).includes(CGPoint(x: saved.centerX, y: saved.bottomY)) ? saved : nil }
             let visible = display.visibleFrame
             let top = min(visible.maxY, (usableAnchor?.bottomY ?? visible.maxY) - PanelPlacement.defaultAnchorMargin)
             let bounds = top > visible.minY ? CGRect(x: visible.minX, y: visible.minY, width: visible.width, height: top - visible.minY) : visible
@@ -206,7 +206,7 @@ extension Edge {
                     switch bounds {
                     case let rect
                     where rect.isFiniteNonEmpty && min(rect.width, rect.height) * screen.backingScaleFactor > 1 && screen.frame.intersects(rect)
-                        && NotchBehavior.containsInclusiveMaxY(CGPoint(x: rect.midX, y: rect.minY), in: statusBand(of: screen)):
+                        && statusBand(of: screen).includes(CGPoint(x: rect.midX, y: rect.minY)):
                         (screen, rect)
                     default: nil
                     }

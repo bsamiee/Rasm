@@ -157,22 +157,6 @@ public struct NotchExteriorShadowModifier: ViewModifier {
     }
 }
 
-public struct NotchBehaviorState: Equatable, Sendable {
-    public var geometry: NotchGeometry
-    public var isHovered: Bool
-    public var activePinCount: Int
-    public var transitionGeneration: UInt64
-
-    public init(geometry: NotchGeometry = NotchGeometry(), isHovered: Bool = false, activePinCount: Int = 0, transitionGeneration: UInt64 = 0) {
-        self.geometry = geometry
-        self.isHovered = isHovered
-        self.activePinCount = activePinCount
-        self.transitionGeneration = transitionGeneration
-    }
-
-    public var isExpanded: Bool { isHovered || activePinCount > 0 }
-}
-
 @MainActor public final class NotchSurfacePin {
     private var releaseAction: (@MainActor () -> Void)?
 
@@ -184,41 +168,34 @@ public struct NotchBehaviorState: Equatable, Sendable {
 }
 
 @MainActor @Observable public final class NotchBehavior {
-    public static let defaultHoverHorizontalSlop: CGFloat = 12
-
-    public private(set) var state: NotchBehaviorState
-    public private(set) var activePins: Set<UUID> = []
+    public private(set) var geometry: NotchGeometry
     private(set) var lastDisplayError: DesktopError?
+    private var hover = NotchHover()
 
-    public var onGeometryChanged: (@MainActor (NotchGeometry) -> Void)?
-    public var onExpansionChanged: (@MainActor (Bool, UInt64) -> Void)?
+    @ObservationIgnored public var hoverSlop: CGFloat
+    @ObservationIgnored package let initialSize: CGSize?
+    @ObservationIgnored package private(set) var requestedSize: CGSize?
+    @ObservationIgnored package var onChange: (@MainActor (_ isSameGeometry: Bool) -> Void)?
+    @ObservationIgnored private let clearanceProvider: @MainActor @Sendable (NSScreen) -> MenuBarClearance?
+    @ObservationIgnored private var attachment: (source: NotchGeometry, size: CGSize, bleed: CGFloat, fallback: NSScreen?)?
+    @ObservationIgnored private var followsPointer = false
+    @ObservationIgnored private var displayTask: Task<Void, Never>?
+    @ObservationIgnored private var screenParamToken: NotificationCenter.ObservationToken?
+    @ObservationIgnored private var pointerMonitors: [EventMonitor] = []
 
-    private let clearanceProvider: @MainActor @Sendable (NSScreen) -> MenuBarClearance?
-    package let initialSize: CGSize?
-    package private(set) var requestedSize: CGSize?
-    private var attachment: (source: NotchGeometry, size: CGSize, bleed: CGFloat, fallback: NSScreen?)?
-    private var hoverEnabled = false
-    package var presentationStateChanged: (@MainActor (NotchBehaviorState, NotchBehaviorState) -> Void)?
-    private var displayTask: Task<Void, Never>?
-    private var screenParamToken: NotificationCenter.ObservationToken?
-    private var localMouseMoveMonitor: EventMonitor?
-    private var globalMouseMoveMonitor: EventMonitor?
-
-    public init(expandedSize: CGSize = NotchGeometry.defaultExpandedSize, clearanceProvider: @escaping @MainActor @Sendable (NSScreen) -> MenuBarClearance? = NotchBehavior.defaultMenuBarClearance) {
-        self.initialSize = expandedSize.isPositiveFinite && expandedSize != NotchGeometry.defaultExpandedSize ? expandedSize : nil
+    public init(
+        expandedSize: CGSize = NotchGeometry.defaultExpandedSize, hoverSlop: CGFloat = 12,
+        clearanceProvider: @escaping @MainActor @Sendable (NSScreen) -> MenuBarClearance? = NotchBehavior.defaultMenuBarClearance
+    ) {
+        initialSize = expandedSize.isPositiveFinite && expandedSize != NotchGeometry.defaultExpandedSize ? expandedSize : nil
+        self.hoverSlop = hoverSlop
         self.clearanceProvider = clearanceProvider
-        self.state = NotchBehaviorState(geometry: NotchGeometry(expandedSize: expandedSize))
+        geometry = NotchGeometry(expandedSize: expandedSize)
     }
 
-    isolated deinit {
-        onExpansionChanged = nil
-        presentationStateChanged = nil
-        stopMonitoring()
-    }
+    isolated deinit { displayTask?.cancel() }
 
-    public var isExpanded: Bool { state.isExpanded }
-
-    public var transitionGeneration: UInt64 { state.transitionGeneration }
+    public var isExpanded: Bool { hover.isOpen }
 
     public static func defaultMenuBarClearance(on screen: NSScreen) -> MenuBarClearance? {
         screen.display().map { display in
@@ -228,45 +205,62 @@ public struct NotchBehaviorState: Equatable, Sendable {
         }
     }
 
+    // --- [PLACEMENT]
+
     public func bind(to screen: NSScreen) {
-        let geometry = NotchGeometry.resolve(for: screen, expandedSize: state.geometry.expandedSize, clearance: clearanceProvider(screen))
-        place(geometry, size: geometry.expandedSize, bleed: 0, fallback: screen, hover: hoverEnabled)
+        place(
+            NotchGeometry.resolve(for: screen, expandedSize: geometry.expandedSize, clearance: clearanceProvider(screen)), size: geometry.expandedSize, bleed: 0, fallback: screen,
+            hover: followsPointer)
     }
 
     public func updateExpandedSize(_ size: CGSize) {
         switch (attachment, size.isPositiveFinite) {
         case (let current?, true):
             requestedSize = size
-            place(current.source, size: size, bleed: current.bleed, fallback: current.fallback, hover: hoverEnabled)
+            place(current.source, size: size, bleed: current.bleed, fallback: current.fallback, hover: followsPointer)
         case (nil, true):
             requestedSize = size
-            updateState(geometry: state.geometry.sized(size))
+            update(geometry: geometry.sized(size))
         default: break
         }
     }
 
     func place(_ source: NotchGeometry, size: CGSize, bleed: CGFloat, fallback: NSScreen?, hover: Bool, offscreen: Bool = false) {
         attachment = offscreen ? nil : (source, size, bleed, fallback)
-        hoverEnabled = hover
+        followsPointer = hover
         switch attachment {
         case .some: refreshDisplayGeometry()
-        case nil: updateState(geometry: source.sized(size))
+        case nil: update(geometry: source.sized(size))
         }
     }
 
     private func refreshDisplayGeometry() {
-        let screens = NSScreen.screens
-        let source = attachment?.source ?? state.geometry
-        let size = attachment?.size ?? state.geometry.expandedSize
-        let screen = PanelPlacementResolver.matchedScreen(uuid: source.displayUUID, displayID: source.displayID, in: screens, fallback: attachment?.fallback)
-        let geometry =
-            screen.map { screen in
-                let supplied = source.clearance.flatMap { $0.displayID.rawValue == screen.cgDirectDisplayID && source.screenFrame == screen.frame ? $0 : nil }
-                return NotchGeometry.resolve(for: screen, expandedSize: size, clearance: supplied ?? clearanceProvider(screen))
-            } ?? source.sized(size)
-        let hitRect = Self.hoverHitRect(for: geometry, isExpanded: isExpanded, bleed: attachment?.bleed ?? 0)
-        let hovered = hoverEnabled && hitRect.isFiniteNonEmpty && Self.containsInclusiveMaxY(NSEvent.mouseLocation, in: hitRect)
-        updateState(geometry: geometry, hovered: hovered)
+        let source = attachment?.source ?? geometry
+        let size = attachment?.size ?? geometry.expandedSize
+        let screen = PanelPlacementResolver.matchedScreen(uuid: source.displayUUID, displayID: source.displayID, in: NSScreen.screens, fallback: attachment?.fallback)
+        let resolved = screen.map { screen in
+            let supplied = source.clearance.flatMap { $0.displayID.rawValue == screen.cgDirectDisplayID && source.screenFrame == screen.frame ? $0 : nil }
+            return NotchGeometry.resolve(for: screen, expandedSize: size, clearance: supplied ?? clearanceProvider(screen))
+        }
+        update(geometry: resolved ?? source.sized(size), .regionChanged(under: NSEvent.mouseLocation))
+    }
+
+    private func update(geometry next: NotchGeometry? = nil, _ event: NotchHover.Event? = nil, within moving: CGRect? = nil) {
+        let previous = (geometry: geometry, isExpanded: isExpanded)
+        geometry = next ?? geometry
+        event.map { hover.receive($0, in: region(within: moving)) }
+        switch (geometry == previous.geometry, isExpanded == previous.isExpanded) {
+        case (true, true): break
+        case (let isSameGeometry, _): onChange?(isSameGeometry)
+        }
+    }
+
+    // --- [POINTER]
+
+    private func region(within moving: CGRect? = nil) -> CGRect {
+        let frame = isExpanded ? geometry.expandedFrame(bleed: attachment?.bleed ?? 0) : geometry.collapsedFrame()
+        let reach = frame.insetBy(dx: -hoverSlop, dy: 0).intersection(geometry.screenFrame)
+        return followsPointer ? moving.map(reach.union) ?? reach : .null
     }
 
     public func startMonitoring(pointer: PointerEventSource = .appKit) {
@@ -286,85 +280,43 @@ public struct NotchBehaviorState: Equatable, Sendable {
                 }
             }()
         switch pointer {
-        case .appKit:
-            hoverEnabled = true
-            localMouseMoveMonitor =
-                localMouseMoveMonitor
-                ?? EventMonitor.local(matching: .mouseMoved) { [weak self] event in
-                    self?.evaluatePointerLocation(NSEvent.mouseLocation)
+        case .appKit where pointerMonitors.isEmpty:
+            followsPointer = true
+            pointerMonitors = [
+                .global(matching: .mouseMoved) { [weak self] _ in self?.follow(NSEvent.mouseLocation) },
+                .local(matching: .mouseMoved) { [weak self] event in
+                    self?.follow(NSEvent.mouseLocation)
                     return event
                 }
-            globalMouseMoveMonitor = globalMouseMoveMonitor ?? EventMonitor.global(matching: .mouseMoved) { [weak self] _ in self?.evaluatePointerLocation(NSEvent.mouseLocation) }
-            evaluatePointerLocation(NSEvent.mouseLocation)
-        case .owner:
-            localMouseMoveMonitor.take()?.cancel()
-            globalMouseMoveMonitor.take()?.cancel()
+            ]
+            follow(NSEvent.mouseLocation)
+        case .appKit: follow(NSEvent.mouseLocation)
+        case .owner: pointerMonitors = []
         }
     }
 
     public func stopMonitoring() {
-        displayTask?.cancel()
-        displayTask = nil
+        displayTask.take()?.cancel()
         screenParamToken = nil
-        localMouseMoveMonitor.take()?.cancel()
-        globalMouseMoveMonitor.take()?.cancel()
-        hoverEnabled = false
-        setHovered(false)
+        pointerMonitors = []
+        followsPointer = false
+        close()
     }
 
-    public static func containsInclusiveMaxY(_ point: CGPoint, in rect: CGRect) -> Bool { point.x >= rect.minX && point.x <= rect.maxX && point.y >= rect.minY && point.y <= rect.maxY }
-
-    public static func hoverHitRect(for geometry: NotchGeometry, isExpanded: Bool, horizontalSlop: CGFloat = defaultHoverHorizontalSlop, bleed: CGFloat = 0) -> CGRect {
-        let base = isExpanded ? geometry.expandedFrame(bleed: bleed) : geometry.collapsedFrame()
-        return base.insetBy(dx: -horizontalSlop, dy: 0).intersection(geometry.screenFrame)
+    public func follow(_ point: CGPoint, within moving: CGRect? = nil, isOverOwnWindow: () -> Bool = { false }) {
+        update(.moved(to: point, isOverOwnWindow: isExpanded && !region(within: moving).includes(point) && isOverOwnWindow()), within: moving)
     }
 
-    public func setHovered(_ hovered: Bool) { updateState(hovered: hovered) }
+    // --- [CONTROL]
 
-    public func evaluatePointerLocation(_ screenPoint: CGPoint, retainingWithin region: CGRect? = nil) {
-        let target = Self.hoverHitRect(for: state.geometry, isExpanded: state.isExpanded, bleed: attachment?.bleed ?? 0)
-        let hitRect = region.map { target.union($0) } ?? target
-        setHovered(hitRect.isFiniteNonEmpty && Self.containsInclusiveMaxY(screenPoint, in: hitRect))
-    }
+    public func open() { update(.opened) }
+
+    public func close() { update(.closed) }
 
     public func acquirePin() -> NotchSurfacePin {
-        let pinID = UUID()
-        activePins.insert(pinID)
-        updateState(pinCount: activePins.count)
-        return NotchSurfacePin { [weak self] in
-            switch self {
-            case let behavior?:
-                behavior.activePins.remove(pinID)
-                behavior.updateState(pinCount: behavior.activePins.count)
-            case nil: break
-            }
-        }
-    }
-
-    private func updateState(geometry: NotchGeometry? = nil, hovered: Bool? = nil, pinCount: Int? = nil) {
-        let previous = state
-        let nextHover = hovered ?? previous.isHovered
-        let nextPinCount = pinCount ?? previous.activePinCount
-        let expansionChanged = (nextHover || nextPinCount > 0) != previous.isExpanded
-        let candidate = NotchBehaviorState(
-            geometry: geometry ?? previous.geometry, isHovered: nextHover, activePinCount: nextPinCount,
-            transitionGeneration: expansionChanged ? previous.transitionGeneration &+ 1 : previous.transitionGeneration)
-        let update = candidate == previous ? nil : candidate
-        switch update {
-        case let next?:
-            state = next
-            presentationStateChanged?(previous, next)
-            let geometryUpdate = state.geometry == next.geometry && previous.geometry != next.geometry ? next.geometry : nil
-            switch geometryUpdate {
-            case let changed?: onGeometryChanged?(changed)
-            case nil: break
-            }
-            switch (state.transitionGeneration == next.transitionGeneration && expansionChanged, next.isExpanded, next.transitionGeneration) {
-            case (true, let expanded, let generation): onExpansionChanged?(expanded, generation)
-            case (false, _, _): break
-            }
-        case nil: break
-        }
+        let id = UUID()
+        update(.held(id))
+        return NotchSurfacePin { [weak self] in self?.update(.released(id)) }
     }
 }
 

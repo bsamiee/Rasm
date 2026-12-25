@@ -41,33 +41,6 @@ struct PanelsTests {
         expectNoDifference(notchless.menuBarHeight, 24)
     }
 
-    @MainActor @Test func notchBehaviorInclusiveMaxYHitTestAndPinRefCounting() {
-        let geometry = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982), notchWidth: 180, notchHeight: 38, menuBarHeight: 38, expandedSize: CGSize(width: 400, height: 160))
-        let behavior = NotchBehavior(expandedSize: CGSize(width: 400, height: 160))
-        let collapsed = geometry.collapsedFrame()
-        #expect(NotchBehavior.containsInclusiveMaxY(CGPoint(x: collapsed.midX, y: collapsed.maxY), in: collapsed))
-        #expect(!NotchBehavior.containsInclusiveMaxY(CGPoint(x: collapsed.midX, y: collapsed.maxY + 0.5), in: collapsed))
-
-        #expect(!behavior.isExpanded)
-        expectNoDifference(behavior.transitionGeneration, 0)
-
-        let firstPin = behavior.acquirePin()
-        #expect(behavior.isExpanded)
-        expectNoDifference(behavior.transitionGeneration, 1)
-
-        let secondPin = behavior.acquirePin()
-        #expect(behavior.isExpanded)
-        expectNoDifference(behavior.transitionGeneration, 1)
-
-        firstPin.invalidate()
-        #expect(behavior.isExpanded)
-        expectNoDifference(behavior.transitionGeneration, 1)
-
-        secondPin.invalidate()
-        #expect(!behavior.isExpanded)
-        expectNoDifference(behavior.transitionGeneration, 2)
-    }
-
     @Test func notchIslandShapeInterpolatesBetweenConcaveAndConvexSmoothly() {
         let bounds = CGRect(x: 0, y: 0, width: 320, height: 140)
         let concave = NotchIslandShape(topCornerRadius: -14, bottomCornerRadius: 20)

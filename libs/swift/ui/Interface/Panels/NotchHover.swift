@@ -1,0 +1,36 @@
+internal import CoreGraphics
+internal import Desktop
+internal import Foundation
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct NotchHover: Equatable, Sendable {
+    enum Event: Equatable, Sendable {
+        case moved(to: CGPoint, isOverOwnWindow: Bool = false)
+        case regionChanged(under: CGPoint)
+        case opened
+        case closed
+        case held(UUID)
+        case released(UUID)
+    }
+
+    private var isHovered = false
+    private var holds: Set<UUID> = []
+
+    var isOpen: Bool { isHovered || !holds.isEmpty }
+
+    mutating func receive(_ event: Event, in region: CGRect) {
+        switch event {
+        case .moved(let point, let isOverOwnWindow): isHovered = region.includes(point) || (isOpen && isOverOwnWindow)
+        case .regionChanged(let point): isHovered = isHovered || region.includes(point)
+        case .opened: isHovered = true
+        case .closed: isHovered = false
+        case .held(let id): holds.insert(id)
+        case .released(let id): holds.remove(id)
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CGRect { func includes(_ point: CGPoint) -> Bool { isFiniteNonEmpty && (minX...maxX).contains(point.x) && (minY...maxY).contains(point.y) } }
