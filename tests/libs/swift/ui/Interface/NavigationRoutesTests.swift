@@ -1,5 +1,6 @@
 internal import CustomDump
 internal import Foundation
+internal import PropertyBased
 internal import Testing
 
 @testable internal import Interface
@@ -39,16 +40,29 @@ struct NavigationRoutesTests {
         expectNoDifference(saved.keeping { $0 != deleted }, NavigationPlan(path: path, presentation: sheet))
     }
 
-    @MainActor @Test func oneStepGoesBackOverSeveralPagesAndForwardAgain() {
-        let routes = NavigationRoutes(NavigationPlan(path: ["a", "b", "c"], presentation: "sheet"))
-        #expect(routes.step(.back, by: 2).refusal == nil)
-        expectNoDifference(routes.plan, NavigationPlan(path: ["a", "b"]))
-        #expect(routes.step(.back, by: 2).refusal == nil)
-        #expect(routes.step(.forward, by: 3).refusal == nil)
-        expectNoDifference(routes.plan, NavigationPlan(path: ["a", "b", "c"]))
-        #expect(routes.step(.back, by: 4).refusal == .historyEnded)
-        #expect(routes.step(.forward).refusal == .historyEnded)
-        expectNoDifference(routes.plan, NavigationPlan(path: ["a", "b", "c"]))
+    @MainActor @Test func stepsMoveThroughPagesAsABrowserMovesThroughItsHistory() async {
+        await propertyCheck(
+            input: Gen.int(in: -4...4).array(of: 1...20),
+            perform: { steps in
+                let routes = NavigationRoutes<Int>()
+                var (visited, depth) = ([Int](), 0)
+                steps.enumerated().forEach { page, step in
+                    let result = step == 0 ? routes.push(page) : routes.step(step < 0 ? .back : .forward, by: abs(step))
+                    visited = step == 0 ? Array(visited.prefix(depth)) + [page] : visited
+                    let next = depth + (step == 0 ? 1 : step)
+                    let isReached = (0...visited.count).contains(next)
+                    depth = isReached ? next : depth
+                    expectNoDifference(result.refusal, isReached ? nil : .historyEnded)
+                    expectNoDifference(routes.plan.path, Array(visited.prefix(depth)))
+                }
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @MainActor @Test(arguments: [(1, .init(path: ["a", "b"])), (2, .init(path: ["a"])), (3, .init()), (4, .init(path: ["a", "b"], presentation: "sheet"))] as [(Int, NavigationPlan<String>)])
+    func aStepBackClosesTheSheetBeforeAnyPage(count: Int, plan: NavigationPlan<String>) {
+        let routes = NavigationRoutes(NavigationPlan(path: ["a", "b"], presentation: "sheet"))
+        routes.step(.back, by: count)
+        expectNoDifference(routes.plan, plan)
     }
 
     @MainActor @Test func lockedPageStopsAWholeStep() {
