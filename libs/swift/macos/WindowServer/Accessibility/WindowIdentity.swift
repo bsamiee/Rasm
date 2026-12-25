@@ -22,6 +22,12 @@ internal import System
     public let documentURL: URL?
 }
 
+private struct WindowReads: Sendable {
+    var attributes: [CGWindowID: AXUIElement.Attributes] = [:]
+    var shown: [Set<CGWindowID>] = []
+    var separate: Set<CGWindowID> = []
+}
+
 struct TabGroups<Element: Hashable & Sendable>: Sendable {
     enum Bar: Equatable, Sendable {
         case absent
@@ -105,24 +111,22 @@ extension ServerConnection {
             }
         }
         let desired: Set<CGWindowID> = observed.union(prior.keys)
-        let outcome: Result<(attributes: [CGWindowID: AXUIElement.Attributes], shown: [Set<CGWindowID>], separate: Set<CGWindowID>), WindowServerError> = await Result {
-            () async throws(WindowServerError) in
+        let outcome: Result<WindowReads, WindowServerError> = await Result { () async throws(WindowServerError) -> WindowReads in
             let worker = try accessibility.worker(for: pid)
-            return try await worker.perform { () throws(WindowServerError) in
+            return try await worker.perform { () throws(WindowServerError) -> WindowReads in
                 let listed = try worker.visit(worker.application.windows()) { window in (window: AXElementHandle(window), id: window.drawingWindowID) }
                 let windows: [CGWindowID: AXElementHandle] = Dictionary(listed.compactMap { window, id in id.map { id in (id, window) } }) { first, _ in first }
                 let read = windows.filter { id, _ in desired.contains(id) }
                 let attributes = try worker.visit(read.values.map(\.element)) { window in window.attributes([.role, .subrole, .document, .title]) }
                 let (shown, separate) = try worker.tabGroups(of: read, among: Set(windows.keys))
-                return (Dictionary(uniqueKeysWithValues: zip(read.keys, attributes)), shown, separate)
+                return WindowReads(attributes: Dictionary(uniqueKeysWithValues: zip(read.keys, attributes)), shown: shown, separate: separate)
             }
         }
-        let reads: [CGWindowID: AXUIElement.Attributes] = outcome[case: \.success]?.attributes ?? [:]
-        let tabs = TabGroups<AXElementHandle>.keys(
-            of: outcome[case: \.success]?.shown ?? [], apart: outcome[case: \.success]?.separate ?? [], in: desired, retaining: prior.compactMapValues(\.tabGroupID))
+        let reads = outcome[case: \.success] ?? WindowReads()
+        let tabs = TabGroups<AXElementHandle>.keys(of: reads.shown, apart: reads.separate, in: desired, retaining: prior.compactMapValues(\.tabGroupID))
         let process: ProcessInstance? = owner[case: \.success]
         let identities: [(CGWindowID, WindowIdentity)] = desired.map { (id: CGWindowID) -> (CGWindowID, WindowIdentity) in
-            let attributes: AXUIElement.Attributes? = reads[id]
+            let attributes: AXUIElement.Attributes? = reads.attributes[id]
             let values: [NSAccessibility.Attribute: AttributeValue<AXElementHandle>] = attributes?.values ?? [:]
             let document: URL? =
                 switch attributes?.observations[.document] {

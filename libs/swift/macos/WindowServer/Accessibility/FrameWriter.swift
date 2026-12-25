@@ -245,17 +245,13 @@ public enum FrameWriteMode: Sendable {
 
     private func narrow(_ requests: [FrameWriteRequest], of pid: pid_t, in batch: Batch, after outcomes: [CGWindowID: FrameWriteOutcome]) async -> [CGWindowID: FrameWriteOutcome] {
         let wide = requests.filter { request in isWideBesideDock(outcomes[request.windowID]?.shown, for: request.targetFrame, in: batch) }
-        switch wide.isEmpty {
-        case true: return outcomes
-        case false:
-            let retried = await exclusively(on: pid) { () async throws(WindowServerError) in
+        let read: [CGWindowID: FrameWriteOutcome] =
+            wide.isEmpty
+            ? [:]
+            : await exclusively(on: pid) { () async throws(WindowServerError) in
                 try await batch.accessor.perform(pid: pid) { [self] in self.outcomes(of: wide, in: batch) { request throws(WindowServerError) in try place(request, asideIn: batch) } }
-            }
-            return switch retried {
-            case .success(let read): outcomes.merging(read) { prior, latest in latest.shown == nil ? prior : latest }
-            case .failure: outcomes
-            }
-        }
+            }[case: \.success] ?? [:]
+        return outcomes.merging(read) { prior, latest in latest.shown == nil ? prior : latest }
     }
 
     private func place(_ request: FrameWriteRequest, asideIn batch: Batch) throws(WindowServerError) -> CGRect {

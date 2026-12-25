@@ -394,9 +394,9 @@ package final class ProcessAXWorker: Sendable {
     }
 
     private func answer(of number: UInt64, within left: Duration, besides found: [CGWindowID: UInt64]) -> HiddenWindows.Answer {
-        switch left > .zero ? AXUIElement.remote(number, of: pid) : nil {
-        case nil: return .silence
-        case let element?:
+        switch (left > .zero, AXUIElement.remote(number, of: pid)) {
+        case (false, _), (_, nil): return .silence
+        case (true, let element?):
             _ = bounded(element, within: left)
             return switch element.drawingWindow {
             case (.cannotComplete, _): .silence

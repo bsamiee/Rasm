@@ -436,8 +436,9 @@ extension AXUIElement {
     public var drawingWindowID: CGWindowID? { drawingWindow.window }
 
     static func remote(_ number: UInt64, of pid: pid_t) -> AXUIElement? {
-        let token = Data([pid, 0, 0x636F_636F].flatMap { (field: Int32) in unsafe withUnsafeBytes(of: field, Array.init) } + (unsafe withUnsafeBytes(of: number, Array.init)))
-        return if #_hasSymbol(_AXUIElementCreateWithRemoteToken) { _AXUIElementCreateWithRemoteToken(token as CFData) } else { nil }
+        let owner: [UInt8] = [pid, 0, 0x636F_636F].flatMap { (field: Int32) -> [UInt8] in unsafe withUnsafeBytes(of: field, Array.init) }
+        let element: [UInt8] = unsafe withUnsafeBytes(of: number, Array.init)
+        return if #_hasSymbol(_AXUIElementCreateWithRemoteToken) { _AXUIElementCreateWithRemoteToken(Data(owner + element) as CFData) } else { nil }
     }
 
     var drawingWindow: (answer: AXError, window: CGWindowID?) {

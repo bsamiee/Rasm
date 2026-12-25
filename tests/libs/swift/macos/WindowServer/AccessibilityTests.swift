@@ -312,7 +312,7 @@ struct AccessibilityTests {
 
     @Test func anAnswerNamesTheElementsItHoldsAndNoPlaceInAList() {
         let (first, second) = (ProcessAXWorker(pid: 11, connectionID: 1, stall: { nil }).application, ProcessAXWorker(pid: 12, connectionID: 1, stall: { nil }).application)
-        let answer: CFTypeRef = [first, ["SectionObject": second] as CFDictionary] as CFArray
+        let answer = [first, ["SectionObject": second]] as [Any] as CFArray
         let decoded = AttributeValue.decode(answer)
         expectNoDifference(decoded?.elements.map(\.element), [first])
         expectNoDifference(decoded?.list?.compactMap(\.record).first?["SectionObject"]?.element?.element, second)
@@ -361,7 +361,7 @@ struct AccessibilityTests {
     {
         let retained = Dictionary(uniqueKeysWithValues: prior.flatMap { key, windows in windows.map { window in (window, key) } })
         let keys = TabGroups<String>.keys(of: shown, apart: separate, in: [1, 2, 3], retaining: retained)
-        expectNoDifference(Set(Dictionary(grouping: keys.keys) { window in keys[window] }.values.map(Set.init)), expected)
+        expectNoDifference(Set(Dictionary(grouping: keys.keys) { window in keys[window] }.values.map { windows in Set(windows) }), expected)
     }
 
     // --- [HIDDEN_WINDOWS]
