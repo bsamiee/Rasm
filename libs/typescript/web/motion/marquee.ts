@@ -2,8 +2,6 @@ import { Array, Duration, Effect, Function, MutableRef, Number, Schema, Stream }
 import { Mount, Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlMount } from 'effect/ui/html';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Length = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
