@@ -283,13 +283,12 @@ private struct SurfaceHostState: Sendable {
 
     public func requestRedraw() {
         requests.recordFaults { faults in faults.replaceProgram() }
-        switch (cadence, content.program.execution, preparation, pipelineError) {
-        case (.display, _, _, _): ()
-        case (_, nil, .failed, _), (_, nil, _, .some):
+        switch (content.program.execution, preparation, pipelineError) {
+        case (nil, .failed, _), (nil, _, .some):
             pipelineError = nil
             resetPreparation()
             syncScheduling(invalidatingDemand: true, invalidatingPresentation: true)
-        case (.demand, _, _, _), (.request, _, _, _): syncScheduling(invalidatingDemand: true)
+        default: syncScheduling(invalidatingDemand: true)
         }
     }
 
@@ -899,11 +898,14 @@ private struct SurfaceHostState: Sendable {
                 syncScheduling(invalidatingDemand: true)
             case .failure(let error):
                 requests.recordFaults { faults in faults.refuse(error) }
+                replaceLostRing()
                 publishStatus()
             }
         default: ()
         }
     }
+
+    private func replaceLostRing() { (frameRing?.needsReplacement == true ? rebuildFrameRingIfMounted : nil)?() }
 
     // --- [PRESENTATION]
 
@@ -922,7 +924,9 @@ private struct SurfaceHostState: Sendable {
 
     private func handlePresentationEvent(_ event: PresentationEvent) {
         switch event {
-        case .statusChanged(let id) where background?.id == id: publishStatus()
+        case .statusChanged(let id) where background?.id == id:
+            (background?.delegate.isRecovering == true ? nil : replaceLostRing)?()
+            publishStatus()
         case .cleared(let origin) where origin == presentationGeneration && lastPresentation == nil: onPresentation?(nil)
         case .presented(let origin, let timestamp, let drawableID, let state, let attempt) where origin == presentationGeneration:
             let order = (timestamp, drawableID)
@@ -948,7 +952,8 @@ private struct SurfaceHostState: Sendable {
     // --- [STATUS]
 
     private func publishStatus() {
-        let next: MetalSurfaceStatus =
+        let isRecovering = recovery != nil || background?.delegate.isRecovering == true
+        let current: MetalSurfaceStatus =
             switch (frameRing, lastPipelineError, preparation, canSubmit, capabilities) {
             case (nil, let error?, _, _, _): .unavailable(error)
             case (_, let error?, _, _, _): .faulted(error)
@@ -957,6 +962,7 @@ private struct SurfaceHostState: Sendable {
             case (.some, nil, _, false, _): .paused
             default: .idle
             }
+        let next = isRecovering ? status : current
         switch status {
         case next: ()
         default:

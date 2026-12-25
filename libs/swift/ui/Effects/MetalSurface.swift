@@ -134,8 +134,8 @@ public struct MetalSurface<State: Equatable & Sendable>: View {
     public func fallback<Fallback: View>(
         when predicate: @escaping @Sendable (MetalSurfaceStatus) -> Bool = { status in
             switch status {
-            case .unavailable: true
-            case .idle, .preparing, .active, .paused, .faulted: false
+            case .faulted, .unavailable: true
+            case .idle, .preparing, .active, .paused: false
             }
         }, @ViewBuilder _ content: @escaping (MetalSurfaceStatus) -> Fallback
     ) -> some View { MetalSurfaceFallbackView(surface: self, showsFallback: predicate, fallback: content) }

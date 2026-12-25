@@ -110,6 +110,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
 
     var currentPacing: FramePacing { lifecycle.withLock(\.pacing) }
     var lastError: RenderingError? { lifecycle.withLock(\.error) }
+    var isRecovering: Bool { lifecycle.withLock { current in current.recovery != nil } }
 
     // --- [LIFECYCLE]
 
@@ -317,23 +318,22 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
     }
 
     private func finishRecovery(_ result: Result<Void, RenderingError>, generation: UInt64) {
-        let (wake, changed) = lifecycle.withLock { current -> ((@Sendable () -> Void)?, Bool) in
-            let previousError = current.error
+        let wake = lifecycle.withLock { current -> (@Sendable () -> Void)? in
             current.recovery = nil
             switch result {
-            case _ where current.isStopped: return (nil, false)
-            case .success where current.generation != generation: return (current.wakeLink, false)
+            case _ where current.isStopped: return nil
+            case .success where current.generation != generation: return current.wakeLink
             case .success:
                 current.error = nil
                 current.demand.invalidate()
-                return (current.wakeLink, previousError != nil)
+                return current.wakeLink
             case .failure(let failure):
                 requests.recordFaults { faults in faults.refuse(failure) }
                 current.error = failure
-                return (nil, previousError != failure)
+                return nil
             }
         }
-        (changed ? statusChanged : nil)?()
+        statusChanged()
         wake?()
     }
 }
