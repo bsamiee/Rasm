@@ -96,7 +96,7 @@ const RustVersionActions = versionActions({
         const index = yield* UndefinedOr.match(options.registry, {
             onUndefined: () => Effect.succeed(new URL('https://index.crates.io/')),
             onDefined: (registry) =>
-                CargoConfig.load(tree.root, root).pipe(
+                CargoConfig.read(tree.root, root).pipe(
                     Effect.flatMap((config) => Effect.fromOption(config.registryIndex(registry), () => NxError.of({ _tag: 'Missing', expected: `registries.${registry}.index` }, root))),
                     Effect.flatMap(Schema.decodeUnknownEffect(Schema.TemplateLiteralParser(['sparse+', Schema.URLFromString]))),
                     Effect.map(([, url]) => url),
