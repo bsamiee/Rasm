@@ -52,6 +52,7 @@
         "../../tests/libs/typescript/web/media/sample-media.ts",
         "../../tests/libs/typescript/web/media/sample-picture.ts",
         "../../tests/libs/typescript/web/media/view/model-viewer.test.ts",
+        "../../tests/libs/typescript/web/ui/code/grammars.ts",
         "../../tests/libs/typescript/web/ui/form/field.test.ts",
         "../../tests/products/apps/adobe",
         "../../tests/products/apps/chrome",

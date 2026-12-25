@@ -19,6 +19,11 @@
         "./appearance/preference": "./appearance/preference.ts",
         "./appearance/theme-document": "./appearance/theme-document.ts",
         "./appearance/theme-editor": "./appearance/theme-editor.ts",
+        "./code/block": "./code/block.ts",
+        "./code/diff": "./code/diff.ts",
+        "./code/editor": "./code/editor.ts",
+        "./code/highlighter": "./code/highlighter.ts",
+        "./code/line": "./code/line.ts",
         "./collection/action-menu": "./collection/action-menu.ts",
         "./collection/focus-strip": "./collection/focus-strip.ts",
         "./collection/listbox": "./collection/listbox.ts",
@@ -59,6 +64,7 @@
         "./panes/workbench-layout": "./panes/workbench-layout.ts",
         "./preference": "./preference.ts",
         "./styles/base.css": "./styles/base.css",
+        "./styles/code.css": "./styles/code.css",
         "./styles/collection.css": "./styles/collection.css",
         "./styles/commands.css": "./styles/commands.css",
         "./styles/display.css": "./styles/display.css",
@@ -93,25 +99,75 @@
         "utopia-core": "catalog:"
     },
     "devDependencies": {
+        "@codemirror/autocomplete": "catalog:",
+        "@codemirror/commands": "catalog:",
+        "@codemirror/language": "catalog:",
+        "@codemirror/search": "catalog:",
+        "@codemirror/state": "catalog:",
+        "@codemirror/view": "catalog:",
         "@rasm/color": "workspace:*",
         "@rasm/typesetting": "workspace:*",
+        "@shikijs/core": "catalog:",
+        "@shikijs/engine-javascript": "catalog:",
+        "@shikijs/primitive": "catalog:",
         "@types/node": "catalog:",
+        "anser": "catalog:",
         "effect": "catalog:",
         "lucide": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
+        "@codemirror/autocomplete": "catalog:peers",
+        "@codemirror/commands": "catalog:peers",
+        "@codemirror/language": "catalog:peers",
+        "@codemirror/search": "catalog:peers",
+        "@codemirror/state": "catalog:peers",
+        "@codemirror/view": "catalog:peers",
         "@rasm/color": "workspace:^",
         "@rasm/typesetting": "workspace:^",
+        "@shikijs/core": "catalog:peers",
+        "@shikijs/engine-javascript": "catalog:peers",
+        "@shikijs/primitive": "catalog:peers",
+        "anser": "catalog:peers",
         "effect": "catalog:peers",
         "lucide": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@codemirror/autocomplete": {
+            "optional": true
+        },
+        "@codemirror/commands": {
+            "optional": true
+        },
+        "@codemirror/language": {
+            "optional": true
+        },
+        "@codemirror/search": {
+            "optional": true
+        },
+        "@codemirror/state": {
+            "optional": true
+        },
+        "@codemirror/view": {
+            "optional": true
+        },
         "@rasm/color": {
             "optional": true
         },
         "@rasm/typesetting": {
+            "optional": true
+        },
+        "@shikijs/core": {
+            "optional": true
+        },
+        "@shikijs/engine-javascript": {
+            "optional": true
+        },
+        "@shikijs/primitive": {
+            "optional": true
+        },
+        "anser": {
             "optional": true
         },
         "lucide": {
