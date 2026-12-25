@@ -30,7 +30,7 @@
         "./engine/*.wasm": "./engine/*.wasm",
         "./face": "./face.ts",
         "./font": "./font.ts",
-        "./subset": "./subset.ts",
+        "./subsetter": "./subsetter.ts",
         "./package.json": "./package.json"
     },
     "devDependencies": {

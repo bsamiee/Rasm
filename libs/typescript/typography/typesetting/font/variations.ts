@@ -1,11 +1,11 @@
 import { Array, Equivalence, Function, Match, Number, Option, Order, Record, Result, Struct } from 'effect';
-import { Font } from 'harfbuzzjs/font';
+import { StyleTag } from 'harfbuzzjs/engine/types';
 import type { Face } from '#/font/face';
 import { CharacterStyle } from '#/style/character';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const registered: Record.ReadonlyRecord<'weight' | 'width' | 'italic' | 'slant' | 'size', string> = { weight: Font.StyleTag.WEIGHT, width: Font.StyleTag.WIDTH, italic: Font.StyleTag.ITALIC, slant: Font.StyleTag.SLANT_ANGLE, size: Font.StyleTag.OPTICAL_SIZE };
+const registered: Record.ReadonlyRecord<'weight' | 'width' | 'italic' | 'slant' | 'size', string> = { weight: StyleTag.WEIGHT, width: StyleTag.WIDTH, italic: StyleTag.ITALIC, slant: StyleTag.SLANT_ANGLE, size: StyleTag.OPTICAL_SIZE };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

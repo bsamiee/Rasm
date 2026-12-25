@@ -6,7 +6,7 @@
         "../../tests/e2e",
         "../../tests/libs/typescript/observability/telemetry/browser.test.ts",
         "../../tests/libs/typescript/system/shell/module-loads.ts",
-        "../../tests/libs/typescript/typography/harfbuzz/subset.test.ts",
+        "../../tests/libs/typescript/typography/harfbuzz/subsetter.test.ts",
         "../../tests/libs/typescript/web/extension",
         "../../tests/libs/typescript/web/media/ingest/wasm-encoders.test.ts",
         "../../tests/libs/typescript/web/media/view/model-viewer.test.ts",

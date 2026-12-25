@@ -1,7 +1,8 @@
 import { Option, Record, Schema, Struct } from 'effect';
 import { Direction } from 'harfbuzzjs/engine/buffer';
 import { MetricsTag } from 'harfbuzzjs/engine/font';
-import { Font } from 'harfbuzzjs/font';
+import { BaselineTag, StyleTag } from 'harfbuzzjs/engine/types';
+import type { Font } from 'harfbuzzjs/font';
 import type { Tables } from '#/font/tables';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -10,7 +11,7 @@ const SCRIPTS = {
     superscript: { rise: 1, size: { x: MetricsTag.SUPERSCRIPT_EM_X_SIZE, y: MetricsTag.SUPERSCRIPT_EM_Y_SIZE }, offset: { x: MetricsTag.SUPERSCRIPT_EM_X_OFFSET, y: MetricsTag.SUPERSCRIPT_EM_Y_OFFSET } },
     subscript: { rise: -1, size: { x: MetricsTag.SUBSCRIPT_EM_X_SIZE, y: MetricsTag.SUBSCRIPT_EM_Y_SIZE }, offset: { x: MetricsTag.SUBSCRIPT_EM_X_OFFSET, y: MetricsTag.SUBSCRIPT_EM_Y_OFFSET } },
 };
-const IDEOGRAPHIC = { script: 'Hani', edges: { ascender: Font.BaselineTag.IDEO_EMBOX_TOP_OR_RIGHT, descender: Font.BaselineTag.IDEO_EMBOX_BOTTOM_OR_LEFT } } as const;
+const IDEOGRAPHIC = { script: 'Hani', edges: { ascender: BaselineTag.IDEO_EMBOX_TOP_OR_RIGHT, descender: BaselineTag.IDEO_EMBOX_BOTTOM_OR_LEFT } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -53,7 +54,7 @@ class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('
             strikeout: stroke(MetricsTag.STRIKEOUT_SIZE, MetricsTag.STRIKEOUT_OFFSET, () => horizontal.ascender / 2),
             ...Record.map(SCRIPTS, ({ rise, size, offset }) => Option.all({ size: Option.all(Record.map(size, nonzero)), offset: Option.map(Option.all(Record.map(offset, stated)), ({ x, y }) => ({ x, y: y * rise })) })),
             bounds,
-            italicAngle: font.style(Font.StyleTag.SLANT_ANGLE),
+            italicAngle: font.style(StyleTag.SLANT_ANGLE),
         });
     };
 

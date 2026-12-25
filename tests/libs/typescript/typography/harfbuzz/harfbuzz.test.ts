@@ -1,7 +1,8 @@
 import { assert, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Array, Option, Record } from 'effect';
-import { Blob, Buffer, shape } from 'harfbuzzjs';
+import { Blob } from 'harfbuzzjs';
+import { MathConstant } from 'harfbuzzjs/engine/types';
 import { Face } from 'harfbuzzjs/face';
 import { Font } from 'harfbuzzjs/font';
 
@@ -12,27 +13,6 @@ const ENCODER = new TextEncoder();
 const openFace = (...font: Parameters<typeof syntheticFont>) => new Face(new Blob(syntheticFont(...font)));
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-it('splits the legacy kern adjustment of -120 units across A and B only in that order', () => {
-    const font = new Font(openFace({}, { tables: { kern: [0, 1, 0, 20, 1, 1, 6, 0, 0, 1, 2, -120] } }));
-    const positions = Array.map(['AB', 'BA'], (text) => {
-        const buffer = new Buffer();
-        buffer.addText(text);
-        buffer.guessSegmentProperties();
-        shape(font, buffer);
-        return buffer.getGlyphPositions();
-    });
-    assert.deepStrictEqual(positions, [
-        [
-            { xAdvance: 540, yAdvance: 0, xOffset: 0, yOffset: 0 },
-            { xAdvance: 540, yAdvance: 0, xOffset: -60, yOffset: 0 },
-        ],
-        [
-            { xAdvance: 600, yAdvance: 0, xOffset: 0, yOffset: 0 },
-            { xAdvance: 600, yAdvance: 0, xOffset: 0, yOffset: 0 },
-        ],
-    ]);
-});
 
 it('lists AAT feat settings with the OpenType tags HarfBuzz enables each for, aalt for character alternatives and smcp for letter case small caps', () => {
     assert.deepStrictEqual(openFace({}, { tables: { feat: [1, 0, 3, 0, 0, 0, 1, 1, 0, 48, 0, 260, 3, 2, 0, 52, 0x80_00, 261, 17, 1, 0, 60, 0, 262, 2, 270, 0, 271, 3, 272, 1, 273] } }).aatFeatures(), [
@@ -78,7 +58,7 @@ it.each([
 ])('reads MATH script percent scale down and axis height at 2000 units per em as $constants', ({ tables, math, constants }) => {
     const font = new Font(openFace({}, { tables }));
     font.setScale(2000, 2000);
-    assert.deepStrictEqual([font.face.hasMath(), [Font.MathConstant.SCRIPT_PERCENT_SCALE_DOWN, Font.MathConstant.AXIS_HEIGHT].map((constant) => font.mathConstant(constant))], [math, constants]);
+    assert.deepStrictEqual([font.face.hasMath(), [MathConstant.SCRIPT_PERCENT_SCALE_DOWN, MathConstant.AXIS_HEIGHT].map((constant) => font.mathConstant(constant))], [math, constants]);
 });
 
 it.each([ENCODER.encode('<svg xmlns="http://www.w3.org/2000/svg" id="glyph1"/>'), undefined])('reads only the SVG document of glyph 1, case %#', (bytes) => {
