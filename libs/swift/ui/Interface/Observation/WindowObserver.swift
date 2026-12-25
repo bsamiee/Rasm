@@ -47,59 +47,30 @@ public enum WindowEvent: Equatable, Sendable {
     isolated deinit { observer.handlers[id] = nil }
 }
 
-@MainActor @Observable public final class WindowObserver {
+@MainActor @Observable @dynamicMemberLookup public final class WindowObserver {
     private static let registry = NSMapTable<NSWindow, WindowObserver>.weakToWeakObjects()
 
     public private(set) weak var window: NSWindow?
-    public private(set) var windowNumber: Int
-    public private(set) var frame: CGRect
-    public private(set) var contentLayoutRect: CGRect
-    public private(set) var screenFrame: CGRect
-    public private(set) var screenVisibleFrame: CGRect
-    public private(set) var backingScaleFactor: CGFloat
-    public private(set) var isKey: Bool
-    public private(set) var isMain: Bool
-    public private(set) var isVisible: Bool
-    public private(set) var isMiniaturized: Bool
-    public private(set) var isFullScreen: Bool
-    public private(set) var isLiveResizing: Bool
-    public private(set) var isOccluded: Bool
-    public private(set) var isActiveApplication: Bool
-    public private(set) var screenHeadroom: CGFloat
-
     @ObservationIgnored public private(set) var currentState: WindowState
+    @ObservationIgnored private var reports: [PartialKeyPath<WindowState>: @MainActor (WindowObserver, WindowState) -> Void] = [:]
     @ObservationIgnored private var observations: [NotificationCenter.ObservationToken] = []
     @ObservationIgnored private var contentFrameObservation: NotificationCenter.ObservationToken?
     @ObservationIgnored private weak var observedContentView: NSView?
     @ObservationIgnored fileprivate var handlers: [UUID: @MainActor (WindowEvent, WindowState) -> Void] = [:]
 
-    public init(state: WindowState) {
-        self.windowNumber = state.windowNumber
-        self.frame = state.frame
-        self.contentLayoutRect = state.contentLayoutRect
-        self.screenFrame = state.screenFrame
-        self.screenVisibleFrame = state.screenVisibleFrame
-        self.backingScaleFactor = state.backingScaleFactor
-        self.isKey = state.isKey
-        self.isMain = state.isMain
-        self.isVisible = state.isVisible
-        self.isMiniaturized = state.isMiniaturized
-        self.isFullScreen = state.isFullScreen
-        self.isLiveResizing = state.isLiveResizing
-        self.isOccluded = state.isOccluded
-        self.isActiveApplication = state.isActiveApplication
-        self.screenHeadroom = state.screenHeadroom
-        self.currentState = state
-    }
+    public init(state: WindowState) { currentState = state }
 
-    public var state: WindowState {
-        WindowState(
-            windowNumber: windowNumber, frame: frame, contentLayoutRect: contentLayoutRect, screenFrame: screenFrame, screenVisibleFrame: screenVisibleFrame, backingScaleFactor: backingScaleFactor,
-            isKey: isKey, isMain: isMain, isVisible: isVisible, isMiniaturized: isMiniaturized, isFullScreen: isFullScreen, isLiveResizing: isLiveResizing, isOccluded: isOccluded,
-            isActiveApplication: isActiveApplication, screenHeadroom: screenHeadroom)
-    }
+    public var state: WindowState { self[dynamicMember: \.self] }
 
-    public var visibility: WindowVisibility { WindowVisibility(windowNumber: windowNumber, isVisible: isVisible, isOccluded: isOccluded, isMiniaturized: isMiniaturized) }
+    public subscript<Value: Equatable>(dynamicMember fact: KeyPath<WindowState, Value>) -> Value {
+        reports[fact] =
+            reports[fact] ?? { observer, previous in
+                let changed = observer.currentState[keyPath: fact] == previous[keyPath: fact] ? nil : observer
+                changed?.withMutation(keyPath: \.[dynamicMember: fact]) {}
+            }
+        access(keyPath: \.[dynamicMember: fact])
+        return currentState[keyPath: fact]
+    }
 
     public static func observing(_ window: NSWindow) -> WindowObserver {
         registry.object(forKey: window)
@@ -187,29 +158,9 @@ public enum WindowEvent: Equatable, Sendable {
     }
 
     private func apply(_ updated: WindowState) {
+        let previous = currentState
         currentState = updated
-        assign(\.windowNumber, to: updated.windowNumber)
-        assign(\.frame, to: updated.frame)
-        assign(\.contentLayoutRect, to: updated.contentLayoutRect)
-        assign(\.screenFrame, to: updated.screenFrame)
-        assign(\.screenVisibleFrame, to: updated.screenVisibleFrame)
-        assign(\.backingScaleFactor, to: updated.backingScaleFactor)
-        assign(\.isKey, to: updated.isKey)
-        assign(\.isMain, to: updated.isMain)
-        assign(\.isVisible, to: updated.isVisible)
-        assign(\.isMiniaturized, to: updated.isMiniaturized)
-        assign(\.isFullScreen, to: updated.isFullScreen)
-        assign(\.isLiveResizing, to: updated.isLiveResizing)
-        assign(\.isOccluded, to: updated.isOccluded)
-        assign(\.isActiveApplication, to: updated.isActiveApplication)
-        assign(\.screenHeadroom, to: updated.screenHeadroom)
-    }
-
-    private func assign<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<WindowObserver, Value>, to value: Value) {
-        switch self[keyPath: keyPath] == value ? nil as Value? : value {
-        case let updated?: self[keyPath: keyPath] = updated
-        case nil: break
-        }
+        reports.values.forEach { report in report(self, previous) }
     }
 
     private func emit(_ event: WindowEvent, state: WindowState) { Array(handlers.values).forEach { handler in handler(event, state) } }

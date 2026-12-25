@@ -1,5 +1,7 @@
 internal import AppKit
 internal import CustomDump
+internal import Observation
+internal import Synchronization
 internal import Testing
 
 @testable internal import Interface
@@ -52,5 +54,25 @@ internal import Testing
         observer.receive(.changedOcclusion, state: visible)
         expectNoDifference(observer.state, visible)
         expectNoDifference(gate.activity, .active)
+    }
+
+    @Test func aReaderOfOneFactIsNotToldOfAnother() {
+        let state = WindowState(windowNumber: 1, frame: CGRect(x: 0, y: 0, width: 800, height: 600), isVisible: true, isOccluded: false)
+        let observer = WindowObserver(state: state)
+        let told = Mutex(0)
+        withObservationTracking {
+            _ = observer.isOccluded
+        } onChange: {
+            told.withLock { $0 += 1 }
+        }
+        var moved = state
+        moved.frame.origin.x = 40
+        observer.receive(.moved, state: moved)
+        let afterMove = told.withLock(\.self)
+        moved.isOccluded = true
+        observer.receive(.changedOcclusion, state: moved)
+        let afterCover = told.withLock(\.self)
+        expectNoDifference([afterMove, afterCover], [0, 1])
+        expectNoDifference(observer.frame, moved.frame)
     }
 }

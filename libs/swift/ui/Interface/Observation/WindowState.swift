@@ -42,6 +42,8 @@ public import SwiftUI
         self.screenHeadroom = resolvedScreen?.maximumExtendedDynamicRangeColorComponentValue ?? 1
     }
 
+    public var visibility: WindowVisibility { WindowVisibility(self) }
+
     public var chromeHeight: CGFloat { max(0, frame.height - contentLayoutRect.height) }
 
     public var availableScreenHeight: CGFloat { max(0, screenVisibleFrame.height - chromeHeight) }
