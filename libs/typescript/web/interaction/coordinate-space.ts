@@ -60,7 +60,7 @@ const middleOf = (node: HTMLElement): DOMPointReadOnly => {
     const { borderLeftWidth, borderRightWidth, borderTopWidth, direction } = getComputedStyle(node);
     const { left, right, top } = Record.map({ left: borderLeftWidth, right: borderRightWidth, top: borderTopWidth }, (width) => globalThis.Number.parseFloat(width));
     const rtlScrollbar = direction === 'rtl' ? Math.round(node.offsetWidth - node.clientWidth - left - right) : 0;
-    const scrollbar = Math.ceil(node.clientLeft - left - 1 / 2) || rtlScrollbar;
+    const scrollbar = Number.max(Math.ceil(node.clientLeft - left - 1 / 2), 0) || rtlScrollbar;
     return new DOMPointReadOnly(node.offsetWidth / 2 - left - scrollbar, node.offsetHeight / 2 - top);
 };
 
@@ -103,10 +103,12 @@ class CoordinateSpace {
     constructor(node: HTMLElement) {
         this.#node = node;
         this.#reading = MutableRef.make(read(node));
-        this.changes = frames.pipe(
-            Stream.map(() => this.fromClient()),
-            Stream.changesWith((one, other) => one === other),
-        );
+        this.changes = Stream.suspend(() =>
+            Stream.prepend(
+                Stream.map(frames, () => this.fromClient()),
+                [this.fromClient()],
+            ),
+        ).pipe(Stream.changesWith((one, other) => one === other));
     }
 
     fromClient(): DOMMatrixReadOnly {

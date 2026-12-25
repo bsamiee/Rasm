@@ -8,7 +8,7 @@ import { AudioPlayer } from '@rasm/web-media/view/audio-player';
 import { Playback } from '@rasm/web-media/view/playback';
 import { VideoPlayer } from '@rasm/web-media/view/video-player';
 import { MotionPolicy } from '@rasm/web-motion/policy';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Array, Duration, Effect, Fiber, Option, Schema } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
@@ -72,14 +72,14 @@ const Skinned = Html.component({ name: 'Skinned', props: Schema.Struct({ video: 
     update: ($) => $.model,
     view: (h) => {
         const { video, src, locale } = h.props;
-        return LocaleProvider(h, {
+        return Localized(h, {
             props: { locale },
             view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(VideoPlayer(h, { key: 'film', props: { video, source: VideoPlayer.Source.cases.Progressive.make({ src }), presentation: VideoPlayer.Presentation.cases.Inline.make({ label: 'Walk', controls: 'skin' }), active: true, tracks: [] } })),
         });
     },
 });
 
-const awaitEvent = (player: HTMLMediaElement, type: 'ended' | 'play') =>
+const awaitEvent = (player: HTMLMediaElement, type: 'ended' | 'play' | 'timeupdate') =>
     Effect.callback<void>((resume, signal) => {
         player.addEventListener(type, () => resume(Effect.void), { signal });
     });
@@ -129,6 +129,50 @@ it.live.each([
         yield* Fiber.join(sounding);
 
         yield* Effect.promise(() => expect.poll(() => [!film.paused, !interview.paused]).toStrictEqual(playing));
+    }),
+);
+
+it.live(
+    'lets the later of two films sound that start in one moment',
+    Effect.fnUntraced(function* () {
+        const container = yield* attachElement('main');
+        container.style.inlineSize = '200px';
+        const { asset, src } = yield* recorded(new WebMOutputFormat());
+        const video = yield* Effect.fromOption(Option.liftPredicate(asset, MediaAsset.guards.video));
+        yield* BrowserHost.mountEffect(Cinema, { video, src }, container, { head: false });
+        const [film, interview] = yield* Effect.all([element(container, '#film'), element(container, '#interview')]);
+        [film, interview].forEach((player) => {
+            player.toggleAttribute('loop', true);
+        });
+        yield* Effect.forEach([film, interview], (player) => Effect.exit(Effect.promise(() => player.play())), { concurrency: 'unbounded' });
+
+        yield* Effect.promise(() => expect.poll(() => [!film.paused, !interview.paused]).toStrictEqual([false, true]));
+    }),
+);
+
+it.live(
+    'keeps a film at rest that its browser sets going again as another one starts, and plays it for a later press',
+    Effect.fnUntraced(function* () {
+        const container = yield* attachElement('main');
+        container.style.inlineSize = '200px';
+        const { asset, src } = yield* recorded(new WebMOutputFormat());
+        const video = yield* Effect.fromOption(Option.liftPredicate(asset, MediaAsset.guards.video));
+        yield* BrowserHost.mountEffect(Cinema, { video, src }, container, { head: false });
+        const [film, interview] = yield* Effect.all([element(container, '#film'), element(container, '#interview')]);
+        const play = (player: HTMLVideoElement) => Effect.exit(Effect.promise(() => player.play()));
+        const isPlaying = (playing: readonly boolean[]) => Effect.promise(() => expect.poll(() => [!film.paused, !interview.paused]).toStrictEqual(playing));
+        [film, interview].forEach((player) => {
+            player.toggleAttribute('loop', true);
+        });
+        yield* play(film);
+        const echoed = yield* awaitEvent(interview, 'play').pipe(Effect.andThen(play(film)), Effect.forkScoped({ startImmediately: true }));
+        yield* play(interview);
+        yield* Fiber.join(echoed);
+        yield* isPlaying([false, true]);
+        yield* awaitEvent(interview, 'timeupdate');
+        yield* isPlaying([false, true]);
+        yield* play(film);
+        yield* isPlaying([true, false]);
     }),
 );
 

@@ -1,8 +1,8 @@
 import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { Array, Function, Hash, Result } from 'effect';
-import { decorate, type StyleOptions } from '#/decorate';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -21,14 +21,14 @@ const texts = translate(
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Person extends StyleOptions<'avatar'> {
+interface Person extends Part<'avatar'> {
     readonly name: string;
     readonly src?: string | undefined;
     readonly seed?: string | undefined;
     readonly presence?: 'online' | 'away' | 'busy' | 'offline' | undefined;
 }
 
-interface People extends StyleOptions<'avatars'> {
+interface People extends Part<'avatars'> {
     readonly label: string;
     readonly people: readonly Person[];
     readonly total?: number | undefined;
@@ -50,7 +50,7 @@ const getInitials = (name: string, locale = english): string => {
 const drawPerson = <Msg>(h: Localized<Msg>, { name, src, seed = name, presence, ...styles }: Person, tag: 'span' | 'li', decorative: boolean) => {
     const text = texts(h.reads.locale);
     const accessibility = decorative ? ({ 'aria-hidden': 'true' } as const) : ({ role: 'img', 'aria-label': name } as const);
-    return decorate(h[tag], 'avatar', styles).children(
+    return Part(h[tag], 'avatar', styles).children(
         h.span
             .attrs({ class: 'part-portrait', ...accessibility })
             .style({ '--avatar-hue': `${(Hash.string(seed) >>> 0) % 360}` })
@@ -62,12 +62,12 @@ const drawPerson = <Msg>(h: Localized<Msg>, { name, src, seed = name, presence, 
 const drawPeople = <Msg>(h: Localized<Msg>, { label, people, total = people.length, topmost = 'first', ...styles }: People) => {
     const text = texts(h.reads.locale);
     const hiddenCount = total - people.length;
-    return decorate(h.ul, 'avatars', { ...styles, topmost })
+    return Part(h.ul, 'avatars', { ...styles, topmost })
         .attrs({ role: 'list', 'aria-label': label })
         .children(
             people.map((person, index) => drawPerson(h, person, 'li', false).key(`${index}`)),
             hiddenCount > 0
-                ? decorate(h.li.key('remaining').class('part-remaining'), 'avatar').children(h.span.attrs({ class: 'part-portrait', role: 'img', 'aria-label': text.formatRemaining(hiddenCount) }).children(h.span.attrs({ class: 'part-initials', 'aria-hidden': 'true' }).children(text.remainingCount(hiddenCount))))
+                ? Part(h.li.key('remaining').class('part-remaining'), 'avatar').children(h.span.attrs({ class: 'part-portrait', role: 'img', 'aria-label': text.formatRemaining(hiddenCount) }).children(h.span.attrs({ class: 'part-initials', 'aria-hidden': 'true' }).children(text.remainingCount(hiddenCount))))
                 : undefined,
         );
 };

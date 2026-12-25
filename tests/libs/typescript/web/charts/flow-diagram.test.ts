@@ -1,9 +1,10 @@
 import { assert, it } from '@effect/vitest';
 import { flowDiagram } from '@rasm/web-charts/flow-diagram';
+import { ChartTheme } from '@rasm/web-charts/theme';
 import { findNearestPoint } from '@tanstack/charts/scene';
 import type { SceneNode } from '@tanstack/charts/types';
 import { Array, Number, Schema } from 'effect';
-import { compileScene, overlaps, theme } from '#/fixtures/compile-scene';
+import { compileScene } from '#/fixtures/compile-scene';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -11,7 +12,7 @@ const size = { width: 640, height: 360 };
 
 const Row = Schema.Struct({ from: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 7 })), to: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 7 })), count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 90 })) });
 
-const diagram = (rows: readonly (typeof Row.Type)[]) => flowDiagram(rows, { theme, source: ({ from }) => `Stage ${from}`, target: ({ to }) => `Stage ${to}`, value: ({ count }) => count });
+const diagram = (rows: readonly (typeof Row.Type)[]) => flowDiagram(rows, { theme: ChartTheme.make({}), source: ({ from }) => `Stage ${from}`, target: ({ to }) => `Stage ${to}`, value: ({ count }) => count });
 
 const thickness = (node: SceneNode) => (node.kind === 'area' ? Math.abs((node.points[0]?.[1] ?? 0) - (node.points.at(-1)?.[1] ?? 0)) : (node.style?.strokeWidth ?? 0));
 
@@ -38,7 +39,7 @@ const assertEveryRow = (rows: readonly (typeof Row.Type)[]) => {
         assert.approximately(thickness(node), unit * globalThis.Number(point.yValue), 0.01);
         assert.isTrue(node.points.every(([x, y]) => Number.between(x, { minimum: -1, maximum: size.width + 1 }) && Number.between(y, { minimum: -1, maximum: size.height + 1 })));
     });
-    compiled.names.forEach((name, index) => compiled.names.slice(index + 1).forEach((other) => assert.isFalse(overlaps(name, other), `${name.text} meets ${other.text}`)));
+    assert.deepStrictEqual(compiled.overlaps, []);
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -5,10 +5,10 @@ import { Array, Formatter, Option, Predicate, Record, Schema, Struct } from 'eff
 import { Command, Subscription, UiSchema, View } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { X } from 'lucide';
-import { decorate } from '#/decorate';
 import { Icon } from '#/display/icon';
 import { InputField } from '#/input/field';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -118,7 +118,7 @@ const record = (options: Schema.Struct.Type<typeof Options> & { readonly registr
 
 const idle = { modifiers: [], steps: [], rejection: null } as const;
 
-const Recorder = decorate(
+const Recorder = Part(
     Html.component({
         name: 'InputShortcut',
         props: Schema.Struct({ ...Options, registrationId: Schema.optional(Schema.String), disabled: Schema.Boolean }),
@@ -171,7 +171,7 @@ const drawShortcut = <Msg, R = never>(h: Localized<Msg>, options: InputShortcut<
             const keysText = isRecording ? pressedText : valueText;
             const prompt = isRecording ? labels.press : labels.record;
             const spokenText = isRecording || value === null ? pressedText : formatForDisplay(value, { platform, useSymbols: false });
-            const clearButton = isRecording || value === null || onClear === undefined || isLocked ? undefined : decorate(recorder.clear(h.button), 'button', { size: 'xs', variant: 'ghost', shape: 'square' }).attr('aria-label', labels.clear).children(Icon(h, X));
+            const clearButton = isRecording || value === null || onClear === undefined || isLocked ? undefined : Part(recorder.clear(h.button), 'button', { size: 'xs', variant: 'ghost', shape: 'square' }).attr('aria-label', labels.clear).children(Icon(h, X));
             return InputField<Msg, R>(h, { ...options, key: undefined, labelElement: 'legend', hasFrame: true, filled: value !== null, errors: [...errors, ...Option.toArray(rejectionText)], warnings: [...warnings, ...conflictTexts], trailing: View.children([trailing, clearButton]) }, (field) =>
                 recorder
                     .control(field.control(h.button))

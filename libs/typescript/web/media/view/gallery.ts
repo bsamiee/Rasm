@@ -1,6 +1,6 @@
 import { RovingFocus } from '@rasm/web-interaction/focus/roving';
 import { TransitionPattern } from '@rasm/web-motion/transition-pattern';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Schema } from 'effect';
 import { Command, Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
@@ -24,7 +24,7 @@ const Gallery = Html.component({
     model: Schema.Struct({ current: Schema.Int }),
     message: Message,
     events: Events,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
 }).make({
     init: ($) => ({ current: $.props.index }),
     onPropsChange: (props, previous) => (props.index === previous.index ? undefined : Message.Followed()),
@@ -35,7 +35,7 @@ const Gallery = Html.component({
     },
     view: (h, { current }) => {
         const { items, label, rowHeight, viewer } = h.props;
-        const { position } = LocaleProvider.text(h.reads.locale);
+        const { position } = Localized.text(h.reads.locale);
         return h.div
             .attrs({ role: 'group', 'aria-label': label, class: 'part-root part-Gallery-root' })
             .style({ '--gallery-row-height': rowHeight })

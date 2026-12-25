@@ -6,11 +6,11 @@ import { Command, Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Calendar, Popover, RangeCalendar, TimeOfDay, timeOfDayParts } from 'effect/ui/kit';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide';
-import { decorate } from '#/decorate';
 import { Icon } from '#/display/icon';
 import { InputField } from '#/input/field';
 import { InputTime } from '#/input/time';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -245,7 +245,7 @@ const readDraft = (props: typeof DatePickerProps.Type, { drafts, partialDates }:
           );
 };
 
-const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, model: DatePickerModel, message: Messages, events: Events, reads: { locale: { provider: LocaleProvider, optional: true } }, restore: false }).make({
+const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, model: DatePickerModel, message: Messages, events: Events, reads: Localized.reads, restore: false }).make({
     init: () => ({ open: false, month: epoch, today: epoch, drafts: [null, null], invalidInputs: [], partialDates: null, firstNight: null }),
     update: {
         Typed: ($, { index, text }) => $.evolve({ drafts: replaceAt($.model.drafts, index, text), invalidInputs: $.model.invalidInputs.filter((invalidIndex) => invalidIndex !== index) }),
@@ -314,8 +314,8 @@ const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, m
                 input,
                 selectDays,
                 errors: Array.dedupe(invalidInputs.flatMap((index) => Result.match(readDraft(p.props, { drafts, partialDates }, index, locale), { onFailure: (reason) => [reason], onSuccess: () => [] }))),
-                popover: decorate({ ...popover, popup: p.part(popover.popup, (b) => b.onMount(FocusSelectedDay())) }, 'Popover'),
-                calendar: decorate({ months, weekdays: weekdayNames, dayNumber, root, previous, next, weekday }, 'Calendar'),
+                popover: Part({ ...popover, popup: p.part(popover.popup, (b) => b.onMount(FocusSelectedDay())) }, 'Popover'),
+                calendar: Part({ months, weekdays: weekdayNames, dayNumber, root, previous, next, weekday }, 'Calendar'),
                 selectNight,
                 triggerId: p.id('trigger'),
                 describeUnavailable: (date: DateTime.Utc) => [unavailable(date)].find(Predicate.isString),
@@ -396,19 +396,19 @@ const InputDate = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg, R>) => 
                 ]);
                 return (hasSeveralInputs ? field.group(h.div) : h.div).attrs({ class: 'part-dateInputs' }).children(
                     inputs,
-                    popover.trigger({ element: decorate(h.button, 'button', iconButton).attrs({ id: triggerId, 'aria-label': labels.open }), disabled: field.disabled }).children(Icon(h, CalendarDays)),
+                    popover.trigger({ element: Part(h.button, 'button', iconButton).attrs({ id: triggerId, 'aria-label': labels.open }), disabled: field.disabled }).children(Icon(h, CalendarDays)),
                     popover.portal(h.div)?.children(
                         popover.positioner(h.div).children(
-                            decorate(popover.popup(h.div), 'popup')
+                            Part(popover.popup(h.div), 'popup')
                                 .attr('aria-label', frame.label)
                                 .children(
                                     calendar.root(h.div).children(
                                         calendar.months.map((month, index) =>
                                             h.section.key(`${index}`).children(
                                                 h.header.children(
-                                                    calendar.previous(decorate(h.button, 'button', iconButton).attr('aria-label', labels.previous)).children(Icon(h, ChevronLeft, { directional: true })),
+                                                    calendar.previous(Part(h.button, 'button', iconButton).attr('aria-label', labels.previous)).children(Icon(h, ChevronLeft, { directional: true })),
                                                     month.heading(h.h2).children(month.title),
-                                                    calendar.next(decorate(h.button, 'button', iconButton).attr('aria-label', labels.next)).children(Icon(h, ChevronRight, { directional: true })),
+                                                    calendar.next(Part(h.button, 'button', iconButton).attr('aria-label', labels.next)).children(Icon(h, ChevronRight, { directional: true })),
                                                 ),
                                                 month.grid(h.table).children(
                                                     h.thead.children(h.tr.children(calendar.weekdays.map(({ short }, column) => calendar.weekday({ element: h.th, index: column }).children(short)))),
@@ -432,11 +432,11 @@ const InputDate = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg, R>) => 
                                         : h.footer.children(
                                               Record.collect(presetsByLabel, (label, preset) =>
                                                   selectDays(
-                                                      decorate(h.button.key(label), 'button', { variant: 'ghost', size: 's' }),
+                                                      Part(h.button.key(label), 'button', { variant: 'ghost', size: 's' }),
                                                       listInstants(preset(today)).map((instant) => DateTime.removeTime(toZoned(instant, timeZone))),
                                                   ).children(label),
                                               ),
-                                              onClear === undefined ? undefined : selectDays(decorate(h.button.key('clear'), 'button', { variant: 'ghost', size: 's' }), []).children(labels.clear),
+                                              onClear === undefined ? undefined : selectDays(Part(h.button.key('clear'), 'button', { variant: 'ghost', size: 's' }), []).children(labels.clear),
                                           ),
                                 ),
                         ),

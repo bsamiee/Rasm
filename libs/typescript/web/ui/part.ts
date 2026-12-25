@@ -47,7 +47,7 @@ type PartRow<Name extends string, Table = Rows<'parts'>> = Table extends Readonl
 
 type Choice<Row, Option extends string> = Row extends Readonly<Record<Option, readonly (infer Value)[]>> ? Value : never;
 
-type StyleOptions<Name extends string = never> = Style & { readonly [Option in Exclude<Names<PartRow<Name>>, keyof Style>]?: Choice<PartRow<Name>, Option> | undefined };
+type Part<Name extends string = never> = Style & { readonly [Option in Exclude<Names<PartRow<Name>>, keyof Style>]?: Choice<PartRow<Name>, Option> | undefined };
 
 type Builder = View.ElementBuilder<unknown, unknown, unknown, unknown>;
 
@@ -73,11 +73,11 @@ const nameParts = <Parts extends object>(parts: Parts, component: string): Parts
 
 const readComponentName = (target: object): string => (Predicate.hasProperty(target, 'definition') && Predicate.hasProperty(target.definition, 'name') && Predicate.isString(target.definition.name) ? target.definition.name : '');
 
-function decoratePart<B extends View.PartTarget<string>, const Name extends Names<Rows<'parts'> | Rows<'text'>> | Capitalize<string>>(element: B, name: Name, options?: StyleOptions<Name>): ReturnType<B['attr']>;
-function decoratePart<C extends Component & { readonly definition: { readonly name: string } }>(component: C): C;
-function decoratePart<C extends Component>(component: C, name: string): C;
-function decoratePart<Parts extends NonElement & Readonly<Record<string, unknown>>>(parts: Parts, name: string): Parts;
-function decoratePart(target: object, name = readComponentName(target), chosenOptions: object = {}): unknown {
+function drawPart<B extends View.PartTarget<string>, const Name extends Names<Rows<'parts'> | Rows<'text'>> | Capitalize<string>>(element: B, name: Name, options?: Part<Name>): ReturnType<B['attr']>;
+function drawPart<C extends Component & { readonly definition: { readonly name: string } }>(component: C): C;
+function drawPart<C extends Component>(component: C, name: string): C;
+function drawPart<Parts extends NonElement & Readonly<Record<string, unknown>>>(parts: Parts, name: string): Parts;
+function drawPart(target: object, name = readComponentName(target), chosenOptions: object = {}): unknown {
     return Match.value(target).pipe(
         Match.when(View.isElementBuilder, (element) => {
             const attributes = Object.entries<string | undefined>({ ...chosenOptions }).flatMap(([option, value]) => Array.fromNullishOr(value).map((attribute) => [`data-${option}`, attribute] as const));
@@ -88,8 +88,8 @@ function decoratePart(target: object, name = readComponentName(target), chosenOp
     );
 }
 
-const decorate = Object.assign(decoratePart, { options });
+const Part = Object.assign(drawPart, { options });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { decorate, type StyleOptions };
+export { Part };

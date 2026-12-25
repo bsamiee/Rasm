@@ -3,7 +3,7 @@ import { Array, Number, Option, UndefinedOr } from 'effect';
 import type { View } from 'effect/ui';
 import { InputField } from '#/input/field';
 import { Handles } from '#/input/handles';
-import { LocaleProvider, type Localized } from '#/localization';
+import { Localized } from '#/localized';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -35,7 +35,7 @@ const createReport = <Msg, R>(options: InputSlider<Msg, R>, event: 'onUpdate' | 
 const InputSlider = <Msg, R = never>(h: Localized<Msg>, options: InputSlider<Msg, R>): View.Content<Msg, R> => {
     const { scale, axis = 'inline', presentation = 'track', value, key, disabled = false } = options;
     const thumbs = options.range === undefined ? undefined : options.thumbs;
-    const { position } = LocaleProvider.text(h.reads.locale);
+    const { position } = Localized.text(h.reads.locale);
     const origin = ('fillOrigin' in options ? options.fillOrigin : undefined) ?? scale.minimum ?? 0;
     const emptyValues = thumbs === undefined ? [origin] : [scale.lowest, scale.highest];
     const values = value === null ? emptyValues : Array.ensure(value);

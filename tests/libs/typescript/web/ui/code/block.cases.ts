@@ -3,7 +3,7 @@ import { Array, Effect, Layer, Schema, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
-import { codeLayer } from '#/code/grammars';
+import { codeLayer } from '#/code/layer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -46,6 +46,7 @@ const BlockCases = Case.make(StreamedCode, {
     roles: { props: { code: roles, pieces: [], language: 'typescript', label: 'cart.ts' }, layer: codeLayer },
     output: { props: { code: output, pieces: [], language: 'ansi', label: 'Output' }, layer: codeLayer },
     streaming: { props: { code: log(1, 200), pieces: [log(201, 20), log(221, 20), log(241, 20)], language: 'ansi', label: 'Build', streaming: true }, layer: codeLayer },
+    flowing: { props: { code: log(1, 215), pieces: Array.makeBy(400, (index) => log(index + 216, 1)), language: 'ansi', label: 'Build', streaming: true }, layer: codeLayer },
     arriving: { props: { code: Array.makeBy(20, (index) => `const value${index} = ${index};\n`).join(''), pieces: ['const text = "ha', 'lf";\n'], language: 'typescript', label: 'values.ts', streaming: true }, layer: codeLayer },
     tail: { props: { code: log(1, 40).trimEnd(), pieces: [], language: 'ansi', label: 'Build', collapsed: { lineCount: 3, from: 'end' } }, layer: codeLayer },
     unnamed: { props: { code: source, pieces: [], language: 'typescript' }, layer: codeLayer },
@@ -60,4 +61,4 @@ const BlockCases = Case.make(StreamedCode, {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { BlockCases, source };
+export { BlockCases };

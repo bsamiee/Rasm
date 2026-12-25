@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
-import { decorate } from '@rasm/web-ui/decorate';
+import { Part } from '@rasm/web-ui/part';
 import { DateTime, Effect, Schema } from 'effect';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { Calendar, Dialog, Slider } from 'effect/ui/kit';
@@ -9,11 +9,11 @@ import { Calendar, Dialog, Slider } from 'effect/ui/kit';
 
 const page = { name: 'Page', model: Schema.Null, message: Schema.Never } as const;
 
-const Question = decorate(Dialog);
+const Question = Part(Dialog);
 
-const Level = decorate(Slider);
+const Level = Part(Slider);
 
-const Month = decorate(Calendar);
+const Month = Part(Calendar);
 
 const today = DateTime.makeUnsafe('2026-12-25T00:00:00Z');
 
@@ -24,7 +24,7 @@ const Deletion = Html.component(page).make({
         Question(h, {
             props: { open: true },
             onEmit: { RequestedClose: () => undefined, RequestedOpen: () => undefined, Settled: () => undefined },
-            view: (dialog) => h.div.children(dialog.trigger(decorate(h.button, 'button', { tone: 'danger' })).children('Delete'), dialog.portal(h.div)?.children(dialog.popup(decorate(h.div, 'card', { size: 's' })).children(dialog.title(h.h2).children('Delete?')))),
+            view: (dialog) => h.div.children(dialog.trigger(Part(h.button, 'button', { tone: 'danger' })).children('Delete'), dialog.portal(h.div)?.children(dialog.popup(Part(h.div, 'card', { size: 's' })).children(dialog.title(h.h2).children('Delete?')))),
         }),
 });
 

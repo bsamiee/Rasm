@@ -13,7 +13,7 @@ const actWhenDrawn = Effect.fnUntraced(function* <Answer>(selector: string, act:
                     resolve(act(element));
                 }
             });
-            observer.observe(document.body, { childList: true, subtree: true });
+            observer.observe(document.body, { attributes: true, childList: true, subtree: true });
             return observer;
         }),
         (observer) => Effect.sync(() => observer.disconnect()),

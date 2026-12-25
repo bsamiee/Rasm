@@ -1,6 +1,7 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it, vi } from '@effect/vitest';
+import { actWhenDrawn } from '@rasm/testing/web/act-when-drawn';
 import { animationsOf } from '@rasm/testing/web/animations-of';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
@@ -55,6 +56,24 @@ it.live(
         const frame = page.getByRole('group', { name: 'Drawing' }).element();
 
         expect(frame.scrollWidth).toBeGreaterThan(frame.clientWidth);
+    }),
+);
+
+it.live(
+    'draws the contents of a tab in their place at once, while the last ones still fade above them',
+    Effect.fnUntraced(function* () {
+        yield* openCase(PanesCases.workbench);
+        const choose = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('tab', { name })));
+        const waitUntilFaded = Effect.promise(() => expect.poll(() => document.querySelector('[role="tabpanel"][data-ending-style]')).toBeNull());
+        const measureTop = () => page.getByRole('textbox', { name: 'Text of detail' }).element().getBoundingClientRect().top;
+        yield* choose('plan');
+        yield* Effect.promise(() => expect.element(page.getByRole('textbox', { name: 'Text of plan' })).toBeVisible());
+        yield* waitUntilFaded;
+        const { answer } = yield* actWhenDrawn('[role="tabpanel"][data-ending-style]', measureTop);
+        yield* choose('detail');
+        const top = yield* answer;
+        yield* waitUntilFaded;
+        assert.strictEqual(measureTop(), top);
     }),
 );
 

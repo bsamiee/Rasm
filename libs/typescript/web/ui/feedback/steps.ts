@@ -4,10 +4,10 @@ import { Clock, DateTime, Duration, Schema, Stream, Struct } from 'effect';
 import { Subscription, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
-import { decorate, type StyleOptions } from '#/decorate';
 import { ListItem } from '#/display/list-item';
 import { FeedbackProgress } from '#/feedback/progress';
-import { type Localized, LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ interface Step<Msg, R = never> extends ListItem<Msg, R> {
     readonly steps?: readonly Step<Msg, R>[] | undefined;
 }
 
-interface Run<Msg, R> extends StyleOptions {
+interface Run<Msg, R> extends Part<'Steps'> {
     readonly key?: string | undefined;
     readonly label: string;
     readonly steps: readonly Step<Msg, R>[];
@@ -33,19 +33,13 @@ interface Run<Msg, R> extends StyleOptions {
     readonly onSelect?: ((id: string) => Msg) | undefined;
 }
 
-interface Position extends StyleOptions {
+interface Position extends Part<'Steps'> {
     readonly label: string;
     readonly current: number;
     readonly count: number;
 }
 
-const ElapsedTime = Html.component({
-    name: 'StepsElapsed',
-    props: Schema.Struct({ start: Schema.Finite, end: Schema.optionalKey(Schema.Finite) }),
-    model: Schema.Struct({ now: Schema.NullOr(Schema.Finite) }),
-    message: UiSchema.TaggedEnum({ Ticked: { now: Schema.Finite } }),
-    reads: { locale: { provider: LocaleProvider, optional: true } },
-}).make({
+const ElapsedTime = Html.component({ name: 'StepsElapsed', props: Schema.Struct({ start: Schema.Finite, end: Schema.optionalKey(Schema.Finite) }), model: Schema.Struct({ now: Schema.NullOr(Schema.Finite) }), message: UiSchema.TaggedEnum({ Ticked: { now: Schema.Finite } }), reads: Localized.reads }).make({
     init: () => ({ now: null }),
     update: { Ticked: ($, { now }) => $.set({ now }) },
     subscriptions: ({ props: { end } }) => [
@@ -62,7 +56,7 @@ const ElapsedTime = Html.component({
         const elapsed = end === null ? undefined : Duration.millis(Math.max(0, end - start));
         const format = Format.of(h.reads.locale ?? texts(h.reads.locale).locale);
         const displayedDuration = h.props.end === undefined && elapsed !== undefined ? Duration.seconds(Math.floor(Duration.toSeconds(elapsed))) : elapsed;
-        return decorate(h.time.attrs({ class: 'part-Steps-time', datetime: displayedDuration === undefined ? undefined : `PT${Duration.toSeconds(displayedDuration)}S` }), 'description').children(displayedDuration === undefined ? '' : format.duration(displayedDuration, { style: 'short' }));
+        return Part(h.time.attrs({ class: 'part-Steps-time', datetime: displayedDuration === undefined ? undefined : `PT${Duration.toSeconds(displayedDuration)}S` }), 'description').children(displayedDuration === undefined ? '' : format.duration(displayedDuration, { style: 'short' }));
     },
 });
 
@@ -77,7 +71,7 @@ const renderSteps = <Msg, R>(h: Localized<Msg>, key: string, steps: readonly Ste
         const isFinished = status === 'done' || status === 'failed';
         const isRunning = status === 'running' && !nestedSteps.some((step) => step.status === 'running');
         const body = content === undefined && nestedSteps.length === 0 ? undefined : h.div.class('part-Steps-content').children(content, nestedSteps.length === 0 ? undefined : h.ol.class('part-Steps-list').children(renderSteps(h, `${key}/${id}`, nestedSteps, onSelect)));
-        const selectButton = onSelect === undefined || !isFinished ? undefined : Button(h, { element: decorate(h.button, 'button', { variant: 'link', size: 's' }), onPress: onSelect(id) });
+        const selectButton = onSelect === undefined || !isFinished ? undefined : Button(h, { element: Part(h.button, 'button', { variant: 'link', size: 's' }), onPress: onSelect(id) });
         const isDisclosure = body !== undefined && selectButton === undefined;
         const stepRow = ListItem(h, item, (isDisclosure ? h.summary : h.div).class('part-Steps-row'), selectButton);
         return h.li
@@ -89,8 +83,8 @@ const renderSteps = <Msg, R>(h: Localized<Msg>, key: string, steps: readonly Ste
 
 const Steps = <Msg, R = never>(h: Localized<Msg>, options: Run<Msg, R> | Position) =>
     'count' in options
-        ? FeedbackProgress(h, { ...Struct.omit(options, ['current', 'count']), value: options.current, maximum: options.count, divisions: options.count, text: LocaleProvider.text(h.reads.locale).position({ position: options.current, count: options.count }) })
-        : decorate(h.div, 'Steps', Struct.omit(options, ['key', 'label', 'steps', 'axis', 'onSelect']))
+        ? FeedbackProgress(h, { ...Struct.omit(options, ['current', 'count']), value: options.current, maximum: options.count, divisions: options.count, text: Localized.text(h.reads.locale).position({ position: options.current, count: options.count }) })
+        : Part(h.div, 'Steps', Struct.omit(options, ['key', 'label', 'steps', 'axis', 'onSelect']))
               .attr('data-axis', options.axis)
               .children(h.ol.attrs({ class: 'part-Steps-list', 'aria-label': options.label }).children(renderSteps(h, options.key ?? options.label, options.steps, options.onSelect)));
 

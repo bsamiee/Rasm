@@ -1,5 +1,5 @@
 import { InputDate } from '@rasm/web-ui/input/date';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { DateTime, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -21,7 +21,7 @@ const Meeting = Html.component({ name: 'Meeting', props: Schema.Struct({ locale:
     init: () => ({ startsAt: DateTime.makeUnsafe('2026-12-24T21:00:00Z') }),
     update: { Set: ($, { startsAt }) => $.evolve({ startsAt }), Cleared: ($) => $.evolve({ startsAt: null }), Booked: ($) => $.model },
     view: (h, { startsAt }) =>
-        LocaleProvider(h, {
+        Localized(h, {
             props: { locale: new Intl.Locale(h.props.locale) },
             view: ({ lang, dir }) =>
                 h.main

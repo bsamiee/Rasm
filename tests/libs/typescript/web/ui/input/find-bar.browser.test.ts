@@ -1,6 +1,7 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
+import { nextFrame } from '@rasm/testing/web/next-frame';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Array, Effect } from 'effect';
@@ -47,6 +48,27 @@ it.live(
         yield* click('Match case');
         yield* click('Whole word');
         yield* hasStatus('2 of 3');
+    }),
+);
+
+it.live(
+    'takes the field and its text in the press itself, and leaves what is typed at once after it',
+    Effect.fnUntraced(function* () {
+        const { mod, keyboard } = yield* openCase(FindBarCases.prose);
+        yield* keyboard('wall');
+        yield* hasStatus('3 results');
+        const field = pattern.element();
+        assert.instanceOf(field, HTMLInputElement);
+        field.blur();
+        ['keydown', 'keyup', 'keydown', 'keyup'].forEach((type) => {
+            document.body.dispatchEvent(new KeyboardEvent(type, { key: 'f', code: 'KeyF', ctrlKey: mod === 'Control', metaKey: mod === 'Meta', bubbles: true, cancelable: true, composed: true }));
+        });
+        assert.strictEqual(document.activeElement, field);
+        field.setRangeText('b', field.selectionStart ?? 0, field.selectionEnd ?? 0, 'end');
+        field.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: 'b', bubbles: true, composed: true }));
+        yield* nextFrame;
+        yield* keyboard('ay');
+        yield* Effect.promise(() => expect.element(pattern).toHaveValue('bay'));
     }),
 );
 

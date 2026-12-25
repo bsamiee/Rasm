@@ -1,7 +1,7 @@
 import { InputChoice } from '@rasm/web-ui/input/choice';
 import { InputSelect } from '@rasm/web-ui/input/select';
 import { InputText } from '@rasm/web-ui/input/text';
-import type { Localized } from '@rasm/web-ui/localization';
+import type { Localized } from '@rasm/web-ui/localized';
 import { Array, Match, Record, String, Struct } from 'effect';
 import type { View } from 'effect/ui';
 import { FocalPoint } from '#/editor/focal-point';

@@ -1,7 +1,6 @@
 {
   inputs,
   lib,
-  withSystem,
   ...
 }:
 {
@@ -215,7 +214,8 @@
             NUGET_FALLBACK_PACKAGES = NUGET_LOCAL_SOURCE;
             NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
             RhinoMacAssemblies = "${pkgs.local.rhino-sdk-dotnet.macAssemblies}";
-          };
+          }
+          // lib.optionalAttrs isLinux { RhinoApplication = "${pkgs.local.rhino-linux}/lib/rhino3d"; };
           links.".cache/nuget-local" = "${config.packages.nuget-local}";
           setup = lib.optionalAttrs isDarwin {
             workloads = ''
@@ -285,10 +285,16 @@
 
         # --- [PYTHON]
 
+        blender-host = lib.optionalAttrs (isLinux && isx86_64) {
+          packages = [ pkgs.local.blender-daily-linux ];
+          variables.BLENDER_BIN = lib.getExe pkgs.local.blender-daily-linux;
+        };
+
         python = {
           requires = [
             "native-build"
             "fonts"
+            "blender-host"
           ];
           python = pythonBuild // {
             nativeLibs =
@@ -319,6 +325,7 @@
           requires = [
             "native-build"
             "dotnet"
+            "blender-host"
           ];
           python = pythonBuild // {
             project = "libs/python/blender";
@@ -327,8 +334,7 @@
             pkgs.local.blender-ext
             pkgs.local.ruff
             pkgs.local.ty
-          ]
-          ++ lib.optional (isLinux && isx86_64) pkgs.local.blender-daily-linux;
+          ];
           variables.BLENDER_BUILD_HASH = pkgs.local.blender-daily-linux.buildHash or null;
         };
 
@@ -489,26 +495,11 @@
               "GOOGLE_CREDENTIALS"
             ];
             env = {
-              BLENDER_BIN = withSystem "x86_64-linux" (
-                { pkgs, ... }: builtins.unsafeDiscardStringContext (lib.getExe pkgs.local.blender-daily-linux)
-              );
               CALLER_PLATFORM = pkgs.stdenv.hostPlatform.node.platform;
               NODE_COMPILE_CACHE = "$HOME/.cache/node-compile-cache";
               __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = ".on.boat.dev";
             };
           };
-          setup = [
-            {
-              name = "machine-id";
-              check = ''cmp -s "$HOME/.local/state/machine-id" /etc/machine-id'';
-              run = ''
-                set -eu
-                kept="$HOME/.local/state/machine-id"
-                test -s "$kept" || install -D -m 444 /etc/machine-id "$kept"
-                sudo mount --bind "$kept" /etc/machine-id
-              '';
-            }
-          ];
           ensure = [
             {
               name = "browser-libraries";
@@ -540,26 +531,6 @@
                 test -d ../Rasm-Assets || git clone --filter=blob:none --sparse https://github.com/bsamiee/Rasm-Assets ../Rasm-Assets
                 git -C ../Rasm-Assets sparse-checkout set --no-cone /fonts/perso-arabic/corpus.toml /fonts/perso-arabic/naskh/Bawwab/Bawwab-Regular.ttf /fonts/perso-arabic/naskh/Mansub/Mansub-Regular.ttf
                 git -C ../Rasm-Assets pull --ff-only
-              '';
-            }
-            {
-              name = "rhino";
-              timeout_seconds = 900;
-              check = "dpkg -s rhino3d rhino-compute aspnetcore-runtime-10.0 >/dev/null 2>&1";
-              run = ''
-                set -eu
-                packages="$(mktemp -d)"
-                curl -fsSL --output-dir "$packages" --remote-name-all ${
-                  withSystem "x86_64-linux" (
-                    { pkgs, ... }:
-                    lib.concatMapStringsSep " " (package: lib.head package.src.urls) [
-                      pkgs.local.rhino-linux
-                      pkgs.local.rhino-compute
-                    ]
-                  )
-                }
-                sudo apt-get update
-                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades "$packages"/*.deb aspnetcore-runtime-10.0
               '';
             }
           ];

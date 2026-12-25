@@ -142,8 +142,10 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
         const { text } = this;
         const refusal = ObjectModelError.refused(`grammar of ${text.toSpecifier()}`);
         return Effect.gen(function* () {
+            const { app } = yield* InDesign;
             const range = yield* Effect.fromOption(Option.liftPredicate(text, InDesign.is.Text), () => SearchError.from({ _tag: 'Missing' }, 'text range', { query: text.toSpecifier() })());
             const checked = yield* Predicate.hasProperty(range, 'checkGrammar') ? Effect.try({ try: () => range.checkGrammar(), catch: refusal }) : ObjectModelError.unavailable('grammar check, which InDesign has from version 22')();
+            yield* Effect.try({ try: () => app.grammarCheckPreference, catch: ObjectModelError.unavailable('grammar check, which this InDesign installation leaves out') });
             const issues = yield* Effect.mapError(decodeGrammarIssues(checked), refusal);
             return { range, issues: issues.filter(({ startIndex }) => startIndex >= range.index && startIndex < range.index + range.length) };
         });

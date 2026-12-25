@@ -43,10 +43,6 @@
         <RhinoApplication>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\McNeel\Rhinoceros\$(RhinoSdkMajor).0\Install', 'CoreDllPath', '', RegistryView.Registry64))</RhinoApplication>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino for Linux" Condition="'$(RhinoApplication)' == '' and $([MSBuild]::IsOSPlatform(`Linux`))">
-        <RhinoApplication>/usr/lib/rhino3d</RhinoApplication> <!-- Folder of McNeel's rhino3d package, which Rhino.Compute's finder reads too -->
-    </PropertyGroup>
-
     <PropertyGroup Label="Rhino Installation" Condition="'$(RhinoApplication)' != ''">
         <_RhinoApplicationPath>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(RhinoApplication)'))</_RhinoApplicationPath>
     </PropertyGroup>

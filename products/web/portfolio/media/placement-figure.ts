@@ -1,6 +1,6 @@
 import { TransitionPattern } from '@rasm/web-motion/transition-pattern';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { Predicate, Schema } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
@@ -41,7 +41,7 @@ const LazyImageViewer = Component.lazy('ImageViewer', () => import('#/media/imag
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const PlacementFigure = Html.component({ name: 'PlacementFigure', props: PlacementFigureProps, model: PlacementFigureModel, message: PlacementFigureMessage, events: PlacementFigureEvents, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const PlacementFigure = Html.component({ name: 'PlacementFigure', props: PlacementFigureProps, model: PlacementFigureModel, message: PlacementFigureMessage, events: PlacementFigureEvents, reads: Localized.reads }).make({
     init: () => ({ viewer: 'closed' as const, attempt: 0, near: false, visible: false }),
     onPropsChange: ({ open }, previous) => (open === undefined || open === previous.open ? undefined : PlacementFigureMessage.ChangedOpen({ open })),
     update: ($, message) => {

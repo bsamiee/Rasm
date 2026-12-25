@@ -55,7 +55,7 @@ apt-get update && apt-get install -y "rhino3d=<version>" && apt-mark hold rhino3
 
 - `stable main` resolves to the newest nightly build, so images pin `rhino3d=<version>` and hold it
 - Rhino.Inside finds Rhino at `/usr/lib/rhino3d`
-- Rhino on Linux includes no .NET runtime, so images install `aspnetcore-runtime-10.0`, which `rhino-compute` runs on too
+- Rhino on Linux includes no .NET runtime, so tests run on the one the job's .NET SDK supplies
 
 ## [04]-[SEQUENCE]
 

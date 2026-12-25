@@ -191,7 +191,7 @@ FakeInDesign.suite('InDesignText', (it) => {
     );
 
     it.effect(
-        'lists the grammar issues inside its range alone, corrects the last first, and refuses an issue the text no longer has',
+        'lists the grammar issues inside its range alone, corrects the last first, and refuses an issue the text no longer has and a check InDesign leaves out',
         Effect.fnUntraced(function* () {
             const story = { text: 'He go home. Their is two mistake.' };
             const mistakes = [
@@ -223,6 +223,14 @@ FakeInDesign.suite('InDesignText', (it) => {
             yield* text.correct(Array.map(issues, ({ startIndex, foundText }) => ({ startIndex, foundText, suggestion: 1 })));
             assert.strictEqual(story.text, 'He go home. There are two mistakes.');
             assert.include(yield* Effect.flip(text.correct([{ startIndex: 12, foundText: 'Their is' }])), { _tag: 'SearchError', subject: 'grammar issue' });
+            const { app } = yield* InDesign;
+            Object.defineProperty(app, 'grammarCheckPreference', {
+                configurable: true,
+                get: () => {
+                    throw new Error('Error No.1');
+                },
+            });
+            assert.include((yield* Effect.flip(text.grammar())).message, 'installation leaves out');
         }),
     );
 

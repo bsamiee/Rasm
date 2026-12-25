@@ -8,7 +8,7 @@ import { type Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { ActionButton } from '#/actions/button';
 import type { ActionMenu } from '#/actions/menu';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
 import { Preference } from '#/preference';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -222,7 +222,7 @@ const Offer = Html.component({
     model: Schema.Null,
     message: OfferMessage,
     events: OfferEvent,
-    reads: { registry: { provider: Registry, report: (_model, { commands }: { readonly commands: readonly (typeof OfferedCommand.Type)[] }, id) => ({ id: id('offer'), commands }) }, locale: { provider: LocaleProvider, optional: true } },
+    reads: { registry: { provider: Registry, report: (_model, { commands }: { readonly commands: readonly (typeof OfferedCommand.Type)[] }, id) => ({ id: id('offer'), commands }) }, ...Localized.reads },
 }).make({
     init: () => null,
     update: {

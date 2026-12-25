@@ -1,6 +1,6 @@
 import { Color } from '@rasm/color/color';
 import { InputColor } from '@rasm/web-ui/input/color';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Result, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -14,13 +14,7 @@ const Message = UiSchema.TaggedEnum({ Moved: { color: Color }, Saved: { color: C
 
 const parse = (css: string) => Result.getOrThrow(Color.parse(css));
 
-const ColorPage = Html.component({
-    name: 'ColorPage',
-    props: Schema.Struct({ color: Color, opacity: Schema.optionalKey(Schema.Boolean), wide: Schema.optionalKey(Schema.Boolean) }),
-    model: Schema.Struct({ color: Color, saves: Schema.Int }),
-    message: Message,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
-}).make({
+const ColorPage = Html.component({ name: 'ColorPage', props: Schema.Struct({ color: Color, opacity: Schema.optionalKey(Schema.Boolean), wide: Schema.optionalKey(Schema.Boolean) }), model: Schema.Struct({ color: Color, saves: Schema.Int }), message: Message, reads: Localized.reads }).make({
     init: ({ props }) => ({ color: props.color, saves: 0 }),
     update: { Moved: ($, { color }) => $.evolve({ color }), Saved: ($, { color }) => $.evolve({ color, saves: (saves) => saves + 1 }) },
     view: (h, { color, saves }) =>

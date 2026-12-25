@@ -1,12 +1,12 @@
 import { CodeBlock } from '@rasm/web-ui/code/block';
 import { Transcript } from '@rasm/web-ui/conversation/transcript';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Array, type Record, Schema } from 'effect';
 import { Prompt, Response, Tool, Toolkit } from 'effect/ai';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
-import { codeLayer } from '#/code/grammars';
+import { codeLayer } from '#/code/layer';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -38,13 +38,7 @@ const pieces: Record.ReadonlyRecord<'thought' | 'step' | 'text', readonly Respon
 
 const laterParts = Array.makeBy(9, (index) => [Response.makePart('text-start', { id: `${index}` }), Response.makePart('text-delta', { id: `${index}`, delta: paragraph(`Part ${index}`) })]);
 
-const Page = Html.component({
-    name: 'ConversationPage',
-    props: Props,
-    model: Schema.Struct({ from: Schema.Int, messages: Schema.Array(Prompt.Message), steps: Schema.NullOr(Schema.Int), answer: Schema.String, place: Schema.String }),
-    message: Message,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
-}).make({
+const Page = Html.component({ name: 'ConversationPage', props: Props, model: Schema.Struct({ from: Schema.Int, messages: Schema.Array(Prompt.Message), steps: Schema.NullOr(Schema.Int), answer: Schema.String, place: Schema.String }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { messages, from, arriving } }) => ({ from, messages, steps: arriving === undefined ? null : 0, answer: '', place: '' }),
     update: {
         Asked: ($) => $.evolve({ messages: [...$.model.messages, Prompt.userMessage({ content: [Prompt.textPart({ text: 'Newest question' })] })], steps: 0 }),
@@ -79,18 +73,12 @@ const Page = Html.component({
 const Persian = Html.component({ name: 'PersianConversation', props: Props, model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => LocaleProvider(h, { props: { locale: new Intl.Locale('fa') }, view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(Page(h, { props: h.props })) }),
+    view: (h) => Localized(h, { props: { locale: new Intl.Locale('fa') }, view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(Page(h, { props: h.props })) }),
 });
 
 const ReviewMessage = UiSchema.TaggedEnum({ Retried: {}, VersionSelected: { version: Schema.Int }, PreviousRequested: {} });
 
-const Review = Html.component({
-    name: 'ReviewedConversation',
-    props: Schema.Struct({ messages: Schema.Array(Prompt.Message), firstMessageIndex: Schema.Int }),
-    model: Schema.Struct({ version: Schema.Int, isSending: Schema.Boolean, requestCount: Schema.Int }),
-    message: ReviewMessage,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
-}).make({
+const Review = Html.component({ name: 'ReviewedConversation', props: Schema.Struct({ messages: Schema.Array(Prompt.Message), firstMessageIndex: Schema.Int }), model: Schema.Struct({ version: Schema.Int, isSending: Schema.Boolean, requestCount: Schema.Int }), message: ReviewMessage, reads: Localized.reads }).make({
     init: () => ({ version: 1, isSending: false, requestCount: 0 }),
     update: { Retried: ($) => $.evolve({ isSending: true }), VersionSelected: ($, { version }) => $.evolve({ version }), PreviousRequested: ($) => $.evolve({ requestCount: $.model.requestCount + 1 }) },
     view: (h, { version, isSending, requestCount }) =>

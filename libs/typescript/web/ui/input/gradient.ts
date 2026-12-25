@@ -5,11 +5,11 @@ import { NumericScale } from '@rasm/web-interaction/scrubbing/numeric-scale';
 import { type Array, Option, Schema } from 'effect';
 import { UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import { decorate } from '#/decorate';
 import { InputColor } from '#/input/color';
 import { InputField } from '#/input/field';
 import { Handles } from '#/input/handles';
-import { LocaleProvider, type Localized } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -52,7 +52,7 @@ const sortedIndex = ({ stops }: GradientStops, index: number) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Editor = Html.component({ name: 'InputGradient', props: Props, model: Schema.Struct({ selectedIndex: Schema.Int, draftStops: Schema.Option(GradientStops) }), message: Message, events: Events, reads: { locale: { provider: LocaleProvider, optional: true } }, restore: false }).make({
+const Editor = Html.component({ name: 'InputGradient', props: Props, model: Schema.Struct({ selectedIndex: Schema.Int, draftStops: Schema.Option(GradientStops) }), message: Message, events: Events, reads: Localized.reads, restore: false }).make({
     init: () => ({ selectedIndex: 0, draftStops: Option.none() }),
     update: ($, message) => {
         const value = $.props.value?.toSorted() ?? defaultStops;
@@ -94,11 +94,11 @@ const Editor = Html.component({ name: 'InputGradient', props: Props, model: Sche
     view: (h, { selectedIndex: requestedIndex, draftStops }) => {
         const { opacity, gamuts, disabled } = h.props;
         const text = texts(h.reads.locale);
-        const { position: formatPosition } = LocaleProvider.text(h.reads.locale);
+        const { position: formatPosition } = Localized.text(h.reads.locale);
         const value = Option.getOrElse(draftStops, () => h.props.value?.toSorted() ?? defaultStops);
         const count = value.stops.length;
         const selectedIndex = Math.min(requestedIndex, count - 1);
-        const drawButton = (label: string, message: typeof Message.Type, isDisabled = disabled) => decorate(h.button.key(label), 'button', { size: 's' }).attr('type', 'button').disabled(isDisabled).on('click', message).children(label);
+        const drawButton = (label: string, message: typeof Message.Type, isDisabled = disabled) => Part(h.button.key(label), 'button', { size: 's' }).attr('type', 'button').disabled(isDisabled).on('click', message).children(label);
         return h.div.class('part-InputGradient-editor').children(
             Handles(h, {
                 key: 'stops',

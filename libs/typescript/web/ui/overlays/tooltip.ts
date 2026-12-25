@@ -3,8 +3,8 @@ import { Array, Option, Predicate, Schema, Struct, UndefinedOr } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Positioning, Tooltip, TooltipProps } from 'effect/ui/kit';
-import { decorate } from '#/decorate';
 import { DisplayShortcut } from '#/display/shortcut';
+import { Part } from '#/part';
 import { popup } from '#/popup';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -35,9 +35,9 @@ interface TriggerOptions<Msg, R> extends Pick<(typeof TooltipProps)['Type'], 'si
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const DecoratedTooltip = decorate(Tooltip);
+const DecoratedTooltip = Part(Tooltip);
 
-const StatefulTooltip = decorate(popup(Tooltip, TooltipProps.mapFields(Struct.assign(popup.fields))));
+const StatefulTooltip = Part(popup(Tooltip, TooltipProps.mapFields(Struct.assign(popup.fields))));
 
 const isElement = (target: EventTarget | null): target is Element => target !== null && 'closest' in target;
 

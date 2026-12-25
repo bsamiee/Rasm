@@ -8,9 +8,9 @@ import { Mount, UiAtom, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Button, type ButtonElement } from 'effect/ui/kit';
 import { Announcer } from '#/announcer';
-import { decorate, type StyleOptions } from '#/decorate';
 import { ListItem } from '#/display/list-item';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ type Result = AsyncResult.AsyncResult<unknown, string>;
 
 interface ActionBase<Msg, R> extends ListItem<Msg, R> {
     readonly id?: string | undefined;
-    readonly tone?: StyleOptions['tone'];
+    readonly tone?: Part['tone'];
     readonly group?: string | { readonly label: string; readonly choice: 'one' | 'none-or-one' } | undefined;
     readonly keywords?: readonly string[] | undefined;
     readonly shortcut?: NonNullable<AppHotkeyBinding> | undefined;
@@ -46,11 +46,10 @@ type ActionButton<Msg, R = never> = ActionBase<Msg, R> &
 
 type LinkElement<Msg, R = never> = Html.Element<Msg, R, Html.EventsOf<'a'>, HTMLAnchorElement, 'a'>;
 
-interface ButtonOptions<Element> extends StyleOptions {
+interface ButtonOptions<Element> extends Part<'button'> {
     readonly key?: string | undefined;
     readonly element?: Element | undefined;
     readonly type?: 'submit' | 'reset' | undefined;
-    readonly shape?: 'square' | undefined;
 }
 
 const defineOpaque = <A>(is: (value: unknown) => value is A) => Schema.declare(is).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'an action comes from the view that draws it'), encode: SchemaGetter.succeed(null) }));
@@ -114,7 +113,7 @@ const Outcome = Html.component({
     props: Schema.Struct({ result: defineOpaque(isResult), releasedAt: Schema.optionalKey(Schema.Finite), announces: Schema.optionalKey(Schema.Boolean) }),
     model: Schema.Struct({ expiredAt: Schema.Finite }),
     message: OutcomeMessage,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
     restore: false,
 }).make({
     init: ({ props: { result } }) => ({ expiredAt: AsyncResult.isSuccess(result) ? result.timestamp : 0 }),
@@ -205,7 +204,7 @@ const Response = Html.component({
     model: Schema.Struct({ releasedAt: Schema.Finite }),
     message: PressEvent,
     events: PressEvent,
-    reads: { result: { provider: runs, select: (_model, { id }) => id }, locale: { provider: LocaleProvider, optional: true } },
+    reads: { result: { provider: runs, select: (_model, { id }) => id }, ...Localized.reads },
     restore: false,
 }).make({
     init: () => ({ releasedAt: 0 }),
@@ -233,7 +232,7 @@ function draw<Msg>(h: Html.H<Msg>, { key, element, type, shape, size, tone, vari
     const outcome = result === undefined ? undefined : Outcome(h, { key: instance, props: { result, announces: true } });
     const attributes = { 'aria-keyshortcuts': shortcut === undefined ? undefined : formatForAria(shortcut) };
     const drawLink = (address: string) =>
-        ListItem(h, action, decorate(element !== undefined && isLink(element) ? element : h.a, 'button', styles), label)
+        ListItem(h, action, Part(element !== undefined && isLink(element) ? element : h.a, 'button', styles), label)
             .attrs({ ...attributes, ...(disabled === false ? { href: address } : { role: 'link', ...(element === undefined && { tabindex: '0' }) }) })
             .children(outcome);
     const drawButton = () => {
@@ -242,7 +241,7 @@ function draw<Msg>(h: Html.H<Msg>, { key, element, type, shape, size, tone, vari
             effect === undefined && hold === undefined
                 ? undefined
                 : Response(h, { key: instance, props: { id, disabled: isDisabled, ...(effect !== undefined && { run: effect }), ...(hold !== undefined && { hold: Duration.fromInputUnsafe(hold.for) }) }, onEmit: { Confirmed: () => message, Skipped: () => hold?.instead, Released: () => undefined } });
-        const content = ListItem(h, action, decorate(part === undefined ? base : part(base), 'button', styles), label)
+        const content = ListItem(h, action, Part(part === undefined ? base : part(base), 'button', styles), label)
             .attrs({ ...attributes, 'aria-busy': isWaiting ? 'true' : undefined, 'data-hold': hold === undefined ? undefined : '', ...(checked !== undefined && { 'aria-pressed': `${checked}`, 'data-pressed': checked ? '' : undefined }) })
             .children(outcome, response);
         return Button(h, { element: content, props: { disabled: isDisabled, focusableWhenDisabled: true, type }, onPress: hold === undefined ? message : undefined });

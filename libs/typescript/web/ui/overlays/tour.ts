@@ -4,9 +4,9 @@ import { Array, Effect, Option, Schema, Struct, UndefinedOr } from 'effect';
 import { Command, Mount, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { Popover, PopoverProps } from 'effect/ui/kit';
-import { decorate, type StyleOptions } from '#/decorate';
 import { HeadingLevel } from '#/heading-level';
-import { LocaleProvider, type Localized } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 import { popup } from '#/popup';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -29,7 +29,7 @@ interface Step<Msg, R> extends Pick<(typeof PopoverProps)['Type'], 'side' | 'ali
     readonly children: () => View.Input<Msg, R>;
 }
 
-interface Options<Msg, R> extends StyleOptions {
+interface Options<Msg, R> extends Part<'popup'> {
     readonly key?: string | undefined;
     readonly label: string;
     readonly steps: Array.NonEmptyReadonlyArray<Step<Msg, R>>;
@@ -41,7 +41,7 @@ interface Options<Msg, R> extends StyleOptions {
 
 const TitleRef = Html.ref('TourTitle', 'h2');
 
-const StatefulPopover = decorate(popup(Popover, PopoverProps.mapFields(Struct.assign(popup.fields))));
+const StatefulPopover = Part(popup(Popover, PopoverProps.mapFields(Struct.assign(popup.fields))));
 
 const FindStep = Command.make('TourFindStep', { args: { targets: Schema.Array(Schema.String), start: Schema.Int, direction: Direction }, mode: 'switch' }, ({ targets, start, direction }) =>
     Effect.sync(() => {
@@ -110,12 +110,12 @@ const Tour = Html.component({ name: 'Tour', props: Schema.Struct({ targets: Sche
     },
 });
 
-const DecoratedTour = decorate(Tour, 'Tour');
+const DecoratedTour = Part(Tour, 'Tour');
 
 const OverlayTour = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, R>) => {
     const { key, label, steps, onStep } = options;
     const text = texts(h.reads.locale);
-    const sharedText = LocaleProvider.text(h.reads.locale);
+    const sharedText = Localized.text(h.reads.locale);
     return HeadingLevel(h, {
         ...(key !== undefined && { key }),
         view: ({ heading }) =>
@@ -137,7 +137,7 @@ const OverlayTour = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, R>
                                         .positioner(h.div)
                                         .children(
                                             tour
-                                                .popup(decorate(h.div, 'popup', Struct.pick(options, decorate.options)))
+                                                .popup(Part(h.div, 'popup', Struct.pick(options, Part.options)))
                                                 .children(
                                                     h.p.attrs({ class: 'part-description part-Tour-position' }).children(`${label}, `, position),
                                                     tour.title(heading).children(title),
@@ -145,9 +145,9 @@ const OverlayTour = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, R>
                                                     h.div
                                                         .class('part-Tour-actions')
                                                         .children(
-                                                            tour.close(decorate(h.button, 'button', { variant: 'ghost', size: 's' })).children(sharedText.close),
-                                                            tour.step === 0 ? undefined : tour.back(decorate(h.button, 'button', { size: 's' })).children(text.back),
-                                                            tour.next(decorate(h.button, 'button', { variant: 'solid', size: 's' })).children(tour.step + 1 === steps.length ? text.done : text.next),
+                                                            tour.close(Part(h.button, 'button', { variant: 'ghost', size: 's' })).children(sharedText.close),
+                                                            tour.step === 0 ? undefined : tour.back(Part(h.button, 'button', { size: 's' })).children(text.back),
+                                                            tour.next(Part(h.button, 'button', { variant: 'solid', size: 's' })).children(tour.step + 1 === steps.length ? text.done : text.next),
                                                         ),
                                                 ),
                                         ),

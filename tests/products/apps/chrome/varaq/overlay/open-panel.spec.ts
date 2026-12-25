@@ -63,6 +63,32 @@ it('shifts no page content as the panel opens, steps, and closes', async ({ page
     expect(shift).toBe(0);
 });
 
+it('opens its frame at the height of its panel, which then resizes it no more', async ({ page, extension, switcher }) => {
+    await page.addInitScript(() => {
+        globalThis.addEventListener(
+            'resize',
+            () => {
+                document.documentElement.dataset['resizedTo'] = `${innerHeight}`;
+            },
+            { once: true },
+        );
+    });
+    await switcher.openTab('https://peer.test/', 'Peer');
+    await switcher.open();
+
+    const panel = await switcher.triggerAction();
+
+    const height = await panel
+        .locator('.panel')
+        .evaluate(readSize)
+        .then((size) => size.height);
+    await expect.poll(() => extension.evaluate(page, "browser.dom.openOrClosedShadowRoot(document.querySelector('varaq-switcher')).querySelector('[popover]').style.getPropertyValue('--panel-block-size')")).toBe(`${height}px`);
+    await waitForPaint(page);
+    await waitForPaint(panel);
+    expect(await panel.locator('html').getAttribute('data-resized-to')).toBeNull();
+    expect(await panel.evaluate(() => innerHeight)).toBe(height);
+});
+
 it('leaves no popover, frame, shadow host, or growth in nodes and listeners on the page after 10 open and close cycles', async ({ page, context, switcher }) => {
     await switcher.openTab('https://peer.test/', 'Peer');
     await switcher.open();

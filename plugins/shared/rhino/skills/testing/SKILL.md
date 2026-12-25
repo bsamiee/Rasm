@@ -176,11 +176,11 @@ Boot on Windows:
 - Loops around `DoEvents` and `RunIteration` therefore never wait, skip `DoIdle`, and leave operations below `Background` unrun
 
 Boot on Linux:
-- `Resolver.Initialize` takes `/usr/lib/rhino3d`, the folder of McNeel's `rhino3d` package
+- `Resolver.Initialize` takes the folder of McNeel's `rhino3d` package: `/usr/lib/rhino3d` from apt, or its unpacked copy in a Nix store
 - Rhino.Inside searches no `Plug-ins/<name>` folder there, so the host resolves plug-in assemblies (Grasshopper 2) from `Plug-ins`
 - `RHINO_TOKEN` licenses `RhinoCore`, which starts headless alone
 - Main thread waits for the run to complete, as Rhino has no event loop there
-- Tests run on the .NET runtime of the system, as the package includes none
+- Tests run on a .NET runtime outside the package, the system's or a shell's, as the package includes none
 
 Headless Rhino for Mac behaves in ways tests meet:
 - Every document is headless, `RhinoDoc.Create` included, so static `RhinoDoc` events stay silent
@@ -278,7 +278,7 @@ In workspaces using `RhinoHost.props` and `RhinoHost.targets`, run suites locall
 - Keep both in-process frameworks unless the plug-in runs on one OS only. NuGet combines their runtime identifiers in one lock
 - Mac and Linux builds run the plain framework and Windows builds the Windows framework
 - Matching builds on macOS and Windows select a `RuntimeIdentifier`, and Linux builds keep none, so the lock holds no Linux target
-- Suites on Linux run `Headless` on the system .NET, without plug-in references, benchmarks, or inserted libraries
+- Suites on Linux run `Headless` on the shell's .NET under `DOTNET_ROOT`, without plug-in references, benchmarks, or inserted libraries
 - `Interface` runs on macOS and Windows alone, through `NxPlatforms`
 - Tests Rhino on Linux cannot run take `[Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]`, which runs there filter out
 - One `runtimes/win-*` directory beside Rhino's core DLL selects its architecture, `win-x64` on Arm64 Windows included

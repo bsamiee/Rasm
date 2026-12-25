@@ -1,6 +1,6 @@
 import { assert, expect, it, vi } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Array, Effect, Number, Record } from 'effect';
+import { Array, Effect, Fiber, Iterable, Number, Record } from 'effect';
 import { page } from 'vitest/browser';
 import { EdgeScrollCases } from '#/scroll/edge.cases';
 
@@ -9,6 +9,14 @@ import { EdgeScrollCases } from '#/scroll/edge.cases';
 const column = page.getByTestId('column 0');
 
 const rest = Effect.promise(() => document.body.animate([], 400).finished);
+
+const block = (milliseconds: number) => {
+    const end = performance.now() + milliseconds;
+    return Iterable.some(
+        Iterable.makeBy(() => performance.now()),
+        (now) => now >= end,
+    );
+};
 
 const open = Effect.fnUntraced(function* (state: keyof typeof EdgeScrollCases, { by = 'show', overflow = 'auto' }: { readonly by?: 'show' | 'showModal' | 'showPopover'; readonly overflow?: 'auto' | 'hidden' } = {}) {
     yield* Effect.acquireRelease(
@@ -70,26 +78,32 @@ it.live(
     }),
 );
 
-it.live(
-    'moves a list no faster where the browser pulls it as well',
-    Effect.fnUntraced(function* () {
+it.live.each([
+    { frames: 'even', lateness: 0 },
+    { frames: 'every second one late', lateness: 90 },
+])(
+    'moves a list no faster where the browser pulls it as well, before each frame is drawn, frames $frames',
+    Effect.fnUntraced(function* ({ lateness }) {
         const { drag, pointer } = yield* open('board');
         const list = column.element();
-        yield* drag([100, 100], [100, 150], [100, 199]);
-        yield* Effect.promise(() => expect.poll(() => list.scrollTop).toBeGreaterThan(0));
-        const start = list.scrollTop;
-        const pulled = yield* Effect.callback<number>((resume) => {
-            const begun = performance.now();
-            const pullOn = (done: number) => (now: number) => {
+        const pulling = yield* Effect.callback<{ readonly moved: number; readonly pulled: number }>((resume) => {
+            const pullOn = (start: number, begun: number, pulled: number, isLate: boolean) => (now: number) => {
                 const due = Math.round((now - begun) * 0.4);
-                list.scrollBy(0, due - done);
-                const next = due > 400 ? () => resume(Effect.succeed(due)) : () => requestAnimationFrame(pullOn(due));
-                next();
+                list.scrollBy(0, due - pulled);
+                block(isLate ? lateness : 0);
+                const goOn = due > 400 ? () => resume(Effect.sync(() => ({ moved: list.scrollTop - start, pulled: due }))) : () => requestAnimationFrame(pullOn(start, begun, due, !isLate));
+                goOn();
             };
-            requestAnimationFrame(pullOn(0));
-        });
-        assert.isBelow(list.scrollTop - start, pulled * 1.3);
+            const waitForPull = (now: number) => {
+                requestAnimationFrame(list.scrollTop > 0 ? pullOn(list.scrollTop, now, 0, false) : waitForPull);
+            };
+            requestAnimationFrame(waitForPull);
+        }).pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* drag([100, 100], [100, 150], [100, 199]);
+        const { moved, pulled } = yield* Fiber.join(pulling);
         yield* pointer({ keys: '[/MouseLeft]' });
+
+        assert.isBelow(moved, pulled * 1.3);
     }),
 );
 

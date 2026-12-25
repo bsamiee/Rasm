@@ -7,12 +7,12 @@ import { Command, Component, Mount, Renderer, UiSchema, type View } from 'effect
 import { BrowserHost, Html } from 'effect/ui/html';
 import { Dialog, DialogProps } from 'effect/ui/kit';
 import { CommandRegistry } from '#/commands/registry';
-import { decorate, type StyleOptions } from '#/decorate';
 import { UiError } from '#/errors';
 import { HeadingLevel } from '#/heading-level';
-import { LocaleProvider, type Localized } from '#/localization';
+import { Localized } from '#/localized';
 import { Overlay } from '#/overlay';
 import { OverlayTooltip } from '#/overlays/tooltip';
+import { Part } from '#/part';
 import { popup } from '#/popup';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -37,7 +37,7 @@ const WindowProps = Schema.Struct({ view: Schema.declare((view): view is () => V
 
 const WindowArgs = Schema.Struct({ ...WindowProps.fields, view: Schema.Any });
 
-interface Options<Msg, R> extends StyleOptions {
+interface Options<Msg, R> extends Part<'popup'> {
     readonly key?: string | undefined;
     readonly title: string;
     readonly trigger?: Html.Element<Msg, R, Html.EventsOf<'button'>, HTMLButtonElement, 'button'> | undefined;
@@ -110,7 +110,7 @@ const PanelWindow = Html.component({ name: 'PanelWindow', props: WindowProps, mo
     update: ($, message) => $.emit(message),
     view: (h) => {
         const { view, locale = new Intl.Locale('en'), title, hostName } = h.props;
-        return CommandRegistry(h, { view: () => LocaleProvider(h, { props: { locale }, view: (region) => h.main.attrs({ ...region, class: 'part-Panel-window', 'aria-label': title }).children(view(), OverlayTooltip(h, {}), Overlay(h, { props: { hostName } })) }) });
+        return CommandRegistry(h, { view: () => Localized(h, { props: { locale }, view: (region) => h.main.attrs({ ...region, class: 'part-Panel-window', 'aria-label': title }).children(view(), OverlayTooltip(h, {}), Overlay(h, { props: { hostName } })) }) });
     },
 });
 
@@ -179,12 +179,12 @@ const Panel = Html.component({ name: 'Panel', props: Schema.Struct({ open: Schem
         }),
 });
 
-const DecoratedPanel = decorate(Panel);
+const DecoratedPanel = Part(Panel);
 
 const FloatingPanel = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, R>) => {
     const { key, title, trigger, onOpen, summary, placement = 'center', onMove, detachable = false, children } = options;
     const text = texts(h.reads.locale);
-    const drawButton = (label: string) => decorate(h.button.attr('aria-label', label), 'button', { size: 'xs', variant: 'ghost', shape: 'square' });
+    const drawButton = (label: string) => Part(h.button.attr('aria-label', label), 'button', { size: 'xs', variant: 'ghost', shape: 'square' });
     return HeadingLevel(h, {
         ...(key !== undefined && { key }),
         view: ({ heading }) =>
@@ -210,7 +210,7 @@ const FloatingPanel = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, 
                                                 .frame(h.div)
                                                 .children(
                                                     panel
-                                                        .popup(decorate(h.div, 'popup', Struct.pick(options, decorate.options)))
+                                                        .popup(Part(h.div, 'popup', Struct.pick(options, Part.options)))
                                                         .children(
                                                             panel
                                                                 .header(h.div)
@@ -219,7 +219,7 @@ const FloatingPanel = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, 
                                                                     panel.move(drawButton(text.move)),
                                                                     summary === undefined ? undefined : panel.collapse(drawButton(text.collapse)),
                                                                     detachable ? windowButton : undefined,
-                                                                    panel.close(drawButton(LocaleProvider.text(h.reads.locale).close)),
+                                                                    panel.close(drawButton(Localized.text(h.reads.locale).close)),
                                                                 ),
                                                             h.div.class('part-Panel-content').children(panel.isDetached ? h.p.children(text.detached) : drawContent()),
                                                         ),

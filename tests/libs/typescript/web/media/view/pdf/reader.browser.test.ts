@@ -124,20 +124,15 @@ it.live(
             });
         yield* Effect.sync(() => region.element().focus());
 
-        yield* act(() =>
-            expect
-                .poll(() => {
-                    pressFind('ب');
-                    return document.activeElement;
-                })
-                .toBeInstanceOf(HTMLInputElement),
-        );
+        pressFind('ب');
+        yield* act(() => expect.element(query).toHaveFocus());
         yield* act(() => userEvent.keyboard('section'));
         yield* sees('1 of 1');
         yield* act(() => region.click());
-        yield* Effect.sync(() => pressFind('f'));
-        yield* act(() => expect.element(query).toHaveFocus());
-        yield* act(() => expect.poll(() => getSelection()?.toString()).toBe('section'));
+        pressFind('f');
+
+        expect([document.activeElement, getSelection()?.toString()]).toStrictEqual([query.element(), 'section']);
+
         yield* act(() => userEvent.keyboard('schedule'));
 
         yield* act(() => expect.element(query).toHaveValue('schedule'));

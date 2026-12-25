@@ -1,5 +1,5 @@
-import { decorate } from '@rasm/web-ui/decorate';
 import { NavigationList } from '@rasm/web-ui/navigation/list';
+import { Part } from '@rasm/web-ui/part';
 import { Array, UndefinedOr } from 'effect';
 import type { Html } from 'effect/ui/html';
 import { Labels } from '#/model/labels';
@@ -32,7 +32,7 @@ const WorkIndex = <Msg>(
         Array.isReadonlyArrayNonEmpty(options.entries)
             ? h.label.attrs({ 'data-row': 'between', 'data-surface': 'glass' }).children(
                   h.span.class('eyebrow').children('Index'),
-                  decorate(h.select, 'inputGroup')
+                  Part(h.select, 'inputGroup')
                       .value(options.active ?? '')
                       .on('change', ({ value }) =>
                           UndefinedOr.map(

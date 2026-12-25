@@ -1,22 +1,22 @@
 import { Array, Effect, Stream } from 'effect';
 import { Mount, type View } from 'effect/ui';
 import { Checkbox, CheckboxGroup, Input, RadioGroup } from 'effect/ui/kit';
-import { decorate } from '#/decorate';
 import { ListItem } from '#/display/list-item';
 import { InputField } from '#/input/field';
 import { joinSlots } from '#/input/join-slots';
 import { OptionSelection } from '#/input/option-selection';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const shortcuts = { digits: Array.makeBy(9, (index) => `${index + 1}`), letters: [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'] } as const;
 
-const Radios = decorate(RadioGroup);
+const Radios = Part(RadioGroup);
 
-const Boxes = decorate(CheckboxGroup);
+const Boxes = Part(CheckboxGroup);
 
-const Box = decorate(Checkbox);
+const Box = Part(Checkbox);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -92,7 +92,7 @@ const InputChoice = <Value, Msg, R = never>(
                                   }),
                               ),
                   }),
-            other === undefined || customRow === undefined ? undefined : Input(h, { element: decorate(h.input.key('other'), 'inputGroup').attrs({ 'aria-label': other.label, type: 'text' }), props: { value: customRow.label, disabled: states.disabled }, onUpdate: ({ value }) => selection.commit([other.parse(value)]) }),
+            other === undefined || customRow === undefined ? undefined : Input(h, { element: Part(h.input.key('other'), 'inputGroup').attrs({ 'aria-label': other.label, type: 'text' }), props: { value: customRow.label, disabled: states.disabled }, onUpdate: ({ value }) => selection.commit([other.parse(value)]) }),
             selection.clearButton,
             selection.loadStatus,
         );

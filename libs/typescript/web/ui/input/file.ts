@@ -5,11 +5,11 @@ import { Array, ByteSize, Effect, Predicate, Schema, Stream } from 'effect';
 import { Command, type Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand, HtmlFiles } from 'effect/ui/html';
 import { FileText, RotateCw, X } from 'lucide';
-import { decorate } from '#/decorate';
 import { Icon } from '#/display/icon';
 import { ListItem } from '#/display/list-item';
 import { InputField } from '#/input/field';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -118,7 +118,7 @@ const addItems = ($: Component.Update<typeof Model.Type, typeof Messages.Type, t
     return accepted.length === 0 ? nextModel : nextModel.emit(Events.Updated({ value: [...currentItems, ...accepted] }));
 };
 
-const FilePicker = Html.component({ name: 'InputFile', props: Props, model: Model, message: Messages, events: Events, reads: { locale: { provider: LocaleProvider, optional: true } }, restore: false }).make({
+const FilePicker = Html.component({ name: 'InputFile', props: Props, model: Model, message: Messages, events: Events, reads: Localized.reads, restore: false }).make({
     init: () => ({ isDraggedOver: false, rejections: [] }),
     update: {
         Dragged: ($, { event }) =>
@@ -200,23 +200,23 @@ const draw = <Msg, R = never>(h: Html.H<Msg>, { value, accept = [], directories 
                             renderItem === undefined ? undefined : h.span.key('content').children(renderItem(item)),
                             failed === undefined || onRetry === undefined
                                 ? undefined
-                                : decorate(h.button.key('retry'), 'button', iconButton)
+                                : Part(h.button.key('retry'), 'button', iconButton)
                                       .attrs({ type: 'button', 'aria-label': labels.retry(item.name) })
                                       .on('click', () => onRetry(item))
                                       .children(Icon(h, RotateCw)),
-                            remove(decorate(h.button.key('remove'), 'button', iconButton), item.id)
+                            remove(Part(h.button.key('remove'), 'button', iconButton), item.id)
                                 .attr('aria-label', labels.remove(item.name))
                                 .disabled(frame.busy === true)
                                 .children(Icon(h, X)),
                         ],
                     },
-                    decorate(h.li.key(item.id), 'item', { tone: failed === undefined ? undefined : 'danger' }),
+                    Part(h.li.key(item.id), 'item', { tone: failed === undefined ? undefined : 'danger' }),
                 );
             };
             return InputField(h, { ...frame, description: [frame.description, ...limits].filter(Predicate.isNotUndefined).join('. ') || undefined, errors: [...(frame.errors ?? []), ...errors], labelElement: 'legend', filled: (value ?? []).length > 0 }, (field) =>
                 target(field.group(h.div))
                     .attr('class', 'part-files')
-                    .children(h.div.class('part-dropZone').children(browse(field.member(decorate(h.button, 'button'))).children(labels.choose(multiple)), h.span.children(labels.hint(multiple))), value === null || value.length === 0 ? undefined : h.ul.attr('aria-label', frame.label).children(value.map(drawItem))),
+                    .children(h.div.class('part-dropZone').children(browse(field.member(Part(h.button, 'button'))).children(labels.choose(multiple)), h.span.children(labels.hint(multiple))), value === null || value.length === 0 ? undefined : h.ul.attr('aria-label', frame.label).children(value.map(drawItem))),
             );
         },
     });

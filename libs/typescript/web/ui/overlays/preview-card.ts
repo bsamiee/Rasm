@@ -2,12 +2,12 @@ import { Struct } from 'effect';
 import type { View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { PreviewCard, PreviewCardProps } from 'effect/ui/kit';
-import { decorate, type StyleOptions } from '#/decorate';
+import { Part } from '#/part';
 import { popup } from '#/popup';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Options<Msg, R> extends StyleOptions, Pick<(typeof PreviewCardProps)['Type'], 'side' | 'align'> {
+interface Options<Msg, R> extends Part<'popup'>, Pick<(typeof PreviewCardProps)['Type'], 'side' | 'align'> {
     readonly key?: string | undefined;
     readonly open?: boolean | undefined;
     readonly onOpen?: ((open: boolean) => Msg) | undefined;
@@ -17,7 +17,7 @@ interface Options<Msg, R> extends StyleOptions, Pick<(typeof PreviewCardProps)['
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const StatefulPreviewCard = decorate(popup(PreviewCard, PreviewCardProps.mapFields(Struct.assign(popup.fields))));
+const StatefulPreviewCard = Part(popup(PreviewCard, PreviewCardProps.mapFields(Struct.assign(popup.fields))));
 
 const OverlayPreviewCard = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg, R>) => {
     const { key, trigger, onOpen, children } = options;
@@ -25,7 +25,7 @@ const OverlayPreviewCard = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg
         ...(key !== undefined && { key }),
         props: Struct.pick(options, ['side', 'align', 'open']),
         onEmit: { RequestedOpen: () => onOpen?.(true), RequestedClose: () => onOpen?.(false), Settled: () => undefined },
-        view: (card) => h.span.style({ display: 'contents' }).children(card.trigger({ element: trigger }), card.portal(h.div)?.children(card.positioner(h.div).children(card.popup(decorate(h.div, 'popup', Struct.pick(options, decorate.options))).children(card.mounted ? children() : undefined)))),
+        view: (card) => h.span.style({ display: 'contents' }).children(card.trigger({ element: trigger }), card.portal(h.div)?.children(card.positioner(h.div).children(card.popup(Part(h.div, 'popup', Struct.pick(options, Part.options))).children(card.mounted ? children() : undefined)))),
     });
 };
 

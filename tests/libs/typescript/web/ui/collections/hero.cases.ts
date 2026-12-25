@@ -1,6 +1,6 @@
 import { Collection } from '@rasm/web-ui/collection';
 import { CollectionHero } from '@rasm/web-ui/collections/hero';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Array, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -18,29 +18,27 @@ const Props = Schema.Struct({ count: Schema.Int, current: Schema.optional(Schema
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const TabStrip = Html.component({ name: 'TabStrip', props: Props, model: Schema.Struct({ opened: Schema.String, current: Schema.UndefinedOr(Schema.String) }), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const TabStrip = Html.component({ name: 'TabStrip', props: Props, model: Schema.Struct({ opened: Schema.String, current: Schema.UndefinedOr(Schema.String) }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { current } }) => ({ opened: '', current }),
     update: { Opened: ($, { title }) => $.evolve({ opened: title }), ChangedCurrent: ($, { id }) => $.evolve({ current: id }) },
     view: (h, { opened, current }) => {
         const { count, align, axis } = h.props;
-        return h.div
-            .style({ blockSize: '100%' })
-            .children(
-                Tabs(h, {
-                    label: 'Tabs',
-                    items: Array.makeBy(count, (index) => ({ id: `${index}`, title: `Tab ${index + 1}`, ...((index === 2 || index === 3) && { split: 1 }) })),
-                    ...(current !== undefined && { current }),
-                    item: ({ title }) => h.div.style({ padding: '8px' }).children(title),
-                    onCurrent: (id) => Message.ChangedCurrent({ id }),
-                    itemAction: ({ title }) => ({ message: Message.Opened({ title }) }),
-                    layout: CollectionHero({ width: axis === 'block' ? 90 : 160, neighborScale: 0.8, gap: 12, align, axis, isPair: (previous, next) => previous.split !== undefined && previous.split === next.split }),
-                }),
-                h.button
-                    .attr('type', 'button')
-                    .on('click', Message.ChangedCurrent({ id: `${Number(current ?? 0) + 1}` }))
-                    .children('Next tab'),
-                h.output.attr('aria-label', 'Opened').children(opened),
-            );
+        return h.div.style({ blockSize: '100%' }).children(
+            Tabs(h, {
+                label: 'Tabs',
+                items: Array.makeBy(count, (index) => ({ id: `${index}`, title: `Tab ${index + 1}`, ...((index === 2 || index === 3) && { split: 1 }) })),
+                ...(current !== undefined && { current }),
+                item: ({ title }) => h.div.style({ padding: '8px' }).children(title),
+                onCurrent: (id) => Message.ChangedCurrent({ id }),
+                itemAction: ({ title }) => ({ message: Message.Opened({ title }) }),
+                layout: CollectionHero({ width: axis === 'block' ? 90 : 160, neighborScale: 0.8, gap: 12, align, axis, isPair: (previous, next) => previous.split !== undefined && previous.split === next.split }),
+            }),
+            h.button
+                .attr('type', 'button')
+                .on('click', Message.ChangedCurrent({ id: `${Number(current ?? 0) + 1}` }))
+                .children('Next tab'),
+            h.output.attr('aria-label', 'Opened').children(opened),
+        );
     },
 });
 
@@ -49,7 +47,7 @@ const TabsPage = Html.component({ name: 'TabsPage', props: Schema.Struct({ ...Pr
     update: ($) => $.model,
     view: (h) => {
         const { locale = 'en', width = 800, ...props } = h.props;
-        return LocaleProvider(h, {
+        return Localized(h, {
             props: { locale: new Intl.Locale(locale) },
             view: (region) =>
                 h.div

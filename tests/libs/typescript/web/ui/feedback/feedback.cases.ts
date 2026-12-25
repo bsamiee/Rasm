@@ -2,7 +2,7 @@ import { Fallback } from '@rasm/web-ui/feedback/fallback';
 import { Notice } from '@rasm/web-ui/feedback/notice';
 import { FeedbackProgress } from '@rasm/web-ui/feedback/progress';
 import { Steps } from '@rasm/web-ui/feedback/steps';
-import { type Localized, LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { DateTime, Option, Record, Schema, Struct } from 'effect';
 import { AsyncResult, AtomRegistry } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
@@ -121,7 +121,7 @@ const views = {
 
 const ViewName = Schema.Literals(Struct.keys(views));
 
-const Region = Html.component({ name: 'FeedbackRegion', props: Schema.Struct({ view: ViewName }), model: Schema.Struct({ pressed: Schema.String }), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const Region = Html.component({ name: 'FeedbackRegion', props: Schema.Struct({ view: ViewName }), model: Schema.Struct({ pressed: Schema.String }), message: Message, reads: Localized.reads }).make({
     init: () => ({ pressed: '' }),
     update: { Pressed: ($, { id }) => $.set({ pressed: id }) },
     view: (h, { pressed }) => h.div.children(views[h.props.view](h), h.output.attr('aria-label', 'Pressed').children(pressed)),
@@ -134,7 +134,7 @@ const Page = Html.component({ name: 'FeedbackPage', props: Props, model: Schema.
     update: ($) => $.model,
     view: (h) => {
         const { view, language = 'en' } = h.props;
-        return LocaleProvider(h, { props: { locale: new Intl.Locale(language) }, view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(Region(h, { props: { view } })) });
+        return Localized(h, { props: { locale: new Intl.Locale(language) }, view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(Region(h, { props: { view } })) });
     },
 });
 

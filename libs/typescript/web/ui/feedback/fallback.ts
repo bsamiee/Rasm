@@ -3,10 +3,10 @@ import { Option } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import type { View } from 'effect/ui';
 import { ActionButton } from '#/actions/button';
-import { decorate } from '#/decorate';
 import { ListItem } from '#/display/list-item';
 import { Notice } from '#/feedback/notice';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -39,9 +39,9 @@ const Fallback = <Msg, A, E, R = never>(
     const isFailed = AsyncResult.isFailure(result) && !result.waiting;
     const toFailureNotice = (): Notice<Msg, R> => Option.match(AsyncResult.error(result), { onNone: () => ({ label: text.failed({ label }) }), onSome: failure });
     const renderEmpty = ({ when: _, actions = [], ...item }: NonNullable<typeof empty>) =>
-        decorate(h.div.class('part-Fallback-empty'), 'stack', { align: 'center', gap: 's' }).children(
+        Part(h.div.class('part-Fallback-empty'), 'stack', { align: 'center', gap: 's' }).children(
             ListItem(h, item, h.div.class('part-Fallback-message')),
-            actions.length === 0 ? undefined : decorate(h.div, 'stack', { axis: 'inline', justify: 'center', gap: '2xs' }).children(actions.map((action) => h.span.key(action.id ?? action.label).children(ActionButton(h, action)))),
+            actions.length === 0 ? undefined : Part(h.div, 'stack', { axis: 'inline', justify: 'center', gap: '2xs' }).children(actions.map((action) => h.span.key(action.id ?? action.label).children(ActionButton(h, action)))),
         );
     return h.div.attrs({ class: 'part-Fallback', 'aria-busy': result.waiting || AsyncResult.isInitial(result) ? 'true' : undefined }).children(
         Option.match(AsyncResult.value(result), {
@@ -53,7 +53,7 @@ const Fallback = <Msg, A, E, R = never>(
                           .class('part-Fallback-loading')
                           .children(
                               h.span.attrs({ role: 'status', 'data-visually-hidden': '' }).children(text.loading({ label })),
-                              sample === undefined ? decorate(h.div.attrs({ 'aria-hidden': 'true', 'data-breathe': '' }), 'skeleton') : h.div.attrs({ class: 'part-Fallback-sample', 'aria-hidden': 'true', 'data-breathe': '', inert: '' }).children(children(sample)),
+                              sample === undefined ? Part(h.div.attrs({ 'aria-hidden': 'true', 'data-breathe': '' }), 'skeleton') : h.div.attrs({ class: 'part-Fallback-sample', 'aria-hidden': 'true', 'data-breathe': '', inert: '' }).children(children(sample)),
                           ),
             onSome: (value) =>
                 h.div

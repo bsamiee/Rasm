@@ -5,9 +5,11 @@ import { openCase } from '@rasm/testing/web/open-case';
 import { Array, Effect, MutableRef } from 'effect';
 import { expect } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { code, EditorCases } from '#/code/editor.cases';
+import { EditorCases } from '#/code/editor.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const code = 'const a = 1;\nconst b = {\n    c: a,\n};';
 
 const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
 

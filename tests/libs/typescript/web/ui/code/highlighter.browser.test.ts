@@ -3,9 +3,10 @@ import { assert, it } from '@effect/vitest';
 import { CodeHighlighter } from '@rasm/web-ui/code/highlighter';
 import { Effect, Layer } from 'effect';
 import { RpcClient } from 'effect/rpc';
-import { grammars, revisions } from '#/code/grammars';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const revisions = ['const a = 1;', 'const a = 1;\nconst text = `b ${a}`;\n', 'const a = 1;\n/* const text = `b ${a}`;\n\nlet c = [a];', 'const a = 1;\n/* const text = `b ${a}`; */\n\nlet c = [a];', 'const a = 1;\n\nlet c = [a];\r\nlet d;', '', 'const a = 1;\n\nlet c = [a];\nlet d;'];
 
 const readings = Effect.gen(function* () {
     const { highlight } = yield* CodeHighlighter;
@@ -19,7 +20,7 @@ const layerWorker = CodeHighlighter.layerWorker.pipe(Layer.provide(RpcClient.lay
 it.live(
     'reads the same lines in a worker as on the page, through edits that open and close comments',
     Effect.fnUntraced(function* () {
-        const [pageLines, workerLines] = yield* Effect.all([Effect.provide(readings, CodeHighlighter.layer({ grammars })), Effect.provide(readings, layerWorker)]);
+        const [pageLines, workerLines] = yield* Effect.all([Effect.provide(readings, CodeHighlighter.layer({ grammars: { css: () => import('@shikijs/langs/css'), typescript: () => import('@shikijs/langs/typescript') } })), Effect.provide(readings, layerWorker)]);
 
         assert.deepStrictEqual(workerLines, pageLines);
         assert.deepStrictEqual(pageLines[0], [

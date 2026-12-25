@@ -1,5 +1,5 @@
 import { CommandRegistry } from '@rasm/web-ui/commands/registry';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { FloatingPanel } from '@rasm/web-ui/overlays/floating-panel';
 import { Question } from '@rasm/web-ui/overlays/question';
 import { Layer, Schema, Struct } from 'effect';
@@ -20,34 +20,32 @@ const ClearButton = Html.component({ name: 'ClearButton', model: Schema.String, 
     view: (h, label) => h.button.attr('aria-description', 'Asks before it clears').on('click', ClearMessage.Pressed()).children(label),
 });
 
-const Board = Html.component({ name: 'Board', props: Schema.Struct({ language: Schema.optionalKey(Schema.String) }), model: Schema.Struct({ position: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }), count: Schema.Int }), message: Message }).make({
+const Board = Html.component({ name: 'Board', props: Schema.Struct({ language: Schema.optionalKey(Schema.String) }), model: Schema.Struct({ position: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }), count: Schema.Int }), message: Message, reads: Localized.reads }).make({
     init: () => ({ position: { x: 0, y: 0 }, count: 0 }),
     update: { Moved: ($, position) => $.evolve({ position: Struct.pick(position, ['x', 'y']) }), Pressed: ($) => $.evolve({ count: (previous) => previous + 1 }) },
-    view: (h, { position, count }) => {
-        const locale = new Intl.Locale(h.props.language ?? 'en');
-        return CommandRegistry(h, {
+    view: (h, { position, count }) =>
+        CommandRegistry(h, {
             view: () =>
-                LocaleProvider.region(h, {
-                    locale,
-                    view: (region, attributes) =>
-                        region.main
+                Localized(h, {
+                    props: { locale: new Intl.Locale(h.props.language ?? 'en') },
+                    view: (attributes) =>
+                        h.main
                             .attrs(attributes)
                             .children(
-                                FloatingPanel(region, {
+                                FloatingPanel(h, {
                                     title: 'Layers',
-                                    trigger: region.button.children('Open layers'),
+                                    trigger: h.button.children('Open layers'),
                                     placement: 'top-start',
                                     summary: 'Four layers',
                                     detachable: true,
                                     position,
                                     onMove: Message.Moved,
-                                    children: () => region.div.children(region.button.on('click', Message.Pressed()).children(`Pressed ${count}`), ClearButton(region, {}), CommandRegistry.offer(region, [{ id: 'press', label: 'Press', shortcut: 'Alt+K', message: Message.Pressed() }])),
+                                    children: () => h.div.children(h.button.on('click', Message.Pressed()).children(`Pressed ${count}`), ClearButton(h, {}), CommandRegistry.offer(h, [{ id: 'press', label: 'Press', shortcut: 'Alt+K', message: Message.Pressed() }])),
                                 }),
-                                region.output.attr('aria-label', 'Count').children(`${count}`),
+                                h.output.attr('aria-label', 'Count').children(`${count}`),
                             ),
                 }),
-        });
-    },
+        }),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

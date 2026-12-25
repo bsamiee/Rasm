@@ -2,20 +2,20 @@ import { Effect, Schema, Stream, Struct } from 'effect';
 import { type Component, Mount, type View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Dialog, type DialogDismissReason, DialogProps } from 'effect/ui/kit';
-import { decorate, type StyleOptions } from '#/decorate';
 import { HeadingLevel } from '#/heading-level';
-import { LocaleProvider, type Localized } from '#/localization';
+import { Localized } from '#/localized';
+import { Part } from '#/part';
 import { popup } from '#/popup';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const DialogPopup = decorate(popup(Dialog, DialogProps.mapFields(Struct.assign(popup.fields))));
+const DialogPopup = Part(popup(Dialog, DialogProps.mapFields(Struct.assign(popup.fields))));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type DialogParts = Component.Headless.Parts<typeof DialogPopup>;
 
-interface OverlayDialog<Msg, R = never, Reason = DialogDismissReason, Parts = DialogParts> extends StyleOptions {
+interface OverlayDialog<Msg, R = never, Reason = DialogDismissReason, Parts = DialogParts> extends Part<'popup'> {
     readonly key?: string | undefined;
     readonly id?: string | undefined;
     readonly title: string;
@@ -83,7 +83,7 @@ const drawWith = <Msg, R, Reason, Parts extends DialogParts>(
                             parts.backdrop(h.div),
                             parts.viewport(h.div.attrs(attributes)).children(
                                 parts
-                                    .popup(decorate(h.div, 'popup', { size, tone, variant, density, scheme }).attrs(attributes))
+                                    .popup(Part(h.div, 'popup', { size, tone, variant, density, scheme }).attrs(attributes))
                                     .forward((node) => (alert ? node.attr('role', 'alertdialog') : node))
                                     .children(
                                         parts.title(titleHidden ? heading.attr('data-visually-hidden', '') : heading).children(title),
@@ -96,9 +96,9 @@ const drawWith = <Msg, R, Reason, Parts extends DialogParts>(
                                         footer === undefined ? undefined : h.footer.class('part-overlay-footer').children(footer(parts)),
                                         alert
                                             ? undefined
-                                            : decorate(parts.close(initialFocus === 'close' ? parts.initialFocus(h.button) : h.button), 'button', { variant: 'ghost', size: 's' })
+                                            : Part(parts.close(initialFocus === 'close' ? parts.initialFocus(h.button) : h.button), 'button', { variant: 'ghost', size: 's' })
                                                   .attr('aria-disabled', blockedReason === undefined ? undefined : 'true')
-                                                  .children(LocaleProvider.text(h.reads.locale).close),
+                                                  .children(Localized.text(h.reads.locale).close),
                                     ),
                             ),
                         ),

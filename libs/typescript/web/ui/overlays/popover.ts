@@ -2,15 +2,15 @@ import { Array, type Schema, Struct } from 'effect';
 import type { Component, View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Popover, type PopoverDismissReason, PopoverProps } from 'effect/ui/kit';
-import { decorate, type StyleOptions } from '#/decorate';
 import { HeadingLevel } from '#/heading-level';
+import { Part } from '#/part';
 import { popup } from '#/popup';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Trigger<Msg, R> = Html.Element<Msg, R, Html.EventsOf<'button'>, HTMLButtonElement, 'button'>;
 
-interface SharedOptions<Msg, R> extends StyleOptions, Pick<(typeof PopoverProps)['Type'], 'id' | 'side' | 'align' | 'modal' | 'initialFocus'>, Pick<Schema.Struct.Type<typeof popup.fields>, 'blockedReason' | 'confirmBeforeClose'> {
+interface SharedOptions<Msg, R> extends Part<'popup'>, Pick<(typeof PopoverProps)['Type'], 'id' | 'side' | 'align' | 'modal' | 'initialFocus'>, Pick<Schema.Struct.Type<typeof popup.fields>, 'blockedReason' | 'confirmBeforeClose'> {
     readonly key?: string | undefined;
     readonly description?: string | undefined;
     readonly onOpen?: ((open: boolean, reason: PopoverDismissReason) => Msg | undefined) | undefined;
@@ -35,7 +35,7 @@ interface AnchorOptions extends Required<Pick<(typeof PopoverProps)['Type'], 'an
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const StatefulPopover = decorate(popup(Popover, PopoverProps.mapFields(Struct.assign(popup.fields))));
+const StatefulPopover = Part(popup(Popover, PopoverProps.mapFields(Struct.assign(popup.fields))));
 
 const OverlayPopover = <Msg, R = never>(h: Html.H<Msg>, options: SharedOptions<Msg, R> & (TriggerOptions<Msg, R> | AnchorOptions)) => {
     const { key, title, description, trigger, triggers = Array.fromNullishOr(trigger), openOn = 'press', blockedReason, confirmBeforeClose = false, onOpen, onSettled, children } = options;
@@ -58,7 +58,7 @@ const OverlayPopover = <Msg, R = never>(h: Html.H<Msg>, options: SharedOptions<M
                                     .positioner(h.div)
                                     .children(
                                         popover
-                                            .popup(decorate(h.div, 'popup', Struct.pick(options, decorate.options)).attr('aria-labelledby', title === undefined ? (popover.triggerId ?? undefined) : undefined))
+                                            .popup(Part(h.div, 'popup', Struct.pick(options, Part.options)).attr('aria-labelledby', title === undefined ? (popover.triggerId ?? undefined) : undefined))
                                             .children(
                                                 title === undefined ? undefined : popover.title(heading).children(title),
                                                 description === undefined ? undefined : popover.description(h.p).children(description),

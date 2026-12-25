@@ -3,12 +3,12 @@ import { Array, Effect, Formatter, Option, Predicate, Schema } from 'effect';
 import { Command, Component, Renderer, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Field, FieldProps } from 'effect/ui/kit';
-import { decorate, type StyleOptions } from '#/decorate';
 import type { ListItem } from '#/display/list-item';
+import { Part } from '#/part';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface InputField<Value, Msg, R = never> extends ListItem<Msg, R>, StyleOptions {
+interface InputField<Value, Msg, R = never> extends ListItem<Msg, R>, Part<'inputGroup'> {
     readonly key?: string | undefined;
     readonly path?: readonly PropertyKey[] | undefined;
     readonly labelHidden?: boolean | undefined;
@@ -40,7 +40,7 @@ const encodePath = (path: readonly PropertyKey[]) => Formatter.formatJson(path.m
 
 const handleFocusOut = (payload: unknown) => (Predicate.hasProperty(payload, 'within') && payload.within === true ? undefined : ControlEvents.Blurred());
 
-const Control = decorate(
+const Control = Part(
     Html.component({ name: 'InputField', props: Schema.Struct({ ...FieldProps.fields, required: Schema.Boolean, busy: Schema.Boolean, hasLabelElement: Schema.Boolean }), model: Schema.Null, message: ControlEvents, events: ControlEvents }).make({
         init: () => null,
         update: ($, message) => $.emit(message),
@@ -73,7 +73,7 @@ const Control = decorate(
 const renderField = <Msg, R = never>(
     h: Html.H<Msg>,
     { key, path, label, labelHidden = false, description, errors = [], warnings = [], required = false, busy = false, disabled = false, leading, trailing, above, below, size, tone, variant, density, scheme, labelElement, hasFrame = false, filled, onBlur }: Frame<Msg, R>,
-    control: (field: Component.Headless.Parts<typeof Control>, styleOptions: StyleOptions) => View.Content<Msg, R>,
+    control: (field: Component.Headless.Parts<typeof Control>, styleOptions: Part<'inputGroup'>) => View.Content<Msg, R>,
 ) => {
     const styleOptions = { size, tone, variant, density, scheme };
     const descriptions = [description, disabled].filter(Predicate.isString);
@@ -100,7 +100,7 @@ const renderField = <Msg, R = never>(
                           )
                     : undefined,
                 hasFrame
-                    ? decorate(h.div.key('frame'), 'inputGroup', styleOptions)
+                    ? Part(h.div.key('frame'), 'inputGroup', styleOptions)
                           .attr('aria-busy', busy ? 'true' : undefined)
                           .children(controlContent)
                     : controlContent,

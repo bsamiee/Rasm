@@ -2,8 +2,8 @@ import { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { Array, Number, Order } from 'effect';
 import { Button } from 'effect/ui/kit';
-import { decorate, type StyleOptions } from '#/decorate';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ const texts = translate('en', { cancel: 'Cancel', cancelLabel: ({ label }: { rea
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Tone = StyleOptions['tone'];
+type Tone = Part['tone'];
 
 interface Segment {
     readonly id: string;
@@ -21,7 +21,7 @@ interface Segment {
     readonly text?: string | undefined;
 }
 
-interface Options<Msg> extends StyleOptions {
+interface Options<Msg> extends Part<'FeedbackProgress'> {
     readonly label: string;
     readonly value: number | null | readonly Segment[];
     readonly maximum?: number | undefined;
@@ -90,7 +90,7 @@ const FeedbackProgress = <Msg>(h: Localized<Msg>, options: Options<Msg>) => {
         );
     const valueText = statedText ?? (isDeterminate ? formatPercent(fraction) : undefined);
     const isLabelHidden = labels === 'hidden' || labels === 'value';
-    return decorate(h.div, 'FeedbackProgress', { ...styles, tone })
+    return Part(h.div, 'FeedbackProgress', { ...styles, tone })
         .attrs({ 'data-presentation': presentation, 'data-labels': labels, 'data-stale': stale ? '' : undefined })
         .children(
             h.div.attrs({ class: 'part-FeedbackProgress-root', role, 'aria-label': label, 'aria-valuemin': '0', 'aria-valuemax': `${maximum}`, 'aria-valuenow': isDeterminate ? `${Math.min(total, maximum)}` : undefined, 'aria-valuetext': valueText }).children(
@@ -101,7 +101,7 @@ const FeedbackProgress = <Msg>(h: Localized<Msg>, options: Options<Msg>) => {
                     .style({ '--divisions': divisions === undefined ? undefined : `${divisions}` })
                     .children(presentation === 'ring' ? renderRing() : renderBar()),
             ),
-            cancel === undefined ? undefined : Button(h, { element: decorate(h.button.attr('aria-label', text.cancelLabel({ label })), 'button', { size: 's', variant: 'ghost', tone: 'neutral' }), onPress: cancel }).children(text.cancel),
+            cancel === undefined ? undefined : Button(h, { element: Part(h.button.attr('aria-label', text.cancelLabel({ label })), 'button', { size: 's', variant: 'ghost', tone: 'neutral' }), onPress: cancel }).children(text.cancel),
             legendRanges.length === 0
                 ? undefined
                 : h.ul.class('part-FeedbackProgress-legend').children(
@@ -112,7 +112,7 @@ const FeedbackProgress = <Msg>(h: Localized<Msg>, options: Options<Msg>) => {
                               .children(h.span.attrs({ class: 'part-FeedbackProgress-swatch', 'aria-hidden': 'true' }), h.span.children(itemLabel), h.span.class('part-FeedbackProgress-share').children(itemText ?? formatPercent(roundedFraction))),
                       ),
                   ),
-            status === undefined ? undefined : decorate(h.p.attrs({ role: 'status', 'aria-live': role === 'progressbar' && !isComplete ? 'off' : undefined }), 'description').children(status),
+            status === undefined ? undefined : Part(h.p.attrs({ role: 'status', 'aria-live': role === 'progressbar' && !isComplete ? 'off' : undefined }), 'description').children(status),
         );
 };
 

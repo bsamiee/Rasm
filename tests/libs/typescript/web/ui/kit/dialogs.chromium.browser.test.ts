@@ -5,7 +5,7 @@ import { animationsOf } from '@rasm/testing/web/animations-of';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { DeviceInput } from '@rasm/testing/web/device-input';
 import { openCase } from '@rasm/testing/web/open-case';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { OverlayDrawer } from '@rasm/web-ui/overlays/drawer';
 import { Effect, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
@@ -31,7 +31,7 @@ const openDrawer = Effect.fnUntraced(function* (state: Parameters<typeof openCas
 
 const Message = UiSchema.TaggedEnum({ Closed: { reason: Schema.String } });
 
-const Sheet = Html.component({ name: 'Sheet', model: Schema.String, message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const Sheet = Html.component({ name: 'Sheet', model: Schema.String, message: Message, reads: Localized.reads }).make({
     init: () => '',
     update: { Closed: (_, { reason }) => reason },
     view: (h, report) => h.main.children(h.output.attr('aria-label', 'Reports').children(report), OverlayDrawer(h, { title: 'Layers', side: 'end', trigger: h.button.children('Open layers'), onOpen: (open, reason) => (open ? undefined : Message.Closed({ reason })), children: () => h.p('Walls and doors') })),

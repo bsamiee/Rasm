@@ -1,6 +1,6 @@
 import { DisplayAvatar } from '@rasm/web-ui/display/avatar';
 import { Badge } from '@rasm/web-ui/display/badge';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Schema } from 'effect';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
@@ -9,7 +9,7 @@ import { Case } from 'effect/ui/testing';
 
 const people = [{ name: 'Eli Wren', src: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1" fill="rgb(0,0,255)"/></svg>', presence: 'online' }, { name: 'علی رضایی', src: '/no-such-picture.png' }, { name: 'Noor' }] as const;
 
-const Faces = Html.component({ name: 'Faces', props: Schema.Struct({ topmost: Schema.Literals(['first', 'last']) }), model: Schema.Null, message: Schema.Never, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const Faces = Html.component({ name: 'Faces', props: Schema.Struct({ topmost: Schema.Literals(['first', 'last']) }), model: Schema.Null, message: Schema.Never, reads: Localized.reads }).make({
     init: () => null,
     update: ($) => $.model,
     view: (h) =>
@@ -24,7 +24,7 @@ const Faces = Html.component({ name: 'Faces', props: Schema.Struct({ topmost: Sc
 const Page = Html.component({ name: 'Page', props: Schema.Struct({ locale: Schema.String, topmost: Schema.Literals(['first', 'last']) }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => LocaleProvider(h, { props: { locale: new Intl.Locale(h.props.locale) }, view: (region) => h.div.attrs(region).children(Faces(h, { props: { topmost: h.props.topmost } })) }),
+    view: (h) => Localized(h, { props: { locale: new Intl.Locale(h.props.locale) }, view: (region) => h.div.attrs(region).children(Faces(h, { props: { topmost: h.props.topmost } })) }),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

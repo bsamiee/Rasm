@@ -12,11 +12,11 @@ import type { Mark, Node } from 'prosemirror-model';
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list';
 import { type Command, EditorState, Plugin } from 'prosemirror-state';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
-import { decorate } from '#/decorate';
 import { Icon } from '#/display/icon';
 import { InputField } from '#/input/field';
 import { RichTextDocument } from '#/input/rich-text-document';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -293,7 +293,7 @@ const InputRichText = Object.assign(
                                 .attrs({ class: 'part-InputRichText-toolbar', 'aria-label': labels.formatting })
                                 .children(
                                     formats.map((format) =>
-                                        toolbarButton({ element: formatButton(format)(decorate(h.button.key(format), 'button', { size: 'xs', variant: 'ghost', shape: 'square' })), value: format })
+                                        toolbarButton({ element: formatButton(format)(Part(h.button.key(format), 'button', { size: 'xs', variant: 'ghost', shape: 'square' })), value: format })
                                             .attrs({ 'aria-label': labels[format], title: labels[format], ...(format !== 'clear' && { 'aria-pressed': `${activeFormats.includes(format)}`, 'data-pressed': activeFormats.includes(format) ? '' : undefined }) })
                                             .children(Icon(h, icons[format])),
                                     ),

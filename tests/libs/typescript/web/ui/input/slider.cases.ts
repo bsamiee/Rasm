@@ -1,6 +1,6 @@
 import { NumericScale } from '@rasm/web-interaction/scrubbing/numeric-scale';
 import { InputSlider } from '@rasm/web-ui/input/slider';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -31,7 +31,7 @@ const Page = Html.component({
     }),
     model: Schema.Struct({ value: Schema.NullOr(Schema.Finite), span: Span, saves: Schema.Array(Schema.String) }),
     message: Message,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
 }).make({
     init: ({ props: { presentation = 'track', empty } }) => ({ value: empty === true ? null : { track: 40, stars: 2, ruler: 0 }[presentation], span: [20, 60] as const, saves: [] }),
     update: { Moved: ($, { value }) => $.evolve({ value }), Saved: ($, { value }) => $.evolve({ value, saves: (saves) => [...saves, `${value}`] }), Spread: ($, { value }) => $.evolve({ span: value }), SavedSpread: ($, { value }) => $.evolve({ span: value, saves: (saves) => [...saves, value.join(' to ')] }) },
@@ -50,7 +50,7 @@ const Page = Html.component({
 const Region = Html.component({ name: 'SliderRegion', props: Page.props, model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => LocaleProvider(h, { props: { locale: new Intl.Locale(h.props.language ?? 'en') }, view: (region) => h.div.attrs(region).children(Page(h, { props: h.props })) }),
+    view: (h) => Localized(h, { props: { locale: new Intl.Locale(h.props.language ?? 'en') }, view: (region) => h.div.attrs(region).children(Page(h, { props: h.props })) }),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

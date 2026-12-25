@@ -1,5 +1,5 @@
 import { MotionPolicy } from '@rasm/web-motion/policy';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { Cause, Effect, Function, Option, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html';
@@ -41,7 +41,7 @@ const ModelViewer = Html.component({
     props: Schema.Struct({ model: Schema.Struct(Struct.pick(MediaAsset.cases.model.fields, ['color', 'placeholder'])), src: Schema.String, poster: Schema.optionalKey(Picture.Still), alt: Schema.NonEmptyString, ar: Schema.Boolean }),
     model: Schema.Struct({ ...LoadState.fields, revealed: Schema.Option(Schema.Finite), reduced: Schema.Boolean }),
     message: Message,
-    reads: { locale: { provider: LocaleProvider, optional: true }, motion: { provider: MotionPolicy, optional: true } },
+    reads: { ...Localized.reads, motion: { provider: MotionPolicy, optional: true } },
 }).make({
     init: () => ({ ...LoadState.initial, revealed: Option.none(), reduced: true }),
     onPropsChange: LoadState.reload(Struct.get('src')),

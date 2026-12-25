@@ -1,4 +1,3 @@
-import { ChartTheme } from '@rasm/web-charts/theme';
 import { createChartScene, defineChart } from '@tanstack/charts/scene';
 import type { ChartMark, ChartValue, SceneLabel, SceneNode } from '@tanstack/charts/types';
 
@@ -22,15 +21,12 @@ const compileScene = <D, X extends ChartValue, Y extends ChartValue>(mark: Chart
         measureText: (text, { fontSize, anchor, baseline }) => ({ x: { start: 0, middle: -0.5, end: -1 }[anchor] * widthOf(text, fontSize), y: { auto: -1, middle: -0.5, hanging: 0 }[baseline] * fontSize, width: widthOf(text, fontSize), height: fontSize }),
     });
     const leaves = leavesOf(scene.nodes);
-    return { definition, scene, leaves, names: leaves.flatMap(({ node }) => (node.kind === 'label' && node.text !== '' ? [{ ...boxOf(node), rotate: node.rotate ?? 0 }] : [])) };
+    const names = leaves.flatMap(({ node }) => (node.kind === 'label' && node.text !== '' ? [{ ...boxOf(node), rotate: node.rotate ?? 0 }] : []));
+    const slack = 1e-6;
+    const overlaps = names.flatMap((one, index) => names.slice(index + 1).flatMap((other) => (one.left < other.right - slack && other.left < one.right - slack && one.top < other.bottom - slack && other.top < one.bottom - slack ? [`${one.text} meets ${other.text}`] : [])));
+    return { definition, scene, leaves, names, overlaps };
 };
-
-const overlaps = (one: Omit<ReturnType<typeof boxOf>, 'text'>, other: Omit<ReturnType<typeof boxOf>, 'text'>, slack = 1e-6) => one.left < other.right - slack && other.left < one.right - slack && one.top < other.bottom - slack && other.top < one.bottom - slack;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const theme = ChartTheme.make({});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { compileScene, overlaps, theme };
+export { compileScene };

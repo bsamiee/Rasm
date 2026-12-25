@@ -5,9 +5,9 @@ import { Html } from 'effect/ui/html';
 import { type ButtonElement, Toolbar, ToolbarProps } from 'effect/ui/kit';
 import { ActionButton } from '#/actions/button';
 import { ActionMenu } from '#/actions/menu';
-import { decorate, type StyleOptions } from '#/decorate';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
 import { Overflow } from '#/overflow';
+import { Part } from '#/part';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ type Tool<Msg, R> = ActionButton<Msg, R> | ActionMenu<Msg, R> | ((button: Button
 
 type Field<Msg, R> = Html.VoidElement<Msg, R, Html.EventsOf<'input'>, HTMLInputElement, 'input'>;
 
-interface Options<Msg, R> extends StyleOptions {
+interface Options<Msg, R> extends Part {
     readonly key?: string | undefined;
     readonly label: string;
     readonly axis?: 'inline' | 'block' | undefined;
@@ -36,8 +36,8 @@ const menuValue = 'menu';
 
 const isCollapsed = Schema.is(Layout.pick(['collapsed']));
 
-const ToolbarState = decorate(
-    Html.component({ name: 'Toolbar', props: Schema.Struct({ toolbar: ToolbarProps, menuValues: Schema.Array(Schema.String), collapsible: Schema.Boolean }), model: Schema.Struct({ layout: Layout }), message: Overflow.Message, reads: { locale: { provider: LocaleProvider, optional: true } }, restore: false }).make({
+const ToolbarState = Part(
+    Html.component({ name: 'Toolbar', props: Schema.Struct({ toolbar: ToolbarProps, menuValues: Schema.Array(Schema.String), collapsible: Schema.Boolean }), model: Schema.Struct({ layout: Layout }), message: Overflow.Message, reads: Localized.reads, restore: false }).make({
         init: () => ({ layout: 'full' }),
         update: { Arranged: ($, { layout }) => $.set({ layout: isCollapsed(layout) ? layout : 'full' }), Fitted: ($) => $.model },
         parts: (p, { layout }) => {
@@ -45,7 +45,7 @@ const ToolbarState = decorate(
             const hiddenValues = isCollapsed(layout) ? menuValues : [menuValue];
             return p.child(Toolbar, {
                 props: { ...toolbar, items: toolbar.items.map((item) => (hiddenValues.includes(item.value) ? { ...item, disabled: true, focusableWhenDisabled: false } : item)) },
-                parts: (parts) => ({ ...parts, words: LocaleProvider.text(p.reads.locale), root: p.part(parts.root, (b) => (collapsible ? b.onMount(Overflow({ layouts: Layout.literals })) : b)) }),
+                parts: (parts) => ({ ...parts, words: Localized.text(p.reads.locale), root: p.part(parts.root, (b) => (collapsible ? b.onMount(Overflow({ layouts: Layout.literals })) : b)) }),
             });
         },
     }),
@@ -62,7 +62,7 @@ const isMenu = <Msg, R>(tool: ActionButton<Msg, R> | ActionMenu<Msg, R>): tool i
 
 const listMenuAction = <Msg, R>(tool: Tool<Msg, R>): ActionMenu<Msg, R>['actions'] => (Predicate.isFunction(tool) || tool.collapse !== 'menu' || (!isMenu(tool) && tool.part !== undefined) ? [] : [isMenu(tool) ? tool : { ...tool, part: undefined }]);
 
-const drawAction = <Msg, R>(h: Html.H<Msg>, tool: ActionButton<Msg, R> | ActionMenu<Msg, R>, styles: StyleOptions, button: ButtonElement<Msg, R>, link: () => Html.Element<Msg, R, Html.EventsOf<'a'>, HTMLAnchorElement, 'a'>): View.Content<Msg, R | AtomRegistry.AtomRegistry> => {
+const drawAction = <Msg, R>(h: Html.H<Msg>, tool: ActionButton<Msg, R> | ActionMenu<Msg, R>, styles: Part, button: ButtonElement<Msg, R>, link: () => Html.Element<Msg, R, Html.EventsOf<'a'>, HTMLAnchorElement, 'a'>): View.Content<Msg, R | AtomRegistry.AtomRegistry> => {
     const defaults = { variant: 'ghost', ...styles } as const;
     const drawButton = (action: ActionButton<Msg, R>) => (action.href === undefined ? ActionButton(h, { ...defaults, ...action, element: button }) : ActionButton(h, { ...defaults, ...action, element: link().attr('data-collapse', action.collapse) }));
     return isMenu(tool) ? ActionMenu(h, { ...styles, ...tool, trigger: ActionButton(h, { ...defaults, label: tool.label, leading: tool.leading, disabled: tool.disabled, element: button }) }) : drawButton(tool);
@@ -89,7 +89,7 @@ const ActionToolbar = <Msg, R = never>(h: Html.H<Msg>, { key, label, axis = 'inl
                 const name = getGroupLabel(section[0].tool);
                 const buttons = section.map(drawTool);
                 return [
-                    index === 0 ? undefined : toolbar.separator(decorate(h.div, 'separator')).key(`separator-${index}`),
+                    index === 0 ? undefined : toolbar.separator(Part(h.div, 'separator')).key(`separator-${index}`),
                     ...(name === ''
                         ? buttons
                         : [

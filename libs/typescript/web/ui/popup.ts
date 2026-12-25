@@ -4,7 +4,7 @@ import { Schema } from 'effect';
 import { Command, type Component, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { DrawerDismissReason } from 'effect/ui/kit';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -32,7 +32,7 @@ const component = <Props extends Schema.Struct.Type<typeof fields>, Event extend
     kit: Component.Headless<Omit<NoInfer<Props>, keyof typeof fields> & { readonly open: boolean }, Event, Parts, R, Rcv, Sh>,
     props: Schema.Codec<Props, unknown>,
 ) =>
-    Html.component({ name: kit.definition.name, props, model: Model, message: Schema.Union([Dismissed, kit.events]), events: kit.events, reads: { locale: { provider: LocaleProvider, optional: true } }, restore: false }).make({
+    Html.component({ name: kit.definition.name, props, model: Model, message: Schema.Union([Dismissed, kit.events]), events: kit.events, reads: Localized.reads, restore: false }).make({
         init: () => ({ open: false, pendingReason: null, refusals: 0 }),
         update: ($, message) => {
             const { open, pendingReason, refusals } = $.model;

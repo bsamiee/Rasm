@@ -8,7 +8,7 @@ import type { CodeDocument } from '#/code/document';
 import { EditorProps } from '#/code/editor-props';
 import type { CodePane } from '#/code/pane';
 import { UiError } from '#/errors';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ const Pane = Mount.makeStream('CodeEditorPane', { args: Schema.Struct({ ...Edito
     );
 });
 
-const Editor = Html.component({ name: 'CodeEditor', props: EditorProps, model: Schema.Struct({ isMounted: Schema.Boolean, revision: Schema.Natural }), message: Message, events: EditorProps.Event, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const Editor = Html.component({ name: 'CodeEditor', props: EditorProps, model: Schema.Struct({ isMounted: Schema.Boolean, revision: Schema.Natural }), message: Message, events: EditorProps.Event, reads: Localized.reads }).make({
     init: () => ({ isMounted: false, revision: 0 }),
     update: { Reported: ($, { event }) => $.evolve({ isMounted: (isMounted) => isMounted || event._tag === 'Mounted', revision: (revision) => revision + (event._tag === 'Updated' ? 1 : 0) }).emit(event) },
     view: (h, { isMounted, revision }) => {

@@ -11,10 +11,10 @@ import { Command, Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from 'effect/ui/html';
 import { ArrowUp, Mic, Paperclip, Square, X } from 'lucide';
 import { ActionButton } from '#/actions/button';
-import { decorate } from '#/decorate';
 import { Icon } from '#/display/icon';
 import { ListItem } from '#/display/list-item';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -181,7 +181,7 @@ const OptionRef = Html.ref('ComposerOption', 'li');
 
 const focusField = (isKeyPress: boolean) => (isKeyPress ? [HtmlCommand.focus(FieldRef, () => Component.noop)] : []);
 
-const Input = decorate(
+const Input = Part(
     Html.component({
         name: 'Composer',
         props: Schema.Struct({ draft: Draft, mentions: Schema.Record(Schema.String, Schema.Array(MentionOption)), completion: Schema.String, canAttach: Schema.Boolean, accept: Schema.Array(Schema.String), isListening: Schema.Boolean }),
@@ -340,7 +340,7 @@ const Composer = <Msg, R = never>(
     const isSubmittable = canSubmit(value);
     const isListening = voice?.isListening ?? false;
     const iconButton = { shape: 'square', size: 's' } as const;
-    const drawGhostButton = (name: string, icon: typeof Square) => decorate(h.button.attr('aria-label', name), 'button', { ...iconButton, variant: 'ghost' }).children(Icon(h, icon));
+    const drawGhostButton = (name: string, icon: typeof Square) => Part(h.button.attr('aria-label', name), 'button', { ...iconButton, variant: 'ghost' }).children(Icon(h, icon));
     return Input(h, {
         ...(key !== undefined && { key }),
         props: { draft: value, mentions, completion: completion?.text ?? '', canAttach: attachments !== undefined, accept: attachments?.accept ?? [], isListening },
@@ -362,17 +362,15 @@ const Composer = <Msg, R = never>(
                 .dropTarget(h.div.attrs({ class: 'part-Composer', role: 'group', 'aria-label': label }))
                 .children(
                     queuedDrafts.length === 0 ? undefined : h.ol.attrs({ class: 'part-Composer-queue', 'aria-label': text.queue }).children(queuedDrafts.map((draft, index) => h.li.key(`${index}`).children([toTokenText(draft).label, ...draft.filter(isFile).map(getFileName)].filter(String.isNonEmpty).join(', ')))),
-                    input.isListOpen ? input.list(decorate(h.ul.attr('aria-label', text.suggestions), 'popup')).children((mentions[input.sign] ?? []).filter(({ id }) => input.optionIds.includes(id)).map((option) => ListItem(h, option, input.option(decorate(h.li.key(option.id), 'item'), option.id)))) : undefined,
-                    decorate(h.div, 'inputGroup').children(
-                        files.length === 0 ? undefined : h.ul.class('part-Composer-files').children(files.map(({ name, index }) => decorate(h.li.key(`${index} ${name}`), 'badge').children(name, input.removeButton(drawGhostButton(text.removeFile(name), X), index)))),
+                    input.isListOpen ? input.list(Part(h.ul.attr('aria-label', text.suggestions), 'popup')).children((mentions[input.sign] ?? []).filter(({ id }) => input.optionIds.includes(id)).map((option) => ListItem(h, option, input.option(Part(h.li.key(option.id), 'item'), option.id)))) : undefined,
+                    Part(h.div, 'inputGroup').children(
+                        files.length === 0 ? undefined : h.ul.class('part-Composer-files').children(files.map(({ name, index }) => Part(h.li.key(`${index} ${name}`), 'badge').children(name, input.removeButton(drawGhostButton(text.removeFile(name), X), index)))),
                         input.field(h.div.attrs({ 'aria-label': label, 'aria-placeholder': suggestedText === '' ? placeholder : undefined, 'aria-description': input.completion === '' ? undefined : input.completion, 'data-suggestion': suggestedText === '' ? undefined : suggestedText })),
                         input
                             .toolbar(h.div)
                             .children(
                                 leading,
-                                attachments === undefined
-                                    ? undefined
-                                    : decorate(h.label.class('part-Composer-attachButton'), 'button', { size: 's', shape: 'square', variant: 'ghost' }).children(input.fileInput(h.input.attrs({ accept: attachments.accept?.join(','), 'aria-label': text.attachFiles })), Icon(h, Paperclip)),
+                                attachments === undefined ? undefined : Part(h.label.class('part-Composer-attachButton'), 'button', { size: 's', shape: 'square', variant: 'ghost' }).children(input.fileInput(h.input.attrs({ accept: attachments.accept?.join(','), 'aria-label': text.attachFiles })), Icon(h, Paperclip)),
                                 h.span.class('part-Composer-spacer'),
                                 trailing,
                                 isListening ? h.span.attrs({ class: 'part-Composer-level', 'aria-hidden': 'true' }).style({ '--composer-level': `${voice?.level ?? 0}` }) : undefined,
@@ -382,7 +380,7 @@ const Composer = <Msg, R = never>(
                                 canStop && !isSubmittable ? undefined : ActionButton(h, { ...iconButton, label: busy ? text.sendNext : text.send, leading: Icon(h, ArrowUp), variant: 'solid', disabled: !isSubmittable, part: (button) => input.submitButton(button) }).key('submit'),
                             ),
                     ),
-                    fileErrors === '' ? undefined : decorate(h.p.key('errors').attr('role', 'alert'), 'error').children(fileErrors),
+                    fileErrors === '' ? undefined : Part(h.p.key('errors').attr('role', 'alert'), 'error').children(fileErrors),
                     h.output.attr('data-visually-hidden', '').children(input.isListOpen ? text.suggestionCount(input.optionIds.length) : ''),
                 );
         },

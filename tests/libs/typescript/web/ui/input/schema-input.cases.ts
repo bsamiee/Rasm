@@ -1,6 +1,6 @@
 import { SchemaForm } from '@rasm/web-ui/input/schema-form';
 import { SchemaInput } from '@rasm/web-ui/input/schema-input';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { DateTime, Record, Redacted, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
@@ -28,24 +28,24 @@ const Message = UiSchema.TaggedEnum({ Submitted: { text: Schema.String } });
 
 const ShipmentForm = SchemaForm.of(Shipment, (h, form) => [...Record.values(form.fields).map((field) => SchemaInput(h, field)), h.button.key('submit').attr('type', 'submit').children('Send')]);
 
-const Sheet = Html.component({ name: 'Shipment', props: Schema.Struct({ language: Schema.Literals(['en', 'fa']), isFilled: Schema.Boolean }), model: Schema.Struct({ submitted: Schema.String }), message: Message }).make({
+const Sheet = Html.component({ name: 'Shipment', props: Schema.Struct({ language: Schema.Literals(['en', 'fa']), isFilled: Schema.Boolean }), model: Schema.Struct({ submitted: Schema.String }), message: Message, reads: Localized.reads }).make({
     init: () => ({ submitted: '' }),
     update: { Submitted: ($, { text }) => $.set({ submitted: text }) },
     view: (h, { submitted }) =>
-        LocaleProvider.region(h, {
-            locale: new Intl.Locale(h.props.language),
-            view: (region, attributes) =>
-                region.section
+        Localized(h, {
+            props: { locale: new Intl.Locale(h.props.language) },
+            view: (attributes) =>
+                h.section
                     .attrs({ ...attributes, 'aria-label': 'Shipment' })
                     .children(
-                        ShipmentForm(region, {
+                        ShipmentForm(h, {
                             value: h.props.isFilled ? { recipient: 'Ada', weight: 12, insured: true, speed: 'fast', days: ['Monday'], parcels: [{ code: 'A' }], delivery: { type: 'pickup' } } : { insured: false, days: [], parcels: [{ code: 'A' }, { code: 'B' }] },
                             onSubmit: ({ recipient, weight, departure, insured, speed, days, parcels, delivery, token, photo }) =>
                                 Message.Submitted({
                                     text: [recipient, weight, departure && DateTime.formatIso(departure), insured, speed, days.join('+'), parcels.map(({ code }) => code).join('+'), delivery.type, token && Redacted.value(token), photo && `${photo.name} ${photo.size}`].filter((part) => part !== undefined).join(' '),
                                 }),
                         }),
-                        region.output.attr('aria-label', 'Submitted').children(submitted),
+                        h.output.attr('aria-label', 'Submitted').children(submitted),
                     ),
         }),
 });

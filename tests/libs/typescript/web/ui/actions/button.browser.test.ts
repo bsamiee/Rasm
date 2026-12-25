@@ -47,8 +47,11 @@ it.live(
 
         expect(Math.abs(button('Upload').element().getBoundingClientRect().width - width)).toBeLessThan(1);
 
-        yield* Effect.promise(() => button('Upload').click({ force: true }));
-        yield* Effect.promise(() => button('Upload again').click({ force: true }));
+        yield* Effect.sync(() => {
+            [button('Upload'), button('Upload again')].forEach((locator) => {
+                locator.element().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+            });
+        });
         yield* Effect.promise(() => expect.poll(outcomes('Upload'), { timeout: 5000 }).toMatch(/^ Uploaded \d$/v));
         yield* Effect.promise(() => expect.poll(outcomes('Upload again')).toMatch(/^ Uploaded \d$/v));
         yield* Effect.sleep('1600 millis');

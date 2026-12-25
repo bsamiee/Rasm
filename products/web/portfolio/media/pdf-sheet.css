@@ -12,7 +12,7 @@
         gap: var(--space-2xs);
         min-block-size: 0;
 
-        .page { margin: 0; border: 0; }
+        .page { margin-block: 0; margin-inline: auto; border: 0; }
     }
 
     .pdf-sheet-preview {

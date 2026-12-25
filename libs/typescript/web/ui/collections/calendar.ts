@@ -6,8 +6,8 @@ import { Array, DateTime, Duration, Effect, Equal, Match, Number, Order, Predica
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard, HtmlMount } from 'effect/ui/html';
 import type { Collection } from '#/collection';
-import { decorate } from '#/decorate';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
+import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -254,7 +254,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
             const today = currentTime.toPlainDate();
             const weeks = listWeeks(date, period, firstDay);
             const days = weeks.flat();
-            const drawViewButton = (part: string, nextPeriod: typeof Period.Type, nextDate: Temporal.PlainDate) => viewButton(decorate(h.button.class(`part-${part}`), 'button', { variant: 'ghost', size: 's' }), { period: nextPeriod, date: toUtc(nextDate.toZonedDateTime(timeZone)) });
+            const drawViewButton = (part: string, nextPeriod: typeof Period.Type, nextDate: Temporal.PlainDate) => viewButton(Part(h.button.class(`part-${part}`), 'button', { variant: 'ghost', size: 's' }), { period: nextPeriod, date: toUtc(nextDate.toZonedDateTime(timeZone)) });
             const renderLabel = (label: string, text: string) => [h.span.attr('data-visually-hidden', '').children(label), h.span.attr('aria-hidden', 'true').children(text)];
             const formatDate = (value: Temporal.PlainDate) => format.date(value, dateFormat);
             const drawDateButton = (value: Temporal.PlainDate) =>
@@ -386,7 +386,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                     h.div
                         .attrs({ class: 'part-CollectionCalendar-title', 'aria-live': 'polite' })
                         .children(period === 'week' ? UndefinedOr.match(days.at(-1), { onUndefined: () => undefined, onDefined: (lastDay) => format.dateRange(days[0] ?? date, lastDay, titleFormats.week) }) : format.date(date, titleFormats[period])),
-                    decorate(h.div.attrs({ role: 'group', 'aria-label': messages.period }), 'group').children(
+                    Part(h.div.attrs({ role: 'group', 'aria-label': messages.period }), 'group').children(
                         Period.literals.map((option) =>
                             drawViewButton('CollectionCalendar-period', option, date)
                                 .key(option)
@@ -394,7 +394,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                                 .children(messages[option]),
                         ),
                     ),
-                    onCreate === undefined ? undefined : slot(decorate(h.button.attrs({ type: 'button', class: 'part-CollectionCalendar-create' }), 'button', { size: 's' }), { start: toUtc(openingTime), end: toUtc(openingTime.add({ minutes: slotMinutes })) }).children(messages.newEvent),
+                    onCreate === undefined ? undefined : slot(Part(h.button.attrs({ type: 'button', class: 'part-CollectionCalendar-create' }), 'button', { size: 's' }), { start: toUtc(openingTime), end: toUtc(openingTime.add({ minutes: slotMinutes })) }).children(messages.newEvent),
                 ),
                 period === 'month' ? grid(table).children(h.span.attrs({ class: 'part-CollectionCalendar-lane', 'aria-hidden': 'true' }), weekdays, drawMonth()) : table.children(h.span.attr('aria-hidden', 'true'), weekdays, ...drawWeek()),
             );

@@ -1,5 +1,5 @@
-import { decorate } from '@rasm/web-ui/decorate';
 import { InputCheckbox } from '@rasm/web-ui/input/checkbox';
+import { Part } from '@rasm/web-ui/part';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -15,7 +15,7 @@ const PrintSettings = Html.component({ name: 'PrintSettings', props: Schema.Stru
     init: () => ({ layers: 'mixed', grid: false, sent: 0 }),
     update: { Set: ($, { name, checked }) => $.evolve({ [name]: checked }), Sent: ($) => $.evolve({ sent: $.model.sent + 1 }) },
     view: (h, { layers, grid, sent }) =>
-        decorate(h.form, 'stack')
+        Part(h.form, 'stack')
             .attr('dir', h.props.dir)
             .on('submit', Message.Sent(), { preventDefault: true })
             .children(

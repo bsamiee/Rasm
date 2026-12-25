@@ -62,7 +62,13 @@ public enum Key: Codable, Hashable, Sendable {
 
         package static let glyphs: [Int: Self] = Dictionary(uniqueKeysWithValues: allCases.compactMap { special in special.codes.glyph.map { glyph in (glyph, special) } })
         public static let byCode: [CGKeyCode: Self] = Dictionary(uniqueKeysWithValues: allCases.map { special in (special.codes.key, special) })
-        static let characters: [Character: Self] = ["\r\n": .return, "\n": .return, "\r": .return, "\t": .tab]
+        static let characters: [Character: Self] = Dictionary(
+            uniqueKeysWithValues: [("\r\n", .return), ("\n", .return), ("\r", .return), ("\t", .tab)]
+                + zip(
+                    [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .pageUp, .pageDown, .deleteForward, .help]
+                        + (0..<20).map { offset in NSEvent.SpecialKey(rawValue: NSEvent.SpecialKey.f1.rawValue + offset) },
+                    [.up, .down, .left, .right, .home, .end, .pageUp, .pageDown, .forwardDelete, .help] + allCases.drop { special in special != .f1 }.prefix(20)
+                ).map { (event: NSEvent.SpecialKey, special: Self) in (Character(event.unicodeScalar), special) })
 
         public var codes: (key: CGKeyCode, glyph: Int?) {
             let (key, glyph): (Int, Int?) =

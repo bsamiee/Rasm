@@ -2,7 +2,7 @@ import { ActionMenu } from '@rasm/web-ui/actions/menu';
 import { FeedbackProgress } from '@rasm/web-ui/feedback/progress';
 import { InputChoice } from '@rasm/web-ui/input/choice';
 import { InputSelect } from '@rasm/web-ui/input/select';
-import type { Localized } from '@rasm/web-ui/localization';
+import type { Localized } from '@rasm/web-ui/localized';
 import { Array, ByteSize, Option, Record, Result, String, Struct } from 'effect';
 import { Mime } from 'effect/http';
 import { Button, FileDrop, type FileDropRejectReason } from 'effect/ui/kit';

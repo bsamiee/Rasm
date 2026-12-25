@@ -5,7 +5,7 @@ import { openCase } from '@rasm/testing/web/open-case';
 import { Array, Effect, MutableRef } from 'effect';
 import { expect } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { BlockCases, source } from '#/code/block.cases';
+import { BlockCases } from '#/code/block.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() 
 
 const click = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
 
-const clean = source.replace(' // [!code highlight]', '').replace(' // [!code --]', '');
+const clean = 'const total = items.reduce((sum, { price }) => sum + price, 0);\n\nexport const label = `Total ${total}`;\nconst old = 1;';
 
 const selected = (container: HTMLElement) => {
     const code = container.querySelector('code');
@@ -118,19 +118,57 @@ it.live(
         yield* waitUntil(() => isAtEnd(code), true);
         yield* click('Add');
         yield* waitUntil(() => [code.textContent.includes('step 220'), isAtEnd(code)], [true, true]);
+        const { scrollTop } = code;
         yield* Effect.promise(() => userEvent.wheel(code, { delta: { y: -600 } }));
         yield* waitUntil(() => page.getByRole('button', { name: 'Go to the end' }).elements().length, 1);
-        const restingTop = yield* Effect.sync(() => code.scrollTop).pipe(Effect.repeat({ until: (top) => Effect.map(Effect.sleep('150 millis'), () => code.scrollTop === top) }));
+        yield* waitUntil(() => Math.round(scrollTop - code.scrollTop), 600);
         yield* click('Add');
         yield* waitUntil(() => code.textContent.includes('step 240'), true);
 
-        assert.approximately(code.scrollTop, restingTop, 1);
+        assert.strictEqual(Math.round(scrollTop - code.scrollTop), 600);
 
         yield* click('Go to the end');
         yield* waitUntil(() => isAtEnd(code), true);
         yield* expectFocus(page.getByRole('group', { name: 'Build' }));
         yield* click('Add');
         yield* waitUntil(() => [code.textContent.includes('step 260'), isAtEnd(code)], [true, true]);
+    }),
+);
+
+it.live.each(['the wheel', 'a key'] as const)(
+    'lets a person leave the end by %s while output streams in, holds their place, and goes back on request',
+    Effect.fnUntraced(function* (input) {
+        const { container, keyboard } = yield* openCase(BlockCases.flowing);
+        const code = parts(container, 'CodeBlock-code')[0] ?? container;
+        code.style.blockSize = '240px';
+        const addButton = page.getByRole('button', { name: 'Add' }).element();
+        const toEnd = page.getByRole('button', { name: 'Go to the end' });
+        const frames = MutableRef.make<readonly { readonly top: number; readonly distance: number }[]>([]);
+        const frameCount = MutableRef.make(0);
+        const grow = (): void => {
+            MutableRef.update(frames, Array.append({ top: code.scrollTop, distance: code.scrollHeight - code.clientHeight - code.scrollTop }));
+            (MutableRef.incrementAndGet(frameCount) % 3 === 0 ? addButton : undefined)?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            (addButton.isConnected ? requestAnimationFrame : undefined)?.(grow);
+        };
+        const expectMoreLines = Effect.suspend(() => {
+            const { scrollHeight } = code;
+            MutableRef.set(frames, []);
+            return waitUntil(() => code.scrollHeight > scrollHeight + 300, true);
+        });
+        yield* waitUntil(() => isAtEnd(code), true);
+        yield* Effect.sync(() => code.focus());
+        requestAnimationFrame(grow);
+        yield* expectMoreLines;
+        assert.isTrue(MutableRef.get(frames).every(({ distance }) => distance <= 1));
+        yield* input === 'a key' ? keyboard('{PageUp}') : Effect.promise(() => userEvent.wheel(code, { delta: { y: -600 } }));
+        yield* waitUntil(() => toEnd.elements().length, 1);
+        yield* expectMoreLines;
+        const { scrollTop } = code;
+        yield* expectMoreLines;
+        assert.isTrue(MutableRef.get(frames).every(({ top, distance }) => Math.abs(top - scrollTop) <= 1 && distance > 300));
+        yield* Effect.sync(() => toEnd.element().dispatchEvent(new MouseEvent('click', { bubbles: true })));
+        yield* expectMoreLines;
+        assert.isAtMost(MutableRef.get(frames).at(-1)?.distance ?? Infinity, 1);
     }),
 );
 

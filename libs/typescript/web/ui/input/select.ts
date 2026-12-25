@@ -2,12 +2,12 @@ import { translate } from '@rasm/intl/translate';
 import { Array, Schema, Struct } from 'effect';
 import type { View } from 'effect/ui';
 import { Select, SelectProps } from 'effect/ui/kit';
-import { decorate } from '#/decorate';
 import { ListItem } from '#/display/list-item';
 import { InputField } from '#/input/field';
 import { joinSlots } from '#/input/join-slots';
 import { OptionSelection } from '#/input/option-selection';
-import type { Localized } from '#/localization';
+import type { Localized } from '#/localized';
+import { Part } from '#/part';
 import { popup } from '#/popup';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -16,7 +16,7 @@ const texts = translate('en', { select: (label: string) => `Select ${label}` }, 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const SelectPopup = decorate(popup(Select, Schema.Struct({ ...Struct.omit(SelectProps.fields, ['open']), ...popup.fields })));
+const SelectPopup = Part(popup(Select, Schema.Struct({ ...Struct.omit(SelectProps.fields, ['open']), ...popup.fields })));
 
 const InputSelect = <Value, Msg, R = never>(h: Localized<Msg>, input: OptionSelection<Value, Msg, R> & { readonly placeholder?: string | undefined; readonly onHighlight?: ((value: Value | null) => Msg) | undefined }): View.Child<Msg, R> => {
     const { key, multiple = false, placeholder = texts(h.reads.locale).select(input.label), onHighlight } = input;
@@ -31,7 +31,7 @@ const InputSelect = <Value, Msg, R = never>(h: Localized<Msg>, input: OptionSele
         view: (select) =>
             InputField(h, { ...input, labelElement: (element) => select.label(element), filled: selectedRows.length > 0 }, (field, styleOptions) =>
                 field.focusWithin(h.div.class('part-choice')).children(
-                    decorate(select.trigger(field.member(h.button.on('keydown', selection.clearOnKey, { preventDefault: true }))), 'inputGroup', styleOptions).children(selectedRow?.leading === undefined ? select.value(h.span) : select.value(h.span).children(selectedRow.leading, selectedRow.label), select.icon(h.span)),
+                    Part(select.trigger(field.member(h.button.on('keydown', selection.clearOnKey, { preventDefault: true }))), 'inputGroup', styleOptions).children(selectedRow?.leading === undefined ? select.value(h.span) : select.value(h.span).children(selectedRow.leading, selectedRow.label), select.icon(h.span)),
                     selection.clearButton,
                     select.mounted
                         ? select.positioner(h.div).children(

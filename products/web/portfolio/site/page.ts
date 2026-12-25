@@ -1,7 +1,7 @@
 import { Session } from '@rasm/web-hosting/auth/session';
 import { AppearancePreference } from '@rasm/web-ui/appearance/preference';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Localized } from '@rasm/web-ui/localized';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { OverlayTooltip } from '@rasm/web-ui/overlays/tooltip';
@@ -56,8 +56,8 @@ const PageMessage = UiSchema.TaggedEnum({
     Navigated: { route: SiteRoute },
     FollowedSection: { route: SiteRoute, section: Schema.String },
     PickedEntry: { href: Schema.String },
-    RestedEntry: { visibleId: project },
-    LeftEntry: { visibleId: project },
+    RestedEntry: { current: project, visibleId: project },
+    LeftEntry: { current: project, visibleId: project },
     SelectedComposition: { project: Portfolio.Entry.fields.id, composition },
     OpenedContactSheet: { project: Portfolio.Entry.fields.id, composition },
     OpenedPicture: { project, composition, slot: Schema.Int },
@@ -138,7 +138,7 @@ const Reach = Command.make('SitePage.Reach', { args: { section: Schema.String, f
 const Rest = Command.make('SitePage.Rest', { args: { current: project, visibleId: project } }, ({ current, visibleId }) =>
     committed(() => {
         const title = current === undefined ? undefined : document.getElementById(SiteRoute.heading({ id: current }))?.getBoundingClientRect();
-        return title !== undefined && title.bottom > 0 && title.top < innerHeight ? Component.noop : PageMessage.LeftEntry({ visibleId });
+        return title !== undefined && title.bottom > 0 && title.top < innerHeight ? Component.noop : PageMessage.LeftEntry({ current, visibleId });
     }),
 );
 
@@ -192,7 +192,7 @@ const LazyAppearanceChoice = Component.lazy('AppearanceChoice', () => import('#/
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: PageModel, message: PageMessage, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: PageModel, message: PageMessage, reads: Localized.reads }).make({
     init: ($) => $.set({ route: $.props.route, selections: select({}, $.props.route), revised: null, preview: null, editor: { loaded: false, attempt: 0 }, overviewed: null, picture: undefined, pushed: false }).run(Arrive.make({ route: $.props.route })),
     head: ({ model, props }) => describe(activeDocument(model, props).portfolio, model.route, props.origin),
     subscriptions: ({ model }) => [Router.subscription(SiteRoute, model.route, (route) => PageMessage.Navigated({ route })), followedSections],
@@ -207,14 +207,9 @@ const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: Pag
             return $.run(Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), Reach.make({ section, focus: entry !== undefined && section === SiteRoute.anchor({ id: entry }) ? SiteRoute.heading({ id: entry }) : section }));
         },
         PickedEntry: ($, { href }) => $.run(Router.Retry.make({ attempt: { _tag: 'Navigate', href, replace: false, scroll: false } }).pipe(Command.asNoop)),
-        RestedEntry: ($, { visibleId }) => {
-            const { project: current } = searched($.model.route);
-            return $.run(Rest.make({ current, visibleId }));
-        },
-        LeftEntry: ($, { visibleId }) =>
-            $.model.pushed || layerOf($.model.route).open
-                ? $.model
-                : $.run(Router.replace(SiteRoute, SiteRoute.Work({ search: { project: visibleId, composition: UndefinedOr.map(visibleId, (id) => $.model.selections[id]) } }), { scroll: false }).pipe(Command.asNoop)),
+        RestedEntry: ($, entries) => $.run(Rest.make(entries)),
+        LeftEntry: ($, { current, visibleId }) =>
+            $.model.pushed || layerOf($.model.route).open || searched($.model.route).project !== current ? $.model : $.run(Router.replace(SiteRoute, SiteRoute.Work({ search: { project: visibleId, composition: UndefinedOr.map(visibleId, (id) => $.model.selections[id]) } }), { scroll: false }).pipe(Command.asNoop)),
         SelectedComposition: ($, { project: entry, composition: compositionId }) => $.run(Router.patchSearch(SiteRoute, work, { project: entry, composition: compositionId, overview: undefined }, { history: layerOf($.model.route).overviewed === null ? 'push' : 'replace' }).pipe(Command.asNoop)),
         OpenedContactSheet: ($, { project: entry, composition: compositionId }) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { project: entry, composition: compositionId, overview: 'true' }, { history: 'push' }).pipe(Command.asNoop)),
         OpenedPicture: ($, { slot, ...search }) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { ...search, picture: slots[slot] }, { history: 'push' }).pipe(Command.asNoop)),
@@ -301,7 +296,7 @@ const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: Pag
                                               Button(h, { onPress: PageMessage.OpenedEditor() }).class('button', 'button-outline').children('Continue editing'),
                                               Button(h, { onPress: PageMessage.ReturnedToPublished() }).class('button', 'button-ghost').children('Return to published'),
                                           ),
-                                WorkIndex(h, { entries: portfolio.entries, active, workHref, href: (entry) => SiteRoute.entry(entry, model.selections[entry.id]), onPick: (href) => PageMessage.PickedEntry({ href }), onRest: (visibleId) => PageMessage.RestedEntry({ visibleId }) }),
+                                WorkIndex(h, { entries: portfolio.entries, active, workHref, href: (entry) => SiteRoute.entry(entry, model.selections[entry.id]), onPick: (href) => PageMessage.PickedEntry({ href }), onRest: (visibleId) => PageMessage.RestedEntry({ current: active, visibleId }) }),
                             ),
                             main: h.div.class('site-content').children(
                                 active === undefined || portfolio.entries.some(({ id }) => id === active) ? undefined : h.p.class('missing-project', 'caption').attr('data-surface', 'panel').children('This project is not published'),

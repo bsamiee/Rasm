@@ -13,7 +13,7 @@ import { MotionValue } from '@rasm/web-motion/value';
 import { Array, Effect, Equal, MutableRef, Number, Option, Queue, Record, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard, HtmlMount, HtmlSubscription } from 'effect/ui/html';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
 import { PanZoomTransform } from '#/pan-zoom/transform';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -370,7 +370,7 @@ const PanZoomArea = Object.assign(
         message: Message,
         events: Events,
         shares: { key: Key, schema: Shared, receives: ['Centered', 'AutoPanned', 'Pinned'], value: ({ model }) => Struct.pick(model, ['transform', 'viewport']) },
-        reads: { motion: { provider: MotionPolicy, optional: true }, locale: { provider: LocaleProvider, optional: true } },
+        reads: { motion: { provider: MotionPolicy, optional: true }, ...Localized.reads },
     }).make({
         init: ({ props: { bounds, transform = PanZoomTransform.make({ center: bounds?.center ?? Point.zero, isFitted: bounds !== undefined }) } }) => ({
             transform,

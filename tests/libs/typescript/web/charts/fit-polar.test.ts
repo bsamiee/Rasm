@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { Hierarchy } from '@rasm/web-charts/hierarchy';
 import { nestedSunburst } from '@rasm/web-charts/nested-sunburst';
 import { Array, Number, Schema } from 'effect';
-import { compileScene, overlaps } from '#/fixtures/compile-scene';
+import { compileScene } from '#/fixtures/compile-scene';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -46,11 +46,10 @@ const meet = ([a, b]: readonly [readonly [number, number], readonly [number, num
 it.prop('keeps names apart, inside the plot and off the slices of others, whatever their number, length and room', { rows: Schema.Array(Slice).check(Schema.isBetweenLength(1, 16)), width: Side, height: Side, hole: Schema.Literals([0, 0.6]) }, ({ rows, width, height, hole }) => {
     const compiled = compileScene(slices(rows, { hole }), { width, height });
     const { arcs, centerX, centerY, radius } = circleOf(compiled);
-    const { names } = compiled;
 
-    names.forEach((name, index) => {
+    assert.deepStrictEqual(compiled.overlaps, []);
+    compiled.names.forEach((name) => {
         assert.isTrue([name.left, name.right].every((x) => isWithin(width, x)) && [name.top, name.bottom].every((y) => isWithin(height, y)), `${name.text} leaves the plot`);
-        names.slice(index + 1).forEach((other) => assert.isFalse(overlaps(name, other), `${name.text} meets ${other.text}`));
         const nearest = Math.hypot(Number.max(0, Number.max(name.left - centerX, centerX - name.right)), Number.max(0, Number.max(name.top - centerY, centerY - name.bottom)));
         const farthest = Math.hypot(Number.max(Math.abs(name.left - centerX), Math.abs(name.right - centerX)), Number.max(Math.abs(name.top - centerY), Math.abs(name.bottom - centerY)));
         assert.isTrue(farthest <= radius + 0.5 || nearest >= radius - 0.5, `${name.text} lies across the rim`);

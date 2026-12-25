@@ -7,15 +7,15 @@ import { Command, Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { RotateCcw } from 'lucide';
 import { ThemeDocument } from '#/appearance/theme-document';
-import { decorate } from '#/decorate';
 import { Icon } from '#/display/icon';
 import { InputColor } from '#/input/color';
 import { InputCombobox } from '#/input/combobox';
 import { InputSelect } from '#/input/select';
 import { InputSlider } from '#/input/slider';
 import { InputText } from '#/input/text';
-import { LocaleProvider } from '#/localization';
+import { Localized } from '#/localized';
 import { OverlayPopover } from '#/overlays/popover';
+import { Part } from '#/part';
 import { Theme } from '#/theme';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -218,7 +218,7 @@ const ThemeEditor = Html.component({
     model: Schema.Struct({ history: UndoHistory.of(ThemeDocument), missing: Families, suggestedFonts: Families, listing: Schema.Literals(['unavailable', 'offered', 'listed', 'refused']) }),
     message: Message,
     events: Events,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
+    reads: Localized.reads,
     slots: ['preview'],
 }).make({
     init: ({ props }) => ({ history: UndoHistory.start(props.value), missing: [], suggestedFonts: [], listing: 'unavailable' }),
@@ -249,11 +249,11 @@ const ThemeEditor = Html.component({
         const describeField = (path: readonly string[], label: string) => ({
             key: path.join('-'),
             label,
-            trailing: Option.isNone(getRule(present.rules, path)) ? undefined : decorate(h.button.attrs({ type: 'button', 'aria-label': text.reset({ field: label }) }).on('click', Message.Edited({ path })), 'button', { size: 's', variant: 'ghost', shape: 'square' }).children(Icon(h, RotateCcw)),
+            trailing: Option.isNone(getRule(present.rules, path)) ? undefined : Part(h.button.attrs({ type: 'button', 'aria-label': text.reset({ field: label }) }).on('click', Message.Edited({ path })), 'button', { size: 's', variant: 'ghost', shape: 'square' }).children(Icon(h, RotateCcw)),
         });
-        const group = <const Rows extends View.Children<typeof Message.Type, never>>(legend: string, rows: Rows) => decorate(h.fieldset.key(legend), 'stack').children(h.legend(legend), rows);
+        const group = <const Rows extends View.Children<typeof Message.Type, never>>(legend: string, rows: Rows) => Part(h.fieldset.key(legend), 'stack').children(h.legend(legend), rows);
         const colorValues = { accent: resolved?.color.tones.accent, light: resolved?.color.canvas.light, dark: resolved?.color.canvas.dark };
-        return decorate(h.form, 'stack')
+        return Part(h.form, 'stack')
             .on('submit', Message.SaveRequested(), { preventDefault: true })
             .children(
                 InputText(h, { key: 'name', label: text.name, required: true, value: present.name, onUpdate: (name) => Message.Renamed({ name }), onCommit: () => Message.EditCommitted() }),
@@ -272,11 +272,11 @@ const ThemeEditor = Html.component({
                         const { trailing, ...field } = describeField(path, text[key]);
                         const color = colorValues[key] ?? null;
                         const swatch = h.span.attrs({ class: 'part-swatch', 'aria-hidden': 'true' }).style({ '--swatch': color?.toCss() });
-                        return decorate(h.div.key(field.key), 'stack', { axis: 'inline' }).children(
+                        return Part(h.div.key(field.key), 'stack', { axis: 'inline' }).children(
                             OverlayPopover(h, {
                                 key: field.key,
                                 title: field.label,
-                                trigger: decorate(h.button.attr('type', 'button'), 'button').children(swatch, field.label),
+                                trigger: Part(h.button.attr('type', 'button'), 'button').children(swatch, field.label),
                                 children: () => InputColor(h, { ...field, labelHidden: true, gamuts: ['P3', 'sRGB'], value: color, onUpdate: (next) => Message.Edited({ path, value: next.toCss() }), onCommit: () => Message.EditCommitted() }),
                             }),
                             trailing,
@@ -311,7 +311,7 @@ const ThemeEditor = Html.component({
                             onCommit: editFamilies,
                         });
                     }),
-                    listing === 'offered' ? decorate(h.button.key('list').attr('type', 'button').on('click', Message.FontsRequested()), 'button', { variant: 'ghost' }).children(text.listFonts) : undefined,
+                    listing === 'offered' ? Part(h.button.key('list').attr('type', 'button').on('click', Message.FontsRequested()), 'button', { variant: 'ghost' }).children(text.listFonts) : undefined,
                     listing === 'refused' ? h.p.key('refused').attr('role', 'status').children(text.fontsRefused) : undefined,
                 ]),
                 Option.isNone(theme) ? h.p.attr('role', 'alert').children(text.unresolvable) : undefined,
@@ -319,11 +319,11 @@ const ThemeEditor = Html.component({
                     .attrs({ id: h.id('preview'), 'aria-label': text.preview })
                     .onMount(Preview({ documents, id: present.id, site }))
                     .children(h.slots.preview),
-                decorate(h.div, 'stack', { axis: 'inline' }).children(
-                    decorate(h.button.attr('type', 'button').disabled(!Array.isReadonlyArrayNonEmpty(past)).on('click', Message.Undone()), 'button').children(text.undo),
-                    decorate(h.button.attr('type', 'button').disabled(!Array.isReadonlyArrayNonEmpty(future)).on('click', Message.Redone()), 'button').children(text.redo),
-                    decorate(h.button.attr('type', 'button').disabled(Equal.equals(present, value)).on('click', Message.Discarded()), 'button', { variant: 'ghost' }).children(text.discard),
-                    decorate(h.button.attr('type', 'submit').disabled(Option.isNone(theme)), 'button', { variant: 'solid', tone: 'accent' }).children(text.save),
+                Part(h.div, 'stack', { axis: 'inline' }).children(
+                    Part(h.button.attr('type', 'button').disabled(!Array.isReadonlyArrayNonEmpty(past)).on('click', Message.Undone()), 'button').children(text.undo),
+                    Part(h.button.attr('type', 'button').disabled(!Array.isReadonlyArrayNonEmpty(future)).on('click', Message.Redone()), 'button').children(text.redo),
+                    Part(h.button.attr('type', 'button').disabled(Equal.equals(present, value)).on('click', Message.Discarded()), 'button', { variant: 'ghost' }).children(text.discard),
+                    Part(h.button.attr('type', 'submit').disabled(Option.isNone(theme)), 'button', { variant: 'solid', tone: 'accent' }).children(text.save),
                 ),
             );
     },

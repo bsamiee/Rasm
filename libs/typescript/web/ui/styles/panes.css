@@ -150,5 +150,7 @@
 
     .part-Workbench-body > .part-Tabs-panel:not([hidden]) { block-size: 100%; }
 
+    .part-Workbench-body > .part-Tabs-panel[inert] { position: absolute; inset-block-start: 0; inset-inline: 0; }
+
     .part-Workbench-empty { display: grid; place-items: center; block-size: 100%; padding: var(--space-m); color: var(--color-muted); text-align: center; }
 }
