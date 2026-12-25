@@ -60,7 +60,7 @@ const gathered = (shaders: readonly { readonly unit: string; readonly findings: 
         .map(({ text, unit, stopped }) => `${text}stops ${stopped > 1 ? `${stopped} shaders` : unit}\n`);
 
 const analysis = Effect.fnUntraced(function* (root: string) {
-    const { xcrun, seat, remember, compile, analyze: check } = yield* MetalCompiler(root);
+    const { xcrun, seat, remember, compile, analyze } = yield* MetalCompiler(root);
     const inspected = Effect.fnUntraced(function* (unit: string, instructions: number, at: string) {
         const air = yield* xcrun(['metal-opt', '-S', at, '-o', '-']);
         const counted = yield* xcrun(['metal-opt', ...Air.counting], { stdin: Stream.encodeText(Stream.make(Air.native(air.stdout))) });
@@ -83,7 +83,7 @@ const analysis = Effect.fnUntraced(function* (root: string) {
         const read = Effect.gen(function* () {
             const counted = yield* remember(hashObject([INSPECTION, instructions, unit, hashFile(compiled.at)]), () => seat(inspected(unit, instructions, compiled.at)));
             const refused = yield* decodeFindings(counted.text);
-            return refused.length > 0 ? refused : diagnosed(root, unit, yield* check(unit, words)).filter(({ key }) => NxWorkspace.isContained(key.split(':', 1).join('')));
+            return refused.length > 0 ? refused : diagnosed(root, unit, yield* analyze(unit, words)).filter(({ key }) => NxWorkspace.isContained(key.split(':', 1).join('')));
         });
         const refused = diagnosed(root, unit, compiled);
         return { ...shader, reused: compiled.reused, findings: refused.length > 0 ? refused : yield* read };
