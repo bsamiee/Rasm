@@ -66,6 +66,7 @@
         "@types/node": "catalog:",
         "effect": "catalog:",
         "miniflare": "catalog:",
+        "resvg-napi": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
@@ -86,6 +87,7 @@
         "@rasm/telemetry": "workspace:^",
         "effect": "catalog:peers",
         "miniflare": "catalog:peers",
+        "resvg-napi": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
@@ -135,6 +137,9 @@
             "optional": true
         },
         "miniflare": {
+            "optional": true
+        },
+        "resvg-napi": {
             "optional": true
         },
         "vite": {

@@ -107,8 +107,8 @@ const SCRIPTS = {
 
 const drawIcons = Effect.fnUntraced(function* (root: string, { icons, action }: BuildManifest) {
     const [{ chromeIcons }, { IconFamily }, { Resvg }, { IconTheme }] = yield* Effect.promise(() => Promise.all([import('@rasm/iconography/platforms/chrome'), import('@rasm/iconography/family'), import('@rasm/iconography/rendering/resvg.node'), import('@rasm/iconography/rendering/theme')]));
-    const [icon, { config }] = yield* Effect.all([IconFamily.fromDirectory(join(root, ICONS), 'mark'), FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, PACKAGE))).pipe(Effect.flatMap(decodePackageBrand))], { concurrency: 'unbounded' });
-    const theme = yield* Schema.decodeEffect(IconTheme)({ color: config.brand });
+    const [icon, { config }] = yield* Effect.all([IconFamily.load(join(root, ICONS, 'mark.svg')), FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, PACKAGE))).pipe(Effect.flatMap(decodePackageBrand))], { concurrency: 'unbounded' });
+    const theme = yield* Schema.decodeEffect(IconTheme.Input)(config.brand);
     const files = yield* chromeIcons(icon, { icons, action: action?.default_icon, theme }).pipe(Effect.provide(Resvg.layer()));
     return Record.toEntries(files).map(([fileName, source]) => ({ type: 'asset', fileName, source }) satisfies Rolldown.EmittedAsset);
 });

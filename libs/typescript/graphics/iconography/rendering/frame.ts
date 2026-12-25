@@ -14,8 +14,10 @@ const Surface = { background: Schema.optionalKey(Color.FromInput), snap: Schema.
 const Frames = Schema.TaggedUnion({
     Intrinsic: Surface,
     PixelGrid: { ...Surface, width: Pixels },
+    Square: { ...Surface, width: Pixels },
     OpticalPad: { ...Surface, width: Pixels, padding: Padding },
     Contain: { ...Surface, width: Pixels, height: Pixels, padding: Padding.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))) },
+    Region: { ...Surface, width: Pixels, box: Schema.optionalKey(Box.NonEmpty) },
     Inscribed: { ...Surface, width: Pixels, radius: Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(1 / 2)) },
 });
 
@@ -43,11 +45,24 @@ const Frame = Object.assign(Frames, {
                     },
                 };
             },
+            Square: ({ width }) => ({ artwork: width, place: fitted(width) }),
+            Region: ({ width, box }) => ({
+                artwork: box === undefined ? width : Number.POSITIVE_INFINITY,
+                place: ({ viewBox: whole }: Canvas) => {
+                    const viewBox = box ?? whole;
+                    return Result.succeed({ viewBox, size: { width, height: Math.max(1, Math.round((width * viewBox.height) / viewBox.width)) } });
+                },
+            }),
             Inscribed: ({ width, radius }) => ({ artwork: 2 * radius * width, place: balanced(width, (metrics) => metrics.radius / radius) }),
         }),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const fitted =
+    (width: number): Layout['place'] =>
+    (canvas, ink) =>
+        Frame.layout(canvas.size.width === canvas.size.height ? Frames.cases.PixelGrid.make({ width }) : Frames.cases.Contain.make({ width, height: width })).place(canvas, ink);
 
 const square = (side: number): Box['size'] => ({ width: side, height: side });
 

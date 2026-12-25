@@ -1,5 +1,7 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
+import { Color } from '@rasm/color/color';
+import { AdaptiveColor } from '@rasm/color/theme/adaptive';
 import { Icns } from '@rasm/iconography/containers/icns';
 import { Ico } from '@rasm/iconography/containers/ico';
 import { IconFamily } from '@rasm/iconography/family';
@@ -8,9 +10,8 @@ import { Ink } from '@rasm/iconography/rendering/ink';
 import { Renderer } from '@rasm/iconography/rendering/renderer';
 import { Resvg } from '@rasm/iconography/rendering/resvg.node';
 import { IconTheme } from '@rasm/iconography/rendering/theme';
-import { Master } from '@rasm/iconography/source/master';
-import { Box } from '@rasm/vector/primitives/box';
-import { Effect, Layer, Option, Schema, Struct } from 'effect';
+import { sampleFont } from '@rasm/testing/sample-font';
+import { Effect, FileSystem, Layer, Option, Path, Schema, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { decode } from 'fast-png';
 import { parse } from 'postcss';
@@ -18,51 +19,66 @@ import { parse } from 'postcss';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const theme = Schema.decodeSync(IconTheme)({ color: '#112233' });
-const dark = Schema.decodeSync(IconTheme)({ color: '#ffffff' });
-const iconOf = (content: string, attributes = 'viewBox="0 0 24 24"') => Master.parse(`<svg xmlns="http://www.w3.org/2000/svg" ${attributes}>${content}</svg>`).pipe(Effect.map((master) => IconFamily.of(master)));
+const adaptive = Schema.decodeSync(IconTheme)({ color: { light: '#112233', dark: '#ffffff' } });
+const iconOf = (content: string, attributes = 'viewBox="0 0 24 24"') => Effect.fromResult(IconFamily.parse(`<svg xmlns="http://www.w3.org/2000/svg" ${attributes}>${content}</svg>`));
+const P3_RED = Color.of(Color.gamuts.P3.space, [1, 0, 0]);
+const Side = Schema.Int.check(Schema.isBetween({ minimum: 4, maximum: 400 }));
+const Offset = Schema.Int.check(Schema.isBetween({ minimum: -100, maximum: 100 }));
+const INK = [0x11, 0x22, 0x33, 0xff];
+const WHITE = [0xff, 0xff, 0xff, 0xff];
+const CLEAR = [0, 0, 0, 0];
+const ROUNDINGS = 6;
 const half = iconOf('<rect width="12" height="24" fill="currentColor"/>');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Layer.provide(Resvg.layer(), layer))('Resvg', (suite) => {
-    suite.effect.each([
-        { content: 'painted ink', svg: '<rect x="4" y="6" width="10" height="8"/>', extent: Option.some(Box.make({ x: 4, y: 6, width: 10, height: 8 })) },
-        { content: 'an empty drawing', svg: '', extent: Option.none() },
-    ])(
-        'measures $content',
-        Effect.fnUntraced(function* ({ svg, extent }) {
-            assert.deepStrictEqual(yield* (yield* Renderer).measure(yield* iconOf(svg)), extent);
-        }),
-    );
-
-    suite.effect.each([
-        { background: '#ffffff', rects: 2 },
-        { background: '#ffffff00', rects: 1 },
-    ])(
-        'draws $rects rectangles over a background of $background',
-        Effect.fnUntraced(function* ({ background, rects }) {
-            const frame = yield* Schema.decodeEffect(Frame)({ _tag: 'Contain', width: 32, height: 32, background });
-            const { root } = yield* (yield* Renderer).svg(yield* half, { frame });
-            assert.lengthOf(
-                Master.descendants(root).filter(({ localName }) => localName === 'rect'),
-                rects,
-            );
+it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
+    suite.effect.prop(
+        'measures a drawing in units of its viewBox, at any size and alignment it states',
+        { x: Offset, y: Offset, width: Side, height: Side, scale: Side, alignment: Schema.Literals(['none', 'xMinYMax meet', 'xMidYMid slice']) },
+        Effect.fnUntraced(function* ({ x, y, width, height, scale, alignment }) {
+            const icon = yield* iconOf(`<rect x="${x + width / 4}" y="${y}" width="${width / 2}" height="${height / 4}"/>`, `viewBox="${x} ${y} ${width} ${height}" width="${scale}" height="24" preserveAspectRatio="${alignment}"`);
+            const measured = yield* Effect.flatMap((yield* Renderer).measure(icon), Effect.fromOption);
+            const stated = { x: x + width / 4, y, width: width / 2, height: height / 4 };
+            const { roundoff } = yield* (yield* Renderer).ink(icon);
+            const slack = ROUNDINGS * roundoff * Math.max(1, width / scale, height / 24);
+            Struct.keys(stated).forEach((key) => assert.approximately(measured[key], stated[key], slack, key));
         }),
     );
 
     suite.effect(
-        'holds the styles of both schemes in an adaptive SVG',
+        'measures nothing in an empty drawing',
         Effect.fnUntraced(function* () {
-            const { root } = yield* (yield* Renderer).svg(yield* half, { theme, dark });
-            assert.deepStrictEqual(
-                Master.descendants(root)
-                    .filter(({ localName }) => localName === 'style')
-                    .flatMap((element) => parse(Xml.text(element)).nodes)
-                    .flatMap((rule) => (rule.type === 'rule' ? rule.nodes.filter((node) => node.type === 'decl').map(({ prop, value }) => [rule.selector, prop, value]) : [])),
-                [
-                    ['svg:root', 'color-scheme', 'light dark'],
-                    ['svg', 'color', 'light-dark(rgba(17, 34, 51), rgba(255, 255, 255))'],
-                ],
+            assert.deepStrictEqual(yield* (yield* Renderer).measure(yield* iconOf('')), Option.none());
+        }),
+    );
+
+    suite.effect.each([
+        { drawing: 'light where a theme of two modes is asked for none', rendition: { theme: adaptive }, background: undefined, pixels: [INK, CLEAR] },
+        { drawing: 'in the mode asked for', rendition: { theme: adaptive, mode: 'dark' }, background: undefined, pixels: [WHITE, CLEAR] },
+        { drawing: 'over its background', rendition: { theme }, background: '#ffffff', pixels: [INK, WHITE] },
+        { drawing: 'alone where its background is clear', rendition: { theme }, background: '#ffffff00', pixels: [INK, CLEAR] },
+    ] as const)(
+        'draws a mark on the left half $drawing',
+        Effect.fnUntraced(function* ({ rendition, background, pixels }) {
+            const frame = yield* Schema.decodeEffect(Frame)({ _tag: 'PixelGrid', width: 2, ...(background !== undefined && { background }) });
+            const { data } = yield* (yield* Renderer).bitmap(yield* half, { ...rendition, frame });
+            assert.deepStrictEqual([...data], [...pixels, ...pixels].flat());
+        }),
+    );
+
+    suite.effect.each([
+        { colors: 'of two modes', drawing: adaptive, mode: undefined, held: ['svg:root{color-scheme:light dark}', 'svg{color:light-dark(rgba(17, 34, 51), rgba(255, 255, 255))}'] },
+        { colors: 'beyond sRGB in one mode', drawing: IconTheme.of(P3_RED), mode: undefined, held: ['@media (color-gamut:p3){svg{color:color(display-p3 1 0 0)}}'] },
+        { colors: 'beyond sRGB in the mode asked for', drawing: IconTheme.of(AdaptiveColor.of(Color.white, P3_RED)), mode: 'dark', held: ['@media (color-gamut:p3){svg{color:color(display-p3 1 0 0)}}'] },
+    ] as const)(
+        'keeps colors $colors in the styles of an SVG',
+        Effect.fnUntraced(function* ({ drawing, mode, held }) {
+            const drawn = yield* (yield* Renderer).svg(yield* half, { theme: drawing, ...(mode !== undefined && { mode }) });
+            const styles = drawn.elements().filter(({ localName }) => localName === 'style');
+            assert.includeMembers(
+                styles.flatMap((element) => parse(Xml.text(element)).nodes.map(String)),
+                [...held],
             );
         }),
     );
@@ -80,10 +96,10 @@ it.layer(Layer.provide(Resvg.layer(), layer))('Resvg', (suite) => {
     );
 
     suite.effect.each([96, 300])(
-        'renders one inch at %d DPI',
+        'renders one inch at %d DPI, and states that resolution',
         Effect.fnUntraced(function* (dpi) {
             const png = decode(yield* (yield* Renderer).png(yield* iconOf('<rect width="24" height="24" fill="currentColor"/>', 'width="1in" height="1in" viewBox="0 0 24 24"'), { theme, dpi }), { checkCrc: true });
-            assert.deepStrictEqual([png.width, png.height, ...png.data.subarray(0, 4)], [dpi, dpi, 0x11, 0x22, 0x33, 0xff]);
+            assert.deepStrictEqual([png.width, png.height, png.resolution, ...png.data.subarray(0, 4)], [dpi, dpi, { x: Math.round(dpi / 0.0254), y: Math.round(dpi / 0.0254), unit: 1 }, ...INK]);
         }),
     );
 
@@ -111,6 +127,8 @@ it.layer(Layer.provide(Resvg.layer(), layer))('Resvg', (suite) => {
                     '<defs><linearGradient id="g"><stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient></defs>',
                     '<rect width="4" height="4" fill="#000000"/>',
                     '<rect width="4" height="4" fill="#000001"/>',
+                    '<rect width="4" height="4" fill="#000080"/>',
+                    '<rect width="4" height="4" fill="#010080"/>',
                     '<rect width="4" height="4" fill="currentColor"/>',
                     '<rect width="4" height="4" fill="currentColor" class="accent"/>',
                     '<rect width="4" height="4" fill="url(#g)"/>',
@@ -120,7 +138,7 @@ it.layer(Layer.provide(Resvg.layer(), layer))('Resvg', (suite) => {
             const { layers } = yield* (yield* Renderer).ink(icon);
             assert.deepStrictEqual(
                 layers.map(({ paint }) => Ink.Paint.match(paint, { Fixed: ({ color }) => color.toHex(), Current: () => 'current', Part: ({ name }) => name, Server: ({ kind }) => kind })),
-                ['#000000', '#000001', 'current', 'accent', 'linearGradient'],
+                ['#000000', '#000001', '#000080', '#010080', 'current', 'accent', 'linearGradient'],
             );
         }),
     );
@@ -150,6 +168,46 @@ it.layer(Layer.provide(Resvg.layer(), layer))('Resvg', (suite) => {
         Effect.fnUntraced(function* ({ variant, svg }) {
             const error = yield* Effect.flip((yield* Renderer).ink(yield* iconOf(svg)));
             assert.deepStrictEqual(error.reason, { _tag: 'Unsupported', format: 'svg', variant });
+        }),
+    );
+
+    suite.effect.each(['bytes', 'a file', 'a folder'])(
+        'draws text from a font given as %s, and names the family it lacks without one',
+        Effect.fnUntraced(function* (source) {
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const folder = yield* fs.makeTempDirectoryScoped();
+            const file = path.join(folder, 'probe.otf');
+            yield* fs.writeFile(file, sampleFont({}));
+            const fonts = { bytes: sampleFont({}), 'a file': file, 'a folder': { folder } }[source] ?? file;
+            const icon = yield* iconOf('<text x="2" y="20" font-family="Sample" font-size="20">A</text>');
+            const inkOf = Renderer.use((renderer) => renderer.ink(icon));
+            const ink = yield* Effect.provide(inkOf, Resvg.layer({ fonts: [fonts] }));
+            const bounds = Option.getOrThrow(ink.outline().bounds());
+            const stated = { x: 2, y: 6, width: 10, height: 14 };
+            Struct.keys(stated).forEach((key) => assert.approximately(bounds[key], stated[key], ROUNDINGS * ink.roundoff, key));
+            assert.deepStrictEqual(
+                ink.layers.map(({ _tag }) => _tag),
+                ['Text'],
+            );
+            assert.deepStrictEqual((yield* Effect.flip(inkOf)).reason, { _tag: 'Missing', names: ['Sample'] });
+        }),
+    );
+
+    suite.effect.each([-72, 0])(
+        'names a rendition of %d DPI in place of ignoring it',
+        Effect.fnUntraced(function* (dpi) {
+            const refused = yield* Effect.flip((yield* Renderer).png(yield* half, { dpi }));
+            assert.deepStrictEqual(refused.reason, { _tag: 'Attribute', name: 'rendition' });
+        }),
+    );
+
+    suite.effect(
+        'refuses an image of more pixels than its layer allows',
+        Effect.fnUntraced(function* () {
+            const icon = yield* half;
+            const drawnAt = (width: number) => Renderer.use((renderer) => renderer.png(icon, { frame: Frame.cases.PixelGrid.make({ width }) })).pipe(Effect.provide(Resvg.layer({ maxPixels: 32 * 32 })));
+            assert.strictEqual(decode(yield* drawnAt(32)).width, 32);
+            assert.strictEqual((yield* Effect.flip(drawnAt(33))).reason._tag, 'Render');
         }),
     );
 });

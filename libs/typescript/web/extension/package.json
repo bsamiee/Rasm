@@ -44,6 +44,7 @@
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
+        "resvg-napi": "catalog:",
         "sharp": "catalog:",
         "vite": "catalog:"
     },
@@ -54,6 +55,7 @@
         "@rasm/vite": "workspace:^",
         "@types/chrome": "catalog:peers",
         "effect": "catalog:peers",
+        "resvg-napi": "catalog:peers",
         "sharp": "catalog:peers",
         "vite": "catalog:peers"
     },
@@ -74,6 +76,9 @@
             "optional": true
         },
         "sharp": {
+            "optional": true
+        },
+        "resvg-napi": {
             "optional": true
         },
         "vite": {

@@ -33,6 +33,7 @@
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:",
+        "resvg-napi": "catalog:",
         "which": "catalog:"
     },
     "devDependencies": {

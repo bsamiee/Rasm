@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { IconComposer } from '@rasm/iconography/containers/icon-composer';
 import { Effect, Record, Schema } from 'effect';
 
@@ -27,9 +28,9 @@ export default (stated: unknown) => {
             make: ({ folder }: { readonly folder: string }) =>
                 Effect.promise(() => Promise.all([import('@rasm/iconography/family'), import('@rasm/iconography/rendering/resvg.node')])).pipe(
                     Effect.flatMap(([{ IconFamily }, { Resvg }]) =>
-                        IconFamily.fromDirectory(folder, stem).pipe(
-                            Effect.flatMap((icon) => IconComposer.build(icon, options)),
-                            Effect.flatMap((composed) => composed.files()),
+                        IconFamily.load(join(folder, `${stem}.svg`)).pipe(
+                            Effect.flatMap((icon) => IconComposer.create(icon, options)),
+                            Effect.map((composed) => composed.files()),
                             Effect.provide(Resvg.layer()),
                         ),
                     ),

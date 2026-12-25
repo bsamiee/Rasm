@@ -10,6 +10,7 @@ import type { Master } from '#/source/master';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const ARC_TOLERANCE = 0.1;
 const FILL_RULES = { nonZero: 'nonzero', evenOdd: 'evenodd' } as const satisfies Record<usvg.FillRule, typeof Path.FillRule.Type>;
 const JOINS: Partial<Record<usvg.LineJoin, (stroke: { readonly limit: number }) => typeof Path.Join.Type>> = { miter: Path.Join.cases.Miter.make, round: () => Path.Join.cases.Round.make({}), bevel: () => Path.Join.cases.Bevel.make({}) };
 const ORDER = { fillAndStroke: ['fill', 'stroke'], strokeAndFill: ['stroke', 'fill'] } as const satisfies Record<usvg.PaintOrder, readonly ('fill' | 'stroke')[]>;
@@ -17,18 +18,17 @@ const ORDER = { fillAndStroke: ['fill', 'stroke'], strokeAndFill: ['stroke', 'fi
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Layers = Result.Result<readonly (typeof Ink.Layer.Type)[], IconographyError>;
-type Scope = { readonly chain: readonly Transform[]; readonly opacity: number; readonly clips: readonly Region[]; readonly surface: 'Fill' | 'Text'; readonly paint: (paint: usvg.Color | Exclude<usvg.Paint['type'], 'color'>) => typeof Ink.Paint.Type; readonly subject: string };
+type Scope = { readonly chain: readonly Transform[]; readonly opacity: number; readonly clips: readonly Region[]; readonly surface: 'Fill' | 'Text'; readonly colored: (color: usvg.Color) => typeof Ink.Paint.Type; readonly subject: string };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inkFromUsvg = (tree: usvg.Tree, master: Master, paint: Scope['paint']): Result.Result<Ink, IconographyError> => {
+const inkFromUsvg = (tree: usvg.Tree, master: Master, colored: Scope['colored']): Result.Result<Ink, IconographyError> => {
     using size = tree.size();
     using root = tree.root();
-    return Transform.viewport(master.viewBox, { width: size.width(), height: size.height() }, Option.getOrUndefined(master.preserveAspectRatio)).pipe(
-        Option.flatMap((viewport) => viewport.inverse()),
+    return master.design({ width: size.width(), height: size.height() }).pipe(
         Result.fromOption(() => IconographyError.of({ _tag: 'Render' }, master.subject)),
-        Result.flatMap((design) => groupLayers(root, { chain: [design], opacity: 1, clips: [], surface: 'Fill', paint, subject: master.subject })),
-        Result.map((layers) => Ink.make({ canvas: master.viewBox, layers })),
+        Result.flatMap((design) => groupLayers(root, { chain: [design], opacity: 1, clips: [], surface: 'Fill', colored, subject: master.subject })),
+        Result.map((layers) => Ink.make({ canvas: master.viewBox, layers, tolerance: ARC_TOLERANCE })),
     );
 };
 
@@ -75,7 +75,7 @@ const pathLayers = (path: usvg.Path, scope: Scope): Layers => {
     const chain = [transformOf(resources.use(path.absTransform())), ...scope.chain];
     const local = Path.fromCommands(path.data().map(commandOf));
     const place = (geometry: Path) => geometry.map((point) => chain.reduce((placed, matrix) => matrix.apply(placed), point));
-    const painted = ({ paint, opacity }: usvg.Fill | usvg.Stroke) => ({ paint: scope.paint(paint.type === 'color' ? paint.value : resources.adopt(paint.type, () => paint.value.dispose())), opacity: opacity * scope.opacity });
+    const painted = ({ paint, opacity }: usvg.Fill | usvg.Stroke) => ({ paint: paint.type === 'color' ? scope.colored(paint.value) : Ink.Paint.cases.Server.make({ kind: resources.adopt(paint.type, () => paint.value.dispose()) }), opacity: opacity * scope.opacity });
     const surface = (region: Region, style: usvg.Fill | usvg.Stroke) => Ink.Layer.cases[scope.surface].make({ region: Array.match(scope.clips, { onEmpty: () => region, onNonEmpty: (all) => region.combine(all, 'intersection') }), ...painted(style) });
     const uniform = scope.surface === 'Fill' && scope.clips.length === 0 ? Option.all(chain.map(uniformScale)).pipe(Option.map(Number.multiplyAll)) : Option.none();
     const stroked = (style: usvg.Stroke) =>

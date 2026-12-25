@@ -261,7 +261,7 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [21]   | `dominantColors`                            | Colors of a dropped image                    | Second pass over the pixels                                     |
 |  [22]   | `Pigment.recipe`                            | Mixing a paint                               | Extra solver steps                                              |
 |  [23]   | `ColorScheme.derive`, `material`            | Start of a terminal or extension page        | Contrast solved per color                                       |
-|  [24]   | `SpriteSheet.build`, `renderer.png`         | Icon builds                                  | Symbol drawn twice, or a renderer opened per symbol             |
+|  [24]   | `SpriteSheet.create`, `renderer.png`        | Icon builds                                  | Symbol drawn twice, or a renderer opened per symbol             |
 |  [25]   | `Path.Svg`, `path.flatten`                  | Opening and drawing a plan                   | Command parsed twice, or allocation per segment                 |
 |  [26]   | `Path.morph frame`                          | Each frame of a chart in motion              | Paths matched again per frame                                   |
 |  [27]   | `marks.nearest`                             | Each pointer move over a chart               | Marks measured past the nearest                                 |

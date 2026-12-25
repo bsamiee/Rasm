@@ -4,7 +4,7 @@ import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
-import { Function, Match, Option, Result, Schema, Struct } from 'effect';
+import { Effect, Function, Match, Option, Result, Schema, Struct } from 'effect';
 import type { Xml } from 'effect/encoding';
 import { IconTheme } from '#/rendering/theme';
 
@@ -16,11 +16,15 @@ const Paint = Schema.TaggedUnion({ Current: {}, Part: { name: IconTheme.PartName
 
 const Layer = Schema.TaggedUnion({ Fill: { region: Region, paint: Paint, opacity: Unit }, Stroke: { path: Path, stroke: Stroke, paint: Paint, opacity: Unit }, Text: { region: Region, paint: Paint, opacity: Unit } });
 
-class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ canvas: Box.NonEmpty, layers: Schema.Array(Layer) }) {
+class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ canvas: Box.NonEmpty, layers: Schema.Array(Layer), tolerance: Box.Extent.pipe(Schema.withConstructorDefault(Effect.succeed(0))) }) {
     static readonly Paint = Paint;
     static readonly Layer = Layer;
     static readonly Metrics = Schema.Struct({ bounds: Box, centroid: Point, radius: Box.Extent });
     static readonly regionOf = Layer.match({ Fill: ({ region }) => region, Text: ({ region }) => region, Stroke: ({ path, stroke }) => stroke.outline(path) });
+
+    get roundoff(): number {
+        return Path.Tolerance.binary32(this.canvas.magnitude);
+    }
 
     outline(): Region {
         return outlined(this);
@@ -49,7 +53,7 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ 
 
 const outlined = Function.memoize((ink: Ink): Region => Region.unionAll(ink.layers.map((layer) => Ink.regionOf(layer))));
 
-const strokesMapped = (ink: Ink, f: (layer: typeof Layer.cases.Stroke.Type) => typeof Layer.Type): Ink => Ink.make({ canvas: ink.canvas, layers: ink.layers.map((layer) => (Layer.guards.Stroke(layer) ? f(layer) : layer)) });
+const strokesMapped = (ink: Ink, f: (layer: typeof Layer.cases.Stroke.Type) => typeof Layer.Type): Ink => Ink.make({ ...ink, layers: ink.layers.map((layer) => (Layer.guards.Stroke(layer) ? f(layer) : layer)) });
 
 const painted = (property: 'fill' | 'stroke', paint: typeof Paint.Type): Record<string, string> => ({ [property]: paint._tag === 'Fixed' ? IconTheme.toRgba(paint.color) : 'currentColor', ...(paint._tag === 'Part' && { class: paint.name }) });
 

@@ -1,4 +1,5 @@
 import { Color } from '@rasm/color/color';
+import { AdaptiveColor } from '@rasm/color/theme/adaptive';
 import { Stroke } from '@rasm/vector/painting/stroke';
 import { Point } from '@rasm/vector/primitives/point';
 import { Array, Effect, Equal, Filter, Match, Option, Record, Result, Schema, SchemaGetter, SchemaTransformation, Struct, UndefinedOr } from 'effect';
@@ -12,15 +13,13 @@ import { Master } from '#/source/master';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DOCUMENT = 'icon.json';
-const ENCODER = new TextEncoder();
-const DECODER = new TextDecoder('utf-8', { fatal: true });
 const SPACES = { srgb: Color.gamuts.sRGB.space, 'display-p3': Color.gamuts.P3.space, 'extended-srgb': Color.gamuts.sRGB.space };
 const SHAPES = { circles: ['watchOS'], squares: ['iOS', 'macOS'] } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Weight = Schema.Finite.check(Schema.isGreaterThan(0));
-const Options = Schema.Struct({ extent: Weight, stroke: Weight, ...Struct.Record(['theme', 'dark'], Schema.optionalKey(IconTheme)), ...Struct.Record(['background', 'darkBackground'], Schema.optionalKey(Color.FromInput)) });
+const Options = Schema.Struct({ extent: Weight, stroke: Weight, theme: Schema.optionalKey(IconTheme.Input), background: Schema.optionalKey(AdaptiveColor.Input) });
 const Alpha = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const DocumentColor = Schema.Union([
     Schema.TemplateLiteralParser([Schema.Literals(Struct.keys(SPACES)), ':', Schema.Finite, ',', Schema.Finite, ',', Schema.Finite, ',', Alpha]).pipe(
@@ -35,7 +34,7 @@ const DocumentColor = Schema.Union([
                         Match.orElse(() => 'extended-srgb' as const),
                     );
                     const [red, green, blue] = color.to(SPACES[spelling]).coords;
-                    return [spelling, ':', red ?? 0, ',', green ?? 0, ',', blue ?? 0, ',', color.alpha ?? 1] as const;
+                    return [spelling, ':', red ?? 0, ',', green ?? 0, ',', blue ?? 0, ',', color.alpha ?? 0] as const;
                 },
             }),
         ),
@@ -81,8 +80,9 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
     static readonly Color = DocumentColor;
     static readonly Options = Options;
 
-    static readonly build = Effect.fn('IconComposer.build')(function* (icon: IconFamily, { extent, stroke, theme, dark, background, darkBackground }: typeof Options.Type) {
+    static readonly create = Effect.fn('IconComposer.create')(function* (icon: IconFamily, options: typeof Options.Type) {
         const { subject } = icon.select();
+        const { extent, stroke, theme, background } = yield* Effect.mapError(decodeOptions(options), IconographyError.from({ _tag: 'Attribute', name: 'options' }, subject));
         const ink = yield* Renderer.use((renderer) => renderer.ink(icon));
         const scale = extent / ink.canvas.width;
         const [width, ...others] = Array.dedupe(Array.filterMap(ink.layers, Filter.tagged('Stroke')).map((layer) => layer.stroke.width));
@@ -90,54 +90,51 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
         const weighted = width === undefined ? ink : ink.mapStrokes((held) => Stroke.make({ ...held, width: (held.width * stroke * ink.canvas.width) / width }));
         const painted = yield* Effect.forEach(weighted.layers, (layer) => {
             const role = Ink.Layer.guards.Stroke(layer) ? 'stroke' : 'fill';
-            const themed = (part?: string) => Effect.succeed({ layer, paint: fills(theme?.colorOf(role, part), dark?.colorOf(role, part)) });
+            const themed = (part?: string) => Effect.succeed({ layer, paint: fills(theme?.colorOf(role, part)) });
             return Ink.Paint.match(layer.paint, { Current: () => themed(), Part: ({ name }) => themed(name), Fixed: () => Effect.succeed({ layer, paint: {} }), Server: ({ kind }) => IconographyError.of({ _tag: 'Unsupported', format: 'icon', variant: kind }, subject) });
         });
-        const runs = Array.match(painted, { onEmpty: (): readonly Array.NonEmptyReadonlyArray<(typeof painted)[number]>[] => [], onNonEmpty: (all) => Array.groupWith(all, (left, right) => Equal.equals(left.paint, right.paint)) });
+        const runs = Array.isArrayNonEmpty(painted) ? Array.groupWith(painted, (left, right) => Equal.equals(left.paint, right.paint)) : [];
         const translation = Option.match(weighted.filled().metrics(), { onNone: () => Point.zero, onSome: ({ centroid }) => Point.scale(Point.subtract(ink.canvas.center, centroid), scale) });
         const layers = yield* Effect.forEach(runs, (run, index) => {
             const name = runs.length === 1 ? 'mark' : `mark ${index + 1}`;
-            const svg = Ink.make({ canvas: ink.canvas, layers: run.map(Struct.get('layer')) })
+            const svg = Ink.make({ ...ink, layers: run.map(Struct.get('layer')) })
                 .filled()
                 .toSvg();
             return Effect.map(Master.serialize({ ...svg, attributes: { ...svg.attributes, ...Record.map(ink.canvas.size, String) } }), (source) => ({ name, file: `${name}.svg`, paint: Array.headNonEmpty(run).paint, source }));
         });
         return IconComposer.make({
-            document: { ...fills(background, darkBackground), groups: [{ layers: Array.reverse(layers).map(({ name, file, paint }) => ({ name, 'image-name': file, position: { scale, 'translation-in-points': Point.toTuple(translation) }, ...paint })) }] },
-            assets: Record.fromIterableWith(layers, ({ file, source }) => [file, ENCODER.encode(source)]),
+            document: { ...fills(background), groups: [{ layers: Array.reverse(layers).map(({ name, file, paint }) => ({ name, 'image-name': file, position: { scale, 'translation-in-points': Point.toTuple(translation) }, ...paint })) }] },
+            assets: Record.fromIterableWith(layers, ({ file, source }) => [file, new TextEncoder().encode(source)]),
         });
     });
 
-    static readonly decode = Effect.fn('IconComposer.decode')(function* (files: Record.ReadonlyRecord<string, Uint8Array>) {
-        const malformed = IconographyError.from({ _tag: 'Malformed', format: 'icon' }, DOCUMENT);
-        const json = yield* Effect.fromOption(Record.get(files, DOCUMENT), IconographyError.from({ _tag: 'Missing', names: [DOCUMENT] }, DOCUMENT));
-        const document = yield* Effect.try({ try: () => DECODER.decode(json), catch: malformed }).pipe(Effect.flatMap((text) => decodeIconDocument(text).pipe(Effect.mapError(malformed))));
-        const assets = Record.fromEntries(Array.filterMap(Record.toEntries(files), ([path, bytes]) => Result.map(decodeAssetPath(path), ([, name]) => [name, bytes] as const)));
-        const named = document.groups.flatMap(({ layers }) => layers.flatMap((layer) => [...Option.toArray(Option.fromUndefinedOr(layer['image-name'])), ...(layer['image-name-specializations'] ?? []).map(Struct.get('value'))]));
-        yield* Option.some(Array.dedupe(named).filter((name) => !Record.has(assets, name))).pipe(
-            Option.filter(Array.isArrayNonEmpty),
-            Option.map((names) => IconographyError.of({ _tag: 'Missing', names }, DOCUMENT)),
-            Effect.transposeOption,
-        );
-        return IconComposer.make({ document, assets });
-    });
+    static readonly decode = (files: Record.ReadonlyRecord<string, Uint8Array>): Result.Result<IconComposer, IconographyError> =>
+        Result.gen(function* () {
+            const malformed = IconographyError.from({ _tag: 'Malformed', format: 'icon' }, DOCUMENT);
+            const json = yield* Result.fromOption(Record.get(files, DOCUMENT), IconographyError.from({ _tag: 'Missing', names: [DOCUMENT] }, DOCUMENT));
+            const text = yield* Result.try({ try: () => new TextDecoder('utf-8', { fatal: true }).decode(json), catch: malformed });
+            const document = yield* Result.mapError(decodeDocument(text), malformed);
+            const assets = Record.fromEntries(Array.filterMap(Record.toEntries(files), ([path, bytes]) => Result.map(decodeAssetPath(path), ([, name]) => [name, bytes] as const)));
+            const named = document.groups.flatMap(({ layers }) => layers.flatMap((layer) => [...Array.fromNullishOr(layer['image-name']), ...(layer['image-name-specializations'] ?? []).map(Struct.get('value'))]));
+            const absent = Array.difference(Array.dedupe(named), Record.keys(assets));
+            yield* Array.isArrayNonEmpty(absent) ? Result.fail(IconographyError.of({ _tag: 'Missing', names: absent }, DOCUMENT)) : Result.void;
+            return IconComposer.make({ document, assets });
+        });
 
-    files(): Effect.Effect<Record.ReadonlyRecord<string, Uint8Array>> {
-        return encodeIconDocument(this.document).pipe(
-            Effect.orDie,
-            Effect.map((json) => ({ [DOCUMENT]: ENCODER.encode(json), ...Record.mapKeys(this.assets, (name) => encodeAssetPath([AssetPath.parts[0], name])) })),
-        );
+    files(): Record.ReadonlyRecord<string, Uint8Array> {
+        return { [DOCUMENT]: new TextEncoder().encode(encodeDocument(this.document)), ...Record.mapKeys(this.assets, (name) => encodeAssetPath([AssetPath.parts[0], name])) };
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fills = (light: Color | undefined, dark: Color | undefined): Pick<typeof Layer.Type, 'fill' | 'fill-specializations'> => ({ ...UndefinedOr.map(light, (solid) => ({ fill: { solid } })), ...UndefinedOr.map(dark, (solid) => ({ 'fill-specializations': [{ appearance: 'dark' as const, value: { solid } }] })) });
+const fills = (paint: AdaptiveColor | undefined): Pick<typeof Layer.Type, 'fill' | 'fill-specializations'> => ({ ...UndefinedOr.map(paint, ({ light, dark, isAdaptive }) => ({ fill: { solid: light }, ...(isAdaptive && { 'fill-specializations': [{ appearance: 'dark' as const, value: { solid: dark } }] }) })) });
 
-const decodeIconDocument = Schema.decodeEffect(Json);
+const decodeOptions = Schema.decodeUnknownEffect(Schema.toType(Options));
+const decodeDocument = Schema.decodeResult(Json);
+const encodeDocument = Schema.encodeSync(Json);
 const decodeAssetPath = Schema.decodeUnknownResult(AssetPath);
 const encodeAssetPath = Schema.encodeSync(AssetPath);
-const encodeIconDocument = Schema.encodeEffect(Json);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

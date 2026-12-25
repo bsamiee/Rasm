@@ -60,6 +60,7 @@
         "@vitejs/devtools-rolldown": "catalog:",
         "@vitejs/devtools-vite": "catalog:",
         "miniflare": "catalog:",
+        "resvg-napi": "catalog:",
         "vite": "catalog:"
     }
 }

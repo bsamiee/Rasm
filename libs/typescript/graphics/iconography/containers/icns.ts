@@ -80,27 +80,48 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
     static readonly types = types;
     static readonly pixels = pixels;
 
+    static readonly of = (images: Partial<Readonly<Record<keyof typeof types, Uint8Array>>>, subject: string = 'icns'): Result.Result<Icns, IconographyError> =>
+        Result.gen(function* () {
+            const chunks = Struct.keys(images).flatMap((tag) => Array.fromNullishOr(images[tag]).map((bytes) => ({ tag, bytes })));
+            yield* Array.isArrayNonEmpty(chunks) ? Result.void : Result.fail(IconographyError.of({ _tag: 'Missing', names: ['image'] }, subject));
+            yield* Result.all(
+                chunks.map(({ tag, bytes }) =>
+                    Result.flatMap(Png.decode(bytes, `${subject} ${tag}`), ({ width, height }) => {
+                        const side = pixels(tag);
+                        const beyond = [width, height].find((length) => length !== side);
+                        return beyond === undefined ? Result.void : Result.fail(IconographyError.of({ _tag: 'Bounds', quantity: tag, received: beyond, minimum: side, maximum: side }, subject));
+                    }),
+                ),
+            );
+            return Icns.make({ chunks }, { disableChecks: true });
+        });
+
     static readonly render = Effect.fn('Icns.render')(function* (
         icon: IconFamily,
-        { types: requested = Struct.keys(types), frame = (width) => Frame.cases.PixelGrid.make({ width }), ...rendition }: Omit<typeof Renderer.Rendition.Type, 'frame'> & { readonly types?: readonly (keyof typeof types)[]; readonly frame?: (size: number) => Frame } = {},
+        { types: requested = Struct.keys(types), frame = (width) => Frame.cases.Square.make({ width }), ...rendition }: Omit<typeof Renderer.Rendition.Type, 'frame'> & { readonly types?: readonly (keyof typeof types)[]; readonly frame?: (size: number) => Frame } = {},
     ) {
         const { png } = yield* Renderer;
-        const images = yield* Effect.forEach(Map.groupBy(Array.dedupe(requested), Icns.pixels), ([size, group]) => Effect.map(png(icon, { ...rendition, frame: frame(size) }), (bytes) => group.map((tag) => ({ tag, bytes }))), { concurrency: 'unbounded' });
-        return yield* Effect.mapError(Icns.makeEffect({ chunks: images.flat() }), IconographyError.from({ _tag: 'Malformed', format: 'icns' }, icon.select().subject));
+        const drawn = yield* Effect.forEach(Map.groupBy(requested, Icns.pixels), ([size, group]) => Effect.map(png(icon, { ...rendition, frame: frame(size) }), (bytes) => group.map((tag) => [tag, bytes] as const)), { concurrency: 'unbounded' });
+        return yield* Effect.fromResult(Icns.of(Record.fromEntries(drawn.flat()), icon.select().subject));
     });
 
-    static readonly decode = Effect.fn('Icns.decode')(function* (bytes: Uint8Array, subject: string = 'icns') {
-        const malformed = IconographyError.from({ _tag: 'Malformed', format: 'icns' }, subject);
-        const chunks = yield* Effect.try({ try: () => File.decode(bytes), catch: malformed });
-        return yield* Effect.mapError(Icns.makeEffect({ chunks: chunks.filter(({ tag }) => tag !== CONTENTS).map(({ tag, bytes: held }) => ({ tag, bytes: held.slice() })) }), malformed);
-    });
+    static readonly decode = (bytes: Uint8Array, subject: string = 'icns'): Result.Result<Icns, IconographyError> =>
+        Result.try({
+            try: () =>
+                Icns.make({
+                    chunks: File.decode(bytes)
+                        .filter(({ tag }) => tag !== CONTENTS)
+                        .map(({ tag, bytes: held }) => ({ tag, bytes: held.slice() })),
+                }),
+            catch: IconographyError.from({ _tag: 'Malformed', format: 'icns' }, subject),
+        });
 
     images(): Partial<Record<keyof typeof types, Uint8Array>> {
         return Record.fromEntries(imagesOf(this.chunks));
     }
 
-    encode(): Uint8Array {
-        return new Uint8Array(File.encode([{ tag: CONTENTS, bytes: Contents.encode(this.chunks.map(({ tag, bytes }) => ({ tag, size: bytes.byteLength }))) }, ...this.chunks]));
+    encode({ contents = true }: { readonly contents?: boolean } = {}): Uint8Array {
+        return new Uint8Array(File.encode([...(contents ? [{ tag: CONTENTS, bytes: Contents.encode(this.chunks.map(({ tag, bytes }) => ({ tag, size: bytes.byteLength }))) }] : []), ...this.chunks]));
     }
 }
 

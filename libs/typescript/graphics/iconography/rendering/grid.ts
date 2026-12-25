@@ -5,10 +5,6 @@ import { Region } from '@rasm/vector/region';
 import { Array, Effect, Number, Option, Schema, Struct } from 'effect';
 import { Ink } from '#/rendering/ink';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const USVG_ARC_TOLERANCE = 0.1;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
@@ -34,8 +30,7 @@ class IconGrid extends Schema.Class<IconGrid, { readonly brand: unique symbol }>
     static readonly Finding = Finding;
 
     verify(ink: Ink): readonly (typeof Finding.Type)[] {
-        const roundoff = Path.Tolerance.binary32(ink.canvas.magnitude);
-        const near = (received: number, stated: number, slack = roundoff) => Math.abs(received - stated) <= slack;
+        const near = (received: number, stated: number, slack = ink.roundoff) => Math.abs(received - stated) <= slack;
         const strokes = ink.layers.filter(Ink.Layer.guards.Stroke);
         const outline = ink.outline();
         return Array.dedupeWith(
@@ -45,7 +40,7 @@ class IconGrid extends Schema.Class<IconGrid, { readonly brand: unique symbol }>
                     .filter(
                         (bounds) =>
                             !Box.make({ x: ink.canvas.x, y: ink.canvas.y, ...this.canvas })
-                                .pad(USVG_ARC_TOLERANCE - this.padding)
+                                .pad(ink.tolerance - this.padding)
                                 .containsBox(bounds),
                     )
                     .map((bounds) => Finding.cases.SafeArea.make({ ink: bounds })),
@@ -69,7 +64,7 @@ class IconGrid extends Schema.Class<IconGrid, { readonly brand: unique symbol }>
                 ...ink.layers.filter(Ink.Layer.guards.Text).map(() => Finding.cases.Text.make({})),
                 ...Array.match(this.keylines, {
                     onEmpty: () => [],
-                    onNonEmpty: (keylines) => (keylines.some((keyline) => regionOf(keyline, USVG_ARC_TOLERANCE).covers(outline)) ? [] : [Finding.cases.Keyline.make({ overflow: Number.ReducerMin.combineAll(Array.map(keylines, (keyline) => outline.combine(regionOf(keyline, 0), 'difference').area())) })]),
+                    onNonEmpty: (keylines) => (keylines.some((keyline) => regionOf(keyline, ink.tolerance).covers(outline)) ? [] : [Finding.cases.Keyline.make({ overflow: Number.ReducerMin.combineAll(Array.map(keylines, (keyline) => outline.combine(regionOf(keyline, 0), 'difference').area())) })]),
                 }),
             ],
             sameFinding,

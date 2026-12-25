@@ -508,6 +508,7 @@ catalogs:
         nx: ~24.2.0
         onnxruntime-node: ^1.33.0-0
         onnxruntime-web: ^1.33.0-0
+        opentype.js: ^2.0.2
         oxlint: ^1.99.0
         parse5: ^8.1.1
         pdfjs-dist: ^6.0.0
@@ -516,6 +517,7 @@ catalogs:
         ppu-paddle-ocr: ^6.12.0
         publint: ^0.3.25
         sharp: ^0.35.6
+        resvg-napi: ^0.15.2
         stylelint: ^18.0.0
         three: ^0.188.0
         tinybench: ^6.2.6

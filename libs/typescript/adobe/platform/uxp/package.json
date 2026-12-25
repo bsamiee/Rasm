@@ -43,7 +43,8 @@
         "@rasm/search": "workspace:*",
         "@rasm/vite": "workspace:*",
         "core-js": "catalog:",
-        "jsonc-parser": "catalog:"
+        "jsonc-parser": "catalog:",
+        "resvg-napi": "catalog:"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",

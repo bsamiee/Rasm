@@ -20,13 +20,16 @@ Packages keep image sources as SVG masters in `icons/` at their package root:
 
 Builds derive every host form from masters into build output, and no painted or raster form is tracked:
 - `resvg` rasterizes and `usvg` writes themed SVG
-- Build theming writes each host tone over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
-- `IconFamily` of `@rasm/iconography` loads one icon's masters (`IconFamily.fromDirectory`) or a folder as one family per stem (`IconFamily.library`)
+- Build theming writes each host color over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
+- `IconFamily` of `@rasm/iconography` loads a drawing with the optical sizes beside it (`IconFamily.load`) or a folder as one family per stem (`IconFamily.library`)
 - `IconTheme` and `Frame` style and place an icon, and `Renderer` draws it as PNG, bitmap, SVG or vector ink over `Resvg.layer`
+- Themes hold a light and a dark color per paint, `mode` draws one of them, and an SVG drawn without a mode follows the page
+- `Renderer.driver` turns any program's own drawing functions into a `Renderer`, as `resvg-napi/helpers` in a browser, which no package here builds
+- Programs drawing icons depend on `resvg-napi`, and those writing icon fonts on `opentype.js`
 - Frames with `snap` fit strokes and edges to whole pixels
-- `Ico.render` and `Icns.render` draw each size a container holds, and `iconFont` writes one font with a palette per scheme
-- `SpriteSheet.build` writes one symbol per icon, its ids renamed and its styles in an `@scope` of that symbol
-- `SpriteSheet.build` with `url` makes each `SpriteSymbol.href` name the file its sheet is served from
+- `Ico.render` and `Icns.render` draw each size a container holds, and `iconFont` writes one font with a palette per mode
+- `SpriteSheet.create` writes one symbol per icon, its ids renamed and its styles in an `@scope` of that symbol
+- `SpriteSheet.create` with `url` makes each `SpriteSymbol.href` name the file its sheet is served from
 - Tones come from `UxpManifest.hosts` (`@rasm/uxp/manifest`), `Rasm.RhinoCommon.props`, `ColorScheme` (`@rasm/color/theme/scheme`), or `config.brand`
 - `webIcons` (`@rasm/iconography/platforms/web`) renders `favicon.ico`, adaptive `icon.svg`, `apple-touch-icon.png`, and manifest icons
 - Maskable icons inscribe ink in the W3C safe zone, a centered circle of radius 2/5, and monochrome entries reuse `any` files
@@ -50,9 +53,9 @@ Each host form, its build owner, and files it writes:
 Apple targets compile asset catalogs at their target root, where Xcode's app template places them, and Icon Composer documents from build output:
 - `AppIcon.icon` is the Icon Composer document `ASSETCATALOG_COMPILER_APPICON_NAME` names, read from `.artifacts/swift/<project>/`
 - Inferred `codegen` targets write it from `icons/mark.svg` at the project root before each target compiling the app
-- `IconComposer.build` (`@rasm/iconography/containers/icon-composer`) writes the ink as filled layer `Assets/mark.svg`, as `actool` reads plain fills
+- `IconComposer.create` (`@rasm/iconography/containers/icon-composer`) writes the ink as filled layer `Assets/mark.svg`, as `actool` reads plain fills
 - Layers stroke at `stroke` of their canvas, every stroke scaled from the master's one width, and a master of mixed widths fails
-- Layers span `extent` of the document's 1024 points with the ink centroid on the canvas center, and each theme tone fills its own layer
+- Layers span `extent` of the document's 1024 points with the ink centroid on the canvas center, and each theme color fills its own layer
 - `@rasm/nx-swift/icons` defaults `stroke` and `extent` to repository rules no Apple source states
 - `Assets.xcassets` holds glyphs views draw, each imageset read through its generated `ImageResource` member
 - Imagesets reading a mark hold a relative Git symlink to its master, and imagesets of a brand glyph hold its file

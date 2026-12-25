@@ -1763,6 +1763,9 @@ importers:
       jsonc-parser:
         specifier: 'catalog:'
         version: 4.0.0-next.2
+      resvg-napi:
+        specifier: 'catalog:'
+        version: 0.15.2
     devDependencies:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
@@ -2242,12 +2245,6 @@ importers:
       fast-png:
         specifier: 'catalog:'
         version: 8.0.0
-      opentype.js:
-        specifier: 'catalog:'
-        version: 2.0.2
-      resvg-napi:
-        specifier: 'catalog:'
-        version: 0.15.2
       svgo:
         specifier: 'catalog:'
         version: 4.1.0
@@ -2273,6 +2270,12 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
+      opentype.js:
+        specifier: 'catalog:'
+        version: 2.0.2
+      resvg-napi:
+        specifier: 'catalog:'
+        version: 0.15.2
 
   libs/typescript/graphics/vector:
     dependencies:
@@ -2898,6 +2901,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
+      resvg-napi:
+        specifier: 'catalog:'
+        version: 0.15.2
       sharp:
         specifier: 'catalog:'
         version: 0.35.6(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))
@@ -2977,6 +2983,9 @@ importers:
       miniflare:
         specifier: 'catalog:'
         version: 5.20261217.1(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))
+      resvg-napi:
+        specifier: 'catalog:'
+        version: 0.15.2
       vite:
         specifier: 'catalog:'
         version: 8.4.6(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -3854,6 +3863,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
+      resvg-napi:
+        specifier: 'catalog:'
+        version: 0.15.2
       which:
         specifier: 'catalog:'
         version: 7.0.0
@@ -4350,6 +4362,9 @@ importers:
       miniflare:
         specifier: 'catalog:'
         version: 5.20261217.1(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))
+      resvg-napi:
+        specifier: 'catalog:'
+        version: 0.15.2
       vite:
         specifier: 'catalog:'
         version: 8.4.6(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -6297,6 +6312,9 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)
+      '@rasm/color':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/graphics/color
       '@rasm/http':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/network/http

@@ -4,14 +4,13 @@ import { IconFamily } from '@rasm/iconography/family';
 import { chromeIcons } from '@rasm/iconography/platforms/chrome';
 import { Resvg } from '@rasm/iconography/rendering/resvg.node';
 import { IconTheme } from '@rasm/iconography/rendering/theme';
-import { Master } from '@rasm/iconography/source/master';
 import { Array, Effect, Layer, Option, Record, Schema } from 'effect';
 import { decode } from 'fast-png';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const THEME = Schema.decodeSync(IconTheme)({ color: '#000000' });
-const FULL_BLEED = Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect width="24" height="24"/></svg>').pipe(Effect.map((master) => IconFamily.of(master)));
+const FULL_BLEED = Effect.fromResult(IconFamily.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect width="24" height="24"/></svg>'));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

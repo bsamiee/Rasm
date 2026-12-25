@@ -1,8 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { IconFamily } from '@rasm/iconography/family';
-import { Master } from '@rasm/iconography/source/master';
 import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
-import { Effect, Record } from 'effect';
+import { Effect, Record, Result } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -36,8 +35,8 @@ const pixelsOf = Effect.fnUntraced(function* (svg: string) {
 it.effect.each(Record.toEntries(DRAWINGS))(
     'draws %s from a sheet of all icons as from its own file',
     Effect.fnUntraced(function* ([name, svg]) {
-        const icons = yield* Effect.all(Record.map(DRAWINGS, (source) => Effect.map(Master.parse(source), (master) => IconFamily.of(master))));
-        const sheet = yield* SpriteSheet.build(icons, { prefix: 'icon-' });
+        const icons = yield* Effect.fromResult(Result.all(Record.map(DRAWINGS, (source) => IconFamily.parse(source))));
+        const sheet = yield* SpriteSheet.create(icons, { prefix: 'icon-' });
         const [alone, placed] = yield* Effect.all([pixelsOf(svg), pixelsOf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">${sheet.svg}<use href="${sheet.symbols[name]?.href}" width="24" height="24"/></svg>`)]);
         assert.isTrue(alone.some((pixel) => pixel !== 0));
         assert.strictEqual(alone.filter((pixel, index) => pixel !== placed[index]).length, 0);
