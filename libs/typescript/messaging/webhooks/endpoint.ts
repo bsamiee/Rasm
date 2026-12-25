@@ -12,11 +12,26 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Protocol {
-    loadKey(input: never): Effect.Effect<{ readonly _tag: 'Signing' | 'Verifying' }, unknown, unknown>;
-    sign(keys: Array.NonEmptyReadonlyArray<never>, request: HttpClientRequest.HttpClientRequest, options: { readonly nonce: string }): Effect.Effect<HttpClientRequest.HttpClientRequest, unknown>;
-    verify(keys: Array.NonEmptyReadonlyArray<never>, request: HttpServerRequest.HttpServerRequest, tolerance: Duration.Duration): Effect.Effect<{ readonly parameters: { readonly nonce?: string | undefined }; readonly queryAuth?: boolean | undefined }, unknown>;
-    readonly challengeResponse?: ((keys: Array.NonEmptyReadonlyArray<never>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
-    readonly verifyChallengeKeys?: ((keys: Array.NonEmptyReadonlyArray<never>, challenge: string) => Effect.Effect<(response: Headers.Headers) => Effect.Effect<void, HttpError>, CryptoError.CryptoError | Cause.IllegalArgumentError>) | undefined;
+    loadSigner(
+        keys: Array.NonEmptyReadonlyArray<never>,
+    ): Effect.Effect<
+        {
+            readonly sign: (request: HttpClientRequest.HttpClientRequest, options: { readonly nonce: string }) => Effect.Effect<HttpClientRequest.HttpClientRequest, unknown>;
+            readonly verifyChallenge?: ((challenge: string) => Effect.Effect<(response: Headers.Headers) => Effect.Effect<void, HttpError>, CryptoError.CryptoError | Cause.IllegalArgumentError>) | undefined;
+        },
+        unknown,
+        unknown
+    >;
+    loadVerifier(
+        keys: Array.NonEmptyReadonlyArray<never>,
+    ): Effect.Effect<
+        {
+            readonly verify: (request: HttpServerRequest.HttpServerRequest, options: { readonly tolerance: Duration.Duration }) => Effect.Effect<{ readonly parameters: { readonly nonce?: string | undefined }; readonly queryAuth?: boolean | undefined }, unknown>;
+            readonly answerChallenge?: ((headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
+        },
+        unknown,
+        unknown
+    >;
 }
 
 interface EndpointFields<P extends Protocol, S extends Schema.Top> {

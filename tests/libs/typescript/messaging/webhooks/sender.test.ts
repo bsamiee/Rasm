@@ -97,7 +97,7 @@ it.effect(
     'refuses to sign with a verify-only public key',
     Effect.fnUntraced(function* () {
         const refusal = yield* Effect.flip(Sender.make({ endpoint: jsonEndpoint, secrets: [ed25519Public], egress: Egress.permissive }));
-        assert.strictEqual(refusal._tag, 'IllegalArgumentError');
+        assert.strictEqual(refusal._tag, 'CryptoError');
     }, Effect.provide(layer)),
 );
 

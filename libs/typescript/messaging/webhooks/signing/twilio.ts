@@ -15,52 +15,55 @@ const formContentType = HttpBody.urlParams(UrlParams.empty).contentType;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type LoadedKey = Effect.Success<ReturnType<TwilioSignature['loadKey']>>;
-
 class TwilioSignature extends Data.Class<{ readonly algorithm: Mac.Algorithm }> {
     static readonly signatureHeader = 'x-twilio-signature';
     static readonly sha1 = new TwilioSignature({ algorithm: Mac.hmacSha1 });
     static readonly sha256 = new TwilioSignature({ algorithm: Mac.hmacSha256 });
 
-    loadKey(input: Redacted.Redacted<string> | Mac.Key) {
-        return Effect.gen({ self: this }, function* () {
-            const [key, digest] = yield* Effect.all([Scheme.raw(TwilioSignature.signatureHeader, { algorithm: this.algorithm }).loadKey(input), Digest.Digest]);
-            return { ...key, digest: (body: Uint8Array) => digest.digest(Digest.sha256, body) };
-        });
+    loadSigner(keys: Array.NonEmptyReadonlyArray<Redacted.Redacted<string> | Mac.Key>) {
+        return Effect.map(this.#load(keys), ([[key], digest]) => ({
+            sign: Effect.fnUntraced(
+                function* (request: HttpClientRequest.HttpClientRequest) {
+                    const [url, body] = yield* Effect.all([
+                        request.pipe(
+                            HttpClientRequest.removeHash,
+                            HttpClientRequest.toUrl,
+                            Effect.fromOption(() => new Cause.IllegalArgumentError(`url: ${request.url} is no absolute URL to sign`)),
+                        ),
+                        bodyBytes(request.body),
+                    ]);
+                    const message = yield* Effect.fromResult(prepareMessage({ method: request.method, url, headers: request.headers, body }));
+                    yield* verifyBodyDigest(digest, body, message.digest);
+                    return HttpClientRequest.setHeader(request, TwilioSignature.signatureHeader, Base64.encode(yield* key.sign(message.data)));
+                },
+                Effect.catchTag('HttpError', ({ message }) => new Cause.IllegalArgumentError(message)),
+            ),
+        }));
     }
 
-    sign(keys: Array.NonEmptyReadonlyArray<LoadedKey>, request: HttpClientRequest.HttpClientRequest) {
-        return Effect.gen({ self: this }, function* () {
-            const [url, body] = yield* Effect.all([
-                request.pipe(
-                    HttpClientRequest.removeHash,
-                    HttpClientRequest.toUrl,
-                    Effect.fromOption(() => new Cause.IllegalArgumentError(`url: ${request.url} is no absolute URL to sign`)),
-                ),
-                bodyBytes(request.body),
-            ]);
-            const { data, digest } = yield* Effect.fromResult(prepareMessage({ method: request.method, url, headers: request.headers, body }));
-            yield* verifyBodyDigest(keys[0], body, digest);
-            return HttpClientRequest.setHeader(request, TwilioSignature.signatureHeader, Base64.encode(yield* keys[0].sign(data)));
-        }).pipe(Effect.catchTag('HttpError', ({ message }) => new Cause.IllegalArgumentError(message)));
+    loadVerifier(keys: Array.NonEmptyReadonlyArray<Redacted.Redacted<string> | Mac.Key>) {
+        return Effect.map(this.#load(keys), ([loaded, digest]) => ({
+            verify: Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest) {
+                const signature = yield* Headers.get(request.headers, TwilioSignature.signatureHeader).pipe(
+                    Result.fromOption(() => HttpError.of({ _tag: 'Unsigned' }, TwilioSignature.signatureHeader)),
+                    Result.flatMap((header) => Result.mapError(Base64.decode(header), () => HttpError.of({ _tag: 'Mismatch' }, TwilioSignature.signatureHeader))),
+                    Effect.fromResult,
+                );
+                const [url, body] = yield* Effect.all([Effect.fromOption(HttpServerRequest.toURL(request.modify({ url: request.originalUrl })), () => HttpError.of({ _tag: 'Unsigned' }, 'url')), Effect.map(request.arrayBuffer, (bytes) => new Uint8Array(bytes))]);
+                const message = yield* Effect.fromResult(prepareMessage({ method: request.method, url, headers: request.headers, body }));
+                yield* Effect.flatMap(
+                    Effect.findFirst(loaded, (key) => key.verify(signature, message.data)),
+                    Effect.fromOption(() => HttpError.of({ _tag: 'Mismatch' }, TwilioSignature.signatureHeader)),
+                );
+                yield* verifyBodyDigest(digest, body, message.digest);
+                return { parameters: {} };
+            }),
+        }));
     }
 
-    verify(keys: Array.NonEmptyReadonlyArray<LoadedKey>, request: HttpServerRequest.HttpServerRequest) {
-        return Effect.gen({ self: this }, function* () {
-            const signature = yield* Headers.get(request.headers, TwilioSignature.signatureHeader).pipe(
-                Result.fromOption(() => HttpError.of({ _tag: 'Unsigned' }, TwilioSignature.signatureHeader)),
-                Result.flatMap((header) => Result.mapError(Base64.decode(header), () => HttpError.of({ _tag: 'Mismatch' }, TwilioSignature.signatureHeader))),
-                Effect.fromResult,
-            );
-            const [url, body] = yield* Effect.all([Effect.fromOption(HttpServerRequest.toURL(request.modify({ url: request.originalUrl })), () => HttpError.of({ _tag: 'Unsigned' }, 'url')), Effect.map(request.arrayBuffer, (bytes) => new Uint8Array(bytes))]);
-            const { data, digest } = yield* Effect.fromResult(prepareMessage({ method: request.method, url, headers: request.headers, body }));
-            yield* Effect.flatMap(
-                Effect.findFirst(keys, (key) => key.verify(signature, data)),
-                Effect.fromOption(() => HttpError.of({ _tag: 'Mismatch' }, TwilioSignature.signatureHeader)),
-            );
-            yield* verifyBodyDigest(keys[0], body, digest);
-            return { parameters: {} };
-        });
+    #load(keys: Array.NonEmptyReadonlyArray<Redacted.Redacted<string> | Mac.Key>) {
+        const { loader } = Scheme.raw(TwilioSignature.signatureHeader, { algorithm: this.algorithm });
+        return Effect.all([Effect.forEach(keys, (key) => loader.load(key)), Digest.Digest]);
     }
 }
 
@@ -88,11 +91,11 @@ const prepareMessage = ({ method, url, headers, body }: { readonly method: strin
                   ),
           });
 
-const verifyBodyDigest = (key: LoadedKey, body: Uint8Array, digest: Option.Option<Uint8Array>) =>
-    digest.pipe(
+const verifyBodyDigest = (digest: Digest.Digest['Service'], body: Uint8Array, stated: Option.Option<Uint8Array>) =>
+    stated.pipe(
         Option.map((expected) =>
             Effect.filterOrFail(
-                key.digest(body),
+                digest.digest(Digest.sha256, body),
                 (actual) => Mac.timingSafeEqual(actual, expected),
                 () => HttpError.of({ _tag: 'Mismatch' }, 'bodySHA256'),
             ),

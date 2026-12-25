@@ -28,7 +28,7 @@ describe('@rasm/webhooks', () => {
             const run = Effect.runPromiseWith(context);
             const { receiver, inputs } = yield* Effect.gen(function* () {
                 const { signing, verifying } = yield* keys;
-                const key = yield* Effect.filterOrFail(Scheme.standard.loadKey(signing), (loaded) => loaded._tag === 'Signing');
+                const { sign } = yield* Scheme.standard.loadSigner([signing]);
                 return {
                     receiver: yield* Receiver.make({ endpoint: Endpoint.make({ protocol: Scheme.standard, payload: Delivery, tolerance: Duration.hours(1) }), secrets: [verifying] }),
                     inputs: yield* Effect.forEach([100, 10_000], (count) =>
@@ -37,7 +37,7 @@ describe('@rasm/webhooks', () => {
                             const event = { warehouse: 'central', items: Array.makeBy(count, (index) => ({ sku: `sku-${index}`, quantity: draw.int(0, 500) })) };
                             const id = `msg_${draw.uuid()}`;
                             const request = HttpClientRequest.post('https://hooks.example.com/inventory').pipe(HttpClientRequest.bodyText(encodeDelivery(event), 'application/json'));
-                            return [count, { delivery: { id, event }, incoming: HttpServerRequest.fromClientRequest(yield* Scheme.standard.sign([key], request, { nonce: id })) }] as const;
+                            return [count, { delivery: { id, event }, incoming: HttpServerRequest.fromClientRequest(yield* sign(request, { nonce: id })) }] as const;
                         }),
                     ),
                 };
