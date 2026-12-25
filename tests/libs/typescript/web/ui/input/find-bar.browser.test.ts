@@ -95,6 +95,20 @@ it.live(
 );
 
 it.live(
+    'steps and takes focus back by keys, also in a dialog that holds every key of the page',
+    Effect.fnUntraced(function* () {
+        const { keys, chord, focused } = yield* openCase(FindBarCases.dialog);
+        yield* keys('wall{Enter}');
+        yield* hasStatus('1 of 2');
+        yield* chord('g');
+        yield* hasStatus('2 of 2');
+        yield* keys('{Tab}');
+        yield* chord('f');
+        yield* focused(pattern);
+    }),
+);
+
+it.live(
     'passes the accessibility rules with matches and with a broken expression',
     Effect.fnUntraced(function* () {
         const { keys } = yield* openCase(FindBarCases.draft);

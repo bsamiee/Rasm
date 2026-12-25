@@ -1,7 +1,8 @@
 import { translate } from '@rasm/intl/translate';
 import { isForeground } from '@rasm/web-interaction/focus/is-foreground';
+import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
-import { Array, Effect, Function, MutableRef, Number, Option, Predicate, Queue, type Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Function, MutableRef, Number, Option, Predicate, Queue, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Command, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { Button, Input } from 'effect/ui/kit';
@@ -194,7 +195,15 @@ const Message = UiSchema.TaggedEnum({
 
 const shortcuts = { next: { hotkey: 'Mod+G', options: { requireReset: false } }, previous: { hotkey: 'Mod+Shift+G', options: { requireReset: false } }, find: { hotkey: 'Mod+F' } } as const;
 
-const FindShortcuts = Mount.makeStream('FindBar.Shortcuts', {}, (node: HTMLElement) => Stream.map(Shortcuts.stream(shortcuts, { accepts: () => isForeground(node) }), ({ id }) => ({ next: Message.Stepped({ direction: 1 }), previous: Message.Stepped({ direction: -1 }), find: Message.RequestedFocus() })[id]));
+const FindShortcuts = Mount.makeStream('FindBar.Shortcuts', {}, (node: HTMLElement) =>
+    Stream.unwrap(
+        Effect.map(Effect.yieldNow, () => {
+            const scope = KeyScope.of(node);
+            const scopedShortcuts = Record.map(shortcuts, (shortcut) => ({ ...shortcut, scope }));
+            return Stream.map(Shortcuts.stream(scopedShortcuts, { accepts: () => isForeground(node) }), ({ id }) => ({ next: Message.Stepped({ direction: 1 }), previous: Message.Stepped({ direction: -1 }), find: Message.RequestedFocus() })[id]);
+        }),
+    ),
+);
 
 const focusCommands = [Command.asNoop(HtmlCommand.Focus.make({ ref: PatternInput })), Command.asNoop(HtmlCommand.Select.make({ ref: PatternInput }))] as const;
 
