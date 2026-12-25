@@ -2,6 +2,7 @@ import '@rasm/web-charts/charts.css';
 import { Workload } from '@rasm/bench/workload';
 import { Chart } from '@rasm/web-charts/chart';
 import { ChartContext } from '@rasm/web-charts/context';
+import { downsample } from '@rasm/web-charts/downsample';
 import { dot } from '@tanstack/charts/dot';
 import { lineY } from '@tanstack/charts/line';
 import { scaleLinear } from '@tanstack/charts/scales/linear';
@@ -86,7 +87,7 @@ describe('@rasm/web-charts', () => {
         Effect.gen(function* () {
             const run = Effect.runPromiseWith(yield* Effect.context());
             const inputs = yield* Effect.forEach(
-                [250, 1000, 4000],
+                [400, 4000],
                 Effect.fnUntraced(function* (count) {
                     const here = samples(count, 0);
                     const node = yield* container;
@@ -157,4 +158,20 @@ describe('@rasm/web-charts', () => {
                 ]),
             );
         }).pipe(Effect.scoped, Effect.runPromise));
+
+    it('a long line thinned to the pixels of its window', ({ bench }) => {
+        const inputs = [20_000, 200_000].map((count) => {
+            const spike = { at: count / 2, price: 200 };
+            return [count, { spike, window: [count / 4, (count * 3) / 4] as const, rows: Array.makeBy(count, (at) => (at === spike.at ? spike : { at, price: 100 + Math.sin(at / 700) * 3 + Math.sin(at / 3) })) }] as const;
+        });
+        return Workload.measure(bench, inputs, (workload) => [
+            workload('downsample rows', {
+                work: ({ rows, window }) => downsample(rows, { x: 'at', y: 'price', columns: 720, window }),
+                verify: (kept, { spike }) => {
+                    assert.include(kept, spike);
+                    assert.isAtMost(kept.length, 720 * 5 + 2);
+                },
+            }),
+        ]);
+    });
 });

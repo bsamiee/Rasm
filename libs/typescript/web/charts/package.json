@@ -34,7 +34,9 @@
         "@rasm/web-effects": "workspace:*",
         "@rasm/web-interaction": "workspace:*",
         "@rasm/web-motion": "workspace:*",
+        "@types/d3-array": "catalog:",
         "@types/d3-shape": "catalog:",
+        "d3-array": "catalog:",
         "d3-shape": "catalog:"
     },
     "devDependencies": {

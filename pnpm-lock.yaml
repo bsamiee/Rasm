@@ -2873,9 +2873,15 @@ importers:
       '@rasm/web-ui':
         specifier: workspace:^
         version: link:../ui
+      '@types/d3-array':
+        specifier: 'catalog:'
+        version: 3.2.2
       '@types/d3-shape':
         specifier: 'catalog:'
         version: 3.2.0
+      d3-array:
+        specifier: 'catalog:'
+        version: 3.2.5
       d3-shape:
         specifier: 'catalog:'
         version: 3.2.1

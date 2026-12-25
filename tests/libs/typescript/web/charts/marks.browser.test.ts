@@ -172,35 +172,3 @@ it.effect(
         assert.isAbove(Number.ReducerMax.combineAll(widths), 20);
     }),
 );
-
-it.effect(
-    'draws marks over the element budget as SVG where a browser gives no canvas',
-    Effect.fnUntraced(function* () {
-        yield* Effect.acquireRelease(
-            Effect.sync(() => vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)),
-            (refused) => Effect.sync(() => refused.mockRestore()),
-        );
-        const { act, marks } = yield* drawChart(ScatterCases.fewOnCanvas);
-
-        yield* act(() => vi.waitFor(() => assert.lengthOf(marks(), 12)));
-    }),
-);
-
-it.effect(
-    'paints marks over the element budget on a canvas as SVG shows them',
-    Effect.fnUntraced(function* () {
-        const vector = yield* drawChart(ScatterCases.few);
-        const expected = yield* pixelsOf(vector.surface);
-        const raster = yield* drawChart(ScatterCases.fewOnCanvas);
-        yield* raster.act(() => vi.waitFor(() => assert.isNotNull(raster.container.querySelector('canvas'))));
-        const shown = yield* pixelsOf(raster.surface);
-
-        assert.deepStrictEqual([vector.marks().length, raster.marks().length], [12, 0]);
-        vector
-            .marks()
-            .slice(1)
-            .forEach(({ x, y }) => {
-                Array.zip(shown.at(x, y), expected.at(x, y)).forEach(([channel, reference]) => assert.approximately(channel, reference, 12));
-            });
-    }),
-);

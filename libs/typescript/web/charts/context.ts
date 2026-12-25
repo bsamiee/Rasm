@@ -10,7 +10,7 @@ import { ChartTheme } from '#/theme';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const THEME = ChartTheme.make({});
+const DEFAULT_THEME = ChartTheme.make({});
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ const ChartContext = Object.assign(
         message: Message,
         reads: { motion: { provider: MotionPolicy, optional: true } },
         shares: {
-            value: ({ model, props: { locale, format = Format.of(locale), theme = THEME, budget = 1000, transition = MotionScheme.default.transitions['spatial-slow'] }, reads }) => {
+            value: ({ model, props: { locale, format = Format.of(locale), theme = DEFAULT_THEME, budget = 1000, transition = MotionScheme.default.transitions['spatial-slow'] }, reads }) => {
                 const moves = reads.motion === undefined ? !model.reduced : reads.motion === 'system';
                 return { locale, format, theme, budget, transition: moves ? transition : Transition.instant, moves, direction: locale.getTextInfo().direction ?? ('ltr' as const) };
             },

@@ -284,11 +284,12 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [43]   | `listbox.mount`, `listbox.setProps`         | Opening and reordering a list                | Nodes replaced in place of moved                                |
 |  [44]   | `Chart.of` as SVG, as canvas                | Dashboard whose data changed                 | Unchanged marks drawn again                                     |
 |  [45]   | `Chart.live`                                | Each frame a person watches a live price     | Scene compiled twice a frame                                    |
-|  [46]   | `switcher.open`, `switcher.type`            | Shortcut to drawn tabs, keystroke to results | Index rebuilt per keystroke, or cards drawn past the strip      |
-|  [47]   | `oxlint`, `stylelint`                       | Each save and check                          | Rule visiting more nodes, references read per sheet             |
-|  [48]   | `graph`, `affected`, `sync`                 | Every `nx` command                           | Plugin reading more files, or missing its cache                 |
-|  [49]   | `conformance`                               | Each check                                   | Rule walking the graph twice                                    |
-|  [50]   | `cache`, `batch`                            | Fresh checkouts and cold builds              | Outputs widened, copied twice, or setup repeated per task       |
-|  [51]   | `hk`                                        | Person after each edit                       | Step added or widened                                           |
-|  [52]   | `view` in Photoshop                         | Each look an agent takes at a document       | Frame encoded twice                                             |
-|  [53]   | `typecheck`                                 | Editor and check                             | Type that expands (`type_instantiations`)                       |
+|  [46]   | `downsample rows`                           | Person zooming into a long series            | Levels of a row read again for each extreme                     |
+|  [47]   | `switcher.open`, `switcher.type`            | Shortcut to drawn tabs, keystroke to results | Index rebuilt per keystroke, or cards drawn past the strip      |
+|  [48]   | `oxlint`, `stylelint`                       | Each save and check                          | Rule visiting more nodes, references read per sheet             |
+|  [49]   | `graph`, `affected`, `sync`                 | Every `nx` command                           | Plugin reading more files, or missing its cache                 |
+|  [50]   | `conformance`                               | Each check                                   | Rule walking the graph twice                                    |
+|  [51]   | `cache`, `batch`                            | Fresh checkouts and cold builds              | Outputs widened, copied twice, or setup repeated per task       |
+|  [52]   | `hk`                                        | Person after each edit                       | Step added or widened                                           |
+|  [53]   | `view` in Photoshop                         | Each look an agent takes at a document       | Frame encoded twice                                             |
+|  [54]   | `typecheck`                                 | Editor and check                             | Type that expands (`type_instantiations`)                       |
