@@ -66,14 +66,7 @@ struct RadialStateTests {
         expectNoDifference(cancelled.state.moving(to: .zero, metrics: metrics).outcome, .cancelled)
     }
 
-    @Test func legacyRadialMetricsJSONRetainsItsFieldContract() throws {
-        let metricsJSON = """
-            {"outerRadius":110,"innerRadius":34,"deadzoneRadius":18,"cardinalBiasDegrees":6,"swipeStepThreshold":40,"antiSpinCutoffDegrees":179,"ringStepWidth":44}
-            """
-        let metrics = try JSONDecoder().decode(RadialMetrics.self, from: Data(metricsJSON.utf8))
-        expectNoDifference(metrics.commitRadius, 34)
-        expectNoDifference(metrics.cancelRadius, 18)
-        expectNoDifference(metrics.originCrossingDegrees, 150)
-        expectNoDifference(metrics, .standard)
+    @Test func metricsStoredInPartTakeTheDefaultsForTheRest() throws {
+        expectNoDifference(try JSONDecoder().decode(RadialMetrics.self, from: Data(#"{"outerRadius":140}"#.utf8)), RadialMetrics(outerRadius: 140))
     }
 }

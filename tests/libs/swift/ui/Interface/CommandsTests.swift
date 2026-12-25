@@ -52,33 +52,21 @@ struct CommandsTests {
         expectNoDifference(withBoth.command(matching: held, requiringSideGain: gain)?.id, "both")
     }
 
-    @Test func commandInventoryDetectsPrimaryAliasAndLogicalCollisions() throws {
-        let shortcutA = try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: [.command]))
-        let shortcutB = try #require(PhysicalShortcut(keyCodes: [Key.Special.tab.codes.key], modifiers: [.command]))
-        let commands: [Command] = [
-            Command("open", "Open", shortcut: KeyboardShortcut("o", modifiers: .command), physicalShortcut: shortcutA, physicalAliases: [shortcutB], action: {}),
-            Command("duplicateLogical", "Other Open", shortcut: KeyboardShortcut("o", modifiers: .command), physicalShortcut: shortcutA, action: {}),
-            Command("save", "Save", shortcut: KeyboardShortcut("s", modifiers: .command), physicalShortcut: shortcutB, physicalAliases: [shortcutB], action: {})
-        ]
-
-        let inventory = CommandInventory(commands)
-
-        expectNoDifference(inventory.command(matching: shortcutA, requiringSideGain: nil)?.id, "open")
-
-        let primaryCollisions = inventory.collisions.filter { collision in collision.tier == .primary }
-        expectNoDifference(primaryCollisions.count, 1)
-        expectNoDifference(primaryCollisions.first?.existingCommand, "open")
-        expectNoDifference(primaryCollisions.first?.conflictingCommand, "duplicateLogical")
-
-        let aliasCollisions = inventory.collisions.filter { collision in collision.tier == .alias }
-        expectNoDifference(aliasCollisions.count, 1)
-        expectNoDifference(aliasCollisions.first?.existingCommand, "open")
-        expectNoDifference(aliasCollisions.first?.conflictingCommand, "save")
-
-        let logicalCollisions = inventory.collisions.filter { collision in collision.tier == .logical }
-        expectNoDifference(logicalCollisions.count, 1)
-        expectNoDifference(logicalCollisions.first?.existingCommand, "open")
-        expectNoDifference(logicalCollisions.first?.conflictingCommand, "duplicateLogical")
+    @Test func aSharedShortcutRunsTheFirstCommandAndNamesTheOthers() throws {
+        let space = try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: [.command]))
+        let tab = try #require(PhysicalShortcut(keyCodes: [Key.Special.tab.codes.key], modifiers: [.command]))
+        let inventory = CommandInventory([
+            Command("open", "Open", shortcut: KeyboardShortcut("o", modifiers: .command), physicalShortcut: space, physicalAliases: [tab]) {},
+            Command("reopen", "Reopen", shortcut: KeyboardShortcut("o", modifiers: .command), physicalShortcut: space) {},
+            Command("save", "Save", shortcut: KeyboardShortcut("s", modifiers: .command), physicalShortcut: tab, physicalAliases: [tab]) {}
+        ])
+        expectNoDifference(inventory.command(matching: space, requiringSideGain: nil)?.id, "open")
+        expectNoDifference(
+            inventory.collisions,
+            [
+                ShortcutCollision(tier: .primary, existingCommand: "open", conflictingCommand: "reopen"), ShortcutCollision(tier: .alias, existingCommand: "open", conflictingCommand: "save"),
+                ShortcutCollision(tier: .logical, existingCommand: "open", conflictingCommand: "reopen")
+            ])
     }
 
     @MainActor @Test func commandIsLabeledWithTheShortcutThatRunsIt() throws {

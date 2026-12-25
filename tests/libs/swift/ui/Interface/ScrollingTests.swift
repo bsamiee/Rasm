@@ -53,43 +53,50 @@ struct ScrollingTests {
         expectNoDifference(projection.clampedOffset(for: 20, viewportLength: .nan, contentLength: 400, allowsElasticity: false), 0)
     }
 
-    @Test func scrollPrefetchStateIsolatesGenerationsAndPreventsDuplicateFlights() throws {
+    private func nearItsEnd() -> ScrollPrefetchState<Int, String> {
         var state = ScrollPrefetchState<Int, String>()
         state.setNear(true, edge: .bottom, attachment: 0)
-        #expect(state.isNear)
+        return state
+    }
 
-        let req1 = try #require(state.candidate(generation: 1, cursor: "page-2", isLoading: false))
-        expectNoDifference(req1.cursor, "page-2")
-        let canBegin1 = state.canBegin(req1, current: req1, isLoading: false)
-        #expect(canBegin1)
+    @Test func aPageIsLoadedOnce() throws {
+        var state = nearItsEnd()
+        let page = try #require(state.candidate(generation: 1, cursor: "page-2", isLoading: false))
+        let begins = [state.canBegin(page, current: page, isLoading: false), state.canBegin(page, current: page, isLoading: false)]
+        #expect(begins == [true, false])
+        let isApplied = state.complete(page, current: page, succeeded: true)
+        #expect(isApplied)
+        expectNoDifference(state.candidate(generation: 1, cursor: "page-2", isLoading: false), nil)
+    }
 
-        let duplicate = state.candidate(generation: 1, cursor: "page-2", isLoading: false)
-        expectNoDifference(duplicate, req1)
-        let canBeginDuplicate = state.canBegin(req1, current: req1, isLoading: false)
-        #expect(!canBeginDuplicate)
+    @Test func anAnswerToTheListBeforeARefreshIsDropped() throws {
+        var state = nearItsEnd()
+        let old = try #require(state.candidate(generation: 1, cursor: "page-2", isLoading: false))
+        _ = state.canBegin(old, current: old, isLoading: false)
+        let isApplied = state.complete(old, current: state.currentRequest(generation: 2, cursor: "page-2"), succeeded: true)
+        #expect(!isApplied)
+        let new = try #require(state.candidate(generation: 2, cursor: "page-2", isLoading: false))
+        let begins = state.canBegin(new, current: new, isLoading: false)
+        #expect(begins)
+    }
 
-        let staleComplete = state.complete(req1, current: state.currentRequest(generation: 2, cursor: "page-2"), succeeded: true)
-        #expect(!staleComplete)
+    @Test func aCanceledPageCanBeLoadedAgain() throws {
+        var state = nearItsEnd()
+        let page = try #require(state.candidate(generation: 1, cursor: "page-2", isLoading: false))
+        _ = state.canBegin(page, current: page, isLoading: false)
+        state.cancel(page)
+        let again = try #require(state.candidate(generation: 1, cursor: "page-2", isLoading: false))
+        let begins = state.canBegin(again, current: again, isLoading: false)
+        #expect(begins)
+    }
 
-        let req2 = try #require(state.candidate(generation: 2, cursor: "page-2", isLoading: false))
-        let canBegin2 = state.canBegin(req2, current: req2, isLoading: false)
-        let didComplete2 = state.complete(req2, current: req2, succeeded: true)
-        #expect(canBegin2)
-        #expect(didComplete2)
-        expectNoDifference(state.candidate(generation: 2, cursor: "page-2", isLoading: false), nil)
-
+    @Test func aMeasurementOfAViewThatLeftIsIgnored() {
+        var state = nearItsEnd()
         state.invalidateOnDisappear()
         state.setNear(true, edge: .bottom, attachment: 0)
         #expect(!state.isNear)
-
         state.setNearEdges([.bottom], attachment: state.attachment)
-        let inflight = try #require(state.candidate(generation: 3, cursor: "page-3", isLoading: false))
-        let beganInflight = state.canBegin(inflight, current: inflight, isLoading: false)
-        #expect(beganInflight)
-        state.cancel(inflight)
-        let retry = try #require(state.candidate(generation: 3, cursor: "page-3", isLoading: false))
-        let beganRetry = state.canBegin(retry, current: retry, isLoading: false)
-        #expect(beganRetry)
+        #expect(state.isNear)
     }
 
     @Test func scrollProximityUsesViewportDistanceAndLogicalEdges() {

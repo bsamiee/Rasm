@@ -1,7 +1,6 @@
 internal import AppKit
 internal import Color
 internal import CustomDump
-internal import Fixtures
 internal import Foundation
 internal import IdentifiedCollections
 internal import Search
@@ -13,10 +12,7 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-struct ContainersAndPickersTests {
-
-    // --- [CONTAINERS]
-
+struct ContainersTests {
     @MainActor @Test func fittedScrollHeightIncludesAccessoriesAndCapsLongContent() {
         let content = ScrollView { Color.clear.frame(width: 120, height: 88) }
         let panel = content.safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 16) }.safeAreaBar(edge: .bottom, spacing: 0) { Color.clear.frame(height: 20) }
@@ -73,43 +69,5 @@ struct ContainersAndPickersTests {
         selection[equals: member] = isExpanded
         #expect(selection == expected)
         #expect(selection[equals: member] == isExpanded)
-    }
-
-    // --- [PICKERS]
-
-    @MainActor @Test func dateControlCalendarMathAndRangeSelectionAreDeterministic() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        calendar.locale = .testPOSIX
-        calendar.firstWeekday = 2
-
-        let jan2025 = CalendarMonth(year: 2025, month: 1)
-        let dec2024 = jan2025.stepping(byMonths: -1, in: calendar)
-        let feb2025 = jan2025.stepping(byMonths: 1, in: calendar)
-        expectNoDifference(dec2024, CalendarMonth(year: 2024, month: 12))
-        expectNoDifference(feb2025, CalendarMonth(year: 2025, month: 2))
-
-        let firstDay = jan2025.firstDate(in: calendar)
-        let tenthDay = try #require(calendar.date(byAdding: .day, value: 9, to: firstDay))
-        let fifteenthDay = try #require(calendar.date(byAdding: .day, value: 14, to: firstDay))
-        let weeks = jan2025.weeks(in: calendar, referenceToday: firstDay, bounds: firstDay...fifteenthDay)
-
-        #expect(!weeks.isEmpty)
-        #expect(weeks.allSatisfy { week in week.count == 7 })
-        let allDays = weeks.flatMap(\.self)
-        #expect(allDays.contains { cell in cell.isToday && cell.isInDisplayedMonth })
-        #expect(allDays.contains { cell in !cell.isSelectable })
-
-        let firstTap = DateSelectionMath.applyRangeTap(fifteenthDay, anchor: nil, calendar: calendar)
-        expectNoDifference(firstTap.nextAnchor, calendar.startOfDay(for: fifteenthDay))
-        let secondTap = DateSelectionMath.applyRangeTap(firstDay, anchor: firstTap.nextAnchor, calendar: calendar)
-        expectNoDifference(secondTap.nextAnchor, nil)
-        expectNoDifference(secondTap.range.lowerBound, calendar.startOfDay(for: firstDay))
-        expectNoDifference(secondTap.range.upperBound, calendar.startOfDay(for: fifteenthDay))
-
-        expectNoDifference(DateSelectionMath.dayPosition(of: firstDay, in: secondTap.range, calendar: calendar), .rangeStart)
-        expectNoDifference(DateSelectionMath.dayPosition(of: tenthDay, in: secondTap.range, calendar: calendar), .rangeMiddle)
-        expectNoDifference(DateSelectionMath.dayPosition(of: fifteenthDay, in: secondTap.range, calendar: calendar), .rangeEnd)
-        expectNoDifference(DateSelectionMath.dayPosition(of: dec2024.firstDate(in: calendar), in: secondTap.range, calendar: calendar), .unselected)
     }
 }

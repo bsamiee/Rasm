@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AppKit
 internal import CoreGraphics
 internal import CustomDump
@@ -10,44 +11,46 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DragAndInputTests {
-    @Test func dragStateMachineRespectsThresholdAxisLockVelocityAndCancellation() {
-        var drag = Drag(configuration: .init(minimumDistance: 6, axisLock: .dominant(minimumDistance: 4)))
+    @Test(
+        arguments: [
+            (
+                6,
+                [
+                    .began(location: CGPoint(x: 10, y: 10), timestamp: 1), .changed(location: CGPoint(x: 13, y: 12), timestamp: 1.1), .changed(location: CGPoint(x: 22, y: 12), timestamp: 1.2),
+                    .cancelled
+                ], [.pending, .pending, .active, .cancelled]
+            ), (10, [.began(location: .zero, timestamp: 0), .ended(location: CGPoint(x: 2, y: 2), timestamp: 0.1)], [.pending, .cancelled]),
+            (0, [.began(location: .zero, timestamp: 0), .changed(location: CGPoint(x: 1, y: 0), timestamp: 0.1), .ended(location: CGPoint(x: 2, y: 0), timestamp: 0.2)], [.active, .active, .ended])
+        ] as [(CGFloat, [Drag.Event], [Drag.Phase])]) func aPressIsADragFromItsMinimumDistance(distance: CGFloat, events: [Drag.Event], phases: [Drag.Phase])
+    {
+        let drags = events.reductions(Drag(configuration: .init(minimumDistance: distance))) { drag, event in drag.evaluating(event).next }
+        expectNoDifference(drags.dropFirst().map(\.phase), phases)
+    }
 
-        let began = drag.receive(.began(location: CGPoint(x: 10, y: 10), timestamp: 1.0, modifiers: [.shift]))
-        expectNoDifference(began?.phase, .pending)
-        expectNoDifference(drag.phase, .pending)
+    @Test(
+        arguments: [
+            (.free, CGSize(width: 12, height: 50)), (.horizontal, CGSize(width: 12, height: 0)), (.vertical, CGSize(width: 0, height: 50)),
+            (.dominant(minimumDistance: 4), CGSize(width: 12, height: 0))
+        ] as [(Drag.AxisLock, CGSize)]) func aLockedDragStaysOnTheAxisItBeganOn(lock: Drag.AxisLock, translation: CGSize)
+    {
+        var drag = Drag(configuration: .init(minimumDistance: 6, axisLock: lock))
+        _ = drag.receive(.began(location: CGPoint(x: 10, y: 10), timestamp: 1))
+        _ = drag.receive(.changed(location: CGPoint(x: 22, y: 12), timestamp: 1.1))
+        let sample = drag.receive(.changed(location: CGPoint(x: 22, y: 60), timestamp: 1.2))?.sample
+        expectNoDifference(sample?.translation, translation)
+        expectNoDifference(sample?.location, CGPoint(x: 10 + translation.width, y: 10 + translation.height))
+    }
 
-        let subthreshold = drag.receive(.changed(location: CGPoint(x: 13, y: 12), timestamp: 1.05, modifiers: [.shift]))
-        expectNoDifference(subthreshold, nil)
-        expectNoDifference(drag.phase, .pending)
-
-        let crossed = drag.receive(.changed(location: CGPoint(x: 22, y: 12), timestamp: 1.1, modifiers: [.shift]))
-        expectNoDifference(crossed?.phase, .active)
-        expectNoDifference(drag.lockedAxis, .horizontal)
-        expectNoDifference(crossed?.sample?.translation, CGSize(width: 12, height: 0))
-        expectNoDifference(crossed?.sample?.location, CGPoint(x: 22, y: 10))
-        #expect((crossed?.sample?.velocity.dx ?? 0) > 0)
-
-        let relative = crossed?.sample?.relativeVelocity(to: CGPoint(x: 10, y: 10), from: CGPoint(x: 0, y: 10))
-        #expect((relative?.dx ?? 0) > 0)
-
-        let cancelled = drag.receive(.cancelled)
-        expectNoDifference(cancelled?.phase, .cancelled)
-        expectNoDifference(drag.phase, .cancelled)
-
-        var pendingEnd = Drag(configuration: .init(minimumDistance: 10))
-        _ = pendingEnd.receive(.began(location: .zero, timestamp: 0))
-        let endedBeforeThreshold = pendingEnd.receive(.ended(location: CGPoint(x: 2, y: 2), timestamp: 0.1))
-        expectNoDifference(endedBeforeThreshold?.phase, .cancelled)
-        expectNoDifference(pendingEnd.phase, .cancelled)
-
-        var immediate = Drag(configuration: .init(minimumDistance: 0, axisLock: .vertical))
-        let immediateBegan = immediate.receive(.began(location: .zero, timestamp: 0))
-        expectNoDifference(immediateBegan?.phase, .active)
-        let movedVertical = immediate.receive(.changed(location: CGPoint(x: 50, y: -30), timestamp: 0.1))
-        expectNoDifference(movedVertical?.sample?.translation, CGSize(width: 0, height: -30))
-        let ended = immediate.receive(.ended(location: CGPoint(x: 50, y: -30), timestamp: 0.2))
-        expectNoDifference(ended?.phase, .ended)
+    @Test func aDragMovesTheWayOfItsPointerUntilItIsCanceled() throws {
+        var drag = Drag(configuration: .init(minimumDistance: 0))
+        _ = drag.receive(.began(location: CGPoint(x: 10, y: 10), timestamp: 1))
+        let moved = drag.receive(.changed(location: CGPoint(x: 22, y: 10), timestamp: 1.1))
+        let sample = try #require(moved?.sample)
+        #expect(sample.velocity.dx > 0)
+        #expect(sample.relativeVelocity(to: CGPoint(x: 10, y: 10), from: CGPoint(x: 0, y: 10)).dx > 0)
+        #expect(sample.relativeVelocity(to: CGPoint(x: 0, y: 10), from: CGPoint(x: 10, y: 10)).dx < 0)
+        _ = drag.receive(.cancelled)
+        #expect(drag.velocity == .zero)
     }
 
     @Test @MainActor func capturedDragRejectsEarlierOrMismatchedReleasesAndUsesProjectedPoints() throws {
