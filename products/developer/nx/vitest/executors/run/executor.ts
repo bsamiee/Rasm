@@ -107,8 +107,9 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
               )
             : Effect.fail(new Cause.UnknownError(unowned, `no Nx task owns Vitest projects ${unowned.join(', ')}`))
     ).pipe(Effect.onExit(() => Effect.tryPromise({ try: () => Object.assign(vitest, { projects: attached }).close(), catch: (cause) => new Cause.UnknownError(cause, `vitest close over ${config} fails`) })));
-    const { testNamePattern = '' } = vitest.config;
-    const cases = testModules.flatMap((mod) => Array.fromIterable(mod.children.allTests()).filter(({ fullName }) => fullName.search(testNamePattern) >= 0));
+    const { tagsFilter, testNamePattern = '' } = vitest.config;
+    const leavesOut = tagsFilter !== undefined || filter.some((path) => /:\d+$/v.test(path));
+    const cases = testModules.flatMap((mod) => Array.fromIterable(mod.children.allTests()).filter((testCase) => testCase.fullName.search(testNamePattern) >= 0 && !(leavesOut && testCase.result().state === 'skipped')));
     const failures = [
         ...testModules.flatMap((mod) => [{ title: mod.relativeModuleId, errors: mod.errors() }, ...mod.children.allSuites().map((suite) => ({ title: `${mod.relativeModuleId} > ${suite.fullName}`, errors: suite.errors() }))].map(({ title, errors }) => ({ title: `FAIL ${mod.project.name} ${title}`, errors }))),
         ...cases.flatMap((testCase) => {
