@@ -82,8 +82,7 @@ public enum OpticsEffect {
             let record = BokehBlurRecord(
                 radius: circleOfConfusion.record(at: context.time, scale: size.shortSide), iris: iris, fringe: Float(min(max(fringe, -0.5), 0.5)), highlights: Float(max(0, highlightBoost)),
                 taps: Float(budget.maxBlurTaps + 5), catEye: Float(min(max(0, catEye), 1)), swirl: Float(swirl.radians))
-            return EffectDraw(
-                OpticsFunction.bokeh, record, images: [circleOfConfusion.follows?.picture(in: size)?.image], reach: .square(abs(record.radius.value) / min(1, iris.squeeze)))
+            return EffectDraw(OpticsFunction.bokeh, record, images: [circleOfConfusion.follows?.picture(in: size)?.image], reach: .square(abs(record.radius.value) / min(1, iris.squeeze)))
         }
 
         public func encode(
@@ -135,8 +134,7 @@ public enum OpticsEffect {
         public var drivers: EffectDriver { radius.follows?.drivers ?? [] }
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = KuwaharaRecord(
-                radius: radius.record(at: context.time, scale: size.shortSide), sharpness: Float(min(max(sharpness, 1), 16)), eccentricity: Float(min(max(0, eccentricity), 2)))
+            let record = KuwaharaRecord(radius: radius.record(at: context.time, scale: size.shortSide), sharpness: Float(min(max(sharpness, 1), 16)), eccentricity: Float(min(max(0, eccentricity), 2)))
             let support = abs(record.radius.value) * (1 + record.eccentricity)
             return EffectDraw(OpticsFunction.kuwahara, record, images: [radius.follows?.picture(in: size)?.image], reach: .square(max(support, 1.5)))
         }
@@ -266,9 +264,7 @@ public enum OpticsEffect {
 
     // --- [ENCODING]
 
-    private static func radius(
-        _ radius: Varying, source: any MTLTexture, image: (any MTLTexture)?, context: EffectContext
-    ) throws(RenderingError) -> (record: VaryingRecord, maximum: Float) {
+    private static func radius(_ radius: Varying, source: any MTLTexture, image: (any MTLTexture)?, context: EffectContext) throws(RenderingError) -> (record: VaryingRecord, maximum: Float) {
         let pixel = Float(context.pixelLength)
         let record = radius.record(at: context.time, scale: Double(min(source.width, source.height)) * Double(pixel))
         let maximum = abs(record.value) / pixel

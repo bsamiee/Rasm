@@ -63,12 +63,11 @@ private let opticsCatalog: KeyValuePairs<String, any DrawnEffect> = [
 private let fringes: KeyValuePairs<String, OpticsEffect.ChromaticMode> = ["radial": .radial, "directional": .directional]
 
 private let gradeCatalog: KeyValuePairs<String, any DrawnEffect> = [
-    "exposure": ColorGradeEffect.Grade.exposure(stops: 0.5),
-    "channelMixer": ColorGradeEffect.Grade.channelMixer(red: SIMD3(0.9, 0.1, 0), green: SIMD3(0.05, 0.9, 0.05), blue: SIMD3(0, 0.15, 0.85)), "wideGamut": ColorGradeEffect.WideGamut(),
-    "cdlGrade": ColorGradeEffect.Grade.cdl(slope: SIMD3(1.1, 1, 0.9)), "colorMixer": ColorGradeEffect.Mixer(saturationShift: 0.2),
-    "parametricCurves": ColorGradeEffect.ParametricCurves(shadowLift: 0.05, midtoneGamma: 1.1), "rgbCurves": ColorGradeEffect.RGBCurves(master: [SIMD3(0, 0, 1), SIMD3(0.5, 0.58, 1.1), SIMD3(1, 1, 1)]),
-    "clarity": ColorGradeEffect.Clarity(), "blend": ColorGradeEffect.Blend(color: .orange), "falseColorThermal": ColorGradeEffect.GradientMap.thermal,
-    "chromaKey": ColorGradeEffect.ChromaKey(keyColor: .green), "vignette": ColorGradeEffect.Vignette()
+    "exposure": ColorGradeEffect.Grade.exposure(stops: 0.5), "channelMixer": ColorGradeEffect.Grade.channelMixer(red: SIMD3(0.9, 0.1, 0), green: SIMD3(0.05, 0.9, 0.05), blue: SIMD3(0, 0.15, 0.85)),
+    "wideGamut": ColorGradeEffect.WideGamut(), "cdlGrade": ColorGradeEffect.Grade.cdl(slope: SIMD3(1.1, 1, 0.9)), "colorMixer": ColorGradeEffect.Mixer(saturationShift: 0.2),
+    "parametricCurves": ColorGradeEffect.ParametricCurves(shadowLift: 0.05, midtoneGamma: 1.1),
+    "rgbCurves": ColorGradeEffect.RGBCurves(master: [SIMD3(0, 0, 1), SIMD3(0.5, 0.58, 1.1), SIMD3(1, 1, 1)]), "clarity": ColorGradeEffect.Clarity(), "blend": ColorGradeEffect.Blend(color: .orange),
+    "falseColorThermal": ColorGradeEffect.GradientMap.thermal, "chromaKey": ColorGradeEffect.ChromaKey(keyColor: .green), "vignette": ColorGradeEffect.Vignette()
 ]
 
 private let toneMaps: KeyValuePairs<String, ColorGradeEffect.ToneMap.Curve> = ["aces": .aces, "pbrNeutral": .pbrNeutral, "reinhard": .reinhard(), "filmic": .filmic(), "bt2390": .bt2390()]

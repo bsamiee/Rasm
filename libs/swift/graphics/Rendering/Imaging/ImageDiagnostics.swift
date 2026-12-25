@@ -101,7 +101,7 @@ extension SpanParameters: SingleImageKernel { public static let function = "span
 extension ChromaticBandParameters: SingleImageKernel {
     public static let function = "chromatic_band"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(a.isFinite && b.isFinite && c.isFinite, .parameters) }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(a.isFinite && b.isFinite && c.isFinite, .parameters) }
 }
 
 extension ReachSamples: ImageKernel {
@@ -172,7 +172,7 @@ extension LightingGradients: ImageKernel {
 extension LightingBand: ImageKernel {
     public static let function = "lighting_band"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(low >= 0 && high >= low, .parameters) }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(low >= 0 && high >= low, .parameters) }
 
     public func passes(from source: any MTLTexture, levels: any MTLTexture, ranks: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try RenderingError.require(Int(high) < ranks.width, .parameters)
@@ -198,7 +198,7 @@ extension SkyProfile: ImageKernel {
 extension SkySweep: ImageKernel {
     public static let function = "sky_sweep"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(axis < 4 && (0...1).contains(retention), .parameters) }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(axis < 4 && (0...1).contains(retention), .parameters) }
 
     public func passes(from source: any MTLTexture, reached: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let extent = axis < 2 ? MTLSize(width: 1, height: target.height, depth: 1) : MTLSize(width: target.width, height: 1, depth: 1)
@@ -209,7 +209,7 @@ extension SkySweep: ImageKernel {
 extension PeakKey: ImageKernel {
     public static let function = "peak_key"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(stops.isFinite && within.isFinite && within >= 0, .parameters) }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(stops.isFinite && within.isFinite && within >= 0, .parameters) }
 
     public func passes(
         from source: any MTLTexture, finest: any MTLTexture, fine: any MTLTexture, coarse: any MTLTexture, coarsest: any MTLTexture, brightest: any MTLTexture, into target: any MTLTexture
@@ -219,7 +219,7 @@ extension PeakKey: ImageKernel {
 extension LevelKey: ImageKernel {
     public static let function = "level_key"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(softness.isFinite && softness >= 0, .parameters) }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(softness.isFinite && softness >= 0, .parameters) }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         [try ImageGPU.pass(self, into: target, matching: [source], buffers: [ImageGPU.origin])]
@@ -229,7 +229,7 @@ extension LevelKey: ImageKernel {
 extension GeometryKey: ImageKernel {
     public static let function = "geometry_key"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(low.isFinite && high.isFinite, .parameters) }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(low.isFinite && high.isFinite, .parameters) }
 
     public func passes(from source: any MTLTexture, depth: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         [try ImageGPU.pass(self, into: target, matching: [source, depth ?? source], buffers: [ImageGPU.origin])]

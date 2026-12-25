@@ -20,7 +20,7 @@ internal import Testing
         var arena = ScratchArena(device: try GPU.current.device)
         _ = try arena.allocate(UInt32(0))
         let slice = try arena.allocate(UInt32(0), alignment: alignment)
-        #expect(slice.gpuAddress % multiple == 0)
+        #expect(slice.gpuAddress.isMultiple(of: multiple))
     }
 
     @Test func aFrameWritesOverTheMemoryOfTheLast() throws {

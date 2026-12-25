@@ -192,7 +192,8 @@ public enum LightingEffect {
                 [
                     EffectLibrary.pass("edt_row_pass", textures: [source], buffers: [.value(edges), .buffer(offsets)], grid: lines(height)),
                     EffectLibrary.pass("edt_col_pass", textures: [field], buffers: [.value(edges), .buffer(offsets), .buffer(sites)], grid: lines(width)),
-                    EffectLibrary.pass("image_layer_styles", textures: [destination, source, field], buffers: [.value(record(scale: 1 / Double(context.pixelLength))), .array(palette), .value(formats)])
+                    EffectLibrary.pass(
+                        "image_layer_styles", textures: [destination, source, field], buffers: [.value(record(scale: 1 / Double(context.pixelLength))), .array(palette), .value(formats)])
                 ], into: &graph, label: "Effects.LayerStyles")
         }
     }
@@ -278,18 +279,14 @@ public enum LightingEffect {
         ) throws(RenderingError) {
             let shares = shares
             try RenderingError.require(!from.readsPicture || image != nil, .requiredInput)
-            switch radius > 0 && strength > 0 && shares.max() > 0 {
-            case false: try EffectDraw.unchanged.encode(source: source, destination: destination, context: context, into: &graph)
-            case true:
-                try LightingEffect.spread(
+            try radius > 0 && strength > 0 && shares.max() > 0
+                ? LightingEffect.spread(
                     source: source, mask: image, selection: emission(in: context), destination: destination, intensity: Float(strength), core: 0, occlusion: 0,
                     tint: context.resolveLinearSRGB(tint) * SIMD4(shares, 1), context: context, session: session, into: &graph
                 ) { input, output, graph throws(RenderingError) in
                     let unique = Set([shares.x, shares.y, shares.z].filter { $0 > 0 }).sorted()
                     let additional = try session.resources(of: HalationRecord.self, for: (source.width, source.height, unique.count), in: graph) { allocator throws(RenderingError) in
-                        try unique.dropFirst().map { _ throws(RenderingError) in
-                            try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Halation.Layer")
-                        }
+                        try unique.dropFirst().map { _ throws(RenderingError) in try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Halation.Layer") }
                     }
                     let widest = radius * CGFloat(min(source.width, source.height)) * context.pixelLength
                     let layers = try zip(unique, [output] + additional).enumerated().map { layer, entry throws(RenderingError) in
@@ -299,13 +296,11 @@ public enum LightingEffect {
                     }
                     let plane = Dictionary(uniqueKeysWithValues: layers)
                     return (plane[shares.x] ?? input, plane[shares.y] ?? input, plane[shares.z] ?? input)
-                }
-            }
+                } : EffectDraw.unchanged.encode(source: source, destination: destination, context: context, into: &graph)
         }
 
         private func blur(
-            _ input: any MTLTexture, into target: any MTLTexture, radius: CGFloat, layer: Int, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
-            graph: inout PassGraph
+            _ input: any MTLTexture, into target: any MTLTexture, radius: CGFloat, layer: Int, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, graph: inout PassGraph
         ) throws(RenderingError) {
             let sigma = Double(radius) / (3 * Double(context.pixelLength))
             let window = ceil(4 * sigma)
@@ -350,9 +345,7 @@ public enum LightingEffect {
         public var seed: UInt32 = 0
         public var appearance: FlareAppearance = FlareAppearance()
 
-        public var drivers: EffectDriver {
-            (appearance.followsPointer ? EffectDriver.hover : []).union(appearance.shimmerRate != 0 && appearance.starburst.gain > 0 ? .clock : [])
-        }
+        public var drivers: EffectDriver { (appearance.followsPointer ? EffectDriver.hover : []).union(appearance.shimmerRate != 0 && appearance.starburst.gain > 0 ? .clock : []) }
         public var authoredColors: Set<Color> { .stated(primaryTint, ghostTint) }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
@@ -395,8 +388,7 @@ public enum LightingEffect {
         public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
             let record = record(in: context, budget: budget)
             let span = CGFloat(record.density)
-            let reach = CGSize(
-                width: size.width * max(abs(lightOrigin.x), abs(1 - lightOrigin.x)) * span, height: size.height * max(abs(lightOrigin.y), abs(1 - lightOrigin.y)) * span)
+            let reach = CGSize(width: size.width * max(abs(lightOrigin.x), abs(1 - lightOrigin.x)) * span, height: size.height * max(abs(lightOrigin.y), abs(1 - lightOrigin.y)) * span)
             return EffectDraw(LightFunction.godRays, record, colors: [context.resolveColor(tint, fallback: \.primaryInk)], images: [from.picture(in: size)?.image], reach: reach)
         }
 
@@ -521,8 +513,7 @@ public enum LightingEffect {
         public var levels: Int = 2
 
         public func draw(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = IndirectLightRecord(
-                radius: max(Float(radius), 0), occlusion: Float(min(max(aoStrength, 0), 1)), bounce: Float(max(0, bounceStrength)), falloff: Float(max(0, falloff)))
+            let record = IndirectLightRecord(radius: max(Float(radius), 0), occlusion: Float(min(max(aoStrength, 0), 1)), bounce: Float(max(0, bounceStrength)), falloff: Float(max(0, falloff)))
             return EffectDraw(LightFunction.indirectLight, record, reach: .square(record.radius))
         }
 

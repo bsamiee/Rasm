@@ -175,7 +175,9 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
 @MainActor private final class LogRows {
     var frames: [Int: CGRect] = [:]
 
-    func number(at height: CGFloat) -> Int? { frames.min { max($0.value.minY - height, height - $0.value.maxY) < max($1.value.minY - height, height - $1.value.maxY) }?.key }
+    func number(at height: CGFloat) -> Int? {
+        frames.min { first, second in max(first.value.minY - height, height - first.value.maxY) < max(second.value.minY - height, height - second.value.maxY) }?.key
+    }
 }
 
 private struct LogBlock<ID: Hashable & Sendable>: View, Equatable {

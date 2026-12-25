@@ -362,9 +362,9 @@ public enum InterfaceEffect: Sendable {
             let record = VoiceOrbRecord(
                 color: color, bands: SIMD4(SIMD3<Float>(activity.bands), 0), ribbon: context.resolveLinearSRGB(appearance.ribbon), highlight: context.resolveLinearSRGB(appearance.highlight),
                 glint: SIMD2(Float(2 * origin.x - 1), Float(2 * origin.y - 1)), opacity: SIMD2(appearance.opacity.lowerBound, appearance.opacity.upperBound), agitation: mix.y,
-                phase: Float(activity.phase.truncatingRemainder(dividingBy: 1)), level: Float(activity.level), rim: positive(rim), frequency: positive(noiseFrequency), turbulence: positive(turbulence),
-                emission: positive(emission), seed: seed, gloss: max(1, appearance.gloss), highlightGain: max(0, appearance.highlightGain), ribbonGain: max(0, appearance.ribbonGain),
-                haloGain: max(0, appearance.haloGain))
+                phase: Float(activity.phase.truncatingRemainder(dividingBy: 1)), level: Float(activity.level), rim: positive(rim), frequency: positive(noiseFrequency),
+                turbulence: positive(turbulence), emission: positive(emission), seed: seed, gloss: max(1, appearance.gloss), highlightGain: max(0, appearance.highlightGain),
+                ribbonGain: max(0, appearance.ribbonGain), haloGain: max(0, appearance.haloGain))
             return EffectDraw(InterfaceFunction.voiceOrb, record)
         }
     }

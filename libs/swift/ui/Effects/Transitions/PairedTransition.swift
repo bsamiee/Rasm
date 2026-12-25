@@ -66,9 +66,7 @@ public struct TransitionStage: Sendable {
 
     internal func reach(along flow: SIMD2<Float>) -> SIMD2<Double> { SIMD2(Double(abs(flow.x)), Double(abs(flow.y))) }
 
-    internal func ink(_ color: Color?, drawnBy side: Share) -> SIMD4<Float> {
-        color.flatMap { color in share == .whole || share == side ? context.resolveLinearSRGB(color) : nil } ?? .zero
-    }
+    internal func ink(_ color: Color?, drawnBy side: Share) -> SIMD4<Float> { color.flatMap { color in share == .whole || share == side ? context.resolveLinearSRGB(color) : nil } ?? .zero }
 
     internal func record(of map: ImageTransition.Map) -> TransitionMap { readsField && map.shape?.readsPicture != true ? .sampled : map.record(at: context.time, over: extent) }
 }
@@ -106,9 +104,7 @@ public struct TransitionFrame<Base: PairedTransition>: DrawnEffect {
     public var drivers: EffectDriver { transition.drivers }
     public var authoredColors: Set<Color> { transition.authoredColors }
 
-    public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-        transition.layer(at: progress, in: size, to: destination, context: context, budget: budget)
-    }
+    public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw { transition.layer(at: progress, in: size, to: destination, context: context, budget: budget) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -122,9 +118,7 @@ extension PairedTransition {
 
     // --- [DRAWING]
 
-    internal func layer(
-        at progress: CGFloat, in size: CGSize, to destination: Image? = nil, share: TransitionStage.Share = .whole, context: EffectContext, budget: EffectBudget
-    ) -> EffectDraw {
+    internal func layer(at progress: CGFloat, in size: CGSize, to destination: Image? = nil, share: TransitionStage.Share = .whole, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         let stage = TransitionStage(progress: Double(transitionProgress(progress)), size: size, context: context, budget: budget, share: share)
         let fades = budget.prefersTransitionCrossfade || (destination != nil && readsPicture)
         let draw = fades ? ImageTransition.LinearCrossfade().draw(in: stage) : draw(in: stage)
@@ -226,7 +220,8 @@ private func filterablePyramid(_ source: any MTLTexture, pixels: PixelEncoding, 
         let passes = try pyramid.passes { base throws(RenderingError) in
             switch (linearize, source.makeTextureView(pixelFormat: source.pixelFormat, textureType: .type2D, levels: 0..<1, slices: 0..<1)) {
             case (true, _):
-                EffectLibrary.pass("pair_\(TransitionFunction.linearCrossfade.rawValue)_kernel", textures: [base, source, nil, nil, nil, nil], buffers: [.value(origin), .value(LinearCrossfadeRecord())])
+                EffectLibrary.pass(
+                    "pair_\(TransitionFunction.linearCrossfade.rawValue)_kernel", textures: [base, source, nil, nil, nil, nil], buffers: [.value(origin), .value(LinearCrossfadeRecord())])
             case (false, let first?): Pass.copy(from: first, to: base)
             case (false, nil): throw .unavailable(.texture(width: source.width, height: source.height))
             }

@@ -165,7 +165,7 @@ public enum ImageShapeLayer: Sendable {
 extension NoiseParameters: ImageKernel {
     public static let function = "noise"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) {
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(
             source.scaleX.isFinite && source.scaleX > 0 && source.scaleY.isFinite && source.scaleY > 0 && (1...4).contains(source.dimensions)
                 && (fourthCoordinate == 0 || source.dimensions == 4 && source.basis != .magic && fourthCoordinate.isFinite), .parameters)
@@ -179,7 +179,7 @@ extension RandomNormalParameters: ImageKernel {
 
     public init(seed: SeedParameters, lines: Int32? = nil) { self.init(seed: seed, hasLines: lines == nil ? 0 : 1, lines: lines ?? 0) }
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(hasLines == 0 || lines > 0, .parameters) }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(hasLines == 0 || lines > 0, .parameters) }
 
     public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
 }
@@ -195,7 +195,7 @@ extension TiledNoiseParameters: ImageKernel {
 extension NoiseLayer: ImageKernel {
     public static let function = "noise_layer"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) {
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
         let scaled = noise.scaleX.isFinite && noise.scaleX > 0 && noise.scaleY.isFinite && noise.scaleY > 0
         let warped = warp.isFinite && (warp == 0 || (warpBasis.scaleX.isFinite && warpBasis.scaleX > 0 && warpBasis.scaleY.isFinite && warpBasis.scaleY > 0))
         let shaded =
@@ -216,9 +216,7 @@ extension NoiseLayer: ImageKernel {
 extension ColorFieldLayer: ImageKernel {
     public static let function = "color_field_layer"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(falloff.isFinite && falloff >= 0 && grain.isFinite && grain >= 0 && hue.isFinite, .parameters)
-    }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(falloff.isFinite && falloff >= 0 && grain.isFinite && grain >= 0 && hue.isFinite, .parameters) }
 
     public func passes(through points: ImageColorTable, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try RenderingError.require(points.texture.height == 1 && points.count.isMultiple(of: 2), .parameters)
@@ -229,9 +227,7 @@ extension ColorFieldLayer: ImageKernel {
 extension GridLayer: ImageKernel {
     public static let function = "grid_layer"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(rowHeight > 0 && brickWidth > 0 && band > 0 && (squashFrequency <= 0 || squash > 0), .parameters)
-    }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(rowHeight > 0 && brickWidth > 0 && band > 0 && (squashFrequency <= 0 || squash > 0), .parameters) }
 
     public func passes(coloring palette: ImageColorTable, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try RenderingError.require(palette.texture.height == 1 && palette.count == 3, .parameters)
@@ -248,7 +244,7 @@ extension SignalColor: ImageKernel {
 extension ScatterCoverageParameters: ImageKernel {
     public static let function = "scatter_coverage"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) {
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(
             scatter.spacing.isFinite && scatter.spacing > 0 && scatter.levels > 0 && softness.isFinite && softness >= 0
                 && [scatter.density, scatter.size, scatter.gain].allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)

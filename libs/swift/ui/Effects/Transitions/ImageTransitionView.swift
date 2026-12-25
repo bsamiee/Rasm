@@ -229,6 +229,4 @@ extension PairedTransition {
     }
 }
 
-extension EffectPolicy {
-    @MainActor fileprivate func drawsTransitions(in budget: EffectBudget) -> Bool { motion.permitsMotion && budget.permitsShaders && !budget.prefersTransitionCrossfade }
-}
+extension EffectPolicy { @MainActor fileprivate func drawsTransitions(in budget: EffectBudget) -> Bool { motion.permitsMotion && budget.permitsShaders && !budget.prefersTransitionCrossfade } }

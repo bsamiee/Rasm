@@ -18,8 +18,8 @@ private enum MeshDraw: String, CaseIterable, Sendable {
             switch self {
             case .sectionCap:
                 try mesh.sectionCap(
-                    cutBy: plane, material: .init(color: SIMD4(0.85, 0.35, 0.25, 1), ink: SIMD4(0.1, 0.1, 0.12, 1), hatchWidth: 1.5), surfaceBias: 0.02, over: positions, camera: camera,
-                    into: target, load: .clear, in: &graph)
+                    cutBy: plane, material: .init(color: SIMD4(0.85, 0.35, 0.25, 1), ink: SIMD4(0.1, 0.1, 0.12, 1), hatchWidth: 1.5), surfaceBias: 0.02, over: positions, camera: camera, into: target,
+                    load: .clear, in: &graph)
             case .xray: [try mesh.xray(density: 0.45, rimExponent: 2.2, minimumDensity: 0.1, depthBias: 0.02, over: positions, camera: camera, into: target, load: .clear)]
             case .layeredTransparency: [try mesh.layeredTransparency(tint: SIMD4(0.75, 0.88, 1, 0.5), depthBias: 0.02, over: positions, camera: camera, into: target, load: .clear)]
             }
@@ -53,38 +53,40 @@ private struct NamedPass<Frame>: Sendable {
     let passes: @Sendable (Frame, any MTLTexture) throws(RenderingError) -> [Pass]
 }
 
-private let visibilityPasses: [NamedPass<VisibilityFrame>] = [
-    NamedPass(name: "ambientOcclusion", tags: ["steps": "4"]) { view, target throws(RenderingError) in
-        let occlusion = AmbientOcclusion.standard.with { record in
-            record.slices = 3
-            record.steps = 4
-            record.sequence = view.sequence
+private let visibilityPasses: [NamedPass<VisibilityFrame>] =
+    [
+        NamedPass(name: "ambientOcclusion", tags: ["steps": "4"]) { view, target throws(RenderingError) in
+            let occlusion = AmbientOcclusion.standard.with { record in
+                record.slices = 3
+                record.steps = 4
+                record.sequence = view.sequence
+            }
+            return try occlusion.passes(view.surface, camera: view.camera, through: view.intermediate, into: target)
+        },
+        NamedPass(name: "eyeDomeShade") { view, target throws(RenderingError) in
+            [try EyeDomeShade.standard.pass(positions: view.surface.worldPosition, color: view.color, camera: view.camera, into: target)]
+        },
+        NamedPass(name: "contactShadow", tags: ["steps": "8"]) { view, target throws(RenderingError) in
+            let shadow = ContactShadow.standard.with { record in
+                record.steps = 8
+                record.sequence = view.sequence
+            }
+            return [try shadow.pass(view.surface, camera: view.camera, into: target)]
+        },
+        NamedPass(name: "occludedGhost") { view, target throws(RenderingError) in
+            [try OccludedGhost.standard.with { $0.outlineWidth = 3 }.pass(of: view.selected, behind: view.surface.worldPosition, camera: view.camera, into: target)]
         }
-        return try occlusion.passes(view.surface, camera: view.camera, through: view.intermediate, into: target)
-    },
-    NamedPass(name: "eyeDomeShade") { view, target throws(RenderingError) in
-        [try EyeDomeShade.standard.pass(positions: view.surface.worldPosition, color: view.color, camera: view.camera, into: target)]
-    },
-    NamedPass(name: "contactShadow", tags: ["steps": "8"]) { view, target throws(RenderingError) in
-        let shadow = ContactShadow.standard.with { record in
-            record.steps = 8
-            record.sequence = view.sequence
+    ]
+    + [8, 32].map { steps in
+        NamedPass(name: "groundReflection", tags: ["steps": "\(steps)"]) { view, target throws(RenderingError) in
+            let reflection = GroundReflection.standard.with { record in
+                record.steps = UInt32(steps)
+                record.reflectance = 0.75
+                record.planeTolerance = 0.35
+            }
+            return [try reflection.pass(view.surface, on: view.ground, depth: view.depthPyramid, color: view.colorPyramid, camera: view.camera, into: target)]
         }
-        return [try shadow.pass(view.surface, camera: view.camera, into: target)]
-    },
-    NamedPass(name: "occludedGhost") { view, target throws(RenderingError) in
-        [try OccludedGhost.standard.with { $0.outlineWidth = 3 }.pass(of: view.selected, behind: view.surface.worldPosition, camera: view.camera, into: target)]
     }
-] + [8, 32].map { steps in
-    NamedPass(name: "groundReflection", tags: ["steps": "\(steps)"]) { view, target throws(RenderingError) in
-        let reflection = GroundReflection.standard.with { record in
-            record.steps = UInt32(steps)
-            record.reflectance = 0.75
-            record.planeTolerance = 0.35
-        }
-        return [try reflection.pass(view.surface, on: view.ground, depth: view.depthPyramid, color: view.colorPyramid, camera: view.camera, into: target)]
-    }
-}
 
 private struct StyleFrame {
     let surface: ViewportSurfaces
@@ -130,12 +132,8 @@ private let stylePasses: [NamedPass<StyleFrame>] = [
     NamedPass(name: "materialCapture") { view, target throws(RenderingError) in
         [try MaterialCapture.standard.with { $0.rotation = view.rotation }.pass(view.surface, sphere: view.sphere, tint: view.shade, camera: view.camera, into: target)]
     }, angleMap("slope", .slope), angleMap("aspect", .aspect), angleMap("draft", .draft),
-    NamedPass(name: "coolWarmShade") { view, target throws(RenderingError) in
-        [try CoolWarmShade.standard.pass(view.surface, material: view.shade, camera: view.camera, into: target)]
-    },
-    NamedPass(name: "reflectionLines") { view, target throws(RenderingError) in
-        [try ReflectionLines.standard.with { $0.axis = SIMD3(0, 1, 0) }.pass(view.surface, camera: view.camera, into: target)]
-    }
+    NamedPass(name: "coolWarmShade") { view, target throws(RenderingError) in [try CoolWarmShade.standard.pass(view.surface, material: view.shade, camera: view.camera, into: target)] },
+    NamedPass(name: "reflectionLines") { view, target throws(RenderingError) in [try ReflectionLines.standard.with { $0.axis = SIMD3(0, 1, 0) }.pass(view.surface, camera: view.camera, into: target)] }
 ]
 
 private let reflectionLevels = 5
@@ -237,8 +235,7 @@ internal enum ViewportSuite {
                 let camB = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0.08)
                 return WorkloadDescriptor(label: "Viewport.splats", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [positions, splats.buffer, harmonics.buffer]) {
                     frame, graph throws(RenderingError) in
-                    let passes = try splats.splats(
-                        colored: .init(harmonics, degree: row.degree), over: positions, camera: frame == 0 ? camA : camB, into: surfaces.output, load: .clear, in: &graph)
+                    let passes = try splats.splats(colored: .init(harmonics, degree: row.degree), over: positions, camera: frame == 0 ? camA : camB, into: surfaces.output, load: .clear, in: &graph)
                     try graph.encode(passes)
                 }
             }
@@ -266,9 +263,9 @@ internal enum ViewportSuite {
                     trackedAllocations: surfaces.allocations + [positionsA, positionsB, normalsA, normalsB, intermediate, depthA, depthB, colorPyramid]
                 ) { frame, graph throws(RenderingError) in
                     let view = VisibilityFrame(
-                        surface: ViewportSurfaces(worldPosition: frame == 0 ? positionsA : positionsB, worldNormal: frame == 0 ? normalsA : normalsB),
-                        selected: frame == 0 ? positionsB : positionsA, color: frame == 0 ? surfaces.naturalA : surfaces.naturalB,
-                        camera: camera, ground: ground, depthPyramid: frame == 0 ? depthA : depthB, colorPyramid: colorPyramid, intermediate: intermediate, sequence: UInt32(frame))
+                        surface: ViewportSurfaces(worldPosition: frame == 0 ? positionsA : positionsB, worldNormal: frame == 0 ? normalsA : normalsB), selected: frame == 0 ? positionsB : positionsA,
+                        color: frame == 0 ? surfaces.naturalA : surfaces.naturalB, camera: camera, ground: ground, depthPyramid: frame == 0 ? depthA : depthB, colorPyramid: colorPyramid,
+                        intermediate: intermediate, sequence: UInt32(frame))
                     try graph.encode(pass.passes(view, surfaces.output))
                 }
             }
@@ -311,8 +308,7 @@ internal enum ViewportSuite {
                     let cameraB = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0.1)
                     let plane = try defaultViewportPlane()
                     return WorkloadDescriptor(label: "Viewport.\(mode.rawValue)", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [positions, mesh.buffer]) {
-                        frame, graph throws(RenderingError) in
-                        try mode.encode(mesh, camera: frame == 0 ? cameraA : cameraB, plane: plane, positions: positions, into: surfaces.output, graph: &graph)
+                        frame, graph throws(RenderingError) in try mode.encode(mesh, camera: frame == 0 ? cameraA : cameraB, plane: plane, positions: positions, into: surfaces.output, graph: &graph)
                     }
                 }
             }

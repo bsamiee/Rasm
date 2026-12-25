@@ -22,8 +22,7 @@ public final class ComputeEffectSession: Sendable {
         public func texture(
             width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, depth: Int? = nil, slices: Int? = nil, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
         ) throws(RenderingError) -> any MTLTexture {
-            let built = try ComputeEffectSession.texture(
-                on: device, width: width, height: height, pixelFormat: pixelFormat, label: label, depth: depth, slices: slices, levels: levels, usage: usage)
+            let built = try ComputeEffectSession.texture(on: device, width: width, height: height, pixelFormat: pixelFormat, label: label, depth: depth, slices: slices, levels: levels, usage: usage)
             track(built)
             return built
         }
@@ -208,9 +207,7 @@ public final class ComputeEffectSession: Sendable {
         return values
     }
 
-    public func pyramid(
-        of effect: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int = .max, in graph: borrowing PassGraph
-    ) throws(RenderingError) -> MipPyramid {
+    public func pyramid(of effect: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int = .max, in graph: borrowing PassGraph) throws(RenderingError) -> MipPyramid {
         try resources(of: effect, for: (width, height, pixelFormat, min(max(levels, 1), MipPyramid.levelCount(width: width, height: height))), in: graph) { allocator throws(RenderingError) in
             try allocator.pyramid(width: width, height: height, pixelFormat: pixelFormat, levels: levels)
         }

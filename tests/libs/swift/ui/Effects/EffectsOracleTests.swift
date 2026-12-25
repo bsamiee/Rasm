@@ -78,10 +78,7 @@ struct EffectsOracleTests {
         expectNoDifference(FieldSimulation.Wave(speed: speed).pace(over: 540, deltaTime: deltaTime).steps, steps)
     }
 
-    @Test(
-        arguments: [
-            EffectChain.buildExpression(Lightning()), .buildExpression(MediaEffect.BlockGlitch()), .buildExpression(MediaEffect.Damage()), .buildExpression(Lightning().limited(mix: 0.5))
-        ])
+    @Test(arguments: [EffectChain.buildExpression(Lightning()), .buildExpression(MediaEffect.BlockGlitch()), .buildExpression(MediaEffect.Damage()), .buildExpression(Lightning().limited(mix: 0.5))])
     func nothingFlashesForAPersonWhoAskedForNoFlashes(_ effect: EffectChain) {
         #expect(effect.withoutFlashes != effect)
         expectNoDifference(effect.withoutFlashes.withoutFlashes, effect.withoutFlashes)

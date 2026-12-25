@@ -116,9 +116,8 @@ public enum WarpEffect: Sendable {
         fileprivate func layout(elapsed: Double, rate: CGFloat) -> WaveParameters {
             WaveParameters(
                 profile: profile, count: min(count, Self.counts.upperBound), wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound),
-                amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount, direction: Float(direction.radians), spread: Float(spread.radians),
-                shift: phase - Float(elapsed * rate), decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius),
-                seed: SeedParameters(seed: seed, period: 0, stream: SeedStream.waveWarp.rawValue))
+                amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount, direction: Float(direction.radians), spread: Float(spread.radians), shift: phase - Float(elapsed * rate),
+                decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius), seed: SeedParameters(seed: seed, period: 0, stream: SeedStream.waveWarp.rawValue))
         }
     }
 
@@ -410,8 +409,7 @@ extension WarpEffect {
             let turn = about(roll, SIMD3(0, 0, 1)) * about(elevation, SIMD3(1, 0, 0)) * about(-heading, SIMD3(0, 1, 0))
             return switch (input.layout(extent: extent), output.layout(extent: extent)) {
             case (let source?, let destination?):
-                EffectDraw(
-                    warp: source.kind == .equirectangular ? .panoramaPeriodic : .panorama, PanoramaRecord(output: destination, input: source, turn: turn.inverse.vector), reach: extent)
+                EffectDraw(warp: source.kind == .equirectangular ? .panoramaPeriodic : .panorama, PanoramaRecord(output: destination, input: source, turn: turn.inverse.vector), reach: extent)
             case (nil, _), (_, nil): .unchanged
             }
         }

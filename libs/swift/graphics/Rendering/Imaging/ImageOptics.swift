@@ -170,8 +170,7 @@ public enum ImageOptics: Sendable {
         let levels =
             switch provided {
             case let provided?: provided
-            case nil:
-                try BokehLevels(settings, width: target.width, height: target.height, hasDepth: depth != nil) { descriptor throws(RenderingError) in try target.device.texture(descriptor) }
+            case nil: try BokehLevels(settings, width: target.width, height: target.height, hasDepth: depth != nil) { descriptor throws(RenderingError) in try target.device.texture(descriptor) }
             }
         try RenderingError.require(levels.depths.count == (depth == nil ? 0 : levels.colors.count), .requiredInput)
         switch (levels.gathered.first, levels.gathered.last) {
@@ -218,7 +217,7 @@ public enum ImageOptics: Sendable {
 extension FlareLayer: ImageKernel {
     public static let function = "flare_layer"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) {
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(
             barFalloff.isFinite && barFalloff >= 0 && ghostCount >= 0 && (ghostCount == 0 || (ghostSpacing.isFinite && ghostSpacing > 0)) && (0...1).contains(ghostVariation) && ghostSoftness.isFinite
                 && ghostSoftness >= 0 && starburstDensity.isFinite && starburstDensity >= 0 && (starburstGain == 0 || (starburstSharpness.isFinite && starburstSharpness > 0)) && fringe.isFinite
@@ -246,7 +245,7 @@ extension FlareLayer: ImageKernel {
 extension FlareOcclusionParameters: ImageKernel {
     public static let function = "flare_occlusion"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(radius.isFinite && radius >= 0, .parameters) }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(radius.isFinite && radius >= 0, .parameters) }
 
     public func passes(through depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, sampling: [depth])] }
 }
@@ -262,7 +261,7 @@ extension RayOcclusionParameters: ImageKernel {
 extension RayMarchParameters: ImageKernel {
     public static let function = "ray_march"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) {
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(samples > 0 && falloff.isFinite && falloff >= 0 && reach.isFinite && reach >= 0 && gain.isFinite && gain >= 0 && (0...1).contains(jitter), .parameters)
     }
 
@@ -276,7 +275,7 @@ extension RayMarchParameters: ImageKernel {
 extension VeilingSpreadParameters: ImageKernel {
     public static let function = "spread_veiling"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) {
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(degreesPerPixel.isFinite && degreesPerPixel > 0 && block.width > 0 && block.height > 0, .parameters)
     }
 
@@ -286,7 +285,7 @@ extension VeilingSpreadParameters: ImageKernel {
 extension BokehSpreadParameters: ImageKernel {
     public static let function = "spread_bokeh"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) {
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(iris.isUsable && fringe.isFinite && (0..<4).allSatisfy { radii[$0].isFinite && radii[$0] >= 0 }, .parameters)
     }
 
@@ -296,7 +295,7 @@ extension BokehSpreadParameters: ImageKernel {
 extension SpectralGain: ImageKernel {
     public static let function = "spectral_gain"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(width > 0 && knee.isFinite && knee >= 0 && exponent.isFinite, .parameters) }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(width > 0 && knee.isFinite && knee >= 0 && exponent.isFinite, .parameters) }
 
     public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
 }

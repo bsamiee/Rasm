@@ -75,8 +75,8 @@ public import simd
         let origin = (gusts.advection ?? SIMD2(wind.x, wind.z)) * Float(moment)
         let phase = gusts.evolution * Float(moment)
         let finite = [
-            worldBoundsXZ.x, worldBoundsXZ.y, worldBoundsXZ.z, worldBoundsXZ.w, camera.x, camera.y, camera.z, lodDistance, wind.x, wind.y, wind.z, Float(moment), clumpSize, wavelength, origin.x, origin.y,
-            phase, distantWidth
+            worldBoundsXZ.x, worldBoundsXZ.y, worldBoundsXZ.z, worldBoundsXZ.w, camera.x, camera.y, camera.z, lodDistance, wind.x, wind.y, wind.z, Float(moment), clumpSize, wavelength, origin.x,
+            origin.y, phase, distantWidth
         ].allSatisfy(\.isFinite)
         let positive = [worldBoundsXZ.z, worldBoundsXZ.w, lodDistance, wavelength, distantWidth].allSatisfy { $0 > 0 } && clumpSize >= 0
         let shares = [swayFloor, farThinning, terrainAlignment, clustering, taper.x].allSatisfy { 0...1 ~= $0 } && 0...taper.x ~= taper.y

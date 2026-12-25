@@ -52,9 +52,9 @@ public struct DateRangePicker<Day: View>: View {
     @Environment(\.displayedCalendar) private var calendar
     @State private var opened: ClosedRange<Date>?
 
-    public init(
-        _ title: LocalizedStringResource, selection: Binding<ClosedRange<Date>>, in bounds: ClosedRange<Date>? = nil, @ContentBuilder day: @escaping (Date) -> Day = { _ in EmptyView() }
-    ) { (self.title, _selection, self.bounds, self.day) = (title, selection, bounds ?? Date.distantPast...Date.distantFuture, day) }
+    public init(_ title: LocalizedStringResource, selection: Binding<ClosedRange<Date>>, in bounds: ClosedRange<Date>? = nil, @ContentBuilder day: @escaping (Date) -> Day = { _ in EmptyView() }) {
+        (self.title, _selection, self.bounds, self.day) = (title, selection, bounds ?? Date.distantPast...Date.distantFuture, day)
+    }
 
     public var body: some View {
         MonthCalendar(label: Text(title), selected: calendar.days(in: selection), bounds: calendar.days(in: bounds), content: day, footer: EmptyView()) { day in
@@ -92,8 +92,9 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
                     header(month.days, current: current)
                     grid(month.weeks, of: month.days, current: current)
                     footer
-                }.padding(metrics.padding ?? theme.spacing.sm).surface(metrics.surface, in: theme.surfaceShape(.card)).motionAnimation(.micro, value: month.days).accessibilityElement(children: .contain)
-                    .accessibilityLabel { _ in label }
+                }.padding(metrics.padding ?? theme.spacing.sm).surface(metrics.surface, in: theme.surfaceShape(.card)).motionAnimation(.micro, value: month.days).accessibilityElement(
+                    children: .contain
+                ).accessibilityLabel { _ in label }
             } label: {
                 label
             }
@@ -110,7 +111,8 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
             Button(.previousMonth, systemImage: "chevron.backward") { cursor = RovingDelta.pageUp().day(from: current, in: calendar) }.help(Text(.previousMonth)).disabled(
                 month.lowerBound <= bounds.lowerBound)
             Text(month.lowerBound, format: format.month(.wide).year()).textRole(.headline).foregroundStyle(.theme(.primary)).frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
-            Button(.nextMonth, systemImage: "chevron.forward") { cursor = RovingDelta.pageDown().day(from: current, in: calendar) }.help(Text(.nextMonth)).disabled(bounds.upperBound < month.upperBound)
+            Button(.nextMonth, systemImage: "chevron.forward") { cursor = RovingDelta.pageDown().day(from: current, in: calendar) }.help(Text(.nextMonth)).disabled(
+                bounds.upperBound < month.upperBound)
         }.labelStyle(.iconOnly).buttonStyle(.surface)
     }
 
@@ -119,9 +121,8 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
         return Grid(horizontalSpacing: metrics.columnSpacing ?? theme.spacing.xxs, verticalSpacing: metrics.rowSpacing ?? theme.spacing.xxs) {
             GridRow {
                 ForEach(weeks.first ?? [], id: \.self) { day in
-                    Text(day, format: format.weekday(.narrow)).textRole(.caption2).foregroundStyle(.theme(.secondary)).frame(
-                        maxWidth: .infinity, minHeight: metrics.weekdayHeight
-                    ).accessibilityHidden(true)
+                    Text(day, format: format.weekday(.narrow)).textRole(.caption2).foregroundStyle(.theme(.secondary)).frame(maxWidth: .infinity, minHeight: metrics.weekdayHeight).accessibilityHidden(
+                        true)
                 }
             }
             ForEach(weeks, id: \.self) { week in GridRow { ForEach(week, id: \.self) { day in cell(day, in: month, isCurrent: day == current) } } }
@@ -157,9 +158,8 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
                 case (false, true): Rectangle().fill(.theme(metrics.rangeColor))
                 case (false, false): EmptyView()
                 }
-            }.focusVisibleRing(isFocused: isFocused && isCurrent, in: shape).hairlineBorder(
-                .theme(metrics.todayColor), in: shape, widthMultiplier: isToday && !isEnd ? metrics.todayBorder : 0
-            ).contentShape(.rect)
+            }.focusVisibleRing(isFocused: isFocused && isCurrent, in: shape).hairlineBorder(.theme(metrics.todayColor), in: shape, widthMultiplier: isToday && !isEnd ? metrics.todayBorder : 0)
+                .contentShape(.rect)
         }.buttonStyle(.plain).focusable(false).disabled(!bounds.contains(day)).accessibilityFocused($spoken, equals: day).accessibilityLabel { existing in
             Text(day, format: format.weekday(.wide).month(.wide).day().year())
             existing
@@ -191,9 +191,7 @@ extension EnvironmentValues {
 }
 
 extension ClosedRange<Date> {
-    func choosing(_ day: Date, after opened: Self?, in bounds: Self) -> Self {
-        (opened == self ? Swift.min(lowerBound, day)...Swift.max(upperBound, day) : day...day).clamped(to: bounds)
-    }
+    func choosing(_ day: Date, after opened: Self?, in bounds: Self) -> Self { (opened == self ? Swift.min(lowerBound, day)...Swift.max(upperBound, day) : day...day).clamped(to: bounds) }
 }
 
 extension Calendar {

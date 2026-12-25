@@ -51,7 +51,7 @@ struct ResizeAndDynamicsRegressionTests {
         let velocityError: Double = abs(policy.deceleration.velocity(300, at: 0.001) - 298.5)
         #expect(velocityError < 1e-9)
         let tracker = VelocityEstimator(policy.velocity).recording(CGPoint(x: 3, y: 0), at: 0)
-        let released: Double = Double(tracker.velocity(releasedAt: CGPoint(x: 27, y: 0), time: 0.12)?.dx ?? 0)
+        let released = Double(tracker.velocity(releasedAt: CGPoint(x: 27, y: 0), time: 0.12)?.dx ?? 0)
         #expect(abs(released - 200) < 1e-6)
         expectNoDifference(tracker.velocity(releasedAt: CGPoint(x: 27, y: 0), time: 0.3), nil)
         expectNoDifference([200, -100, 70].map { offset in policy.rubberBand.clampedOffset(offset, within: 0...100, dimension: 1000) }, [130, -30, 70])

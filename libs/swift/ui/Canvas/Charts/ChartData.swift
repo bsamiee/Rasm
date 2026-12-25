@@ -144,10 +144,8 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
     private mutating func arrange(after known: Int = 0) {
         let added = supplied[known...]
         let follows = Self.isCategorical || chain(positions.last.map { last in [last] } ?? [], added).adjacentPairs().allSatisfy { earlier, later in earlier < later }
-        switch follows {
-        case true: positions.append(contentsOf: added)
-        case false: positions = OrderedSet(uncheckedUniqueElements: supplied.sorted())
-        }
+        positions = follows ? positions : []
+        positions.append(contentsOf: follows ? Array(added) : supplied.sorted())
         let changed = positions[(follows ? max(0, known - 1) : 0)...]
         let steps = Self.isCategorical ? nil : changed.adjacentPairs().lazy.compactMap { earlier, later in Self.distance(from: earlier, to: later) }.min()
         smallestStep = follows ? [smallestStep, steps].compactMap(\.self).min() : steps

@@ -5,4 +5,9 @@ rule:
     all:
         - has: { kind: user_type, regex: '^(SwiftUI(\.|::))?Environment$' }
         - has: { kind: navigation_expression, regex: '\.self$', has: { field: target, kind: key_path_expression } }
+    not:
+        inside:
+            stopBy: end
+            kind: class_declaration
+            has: { stopBy: end, kind: call_expression, all: [{ has: { nthChild: 1, kind: navigation_expression, regex: '\.environment$' } }, { has: { kind: call_suffix, regex: '^\(\\\.self,' } }] }
 message: '`@Environment(\.self)` subscribes the view body to every environment change in the window, read specific keys or resolve styles via `ShapeStyle.resolve(in:)` instead'

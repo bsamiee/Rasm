@@ -93,9 +93,7 @@ public enum SurfaceFinishEffect: Sendable {
             Self(pattern: .etched, shape: SIMD4(max(lines, 0), max(crossLines, 0), angle.turned, max(crossing, 0)))
         }
 
-        public static func lattice(columns: Float = 24, rows: Float = 40, spread: Float = 0.6) -> Self {
-            Self(pattern: .lattice, shape: SIMD4(max(columns, 0), max(rows, 0), spread, 0))
-        }
+        public static func lattice(columns: Float = 24, rows: Float = 40, spread: Float = 0.6) -> Self { Self(pattern: .lattice, shape: SIMD4(max(columns, 0), max(rows, 0), spread, 0)) }
 
         public static func rings(_ count: Float = 20, arms: Int = 2) -> Self { Self(pattern: .rings, shape: SIMD4(max(count, 0), Float(arms), 0, 0)) }
 
@@ -194,8 +192,9 @@ public enum SurfaceFinishEffect: Sendable {
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let record = CoatRecord(
-                light: light.bearing(), center: highlight.resolve(context), pitch: pointwiseMax(.zero, brushFrequency), angle: Float(brushAngle.radians), roughness: Float(min(max(roughness, 0.02), 1)),
-                metalness: Float(min(max(metalness, 0), 1)), brush: Float(min(max(brushAmount, 0), 0.99)), intensity: max(0, highlightStrength), seed: seed)
+                light: light.bearing(), center: highlight.resolve(context), pitch: pointwiseMax(.zero, brushFrequency), angle: Float(brushAngle.radians),
+                roughness: Float(min(max(roughness, 0.02), 1)), metalness: Float(min(max(metalness, 0), 1)), brush: Float(min(max(brushAmount, 0), 0.99)), intensity: max(0, highlightStrength),
+                seed: seed)
             return EffectDraw(FinishFunction.coat, record, colors: [context.resolveRGBA(tint), light.beam(specularColor, in: context)])
         }
     }

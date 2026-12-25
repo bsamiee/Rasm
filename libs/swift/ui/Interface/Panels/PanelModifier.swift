@@ -17,7 +17,11 @@ private struct PanelModifier<PanelContent: View>: ViewModifier {
         content.background {
             PanelAnchor(isPresented: $isPresented, profile: profile, placement: placement, scope: scope, region: region, content: isPresented ? panelContent() : nil).allowsHitTesting(false)
                 .accessibilityHidden(true)
-        }.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { region = $0 }
+        }.onGeometryChange(for: CGRect.self) { geometry in
+            geometry.frame(in: .global)
+        } action: { shown in
+            region = shown
+        }
     }
 }
 

@@ -157,7 +157,7 @@ public struct ZoomableImage: View {
         let pixelScale = pixelSize.map { size in region.scale * imageBounds.width / size.width } ?? region.scale
         let interpolation: Image.Interpolation = pixelScale * region.backingScale >= viewport.nearestSamplingMinimumZoom ? .none : .high
         switch source {
-        case .display(let image): image.interpolation(interpolation).resizable().aspectRatio(contentMode: .fit).canvasPlacement(.bounds(imageBounds))
+        case .display(let image): image.interpolation(interpolation).resizable().scaledToFit().canvasPlacement(.bounds(imageBounds))
         case .raster(let revision):
             let limit = max(1, style.maximumPreviewPixelDimension)
             let preview = ImagePixelBucket.resolve(endpointSize: imageBounds.size, displayScale: region.backingScale, naturalPixelSize: revision.bounds.size, maximumAllowedDimension: limit)

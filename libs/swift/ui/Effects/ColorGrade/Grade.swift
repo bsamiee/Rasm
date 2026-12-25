@@ -63,9 +63,7 @@ extension SurfaceEffect where Self == ColorGradeEffect.Grade {
         return Self(AffineColorParameters(simd_float3x3(columns)))
     }
 
-    public static func cdl(
-        slope: SIMD3<Float> = .one, offset: SIMD3<Float> = .zero, power: SIMD3<Float> = .one, saturation: Float = 1, space: CDLColorSpace = .agxLog
-    ) -> Self {
+    public static func cdl(slope: SIMD3<Float> = .one, offset: SIMD3<Float> = .zero, power: SIMD3<Float> = .one, saturation: Float = 1, space: CDLColorSpace = .agxLog) -> Self {
         let exponent = pointwiseMax(power, SIMD3(repeating: .leastNonzeroMagnitude))
         let weights = Gamut.sRGB.luminanceWeights
         let record = CDLParameters(

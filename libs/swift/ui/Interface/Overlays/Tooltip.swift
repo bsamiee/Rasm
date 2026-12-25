@@ -65,10 +65,11 @@ private struct TooltipModifier<Card: View>: ViewModifier {
     func body(content: Content) -> some View {
         let followsPointer = isPresented == nil
         let stated = isPresented.map { $0.wrappedValue && anchor.isAttached }
-        let label = content.background { ScreenAnchorProbe(anchor: anchor) }.onHoverIntent(dwell: { session.dwell(dwell) }, isEnabled: followsPointer) { hover(label: $0) }
-        return label.overlay(placed, item: $place, id: { _ in true }, onEnd: { _ in isPresented?.wrappedValue = false }) { _ in
-            TooltipCard(content: card).onHoverIntent(dwell: { HoverDwell(exitDelay: dwell.exitDelay) }, isEnabled: followsPointer) { hover(card: $0) }
-        }.onChange(of: stated, initial: true) { _, stated in
+        let label = content.background { ScreenAnchorProbe(anchor: anchor) }.onHoverIntent(dwell: { session.dwell(dwell) }, isEnabled: followsPointer, { isInside in hover(label: isInside) })
+        return label.overlay(
+            placed, item: $place, id: { _ in true }, onEnd: { _ in isPresented?.wrappedValue = false },
+            content: { _ in TooltipCard(content: card).onHoverIntent(dwell: { HoverDwell(exitDelay: dwell.exitDelay) }, isEnabled: followsPointer, { isInside in hover(card: isInside) }) }
+        ).onChange(of: stated, initial: true) { _, stated in
             switch stated {
             case let shows?: place = shows ? anchor.frame : nil
             case nil: break

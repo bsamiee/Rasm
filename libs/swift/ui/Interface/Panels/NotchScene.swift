@@ -124,7 +124,7 @@ struct NotchScene: Equatable, Sendable {
     var envelope: CGRect {
         let stages: [NotchStage] = peek == nil ? [.closed, .open] : [.closed, .peeking, .open]
         let reach = style.exteriorShadow.radius * 3 + abs(style.exteriorShadow.yOffset)
-        let whole = stages.flatMap { [frame(in: $0)] + companions(in: $0) }.reduce(CGRect.null) { $0.union($1) }
+        let whole = stages.flatMap { [frame(in: $0)] + companions(in: $0) }.reduce(CGRect.null) { joined, next in joined.union(next) }
         return whole.insetBy(dx: -reach, dy: -reach).intersection(geometry.screenFrame).pixelAligned(scale: geometry.backingScaleFactor)
     }
 

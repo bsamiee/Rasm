@@ -211,9 +211,9 @@ private final class ShownPanel: NSPanel {
         window = Window(WindowRoot(overlays: overlays) { Color.clear }, width: 800, height: 600) { frame in
             ShownPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         }
-        for _ in 0..<8 where !overlays.isAttached {
-            await Task.yield()
+        _ = await AsyncStream<Void> { await Task.yield() }.prefix(8).first { @MainActor _ in
             window.layOut()
+            return overlays.isAttached
         }
     }
 

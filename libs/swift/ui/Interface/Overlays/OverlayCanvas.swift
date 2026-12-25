@@ -222,7 +222,7 @@ struct OverlayStack: View {
         VStack(alignment: placement.alignment.horizontal, spacing: theme.spacing.xs) {
             liesAtTop ? nil : held
             layout { ForEach(shown) { slot in stack(slot, foldedIn: isFolded ? arrangement.deck : nil) } }.onHoverIntent(dwell: HoverDwell(exitDelay: arrangement.deck?.foldDelay ?? .zero)) {
-                isHovered = $0 && arrangement.deck != nil
+                isInside in isHovered = isInside && arrangement.deck != nil
             }.focused($holdsFocus)
             liesAtTop ? held : nil
         }.animation(theme.motion.animation(.snappy, policy: motionPolicy), value: isFolded)
@@ -231,8 +231,9 @@ struct OverlayStack: View {
     private func stack(_ slot: Slot, foldedIn deck: Overlay.Deck?) -> some View {
         SlotLayout {
             ForEach(slot.cards) { card in
-                controller.presentation(card.id).map {
-                    OverlayCard(controller: controller, card: card, presentation: $0, focusStack: focusStack, takesKeys: takesKeys, exposure: exposure, isCovered: deck != nil && slot.depth > 0)
+                controller.presentation(card.id).map { presentation in
+                    OverlayCard(
+                        controller: controller, card: card, presentation: presentation, focusStack: focusStack, takesKeys: takesKeys, exposure: exposure, isCovered: deck != nil && slot.depth > 0)
                 }.zIndex(card.isLeaving && card.handoff == .fadeOut ? 1 : 0).layoutValue(key: LeavingCard.self, value: card.isLeaving)
             }
         }.scaleEffect(deck?.scale(at: slot.depth) ?? 1, anchor: placement.y < 0.5 ? .bottom : .top).opacity(deck?.shows(slot.depth) == false ? 0 : 1).zIndex(-Double(slot.depth)).layoutValue(

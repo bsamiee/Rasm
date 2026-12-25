@@ -1,0 +1,6 @@
+id: no-environment-self
+valid:
+    - 'struct Label: View { @Environment(\.locale) private var locale; var body: some View { Text(locale.identifier) } }'
+    - 'struct Exporting: ViewModifier { @Environment(\.self) private var environment; func body(content: Content) -> some View { content.draggable(Picture { picture().environment(\.self, environment) }) } }'
+invalid:
+    - 'struct Label: View { @Environment(\.self) private var environment; var body: some View { Text(environment.locale.identifier) } }'

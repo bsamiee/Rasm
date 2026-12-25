@@ -314,8 +314,7 @@ public enum ImageTransition {
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
             let turn = Turn(about: center.normalized, over: stage.extent, from: start, clockwise: clockwise)
-            return TransitionDraw(
-                .radialSweep, RadialSweepRecord(center: center.normalized, start: turn.start, direction: clockwise ? 1 : -1, feather: positive(feather), span: turn.span))
+            return TransitionDraw(.radialSweep, RadialSweepRecord(center: center.normalized, start: turn.start, direction: clockwise ? 1 : -1, feather: positive(feather), span: turn.span))
         }
     }
 
@@ -332,8 +331,8 @@ public enum ImageTransition {
             let size = SIMD2(positive(grain.width), positive(grain.height))
             let turned = flow.y == 0 ? size : SIMD2(size.y, size.x)
             let record = WindDissolveRecord(
-                flow: flow, grain: simd_clamp(turned, SIMD2(repeating: Float(stage.context.pixelLength)), SIMD2<Float>(stage.extent)), reach: positive(distance),
-                noise: transitionProgress(edgeNoise), feather: positive(feather), seed: seed)
+                flow: flow, grain: simd_clamp(turned, SIMD2(repeating: Float(stage.context.pixelLength)), SIMD2<Float>(stage.extent)), reach: positive(distance), noise: transitionProgress(edgeNoise),
+                feather: positive(feather), seed: seed)
             return TransitionDraw(.windDissolve, record, reach: stage.reach(along: flow) * (Double(record.reach) * stage.progress))
         }
     }
@@ -351,8 +350,8 @@ public enum ImageTransition {
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
             let record = GeometricGridRecord(
-                order: stage.record(of: order), cell: max(Float(stage.context.pixelLength), positive(cellSize)), stagger: positive(stagger), feather: positive(feather),
-                power: min(max(1, power), 16), inverted: inverted ? 1 : 0)
+                order: stage.record(of: order), cell: max(Float(stage.context.pixelLength), positive(cellSize)), stagger: positive(stagger), feather: positive(feather), power: min(max(1, power), 16),
+                inverted: inverted ? 1 : 0)
             return TransitionDraw(.geometricGrid, record, order: order)
         }
     }

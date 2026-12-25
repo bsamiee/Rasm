@@ -8,8 +8,8 @@ internal import simd
 
 extension SurfacePrint: ViewportRecord {
     public static let hatch = Self(
-        paper: SIMD4(0.96, 0.94, 0.9, 1), ink: SIMD4(0.1, 0.1, 0.12, 1), spacing: 6, angle: 0.5, wobble: 0.2, crossThreshold: 0.2, lineShare: 0.43, crossSoftness: 0.2, contrast: 1,
-        maximumRadius: 0.5, mark: .hatch, projection: PrintProjectionRecord(sharpness: 0, gamma: 1, minimumAspect: 0.2))
+        paper: SIMD4(0.96, 0.94, 0.9, 1), ink: SIMD4(0.1, 0.1, 0.12, 1), spacing: 6, angle: 0.5, wobble: 0.2, crossThreshold: 0.2, lineShare: 0.43, crossSoftness: 0.2, contrast: 1, maximumRadius: 0.5,
+        mark: .hatch, projection: PrintProjectionRecord(sharpness: 0, gamma: 1, minimumAspect: 0.2))
 
     public static let dots = hatch.with { print in
         print.mark = .dots
@@ -36,8 +36,7 @@ extension ReferenceGrid: CameraRecord {
 }
 
 extension IsolineShade: ViewportRecord {
-    public static let standard = Self(
-        ink: SIMD4(0.08, 0.08, 0.1, 1), range: SIMD2(0, 1), origin: 0, interval: 0.1, lineWidth: 1, indexWidthScale: 1.8, fill: 0.5, indexEvery: 5, channel: .red)
+    public static let standard = Self(ink: SIMD4(0.08, 0.08, 0.1, 1), range: SIMD2(0, 1), origin: 0, interval: 0.1, lineWidth: 1, indexWidthScale: 1.8, fill: 0.5, indexEvery: 5, channel: .red)
 
     public func pass(_ scalar: any MTLTexture, ramp: any MTLTexture, labels: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try pass("viewport_isoline_band", into: target, reading: [scalar], tables: [ramp], masks: [labels].compactMap(\.self), constants: [0: .bool(labels != nil)])
@@ -45,8 +44,7 @@ extension IsolineShade: ViewportRecord {
 }
 
 extension AngleMap: ViewportRecord {
-    public static let standard = Self(
-        axis: SIMD3(0, 0, 1), north: SIMD3(0, 1, 0), range: SIMD2(0, .pi / 2), opacity: 1, bands: 12, measure: .slope, faceted: 0)
+    public static let standard = Self(axis: SIMD3(0, 0, 1), north: SIMD3(0, 1, 0), range: SIMD2(0, .pi / 2), opacity: 1, bands: 12, measure: .slope, faceted: 0)
 
     public func pass(_ surface: ViewportSurfaces, palette: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let up = try viewportDirection(axis)
@@ -73,8 +71,7 @@ extension MaterialCapture: CameraRecord {
 }
 
 extension CoolWarmShade: CameraRecord {
-    public static let standard = Self(
-        camera: .init(), light: SIMD3(0.4, 0.6, 0.7), cool: SIMD3(0.2, 0.35, 0.75), warm: SIMD3(0.95, 0.65, 0.3), materialInfluence: 0.4, highlight: 0.5, shininess: 32)
+    public static let standard = Self(camera: .init(), light: SIMD3(0.4, 0.6, 0.7), cool: SIMD3(0.2, 0.35, 0.75), warm: SIMD3(0.95, 0.65, 0.3), materialInfluence: 0.4, highlight: 0.5, shininess: 32)
 
     public func pass(_ surface: ViewportSurfaces, material: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let direction = try viewportDirection(light)

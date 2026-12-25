@@ -47,8 +47,7 @@ nonisolated struct ActiveLogin: Sendable {
 
     func active(after previous: Login?) -> ActiveLogin? {
         switch self {
-        case .held(let login):
-            ActiveLogin(identity: login.identity, signIn: nil, isNew: login.renewed != previous?.renewed || previous?.identity.isSameAccount(as: login.identity) != true)
+        case .held(let login): ActiveLogin(identity: login.identity, signIn: nil, isNew: login.renewed != previous?.renewed || previous?.identity.isSameAccount(as: login.identity) != true)
         case .ended(let cause, let identity?): ActiveLogin(identity: identity, signIn: cause, isNew: false)
         case .ended(_, nil), .unidentified: nil
         }

@@ -122,10 +122,7 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
         let stroke = StrokeStyle(lineWidth: hairline * chartStyle.axisLineWidthMultiplier)
         return AxisMarks { tick in
             AxisGridLine(stroke: stroke).foregroundStyle(theme.colors.borderSubtle)
-            switch showsTicks {
-            case true: AxisTick(stroke: stroke).foregroundStyle(theme.colors.border)
-            case false: AxisMarkBuilder.buildBlock()
-            }
+            showsTicks ? AxisTick(stroke: stroke).foregroundStyle(theme.colors.border) : nil
             switch label?(tick) {
             case let text?: AxisValueLabel { Text(verbatim: text).font(theme.typography.caption) }.foregroundStyle(theme.colors.secondary)
             case nil: AxisValueLabel().font(theme.typography.caption).foregroundStyle(theme.colors.secondary)

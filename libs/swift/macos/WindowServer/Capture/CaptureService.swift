@@ -141,7 +141,7 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
             case .window: ()
             default:
                 config.sourceRect = output == source ? .zero : output.offsetBy(dx: -source.minX, dy: -source.minY)
-                config.ignoreClipping = self.ignoresClipping ?? self.ignoresShadows
+                config.ignoreClipping = ignoresClipping ?? ignoresShadows
             }
             return try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: config)
         }

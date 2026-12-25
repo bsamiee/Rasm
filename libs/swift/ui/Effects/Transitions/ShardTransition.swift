@@ -44,8 +44,7 @@ public struct ShardTransition: Equatable, Sendable {
                     blendModes: [.disabled, .premultipliedAlpha], writeMasks: [[], .all]), .primitives(.triangle, vertexCount: vertexCount + 3), vertexBindings: [.buffer(1): .buffer(vertices)],
                 fragmentBindings: Pass.bindings([source, destination]), sharedBindings: [.buffer(0): broken])
             let resolve = Pass.RenderCommand.draw(
-                .functions(
-                    vertex: "transition_shard_resolve_vertex", fragment: "transition_shard_resolve", library: .bundle(EffectLibrary.bundle), constants: constants, writeMasks: [.all, []]),
+                .functions(vertex: "transition_shard_resolve_vertex", fragment: "transition_shard_resolve", library: .bundle(EffectLibrary.bundle), constants: constants, writeMasks: [.all, []]),
                 .primitives(.triangle, vertexCount: 3), fragmentBindings: Pass.bindings([endpoint], buffers: [broken]))
             try graph.encode(.render(descriptor: target, label: "Shard break") { (moving ? [shards] : []) + [resolve] })
         }
@@ -90,9 +89,7 @@ public struct ShardTransition: Equatable, Sendable {
         self.ambient = ambient
     }
 
-    @concurrent public func prepare(
-        on device: any MTLDevice, image: (any MTLTexture)? = nil, context: EffectContext = EffectContext(destination: .sRGB)
-    ) async throws(RenderingError) -> Prepared {
+    @concurrent public func prepare(on device: any MTLDevice, image: (any MTLTexture)? = nil, context: EffectContext = EffectContext(destination: .sRGB)) async throws(RenderingError) -> Prepared {
         try RenderingError.require(!pieces.readsPicture && !pieces.needsLight || image != nil, .requiredInput)
         let points = try device.buffer(of: SIMD4<Float>.self, count: count, options: .storageModeShared)
         let encoding = image.map { context.destination.stored(in: $0.pixelFormat).displayEncoding } ?? DisplayEncoding.srgb

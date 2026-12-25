@@ -42,11 +42,10 @@ struct MonthDatePickerTests {
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test(arguments: [
-        (.left, (2, 28)), (.up, (2, 22)), (.right, (3, 2)), (.down, (3, 8)), (.home, (3, 1)), (.end, (3, 31)), (.pageUp(), (2, 1)), (.pageDown(), (4, 1))
-    ] as [(RovingDelta, (month: Int, day: Int))]) func aKeyMovesFromTheFirstOfMarch(delta: RovingDelta, to: (month: Int, day: Int)) throws {
-        expectNoDifference(try delta.day(from: date(3, 1), in: zoned()), try date(to.month, to.day))
-    }
+    @Test(
+        arguments: [(.left, (2, 28)), (.up, (2, 22)), (.right, (3, 2)), (.down, (3, 8)), (.home, (3, 1)), (.end, (3, 31)), (.pageUp(), (2, 1)), (.pageDown(), (4, 1))]
+            as [(RovingDelta, (month: Int, day: Int))]) func aKeyMovesFromTheFirstOfMarch(delta: RovingDelta, to: (month: Int, day: Int)) throws
+    { expectNoDifference(try delta.day(from: date(3, 1), in: zoned()), try date(to.month, to.day)) }
 
     @Test(arguments: [(15, 45, (15, 45)), (0, 30, (1, 0))]) func aChosenDayKeepsTheTimeUnlessClocksSkipIt(hour: Int, minute: Int, first: (Int, Int)) throws {
         let beirut = zones[2]

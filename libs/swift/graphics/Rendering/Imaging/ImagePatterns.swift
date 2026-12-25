@@ -179,7 +179,7 @@ extension StarfieldLayer: ImageKernel {
             variation: SIMD2(magnitude(abs(variationInStops.size)), magnitude(abs(variationInStops.gain))),
             spikeRotation: spikeRotation.isFinite ? spikeRotation.truncatingRemainder(dividingBy: 2 * .pi) : 0, spikeWidth: magnitude(spikeWidth))
     }
-    public func validate(into target: any MTLTexture) throws(RenderingError) {
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
         let elements = stars.elements
         let scalars = [
             elements.growth, elements.rise, elements.lifetime, elements.onset, elements.time, elements.zoom, elements.parallax, elements.fade, stars.flight, stars.halo, stars.spikes, stars.points,

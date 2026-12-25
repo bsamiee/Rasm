@@ -18,7 +18,7 @@ struct PipelineArchives: Sendable {
 
     func load<Archive>(_ open: (URL) -> Archive?) -> [Archive] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        let loaded = files.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { file in (file: file, archive: isCurrent(file) ? open(file) : nil) }
+        let loaded = files.sorted { first, second in first.lastPathComponent < second.lastPathComponent }.map { file in (file: file, archive: isCurrent(file) ? open(file) : nil) }
         loaded.filter { $0.archive == nil }.forEach { try? FileManager.default.removeItem(at: $0.file) }
         return loaded.compactMap(\.archive)
     }

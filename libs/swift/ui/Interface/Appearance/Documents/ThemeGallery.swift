@@ -71,10 +71,10 @@ public struct ThemeGallery<Preview: View>: View {
                 preview.themeDocument(item).allowsHitTesting(false).accessibilityHidden(true).clipShape(shape).contentShape(shape)
             }.buttonStyle(.plain).accessibilityLabel(Text(verbatim: item.document.name)).selectionCue(selection == id, in: shape)
             switch renamed {
-            case let renamed? where renamed.id == id:
-                TextField(LocalizedStringResource("Name", bundle: .module), text: Binding(get: { self.renamed?.name ?? renamed.name }, set: { name in self.renamed = (id: id, name: name) })).focused(
+            case let editing? where editing.id == id:
+                TextField(LocalizedStringResource("Name", bundle: .module), text: Binding(get: { renamed?.name ?? editing.name }, set: { name in renamed = (id: id, name: name) })).focused(
                     $isNameFocused
-                ).onAppear { isNameFocused = true }.onExitCommand { self.renamed = nil }.onSubmit { rename() }
+                ).onAppear { isNameFocused = true }.onExitCommand { renamed = nil }.onSubmit { rename() }
             default: Text(verbatim: item.document.name).textRole(.callout)
             }
         }.draggable(item).contextMenu { menu(item, entry: entry) }.renameAction { renamed = entry.map { entry in (id: id, name: entry.document.name) } }.task(id: entry) {

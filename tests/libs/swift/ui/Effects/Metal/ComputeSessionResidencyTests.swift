@@ -22,9 +22,7 @@ extension FrameRing {
 
 extension ComputeEffectSession {
     fileprivate func texture(for owner: Any.Type, side: Int, in graph: borrowing PassGraph) throws(RenderingError) -> any MTLTexture {
-        try resources(of: owner, for: side, in: graph) { allocator throws(RenderingError) in
-            try allocator.texture(width: side, height: side, pixelFormat: .r16Float, label: "Tests.Texture")
-        }
+        try resources(of: owner, for: side, in: graph) { allocator throws(RenderingError) in try allocator.texture(width: side, height: side, pixelFormat: .r16Float, label: "Tests.Texture") }
     }
 }
 
@@ -78,9 +76,7 @@ extension ComputeEffectSession {
         let device = try GPU.current.device
         let session = ComputeEffectSession(ring: try FrameRing(device: device, depth: .double))
         let other = try FrameRing(device: device, depth: .double)
-        await #expect(throws: RenderingError.unmet(.sameRing)) {
-            _ = try await other.submit { graph throws(RenderingError) in _ = try session.texture(for: First.self, side: 24, in: graph) }
-        }
+        await #expect(throws: RenderingError.unmet(.sameRing)) { _ = try await other.submit { graph throws(RenderingError) in _ = try session.texture(for: First.self, side: 24, in: graph) } }
     }
 
     @Test(.timeLimit(.minutes(1))) func anEffectCanAskForTheResourcesOfAnotherWhileItMakesItsOwn() async throws {

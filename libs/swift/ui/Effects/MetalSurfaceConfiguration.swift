@@ -30,13 +30,13 @@ public import Rendering
     }
 
     public enum ToneMapping: Equatable, Hashable, Sendable {
-        case none
+        case off
         case hdr10(luminance: ClosedRange<Float>, reference: Float = 100)
         case hlg
 
         var metadata: CAEDRMetadata? {
             switch self {
-            case .none: nil
+            case .off: nil
             case .hdr10(let luminance, let reference): .hdr10(minLuminance: luminance.lowerBound, maxLuminance: luminance.upperBound, opticalOutputScale: reference)
             case .hlg: .hlg
             }
@@ -60,13 +60,15 @@ public import Rendering
     public var minimumResolution: Double = 0.5
     public var upscaling: Upscaling = .compositor
     public var isOpaque: Bool = false
-    public var toneMapping: ToneMapping = .none
+    public var toneMapping: ToneMapping = .off
 
     var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }
 
     func resolvedFrameLatency(for cadence: EffectPass.Cadence) -> FrameLatency { frameLatency ?? (cadence == .display && !presentsWithTransaction ? .twoFrames : .oneFrame) }
 
-    func resolution(for cadence: EffectPass.Cadence, budget: EffectBudget) -> Double { cadence == .display && contentsGravity == .resize ? min(1, max(.ulpOfOne, minimumResolution, budget.sampleScale)) : 1 }
+    func resolution(for cadence: EffectPass.Cadence, budget: EffectBudget) -> Double {
+        cadence == .display && contentsGravity == .resize ? min(1, max(.ulpOfOne, minimumResolution, budget.sampleScale)) : 1
+    }
 
     func resolvedFrameRateRange(renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
         let range = preferredFrameRateRange

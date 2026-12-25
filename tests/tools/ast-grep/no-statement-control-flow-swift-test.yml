@@ -11,6 +11,7 @@ valid:
     - '@ChartContentBuilder func marks(_ lines: [Line]) -> some ChartContent { let plot = LinePlot(lines); switch isDashed { case true: plot.lineStyle(dash); case false: plot } }'
     - 'func drain() throws { while let page = try pages.next() { send(page) } }'
     - 'func walk() { while case let wave = walk.next(), !wave.isEmpty { walk.record(read(wave)) } }'
+    - 'var body: some View { row.accessibilityLabel { existing in badge; switch hidesTitle { case true: label; case false: existing } } }'
 invalid:
     - '@ViewBuilder func rows() -> some View { let row = Row(); switch isOpen { case true: log(row); count = 1; case false: Text("") } }'
     - 'func close() { if isOpen { panel.close() } }'

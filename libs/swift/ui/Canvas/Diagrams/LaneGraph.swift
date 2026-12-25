@@ -38,13 +38,13 @@ public struct LaneLayout<ID: Hashable & Sendable>: Equatable, Sendable {
 
         private mutating func open(_ id: ID) -> Lane? {
             let column = waiting.firstIndex { $0 == nil } ?? waiting.endIndex
-            switch column < limit {
-            case true:
-                let lane = Lane(column: column, color: takeColor())
-                waiting.replaceSubrange(column..<min(column + 1, waiting.endIndex), with: CollectionOfOne((id: id, color: lane.color)))
-                return lane
-            case false: return nil
-            }
+            return column < limit ? hold(id, in: column) : nil
+        }
+
+        private mutating func hold(_ id: ID, in column: Int) -> Lane {
+            let lane = Lane(column: column, color: takeColor())
+            waiting.replaceSubrange(column..<min(column + 1, waiting.endIndex), with: CollectionOfOne((id: id, color: lane.color)))
+            return lane
         }
 
         mutating func row(_ id: ID, parents: [ID]) -> Row {
@@ -107,9 +107,6 @@ public struct LaneRail<ID: Hashable & Sendable>: View {
         (row.isContinued ? [row.lane] : []).forEach { stroke([CGPoint(x: dot.x, y: 0), dot], $0) }
         row.ending.forEach { stroke([CGPoint(x: x($0), y: 0), CGPoint(x: x($0), y: dot.y), dot], $0) }
         row.parents.forEach { stroke([dot, CGPoint(x: x($0), y: dot.y), CGPoint(x: x($0), y: size.height)], $0) }
-        switch isMerge {
-        case true: graphics.stroke(mark, with: shading(row.lane), lineWidth: style.lineWidth)
-        case false: graphics.fill(mark, with: shading(row.lane))
-        }
+        isMerge ? graphics.stroke(mark, with: shading(row.lane), lineWidth: style.lineWidth) : graphics.fill(mark, with: shading(row.lane))
     }
 }

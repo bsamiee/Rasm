@@ -143,7 +143,7 @@ extension GlitchOffsets: ImageKernel {
 extension GlitchCorruption: ImageKernel {
     public static let function = "glitch_corruption"
 
-    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(stops.isFinite && blocks.isGlitch(at: aspect), .parameters) }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(stops.isFinite && blocks.isGlitch(at: aspect), .parameters) }
 
     public func passes(
         from source: any MTLTexture, attaching coverage: [(WritableKeyPath<Self, TextureTableHandle>, (any MTLTexture)?)] = [], into target: any MTLTexture

@@ -22,7 +22,7 @@ internal import Testing
         let device = try GPU.current.device
         let renderer = try Renderer.shared(for: device)
         let side = 64
-        let striped = try device.texture(.rgba32, side, side) { x, _ in SIMD4(SIMD3(repeating: x / 4 % 2 == 0 ? 0.4 : 0.6), 1) }
+        let striped = try device.texture(.rgba32, side, side) { x, _ in SIMD4(SIMD3(repeating: (x / 4).isMultiple(of: 2) ? 0.4 : 0.6), 1) }
         let flat = try device.texture(.rgba32, side, side) { _, _ in SIMD4(0.5, 0.5, 0.5, 1) }
         func painted(_ source: any MTLTexture, impasto: Float) async throws -> Raster<SIMD4<Float>> {
             let output = try device.output(.rgba32, side, side)

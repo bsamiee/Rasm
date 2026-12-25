@@ -164,19 +164,21 @@ struct EditorsTests {
 
     @Test func anEditedLineIndexEqualsAFreshOne() async {
         let pieces = ["a", "\n", "\r", "\r\n", "🚀"]
-        await propertyCheck(input: Gen.int(in: 0..<5).array(of: 0...40), Gen.int(in: 0..<100_000).array(of: 1...12), Gen.int(in: 0..<5).array(of: 0...6), perform: { start, places, typed in
-            let text = start.map { piece in pieces[piece] }.joined()
-            let insertion = typed.map { piece in pieces[piece] }.joined()
-            _ = places.reduce((text: text, index: CodeLineIndex(text: text))) { state, place in
-                let length = state.text.utf16.count
-                let location = place % (length + 1)
-                let edit = EditorSourceEdit([.init(range: NSRange(location: location, length: min(place / 1_000 % 4, length - location)), text: insertion)])
-                let next = edit.applying(to: state.text)
-                let index = state.index.applying(edit, to: next as NSString)
-                #expect(index == CodeLineIndex(text: next))
-                return (next, index)
-            }
-        }, sourceLocation: #Testing::sourceLocation)
+        await propertyCheck(
+            input: Gen.int(in: 0..<5).array(of: 0...40), Gen.int(in: 0..<100_000).array(of: 1...12), Gen.int(in: 0..<5).array(of: 0...6),
+            perform: { start, places, typed in
+                let text = start.map { piece in pieces[piece] }.joined()
+                let insertion = typed.map { piece in pieces[piece] }.joined()
+                _ = places.reduce((text: text, index: CodeLineIndex(text: text))) { state, place in
+                    let length = state.text.utf16.count
+                    let location = place % (length + 1)
+                    let edit = EditorSourceEdit([.init(range: NSRange(location: location, length: min(place / 1_000 % 4, length - location)), text: insertion)])
+                    let next = edit.applying(to: state.text)
+                    let index = state.index.applying(edit, to: next as NSString)
+                    #expect(index == CodeLineIndex(text: next))
+                    return (next, index)
+                }
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @MainActor @Test func aProblemMovesWithTheTextBeforeItAndTheNextOneIsSelected() {
@@ -193,9 +195,8 @@ struct EditorsTests {
         expectNoDifference(session.selectedRanges, [NSRange(6..<7)])
     }
 
-    @Test(arguments: [(nil, true, "", 0), (0, true, "", 4), (4, false, "", 0), (4, true, "", nil), (nil, false, "", 4), (nil, true, "tw", 4)] as [(Int?, Bool, String, Int?)]) func aRotorStepsThroughLandmarksInBothDirections(
-        _ location: Int?, _ forward: Bool, _ filter: String, _ expected: Int?
-    ) {
+    @Test(arguments: [(nil, true, "", 0), (0, true, "", 4), (4, false, "", 0), (4, true, "", nil), (nil, false, "", 4), (nil, true, "tw", 4)] as [(Int?, Bool, String, Int?)])
+    func aRotorStepsThroughLandmarksInBothDirections(_ location: Int?, _ forward: Bool, _ filter: String, _ expected: Int?) {
         let landmarks = [EditorLandmark(range: NSRange(0..<3), label: "one"), EditorLandmark(range: NSRange(4..<7), label: "two")]
         let found = landmarks.next(after: location, forward: forward, naming: filter) { landmark in landmark.label ?? "" }
         expectNoDifference(found?.range.location, expected)
@@ -355,7 +356,7 @@ struct EditorsTests {
             ([(0..<3, .keyword), (3..<6, .keyword)], [(0..<6, .keyword)])
         ] as [([(Range<Int>, SyntaxRole)], [(Range<Int>, SyntaxRole)])]) func textTakesTheRoleOfTheLastSpanToStartOnIt(_ spans: [(Range<Int>, SyntaxRole)], _ expected: [(Range<Int>, SyntaxRole)])
     {
-        let (given, drawn) = (spans.map { CodeSyntaxSpan(range: NSRange($0), role: $1) }, expected.map { CodeSyntaxSpan(range: NSRange($0), role: $1) })
+        let (given, drawn) = (spans.map { first, second in CodeSyntaxSpan(range: NSRange(first), role: second) }, expected.map { first, second in CodeSyntaxSpan(range: NSRange(first), role: second) })
         expectNoDifference(CodeSyntaxSnapshot(source: "let x = \"🚀\"", spans: given).renderingSpans, drawn)
     }
 

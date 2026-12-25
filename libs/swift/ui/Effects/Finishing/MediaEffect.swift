@@ -262,8 +262,7 @@ public enum MediaEffect {
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let block = color.minimumCodedUnit &- 1
             let record = JPEGParameters(quality: percent, color: color, generations: generations, hasCodedSize: 0, width: 0, height: 0)
-            return generations > 0
-                ? EffectDraw(MediaFunction.jpeg, record, reach: CGSize(width: CGFloat(block.x) * context.pixelLength, height: CGFloat(block.y) * context.pixelLength)) : .unchanged
+            return generations > 0 ? EffectDraw(MediaFunction.jpeg, record, reach: CGSize(width: CGFloat(block.x) * context.pixelLength, height: CGFloat(block.y) * context.pixelLength)) : .unchanged
         }
 
         public func encode(
@@ -360,15 +359,16 @@ public enum MediaEffect {
             source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
         ) throws(RenderingError) {
             let stored = context.destination.stored(in: source.pixelFormat).displayEncoding
-            switch stored.linear == stored {
-            case false: try draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: image)
-            case true:
-                let record = record(shortSide: Float(min(source.width, source.height)), pixel: 1)
-                let finish = MosaicFinish(grout: record.grout, bevel: record.bevel, light: record.light)
-                let joint = EffectContext.convertLinearDisplayP3(context.resolveRGBA(grout), to: context.destination.stored(in: destination.pixelFormat))
-                try EffectLibrary.encode(
-                    try ImageMosaic.grid(cell: SIMD2(repeating: record.block), finish: finish, grout: joint).passes(from: source, into: destination), into: &graph, label: "Mosaic")
-            }
+            try stored.linear == stored
+                ? lay(source, into: destination, context: context, graph: &graph)
+                : draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: image)
+        }
+
+        private func lay(_ source: any MTLTexture, into destination: any MTLTexture, context: EffectContext, graph: inout PassGraph) throws(RenderingError) {
+            let record = record(shortSide: Float(min(source.width, source.height)), pixel: 1)
+            let finish = MosaicFinish(grout: record.grout, bevel: record.bevel, light: record.light)
+            let joint = EffectContext.convertLinearDisplayP3(context.resolveRGBA(grout), to: context.destination.stored(in: destination.pixelFormat))
+            try EffectLibrary.encode(try ImageMosaic.grid(cell: SIMD2(repeating: record.block), finish: finish, grout: joint).passes(from: source, into: destination), into: &graph, label: "Mosaic")
         }
     }
 
@@ -384,10 +384,7 @@ public enum MediaEffect {
         private func pitch(shortSide: Float, pixel: Float) -> Float { max(pixel, Float(cellSize) * shortSide / 1080) }
 
         private func colors(in context: EffectContext) -> [SIMD4<Float>] {
-            [
-                context.resolveColor(foregroundTint, fallback: \.accent, opacity: foregroundTint == nil ? 1 : min(max(tintOpacity, 0), 1)),
-                background.map(context.resolveRGBA) ?? .zero
-            ]
+            [context.resolveColor(foregroundTint, fallback: \.accent, opacity: foregroundTint == nil ? 1 : min(max(tintOpacity, 0), 1)), background.map(context.resolveRGBA) ?? .zero]
         }
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
