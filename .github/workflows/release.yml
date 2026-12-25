@@ -46,10 +46,6 @@ jobs:
             - &install
               name: Install workspace dependencies
               run: dev-setup pnpm
-            - &workloads
-              name: Install .NET workloads for macOS
-              if: ${{ runner.os == 'macOS' }}
-              run: dev-setup workloads
             - name: Version, tag and create releases
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -113,7 +109,6 @@ jobs:
                   ref: ${{ needs.version.outputs.commit }}
             - *nix
             - *install
-            - *workloads
             - id: delivery
               name: Read the tools and credentials the projects need
               env:

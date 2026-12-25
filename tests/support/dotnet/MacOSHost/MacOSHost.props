@@ -31,6 +31,11 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Workloads" Condition="'$(NETCoreSdkRuntimeIdentifier)' == '$(MacOSRuntimeIdentifier)'">
+        <NxWorkload Include="macos" Sources="https://api.nuget.org/v3/index.json" />
+        <NxWorkload Include="wasm-tools-net11" Sources="https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet$(NETCoreSdkVersion.Split(`.`)[0])/nuget/v3/index.json" />
+    </ItemGroup>
+
     <ItemGroup Label="Test Host" Condition="'$(IsTestApplication)' == 'true'">
         <Compile Include="$(MSBuildThisFileDirectory)MainRunLoop.cs;$(MSBuildThisFileDirectory)MacOSTestHost.cs" Link="Host/%(Filename)%(Extension)" />
     </ItemGroup>

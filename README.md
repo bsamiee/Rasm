@@ -186,7 +186,7 @@ Host prerequisites:
 - Use the same Rhino major and at least the build at the lower bound of `RhinoSdkLine` in [Directory.Build.props](Directory.Build.props)
 - Metal tests and benchmarks run on Apple silicon alone as `metal` host projects
 - Cases running Vision recognition run as `vision` host projects
-- .NET Metal projects build as `net11.0-macos` apps after `dev-setup workloads` installs the pinned macOS workload
+- .NET Metal projects build as `net11.0-macos` apps, and their first restore in a checkout installs the pinned macOS workload
 - Swift Metal test targets and `swift-metal-benchmarks` split from their headless packages into separate host projects
 - Set `CYCLES_METAL_PROFILING=1` on `rasm-darkroom-tests:test-host` to assert Metal path-tracing dispatches, never in timing runs
 

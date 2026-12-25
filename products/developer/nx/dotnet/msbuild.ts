@@ -20,6 +20,7 @@ const Project = Schema.Struct({
     ...Struct.Record(['version', 'testHost', 'benchHost'], Schema.NullOr(Schema.String)),
     ...Struct.Record(['inputs', 'testInputs', 'supplied', 'assemblies', 'imports', 'bases', 'packages', 'locks', 'restored', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'externalPaths'], Schema.Array(Schema.String)),
     checks: Schema.Array(Schema.Struct({ target: Schema.String, platforms: Platforms })),
+    workloads: Schema.Array(Schema.Struct({ id: Schema.String, sources: Schema.Array(Schema.String) })),
     ...Struct.Record(['platforms', 'nativeRuntimes'], Platforms),
     projectType: Schema.Literals(['application', 'library']),
     benchmarks: Schema.Array(Schema.Struct({ ...Struct.Record(['configuration', 'framework', 'platform', 'suite'], Schema.String), host: Schema.Boolean, arguments: Schema.Array(Schema.String) })),
