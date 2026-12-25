@@ -532,7 +532,7 @@
             {
               name = "browser-libraries";
               runs_on = "sandbox";
-              check = "dpkg -s libgstreamer-plugins-bad1.0-0 >/dev/null 2>&1";
+              check = "dpkg -s gstreamer1.0-libav >/dev/null 2>&1";
               run = "flakenv exec -- playwright install-deps webkit";
             }
             {
