@@ -7,6 +7,8 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ZoneAndTilingTests {
+    private static let nested = TilingWorkspace<Int>().inserting(1).inserting(2, beside: 1, axis: .horizontal, ratio: 0.25).inserting(3, beside: 2, axis: .vertical)
+
     @Test func computesGridMultiZoneSpanAndOverlappingZoneSelectionAlgorithms() {
         let bounds = CGRect(x: 0, y: 0, width: 1200, height: 900)
         let grid = ZoneLayout(
@@ -39,17 +41,18 @@ struct ZoneAndTilingTests {
         expectNoDifference(widths, [1: 300, 2: 300, 3: 300])
     }
 
-    @Test func swappingTradesPlacesWithTheActiveWindowOfTheSplitItEntersAndLeavesTheRatio() {
-        let workspace = TilingWorkspace<Int>().inserting(1).inserting(2, beside: 1, axis: .horizontal, ratio: 0.25).inserting(3, beside: 2, axis: .vertical)
+    @Test func aWindowSwappedIntoASplitTradesPlacesWithTheWindowInUseThere() {
         let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
-        let swapped = workspace.swapping(1, toward: .right)
-        let (before, after) = (workspace.root?.frames(in: bounds), swapped.root?.frames(in: bounds))
-        let neighbor = workspace.root?.neighbor(of: 1, toward: .right)
-        expectNoDifference(neighbor, 3)
-        expectNoDifference(after?[1], before?[3])
-        expectNoDifference(after?[3], before?[1])
-        expectNoDifference(after?[2], before?[2])
-        expectNoDifference(workspace.flattening(style: .tabbed).root?.windowIDs, [1, 2, 3])
+        let (places, swapped) = (Self.nested.root?.frames(in: bounds), Self.nested.swapping(1, toward: .right).root?.frames(in: bounds))
+        expectNoDifference([1, 2, 3].map { id in swapped?[id] }, [3, 2, 1].map { id in places?[id] })
+    }
+
+    @Test func flatteningSharesOneRowAmongAllWindowsAndKeepsTheFocus() {
+        let flat = Self.nested.focusing(2).flattening()
+        expectNoDifference(
+            flat.root?.frames(in: CGRect(x: 0, y: 0, width: 1200, height: 800)),
+            [1: CGRect(x: 0, y: 0, width: 400, height: 800), 2: CGRect(x: 400, y: 0, width: 400, height: 800), 3: CGRect(x: 800, y: 0, width: 400, height: 800)])
+        expectNoDifference(flat.root?.activeWindow, 2)
     }
 
     @Test func treeNormalizationIsIdempotentAndCapsStacksAtTheirLimit() async {
