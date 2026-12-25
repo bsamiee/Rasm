@@ -1,5 +1,6 @@
 import Foundation
 import Processes
+import Synchronization
 import TestSupport
 import Testing
 
@@ -24,17 +25,21 @@ struct InstallationLaunchTests {
 
     @Test func leavesALaunchBeforeItAnswers() async throws {
         let (asked, asking) = AsyncStream<@Sendable (Int?, (any Error)?) -> Void>.makeStream()
-        let launch = Task { try await Installation.opened { answer in asking.yield(answer) } }
-        let answer = try #require(await asked.first { _ in true })
-        launch.cancel()
-        let late = Task {
-            try await Task.sleep(for: .seconds(5))
-            answer(1, nil)
+        let left = Mutex(false)
+        let executor = ManualExecutor()
+        let launch = Task(executorPreference: executor) {
+            defer { left.withLock { left in left = true } }
+            return try await Installation.opened { answer in asking.yield(answer) }
         }
-        let left = await #expect(throws: ApplicationError.self) { try await launch.value }
-        late.cancel()
-        #expect(left == .cancelled)
-        await #expect(throws: CancellationError.self, "the launch answered before its caller could leave") { try await late.value }
+        executor.runUntilIdle()
+        launch.cancel()
+        executor.runUntilIdle()
+        let leftFirst = left.withLock(\.self)
+        let answer = try #require(await asked.first { _ in true })
+        answer(1, nil)
+        executor.release()
+        let refusal = await #expect(throws: ApplicationError.self) { try await launch.value }
+        #expect(leftFirst && refusal == .cancelled)
     }
 
     @Test(.temporaryFolder, arguments: launches) func startsNoSecondInstanceOfAnApplicationThatProhibitsIt(
