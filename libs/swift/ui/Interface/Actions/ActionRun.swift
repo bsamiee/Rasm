@@ -117,7 +117,7 @@ extension ProgressManager {
 extension ProgressManager.Properties {
     public var statusMessage: StatusMessage.Type { StatusMessage.self }
 
-    public enum StatusMessage: ProgressManager.Property {
+    public enum StatusMessage: ProgressManager.Property, Sendable {
         public static var key: String { "Interface.statusMessage" }
         public static var defaultValue: String? { nil }
         public static var defaultSummary: [String?] { [] }
