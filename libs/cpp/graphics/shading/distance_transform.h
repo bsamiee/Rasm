@@ -39,29 +39,34 @@ struct Edt_line {
     auto envelope() const -> uint {
         constexpr float limit = float(1U << 30U);
         const uint rows = laps * extent.y;
-        return fold(Steps<2U * edt_inside>(2U * rows), uint2(0U), [&](const uint, const uint2 held) {
-            const uint row = held.x;
-            const uint count = held.y;
-            const int dx = offset(row);
-            const auto insert = [&] {
-                const auto crossed = [&] {
-                    const ushort2 top = site(count - 1U);
-                    const int previous = offset(top.x);
-                    const int delta = int(row) - int(top.x);
-                    const uint midpoint = metal::hadd(row, uint(top.x));
-                    const int odd = int((row ^ uint(top.x)) & 1U);
-                    const int squares = (dx - previous) * (dx + previous);
-                    const int numerator = (aspect == 1.0F ? squares : int(metal::clamp(metal::round(aspect * float(squares)), -limit, limit))) + odd * delta;
-                    const int negative = int(numerator < 0);
-                    const uint start = uint(metal::max(0, int(midpoint) + 1 + (numerator + negative) / (2 * delta) - negative));
-                    return uint2(start, start <= top.y);
+        return fold(
+            Steps<2U * edt_inside>(2U * rows),
+            uint2(0U),
+            [&](const uint, const uint2 held) {
+                const uint row = held.x;
+                const uint count = held.y;
+                const int dx = offset(row);
+                const auto insert = [&] {
+                    const auto crossed = [&] {
+                        const ushort2 top = site(count - 1U);
+                        const int previous = offset(top.x);
+                        const int delta = int(row) - int(top.x);
+                        const uint midpoint = metal::hadd(row, uint(top.x));
+                        const int odd = int((row ^ uint(top.x)) & 1U);
+                        const int squares = (dx - previous) * (dx + previous);
+                        const int numerator = (aspect == 1.0F ? squares : int(metal::clamp(metal::round(aspect * float(squares)), -limit, limit))) + odd * delta;
+                        const int negative = int(numerator < 0);
+                        const uint start = uint(metal::max(0, int(midpoint) + 1 + (numerator + negative) / (2 * delta) - negative));
+                        return uint2(start, start <= top.y);
+                    };
+                    const uint2 start = count > 0U ? crossed() : uint2(0U);
+                    const auto pushed = [&] { return (site(count) = ushort2(uint2(row, start.x)), uint2(row + 1U, count + 1U)); };
+                    return start.y != 0U ? uint2(row, count - 1U) : start.x < rows ? pushed() : uint2(row + 1U, count);
                 };
-                const uint2 start = count > 0U ? crossed() : uint2(0U);
-                const auto pushed = [&] { return (site(count) = ushort2(uint2(row, start.x)), uint2(row + 1U, count + 1U)); };
-                return start.y != 0U ? uint2(row, count - 1U) : start.x < rows ? pushed() : uint2(row + 1U, count);
-            };
-            return dx < INT_MAX ? insert() : uint2(row + 1U, count);
-        }, [&](const uint2 held) { return held.x < rows; }).y;
+                return dx < INT_MAX ? insert() : uint2(row + 1U, count);
+            },
+            [&](const uint2 held) { return held.x < rows; })
+            .y;
     }
 
     template <typename Visit>

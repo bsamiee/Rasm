@@ -1,11 +1,11 @@
 #pragma once
 
-#include "../layouts/joints.h"
-#include "../layouts/units.h"
-#include "../structure/strands.h"
 #include "../../shading/primitives.h"
 #include "../aggregates/matrix.h"
+#include "../layouts/joints.h"
+#include "../layouts/units.h"
 #include "../stage.h"
+#include "../structure/strands.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -79,7 +79,8 @@ inline auto material_forming::operator()(const Surface_state held) const -> Surf
         return swept([width = gape](const float at) { return metal::min(farthest_deviation * (metal::abs(at) - 0.5F * width), 0.0F); }, distance);
     };
     const bool broke = dried.x < cracked;
-    const Strand_sample tooled = (marks.density * marks.length > 0.0F ? drawn(marks, marks.seed) : empty_strands()) + (creases.density * creases.length > 0.0F ? drawn(creases, creases.seed) : empty_strands());
+    const Strand_sample tooled =
+        (marks.density * marks.length > 0.0F ? drawn(marks, marks.seed) : empty_strands()) + (creases.density * creases.length > 0.0F ? drawn(creases, creases.seed) : empty_strands());
     const Dual<2> skin = undulation(held.stock, reach, branch(seed, 1U)) * swell + tooled.height * formed + (broke ? split() : Dual<2>());
     const Surface_state shaped = held.with<&Surface_state::surface>(roughened(held.surface, tooled.spread * formed, held.stock)).raised(skin);
     const float patch = formed * exceeding(ruggedness(held.stock, reach, raggedness, branch(seed, 5U)), 0.0F, 2.0F).value;
@@ -99,7 +100,8 @@ inline auto material_firing::operator()(const Surface_state held) const -> Surfa
         const Dual<2> along = plane_axis(held.stock, float2(1.0F, 0.0F));
         return shelter * coverage(abs(along - 2.0F * band * metal::rint(along.value / (2.0F * band))) - 0.5F * band, front).value;
     };
-    const float skinned = (draw.w < flashed ? licked() : 0.0F) + (rim != 0.0F && held.edge.value > -2.0F * farthest_deviation * margin ? scorched() : 0.0F) - (band > 0.0F && unit_draws(int4(int(held.element), 2, 0, 0), seed).x < stacked ? covered() : 0.0F);
+    const float skinned = (draw.w < flashed ? licked() : 0.0F) + (rim != 0.0F && held.edge.value > -2.0F * farthest_deviation * margin ? scorched() : 0.0F)
+                          - (band > 0.0F && unit_draws(int4(int(held.element), 2, 0, 0), seed).x < stacked ? covered() : 0.0F);
     const float hotter = metal::clamp(heat + between + across + skinned * (1.0F - held.wear), -1.0F, 1.0F);
     const float3 cool = metal::log(metal::max(float3(soft), FLT_MIN));
     const float3 hot = metal::log(metal::max(float3(hard), FLT_MIN));

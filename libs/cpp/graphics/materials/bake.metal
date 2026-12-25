@@ -66,17 +66,31 @@ auto property_field(const device material_field& field, const device Surface_sta
         const float4 value = field.property < material_property_height ? property_value(surface, field.property) : whole();
         return metal::dot(metal::select(float4(0.0F), value, uint4(0U, 1U, 2U, 3U) == field.lane), float4(1.0F));
     };
-    return field.property == material_property_height          ? held.height
-           : field.property == material_property_coat_height   ? held.coat
-           : field.property == material_property_edge_distance ? held.edge
-                                                               : measured();
+    switch (uint(field.property)) {
+    case material_property_height:
+        return held.height;
+    case material_property_coat_height:
+        return held.coat;
+    case material_property_edge_distance:
+        return held.edge;
+    }
+    return measured();
 }
 
 auto field_share(const device material_field& field, const device Surface_state& state, const Surface_state held, const constant Material_region& region, const uint2 pixel) -> Field_level {
-    const Field_level found = field.kind == material_field_kind_noise      ? Field_level(noise_field(field, held))
-                              : field.kind == material_field_kind_property ? Field_level(property_field(field, state, held))
-                              : metal::is_null_texture(field.image)        ? Field_level(field.least)
-                                                                           : sampled_field(field, held, region, pixel);
+    const auto read = [&]() -> Field_level {
+        switch (field.kind) {
+        case material_field_kind_noise:
+            return Field_level(noise_field(field, held));
+        case material_field_kind_property:
+            return Field_level(property_field(field, state, held));
+        case material_field_kind_image:
+        case material_field_kind_cavity:
+        case material_field_kind_curvature:
+            return metal::is_null_texture(field.image) ? Field_level(field.least) : sampled_field(field, held, region, pixel);
+        }
+    };
+    const Field_level found = read();
     const float scale = 1.0F / (field.most - field.least);
     const Dual<2> level = saturate((found.level - field.least) * scale);
     const float4 lanes = metal::saturate((found.lanes - field.least) * scale);
@@ -214,16 +228,20 @@ auto own_share(const device float* const cuts, const constant Material_region& r
     });
 }
 
+static auto exported(const float4 value, const constant Material_region& region, const float4) -> float4 {
+    return metal::select(float4(0.0F, 0.0F, 0.0F, 1.0F), value * region.scale + region.bias, uint4(0U, 1U, 2U, 3U) < region.lanes);
+}
+
+static auto exported(const float4 value, const constant Material_region& region, const uint4) -> uint4 {
+    return uint4(uint(value.x) | (region.property == material_property_element ? uint(value.y) << 16U : 0U), 0U, 0U, 1U);
+}
+
 template <typename Channel>
 [[kernel]] void material_export(
     metal::texture2d<Channel, metal::access::write> output [[texture(0)]], metal::texture2d_array<float, metal::access::read> rows [[texture(1)]], constant Material_region& region [[buffer(2)]]) {
     const Texel texel{region};
     const float4 value = property_value([&](const uint row) { return rows.read(texel.stored, material_row_slice(region.rows, row)); }, region.property);
-    if constexpr (metal::is_same_v<Channel, uint>) {
-        output.write(uint4(uint(value.x) | (region.property == material_property_element ? uint(value.y) << 16U : 0U), 0U, 0U, 1U), texel.pixel);
-    } else {
-        output.write(metal::select(float4(0.0F, 0.0F, 0.0F, 1.0F), value * region.scale + region.bias, uint4(0U, 1U, 2U, 3U) < region.lanes), texel.pixel);
-    }
+    output.write(exported(value, region, metal::vec<Channel, 4>(0)), texel.pixel);
 }
 
 INSTANTIATE_KERNEL("material_export", material_export, float);

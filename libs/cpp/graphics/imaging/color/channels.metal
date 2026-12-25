@@ -1,6 +1,6 @@
 #include "graphics/imaging/color/channels.h"
-#include "graphics/shading/grid.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

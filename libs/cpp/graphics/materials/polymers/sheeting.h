@@ -97,7 +97,8 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const Dual<2> edge = strip.edge(at, branch(seed, 1U));
         const Dual<2> cover = strip.width > 0.0F ? coverage(edge) : Dual<2>(1.0F);
         const float mean = metal::clamp(air, FLT_EPSILON, 1.0F - FLT_EPSILON);
-        const Dual<2> lifted = air > 0.0F ? mix(Dual<2>(air), coverage(-ruggedness(at, float3(pocket), raggedness, branch(seed, 2U)) - normal_quantile(mean)), noise_visibility(at.footprint() / pocket)) : Dual<2>(0.0F);
+        const Dual<2> lifted =
+            air > 0.0F ? mix(Dual<2>(air), coverage(-ruggedness(at, float3(pocket), raggedness, branch(seed, 2U)) - normal_quantile(mean)), noise_visibility(at.footprint() / pocket)) : Dual<2>(0.0F);
         const float face = normal_reflectance(body.ior);
         const float gap = metal::sqrt(2.0F * face / (1.0F + face));
         const auto parted = with<&metal_surface_properties::ior>(held.surface, body.ior * (1.0F + gap) / (1.0F - gap));
@@ -106,10 +107,17 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const Strand_sample pulled = pulls(straight_guide(at, strip.direction));
         const auto sheet = roughened(loose > 0U ? freed() : stuck(), pulled.spread, at);
         const Dual<2> rise = pulled.height + scrim(at) + thickness;
-        const Surface_state flat = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(sheet, loose > 0U ? rise : held.height, held.coat * (loose > 0U ? 0.0F : following) + rise, max(held.edge, edge)) >> crumpling;
+        const Surface_state flat = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(
+                                       sheet, loose > 0U ? rise : held.height, held.coat * (loose > 0U ? 0.0F : following) + rise, max(held.edge, edge))
+                                   >> crumpling;
         const auto covered = phase_mixed(held.surface, flat.surface, cover.value);
         const float left = loose > 0U ? held.surface.opacity * cover.value : covered.opacity;
-        return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::constituent>(with<&metal_surface_properties::opacity>(loose > 0U ? flat.surface : covered, left), mix(held.height, flat.height, cover), mix(held.coat, flat.coat, cover), flat.edge, held.constituent + uint(cover.value > 0.5F));
+        return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::constituent>(
+            with<&metal_surface_properties::opacity>(loose > 0U ? flat.surface : covered, left),
+            mix(held.height, flat.height, cover),
+            mix(held.coat, flat.coat, cover),
+            flat.edge,
+            held.constituent + uint(cover.value > 0.5F));
     };
     return thickness > 0.0F ? laid_on() : held;
 }

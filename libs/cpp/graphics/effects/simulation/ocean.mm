@@ -1,9 +1,10 @@
 #include "graphics/effects/simulation/simulation.hpp"
 
 using graphics::scheduling::bytes;
-using graphics::scheduling::Outcome;
+using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Shape;
+using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
 using graphics::simulation::reported;
 using graphics::simulation::valid;
@@ -77,7 +78,7 @@ auto simulation_ocean_advance(simulation_ocean* ocean, double time, float choppi
         const auto grown = [&](id<MTLTexture> _Nullable __strong& held) {
             return foam != nullptr && held == nil
                        ? texture(ocean->library.device(), layered(MTLPixelFormatR16Float, ocean->waves.width, ocean_bands)).transform([&](id<MTLTexture> made) { held = made; })
-                       : Outcome<>{};
+                       : std::expected<void, Failure>{};
         };
         const auto advanced = [&] {
             const auto whole = static_cast<float>(time);
@@ -85,29 +86,29 @@ auto simulation_ocean_advance(simulation_ocean* ocean, double time, float choppi
             auto rows = transform("ocean_rows", ocean->rows, ocean->spectrum);
             rows.arguments = {{.slot = 0U, .value = bytes(motion)}};
             std::vector<Pass> passes{};
-            ocean->drawn
-                ? void()
-                : passes.push_back({.kernel = {.name = "ocean_spectrum"}, .grid = over(ocean->spectrum), .textures = {ocean->spectrum}, .arguments = {{.slot = 0U, .value = bytes(ocean->sea)}}});
+            passes.insert(passes.end(),
+                ocean->drawn ? 0U : 1U,
+                Pass{.kernel = {.name = "ocean_spectrum"}, .grid = over(ocean->spectrum), .textures = {ocean->spectrum}, .arguments = {{.slot = 0U, .value = bytes(ocean->sea)}}});
             passes.append_range(std::array{rows, transform("ocean_columns", ocean->waves, ocean->rows)});
-            const auto foaming = [&] {
+            const auto foaming = [&](const simulation_foam& whitening) {
                 const auto elapsed = ocean->foamed.transform([&](double before) { return time - before; });
-                const bool kept = elapsed && *elapsed >= 0.0 && foam->half_life > 0.0F;
+                const bool kept = elapsed && *elapsed >= 0.0 && whitening.half_life > 0.0F;
                 const auto passed = kept ? static_cast<float>(*elapsed) : 0.0F;
                 const ocean_crests crests{
                     .sizes = ocean->sea.sizes,
-                    .displacement = {foam->drift.x * passed, foam->drift.y * passed},
-                    .breaking = foam->breaking,
-                    .retention = kept ? std::exp2(-passed / foam->half_life) : 0.0F
+                    .displacement = {whitening.drift.x * passed, whitening.drift.y * passed},
+                    .breaking = whitening.breaking,
+                    .retention = kept ? std::exp2(-passed / whitening.half_life) : 0.0F
                 };
                 return Pass{
                     .kernel = {.name = "ocean_foam"}, .grid = over(ocean->foam[1]), .textures = {ocean->foam[1], ocean->waves, ocean->foam[0]}, .arguments = {{.slot = 0U, .value = bytes(crests)}}
                 };
             };
-            foam != nullptr ? passes.push_back(foaming()) : void();
+            passes.append_range(target_of(foam).transform(foaming));
             auto schedule = ocean->library.schedule();
             return schedule.run(passes).and_then([&] { return schedule.finish(); }).transform([&] {
                 ocean->drawn = true;
-                foam != nullptr ? std::ranges::swap(ocean->foam[0], ocean->foam[1]) : void();
+                std::ranges::swap(ocean->foam[0], ocean->foam[foam != nullptr ? 1U : 0U]);
                 ocean->foamed = foam != nullptr ? std::optional{time} : std::nullopt;
             });
         };

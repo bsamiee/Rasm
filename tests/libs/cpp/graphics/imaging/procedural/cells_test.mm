@@ -74,7 +74,8 @@ TEST_CASE("Glyph inks carry the place of each glyph in a table of several rows a
     constexpr NSUInteger side = 2;
     constexpr std::array<std::array<float, 4>, side * side> means{{{0.0F, 0.0F, 0.0F, 0.5F}, {0.0F, 0.0F, 0.0F, std::numeric_limits<float>::quiet_NaN()}, {0.0F, 0.0F, 0.0F, 0.25F}, {}}};
     constexpr std::array<std::array<float, 4>, side * side> expected{
-        {{0.5F, 0.0F, 0.0F, 1.0F}, {-std::numeric_limits<float>::infinity(), 1.0F, 0.0F, 1.0F}, {0.25F, 0.0F, 1.0F, 1.0F}, {0.0F, 1.0F, 1.0F, 1.0F}}};
+        {{0.5F, 0.0F, 0.0F, 1.0F}, {-std::numeric_limits<float>::infinity(), 1.0F, 0.0F, 1.0F}, {0.25F, 0.0F, 1.0F, 1.0F}, {0.0F, 1.0F, 1.0F, 1.0F}}
+    };
     CHECK_THAT(with_image(means.size(), 1, [&](const Image& image) { return image.pass("glyph_inks", {image.plane(means, side)}); }), Catch::Matchers::RangeEquals(expected));
 }
 

@@ -25,13 +25,7 @@ typedef struct metal_filtered_texture {
 
 enum { metal_most_lamps = 256 };
 
-typedef enum metal_light_shape : uint32_t {
-    metal_light_shape_rectangle,
-    metal_light_shape_ellipse,
-    metal_light_shape_sphere,
-    metal_light_shape_tube,
-    metal_light_shape_distant
-} metal_light_shape;
+typedef enum metal_light_shape : uint32_t { metal_light_shape_rectangle, metal_light_shape_ellipse, metal_light_shape_sphere, metal_light_shape_tube, metal_light_shape_distant } metal_light_shape;
 
 typedef struct metal_light {
     metal_filtered_texture picture MEANING("Emission across the face a point sees, which multiplies the radiance. Null for an even one");
@@ -51,7 +45,8 @@ typedef struct metal_light {
 
 typedef struct metal_environment {
     metal_filtered_texture radiance MEANING("Equal-area octahedral map with every level, the weight each texel is sampled by in alpha");
-    metal_filtered_texture filtered MEANING("The same map seen by rougher mirrors on each level, and by a diffuse surface on the last. Its outer texels lie on the rim of the map, so the rim closes without a seam");
+    metal_filtered_texture filtered MEANING(
+        "The same map seen by rougher mirrors on each level, and by a diffuse surface on the last. Its outer texels lie on the rim of the map, so the rim closes without a seam");
     metal_packed_quaternion turn MEANING("Rotation from the scene to the map");
     packed_float3 gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the radiance of the map") USUAL(0.0F, 4.0F);
     uint32_t reserved;
@@ -203,6 +198,7 @@ struct Environment {
             int2 cell;
             float2 random;
         };
+
         const auto split = [](const float2 weight, const float draw) {
             const float first = safe_div(weight.x, weight.x + weight.y, 0.5F);
             return draw < first ? float2(draw / first, 0.0F) : float2((draw - first) / (1.0F - first), 1.0F);
@@ -270,7 +266,7 @@ struct Light {
     auto beamed(const Face face, const float3 toward, const float cosine) const -> float3 {
         const auto measured = [&] {
             constexpr metal::sampler around(metal::filter::linear, metal::s_address::clamp_to_edge, metal::t_address::repeat);
-            const float turn = metal::atan2(metal::dot(toward, safe_normalize(face.up)), metal::dot(toward, safe_normalize(face.across))) / math_tau;
+            const float turn = metal::precise::atan2(metal::dot(toward, safe_normalize(face.up)), metal::dot(toward, safe_normalize(face.across))) / math_tau;
             return held.profile.sample(around, float2(metal::acos(metal::min(cosine, 1.0F)) * M_1_PI_F, turn), metal::level(0.0F)).rgb;
         };
         return (held.focus > 0.0F ? metal::powr(cosine, held.focus) : 1.0F) * (metal::is_null_texture(held.profile) ? float3(1.0F) : measured());
@@ -323,6 +319,7 @@ struct Light {
             float3 leaving;
             float3 entering;
         };
+
         const Steps<disc_sides> corners(round() ? disc_sides : 4U);
         const float turn = math_tau / float(corners.count);
         const float reach = round() ? metal::sqrt(turn / metal::sin(turn)) : M_SQRT2_F;
@@ -337,9 +334,11 @@ struct Light {
             const float3 to = corner(index + 1U);
             const float3 crossing = metal::mix(from, to, metal::saturate(safe_div(from.z, from.z - to.z)));
             const bool2 above = float2(from.z, to.z) > 0.0F;
-            return Outline{sum.flux + (metal::any(above) ? edge(above.x ? from : crossing, above.y ? to : crossing) : 0.0F),
+            return Outline{
+                sum.flux + (metal::any(above) ? edge(above.x ? from : crossing, above.y ? to : crossing) : 0.0F),
                 above.x && !above.y ? crossing : sum.leaving,
-                !above.x && above.y ? crossing : sum.entering};
+                !above.x && above.y ? crossing : sum.entering
+            };
         });
         return metal::saturate(-(outline.flux + edge(outline.leaving, outline.entering)) / math_tau);
     }
@@ -394,6 +393,7 @@ struct Lamps {
             float draw;
             uint lamp;
         };
+
         const Reservoir chosen = fold(Steps<Most>(count), Reservoir{0.0F, 0.0F, random.z, 0U}, [&](const uint lamp, const Reservoir kept) {
             const float weight = strength(lamp, point);
             const float total = kept.total + weight;

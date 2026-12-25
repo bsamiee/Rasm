@@ -171,12 +171,14 @@ struct Course_lattice {
         const Course next = bricks(rows.beside);
         const float3 out = metal::saturate(0.5F - float3(here.phase, next.phase, rows.phase) * float3(here.pitch, next.pitch, rows.pitch) / band);
         const float3 pitches(here.pitch, rows.pitch, INFINITY);
-        return {{{int3(here.cell, rows.cell, 0), int3(here.beside, rows.cell, 0), int3(next.cell, rows.beside, 0), int3(next.beside, rows.beside, 0)}},
+        return {
+            {{int3(here.cell, rows.cell, 0), int3(here.beside, rows.cell, 0), int3(next.cell, rows.beside, 0), int3(next.beside, rows.beside, 0)}},
             float4(1.0F - out.x, out.x, 1.0F - out.y, out.y) * float2(1.0F - out.z, out.z).xxyy,
             float3(here.phase, rows.phase, 0.5F),
             pitches,
             band / pitches,
-            1.0F};
+            1.0F
+        };
     }
 };
 

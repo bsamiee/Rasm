@@ -20,9 +20,9 @@
 
 extern "C" {
 #include "graphics/imaging/color/dither.h"
-#include "graphics/imaging/media/jpeg.h"
 #include "graphics/imaging/media/film_damage.h"
 #include "graphics/imaging/media/grain.h"
+#include "graphics/imaging/media/jpeg.h"
 #include "graphics/imaging/media/sensors.h"
 #include "graphics/imaging/media/video_signals.h"
 #include "graphics/shading/noise.h"
@@ -86,11 +86,14 @@ auto picture_damage(const Compute_harness& harness, const benchmark::State& stat
         std::array<uint32_t, 3> padding;
         std::array<Film_marks, 4> marks;
     };
+
     static_assert(offsetof(Worn_print, marks) % sizeof(metal_step_header) == 0U);
     const Extent extent = extent_of(state);
     constexpr float pixel = 24'890.0F / 3840.0F;
     const Worn_print worn{
-        .picture = {.damage = {.format = {.pixel = pixel, .stage = film_stage_code_print},
+        .picture =
+            {.damage =
+                    {.format = {.pixel = pixel, .stage = film_stage_code_print},
                         .origin = {},
                         .frame = {pixel * static_cast<float>(extent.width), pixel * static_cast<float>(extent.height)},
                         .pitch = 19'000.0F,
@@ -102,7 +105,7 @@ auto picture_damage(const Compute_harness& harness, const benchmark::State& stat
                         .unevenness_size = 9000.0F,
                         .seed = default_seed(0U),
                         .populations = 4U},
-            .stock = film_stock_code_vision_2383},
+                .stock = film_stock_code_vision_2383},
         .padding = {},
         .marks = {film_marks_dust, film_marks_lint, film_marks_scratches, film_marks_abrasion}
     };

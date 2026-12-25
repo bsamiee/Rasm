@@ -1,10 +1,10 @@
 #pragma once
 
-#include "lens.h"
 #include "../../shading/aperture.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../../shading/spectra.h"
+#include "lens.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -13,7 +13,7 @@ enum { pupil_edge_limit = 128 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-#define SPREAD auto operator()(float2 offset) const -> float4;
+#define SPREAD auto operator()(float2 offset) const->float4;
 #else
 #define SPREAD
 #endif
@@ -59,7 +59,7 @@ constexpr constant float airy_zero = 3.83170597F;
 constexpr constant float erfc_rate = 0.3275911F;
 constexpr constant float erfc_terms[] = {1.061405429F, -1.453152027F, 1.421413741F, -0.284496736F, 0.254829592F};
 constexpr constant float eye_core_degrees = 0.02F;
-constexpr constant float eye_core = 0.384F * 2.61E+6F;
+constexpr constant float eye_core = 0.384F * 2.61e+6F;
 constexpr constant float2 eye_scatter(0.478F * 20.91F, 0.138F * 72.37F);
 
 static inline auto spread_center(const Spread_block block) -> int2 { return int2(block.width, block.height) / 2; }

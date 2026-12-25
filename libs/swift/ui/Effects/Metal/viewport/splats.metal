@@ -60,9 +60,7 @@ static inline auto spherical_color(const device packed_half3* const coefficients
     const float3 squares = direction * direction;
     const float around = squares.x - squares.y;
     const auto band_1 = [&] { return -y * at(1U, 3.0F) + z * at(2U, 3.0F) - x * at(3U, 3.0F); };
-    const auto band_2 = [&] {
-        return x * y * at(4U, 15.0F) - y * z * at(5U, 15.0F) + (3.0F * squares.z - 1.0F) * at(6U, 5.0F / 4.0F) - x * z * at(7U, 15.0F) + around * at(8U, 15.0F / 4.0F);
-    };
+    const auto band_2 = [&] { return x * y * at(4U, 15.0F) - y * z * at(5U, 15.0F) + (3.0F * squares.z - 1.0F) * at(6U, 5.0F / 4.0F) - x * z * at(7U, 15.0F) + around * at(8U, 15.0F / 4.0F); };
     const auto band_3 = [&] {
         const float ringed = 5.0F * squares.z - 1.0F;
         return -y * (3.0F * squares.x - squares.y) * at(9U, 35.0F / 8.0F) + x * y * z * at(10U, 105.0F) - y * ringed * at(11U, 21.0F / 8.0F) + z * (ringed - 2.0F) * at(12U, 7.0F / 4.0F)

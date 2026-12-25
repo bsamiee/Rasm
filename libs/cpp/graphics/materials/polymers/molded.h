@@ -182,9 +182,15 @@ static inline auto recolored(const metal_surface_properties surface, const float
 
 inline auto material_polymer::operator()(const Surface_state held) const -> Surface_state {
     const metal_surface_properties host = held.surface;
-    const auto filled = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius>(host, float4(float3(color), 1.0F), float4(host.conductor.rgb, 0.0F), float4(float3(color), scattered), float4(float3(radius), 0.0F));
-    const auto cleared = with<&metal_surface_properties::transmission, &metal_surface_properties::transmission_depth, &metal_surface_properties::scattering, &metal_surface_properties::dispersion>(filled, float4(float3(tint), clearness), depth, float4(float3(cloudiness), 0.0F), dispersion);
-    return held.with<&Surface_state::surface>(with<&metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::haze, &metal_surface_properties::haze_spread, &metal_surface_properties::diffuse_roughness>(cleared, ior, roughness, haze, haze_spread, diffuse_roughness));
+    const auto filled = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius>(
+        host, float4(float3(color), 1.0F), float4(host.conductor.rgb, 0.0F), float4(float3(color), scattered), float4(float3(radius), 0.0F));
+    const auto cleared = with<&metal_surface_properties::transmission, &metal_surface_properties::transmission_depth, &metal_surface_properties::scattering, &metal_surface_properties::dispersion>(
+        filled, float4(float3(tint), clearness), depth, float4(float3(cloudiness), 0.0F), dispersion);
+    return held.with<&Surface_state::surface>(with<&metal_surface_properties::ior,
+        &metal_surface_properties::roughness,
+        &metal_surface_properties::haze,
+        &metal_surface_properties::haze_spread,
+        &metal_surface_properties::diffuse_roughness>(cleared, ior, roughness, haze, haze_spread, diffuse_roughness));
 }
 
 inline auto material_granules::operator()(const Surface_state held) const -> Surface_state {
@@ -199,7 +205,9 @@ inline auto material_granules::operator()(const Surface_state held) const -> Sur
             return metal::float2x4(float4(metal::select(sum[0].rgb, tone, bool3(sum[0].w >= 0.0F && left < 0.0F)), left), sum[1] + metal::min(kind.share, 1.0F - sum[1].w) * float4(tone - bare, 1.0F));
         });
         const float3 tone = metal::mix(picked[1].rgb, picked[0].rgb * lognormal(shade, normal_quantile(draw.y)), found.seen) * clouded(held.stock, patch, mottling, branch(seed, 1U));
-        return held.raised(-found.depth).with<&Surface_state::surface, &Surface_state::pores, &Surface_state::edge, &Surface_state::element>(recolored(held.surface, metal::min(tone, 1.0F)), metal::max(held.pores, found.openness), max(held.edge, found.edge), found.element);
+        return held.raised(-found.depth)
+            .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::edge, &Surface_state::element>(
+                recolored(held.surface, metal::min(tone, 1.0F)), metal::max(held.pores, found.openness), max(held.edge, found.edge), found.element);
     };
     return bed.formed() ? pressed() : held;
 }
@@ -236,7 +244,8 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
         const Dual<2> sunk = strewn<2>(law, at, branch(seed, 4U), Dual<2>(), deepest, joined) * (1.0F - skin);
         const float buried = metal::saturate(2.0F * sunk.value / (size * depth));
         const auto deepened = [&](const float3 color) { return metal::powr(metal::max(color, 0.0F), 1.0F + glow * buried); };
-        const auto shaded = with<&metal_surface_properties::conductor>(recolored(held.surface, deepened(held.surface.base.rgb)), float4(deepened(held.surface.conductor.rgb), held.surface.conductor.a));
+        const auto shaded =
+            with<&metal_surface_properties::conductor>(recolored(held.surface, deepened(held.surface.base.rgb)), float4(deepened(held.surface.conductor.rgb), held.surface.conductor.a));
         return held.raised(-sunk).with<&Surface_state::surface, &Surface_state::pores>(shaded, metal::max(held.pores, buried));
     };
     return size * depth > 0.0F ? opened() : held;
@@ -247,10 +256,13 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
 inline auto material_erosion::operator()(const Surface_state held) const -> Surface_state {
     constexpr float mean_over_peak = 0.1524F;
     constexpr float exposed_power = 0.234F;
-    const float roughness = 1.0E-7F * metal::exp10(grade / 20.0F);
+    const float roughness = 1.0e-7F * metal::exp10(grade / 20.0F);
     const float peak = roughness / mean_over_peak;
     const auto sparked = [&] {
-        const Tooled_relief pebbled = struck({.share = 4.0F, .size = breadth * roughness, .least = 0.5F, .slope = -4.0F / (mean_over_peak * breadth), .spread = 0.3F, .softness = 0.1F * peak, .abundance = 1.0F, .grades = 2U}, held.stock, seed);
+        const Tooled_relief pebbled =
+            struck({.share = 4.0F, .size = breadth * roughness, .least = 0.5F, .slope = -4.0F / (mean_over_peak * breadth), .spread = 0.3F, .softness = 0.1F * peak, .abundance = 1.0F, .grades = 2U},
+                held.stock,
+                seed);
         return worked(held, {pebbled.height, pebbled.spread * exposed_power});
     };
     return grade * breadth > 0.0F ? sparked() : held;
@@ -344,7 +356,8 @@ inline auto material_printing::operator()(const Surface_state held) const -> Sur
         const Dual<2> bead = swept(swell, across) * (0.5F * bulge * layer);
         const float2 grade = path.across.slope;
         const float lost = 4.0F / 3.0F * bulge * bulge * (1.0F - seen * seen);
-        return held.raised((bead + strayed + (seam * loop > 0.0F ? dropped() : Dual<2>())) * seen).with<&Surface_state::surface>(roughened(held.surface, lost * float3(grade * grade, grade.x * grade.y), held.site));
+        return held.raised((bead + strayed + (seam * loop > 0.0F ? dropped() : Dual<2>())) * seen)
+            .with<&Surface_state::surface>(roughened(held.surface, lost * float3(grade * grade, grade.x * grade.y), held.site));
     };
     return layer > 0.0F ? printed() : held;
 }
@@ -367,7 +380,8 @@ inline auto material_clouding::operator()(const Surface_state held) const -> Sur
 
 inline auto material_molded::operator()(const Surface_state held) const -> Surface_state {
     const Surface_state formed = held >> body >> granules >> foam >> grain >> etching >> erosion >> bosses >> tread >> molding >> printing >> dents;
-    const Surface_state scuffed = fold(Steps<material_scuff_kinds>(), formed, [&](const uint index, const Surface_state so) { return scuffs[index].strokes.density > 0.0F ? so >> scuffs[index] : so; });
+    const Surface_state scuffed =
+        fold(Steps<material_scuff_kinds>(), formed, [&](const uint index, const Surface_state so) { return scuffs[index].strokes.density > 0.0F ? so >> scuffs[index] : so; });
     return fold(Steps<material_clouding_kinds>(), scuffed, [&](const uint index, const Surface_state so) { return so >> clouds[index]; });
 }
 

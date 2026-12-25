@@ -1,8 +1,8 @@
 #pragma once
 
-#include "dehazing.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
+#include "dehazing.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

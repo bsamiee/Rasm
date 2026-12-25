@@ -15,13 +15,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum {
-    flare_face_limit = 24,
-    flare_reflection_limit = flare_face_limit * (flare_face_limit - 1) / 2,
-    flare_reflection_columns = 8,
-    flare_ghost_limit = 64,
-    ray_sample_limit = 512
-};
+enum { flare_face_limit = 24, flare_reflection_limit = flare_face_limit * (flare_face_limit - 1) / 2, flare_reflection_columns = 8, flare_ghost_limit = 64, ray_sample_limit = 512 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -121,38 +115,36 @@ static_assert(__builtin_offsetof(Ray_march, reach) == 192U && __builtin_offsetof
 PRESET metal_film_layer lens_coating_magnesium_fluoride = {.thickness = 0.1F, .index = 1.38F, .dispersion = 1.0F / 106.0F};
 
 PRESET Lens_ghosts lens_double_gauss = {
-    .faces = {
-        {.curvature = 1.0F / 0.054153F, .thickness = 0.008747F, .index = 1.60738F, .dispersion = 1.0F / 56.65F, .extent = 0.029225F, .coating = lens_coating_magnesium_fluoride},
-        {.curvature = 1.0F / 0.152522F, .thickness = 0.0005F, .index = 1.0F, .extent = 0.028141F, .coating = lens_coating_magnesium_fluoride},
-        {.curvature = 1.0F / 0.035951F, .thickness = 0.014F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.024296F, .coating = lens_coating_magnesium_fluoride},
-        {.thickness = 0.003777F, .index = 1.60342F, .dispersion = 1.0F / 38.03F, .extent = 0.021297F, .coating = {.index = 1.0F}},
-        {.curvature = 1.0F / 0.02227F, .thickness = 0.014253F, .index = 1.0F, .extent = 0.014919F, .coating = lens_coating_magnesium_fluoride},
-        {.thickness = 0.012428F, .index = 1.0F, .extent = 0.010229F, .coating = {.index = 1.0F}, .blades = 1U},
-        {.curvature = 1.0F / -0.025685F, .thickness = 0.003777F, .index = 1.60342F, .dispersion = 1.0F / 38.03F, .extent = 0.013188F, .coating = lens_coating_magnesium_fluoride},
-        {.thickness = 0.010834F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.016468F, .coating = {.index = 1.0F}},
-        {.curvature = 1.0F / -0.03698F, .thickness = 0.0005F, .index = 1.0F, .extent = 0.01893F, .coating = lens_coating_magnesium_fluoride},
-        {.curvature = 1.0F / 0.196417F, .thickness = 0.006858F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.021311F, .coating = lens_coating_magnesium_fluoride},
-        {.curvature = 1.0F / -0.067148F, .thickness = 0.057315F, .index = 1.0F, .extent = 0.021646F, .coating = lens_coating_magnesium_fluoride}
-    },
+    .faces =
+        {{.curvature = 1.0F / 0.054153F, .thickness = 0.008747F, .index = 1.60738F, .dispersion = 1.0F / 56.65F, .extent = 0.029225F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / 0.152522F, .thickness = 0.0005F, .index = 1.0F, .extent = 0.028141F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / 0.035951F, .thickness = 0.014F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.024296F, .coating = lens_coating_magnesium_fluoride},
+            {.thickness = 0.003777F, .index = 1.60342F, .dispersion = 1.0F / 38.03F, .extent = 0.021297F, .coating = {.index = 1.0F}},
+            {.curvature = 1.0F / 0.02227F, .thickness = 0.014253F, .index = 1.0F, .extent = 0.014919F, .coating = lens_coating_magnesium_fluoride},
+            {.thickness = 0.012428F, .index = 1.0F, .extent = 0.010229F, .coating = {.index = 1.0F}, .blades = 1U},
+            {.curvature = 1.0F / -0.025685F, .thickness = 0.003777F, .index = 1.60342F, .dispersion = 1.0F / 38.03F, .extent = 0.013188F, .coating = lens_coating_magnesium_fluoride},
+            {.thickness = 0.010834F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.016468F, .coating = {.index = 1.0F}},
+            {.curvature = 1.0F / -0.03698F, .thickness = 0.0005F, .index = 1.0F, .extent = 0.01893F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / 0.196417F, .thickness = 0.006858F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.021311F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / -0.067148F, .thickness = 0.057315F, .index = 1.0F, .extent = 0.021646F, .coating = lens_coating_magnesium_fluoride}},
     .count = 11U
 };
 
-PRESET Lens_focus lens_focus_double_gauss = {.focal_length = 0.0995F, .f_number = 5.0F, .sensor_height = 0.0496F, .distance = 1.0E+9F};
+PRESET Lens_focus lens_focus_double_gauss = {.focal_length = 0.0995F, .f_number = 5.0F, .sensor_height = 0.0496F, .distance = 1.0e+9F};
 
 PRESET Lens_ghosts lens_triplet = {
-    .faces = {
-        {.curvature = 1.0F / 0.02201359F, .thickness = 0.00325896F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.0095F, .coating = lens_coating_magnesium_fluoride},
-        {.curvature = 1.0F / -0.43576044F, .thickness = 0.00600755F, .index = 1.0F, .extent = 0.0095F, .coating = lens_coating_magnesium_fluoride},
-        {.curvature = 1.0F / -0.02221328F, .thickness = 0.00099997F, .index = 1.62004F, .dispersion = 1.0F / 36.37F, .extent = 0.005F, .coating = lens_coating_magnesium_fluoride},
-        {.curvature = 1.0F / 0.02029192F, .index = 1.0F, .extent = 0.005F, .coating = lens_coating_magnesium_fluoride},
-        {.thickness = 0.00475041F, .index = 1.0F, .extent = 0.005F, .coating = {.index = 1.0F}, .blades = 1U},
-        {.curvature = 1.0F / 0.0796836F, .thickness = 0.00295208F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.0075F, .coating = lens_coating_magnesium_fluoride},
-        {.curvature = 1.0F / -0.01839533F, .thickness = 0.04220778F, .index = 1.0F, .extent = 0.0075F, .coating = lens_coating_magnesium_fluoride}
-    },
+    .faces =
+        {{.curvature = 1.0F / 0.02201359F, .thickness = 0.00325896F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.0095F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / -0.43576044F, .thickness = 0.00600755F, .index = 1.0F, .extent = 0.0095F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / -0.02221328F, .thickness = 0.00099997F, .index = 1.62004F, .dispersion = 1.0F / 36.37F, .extent = 0.005F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / 0.02029192F, .index = 1.0F, .extent = 0.005F, .coating = lens_coating_magnesium_fluoride},
+            {.thickness = 0.00475041F, .index = 1.0F, .extent = 0.005F, .coating = {.index = 1.0F}, .blades = 1U},
+            {.curvature = 1.0F / 0.0796836F, .thickness = 0.00295208F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.0075F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / -0.01839533F, .thickness = 0.04220778F, .index = 1.0F, .extent = 0.0075F, .coating = lens_coating_magnesium_fluoride}},
     .count = 7U
 };
 
-PRESET Lens_focus lens_focus_triplet = {.focal_length = 0.05F, .f_number = 5.0F, .sensor_height = 0.024F, .distance = 1.0E+9F};
+PRESET Lens_focus lens_focus_triplet = {.focal_length = 0.05F, .f_number = 5.0F, .sensor_height = 0.024F, .distance = 1.0e+9F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -288,6 +280,7 @@ struct Lens_reflections {
             float3 light;
             uint rows;
         };
+
         const auto gathered = [&](const uint word, const float3 before) {
             return fold(Steps<word_bits>(metal::popcount(rows[word])), Gathered{before, rows[word]}, [&](const uint, const Gathered held) {
                 return Gathered{held.light + seen(word * word_bits + metal::ctz(held.rows)), held.rows & (held.rows - 1U)};
@@ -385,7 +378,8 @@ struct Flare {
             const auto opening = lens_opening(record.lens.pupil, safe_div(middle, float2(corner)) * image_to_view_axis);
             return record.ghost_gain * iris_area(iris) * record.ghost_size * record.ghost_size * opening(metal::copysign(1.0F, size) * delta * image_to_view_axis, float4(radius), 1.0F, softness).rgb;
         };
-        return radius > 0.0F && metal::length(delta) <= (iris.circumradius * radius + 0.5F * (softness + 1.0F)) / metal::min(iris.squeeze, 1.0F) ? held + colored(record.spectra.ghosts, light(), place) : held;
+        return radius > 0.0F && metal::length(delta) <= (iris.circumradius * radius + 0.5F * (softness + 1.0F)) / metal::min(iris.squeeze, 1.0F) ? held + colored(record.spectra.ghosts, light(), place)
+                                                                                                                                                 : held;
     }
 
     auto light() const -> float3 {
@@ -404,7 +398,18 @@ static inline auto flare_light(const Flare_layer record, const float3 pixel, con
     const metal::float2x2 axes(frame[0], frame[1]);
     const float2 offset = axes * (pixel.xy - source.xy);
     const float distance = metal::length(offset);
-    const Flare<Spectrum> flare{record, spectrum, pixel.z, metal::length(frame[2]), record.lens.pupil.channels().rgb, axes, frame * float3(source.xy, 1.0F), offset, distance, distance > 0.0F ? offset / distance : float2(1.0F, 0.0F)};
+    const Flare<Spectrum> flare{
+        record,
+        spectrum,
+        pixel.z,
+        metal::length(frame[2]),
+        record.lens.pupil.channels().rgb,
+        axes,
+        frame * float3(source.xy, 1.0F),
+        offset,
+        distance,
+        distance > 0.0F ? offset / distance : float2(1.0F, 0.0F)
+    };
     return metal::isnan(source.z) ? float4(0.0F) : float4(flare.light(), 1.0F);
 }
 

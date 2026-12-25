@@ -85,10 +85,10 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
     public static Option<ColorEncoding> Of(IccProfile profile)
         => from source in Try.lift(() => {
-               byte[] data = profile.ToByteArray();
-               BigEndian([0x0001_0001, 0x0001_0000, 0]).CopyTo(data, 24);
-               return (profile.Header, Profile: new Profile(data));
-           }).Run().ToOption()
+            byte[] data = profile.ToByteArray();
+            BigEndian([0x0001_0001, 0x0001_0000, 0]).CopyTo(data, 24);
+            return (profile.Header, Profile: new Profile(data));
+        }).Run().ToOption()
            let device = new IccConfiguration(source.Profile, Intent.RelativeColorimetric)
            where source.Header.ProfileConnectionSpace is IccColorSpaceType.CieXyz && device.Error is null
                && !source.Profile.Tags.Exists(static tag => tag.Signature.StartsWith("A2B", StringComparison.Ordinal))

@@ -31,7 +31,11 @@ constexpr float diagonal = std::numbers::sqrt2_v<float> / 2;
 constexpr auto occlusion = [](const Image& image, auto elevation, id<MTLTexture> normals, std::uint32_t has_normals) static {
     const Surface surface{.image = image};
     const auto positions = surface.positions([&](float x, float y) { return elevation(x, y) - 10; });
-    const Render_occlusion settings{.view = {.camera = surface.camera(), .depth = {}, .jitter = {}}, .occlusion = {.radius = 0.8F, .thickness = 0.8F, .power = 1, .slices = 16, .steps = 32, .seed = 7, .frame = 0}, .has_normals = has_normals};
+    const Render_occlusion settings{
+        .view = {.camera = surface.camera(), .depth = {}, .jitter = {}},
+        .occlusion = {.radius = 0.8F, .thickness = 0.8F, .power = 1, .slices = 16, .steps = 32, .seed = 7, .frame = 0},
+        .has_normals = has_normals
+    };
     return image.pass("render_occlusion", {positions, normals}, {image.uniform(settings)});
 };
 

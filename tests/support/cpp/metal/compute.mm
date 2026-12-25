@@ -901,7 +901,7 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                             return binding.type == MTLBindingTypeBuffer && binding.index == grid_origin_slot;
                         }];
                         const bool placed = std::ranges::contains(dispatch.buffers, NSUInteger{grid_origin_slot}, &Buffer_binding::index);
-                        named != NSNotFound && !placed ? dispatch.buffers.push_back({.index = grid_origin_slot, .buffer = held.origin}) : void();
+                        dispatch.buffers.insert(dispatch.buffers.end(), named != NSNotFound && !placed ? 1U : 0U, Buffer_binding{.index = grid_origin_slot, .buffer = held.origin});
                         return required_bindings(bindings, dispatch.buffers, dispatch.textures, dispatch.threadgroup_memory, dispatch.entry)
                             .and_then([&] { return resolve_group(dispatch, made); })
                             .transform([&](MTLSize group) -> Compiled_command {

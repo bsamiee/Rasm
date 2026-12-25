@@ -53,7 +53,9 @@ internal static class Reprojections {
                 select (Work)(record.motion.reach is 0f || blur.Taps is 1
                     ? Kernel(Unary("present_copy"), [blur.Picture])
                     : Kernel(new PixelKernel<Camera_blur>(record) with {
-                        Entry = "camera_motion_blur", Constants = DepthPicture, Taps = TileReads(record.motion) + 8L * long.Min(blur.Taps, 2L * (long)float.Ceiling(record.motion.reach) + 1L),
+                        Entry = "camera_motion_blur",
+                        Constants = DepthPicture,
+                        Taps = TileReads(record.motion) + 8L * long.Min(blur.Taps, 2L * (long)float.Ceiling(record.motion.reach) + 1L),
                     }, [blur.Picture, blur.Motion, maxima, depth])),
             Reprojection.Velocity moved =>
                 new Work.Kernel(Kernel(new Camera_velocity { current = moved.Current.Metric(), previous = moved.Previous.Parameters() }, taps: 4L) with { Constants = DepthPicture }, [moved.Depth]),

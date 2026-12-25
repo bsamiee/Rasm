@@ -187,9 +187,9 @@ public final class IlluminationFilter: Sendable {
         let request = unsafe IlluminationRequest(
             commands: Unmanaged.passUnretained(commands as AnyObject).toOpaque(), layers: (diffuse.native, specular?.native ?? .init()),
             linearDepth: Unmanaged.passUnretained(depth as AnyObject).toOpaque(), worldNormal: Unmanaged.passUnretained(normal as AnyObject).toOpaque(),
-            pixelsMoved: motion.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() }, output: Unmanaged.passUnretained(output as AnyObject).toOpaque(),
-            inputScale: settings.inputScale, depthTolerance: settings.depthTolerance, normalExponent: settings.normalExponent, luminanceTolerance: settings.luminanceTolerance,
-            renewal: settings.renewal, rounds: UInt32(settings.rounds))
+            pixelsMoved: motion.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() }, output: Unmanaged.passUnretained(output as AnyObject).toOpaque(), inputScale: settings.inputScale,
+            depthTolerance: settings.depthTolerance, normalExponent: settings.normalExponent, luminanceTolerance: settings.luminanceTolerance, renewal: settings.renewal,
+            rounds: UInt32(settings.rounds))
         try address.withLock { held throws(RenderingError) in
             switch unsafe OpaquePointer(bitPattern: held) {
             case let filter?: try unsafe runtime.encode(filter, request: request)

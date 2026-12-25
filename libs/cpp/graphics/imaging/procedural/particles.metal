@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
 #include "graphics/imaging/procedural/particles.h"
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/fields.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/sampling.h"
@@ -274,7 +274,8 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
 }
 
 template <typename Sample>
-inline auto mote_integral(const Sample sample, const metal_table_texture rule, constant Particle_layer& particles, const Mote_path path, const float2 pixel, const float2 reach, const bool crowded) -> float4 {
+inline auto mote_integral(const Sample sample, const metal_table_texture rule, constant Particle_layer& particles, const Mote_path path, const float2 pixel, const float2 reach, const bool crowded)
+    -> float4 {
     const bool open = particles.shutter > 0.0F;
     const bool incandescent = particles.covering != 0U && particles.incandescence > 0.0F;
     const bool still = !open || (metal::all(path.velocity == 0.0F) && path.gravity == 0.0F && particles.twinkle == 0.0F && (!incandescent || particles.fade == 0.0F));
@@ -317,9 +318,8 @@ inline auto mote_masked(const Texel texel, const Compose compose, const metal::s
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void dust_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> lattices [[texture(1)]],
-    constant Dust_field& parameters [[buffer(0)]]) {
+[[kernel]] void dust_field(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> lattices [[texture(1)]], constant Dust_field& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     constant Particle_layer& particles = parameters.particles;
     const float2 extent = float2(parameters.width, parameters.height);

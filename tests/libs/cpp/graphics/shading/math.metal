@@ -37,14 +37,15 @@ typedef enum shading_sample_case : uint32_t { shading_sample_case_straight, shad
 
 typedef enum shading_association_case : uint32_t { shading_association_case_unpremultiplied, shading_association_case_repremultiplied, shading_association_case_translucent } shading_association_case;
 
-typedef enum shading_hash_case : uint32_t { shading_hash_case_three_words, shading_hash_case_four_words, shading_hash_case_plane, shading_hash_case_volume, shading_hash_case_four_axes } shading_hash_case;
+typedef enum shading_hash_case : uint32_t {
+    shading_hash_case_three_words,
+    shading_hash_case_four_words,
+    shading_hash_case_plane,
+    shading_hash_case_volume,
+    shading_hash_case_four_axes
+} shading_hash_case;
 
-typedef enum shading_spectral_case : uint32_t {
-    shading_spectral_case_indices,
-    shading_spectral_case_colored,
-    shading_spectral_case_neutral,
-    shading_spectral_case_frost
-} shading_spectral_case;
+typedef enum shading_spectral_case : uint32_t { shading_spectral_case_indices, shading_spectral_case_colored, shading_spectral_case_neutral, shading_spectral_case_frost } shading_spectral_case;
 
 typedef struct shading_sample_input {
     packed_float2 point;
@@ -287,7 +288,8 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     output[index] = unit_draws(uint2(words[index], 0U)).x;
 }
 
-[[kernel]] void sequence_probe(device packed_float2* output [[buffer(0)]], const device packed_uint4* inputs [[buffer(1)]], const device packed_uint2* places [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+[[kernel]] void sequence_probe(
+    device packed_float2* output [[buffer(0)]], const device packed_uint4* inputs [[buffer(1)]], const device packed_uint2* places [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const uint4 item = uint4(inputs[index]);
     const uint4 fields = uint4(places[index].xyxy);
     output[index] = packed_float2(sample_sequence(item.xy, fields.x, fields.y, item.w)(item.z).square);
@@ -298,7 +300,8 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     const float3 code(inputs[index][0]);
     const auto light = [](const float3 stored) { return srgb_decoded(stored); };
     const float level = light(code).x;
-    const float strayed = fold(Steps<draws>(), 0.0F, [&](const uint draw, const float held) { return held + (light(quantized(code, inputs[index][1], (float(draw) + 0.5F) / float(draws) - 0.5F, light)).x - level); });
+    const float strayed =
+        fold(Steps<draws>(), 0.0F, [&](const uint draw, const float held) { return held + (light(quantized(code, inputs[index][1], (float(draw) + 0.5F) / float(draws) - 0.5F, light)).x - level); });
     output[index] = packed_float2(level, strayed / float(draws));
 }
 
@@ -322,10 +325,8 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     output[index] = packed_float4(phase(cosine).x, phase.asymmetry().x, spread.x, diffusion.transport.x);
 }
 
-[[kernel]] void tabulated_phase_probe(device packed_float2* output [[buffer(0)]],
-    const metal::texture2d<float, metal::access::read> table [[texture(0)]],
-    constant uint& samples [[buffer(1)]],
-    uint index [[thread_position_in_grid]]) {
+[[kernel]] void tabulated_phase_probe(
+    device packed_float2* output [[buffer(0)]], const metal::texture2d<float, metal::access::read> table [[texture(0)]], constant uint& samples [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const shading::Tabulated_phase phase{table};
     const float draw = (float(index) + 0.5F) / float(samples);
     output[index] = packed_float2(phase(metal::cospi(draw)).x, phase.cosine(draw));
@@ -334,7 +335,9 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
 [[kernel]] void slab_probe(device packed_float2* output [[buffer(0)]], const device shading_slab_input* slabs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const shading_slab_input slab = slabs[index];
     const shading::Diffusion diffusion = shading::Diffusion::through({float3(0.0F), float3(1.0F), float3(0.0F)}, float3(slab.asymmetry));
-    const auto beam = [&](const float toward, const float beyond) { return shading::Slab::holding(diffusion, {float3(toward / slab.cosine), float3(beyond / slab.cosine), slab.cosine, 1.0F}).beam().x; };
+    const auto beam = [&](const float toward, const float beyond) {
+        return shading::Slab::holding(diffusion, {float3(toward / slab.cosine), float3(beyond / slab.cosine), slab.cosine, 1.0F}).beam().x;
+    };
     output[index] = packed_float2(beam(0.0F, slab.thickness), beam(slab.thickness, 0.0F));
 }
 
@@ -409,7 +412,8 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     output[index] = iris_mass(irises[index / count], radii[index / count], 0.0F, float4(boxes[index % count]), rule);
 }
 
-[[kernel]] void iris_point_probe(device packed_float2* output [[buffer(0)]], const device metal_iris_parameters* irises [[buffer(1)]], constant uint& side [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+[[kernel]] void iris_point_probe(
+    device packed_float2* output [[buffer(0)]], const device metal_iris_parameters* irises [[buffer(1)]], constant uint& side [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const uint cell = index % (side * side);
     output[index] = packed_float2(iris_point(irises[index / (side * side)], (float2(cell % side, cell / side) + 0.5F) / float(side)));
 }

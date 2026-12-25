@@ -35,7 +35,11 @@ static inline auto crystal(const material_grain grain, const Strata_point block,
     const float span = metal::max(metal::max3(reach.x, reach.y, reach.z), FLT_MIN);
     const float cluster = metal::exp2(metal::max(0.0F, metal::ceil(metal::log2(nyquist * span))));
     const auto near = Cells<>{{}, 1.0F, 0.0F}(placed(block.position() / (cluster * habit)).branched(field));
-    return {.travel = axes * (near.first.from * cluster * habit), .draw = unit_draws(near.first.cell, branch(field, 1U)), .deviation = metal::saturate(0.5F + near.wall(near.other, INFINITY).value * cluster / span) / cluster};
+    return {
+        .travel = axes * (near.first.from * cluster * habit),
+        .draw = unit_draws(near.first.cell, branch(field, 1U)),
+        .deviation = metal::saturate(0.5F + near.wall(near.other, INFINITY).value * cluster / span) / cluster
+    };
 }
 
 static inline auto grained(const material_grain grain, const Crystal lump, const material_constituent body) -> material_constituent {

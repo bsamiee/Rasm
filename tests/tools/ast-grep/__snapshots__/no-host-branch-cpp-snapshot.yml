@@ -1,0 +1,18 @@
+id: no-host-branch-cpp
+snapshots:
+  "template <typename T> int f(T held) { if constexpr (sizeof(T) > 4U) { return 1; } else { return 0; } }":
+    labels:
+    - source: if constexpr (sizeof(T) > 4U) { return 1; } else { return 0; }
+      style: primary
+      start: 38
+      end: 100
+  "void f(bool drawn) { drawn ? draw() : void(); }":
+    labels:
+    - source: "drawn ? draw() : void()"
+      style: primary
+      start: 21
+      end: 44
+    - source: void()
+      style: secondary
+      start: 38
+      end: 44

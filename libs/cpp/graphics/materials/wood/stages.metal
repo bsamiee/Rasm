@@ -1,11 +1,11 @@
 #include "graphics/materials/program.h"
+#include "graphics/materials/structure/layering.h"
 #include "graphics/materials/wood/bark.h"
 #include "graphics/materials/wood/culm.h"
 #include "graphics/materials/wood/log.h"
 #include "graphics/materials/wood/panels.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/materials/structure/layering.h"
 #include "graphics/materials/wood/surfaces.h"
+#include "graphics/shading/parameter.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -1,8 +1,8 @@
 public import EffectsLayout
+internal import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ImagingLayout
 public import ShadingLayout
 
 // --- [OCCLUSION] -----------------------------------------------------------------------
@@ -122,9 +122,7 @@ public struct AccumulatedView: Sendable {
 extension AccumulationParameters {
     public static let resting = Self(interval: 1, halfLife: .infinity, response: 1, clip: .infinity, certainty: .infinity, separation: 0.01, turn: 0.5)
 
-    fileprivate func with(halfLife: Float) -> Self {
-        Self(interval: interval, halfLife: halfLife, response: response, clip: clip, certainty: certainty, separation: separation, turn: turn)
-    }
+    fileprivate func with(halfLife: Float) -> Self { Self(interval: interval, halfLife: halfLife, response: response, clip: clip, certainty: certainty, separation: separation, turn: turn) }
 }
 
 extension TemporalUpscaler {

@@ -11,7 +11,15 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_banded_minerals = 4, material_banded_partings = 2, material_banded_inclusions = 3, material_banded_tools = 2, material_mottling_octaves = 12, material_inclusion_scales = 8, material_banded_bodies = 16 };
+enum {
+    material_banded_minerals = 4,
+    material_banded_partings = 2,
+    material_banded_inclusions = 3,
+    material_banded_tools = 2,
+    material_mottling_octaves = 12,
+    material_inclusion_scales = 8,
+    material_banded_bodies = 16
+};
 
 typedef enum material_contact : uint32_t { material_contact_lamina, material_contact_bed } material_contact;
 
@@ -172,15 +180,20 @@ static inline auto aggregated(const material_banded_mineral* const minerals, con
 
     const auto [lanes, absorption] = fold(Steps<material_banded_minerals>(), Mean{metal::float3x4(0.0F), float3(0.0F)}, [&](const uint index, const Mean sum) {
         const material_constituent one = minerals[index].body;
-        return Mean{sum.lanes + parts[index] * metal::float3x4(float4(one.color, one.scattering), float4(one.free_path, one.metalness), float4(one.roughness, one.ior, one.relief, 0.0F)), sum.absorption + parts[index] * absorption_ratio(float3(one.color))};
+        return Mean{
+            sum.lanes + parts[index] * metal::float3x4(float4(one.color, one.scattering), float4(one.free_path, one.metalness), float4(one.roughness, one.ior, one.relief, 0.0F)),
+            sum.absorption + parts[index] * absorption_ratio(float3(one.color))
+        };
     });
-    return {.color = metal::mix(deep_reflectance(absorption, float3(1.0F)), lanes[0].rgb, segregation),
+    return {
+        .color = metal::mix(deep_reflectance(absorption, float3(1.0F)), lanes[0].rgb, segregation),
         .free_path = lanes[1].xyz,
         .scattering = lanes[0].w,
         .roughness = lanes[2].x,
         .ior = lanes[2].y,
         .metalness = lanes[1].w,
-        .relief = lanes[2].z};
+        .relief = lanes[2].z
+    };
 }
 
 static inline auto censored(const float mean, const float variance) -> float2 {
@@ -199,7 +212,13 @@ static inline auto apportioned(const float4 amounts, const float4 unseen) -> Roc
     const metal::float3x2 each(censored(amounts.y, unseen.y), censored(amounts.z, unseen.z), censored(amounts.w, unseen.w));
     const metal::float2x3 found = metal::transpose(each);
     const float total = found[0].x + found[0].y + found[0].z;
-    return {.parts = float4(metal::max(0.0F, 1.0F - total), found[0] / metal::max(1.0F, total)), .segregation = safe_div(metal::dot(found[0], found[1]), total), .depth = 0.0F, .pores = 0.0F, .roughness = 0.0F};
+    return {
+        .parts = float4(metal::max(0.0F, 1.0F - total), found[0] / metal::max(1.0F, total)),
+        .segregation = safe_div(metal::dot(found[0], found[1]), total),
+        .depth = 0.0F,
+        .pores = 0.0F,
+        .roughness = 0.0F
+    };
 }
 
 // --- [TEXTURE]
@@ -222,7 +241,8 @@ static inline auto swing(const material_mottling mottling, const Strata_point at
     const Steps<material_mottling_octaves> steps(mottling.octaves);
     const auto patches = [&] {
         const float3 lengths = mottling.wavelength * float3(mottling.elongation.x, 1.0F, mottling.elongation.y);
-        return fbm(field, {.detail = float(steps.count) - 1.0F, .roughness = mottling.roughness, .lacunarity = lacunarity}).scaled(1.0F / lengths)(at.place()) * octave_weight(steps, mottling.roughness);
+        return fbm(field, {.detail = float(steps.count) - 1.0F, .roughness = mottling.roughness, .lacunarity = lacunarity}).scaled(1.0F / lengths)(at.place())
+               * octave_weight(steps, mottling.roughness);
     };
     return steps.count > 0U && mottling.wavelength > 0.0F ? patches() : Dual<3>(0.0F);
 }
@@ -250,7 +270,8 @@ static inline auto ringed(const Rock_texture rock, const material_rings rings, c
     constexpr float lacunarity = 2.0F;
     const Steps<material_mottling_octaves> steps(rings.octaves);
     const auto stained = [&] {
-        const Dual<3> wave = fbm(field, {.detail = float(steps.count) - 1.0F, .roughness = rings.roughness, .lacunarity = lacunarity}).scaled(float3(1.0F / rings.wavelength))(at.place()) * octave_weight(steps, rings.roughness);
+        const Dual<3> wave = fbm(field, {.detail = float(steps.count) - 1.0F, .roughness = rings.roughness, .lacunarity = lacunarity}).scaled(float3(1.0F / rings.wavelength))(at.place())
+                             * octave_weight(steps, rings.roughness);
         const Dual<3> soaked = abs(wave) * (rings.wavelength / (math_tau * noise_deviation * rings.spacing));
         const Dual<3> order = rings.growth > 0.0F ? log(soaked * rings.growth + 1.0F) * (1.0F / metal::log(1.0F + rings.growth)) : soaked;
         const float width = metal::max(at.blur(order), metal::sqrt(FLT_EPSILON));
@@ -268,16 +289,21 @@ static inline auto embedded(const material_inclusion kind, const float height, c
     const auto near = Cells<>{{}, 1.0F, 0.0F}(placed(at.position() / cell).branched(stream));
     const float4 draw = unit_draws(near.first.cell, branch(stream, 1U));
     const float sites = metal::max(kind.cluster, 1.0F);
-    const auto common = [&](const uint lane, const float3 lengths) { return gradient_noise(branch(field, lane)).scaled(1.0F / lengths)(at.position() / cell + near.first.from).value / noise_deviation; };
+    const auto common = [&](const uint lane, const float3 lengths) {
+        return gradient_noise(branch(field, lane)).scaled(1.0F / lengths)(at.position() / cell + near.first.from).value / noise_deviation;
+    };
     const float shared = kind.alignment > 0.0F ? common(0U, float3(sites)) : 0.0F;
     const float crowd = kind.gathering > 0.0F ? metal::exp2(kind.gathering * (common(1U, float3(sites, 1.0F, sites)) - 0.5F * M_LN2_F * kind.gathering)) : 1.0F;
     const float turn = kind.tilt * metal::mix(2.0F * draw.z - 1.0F, metal::clamp(shared, -1.0F, 1.0F), kind.alignment);
     const float heading = math_tau * draw.y * (1.0F - kind.alignment);
     const float grown = 0.5F * kind.size * metal::sqrt(metal::saturate(1.0F - safe_div(draw.x, kind.occupancy * porosity * crowd, 1.0F)));
-    return {.local = turned(float3(metal::sin(heading), 0.0F, metal::cos(heading)), turn) * Dual_vector<3, 3>::made([&](const int axis) { return axes[axis].mapped(-near.first.from[axis] * cell[axis], 1.0F); }),
+    return {
+        .local = turned(float3(metal::sin(heading), 0.0F, metal::cos(heading)), turn)
+                 * Dual_vector<3, 3>::made([&](const int axis) { return axes[axis].mapped(-near.first.from[axis] * cell[axis], 1.0F); }),
         .radius = grown > 0.0F ? height * metal::min(grown, near.radius()) : 0.0F,
         .fade = metal::saturate(2.0F * near.wall(near.other, INFINITY).value),
-        .stream = stream};
+        .stream = stream
+    };
 }
 
 static inline auto draped(const material_inclusion kind, const Strata_point at, const uint field) -> Strata_point {
@@ -355,15 +381,16 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
     const Rock_texture layered = apportioned(shares * float4(0.0F, grade.xyz), float4(0.0F, (layers.unseen + stops * stops * patch.variance).xyz));
     const float coarse = purity * metal::min(grade.w, 1.0F);
     const Rock_texture crystalline = crystallized(layered, lump.draw.x, coarse * lump.deviation);
-    const Rock_texture filmed = fold(Steps<material_banded_partings>(), crystalline, [&](const uint index, const Rock_texture rock) {
-        return veneered(rock, partings[index], layers, face, stream(3U + index));
-    });
+    const Rock_texture filmed =
+        fold(Steps<material_banded_partings>(), crystalline, [&](const uint index, const Rock_texture rock) { return veneered(rock, partings[index], layers, face, stream(3U + index)); });
     const Rock_texture stained = ringed(filmed, rings, solid, kind_stream(material_banded_inclusions));
     const auto sown = [&](const uint index) {
         const material_inclusion kind = inclusions[index];
         const float porous = kind.draping > 0.0F ? 1.0F : grade.w;
         const bool present = kind.spacing > 0.0F && kind.occupancy > 0.0F;
-        return Inclusion_brood{.kind = kind, .porosity = porous, .share = filled_share(kind, porous), .field = kind_stream(index), .count = present ? Steps<material_inclusion_scales>(kind.scales).count : 0U};
+        return Inclusion_brood{
+            .kind = kind, .porosity = porous, .share = filled_share(kind, porous), .field = kind_stream(index), .count = present ? Steps<material_inclusion_scales>(kind.scales).count : 0U
+        };
     };
     const Rock_texture texture = fold_groups(Steps<material_banded_bodies>(), material_banded_inclusions, stained, sown, [&](const Inclusion_brood brood, const uint scale, const Rock_texture rock) {
         return included(rock, brood, scale, point, face);
@@ -386,7 +413,9 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
 
 inline auto material_filling::operator()(const Surface_state held) const -> Surface_state {
     const float share = held.pores * opacity;
-    const material_constituent filler{.color = color, .free_path = held.surface.subsurface_radius.rgb, .scattering = held.surface.subsurface.a, .roughness = roughness, .ior = held.surface.ior, .metalness = 0.0F, .relief = 0.0F};
+    const material_constituent filler{
+        .color = color, .free_path = held.surface.subsurface_radius.rgb, .scattering = held.surface.subsurface.a, .roughness = roughness, .ior = held.surface.ior, .metalness = 0.0F, .relief = 0.0F
+    };
     const auto level = [&] {
         return held.replaced(surfaced(filler, held.surface), share, held.constituent).with<&Surface_state::pores>(held.pores - share).raised(max(Dual<2>(-sag) - held.height, 0.0F));
     };

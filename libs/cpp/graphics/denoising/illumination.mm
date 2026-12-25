@@ -18,8 +18,9 @@
 namespace {
 
 using graphics::denoising::Cause;
-using graphics::denoising::Outcome;
+using graphics::denoising::Failure;
 using graphics::scheduling::failure;
+using graphics::scheduling::filled;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -83,7 +84,7 @@ auto sequence(id<MTLDevice> device, id<MTLTexture> like) -> Sequence {
     return {.svgf = svgf, .textures = textures, .denoisers = {denoiser(), denoiser()}, .guides = {drawn(textures, like), drawn(textures, like)}};
 }
 
-auto accepted(const metal_illumination_request& request) -> Outcome<> {
+auto accepted(const metal_illumination_request& request) -> std::expected<void, Failure> {
     const auto& [diffuse, specular] = request.layers;
     const id<MTLTexture> output = texture(request.output);
     const std::array required{request.commands, diffuse.light, request.linear_depth, request.world_normal, request.output};
@@ -91,12 +92,12 @@ auto accepted(const metal_illumination_request& request) -> Outcome<> {
     const std::array weights{request.input_scale, request.depth_tolerance, request.normal_exponent, request.luminance_tolerance};
     const auto fits = [&](void* handle) { return handle == nullptr || (texture(handle).width == output.width && texture(handle).height == output.height); };
     const auto positive = [](float weight) static { return std::isfinite(weight) && weight > 0.0F; };
-    return std::ranges::contains(required, nullptr)                ? failure(Cause::invalid, "missing commands, light, depth, normal or output")
-           : !std::ranges::all_of(read, fits)                      ? failure(Cause::invalid, "every texture takes the size of the output")
-           : !std::ranges::all_of(weights, positive)               ? failure(Cause::invalid, "input scale, tolerances and normal exponent must be finite and positive")
-           : !(std::abs(request.renewal - 0.5F) <= 0.5F)       ? failure(Cause::invalid, "renewal lies outside 0 to 1")
+    return std::ranges::contains(required, nullptr)      ? failure(Cause::invalid, "missing commands, light, depth, normal or output")
+           : !std::ranges::all_of(read, fits)            ? failure(Cause::invalid, "every texture takes the size of the output")
+           : !std::ranges::all_of(weights, positive)     ? failure(Cause::invalid, "input scale, tolerances and normal exponent must be finite and positive")
+           : !(std::abs(request.renewal - 0.5F) <= 0.5F) ? failure(Cause::invalid, "renewal lies outside 0 to 1")
            : request.rounds < metal_illumination_fewest_rounds || request.rounds > metal_illumination_most_rounds ? failure(Cause::invalid, "the filter takes 2 to 16 rounds")
-                                                                                                                  : Outcome<>{};
+                                                                                                                  : std::expected<void, Failure>{};
 }
 
 }
@@ -111,7 +112,7 @@ struct metal_illumination_filter {
     explicit metal_illumination_filter(id<MTLDevice> _Nonnull owner)
         : device(owner), sum([[MPSImageAdd alloc] initWithDevice:owner]), quotient([[MPSImageDivide alloc] initWithDevice:owner]), product([[MPSImageMultiply alloc] initWithDevice:owner]) {}
 
-    auto encode(const metal_illumination_request& request) -> Outcome<> {
+    auto encode(const metal_illumination_request& request) -> std::expected<void, Failure> {
         const auto commands = (__bridge id<MTLCommandBuffer>)request.commands;
         const id<MTLTexture> output = texture(request.output);
         auto& [svgf, textures, denoisers, guides, units] = held && held->guides[0].width == output.width && held->guides[0].height == output.height ? *held : held.emplace(sequence(device, output));
@@ -139,7 +140,7 @@ struct metal_illumination_filter {
             kernel.maximumValue = arithmetic.most;
             [kernel encodeToCommandBuffer:commands primaryTexture:left secondaryTexture:right destinationTexture:target];
         };
-        const auto filtered = [&] -> Outcome<> {
+        const auto filtered = [&] -> std::expected<void, Failure> {
             const bool restarts = !units || request.renewal >= 1.0F;
             const auto [light_unit, depth_unit] = restarts ? units.emplace(request.input_scale, 1.0F / request.depth_tolerance) : *units;
             std::ranges::for_each(std::views::zip(layers, denoisers) | std::views::filter([&](const auto& pair) { return restarts || !std::get<0>(pair); }),
@@ -150,8 +151,9 @@ struct metal_illumination_filter {
             svgf.normalWeight = request.normal_exponent;
             svgf.luminanceWeight = request.luminance_tolerance;
             combine(sum, depth, normal, guides[0], {.left = depth_unit, .most = most_half});
+            const auto lent = [](const Layer& lit) static { return lit.albedo != nil ? std::optional{lit.reflectance} : std::nullopt; };
             std::ranges::for_each(layers | std::views::join, [&](const Layer& lit) {
-                lit.albedo != nil ? combine(sum, lit.albedo, lit.albedo, lit.reflectance, {.right = 0.0F, .least = least_reflectance}) : void();
+                std::ranges::for_each(filled(lit.albedo), [&](id<MTLTexture> albedo) { combine(sum, albedo, albedo, lit.reflectance, {.right = 0.0F, .least = least_reflectance}); });
                 combine(quotient, lit.light, lit.reflectance, lit.irradiance, {.left = light_unit, .least = 0.0F, .most = most_light});
                 lit.denoiser.bilateralFilterIterations = request.rounds;
                 const id<MTLTexture> smooth = [lit.denoiser encodeToCommandBuffer:commands
@@ -161,7 +163,7 @@ struct metal_illumination_filter {
                                                        previousDepthNormalTexture:guides[restarts ? 0U : 1U]];
                 combine(product, smooth, lit.reflectance, lit.irradiance, {.left = 1.0F / light_unit});
                 [textures returnTexture:smooth];
-                lit.albedo != nil ? [textures returnTexture:lit.reflectance] : void();
+                std::ranges::for_each(lent(lit), [&](id<MTLTexture> reflectance) { [textures returnTexture:reflectance]; });
             });
             combine(sum, base, added, output, {});
             std::ranges::for_each(layers | std::views::join, [&](const Layer& lit) { [textures returnTexture:lit.irradiance]; });
@@ -177,9 +179,9 @@ struct metal_illumination_filter {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 extern "C" metal_illumination_filter* _Nullable metal_illumination_filter_create(void* _Nullable device, const metal_error* _Nullable* _Nullable error) noexcept {
-    return graphics::denoising::made(error, [&] -> Outcome<metal_illumination_filter*> {
+    return graphics::denoising::made(error, [&] -> std::expected<metal_illumination_filter*, Failure> {
         const auto gpu = (__bridge id<MTLDevice>)device;
-        return gpu != nil && MPSSupportsMTLDevice(gpu) ? Outcome<metal_illumination_filter*>{std::make_unique<metal_illumination_filter>(gpu).release()}
+        return gpu != nil && MPSSupportsMTLDevice(gpu) ? std::expected<metal_illumination_filter*, Failure>{std::make_unique<metal_illumination_filter>(gpu).release()}
                                                        : failure(Cause::unsupported, "Metal Performance Shaders filter no light on this device");
     });
 }
@@ -188,7 +190,7 @@ extern "C" void metal_illumination_filter_destroy(metal_illumination_filter* _Nu
 
 extern "C" metal_status metal_illumination_filter_encode(
     metal_illumination_filter* _Nullable filter, const metal_illumination_request* _Nullable request, const metal_error* _Nullable* _Nullable error) noexcept {
-    return graphics::denoising::answered(error, [&] -> Outcome<> {
+    return graphics::denoising::answered(error, [&] -> std::expected<void, Failure> {
         return filter == nullptr || request == nullptr ? failure(Cause::invalid, "missing filter or request") : accepted(*request).and_then([&] { return filter->encode(*request); });
     });
 }

@@ -16,7 +16,9 @@ constexpr constant float edt_unbounded = float(HALF_MAX);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto cast_share(const float distance, const float radius) -> float { return radius > 0.0F ? sdf_analytic_shadow(distance, radius / shader_shadow_deviations) : metal::saturate(0.5F - distance); }
+static inline auto cast_share(const float distance, const float radius) -> float {
+    return radius > 0.0F ? sdf_analytic_shadow(distance, radius / shader_shadow_deviations) : metal::saturate(0.5F - distance);
+}
 
 static inline auto glow_share(const float distance, const float radius) -> float {
     return radius > 0.0F ? gaussian_weight(metal::max(distance, 0.0F) * metal::max(distance, 0.0F), radius / shader_shadow_deviations) : 0.0F;
@@ -40,7 +42,8 @@ static inline auto styled(const shader_layer_styles styles, const float4 base, c
         const float facing = enabled(shader_layer_effect_flags_bevel) ? shape.bevel(styles.facing, styles.bevel_depth) : 0.0F;
         const float4 shadow = layer(shader_layer_effect_flags_inner_shadow, 1U, styles.inner_shadow_falloff, [&] { return 1.0F - lit; });
         const float4 glow = layer(shader_layer_effect_flags_inner_glow, 3U, styles.inner_glow_falloff, [&] { return shape.core(styles.inner_glow_radius); });
-        const float4 satin = layer(shader_layer_effect_flags_satin, 1U, styles.inner_shadow_falloff, [&] { return metal::abs(lit - shape.cast(-styles.inner_shadow_offset, styles.inner_shadow_radius)); });
+        const float4 satin =
+            layer(shader_layer_effect_flags_satin, 1U, styles.inner_shadow_falloff, [&] { return metal::abs(lit - shape.cast(-styles.inner_shadow_offset, styles.inner_shadow_radius)); });
         const float4 bevel = layer(shader_layer_effect_flags_bevel, facing >= 0.0F ? 5U : 6U, styles.bevel_falloff, [&] { return metal::abs(facing); });
         const float4 details = blend_normal_premul(blend_normal_premul(blend_normal_premul(shadow, glow), satin), bevel);
         return float4(details.rgb * inside + base.rgb * (1.0F - details.a), inside);

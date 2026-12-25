@@ -29,7 +29,6 @@ TEST_CASE("Noisy layers of light converge to their means while the albedo keeps 
     constexpr std::size_t side = 64U;
     constexpr std::size_t frames = 8U;
     constexpr std::array light{2.0F, 1.0F, 0.5F};
-    using Pixel = std::array<float, 4>;
     const bool paired = GENERATE(false, true);
     CAPTURE(paired);
     @autoreleasepool {
@@ -44,9 +43,9 @@ TEST_CASE("Noisy layers of light converge to their means while the albedo keeps 
             const auto hashed = (at * 2'654'435'761U ^ draw * 40'503U) * 2'246'822'519U;
             return static_cast<float>(hashed >> 8U & 1'023U) / 1'023.0F * 2.0F;
         };
-        const auto albedo = plane(MTLPixelFormatRGBA32Float, [&](std::size_t at) { return Pixel{reflected(at), reflected(at), reflected(at), 1.0F}; });
+        const auto albedo = plane(MTLPixelFormatRGBA32Float, [&](std::size_t at) { return std::array<float, 4>{reflected(at), reflected(at), reflected(at), 1.0F}; });
         const auto depth = plane(MTLPixelFormatR32Float, [](std::size_t at) static { return at < side ? std::numeric_limits<float>::infinity() : 5.0F; });
-        const auto normal = plane(MTLPixelFormatRGBA32Float, [](std::size_t) static { return Pixel{0.0F, 0.0F, 1.0F, 0.0F}; });
+        const auto normal = plane(MTLPixelFormatRGBA32Float, [](std::size_t) static { return std::array<float, 4>{0.0F, 0.0F, 1.0F, 0.0F}; });
         const id<MTLTexture> output = checked(gpu.texture(MTLSizeMake(side, side, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite));
         const std::unique_ptr<metal_illumination_filter, std::constant_wrapper<metal_illumination_filter_destroy>> filter{metal_illumination_filter_create((__bridge void*)gpu.device(), nullptr)};
         REQUIRE(filter != nullptr);
@@ -54,7 +53,7 @@ TEST_CASE("Noisy layers of light converge to their means while the albedo keeps 
             const auto noisy = [&](std::size_t layer, auto reflectance) {
                 return plane(MTLPixelFormatRGBA32Float, [&](std::size_t at) {
                     const auto scale = reflectance(at) * noise(at, frame + layer * frames);
-                    return Pixel{light[0] * scale, light[1] * scale, light[2] * scale, 1.0F};
+                    return std::array<float, 4>{light[0] * scale, light[1] * scale, light[2] * scale, 1.0F};
                 });
             };
             const auto diffuse = noisy(0U, reflected);
@@ -79,7 +78,7 @@ TEST_CASE("Noisy layers of light converge to their means while the albedo keeps 
             [commands waitUntilCompleted];
             REQUIRE(commands.status == MTLCommandBufferStatusCompleted);
         });
-        const auto result = checked(gpu.read_texture<Pixel>(output));
+        const auto result = checked(gpu.read_texture<std::array<float, 4>>(output));
         std::ranges::for_each(std::views::indices(result.size()), [&](std::size_t at) {
             CAPTURE(at % side, at / side);
             CHECK(std::abs(result[at][3] - 1.0F) < 1.0e-3F);

@@ -191,7 +191,17 @@ def concrete(
     skin = (1.0 - open_stock) * (1.0 - (cut > 0.0))
     laitance = lift * seat * skin * placement.laitance_strength
 
-    formed, bulk, radius = _air(face, section, depth, mixed(math("MAXIMUM", release, lift), 0.10, 0.99), placement.pore_pitch_m, placement.pore_radius_m, placement.pore_occupancy, placement.pore_depth_ratio, math("ADD", seed, 3.0))
+    formed, bulk, radius = _air(
+        face,
+        section,
+        depth,
+        mixed(math("MAXIMUM", release, lift), 0.10, 0.99),
+        placement.pore_pitch_m,
+        placement.pore_radius_m,
+        placement.pore_occupancy,
+        placement.pore_depth_ratio,
+        math("ADD", seed, 3.0),
+    )
     native_loss = math("MAXIMUM", formed * seat, bulk * open_stock)
     native_mouth = transition_above(native_loss, math("MULTIPLY", relief.footprint_m, 0.48))
     donor_loss = math("MAXIMUM", math("MULTIPLY", capture.pore_relief_m, -1.0), 0.0)
@@ -244,7 +254,9 @@ def concrete(
     facing = (contact - 0.5 + step * 0.42) * seat * skin * liner.contact
     mortar = mixed(unit_factor(cloud + laitance + facing), cement.paste_color, cement.laitance_color)
     mortar = mixed(sand, mortar, mixed(mixed(sand_resolved, 0.4, grit_mark["Blue"] ** 1.5), mineral.aggregate_dark, mineral.aggregate_light))
-    paste_width = mixed(polished, mixed(unit_factor(sand + laitance + open_stock * bleed * 0.35 + abs(facing)), cement.paste_roughness, cement.powder_roughness), math("MULTIPLY", cement.paste_roughness, 0.34))
+    paste_width = mixed(
+        polished, mixed(unit_factor(sand + laitance + open_stock * bleed * 0.35 + abs(facing)), cement.paste_roughness, cement.powder_roughness), math("MULTIPLY", cement.paste_roughness, 0.34)
+    )
     paste_width = mixed(cast_capture, paste_width, cement.paste_roughness)
 
     formed_plane = mixed(depth > 0.0, form_height, math("MINIMUM", form_height, -depth))

@@ -45,8 +45,6 @@ struct Ribbon_sample {
 
 static_assert(sizeof(Ribbon_sample) == 32U);
 
-using Ribbon_mesh = metal::mesh<Layer_particle, void, 2U * (ribbon_segments + 1U), 2U * ribbon_segments, metal::topology::triangle>;
-
 struct Ribbon_section {
     float4 clip;
     float4 offset;
@@ -294,7 +292,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     head = uint4((head.x + 1U) % settings.x, metal::min(settings.x, metal::max(1U, head.y) + 1U), head.z + 1U, 0U);
 }
 
-[[mesh, max_total_threads_per_threadgroup(ribbon_lanes)]] void curl_ribbons(Ribbon_mesh strand,
+[[mesh, max_total_threads_per_threadgroup(ribbon_lanes)]] void curl_ribbons(metal::mesh<Layer_particle, void, 2U * (ribbon_segments + 1U), 2U * ribbon_segments, metal::topology::triangle> strand,
     const device Ribbon_sample* const history [[buffer(0)]],
     const device uint4& head [[buffer(1)]],
     constant uint4& settings [[buffer(2)]],

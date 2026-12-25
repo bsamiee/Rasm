@@ -118,9 +118,7 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
             time = math("MULTIPLY_ADD", offset * length / rate, speed, clock(speed, hold, rate))
 
             noise = bound(SHAKE_NOISE, {socket.key: shaken(socket) for socket in NOISE.inputs}, NOISE.key)
-            x, y, angle, stops = (
-                math("MULTIPLY_ADD", evolving(noise, xyz(time + origin(shaken(SEED), float(stream(Transform, SHAKE.key, axis)))["X"]), 0.0), 2.0, -1.0) for axis in range(4)
-            )
+            x, y, angle, stops = (math("MULTIPLY_ADD", evolving(noise, xyz(time + origin(shaken(SEED), float(stream(Transform, SHAKE.key, axis)))["X"]), 0.0), 2.0, -1.0) for axis in range(4))
             jitter = frame.placement(
                 switched(gate, (0.0, 0.0, 0.0), vector("DIVIDE", vector("MULTIPLY", xyz(x, y), shaken(SHAKE_POSITION)), frame.extent)),
                 switched(gate, 0.0, angle * shaken(SHAKE_ROTATION)),

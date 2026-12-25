@@ -1,5 +1,6 @@
 public import Foundation
 public import MaterialsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
@@ -43,7 +44,7 @@ public struct MaterialPattern: Sendable {
     }
 }
 
-public struct Material: Sendable {
+@MemberwiseInit(.public) public struct Material: Sendable {
     public struct Control: Sendable {
         public var parameter: String
         public var least: SIMD4<Float>
@@ -78,10 +79,8 @@ public struct Material: Sendable {
         }
     }
 
-    public var nodes: [Node]
-    public var formed: Int
-
-    public init(nodes: [Node] = [], formed: Int = 0) { (self.nodes, self.formed) = (nodes, formed) }
+    public var nodes: [Node] = []
+    public var formed: Int = 0
 
     public func then<Record: BitwiseCopyable>(_ stage: String, _ record: Record, varying: [Control] = [], base: String? = nil, name: String? = nil) -> Self {
         Self(nodes: nodes + [Node(stage, record, varying: varying, before: nodes.count, base: base, name: name)], formed: formed)
@@ -129,7 +128,9 @@ public struct Material: Sendable {
                 case nil: throw .functionNotFound(["\(node.stage).\(control.parameter)"])
                 }
             }
-            let entries = unsafe node.entries.sorted { $0.key < $1.key }.map { place, name in unsafe MaterialEntry(place: arena.copy(place.utf8CString), name: arena.copy(name.utf8CString)) }
+            let entries = unsafe node.entries.sorted { one, other in one.key < other.key }.map { place, name in
+                unsafe MaterialEntry(place: arena.copy(place.utf8CString), name: arena.copy(name.utf8CString))
+            }
             return unsafe MaterialNode(
                 stage: arena.copy(node.stage.utf8CString), record: UnsafeRawPointer(arena.copy(node.record)), size: node.record.count, varying: arena.copy(varying), varyingCount: varying.count,
                 before: UInt32(node.before), second: UInt32(node.second), base: node.base.map { unsafe arena.copy($0.utf8CString) }, name: node.name.map { unsafe arena.copy($0.utf8CString) },
@@ -180,9 +181,7 @@ public struct Material: Sendable {
         try self.init(made, in: library) { image throws(RenderingError) in material.nodes[image.node].varying[image.control].pattern.image }
     }
 
-    private init(
-        _ address: UInt, in library: MaterialLibrary, holding held: Set<String> = [], loading load: (Image) throws(RenderingError) -> (any MTLTexture)?
-    ) throws(RenderingError) {
+    private init(_ address: UInt, in library: MaterialLibrary, holding held: Set<String> = [], loading load: (Image) throws(RenderingError) -> (any MTLTexture)?) throws(RenderingError) {
         let (runtime, handle) = unsafe (library.runtime, OpaquePointer(bitPattern: address))
         var records: UnsafePointer<MaterialImage>?
         let count = unsafe runtime.images(handle, &records)

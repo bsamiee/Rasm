@@ -10,8 +10,6 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-using Weights = const device float*;
-
 struct Tile_line {
     static constexpr constant uint side = uint(fourier_tile_side);
     static constexpr constant uint lanes = side / uint(fourier_samples_per_lane);
@@ -42,18 +40,19 @@ inline auto window_of(const Convolution record) -> Convolution { return record; 
 inline auto window_of(const Convolution_edges record) -> Convolution { return record.window; }
 
 template <typename Read>
-[[gnu::always_inline]] inline auto convolved(const Convolution window, const Read read, const Weights weights) -> float4 {
+[[gnu::always_inline]] inline auto convolved(const Convolution window, const Read read, const device float* weights) -> float4 {
     return fold(Steps<uint(convolution_tap_limit)>(window.width * window.height), float4(0.0F), [&](const uint tap, const float4 sum) {
         return metal::fma(read(uint2(tap % window.width, tap / window.width)), float4(weights[tap]), sum);
     });
 }
 
 template <typename Read>
-[[gnu::always_inline]] inline auto convolved(const Convolution_edges record, const Read read, const Weights weights) -> float4 {
+[[gnu::always_inline]] inline auto convolved(const Convolution_edges record, const Read read, const device float* weights) -> float4 {
     struct Responses {
         float3 sum;
         float3 held;
     };
+
     const uint taps = record.window.width * record.window.height;
     const auto responded = [&](const uint index, const Responses state) {
         const uint tap = index % taps;
@@ -100,7 +99,8 @@ template <typename Record>
     const uint2 span = size + uint2(window.width, window.height) - 1U;
     const bool clamp = window.across == metal_wrap_mode_code_clamp && window.down == metal_wrap_mode_code_clamp;
     const auto seen = [&](const uint2 origin) {
-        return [&, first = int2(origin) + int2(window.origin_x, window.origin_y)](const uint2 tap) { return clamp ? clamped(input, first + int2(tap)) : texel(input, first + int2(tap), window.across, window.down); };
+        return [&, first = int2(origin) + int2(window.origin_x, window.origin_y)](
+                   const uint2 tap) { return clamp ? clamped(input, first + int2(tap)) : texel(input, first + int2(tap), window.across, window.down); };
     };
     const auto shared = [&] {
         const auto read = seen(position - local);
@@ -222,9 +222,7 @@ INSTANTIATE_KERNEL("denoise_residual", reconstruct, true);
         };
     };
     const auto pair = [&, first = light(0U), second = light(1U)](const uint column) { return paired(first(column), second(column), group.z); };
-    Tile_line::of(scratch, local).transformed(1.0F, pair).stored([&](const uint column, const float4 wave) {
-        output.write(wave, uint2(group.x * Tile_line::side + column, row), group.z);
-    });
+    Tile_line::of(scratch, local).transformed(1.0F, pair).stored([&](const uint column, const float4 wave) { output.write(wave, uint2(group.x * Tile_line::side + column, row), group.z); });
 }
 
 [[kernel, FOURIER_GROUP]] void fourier_tile_columns(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],

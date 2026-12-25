@@ -2,13 +2,13 @@
 
 #include <stddef.h>
 
-#include "lighting.h"
-#include "materials.h"
 #include "../scheduling/pace.h"
 #include "../shading/fiber.h"
 #include "../shading/lights.h"
 #include "../shading/parameter.h"
 #include "../shading/primitives.h"
+#include "lighting.h"
+#include "materials.h"
 #include "texel.h"
 
 #ifdef __cplusplus

@@ -54,16 +54,14 @@ struct Appearance {
 
 enum class Measure : std::uint8_t { color, gloss, contrast, sheen, edges, direction, relief, form, agreement, repetition, independence };
 
-using Differences = std::array<float, 11>;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto measured(std::span<const Window> windows) -> Appearance;
 
 auto trusted(const Appearance& look, const Appearance* shine) -> Appearance;
 
-auto differences(const Appearance& reference, const Appearance& made) -> Differences;
+auto differences(const Appearance& reference, const Appearance& made) -> std::array<float, 11>;
 
-auto distance(const Differences& found) -> float;
+auto distance(const std::array<float, 11>& found) -> float;
 
 }

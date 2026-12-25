@@ -1,11 +1,11 @@
 #pragma once
 
-#include "../aggregates/matrix.h"
-#include "../structure/fractures.h"
-#include "../weathering/growth.h"
 #include "../../shading/primitives.h"
+#include "../aggregates/matrix.h"
 #include "../stage.h"
+#include "../structure/fractures.h"
 #include "../structure/layering.h"
+#include "../weathering/growth.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -60,10 +60,12 @@ struct Bark_scale {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_bark::furrowed(const Dual<2> outside) const -> Dual<2> {
-    return swept([this](const float at) {
-        const float deep = metal::saturate(safe_div(-at, batter, float(at < 0.0F)));
-        return crown * metal::exp(-safe_div(metal::max(at, 0.0F), reach, INFINITY)) + (relief - crown) * deep * (2.0F - deep);
-    }, outside);
+    return swept(
+        [this](const float at) {
+            const float deep = metal::saturate(safe_div(-at, batter, float(at < 0.0F)));
+            return crown * metal::exp(-safe_div(metal::max(at, 0.0F), reach, INFINITY)) + (relief - crown) * deep * (2.0F - deep);
+        },
+        outside);
 }
 
 inline auto material_bark::scaled(const Dual<2> loss, const Dual<2> around, const Dual<2> up, const uint plate) const -> Bark_scale {
@@ -84,17 +86,21 @@ inline auto material_bark::scaled(const Dual<2> loss, const Dual<2> around, cons
         const float2 step = (stair(place.value + 0.5F * width) - stair(place.value - 0.5F * width)) / width;
         const float unresolved = metal::max(step.y * (1.0F / ramp - step.y), 0.0F) * metal::length_squared(loss.slope);
         const float free = safe_div(thickness, grade * curl_reach, INFINITY);
-        const Dual<2> lift = swept([&](const float at) {
-            const float held = metal::fract(at);
-            return held * (1.0F - stair(held).y) * metal::exp(-free * (1.0F - held));
-        }, place);
+        const Dual<2> lift = swept(
+            [&](const float at) {
+                const float held = metal::fract(at);
+                return held * (1.0F - stair(held).y) * metal::exp(-free * (1.0F - held));
+            },
+            place);
         const auto draw = unit_draws(uint2(scale.key, plate));
         const float aging = safe_div(interval * lognormal(unevenness, normal_quantile(draw.x)), turning);
         const float mean = safe_div(1.0F - metal::exp(-aging), aging, 1.0F);
-        return {.depth = loss + place.mapped(thickness * (step.x - place.value), thickness * (step.y - 1.0F)) + Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 0.0F, unresolved) - lift * curl,
+        return {
+            .depth = loss + place.mapped(thickness * (step.x - place.value), thickness * (step.y - 1.0F)) + Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 0.0F, unresolved) - lift * curl,
             .broken = step.y * ramp,
             .fresh = metal::mix(mean * mean, metal::exp(-aging * (draw.y + place.value)), scale.resolved),
-            .shade = scale.grade.x};
+            .shade = scale.grade.x
+        };
     };
     return periderms.rhythm.thickness > 0.0F ? parted() : Bark_scale{loss, 0.0F, 0.0F, 1.0F};
 }
@@ -120,10 +126,12 @@ inline auto material_bark::operator()(const Surface_state held) const -> Surface
     const float depth = scale.shade * metal::exp(variety * triangular_quantile(unit_draws(int4(as_type<int>(plate), 0, 0, 0), seed).x));
     const auto toned = [&](const metal_surface_properties surface, const float3 further, const float roughness) {
         const float3 absorbed = depth * metal::max(absorption_ratio(surface.base.rgb) + further, 0.0F);
-        return with<&metal_surface_properties::base, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(surface, float4(deep_reflectance(absorbed, float3(1.0F)), 1.0F), roughness, roughness);
+        return with<&metal_surface_properties::base, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
+            surface, float4(deep_reflectance(absorbed, float3(1.0F)), 1.0F), roughness, roughness);
     };
     const auto weathered = toned(face.surface, recent * (absorption_ratio(float3(fresh)) - absorption_ratio(float3(skin.color))), fourth_mean(face.surface.roughness, fresh_roughness, recent));
-    const Surface_state sound = face.with<&Surface_state::surface, &Surface_state::stock, &Surface_state::edge, &Surface_state::element, &Surface_state::constituent>(weathered, held.stock, max(held.edge, -crack.edge), plate, uint(material_bark_part_scale));
+    const Surface_state sound = face.with<&Surface_state::surface, &Surface_state::stock, &Surface_state::edge, &Surface_state::element, &Surface_state::constituent>(
+        weathered, held.stock, max(held.edge, -crack.edge), plate, uint(material_bark_part_scale));
     const auto torn = [&] {
         const Surface_state inside = bed >> cork;
         return sound.replaced(toned(inside.surface, float3(0.0F), inside.surface.roughness), bare, material_bark_part_break).raised((inside.height - face.height) * bare);

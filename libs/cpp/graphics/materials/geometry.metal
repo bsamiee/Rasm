@@ -7,7 +7,7 @@
 
 namespace {
 
-using namespace shading;
+using shading::surface_delta;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,14 +54,23 @@ auto cube(const material_relief relief, const uint2 face, const float2 local, co
     const float2 place = float2(face) * width + local;
     const float share = metal::smoothstep(0.0F, radius, edge);
     const auto turned = [&](const Dual<2> east, const Dual<2> north, const Dual<2> up) { return Chart::mapped(relief, place, share, true, east, north, up); };
-    return side < 2U ? turned(rounded(x) * sense, rounded(y), outer * sense) : side < 4U ? turned(outer * sense, rounded(x) * sense, rounded(y)) : turned(rounded(x) * -sense, outer * sense, rounded(y));
+    return side < 2U   ? turned(rounded(x) * sense, rounded(y), outer * sense)
+           : side < 4U ? turned(outer * sense, rounded(x) * sense, rounded(y))
+                       : turned(rounded(x) * -sense, outer * sense, rounded(y));
 }
 
 auto given(const material_relief relief, const metal::texture2d<float, metal::access::read> positions, const float2 place) -> Chart {
     const float2 texel = float2(relief.size) / float2(texture_extent(positions));
     const uint2 at = metal::min(uint2(place / texel), texture_extent(positions) - 1U);
     const float4 point = positions.read(at);
-    return {present(point.xyz, point.w > 0.0F), surface_delta(positions, at, point.xyz, int2(1, 0)) / texel.x, surface_delta(positions, at, point.xyz, int2(0, 1)) / texel.y, float2(relief.origin) + place, 1.0F, true};
+    return {
+        present(point.xyz, point.w > 0.0F),
+        surface_delta(positions, at, point.xyz, int2(1, 0)) / texel.x,
+        surface_delta(positions, at, point.xyz, int2(0, 1)) / texel.y,
+        float2(relief.origin) + place,
+        1.0F,
+        true
+    };
 }
 
 auto charted(const material_relief relief, const metal::texture2d<float, metal::access::read> positions, const uint2 node, const uint2 grid, const uint2 face, const uint2 cells) -> Chart {
@@ -70,10 +79,16 @@ auto charted(const material_relief relief, const metal::texture2d<float, metal::
     const float2 centered = place - 0.5F * float2(relief.size);
     const Dual<2> x = Dual<2>::variable(centered.x, 0);
     const Dual<2> y = -Dual<2>::variable(centered.y, 1);
-    return relief.form == material_form_plane    ? plane(relief, place, x, y)
-           : relief.form == material_form_sphere ? sphere(relief, place, x, y)
-           : relief.form == material_form_cube   ? cube(relief, face, float2(metal::min(node - face * cells, cells - 1U)) / float2(cells - 1U) * width, width)
-                                                 : given(relief, positions, place);
+    switch (relief.form) {
+    case material_form_plane:
+        return plane(relief, place, x, y);
+    case material_form_sphere:
+        return sphere(relief, place, x, y);
+    case material_form_cube:
+        return cube(relief, face, float2(metal::min(node - face * cells, cells - 1U)) / float2(cells - 1U) * width, width);
+    case material_form_positions:
+        return given(relief, positions, place);
+    }
 }
 
 }

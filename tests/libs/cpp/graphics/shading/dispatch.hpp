@@ -108,7 +108,8 @@ auto crossed(auto make, const auto&... axes) {
         const auto place = [&](std::size_t axis) { return row / std::ranges::fold_left(sizes | std::views::drop(axis + 1U), 1UZ, std::multiplies{}) % sizes[axis]; };
         return std::invoke(make, std::ranges::begin(axes)[static_cast<std::ptrdiff_t>(place(Axis))]...);
     };
-    return std::views::indices(std::ranges::fold_left(sizes, 1UZ, std::multiplies{})) | std::views::transform([&](std::size_t row) { return made(row, std::index_sequence_for<decltype(axes)...>{}); })
+    return std::views::indices(std::ranges::fold_left(sizes, 1UZ, std::multiplies{}))
+           | std::views::transform([&](std::size_t row) { return made(row, std::index_sequence_for<decltype(axes)...>{}); })
            | std::ranges::to<std::vector>();
 }
 

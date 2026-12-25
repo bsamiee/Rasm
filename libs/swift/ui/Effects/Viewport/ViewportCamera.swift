@@ -23,11 +23,11 @@ public struct ViewportCamera: Sendable {
         let divisor = simd_length_squared(weight.xyz)
         let start = divisor > 0 ? stored.w - simd_dot(stored.xyz, weight.xyz) / divisor * weight.w : simd_dot(stored.xyz, simd_cross(rows.columns.0.xyz, rows.columns.1.xyz))
         let numbers = [rows.columns.0, rows.columns.1, stored, weight].flatMap { row in [row.x, row.y, row.z, row.w] }
-        switch numbers.allSatisfy(\.isFinite) && start != 0 && simd_length_squared(rows.columns.0.xyz) > 0 && simd_length_squared(rows.columns.1.xyz) > 0 {
-        case true:
-            self.clipFromWorld = clipFromWorld
+        switch clipFromWorld {
+        case let matrix where numbers.allSatisfy(\.isFinite) && start != 0 && simd_length_squared(rows.columns.0.xyz) > 0 && simd_length_squared(rows.columns.1.xyz) > 0:
+            self.clipFromWorld = matrix
             self.order = order ?? (start < 0 ? .forward : .reversed)
-        case false: return nil
+        default: return nil
         }
     }
 

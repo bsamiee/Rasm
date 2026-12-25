@@ -303,7 +303,7 @@ local configured: Mapping<String, Step> = new {
 
   ["gersemi"] = new Step {
     local gersemi =
-      #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE" .config/cmake libs/cpp/rhino/values tests/support/cpp"#
+      #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE" .config/cmake libs/cpp/rhino/values tests/libs/cpp/graphics/materials/documents tests/support/cpp"#
     glob = "**/{CMakeLists.txt,*.cmake}{,.in}"
     check = reads("\(gersemi) --check --diff {{files}}")
     fix = writes("\(gersemi) --in-place {{files}}")

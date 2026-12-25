@@ -79,9 +79,7 @@ struct ReflectedArguments: Sendable {
         }
     }
 
-    private static func implied(by binding: any MTLBinding) -> Pass.Argument? {
-        binding.type == .buffer && binding.index == Int(grid_origin_slot) ? .value(SIMD3<UInt32>.zero) : nil
-    }
+    private static func implied(by binding: any MTLBinding) -> Pass.Argument? { binding.type == .buffer && binding.index == Int(grid_origin_slot) ? .value(SIMD3<UInt32>.zero) : nil }
 
     private static func bind(_ argument: Pass.Argument, to binding: any MTLBinding, stages: MTLStages, device: any MTLDevice) throws(RenderingError) -> Binding {
         let bufferBinding = binding as? any MTLBufferBinding

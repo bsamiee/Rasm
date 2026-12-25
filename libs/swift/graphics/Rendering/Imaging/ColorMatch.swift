@@ -33,8 +33,7 @@ public struct ColorMatch: Sendable {
         let whole = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
         let rounds = max(fit.rounds, 1)
         let matched = (0..<rounds).flatMap { round in
-            let record = Pass.Argument.value(
-                ColorMatchRound(round: UInt32(round), seed: fit.seed, adaptation: fit.rounds == 0 ? 0 : fit.adaptation, span: fit.span, clipping: fit.clipping))
+            let record = Pass.Argument.value(ColorMatchRound(round: UInt32(round), seed: fit.seed, adaptation: fit.rounds == 0 ? 0 : fit.adaptation, span: fit.span, clipping: fit.clipping))
             return [
                 ImageGPU.kernel("color_match_curve", into: curve, reading: [source, references[round % references.count], tables[round % 2]], buffers: [record], grid: whole),
                 ImageGPU.kernel("color_match_displaced", into: tables[(round + 1) % 2], reading: [tables[round % 2], curve], buffers: [record])
@@ -49,8 +48,7 @@ public struct ColorMatch: Sendable {
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let shares = [settings.strength, settings.tone, settings.color, settings.neutralProtection, settings.protection]
         try ImageGPU.match([source], target, sampling: [lattice] + [protection].compactMap(\.self))
-        try RenderingError.require(
-            shares.allSatisfy { share in 0...1 ~= share } && [settings.limit, settings.neutralReach, settings.protectedReach].allSatisfy { $0 > 0 && $0.isFinite }, .parameters)
+        try RenderingError.require(shares.allSatisfy { share in 0...1 ~= share } && [settings.limit, settings.neutralReach, settings.protectedReach].allSatisfy { $0 > 0 && $0.isFinite }, .parameters)
         return [ImageGPU.kernel("color_match_applied", into: target, reading: [source, lattice, protection], buffers: [.value(settings)])]
     }
 }

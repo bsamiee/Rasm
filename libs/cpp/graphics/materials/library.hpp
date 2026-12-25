@@ -109,7 +109,7 @@ struct material_library {
 
     auto device() const -> id<MTLDevice> { return machine->device(); }
 
-    auto open(const material_shaders& source) -> graphics::scheduling::Outcome<>;
+    auto open(const material_shaders& source) -> std::expected<void, graphics::scheduling::Failure>;
 
     auto describe() -> void;
 
@@ -156,7 +156,7 @@ inline auto borrowed(void* _Nullable texture) -> id<MTLTexture> _Nullable { retu
 
 auto library_of(material_program& program) -> material_library&;
 
-inline auto answered(const material_error* _Nullable* _Nullable error, graphics::scheduling::Outcome<> outcome) noexcept -> material_status {
+inline auto answered(const material_error* _Nullable* _Nullable error, std::expected<void, graphics::scheduling::Failure> outcome) noexcept -> material_status {
     constexpr std::array statuses{
         material_status_done, material_status_failed, material_status_invalid, material_status_missing, material_status_unsupported, material_status_out_of_memory, material_status_stalled
     };

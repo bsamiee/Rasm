@@ -179,19 +179,26 @@ static inline auto extinction_efficiency(const float diameter, const float ior, 
 }
 
 static inline auto medium_of(const metal_medium_parameters medium) -> Medium {
-    const auto tinted = [tint = medium.tint] {
-        return extinguishing(-metal::log(metal::clamp(float3(tint.color), FLT_MIN, 1.0F)) / metal::max(tint.depth, FLT_EPSILON), float3(tint.albedo));
-    };
+    const auto tinted = [tint = medium.tint] { return extinguishing(-metal::log(metal::clamp(float3(tint.color), FLT_MIN, 1.0F)) / metal::max(tint.depth, FLT_EPSILON), float3(tint.albedo)); };
     const auto flown = [path = medium.free_path] { return extinguishing(1.0F / metal::max(float3(path.length), FLT_EPSILON), float3(path.albedo)); };
     const auto misted = [drops = medium.droplets] {
         const float fraction = safe_div(drops.content, drops.liquid_density);
         const float3 scattering = (1.5F * fraction / metal::max(drops.diameter, FLT_MIN)) * extinction_efficiency(drops.diameter, drops.liquid_ior, primary_wavelengths);
         return Medium{fraction * float3(drops.liquid_absorption), scattering, float3(0.0F)};
     };
-    const Medium held = medium.code == metal_medium_code_tint        ? tinted()
-                        : medium.code == metal_medium_code_free_path ? flown()
-                        : medium.code == metal_medium_code_droplets  ? misted()
-                                                                     : Medium{float3(medium.coefficients.absorption), float3(medium.coefficients.scattering), float3(0.0F)};
+    const auto read = [&]() -> Medium {
+        switch (medium.code) {
+        case metal_medium_code_tint:
+            return tinted();
+        case metal_medium_code_free_path:
+            return flown();
+        case metal_medium_code_droplets:
+            return misted();
+        case metal_medium_code_coefficients:
+            return Medium{float3(medium.coefficients.absorption), float3(medium.coefficients.scattering), float3(0.0F)};
+        }
+    };
+    const Medium held = read();
     return {held.absorption, held.scattering, float3(medium.emission)};
 }
 

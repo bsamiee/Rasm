@@ -175,7 +175,7 @@ TEST_CASE_METHOD(shading::Probes, "Windows and box averages read the texels thei
         const auto at = static_cast<float>((std::clamp(y, 0, height - 1) * width) + std::clamp(x, 0, width - 1));
         return std::array{at, at * at, 20 - at, 1.0F};
     };
-    const auto image = shading::crossed([edged](int y, int x) { return edged(x, y); }, std::views::iota(0, height), std::views::iota(0, width));
+    const auto image = shading::crossed([edged](int y, int x) { return edged(x, y); }, std::views::indices(height), std::views::indices(width));
     const auto places = shading::crossed([](int x, int y) static { return std::array{x, y}; }, std::views::iota(-3, width + 3), std::views::iota(-3, height + 3));
     const auto windows = texture_probe<std::array<float, 4>>("window_probe", places.size() * 9U, MTLSizeMake(width, height, 1), image, places);
     std::ranges::for_each(std::views::indices(windows.size()), [&](std::size_t at) {
@@ -196,7 +196,10 @@ TEST_CASE_METHOD(shading::Probes, "Windows and box averages read the texels thei
         const auto share = [](double center, double span, int texel) static { return std::max(std::min(center + (span / 2), texel + 1.0) - std::max(center - (span / 2), double(texel)), 0.0) / span; };
         const auto reached = std::views::iota(-3, width + 3);
         const auto summed = [&](std::size_t channel) {
-            return std::ranges::fold_left(shading::crossed([&](int x, int y) { return share(double(box[0]), double(box[2]), x) * share(double(box[1]), double(box[3]), y) * double(edged(x, y)[channel]); }, reached, reached), 0.0, std::plus{});
+            return std::ranges::fold_left(
+                shading::crossed([&](int x, int y) { return share(double(box[0]), double(box[2]), x) * share(double(box[1]), double(box[3]), y) * double(edged(x, y)[channel]); }, reached, reached),
+                0.0,
+                std::plus{});
         };
         CHECK_THAT(average, Catch::Matchers::RangeEquals(std::array{summed(0), summed(1), summed(2), 1.0}, test::Tolerance{0, 5e-6}));
     });

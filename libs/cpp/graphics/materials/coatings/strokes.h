@@ -1,8 +1,8 @@
 #pragma once
 
+#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/strands.h"
-#include "../../shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -42,7 +42,12 @@ struct Stroked {
     float3 spread = 0.0F;
 
     friend auto operator+(const Stroked below, const Stroked above) -> Stroked {
-        return {mix(below.rise, above.rise, above.cover), mix(below.load, above.load, above.cover), below.cover + above.cover * (1.0F - below.cover), metal::mix(below.spread, above.spread, above.cover.value)};
+        return {
+            mix(below.rise, above.rise, above.cover),
+            mix(below.load, above.load, above.cover),
+            below.cover + above.cover * (1.0F - below.cover),
+            metal::mix(below.spread, above.spread, above.cover.value)
+        };
     }
 };
 

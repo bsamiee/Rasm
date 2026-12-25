@@ -130,15 +130,14 @@ auto first_run_failure() -> std::string {
         constexpr int forming_milliseconds = 120'000;
         constexpr int running_milliseconds = 10'000;
         constexpr std::size_t shown = 2000U;
-        std::string said;
-        int ready = 1;
-        for (bool open = true; open;) {
+        const auto listened = [output](this const auto& self, std::string told) -> std::pair<std::string, int> {
             pollfd waiting{.fd = output.fileHandleForReading.fileDescriptor, .events = POLLIN, .revents = 0};
-            ready = poll(&waiting, 1U, said.ends_with(running) ? running_milliseconds : forming_milliseconds);
-            NSData* const data = ready > 0 ? output.fileHandleForReading.availableData : [NSData data];
-            said.append(static_cast<const char*>(data.bytes), data.length);
-            open = ready < 0 || data.length > 0U;
-        }
+            const int answered = poll(&waiting, 1U, told.ends_with(running) ? running_milliseconds : forming_milliseconds);
+            NSData* const data = answered > 0 ? output.fileHandleForReading.availableData : [NSData data];
+            told.append(static_cast<const char*>(data.bytes), data.length);
+            return answered < 0 || data.length > 0U ? self(std::move(told)) : std::pair{std::move(told), answered};
+        };
+        const auto [said, ready] = listened({});
         const auto last = std::string_view{said}.substr(said.size() - std::min(said.size(), shown));
         const auto silenced = [&] {
             test::material::stall(std::format("silent since {}", last));
@@ -188,21 +187,21 @@ auto beyond(const material_parameter& control) -> std::vector<double> {
 }
 
 auto rewritten(std::vector<Formed> chain, const material_parameter& control, std::optional<double> value) -> std::vector<Formed> {
-    using Word = std::array<std::byte, sizeof(float)>;
     const bool real = control.scalar == material_scalar_float32;
     const std::size_t width = width_of(control);
     const auto stated = [&](double number) {
-        return real                                      ? std::bit_cast<Word>(static_cast<float>(number))
-               : control.scalar == material_scalar_int32 ? std::bit_cast<Word>(static_cast<std::int32_t>(number))
-                                                         : std::bit_cast<Word>(static_cast<std::uint32_t>(number));
+        return real                                      ? std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<float>(number))
+               : control.scalar == material_scalar_int32 ? std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<std::int32_t>(number))
+                                                         : std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<std::uint32_t>(number));
     };
-    const auto turned = [&](Word held) {
+    const auto turned = [&](std::array<std::byte, sizeof(float)> held) {
         const auto level = std::bit_cast<float>(held);
-        return real ? std::bit_cast<Word>(level > 0.5F ? level - 0.4F : level + 0.4F) : std::bit_cast<Word>(std::bit_cast<std::uint32_t>(held) ^ 1U);
+        return real ? std::bit_cast<std::array<std::byte, sizeof(float)>>(level > 0.5F ? level - 0.4F : level + 0.4F)
+                    : std::bit_cast<std::array<std::byte, sizeof(float)>>(std::bit_cast<std::uint32_t>(held) ^ 1U);
     };
     std::ranges::for_each(std::views::indices(std::size_t{control.lanes}), [&](std::size_t lane) {
         const auto place = std::span{chain.back().record}.subspan(control.offset + lane * width, width);
-        Word held{};
+        std::array<std::byte, sizeof(float)> held{};
         std::ranges::copy(place, held.begin());
         std::ranges::copy((value ? stated(*value) : turned(held)) | std::views::take(width), place.begin());
     });
@@ -551,22 +550,20 @@ TEST_CASE("no two units share an identity", "[gpu][materials]") {
             return half(0U) | half(1U) << 16U;
         };
         auto parent = std::views::indices(side * side) | std::ranges::to<std::vector>();
-        const auto root = [&](std::size_t at) {
-            while (parent[at] != at) {
-                parent[at] = parent[parent[at]];
-                at = parent[at];
-            }
-            return at;
+        const auto root = [&parent](this const auto& self, std::size_t at) -> std::size_t {
+            parent[at] = parent[parent[at]];
+            return parent[at] == at ? at : self(parent[at]);
         };
-        const auto join = [&](std::size_t one, std::size_t other) { unit(one) == unit(other) ? void(parent[root(one)] = root(other)) : void(); };
-        std::ranges::for_each(std::views::indices(parent.size()), [&](std::size_t at) {
-            at % side + 1U < side ? join(at, at + 1U) : void();
-            at + side < parent.size() ? join(at, at + side) : void();
-        });
+        const auto joined = [&](std::size_t apart) {
+            return std::views::filter([&unit, apart](std::size_t at) { return unit(at) == unit(at + apart); }) | std::views::transform([apart](std::size_t at) { return std::pair{at, at + apart}; });
+        };
+        const auto join = [&](const auto& pair) { parent[root(pair.first)] = root(pair.second); };
+        std::ranges::for_each(std::views::indices(parent.size()) | std::views::filter([](std::size_t at) static { return at % side + 1U < side; }) | joined(1U), join);
+        std::ranges::for_each(std::views::indices(parent.size() - side) | joined(side), join);
         std::map<std::size_t, std::size_t> areas;
         std::ranges::for_each(std::views::indices(parent.size()), [&](std::size_t at) { ++areas[root(at)]; });
         std::map<std::uint32_t, std::size_t> places;
-        std::ranges::for_each(areas, [&](const auto& area) { area.second >= smallest ? void(++places[unit(area.first)]) : void(); });
+        std::ranges::for_each(areas | std::views::filter([](const auto& area) static { return area.second >= smallest; }), [&](const auto& area) { ++places[unit(area.first)]; });
         const auto shared = std::ranges::count_if(places, [](const auto& place) static { return place.second > 1U; });
         CAPTURE(tried.name, places.size());
         CHECK(static_cast<std::size_t>(shared) <= places.size() / 100U);

@@ -15,8 +15,11 @@ struct Swept_line {
     int radius;
 
     Swept_line(const Extremum settings, const uint2 size)
-        : extent(int2(size)), axis(settings.down == 0 ? int2(1, 0) : int2(metal::clamp(settings.across, -1, 1) * metal::clamp(settings.down, -1, 1), 1)),
-          sign(metal::sign(settings.radius)), reach(metal::min(metal::abs(settings.radius), float(metal::max(size.x, size.y)))), radius(int(reach)) {}
+        : extent(int2(size)),
+          axis(settings.down == 0 ? int2(1, 0) : int2(metal::clamp(settings.across, -1, 1) * metal::clamp(settings.down, -1, 1), 1)),
+          sign(metal::sign(settings.radius)),
+          reach(metal::min(metal::abs(settings.radius), float(metal::max(size.x, size.y)))),
+          radius(int(reach)) {}
 
     auto along(const int2 at) const -> int { return axis.y == 0 ? at.x : at.y; }
 };
@@ -27,9 +30,8 @@ struct Swept_line {
 
 // --- [EXTREMA]
 
-[[kernel]] void extremum_runs(metal::texture2d_array<float, metal::access::write> runs [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    constant Extremum& parameters [[buffer(0)]]) {
+[[kernel]] void extremum_runs(
+    metal::texture2d_array<float, metal::access::write> runs [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Extremum& parameters [[buffer(0)]]) {
     constexpr uint longest = 16384U;
     const uint3 position = grid_index();
     const Swept_line line(parameters, texture_extent(source));

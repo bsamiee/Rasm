@@ -55,9 +55,9 @@ TEST_CASE_METHOD(shading::Probes, "Perceptual mixing blends Oklab lightness and 
     CAPTURE(chroma);
     const auto from = linear_srgb(0.5, chroma, 30);
     const auto to = linear_srgb(0.7, 0.09, 200);
-    const auto inputs = amounts | std::views::transform([&](float amount) {
-        return shading_mix_input{.from = std::bit_cast<packed_float4>(from), .to = std::bit_cast<packed_float4>(to), .amount = amount};
-    }) | std::ranges::to<std::vector>();
+    const auto inputs = amounts
+                        | std::views::transform([&](float amount) { return shading_mix_input{.from = std::bit_cast<packed_float4>(from), .to = std::bit_cast<packed_float4>(to), .amount = amount}; })
+                        | std::ranges::to<std::vector>();
     const auto mixes = probe<std::array<float, 4>>("perceptual_probe", inputs.size(), inputs);
     CHECK(mixes.front() == from);
     CHECK(mixes.back() == to);

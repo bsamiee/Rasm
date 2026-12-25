@@ -71,8 +71,8 @@ internal import ShadingLayout
         let sources = try unsafe shaders.map { source throws(RenderingError) in
             let text = try RenderingError.bridging(as: { .libraryNotFound(source.listing, $0) }) { try Data(contentsOf: source.listing) }
             return unsafe MaterialShaders(
-                path: arena.copy(source.library.path(percentEncoded: false).utf8CString), bytes: nil, size: 0,
-                listing: UnsafeRawPointer(arena.copy(text)).assumingMemoryBound(to: CChar.self), listingSize: text.count)
+                path: arena.copy(source.library.path(percentEncoded: false).utf8CString), bytes: nil, size: 0, listing: UnsafeRawPointer(arena.copy(text)).assumingMemoryBound(to: CChar.self),
+                listingSize: text.count)
         }
         let kept = archives?.path(percentEncoded: false)
         let opened = try unsafe runtime.made { library, error in
@@ -163,10 +163,12 @@ extension MaterialLibrary.Channel {
     private var held = unsafe [UnsafeMutableRawBufferPointer]()
 
     @unsafe func copy<Elements: Collection>(_ elements: Elements) -> UnsafePointer<Elements.Element> where Elements.Element: BitwiseCopyable {
-        let stored = UnsafeMutableBufferPointer<Elements.Element>.allocate(capacity: max(elements.count, 1))
+        let capacity = max(elements.count, 1)
+        let first = UnsafeMutablePointer<Elements.Element>.allocate(capacity: capacity)
+        let stored = unsafe UnsafeMutableBufferPointer(start: first, count: capacity)
         _ = unsafe stored.initialize(fromContentsOf: elements)
         unsafe held.append(UnsafeMutableRawBufferPointer(stored))
-        return unsafe UnsafePointer(stored.baseAddress!)
+        return unsafe UnsafePointer(first)
     }
 
     @unsafe func stored<Value: BitwiseCopyable>(_ value: Value?) -> UnsafePointer<Value>? { unsafe value.map { held in unsafe copy(CollectionOfOne(held)) } }
@@ -175,22 +177,23 @@ extension MaterialLibrary.Channel {
 }
 
 @safe final class Runtime: Sendable {
-    typealias Handle = UnsafeMutablePointer<OpaquePointer?>
-
     private let handle: UInt
     private let message: @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>
     private let place: @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>
     private let release: @convention(c) (OpaquePointer?) -> Void
-    let open: @convention(c) (UInt64, UnsafeMutableRawPointer, UnsafePointer<MaterialShaders>, Int, UnsafePointer<CChar>?, Handle, Handle?) -> MaterialStatus
+    let open:
+        @convention(c) (UInt64, UnsafeMutableRawPointer, UnsafePointer<MaterialShaders>, Int, UnsafePointer<CChar>?, UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>?) ->
+            MaterialStatus
     let stages: @convention(c) (OpaquePointer?, UnsafeMutablePointer<UnsafePointer<MaterialStage>?>) -> Int
     let parts: @convention(c) (OpaquePointer?, UnsafeMutablePointer<UnsafePointer<MaterialStage>?>) -> Int
     let channels: @convention(c) (OpaquePointer?, UnsafeMutablePointer<UnsafePointer<MaterialChannel>?>) -> Int
     let usage: @convention(c) (OpaquePointer?) -> MaterialUsage
     let close: @convention(c) (OpaquePointer?) -> Void
 
-    let read: @convention(c) (OpaquePointer?, UnsafePointer<CChar>, Int, Handle, Handle?) -> MaterialStatus
-    let design: @convention(c) (OpaquePointer?, UnsafePointer<MaterialGraph>, UnsafePointer<MaterialImage>?, Int, Handle, Handle?) -> MaterialStatus
-    let edit: @convention(c) (OpaquePointer?, UnsafePointer<CChar>, UnsafePointer<CChar>?, Handle, Handle?) -> MaterialStatus
+    let read: @convention(c) (OpaquePointer?, UnsafePointer<CChar>, Int, UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
+    let design:
+        @convention(c) (OpaquePointer?, UnsafePointer<MaterialGraph>, UnsafePointer<MaterialImage>?, Int, UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
+    let edit: @convention(c) (OpaquePointer?, UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
     let graph: @convention(c) (OpaquePointer?) -> UnsafePointer<MaterialGraph>
     let text: @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>
     let node: @convention(c) (OpaquePointer?, Int) -> UnsafePointer<CChar>
@@ -198,22 +201,25 @@ extension MaterialLibrary.Channel {
     let picture: @convention(c) (OpaquePointer?, Int, UnsafeMutableRawPointer?) -> Void
     let drop: @convention(c) (OpaquePointer?) -> Void
 
-    let create: @convention(c) (OpaquePointer?, UnsafePointer<MaterialGraph>, Handle, Handle?) -> MaterialStatus
-    let bake: @convention(c) (OpaquePointer?, UnsafePointer<MaterialBake>, Handle?) -> MaterialStatus
-    let encode: @convention(c) (OpaquePointer?, UnsafeMutableRawPointer, UnsafePointer<MaterialBake>, Handle?) -> MaterialStatus
-    let sample: @convention(c) (OpaquePointer?, UnsafePointer<PackedFloat3>, Int, Float, MaterialProperty, UnsafeMutablePointer<SIMD4<Float>>, Handle?) -> MaterialStatus
+    let create: @convention(c) (OpaquePointer?, UnsafePointer<MaterialGraph>, UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
+    let bake: @convention(c) (OpaquePointer?, UnsafePointer<MaterialBake>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
+    let encode: @convention(c) (OpaquePointer?, UnsafeMutableRawPointer, UnsafePointer<MaterialBake>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
+    let sample: @convention(c) (OpaquePointer?, UnsafePointer<PackedFloat3>, Int, Float, MaterialProperty, UnsafeMutablePointer<SIMD4<Float>>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
     let discard: @convention(c) (OpaquePointer?) -> Void
 
-    let furnish: @convention(c) (OpaquePointer?, UnsafePointer<MaterialLighting>?, Handle, Handle?) -> MaterialStatus
+    let furnish: @convention(c) (OpaquePointer?, UnsafePointer<MaterialLighting>?, UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
     let clear: @convention(c) (OpaquePointer?) -> Void
-    let raise: @convention(c) (OpaquePointer?, UnsafePointer<MaterialBody>, Handle, Handle?) -> MaterialStatus
-    let light: @convention(c) (OpaquePointer?, OpaquePointer?, UnsafePointer<MaterialShot>, UnsafePointer<MaterialPicture>, scheduling_pace, Handle?) -> MaterialStatus
+    let raise: @convention(c) (OpaquePointer?, UnsafePointer<MaterialBody>, UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
+    let light: @convention(c) (OpaquePointer?, OpaquePointer?, UnsafePointer<MaterialShot>, UnsafePointer<MaterialPicture>, scheduling_pace, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
     let shows: @convention(c) (UnsafeMutableRawPointer) -> Bool
-    let show: @convention(c) (OpaquePointer?, OpaquePointer?, UnsafePointer<MaterialShot>, UnsafeMutableRawPointer, Float, scheduling_pace, Handle?) -> MaterialStatus
-    let spread: @convention(c) (OpaquePointer?, UnsafePointer<MaterialMaps>, OpaquePointer?, UnsafePointer<MaterialShot>, UnsafeMutableRawPointer, scheduling_pace, Handle?) -> MaterialStatus
+    let show: @convention(c) (OpaquePointer?, OpaquePointer?, UnsafePointer<MaterialShot>, UnsafeMutableRawPointer, Float, scheduling_pace, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
+    let spread:
+        @convention(c) (OpaquePointer?, UnsafePointer<MaterialMaps>, OpaquePointer?, UnsafePointer<MaterialShot>, UnsafeMutableRawPointer, scheduling_pace, UnsafeMutablePointer<OpaquePointer?>?) ->
+            MaterialStatus
     let lower: @convention(c) (OpaquePointer?) -> Void
     let aim: @convention(c) (PackedFloat3, PackedFloat3, Float, Float, Float) -> MaterialCamera
-    let preview: @convention(c) (UnsafePointer<MaterialSheetLayer>, Int, UnsafePointer<MaterialSheet>?, OpaquePointer?, UnsafeMutableRawPointer, Handle?) -> MaterialStatus
+    let preview:
+        @convention(c) (UnsafePointer<MaterialSheetLayer>, Int, UnsafePointer<MaterialSheet>?, OpaquePointer?, UnsafeMutableRawPointer, UnsafeMutablePointer<OpaquePointer?>?) -> MaterialStatus
 
     init(_ library: URL) throws(RenderingError) {
         func found(_ address: UnsafeMutableRawPointer?, or failure: @autoclosure () -> RenderingError) throws(RenderingError) -> UnsafeMutableRawPointer {
@@ -262,7 +268,7 @@ extension MaterialLibrary.Channel {
 
     deinit { _ = unsafe dlclose(UnsafeMutableRawPointer(bitPattern: handle)) }
 
-    @unsafe func settled(_ call: (Handle) -> MaterialStatus) throws(RenderingError) {
+    @unsafe func settled(_ call: (UnsafeMutablePointer<OpaquePointer?>) -> MaterialStatus) throws(RenderingError) {
         var error: OpaquePointer?
         let status = unsafe call(&error)
         defer { unsafe release(error) }
@@ -275,7 +281,7 @@ extension MaterialLibrary.Channel {
         }
     }
 
-    @unsafe func made(_ call: (Handle, Handle) -> MaterialStatus) throws(RenderingError) -> UInt {
+    @unsafe func made(_ call: (UnsafeMutablePointer<OpaquePointer?>, UnsafeMutablePointer<OpaquePointer?>) -> MaterialStatus) throws(RenderingError) -> UInt {
         var value: OpaquePointer?
         try unsafe settled { error in unsafe call(&value, error) }
         return UInt(bitPattern: value)

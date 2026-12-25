@@ -1,9 +1,10 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+#include <metal_stdlib>
+
 #include "../dual.h"
 #include "../primitives.h"
-#include <metal_stdlib>
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,7 +17,9 @@ struct Cell_window {
         return {first, metal::vec<uint, L>(metal::clamp(last - first + 1, 0, int(widest)))};
     }
 
-    auto count() const -> uint { return unrolled<0, L>(1U, [&](const int axis, const uint held) { return held * extent[axis]; }); }
+    auto count() const -> uint {
+        return unrolled<0, L>(1U, [&](const int axis, const uint held) { return held * extent[axis]; });
+    }
 
     auto operator[](const uint index) const -> metal::vec<int, L>;
 };
@@ -49,6 +52,8 @@ static inline auto cell_at(const uint index, const metal::vec<uint, L> extent) -
 }
 
 template <int L>
-inline auto Cell_window<L>::operator[](const uint index) const -> metal::vec<int, L> { return low + cell_at(index, extent); }
+inline auto Cell_window<L>::operator[](const uint index) const -> metal::vec<int, L> {
+    return low + cell_at(index, extent);
+}
 
 #endif

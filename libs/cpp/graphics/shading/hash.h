@@ -124,7 +124,9 @@ template <typename T>
     const auto central = w < 5.0F;
     const T argument = metal::select(metal::fast::sqrt(metal::select(w, T(0.0F), w == INFINITY)) - 3.0F, w - 2.5F, central);
     const auto coefficient = [&](const float2 row) { return metal::select(T(row.y), T(row.x), central); };
-    const T value = fold(Steps<uint(erfinv_coefficients.size()) - 1U>(), coefficient(erfinv_coefficients[0]), [&](const uint term, const T total) { return metal::fma(total, argument, coefficient(erfinv_coefficients[term + 1U])); });
+    const T value = fold(Steps<uint(erfinv_coefficients.size()) - 1U>(), coefficient(erfinv_coefficients[0]), [&](const uint term, const T total) {
+        return metal::fma(total, argument, coefficient(erfinv_coefficients[term + 1U]));
+    });
     return x * metal::select(value, w, w == INFINITY);
 }
 
@@ -166,5 +168,7 @@ static inline auto unit_draws(const metal::vec<int, L> cell, const uint field) -
 }
 
 template <int L>
-[[gnu::always_inline]] static inline auto normal_draws(const metal::vec<int, L> cell, const uint field) -> float4 { return normal_quantile(unit_draws(cell, field)); }
+[[gnu::always_inline]] static inline auto normal_draws(const metal::vec<int, L> cell, const uint field) -> float4 {
+    return normal_quantile(unit_draws(cell, field));
+}
 #endif

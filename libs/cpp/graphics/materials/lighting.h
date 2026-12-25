@@ -23,6 +23,7 @@ typedef metal::texture2d_array<float, metal::access::sample> metal_layered_textu
 typedef struct metal_layered_texture {
     uint64_t handle;
 } metal_layered_texture;
+
 #define DEVICE_POINTER(type) uint64_t
 #endif
 

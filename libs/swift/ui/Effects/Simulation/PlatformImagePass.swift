@@ -25,8 +25,8 @@ public enum PlatformImagePass: Sendable {
     }
 
     public static func frameInputs(
-        depth: any MTLTexture, objectIDs: any MTLTexture, motion: any MTLTexture, reactive: any MTLTexture, camera: ViewportCamera, previous: ViewportCamera,
-        previousFromCurrent: [simd_float4x4], reactivity: [Float], into graph: inout PassGraph, currentJitterPixels: SIMD2<Float> = .zero
+        depth: any MTLTexture, objectIDs: any MTLTexture, motion: any MTLTexture, reactive: any MTLTexture, camera: ViewportCamera, previous: ViewportCamera, previousFromCurrent: [simd_float4x4],
+        reactivity: [Float], into graph: inout PassGraph, currentJitterPixels: SIMD2<Float> = .zero
     ) throws(RenderingError) {
         try motion.requireExtent(of: [depth, objectIDs, reactive])
         try motion.requireFormat(in: [.rg16Float, .rg32Float])
@@ -45,8 +45,8 @@ public enum PlatformImagePass: Sendable {
     }
 
     public static func temporalUpscale(
-        _ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler, objectIDs: any MTLTexture, camera: ViewportCamera, previous: ViewportCamera,
-        previousFromCurrent: [simd_float4x4], reactivity: [Float], into graph: inout PassGraph
+        _ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler, objectIDs: any MTLTexture, camera: ViewportCamera, previous: ViewportCamera, previousFromCurrent: [simd_float4x4],
+        reactivity: [Float], into graph: inout PassGraph
     ) throws(RenderingError) {
         let reactive: any MTLTexture =
             switch frame.reactiveMask {
@@ -56,14 +56,14 @@ public enum PlatformImagePass: Sendable {
             }
         try frame.color.requireExtent(of: [frame.motion, reactive])
         try frameInputs(
-            depth: frame.depth, objectIDs: objectIDs, motion: frame.motion, reactive: reactive, camera: camera, previous: previous,
-            previousFromCurrent: previousFromCurrent, reactivity: reactivity, into: &graph, currentJitterPixels: frame.jitter)
+            depth: frame.depth, objectIDs: objectIDs, motion: frame.motion, reactive: reactive, camera: camera, previous: previous, previousFromCurrent: previousFromCurrent, reactivity: reactivity,
+            into: &graph, currentJitterPixels: frame.jitter)
         try graph.encode(frame, using: upscaler)
     }
 
     public static func bounceLight(
-        lighting: any MTLTexture, position: any MTLTexture, normals: any MTLTexture, motion: any MTLTexture, destination: any MTLTexture, eye: SIMD3<Float>, previousEye: SIMD3<Float>, frame: UInt32, radiusPixels: Float, radiusWorld: Float,
-        positionTolerance: Float, session: ComputeEffectSession, into graph: inout PassGraph, historyWeight: Float = 0.86,
+        lighting: any MTLTexture, position: any MTLTexture, normals: any MTLTexture, motion: any MTLTexture, destination: any MTLTexture, eye: SIMD3<Float>, previousEye: SIMD3<Float>, frame: UInt32,
+        radiusPixels: Float, radiusWorld: Float, positionTolerance: Float, session: ComputeEffectSession, into graph: inout PassGraph, historyWeight: Float = 0.86,
         reprojection: (objectIDs: any MTLTexture, previousFromCurrent: [simd_float4x4])? = nil
     ) throws(RenderingError) {
         try destination.requireExtent(of: [lighting, position, normals, motion] + [reprojection?.objectIDs].compactMap(\.self))
@@ -89,9 +89,7 @@ public enum PlatformImagePass: Sendable {
         let share = min(max(0, historyWeight), 1)
         let settings = AccumulationParameters(
             interval: 1, halfLife: share < 1 ? -1 / log2(max(share, .leastNormalMagnitude)) : .infinity, response: 3, clip: 1.25, certainty: 3, separation: 0, turn: .infinity)
-        let resolved: [(any MTLTexture)?] = [
-            destination, nextMean, nextState, nextDistance, cache.sample, motion, position, mean, state, distance, reprojection?.objectIDs
-        ]
+        let resolved: [(any MTLTexture)?] = [destination, nextMean, nextState, nextDistance, cache.sample, motion, position, mean, state, distance, reprojection?.objectIDs]
         let passes = [
             EffectLibrary.seed("field_zero", arguments: cache.seeds, textures: [distance]),
             EffectLibrary.pass("bounce_light", textures: [cache.sample, lighting, position, normals], buffers: [.value(SIMD2(radiusPixels, radiusWorld)), .value(frame)]),

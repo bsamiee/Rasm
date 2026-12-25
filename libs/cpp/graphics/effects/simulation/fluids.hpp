@@ -1,24 +1,25 @@
 #pragma once
 
-#include <map>
-#include <optional>
+#include <MacTypes.h>
+#include <Metal/MTLTypes.h>
+#include <objc/objc.h>
+#include <simd/packed.h>
 
-#include "graphics/effects/simulation/pressure.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <vector>
+
 #include "graphics/effects/simulation/combustion.h"
 #include "graphics/effects/simulation/domain.h"
 #include "graphics/effects/simulation/fluids.h"
+#include "graphics/effects/simulation/pressure.hpp"
 #include "graphics/effects/simulation/simulation.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
-#include <MacTypes.h>
-#include <Metal/MTLTypes.h>
-#include <cstddef>
-#include <cstdint>
-#include <memory>
-#include <objc/objc.h>
-#include <simd/packed.h>
-#include <vector>
 
 #pragma clang assume_nonnull begin
 
@@ -76,8 +77,8 @@ struct simulation_fluid {
 
     auto open(std::size_t level) const -> id<MTLTexture> _Nullable { return scene->obstacles.count > 0U ? levels[level].faces : nil; }
 
-    auto change(const simulation_scene& next) -> graphics::scheduling::Outcome<>;
-    auto advance(double time) -> graphics::scheduling::Outcome<>;
+    auto change(const simulation_scene& next) -> std::expected<void, graphics::scheduling::Failure>;
+    auto advance(double time) -> std::expected<void, graphics::scheduling::Failure>;
 
 private:
     auto state() const -> std::array<id<MTLTexture> _Nullable, 4> { return {velocity, quantity, levels.front().pressure, reaction}; }
@@ -85,12 +86,12 @@ private:
     auto lines() const -> std::vector<graphics::simulation::Line>;
     auto direct(const graphics::simulation::Shapes& obstacles) const -> bool;
     auto transformed() const -> std::vector<graphics::scheduling::Pass>;
-    auto entered(graphics::scheduling::Schedule& schedule) -> graphics::scheduling::Outcome<>;
-    auto stepped(graphics::scheduling::Schedule& schedule, double time, float interval) -> graphics::scheduling::Outcome<>;
-    auto framed(graphics::scheduling::Schedule& schedule) -> graphics::scheduling::Outcome<>;
+    auto entered(graphics::scheduling::Schedule& schedule) -> std::expected<void, graphics::scheduling::Failure>;
+    auto stepped(graphics::scheduling::Schedule& schedule, double time, float interval) -> std::expected<void, graphics::scheduling::Failure>;
+    auto framed(graphics::scheduling::Schedule& schedule) -> std::expected<void, graphics::scheduling::Failure>;
     auto driven(double start) const -> float;
     auto spared(std::uint64_t next) -> std::optional<std::array<id<MTLTexture> _Nullable, 4>>;
-    auto recalled(graphics::scheduling::Schedule& schedule, std::uint64_t target) -> graphics::scheduling::Outcome<>;
+    auto recalled(graphics::scheduling::Schedule& schedule, std::uint64_t target) -> std::expected<void, graphics::scheduling::Failure>;
 };
 
 #pragma clang assume_nonnull end

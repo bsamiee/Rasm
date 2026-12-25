@@ -1,11 +1,7 @@
 {
     "material_frost": {
         "window": {
-            "growth": {
-                "sites": {"spacing": 0.11, "delay": 1.5, "speed": 0.03, "speed_spread": 0.6, "raggedness": 0.1, "generations": 1},
-                "grain": 0.05,
-                "seed": 15
-            },
+            "growth": { "sites": { "spacing": 0.11, "delay": 1.5, "speed": 0.03, "speed_spread": 0.6, "raggedness": 0.1, "generations": 1 }, "grain": 0.05, "seed": 15 },
             "hours": 12.0,
             "stems": 7.0,
             "curl": 9.0,
@@ -28,11 +24,7 @@
             "roughness": 0.55
         },
         "hoar": {
-            "growth": {
-                "sites": {"spacing": 0.012, "delay": 2.0, "speed": 0.0012, "speed_spread": 1.0, "raggedness": 0.15, "generations": 2},
-                "grain": 0.006,
-                "seed": 16
-            },
+            "growth": { "sites": { "spacing": 0.012, "delay": 2.0, "speed": 0.0012, "speed_spread": 1.0, "raggedness": 0.15, "generations": 2 }, "grain": 0.006, "seed": 16 },
             "hours": 9.0,
             "stems": 6.0,
             "pitch": 0.0009,

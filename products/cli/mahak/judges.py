@@ -21,7 +21,6 @@ from rasm.records.faults import Fault, Outcome, Reason
 # --- [VALUES] ---------------------------------------------------------------------------
 
 PATIENCE: Final = 2400.0
-FOLLOWED: Final = 3 / 8
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -115,6 +114,9 @@ class _Envelope(msgspec.Struct, frozen=True):
     structured_output: msgspec.Raw
 
 
+_ENVELOPE: Final = msgspec.json.Decoder(_Envelope)
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -154,13 +156,17 @@ def command(judge: Judge, prompt: str, form: Path, pictures: tuple[Path, ...], a
             )
 
 
-def structured(judge: Judge, printed: bytes, answer: Path, /) -> bytes:
+def structured(judge: Judge, printed: bytes, answer: Path, /) -> Outcome[bytes]:
     """Returns the structured answer of a finished run, from the file a judge wrote or from the envelope it printed."""
     match judge:
         case Judge.CODEX:
-            return answer.read_bytes()
+            return catch(Path.read_bytes, exception=OSError)(answer).map_error(partial(Fault.of, Reason.UNREADABLE, answer))
         case Judge.CLAUDE | Judge.AGY:
-            return bytes(msgspec.json.decode(printed, type=_Envelope).structured_output)
+            return (
+                catch(_ENVELOPE.decode, exception=msgspec.DecodeError)(printed)
+                .map(lambda envelope: bytes(envelope.structured_output))
+                .map_error(partial(Fault.of, Reason.INVALID, f"answer of {judge}"))
+            )
 
 
 async def asked[T: msgspec.Struct](judge: Judge, kit: Kit, stage: str, prompt: str, form: type[T], files: Mapping[str, Path], limiter: anyio.CapacityLimiter, /) -> Outcome[T]:
@@ -168,36 +174,37 @@ async def asked[T: msgspec.Struct](judge: Judge, kit: Kit, stage: str, prompt: s
     key = digest(judge, judge.model, prompt, schema(form), DOCUMENT.read_bytes())
     stored, room = kit.folder / "answers" / f"{judge}-{stage}-{key}.json", CACHE / "rounds" / f"{kit.digest}-{stage}"
     decode = catch(msgspec.json.Decoder(form).decode, exception=msgspec.DecodeError)
-    if not files:
-        return Error(Fault.of(Reason.ABSENT, kit.subject, member=f"pictures for the {stage} question"))
-    match catch(Path.read_bytes, exception=OSError)(stored):
-        case Ok(kept_answer):
-            return decode(kept_answer).map_error(partial(Fault.of, Reason.INVALID, stored))
-        case Error(_):
-            pass
-    room.mkdir(parents=True, exist_ok=True)
-    stored.parent.mkdir(exist_ok=True)
-    for name, source in {**files, DOCUMENT.name: Path(str(DOCUMENT))}.items():
-        (room / name).write_bytes(source.read_bytes())
-    (room / f"{form.__name__}.json").write_bytes(schema(form))
-    written = stored.with_suffix(".out")
-    line = command(judge, prompt, room / f"{form.__name__}.json", tuple(room / name for name in files), written)
-    async with limiter:
-        with anyio.move_on_after(PATIENCE) as scope:
-            run = await anyio.run_process(line, cwd=room, check=False, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    if scope.cancelled_caught:
-        return Error(Fault.of(Reason.FAILED, f"{judge} on {kit.subject}", f"no answer in {PATIENCE:.0f} s"))
-    if run.returncode:
-        return Error(Fault.of(Reason.FAILED, f"{judge} on {kit.subject}", run.stderr.decode(errors="replace")[-400:]))
-    found: Outcome[T] = (
-        catch(structured, exception=(msgspec.DecodeError, OSError))(judge, run.stdout, written).bind(decode).map_error(partial(Fault.of, Reason.INVALID, f"answer of {judge} on {kit.subject}"))
-    )
 
     def kept(answer: T, /) -> T:
         stored.write_bytes(msgspec.json.encode(answer))
         return answer
 
-    return found.map(kept)
+    async def answered() -> Outcome[T]:
+        room.mkdir(parents=True, exist_ok=True)
+        stored.parent.mkdir(exist_ok=True)
+        for name, source in {**files, DOCUMENT.name: Path(str(DOCUMENT))}.items():
+            (room / name).write_bytes(source.read_bytes())
+        (room / f"{form.__name__}.json").write_bytes(schema(form))
+        written = stored.with_suffix(".out")
+        line = command(judge, prompt, room / f"{form.__name__}.json", tuple(room / name for name in files), written)
+        async with limiter:
+            with anyio.move_on_after(PATIENCE):
+                run = await anyio.run_process(line, cwd=room, check=False, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                failed = Error(Fault.of(Reason.FAILED, f"{judge} on {kit.subject}", run.stderr.decode(errors="replace")[-400:]))
+                return (
+                    failed
+                    if run.returncode
+                    else structured(judge, run.stdout, written).bind(lambda raw: decode(raw).map_error(partial(Fault.of, Reason.INVALID, f"answer of {judge} on {kit.subject}"))).map(kept)
+                )
+        return Error(Fault.of(Reason.FAILED, f"{judge} on {kit.subject}", f"no answer in {PATIENCE:.0f} s"))
+
+    match catch(Path.read_bytes, exception=OSError)(stored), files:
+        case _, files if not files:
+            return Error(Fault.of(Reason.ABSENT, kit.subject, member=f"pictures for the {stage} question"))
+        case Ok(answer), _:
+            return decode(answer).map_error(partial(Fault.of, Reason.INVALID, stored))
+        case _:
+            return await answered()
 
 
 async def judged(judge: Judge, kit: Kit, limiter: anyio.CapacityLimiter, /) -> Judged:
@@ -261,7 +268,7 @@ def unreliable(pairs: tuple[Pair, ...], answers: tuple[Answer, ...], doubted: fr
     followed = sum(said[pair.file].real is said[pair.twin].real for pair in exchanged)
     missed = [pair.file for pair in pairs if pair.role is Role.BAD and (pair.file not in said or said[pair.file].real is pair.made or said[pair.file].seen is Seen.NOT_AT_ALL)]
     reasons = (
-        *(f"followed the side in {followed} of {len(exchanged)} exchanged pairs" for _ in range(bool(exchanged) and followed >= FOLLOWED * len(exchanged))),
+        *(f"followed the side in {followed} of {len(exchanged)} exchanged pairs" for _ in range(bool(exchanged) and 8 * followed >= 3 * len(exchanged))),
         *(f"saw a made half among two real pictures in {name}" for name in sorted(certain(pairs, answers) - doubted)),
         *(f"missed the bad picture in {name}" for name in missed),
         *(f"answered {len(said)} of {len(pairs)} pairs" for _ in range(len(said) < len(pairs))),

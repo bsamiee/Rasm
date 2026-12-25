@@ -199,13 +199,11 @@ auto workload_of(std::variant<id<MTLBuffer>, id<MTLTexture>> output, const std::
     return {.frames = inputs | std::views::transform([&](const Input& input) { return batch(std::invoke(frame, input)); }) | std::ranges::to<std::vector>(), .output = std::move(output)};
 }
 
-auto sampled_workload(
-    const test::metal::Compute_harness& harness, Extent extent, std::variant<id<MTLBuffer>, id<MTLTexture>> output, Filter_spec spec, std::invocable<id<MTLTexture>> auto frame)
+auto sampled_workload(const test::metal::Compute_harness& harness, Extent extent, std::variant<id<MTLBuffer>, id<MTLTexture>> output, Filter_spec spec, std::invocable<id<MTLTexture>> auto frame)
     -> std::expected<Gpu_workload, test::metal::Compute_error> {
     const auto make = [&](std::uint32_t index) { return image_of(harness, extent, index, spec.content, spec.alpha, spec.storage); };
-    return make(0U).and_then([&](id<MTLTexture> first) {
-        return make(1U).transform([&](id<MTLTexture> second) { return workload_of(std::move(output), std::array{first, second}, std::move(frame)); });
-    });
+    return make(0U).and_then(
+        [&](id<MTLTexture> first) { return make(1U).transform([&](id<MTLTexture> second) { return workload_of(std::move(output), std::array{first, second}, std::move(frame)); }); });
 }
 
 auto kernel(test::metal::Dispatch shape, Extent grid, id<MTLTexture> _Nonnull into, std::initializer_list<id<MTLTexture>> reading = {}, std::initializer_list<id<MTLBuffer>> buffers = {})

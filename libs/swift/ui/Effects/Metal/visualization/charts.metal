@@ -100,10 +100,9 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
     lane == 0U ? void(columns[group] = {float2(values[0], values[length - 1U]), extent, metal::saturate(energy / float(metal::max(1U, count))), count, length}) : void();
 }
 
-[[fragment]] auto series_line(const float4 position [[position]],
-    const device shader_series_column* const columns [[buffer(0)]],
-    constant shader_series_style& style [[buffer(1)]],
-    constant float4* const colors [[buffer(2)]]) -> float4 {
+[[fragment]] auto series_line(
+    const float4 position [[position]], const device shader_series_column* const columns [[buffer(0)]], constant shader_series_style& style [[buffer(1)]], constant float4* const colors [[buffer(2)]])
+    -> float4 {
     const float2 at = position.xy;
     const float pitch = style.viewport.x / float(style.columns);
     const float column = at.x / pitch;
@@ -145,8 +144,7 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
     return blend_normal_premul(style.fill_opacity > 0.0F ? filled() : float4(0.0F), premultiply(style.line, line));
 }
 
-[[fragment]] auto waveform_strip(
-    const float4 position [[position]], const device shader_series_column* const columns [[buffer(0)]], constant shader_waveform_style& style [[buffer(1)]]) -> float4 {
+[[fragment]] auto waveform_strip(const float4 position [[position]], const device shader_series_column* const columns [[buffer(0)]], constant shader_waveform_style& style [[buffer(1)]]) -> float4 {
     const float2 at = position.xy;
     const float pitch = style.viewport.x / float(style.columns);
     const uint index = metal::min(uint(at.x / pitch), style.columns - 1U);
@@ -227,7 +225,16 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
     const float strength = mark.opacity * shrunk * shrunk / (1.0F + style.crowding * neighbors);
     const float2 local = (2.0F * quad_corner(corner) - 1.0F) * (radius + 0.5F * style.outline_width + 1.0F);
     const float2 at = (mark.location - style.region.minimum) / style.region.extent * style.viewport;
-    return {clip_position(at + local, style.viewport), premultiply(palette[mark.category]) * strength, premultiply(style.outline) * strength, local, radius, radius * mark.corner, style.outline_width, mark.shape};
+    return {
+        clip_position(at + local, style.viewport),
+        premultiply(palette[mark.category]) * strength,
+        premultiply(style.outline) * strength,
+        local,
+        radius,
+        radius * mark.corner,
+        style.outline_width,
+        mark.shape
+    };
 }
 
 [[fragment]] auto scatter_marks(const Scatter_vertex input [[stage_in]]) -> float4 {

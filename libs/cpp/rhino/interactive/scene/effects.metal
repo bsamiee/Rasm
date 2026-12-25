@@ -144,10 +144,9 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     };
 }
 
-[[fragment]] auto stroke_fragment(const Stroke_fragment sample [[stage_in]],
-    constant Stroke_uniforms& uniforms [[buffer(0)]],
-    const device Gradient_stop* const stops [[buffer(1)]],
-    const device Dash_gap* const gaps [[buffer(2)]]) -> float4 {
+[[fragment]] auto stroke_fragment(
+    const Stroke_fragment sample [[stage_in]], constant Stroke_uniforms& uniforms [[buffer(0)]], const device Gradient_stop* const stops [[buffer(1)]], const device Dash_gap* const gaps [[buffer(2)]])
+    -> float4 {
     const float2 coverage = stroke_coverage(sample, uniforms, gaps);
     const auto graded = [&] { return sample_stops(stops, uniforms.stop_count, repeated_position(gradient_coordinate(uniforms.mode, stroke_coord(sample)), uniforms.repeat)); };
     return blend_normal_premul(uniforms.halo * coverage.y, coverage.x > 0.0F ? coverage.x * (uniforms.stop_count > 0U ? graded() : uniforms.color) : float4(0.0F));

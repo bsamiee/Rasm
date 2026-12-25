@@ -9,7 +9,13 @@ find_program(sed sed REQUIRED)
 function(target_metal_sources target)
     cmake_parse_arguments(PARSE_ARGN shader "" "" "SOURCES;INCLUDES;DEFINITIONS;DEPENDS")
     set(msl "${rasm-test-msl_SOURCE_DIR}")
-    set(language -std=c++2d -D__METAL_VERSION__=410 -DPARAMETERS -fdeclspec -w)
+    set(language
+        -std=c++2d
+        -D__METAL_VERSION__=410
+        -DPARAMETERS
+        -fdeclspec
+        -w
+    )
     list(TRANSFORM shader_INCLUDES PREPEND -I)
     list(TRANSFORM shader_DEFINITIONS PREPEND -D)
     foreach(source IN LISTS shader_SOURCES)

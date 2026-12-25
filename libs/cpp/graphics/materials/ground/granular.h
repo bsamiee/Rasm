@@ -1,11 +1,11 @@
 #pragma once
 
-#include "../../shading/primitives.h"
 #include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 #include "../aggregates/packing.h"
-#include "../structure/relief.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
+#include "../structure/relief.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -263,7 +263,8 @@ inline auto material_bed::formed(const Surface_state held, const Dual<2> rough) 
     const Dual<2> grains = rough * untouched * (relief * (1.0F - moisture));
     const Dual<2> formed = swells + trodden.rise + blown * safe_div(ripples.wavelength, ripples.index) + grains + held.surroundings.loose;
     return held
-        .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::moisture, &Surface_state::wear>(damp, 0U, porosity, metal::max(held.moisture, moisture), metal::max(held.wear, trodden.pressed.value))
+        .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::moisture, &Surface_state::wear>(
+            damp, 0U, porosity, metal::max(held.moisture, moisture), metal::max(held.wear, trodden.pressed.value))
         .raised(formed);
 }
 

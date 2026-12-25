@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../stage.h"
 #include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,10 +40,10 @@ typedef struct ROLE(wear, 0.3F) material_stain {
 
 #ifdef __METAL_VERSION__
 
-#include "../weathering/handling.h"
-#include "../structure/relief.h"
-#include "../../shading/strewing.h"
 #include "../../shading/pigment.h"
+#include "../../shading/strewing.h"
+#include "../structure/relief.h"
+#include "../weathering/handling.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,7 +51,8 @@ template <typename Absorption>
 static inline auto redyed(const Surface_state held, const Absorption absorption) -> Surface_state {
     const auto seen = [&](const float3 color) { return deep_reflectance(metal::max(absorption(absorption_ratio(color)), 0.0F), float3(1.0F)); };
     const auto toned = [&](const float4 color) { return float4(seen(color.rgb), color.a); };
-    return held.with<&Surface_state::surface>(with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::fuzz>(held.surface, toned(held.surface.base), toned(held.surface.subsurface), toned(held.surface.fuzz)));
+    return held.with<&Surface_state::surface>(with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::fuzz>(
+        held.surface, toned(held.surface.base), toned(held.surface.subsurface), toned(held.surface.fuzz)));
 }
 
 inline auto material_dye::operator()(const Surface_state held) const -> Surface_state {
@@ -76,9 +77,12 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
         const float inside = spill.radius * (1.0F + stray - metal::length(spill.local.value()));
         return sum + metal::smoothstep(-edge, edge, inside) * (strength + tide * metal::exp(-metal::max(inside, 0.0F) / rim));
     };
-    const float left = strewn<2>(Strewing{.size = 2.0F * size, .least = smallest, .spacing = spacing, .stray = raggedness}, held.stock, seed, 0.0F, spilled, [&](const float before, const float drawn, const Strewn_level level) {
-        return before + metal::mix(level.share * strength, drawn, level.seen);
-    });
+    const float left = strewn<2>(Strewing{.size = 2.0F * size, .least = smallest, .spacing = spacing, .stray = raggedness},
+        held.stock,
+        seed,
+        0.0F,
+        spilled,
+        [&](const float before, const float drawn, const Strewn_level level) { return before + metal::mix(level.share * strength, drawn, level.seen); });
     return redyed(held, [&](const float3 own) { return own + left * absorption_ratio(color); });
 }
 

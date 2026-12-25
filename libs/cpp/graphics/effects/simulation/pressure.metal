@@ -17,12 +17,16 @@ constant uint pressure_inverse [[function_constant(pressure_constant_inverse)]];
 
 struct Deep {
     template <metal::access Access>
-    using Cells = metal::texture3d<float, Access>;
+    struct Cells {
+        metal::texture3d<float, Access> held;
+    };
 };
 
 struct Flat {
     template <metal::access Access>
-    using Cells = metal::texture2d<float, Access>;
+    struct Cells {
+        metal::texture2d<float, Access> held;
+    };
 };
 
 namespace {
@@ -45,10 +49,14 @@ struct Layer {
 };
 
 template <metal::access Access>
-inline auto layered(const metal::texture3d<float, Access> cells) { return cells; }
+inline auto layered(const metal::texture3d<float, Access> cells) {
+    return cells;
+}
 
 template <metal::access Access>
-inline auto layered(const metal::texture2d<float, Access> cells) { return Layer<Access>{cells}; }
+inline auto layered(const metal::texture2d<float, Access> cells) {
+    return Layer<Access>{cells};
+}
 
 struct Conductance {
     Grid grid;
@@ -226,11 +234,11 @@ struct Row_bundle {
 // --- [MULTIGRID]
 
 template <typename Space>
-[[kernel]] void relax(typename Space::template Cells<metal::access::read_write> pressure [[texture(0)]],
-    const typename Space::template Cells<metal::access::read> source [[texture(1)]],
-    const typename Space::template Cells<metal::access::read> faces [[texture(2)]],
-    const typename Space::template Cells<metal::access::sample> coarse [[texture(3), function_constant(pressure_corrected)]],
-    const typename Space::template Cells<metal::access::read> drains [[texture(4)]],
+[[kernel]] void relax(decltype(Space::template Cells<metal::access::read_write>::held) pressure [[texture(0)]],
+    const decltype(Space::template Cells<metal::access::read>::held) source [[texture(1)]],
+    const decltype(Space::template Cells<metal::access::read>::held) faces [[texture(2)]],
+    const decltype(Space::template Cells<metal::access::sample>::held) coarse [[texture(3), function_constant(pressure_corrected)]],
+    const decltype(Space::template Cells<metal::access::read>::held) drains [[texture(4)]],
     constant pressure_sweep& sweep [[buffer(0)]]) {
     const uint3 index = grid_index();
     const auto stored = layered(pressure);
@@ -247,11 +255,11 @@ template <typename Space>
 }
 
 template <typename Space>
-[[kernel]] void restricted(typename Space::template Cells<metal::access::write> coarse [[texture(0)]],
-    const typename Space::template Cells<metal::access::read> pressure [[texture(1)]],
-    const typename Space::template Cells<metal::access::read> source [[texture(2)]],
-    const typename Space::template Cells<metal::access::read> faces [[texture(3)]],
-    const typename Space::template Cells<metal::access::read> drains [[texture(4)]],
+[[kernel]] void restricted(decltype(Space::template Cells<metal::access::write>::held) coarse [[texture(0)]],
+    const decltype(Space::template Cells<metal::access::read>::held) pressure [[texture(1)]],
+    const decltype(Space::template Cells<metal::access::read>::held) source [[texture(2)]],
+    const decltype(Space::template Cells<metal::access::read>::held) faces [[texture(3)]],
+    const decltype(Space::template Cells<metal::access::read>::held) drains [[texture(4)]],
     constant simulation_domain& domain [[buffer(0)]]) {
     const uint3 index = grid_index();
     const auto wanted = layered(source);
@@ -269,10 +277,10 @@ template <typename Space>
 }
 
 template <typename Space>
-[[kernel]] void coarsened(typename Space::template Cells<metal::access::write> coarse [[texture(0)]],
-    const typename Space::template Cells<metal::access::read> faces [[texture(1)]],
-    typename Space::template Cells<metal::access::write> pooled [[texture(2)]],
-    const typename Space::template Cells<metal::access::read> drains [[texture(3)]]) {
+[[kernel]] void coarsened(decltype(Space::template Cells<metal::access::write>::held) coarse [[texture(0)]],
+    const decltype(Space::template Cells<metal::access::read>::held) faces [[texture(1)]],
+    decltype(Space::template Cells<metal::access::write>::held) pooled [[texture(2)]],
+    const decltype(Space::template Cells<metal::access::read>::held) drains [[texture(3)]]) {
     const uint3 index = grid_index();
     const Blocks blocks = Blocks::between(layered(faces), layered(coarse));
     const auto opened = [&](const uint axis) { return block_mean<2U>(blocks.face(axis), index, [&](const uint3 at) { return layered(faces).read(at)[axis]; }); };
@@ -281,10 +289,10 @@ template <typename Space>
 }
 
 template <typename Space>
-[[kernel, required_threads_per_threadgroup(pressure_bottom_lanes, 1, 1)]] void settled(typename Space::template Cells<metal::access::write> pressure [[texture(0)]],
-    const typename Space::template Cells<metal::access::read> source [[texture(1)]],
-    const typename Space::template Cells<metal::access::read> faces [[texture(2)]],
-    const typename Space::template Cells<metal::access::read> drains [[texture(3)]],
+[[kernel, required_threads_per_threadgroup(pressure_bottom_lanes, 1, 1)]] void settled(decltype(Space::template Cells<metal::access::write>::held) pressure [[texture(0)]],
+    const decltype(Space::template Cells<metal::access::read>::held) source [[texture(1)]],
+    const decltype(Space::template Cells<metal::access::read>::held) faces [[texture(2)]],
+    const decltype(Space::template Cells<metal::access::read>::held) drains [[texture(3)]],
     constant pressure_bottom_solve& solve [[buffer(0)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint part [[simdgroup_index_in_threadgroup]],
@@ -297,7 +305,8 @@ template <typename Space>
     const Grid grid = Grid::of(solve.domain, layered(source));
     const uint3 size = uint3(grid.cells);
     const uint count = metal::min(size.x * size.y * size.z, uint(pressure_bottom_cells));
-    const auto cells = collected([&](const uint turn) { return Bottom_cell::of(grid, metal::min(lane + turn * pressure_bottom_lanes, count - 1U), source, faces, drains); }, metal::make_integer_sequence<uint, turns>{});
+    const auto cells = collected(
+        [&](const uint turn) { return Bottom_cell::of(grid, metal::min(lane + turn * pressure_bottom_lanes, count - 1U), source, faces, drains); }, metal::make_integer_sequence<uint, turns>{});
     const auto each_own = [&](const auto body) { each_share<turns>(count, worker, [&](const uint index) { body(index, cells[index / pressure_bottom_lanes]); }); };
     each_own([&](const uint index, const Bottom_cell) { values[index] = 0.0F; });
     const float3 own = fold_share<turns>(count, worker, float3(0.0F), [&](const uint index, const float3 summed) {
@@ -309,7 +318,8 @@ template <typename Space>
     const float surplus = metal::any(grid.open_below | grid.open_above) || total.z > 0.0F ? 0.0F : safe_div(total.x, total.y);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(Steps<2U * pressure_most_sweeps>(2U * solve.sweeps), [&](const uint pass) {
-        each_own([&](const uint index, const Bottom_cell cell) { cell.parity == (pass & 1U) ? void(values[index] = metal::mix(values[index], cell.balanced(values, surplus), solve.relaxation)) : void(); });
+        each_own(
+            [&](const uint index, const Bottom_cell cell) { cell.parity == (pass & 1U) ? void(values[index] = metal::mix(values[index], cell.balanced(values, surplus), solve.relaxation)) : void(); });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     });
     each_own([&](const uint index, const Bottom_cell) { layered(pressure).write(float4(values[index]), cell_of(index, size)); });

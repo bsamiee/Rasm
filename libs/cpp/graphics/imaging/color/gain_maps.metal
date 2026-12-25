@@ -15,9 +15,8 @@ constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::cl
     const uint2 pixel = grid_position();
     const float2 uv = shading::sample_position(pixel) / float2(texture_extent(output));
     const float3 luminance = settings.luminance;
-    const float4 gain = gain_encoded(standard.sample(picture_uv, uv), alternate.sample(picture_uv, uv), settings, [&](const float3 rgb) {
-        return metal::any(luminance != 0.0F) ? float3(metal::dot(rgb, luminance)) : rgb;
-    });
+    const float4 gain = gain_encoded(
+        standard.sample(picture_uv, uv), alternate.sample(picture_uv, uv), settings, [&](const float3 rgb) { return metal::any(luminance != 0.0F) ? float3(metal::dot(rgb, luminance)) : rgb; });
     output.write(gain, pixel);
 }
 

@@ -39,9 +39,11 @@ inline auto material_chips::operator()(const Surface_state held) const -> Surfac
     const float3 draw = normal_quantile(unit_draws(pcg(uint3(sample.element, 1U, 0U))));
     const float2 way = safe_normalize(sample.tangent);
     const float3 normal = metal::normalize(float3(tilt * draw.xy, 1.0F));
-    const Cloth_sample laid = Cloth_sample::lying(fiber, float3(color) * metal::exp(shade * draw.z), metal::normalize(float3(way, -metal::dot(way, normal.xy))), normal, 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
+    const Cloth_sample laid = Cloth_sample::lying(
+        fiber, float3(color) * metal::exp(shade * draw.z), metal::normalize(float3(way, -metal::dot(way, normal.xy))), normal, 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
     const Surface_state plate = (laid * metal::saturate(sample.coverage())).bedded(held);
-    return plate.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(roughened(plate.surface, sample.spread, held.stock), held.height + sample.height, held.coat + sample.height);
+    return plate.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(
+        roughened(plate.surface, sample.spread, held.stock), held.height + sample.height, held.coat + sample.height);
 }
 
 inline auto material_composite::operator()(const Surface_state held) const -> Surface_state {

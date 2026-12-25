@@ -114,14 +114,18 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
         return far < pixel ? outlined() : Litter_piece{};
     };
 
-    const auto gathered = [&](const float2 place) { return clumping / noise_deviation * (gradient_noise(float3(place / clump, 0.0F), branch(seed, 2U)) + 0.5F * gradient_noise(float3(3.0F * place / clump, 1.0F), branch(seed, 3U))); };
+    const auto gathered = [&](const float2 place) {
+        return clumping / noise_deviation * (gradient_noise(float3(place / clump, 0.0F), branch(seed, 2U)) + 0.5F * gradient_noise(float3(3.0F * place / clump, 1.0F), branch(seed, 3U)));
+    };
 
     const auto grown = [&](const Litter_heap heap, const Strewn<2> plant) {
         const uint4 words = pcg(plant.words + 1U);
         const float4 draw = unit_draws(words);
         const float2 center = at.point.xy - plant.local.value() * plant.radius;
         const bool standing = !clumped || normal_quantile(draw.x) < gathered(center);
-        const auto loose = [&] { return heap.with(piece(rotation(-direction - disorder * (2.0F * draw.y - 1.0F)) * plant.local * plant.radius + float2(plant.radius, 0.0F), 2.0F * plant.radius, words.w)); };
+        const auto loose = [&] {
+            return heap.with(piece(rotation(-direction - disorder * (2.0F * draw.y - 1.0F)) * plant.local * plant.radius + float2(plant.radius, 0.0F), 2.0F * plant.radius, words.w));
+        };
         const auto rooted = [&] {
             const auto local = rotation(-direction) * plant.local;
             const float first = metal::rint(turn(local[0], local[1]).value * float(blades) - 0.5F);
@@ -130,7 +134,10 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
                 const uint4 own = pcg(uint4(words.w, uint(order + int(blades)) % blades, 3U, 0U));
                 const float4 chance = unit_draws(own);
                 const float angle = math_tau * (float(order) + chance.x) / float(blades);
-                return metal::abs(angle) <= disorder + math_tau / float(blades) ? so.with(piece(rotation(-angle) * local * plant.radius + float2(0.0F, straying * plant.radius * (chance.z - 0.5F)), plant.radius * metal::mix(least, 1.0F, chance.y), own.w)) : so;
+                return metal::abs(angle) <= disorder + math_tau / float(blades)
+                           ? so.with(
+                                 piece(rotation(-angle) * local * plant.radius + float2(0.0F, straying * plant.radius * (chance.z - 0.5F)), plant.radius * metal::mix(least, 1.0F, chance.y), own.w))
+                           : so;
             });
         };
         return !standing ? heap : sprung ? rooted() : loose();
@@ -142,10 +149,14 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
             uint index;
         };
 
-        return kinds[fold(Steps<material_litter_kinds>(), Lot{0.0F, 0U}, [&](const uint index, const Lot so) {
-            const float total = so.total + kinds[index].share;
-            return Lot{total, metal::fract(draw * float(1U << (4U * index))) * total < kinds[index].share ? index : so.index};
-        }).index].body;
+        return kinds[fold(Steps<material_litter_kinds>(),
+                         Lot{0.0F, 0U},
+                         [&](const uint index, const Lot so) {
+                             const float total = so.total + kinds[index].share;
+                             return Lot{total, metal::fract(draw * float(1U << (4U * index))) * total < kinds[index].share ? index : so.index};
+                         })
+                         .index]
+            .body;
     };
 
     const auto strewn_over = [&] {
@@ -163,7 +174,9 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
                 const material_constituent tissue = mingled(matter(draw.x), matter(draw.y), withered);
                 const metal_surface_properties plain = retoned(surfaced(tissue), lognormal(variety, normal_quantile(draw.z)));
                 const float cover = laid.cover.value * coverage(ground.height - laid.rise).value * seen;
-                return ground.replaced(recolored(plain, metal::mix(plain.base.rgb, metal::sqrt(plain.base.rgb), pale * laid.vein)), cover, 1U).raised((laid.rise - ground.height) * cover).with<&Surface_state::element>(cover > 0.5F ? laid.name : ground.element);
+                return ground.replaced(recolored(plain, metal::mix(plain.base.rgb, metal::sqrt(plain.base.rgb), pale * laid.vein)), cover, 1U)
+                    .raised((laid.rise - ground.height) * cover)
+                    .with<&Surface_state::element>(cover > 0.5F ? laid.name : ground.element);
             };
             return laid.cover.value > 0.0F ? painted() : ground;
         };
@@ -181,7 +194,8 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
                 return Sum{so.color + float3(body.color) * kinds[index].share, so.roughness + body.roughness * kinds[index].share, so.weight + kinds[index].share};
             });
             const float open = 1.0F - shaded * metal::saturate(lift);
-            const auto mean = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(recolored(held.surface, safe_div(all.color, float3(all.weight)) * open), safe_div(all.roughness, all.weight), 1.0F);
+            const auto mean = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
+                recolored(held.surface, safe_div(all.color, float3(all.weight)) * open), safe_div(all.roughness, all.weight), 1.0F);
             const float steepness = (lift * lift + 16.0F / 3.0F * cup * cup) / 3.0F;
             return held.replaced(mean, hiding, 1U).raised(Dual<2>(0.5F * pile * hiding) + at.hidden(steepness * hiding));
         };

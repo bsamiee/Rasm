@@ -7,7 +7,7 @@ from math import cos, exp2, floor, pi, sin, tau
 from typing import Annotated, Final, override
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import ArrayLike, NDArray

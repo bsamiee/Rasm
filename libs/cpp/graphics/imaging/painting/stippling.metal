@@ -48,8 +48,7 @@ inline auto total(const device uint* const words) -> float { return float(words[
     static_cast<void>(dot < record.dots ? metal::atomic_fetch_max_explicit(state + record.pixel(pixel), record.claim(dot), metal::memory_order_relaxed) : 0U);
 }
 
-[[kernel]] void stipple_labels(
-    metal::texture2d<float, metal::access::write> labels [[texture(0)]], const constant Stippling& settings [[buffer(0)]], const device uint* const state [[buffer(2)]]) {
+[[kernel]] void stipple_labels(metal::texture2d<float, metal::access::write> labels [[texture(0)]], const constant Stippling& settings [[buffer(0)]], const device uint* const state [[buffer(2)]]) {
     const Stippling record = settings;
     const uint2 id = grid_position();
     labels.write(flood_label(int4(state[record.pixel(id)] == 0U ? int2(-1) : int2(id), -1, -1)), id);
@@ -91,7 +90,9 @@ inline auto total(const device uint* const words) -> float { return float(words[
         const float weight = total(sums + 4U);
         const auto displaced = [&] {
             const uint phase = pcg(uint3(cell, record.seed)).x % 8U;
-            return fold(Steps<8U>(), previous,
+            return fold(
+                Steps<8U>(),
+                previous,
                 [&](const uint step, const float2 held) {
                     const uint ring = (phase + step) % 8U;
                     const int place = int(ring + ring / 4U);

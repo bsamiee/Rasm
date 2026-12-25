@@ -238,7 +238,7 @@ struct RadialMenuOverlayView: View {
 
     @ContentBuilder private func symbol(_ icon: RadialIcon, side: CGFloat) -> some View {
         switch icon {
-        case .symbol(let name): Image(systemName: name).font(.system(size: side * configuration.glyphScaleRatio, weight: .semibold))
+        case .symbol(let name): Image(systemName: name).font(.system(size: side * configuration.glyphScaleRatio, weight: .semibold)).accessibilityHidden(true)
         case .region(let region):
             Canvas { context, size in
                 let stroke = theme.spacing.xxs / 2

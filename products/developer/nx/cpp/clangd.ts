@@ -67,9 +67,13 @@ const Clangd = Effect.fnUntraced(function* (root: string, configured: string = r
             framed('initialized', {}),
             framed('textDocument/didOpen', { textDocument: { uri, languageId, version: 1, text: source } }),
         ].join('');
-        const handle = yield* ChildProcess.make('nice', ['clangd', '--query-driver=/usr/bin/clang', '-j=1', '--background-index=false', '--log=error'], { cwd: root, stdin: Stream.concat(Stream.encodeText(Stream.make(opening)), Stream.never), stderr: 'ignore', extendEnv: true, forceKillAfter: '100 millis' }).pipe(
-            Effect.provide(ProcessInheritance.layer()),
-        );
+        const handle = yield* ChildProcess.make('nice', ['clangd', '--query-driver=/usr/bin/clang', '-j=1', '--background-index=false', '--pch-storage=memory', '--log=error'], {
+            cwd: root,
+            stdin: Stream.concat(Stream.encodeText(Stream.make(opening)), Stream.never),
+            stderr: 'ignore',
+            extendEnv: true,
+            forceKillAfter: '100 millis',
+        }).pipe(Effect.provide(ProcessInheritance.layer()));
         const { params } = yield* handle.stdout.pipe(
             Stream.decodeText,
             Stream.scan(

@@ -25,8 +25,6 @@ from rasm.records.faults import Outcome
 # --- [VALUES] ---------------------------------------------------------------------------
 
 RECORD: Final = Path("tests/libs/cpp/graphics/materials/grades.jsonl")
-ASKED_AT_ONCE: Final = 8
-DRAWN_AT_ONCE: Final = 16
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
@@ -49,7 +47,7 @@ async def graded(
     views: Annotated[tuple[View, ...], Parameter(consume_multiple=True)] = tuple(view for view in View if view.still),
     lights: Annotated[tuple[Light, ...], Parameter(consume_multiple=True)] = tuple(Light),
     resolution: int | None = None,
-    sandboxes: int = DRAWN_AT_ONCE,
+    sandboxes: int = 16,
     sets: Path | None = None,
     commit: str = "",
     seed: int = 0,
@@ -77,7 +75,7 @@ async def graded(
     """
     os.setpriority(os.PRIO_PROCESS, 0, 19)
     root, head = (await run_process(("git", "rev-parse", "--show-toplevel", "HEAD"))).stdout.decode().split()
-    book, asking, drawing = record or Path(root) / RECORD, {judge: CapacityLimiter(ASKED_AT_ONCE) for judge in Judge}, CapacityLimiter(sandboxes)
+    book, asking, drawing = record or Path(root) / RECORD, {judge: CapacityLimiter(8) for judge in Judge}, CapacityLimiter(sandboxes)
     known = {grade.subject: grade for grade in standing(book)}
 
     async def kit(subject: Subject, /) -> Outcome[Kit]:

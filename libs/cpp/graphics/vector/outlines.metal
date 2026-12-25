@@ -65,7 +65,8 @@ struct Tile_sink {
             const int exit = row >= last.y ? last.x : column_at(row + 1);
             return Walk{row, metal::max(metal::min(entry, exit), low.x), entry, exit};
         };
-        const Steps<3U * vector_grid_limit> cells(reach.x < high.x && rows.x <= rows.y ? 2U * uint(rows.y - rows.x + 1) + uint(metal::max(metal::min(reach.y, high.x - 1) - metal::max(reach.x, low.x) + 1, 0)) : 0U);
+        const Steps<3U * vector_grid_limit> cells(
+            reach.x < high.x && rows.x <= rows.y ? 2U * uint(rows.y - rows.x + 1) + uint(metal::max(metal::min(reach.y, high.x - 1) - metal::max(reach.x, low.x) + 1, 0)) : 0U);
         fold(
             cells,
             walked(rows.x, rows.x == first.y ? first.x : column_at(rows.x)),
@@ -74,7 +75,7 @@ struct Tile_sink {
                 const int most = metal::min(metal::max(at.entry, at.exit), high.x - 1);
                 const int inner = metal::max(at.entry + 1, low.x);
                 const auto turned = [&] { metal::atomic_fetch_add_explicit(&reinterpret_cast<device metal::atomic_int&>(tile(inner, at.row).backdrop), int(heading), metal::memory_order_relaxed); };
-                at.column == metal::max(least, low.x) && at.row > first.y && counting() && inner < high.x ? turned() : void();
+                at.column == metal::max(least, low.x) && at.row > first.y&& counting() && inner < high.x ? turned() : void();
                 at.column <= most ? record(at.column, at.row, arc, at.column > least ? crossing_at(at.column, at.row) : NAN) : void();
                 return at.column < most ? Walk{at.row, at.column + 1, at.entry, at.exit} : walked(at.row + 1, at.exit);
             },

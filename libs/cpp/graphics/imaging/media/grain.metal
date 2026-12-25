@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
 #include "graphics/imaging/media/grain.h"
+#include "graphics/shading/grid.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -18,4 +18,6 @@
     slow.write(float4(grain[2], 0.0F), at);
 }
 
-[[stitchable]] auto picture_grain(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 { return grained(color, position, parameters_of<Picture_grain>(step)); }
+[[stitchable]] auto picture_grain(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
+    return grained(color, position, parameters_of<Picture_grain>(step));
+}

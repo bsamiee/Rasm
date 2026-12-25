@@ -1,10 +1,10 @@
-#include "graphics/materials/program.h"
 #include "graphics/materials/ground/asphalt.h"
 #include "graphics/materials/ground/granular.h"
 #include "graphics/materials/ground/lava.h"
 #include "graphics/materials/ground/litter.h"
 #include "graphics/materials/ground/snow.h"
 #include "graphics/materials/ground/soil.h"
+#include "graphics/materials/program.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

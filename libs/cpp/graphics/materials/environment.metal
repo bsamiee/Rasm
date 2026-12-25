@@ -13,7 +13,14 @@ constexpr constant float map_reach = 2.0F;
 
 namespace {
 
-using namespace shading;
+using shading::basis;
+using shading::cap_direction;
+using shading::Environment;
+using shading::Microfacets;
+using shading::octahedral_direction;
+using shading::octahedral_wrapped;
+using shading::sample_position;
+using shading::studio_radiance;
 
 template <typename Radiance>
 auto weighed(const uint2 texel, const float2 size, const Radiance radiance) -> float4 {
@@ -30,9 +37,8 @@ auto weighed(const uint2 texel, const float2 size, const Radiance radiance) -> f
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void environment_map(metal::texture2d<float, metal::access::write> map [[texture(0)]],
-    const metal::texture2d<float, metal::access::sample> panorama [[texture(1)]],
-    constant metal_studio& studio [[buffer(0)]]) {
+[[kernel]] void environment_map(
+    metal::texture2d<float, metal::access::write> map [[texture(0)]], const metal::texture2d<float, metal::access::sample> panorama [[texture(1)]], constant metal_studio& studio [[buffer(0)]]) {
     constexpr metal::sampler around(metal::filter::linear, metal::s_address::repeat, metal::t_address::clamp_to_edge);
     const float tap = metal::sqrt(4.0F * M_PI_F) * map_reach / float(map_taps * map.get_width());
     const float level = metal::max(metal::log2(tap * float(panorama.get_height()) * M_1_PI_F), 0.0F);
@@ -43,9 +49,7 @@ auto weighed(const uint2 texel, const float2 size, const Radiance radiance) -> f
     map.write(weighed(grid_position(), float2(texture_extent(map)), seen), grid_position());
 }
 
-[[kernel]] void environment_filter(metal::texture2d<float, metal::access::write> filtered [[texture(0)]],
-    constant metal_environment& source [[buffer(0)]],
-    constant uint2& level [[buffer(1)]]) {
+[[kernel]] void environment_filter(metal::texture2d<float, metal::access::write> filtered [[texture(0)]], constant metal_environment& source [[buffer(0)]], constant uint2& level [[buffer(1)]]) {
     constexpr uint taps = 256U;
     constexpr float3 view(0.0F, 0.0F, 1.0F);
     const Environment environment{source};

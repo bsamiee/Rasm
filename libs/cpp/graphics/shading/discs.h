@@ -22,9 +22,7 @@ struct Disc_moments {
 
     auto covered() const -> Dual<2> { return {area, across(rate), metal::float2x2(0.0F), area * (1.0F - area)}; }
 
-    auto bowl() const -> Dual<2> {
-        return {area - second, across(-2.0F * first), metal::float2x2(0.0F), 0.0F, 4.0F * metal::max(second - metal::length_squared(first), 0.0F) * spread()};
-    }
+    auto bowl() const -> Dual<2> { return {area - second, across(-2.0F * first), metal::float2x2(0.0F), 0.0F, 4.0F * metal::max(second - metal::length_squared(first), 0.0F) * spread()}; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -45,7 +43,9 @@ static inline auto disc_moments(const float2 at, const float2 dx, const float2 d
         const float doubled = wedge(u, v);
         const float2 offset = doubled * (u + v) / 6.0F;
         const float area = 0.5F * doubled;
-        return Disc_moments{pixel, at * area + offset, float2(0.0F), area, metal::length_squared(at) * area + 2.0F * metal::dot(at, offset) + doubled * (metal::dot(u, u + v) + metal::length_squared(v)) / 12.0F};
+        return Disc_moments{
+            pixel, at * area + offset, float2(0.0F), area, metal::length_squared(at) * area + 2.0F * metal::dot(at, offset) + doubled * (metal::dot(u, u + v) + metal::length_squared(v)) / 12.0F
+        };
     };
     const auto arc = [&](const float2 a, const float2 b) {
         constexpr float narrow = 0.25F;
@@ -56,7 +56,7 @@ static inline auto disc_moments(const float2 at, const float2 dx, const float2 d
         const float squared = angle * angle;
         const float sine = metal::sin(angle);
         const float2 segment = metal::abs(angle) < narrow ? angle * squared * (float2(1.0F / 12.0F) - squared / float2(240.0F, 80.0F))
-                                                         : float2(0.5F * (angle - sine), 0.25F * angle - sine * (2.0F + metal::cos(angle)) / 12.0F);
+                                                          : float2(0.5F * (angle - sine), 0.25F * angle - sine * (2.0F + metal::cos(angle)) / 12.0F);
         return triangle(from - at, to - at) + Disc_moments{pixel, normal * metal::length_squared(normal) / 12.0F, -normal, segment.x, segment.y};
     };
     const auto walked = [&](const uint index, const Disc_moments sum) {

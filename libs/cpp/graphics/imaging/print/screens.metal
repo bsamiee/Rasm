@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
 #include "graphics/imaging/print/spot_colors.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/filter.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
 
 namespace {
@@ -63,23 +63,22 @@ inline auto row_rank(const Source orders, const uint2 position, const float leve
 
 // --- [THRESHOLD_TILES]
 
-[[kernel]] void screen_order(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> picture [[texture(1)]],
-    constant Print_screen& screen [[buffer(0)]]) {
+[[kernel]] void screen_order(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 cell = shading::sample_position(position) * float(screen.lattice.columns) / float2(texture_extent(output));
     const auto pictured = [&](const float2 at) {
         const float2 place = at / float2(screen.mark.size) + 0.5F;
         const bool inside = metal::all(place >= 0.0F && place <= 1.0F);
-        return inside ? straight_luma(sampled(picture, place * float2(texture_extent(picture)), {metal_sampling_code_linear, 1, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp})) : 1.0F + metal::length(at);
+        return inside ? straight_luma(sampled(picture, place * float2(texture_extent(picture)), {metal_sampling_code_linear, 1, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}))
+                      : 1.0F + metal::length(at);
     };
     const float order = metal::is_null_texture(picture) ? marks_order(screen, cell, [&](const float2 at) { return mark_growth(screen.mark, at); }) : marks_order(screen, cell, pictured);
     output.write(float4(order), position);
 }
 
-[[kernel]] void grain_rows(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> thresholds [[texture(1)]],
-    constant Print_screen& screen [[buffer(0)]]) {
+[[kernel]] void grain_rows(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> thresholds [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
     const Grain_passes passes = grain_passes(screen.grain);
     const auto threshold = [&](const int2 at) { return wrapped(thresholds, at).xx; };
@@ -87,9 +86,8 @@ inline auto row_rank(const Source orders, const uint2 position, const float leve
     output.write(float4(spread, 0.0F, 1.0F), position);
 }
 
-[[kernel]] void grain_order(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> rows [[texture(1)]],
-    constant Print_screen& screen [[buffer(0)]]) {
+[[kernel]] void grain_order(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> rows [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
     const Grain_passes passes = grain_passes(screen.grain);
     const float2 spread = spread_along([&](const int2 at) { return wrapped(rows, at).xy; }, position, float2(passes.shear, 1.0F), passes.column);
@@ -192,11 +190,13 @@ inline auto row_rank(const Source orders, const uint2 position, const float leve
         float4 share;
         float4 printed;
     };
+
     struct Carry {
         Trace last;
         Trace second;
         float4 third;
     };
+
     constexpr uint steps = uint(diffusion_tile_span) + 2U * (uint(diffusion_tile_rows) - 1U);
     const uint2 extent = texture_extent(output);
     const float2 ratio = float2(texture_extent(separation)) / float2(extent);
@@ -222,15 +222,18 @@ inline auto row_rank(const Source orders, const uint2 position, const float leve
     });
 }
 
-[[kernel]] void raster_marks(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> raster [[texture(1)]],
-    constant Print_raster& settings [[buffer(0)]]) {
+[[kernel]] void raster_marks(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> raster [[texture(1)]], constant Print_raster& settings [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 point = shading::sample_position(position) * settings.texel_size + float2(settings.corner);
     const float2 pitch = raster_pitch(settings);
     const float resolved = screen_resolved(settings.texel_size / metal::max(pitch.x, pitch.y));
     const auto edges = [&] { return marks_edge(settings, point, texture_extent(raster), [&](const uint2 at) { return raster.read(at); }) / settings.texel_size; };
     const float2 span = settings.texel_size / pitch;
-    const auto mean = [&] { return 0.5F - area_average(raster, point / pitch - float2(int2(settings.first_column, settings.first_row)), metal::select(float2(1.0F), metal::min(span, float(print_limit_footprint)), span > 1.0F)); };
+    const auto mean = [&] {
+        return 0.5F
+               - area_average(
+                   raster, point / pitch - float2(int2(settings.first_column, settings.first_row)), metal::select(float2(1.0F), metal::min(span, float(print_limit_footprint)), span > 1.0F));
+    };
     output.write(resolved < 1.0F ? resolved > 0.0F ? metal::mix(mean(), edges(), resolved) : mean() : edges(), position);
 }

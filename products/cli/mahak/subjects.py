@@ -53,8 +53,8 @@ FAMILIES: Final = resources.files(__name__.rpartition(".")[0]).joinpath("subject
 def subjects(token: str, /) -> Outcome[tuple[Subject, ...]]:
     """Decodes one word of the command line into the subjects it names.
 
-    A picture file is one subject and a folder of pictures each of them. A folder holding a base
-    color map is a set of maps. A JSON file is a list of rows, all of them or the one named after
+    A picture file is one subject and a folder of pictures each of them. A folder whose pictures
+    mostly name a kind of map is a set of maps. A JSON file is a list of rows, all of them or the one named after
     `#`, or one design document. A family or a row this product holds names its rows, and any
     other word is a chain of stages.
 
@@ -68,17 +68,15 @@ def subjects(token: str, /) -> Outcome[tuple[Subject, ...]]:
         return Picture(name=f"{file.parent.name}/{file.stem}", token=str(file), path=file)
 
     def listed(found: tuple[Material, ...] | Mapping[str, object], /) -> Outcome[tuple[Subject, ...]]:
-        match found:
-            case tuple(rows):
-                held = tuple(msgspec.structs.replace(row, name=f"{path.stem}/{row.name}", token=f"{place}#{row.name}") for row in rows if chosen in {"", row.name} and row.chain)
-                return Ok(held) if held else Error(Fault.of(Reason.ABSENT, path, member=chosen or "row with a chain"))
-            case _:
-                return Ok((Material(name=f"{path.parent.name}/{path.stem}", token=token, document=path),))
+        if isinstance(found, Mapping):
+            return Ok((Material(name=f"{path.parent.name}/{path.stem}", token=token, document=path),))
+        held = tuple(msgspec.structs.replace(row, name=f"{path.stem}/{row.name}", token=f"{place}#{row.name}") for row in found if chosen in {"", row.name} and row.chain is not None)
+        return Ok(held) if held else Error(Fault.of(Reason.ABSENT, path, member=chosen or "row with a chain"))
 
     match path:
         case folder if folder.is_dir():
             files = sorted(file for file in folder.iterdir() if file.suffix.lower() in PICTURES)
-            mapped = any(word in file.stem.casefold().replace(" ", "") for file in files for word in Map.BASE.words)
+            mapped = 2 * sum(any(word in file.stem.casefold().replace(" ", "") for kind in Map for word in kind.words) for file in files) > len(files)
             return Ok((Material(name=f"{folder.parent.name}/{folder.name}", token=token, maps=folder),) if mapped else tuple(map(pictured, files)))
         case file if file.is_file() and file.suffix.lower() in PICTURES:
             return Ok((pictured(file),))
@@ -94,7 +92,9 @@ def families() -> Mapping[str, tuple[Material, ...]]:
     """Reads the rows this product holds, one file a family, each row named by its family and its own name."""
     decode = msgspec.json.Decoder(tuple[Material, ...]).decode
     held = {file.name.partition(".")[0]: catch(decode, exception=msgspec.DecodeError)(file.read_bytes()) for file in FAMILIES.iterdir()}
-    return {family: tuple(msgspec.structs.replace(row, name=f"{family}/{row.name}", token=row.name) for row in rows.ok if row.chain) for family, rows in held.items() if isinstance(rows, Ok)}
+    return {
+        family: tuple(msgspec.structs.replace(row, name=f"{family}/{row.name}", token=row.name) for row in rows.ok if row.chain is not None) for family, rows in held.items() if isinstance(rows, Ok)
+    }
 
 
 def every(tokens: tuple[str, ...], /) -> Outcome[tuple[Subject, ...]]:

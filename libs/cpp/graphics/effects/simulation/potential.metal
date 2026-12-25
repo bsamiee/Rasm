@@ -4,8 +4,6 @@
 
 namespace {
 
-typedef metal::texture2d<float, metal::access::read> Picture;
-
 struct Border {
     float drain;
     float asked;
@@ -14,7 +12,7 @@ struct Border {
 
 struct Masked {
     potential_step step;
-    Picture mask;
+    metal::texture2d<float, metal::access::read> mask;
 
     auto placed(const int2 cell) const -> int2 {
         const int2 size(int(step.width), int(step.height));
@@ -30,7 +28,9 @@ struct Masked {
         return holds(cell) && covered(cell) >= least;
     }
 
-    auto channel(const Picture picture, const int2 cell) const -> float { return metal::is_null_texture(picture) ? 0.0F : picture.read(uint2(cell))[step.channel]; }
+    auto channel(const metal::texture2d<float, metal::access::read> picture, const int2 cell) const -> float {
+        return metal::is_null_texture(picture) ? 0.0F : picture.read(uint2(cell))[step.channel];
+    }
 };
 
 }
@@ -41,11 +41,11 @@ struct Masked {
     metal::texture2d<float, metal::access::write> faces [[texture(1)]],
     metal::texture2d<float, metal::access::write> drains [[texture(2)]],
     metal::texture2d<float, metal::access::write> solution [[texture(3)]],
-    const Picture source [[texture(4)]],
-    const Picture slopes [[texture(5)]],
-    const Picture guide [[texture(6)]],
-    const Picture mask [[texture(7)]],
-    const Picture held [[texture(8)]],
+    const metal::texture2d<float, metal::access::read> source [[texture(4)]],
+    const metal::texture2d<float, metal::access::read> slopes [[texture(5)]],
+    const metal::texture2d<float, metal::access::read> guide [[texture(6)]],
+    const metal::texture2d<float, metal::access::read> mask [[texture(7)]],
+    const metal::texture2d<float, metal::access::read> held [[texture(8)]],
     constant potential_step& step [[buffer(0)]]) {
     constexpr float neighbors = 4.0F;
     constexpr float half_cell = 2.0F;
@@ -85,9 +85,9 @@ struct Masked {
 }
 
 [[kernel]] void potential_compose(metal::texture2d<float, metal::access::write> result [[texture(0)]],
-    const metal::array<Picture, 4> channels [[texture(1)]],
-    const Picture mask [[texture(5)]],
-    const Picture held [[texture(6)]],
+    const metal::array<metal::texture2d<float, metal::access::read>, 4> channels [[texture(1)]],
+    const metal::texture2d<float, metal::access::read> mask [[texture(5)]],
+    const metal::texture2d<float, metal::access::read> held [[texture(6)]],
     constant potential_step& step [[buffer(0)]]) {
     const uint2 at = grid_position();
     const auto found = [&](const uint channel, const float absent) { return metal::is_null_texture(channels[channel]) ? absent : channels[channel].read(at).r; };

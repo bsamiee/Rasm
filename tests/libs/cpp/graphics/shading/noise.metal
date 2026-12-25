@@ -79,7 +79,9 @@ static_assert(sizeof(shading_cell_sample) == 16U && alignof(shading_cell_sample)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto cascade(const metal_fractal_code code, const float offset, const float gain, const float damping) -> Cascade { return {{.detail = 3.0F, .roughness = 0.5F, .lacunarity = 2.0F, .damping = damping, .turn = 0.6F}, {code, offset, gain}}; }
+static inline auto cascade(const metal_fractal_code code, const float offset, const float gain, const float damping) -> Cascade {
+    return {{.detail = 3.0F, .roughness = 0.5F, .lacunarity = 2.0F, .damping = damping, .turn = 0.6F}, {code, offset, gain}};
+}
 
 template <typename Then>
 static inline auto with_pattern(const shading_pattern_case pattern, const Then then) -> shading_pattern_sample {
@@ -186,7 +188,8 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
             return held + float2(drawn, drawn * drawn) / float(side * side);
         });
         const auto tiles = pattern.tiled(int2(period, 0));
-        return shading_pattern_sample{seen.value,
+        return shading_pattern_sample{
+            seen.value,
             seen.variance,
             packed_float2(level.slope),
             packed_float2(across(float2(1.0F, 0.0F)), across(float2(0.0F, 1.0F))),
@@ -195,11 +198,13 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
             sums.x,
             sums.y - sums.x * sums.x,
             tiles(point).value,
-            tiles(point + float2(-2 * period, 0)).value};
+            tiles(point + float2(-2 * period, 0)).value
+        };
     });
 }
 
-[[kernel]] void cell_probe(device shading_cell_sample* output [[buffer(0)]], const device packed_float2* points [[buffer(1)]], constant int& period [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+[[kernel]] void cell_probe(
+    device shading_cell_sample* output [[buffer(0)]], const device packed_float2* points [[buffer(1)]], constant int& period [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const Cells<> cells{{}, 1.0F, 0.0F};
     const float2 point = float2(points[index]);
     const auto found = [&](const float2 at) { return cells(placed(at).tiled(int2(period))); };

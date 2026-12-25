@@ -211,9 +211,7 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
     };
     const auto far = [&](const float width) {
         const float2 point = held.stock.point.xy + strayed;
-        const auto patterned = [&] {
-            return metal::mix(ground.interlacing(), pattern.interlacing(), motif.inside(point, width));
-        };
+        const auto patterned = [&] { return metal::mix(ground.interlacing(), pattern.interlacing(), motif.inside(point, width)); };
         const float3 laced = drawn ? patterned() : ground.interlacing();
         const float2 tops = back ? float2(1.0F - laced.x, laced.x) : float2(laced.x, 1.0F - laced.x);
         const float2 floats = tops / metal::max(0.5F * laced.yz, 1.0F / float(material_float_yarns));

@@ -9,17 +9,17 @@ enum { metal_spectral_most_wavelengths = 256, metal_spectral_most_bundles = 256,
 
 #ifdef __METAL_VERSION__
 #define SPECTRUM \
-    auto operator()(const Wavelengths at) const -> float4; \
+    auto operator()(const Wavelengths at) const->float4; \
     auto operator()(const Wavelengths at) const constant->float4 { \
         const auto held = *this; \
         return held(at); \
     }
 #define SPECTRAL_TABLE \
-    auto operator()(const Wavelengths at) const -> float4; \
+    auto operator()(const Wavelengths at) const->float4; \
     auto operator()(const Wavelengths at) const constant->float4;
 #define SPECTRAL_SAMPLES \
     auto bundles() const -> uint; \
-    auto operator()(const uint bundle) const -> Spectral_sample;
+    auto operator()(const uint bundle) const->Spectral_sample;
 #else
 #define SPECTRUM
 #define SPECTRAL_TABLE
@@ -120,7 +120,7 @@ typedef struct metal_spectral_quadrature {
 // --- [EMITTERS]
 
 typedef struct metal_thermal_emitter {
-    float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 1.0E+5F, "Temperature of the glowing matter") USUAL(800.0F, 1.2E+4F);
+    float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 1.0e+5F, "Temperature of the glowing matter") USUAL(800.0F, 1.2e+4F);
     float optical_depth PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Absorption along the view at 0.55 um. 100 is a blackbody") USUAL(0.01F, 10.0F);
     float absorption_exponent PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Power of wavelength by which absorption falls, 0 for a gray body") USUAL(1.0F, 1.6F);
     SPECTRUM
@@ -128,7 +128,7 @@ typedef struct metal_thermal_emitter {
 
 typedef struct metal_daylight {
     float temperature PARAMETER(parameter_unit_kelvin, 4000.0F, 25000.0F, "Correlated color temperature of the CIE D series");
-    float luminance PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, 2.0E+9F, "Luminance under the CIE 1931 observer");
+    float luminance PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, 2.0e+9F, "Luminance under the CIE 1931 observer");
     SPECTRUM
 } metal_daylight;
 
@@ -136,7 +136,7 @@ typedef struct metal_line_spectrum {
     packed_float4 lengths MEANING("Wavelengths of the lines in um, 0 for an unused place")[4];
     packed_float4 radiances MEANING("Radiance of each line in W/(m2 sr) from levels all equally filled")[4];
     packed_float4 energies MEANING("Energy in eV of the level each line leaves, above the lowest of them. 0 keeps the radiance as stated")[4];
-    float temperature PARAMETER(parameter_unit_kelvin, 300.0F, 1.0E+5F, "Temperature that fills the levels") USUAL(1800.0F, 1.2E+4F);
+    float temperature PARAMETER(parameter_unit_kelvin, 300.0F, 1.0e+5F, "Temperature that fills the levels") USUAL(1800.0F, 1.2e+4F);
     SPECTRAL_SAMPLES
 } metal_line_spectrum;
 
@@ -156,7 +156,7 @@ typedef struct metal_color_spectrum {
 
 typedef struct metal_dye {
     metal_color_spectrum color MEANING("Light passed by one depth of the dyed matter");
-    float depth PARAMETER(parameter_unit_meter, 1.0E-7F, 100.0F, "Thickness that passes the color") USUAL(1.0E-5F, 0.1F);
+    float depth PARAMETER(parameter_unit_meter, 1.0e-7F, 100.0F, "Thickness that passes the color") USUAL(1.0e-5F, 0.1F);
     SPECTRUM
 } metal_dye;
 
@@ -213,12 +213,110 @@ static_assert(sizeof(metal_film_layer) == 16U && sizeof(metal_grating) == 12U);
 
 #if __STDC_HOSTED__ || defined(__METAL_VERSION__)
 
-PRESET metal_spectral_observer cie_1931_observer = {.shortest = 0.38F, .interval = 0.005F, .matching = {{0.001368F, 3.9E-05F, 0.006450001F}, {0.002236F, 6.4E-05F, 0.01054999F}, {0.004243F, 0.00012F, 0.02005001F}, {0.00765F, 0.000217F, 0.03621F}, {0.01431F, 0.000396F, 0.06785001F}, {0.02319F, 0.00064F, 0.1102F}, {0.04351F, 0.00121F, 0.2074F}, {0.07763F, 0.00218F, 0.3713F}, {0.13438F, 0.004F, 0.6456F}, {0.21477F, 0.0073F, 1.03905F}, {0.2839F, 0.0116F, 1.3856F}, {0.3285F, 0.01684F, 1.62296F}, {0.34828F, 0.023F, 1.74706F}, {0.34806F, 0.0298F, 1.7826F}, {0.3362F, 0.038F, 1.77211F}, {0.3187F, 0.048F, 1.7441F}, {0.2908F, 0.06F, 1.6692F}, {0.2511F, 0.0739F, 1.5281F}, {0.19536F, 0.09098F, 1.28764F}, {0.1421F, 0.1126F, 1.0419F}, {0.09564F, 0.13902F, 0.8129501F}, {0.05795001F, 0.1693F, 0.6162F}, {0.03201F, 0.20802F, 0.46518F}, {0.0147F, 0.2586F, 0.3533F}, {0.0049F, 0.323F, 0.272F}, {0.0024F, 0.4073F, 0.2123F}, {0.0093F, 0.503F, 0.1582F}, {0.0291F, 0.6082F, 0.1117F}, {0.06327F, 0.71F, 0.07824999F}, {0.1096F, 0.7932F, 0.05725001F}, {0.1655F, 0.862F, 0.04216F}, {0.2257499F, 0.9148501F, 0.02984F}, {0.2904F, 0.954F, 0.0203F}, {0.3597F, 0.9803F, 0.0134F}, {0.4334499F, 0.9949501F, 0.008749999F}, {0.5120501F, 1.0F, 0.005749999F}, {0.5945F, 0.995F, 0.0039F}, {0.6784F, 0.9786F, 0.002749999F}, {0.7621F, 0.952F, 0.0021F}, {0.8425F, 0.9154F, 0.0018F}, {0.9163F, 0.87F, 0.001650001F}, {0.9786F, 0.8163F, 0.0014F}, {1.0263F, 0.757F, 0.0011F}, {1.0567F, 0.6949F, 0.001F}, {1.0622F, 0.631F, 0.0008F}, {1.0456F, 0.5668F, 0.0006F}, {1.0026F, 0.503F, 0.00034F}, {0.9384F, 0.4412F, 0.00024F}, {0.8544499F, 0.381F, 0.00019F}, {0.7514F, 0.321F, 0.0001F}, {0.6424F, 0.265F, 4.999999E-05F}, {0.5419F, 0.217F, 3E-05F}, {0.4479F, 0.175F, 2E-05F}, {0.3608F, 0.1382F, 1E-05F}, {0.2835F, 0.107F, 0.0F}, {0.2187F, 0.0816F, 0.0F}, {0.1649F, 0.061F, 0.0F}, {0.1212F, 0.04458F, 0.0F}, {0.0874F, 0.032F, 0.0F}, {0.0636F, 0.0232F, 0.0F}, {0.04677F, 0.017F, 0.0F}, {0.0329F, 0.01192F, 0.0F}, {0.0227F, 0.00821F, 0.0F}, {0.01584F, 0.005723F, 0.0F}, {0.01135916F, 0.004102F, 0.0F}, {0.008110916F, 0.002929F, 0.0F}, {0.005790346F, 0.002091F, 0.0F}, {0.004109457F, 0.001484F, 0.0F}, {0.002899327F, 0.001047F, 0.0F}, {0.00204919F, 0.00074F, 0.0F}, {0.001439971F, 0.00052F, 0.0F}, {0.0009999493F, 0.0003611F, 0.0F}, {0.0006900786F, 0.0002492F, 0.0F}, {0.0004760213F, 0.0001719F, 0.0F}, {0.0003323011F, 0.00012F, 0.0F}, {0.0002348261F, 8.48E-05F, 0.0F}, {0.0001661505F, 6E-05F, 0.0F}, {0.000117413F, 4.24E-05F, 0.0F}, {8.307527E-05F, 3E-05F, 0.0F}, {5.870652E-05F, 2.12E-05F, 0.0F}, {4.150994E-05F, 1.499E-05F, 0.0F}}};
+PRESET metal_spectral_observer cie_1931_observer = {
+    .shortest = 0.38F,
+    .interval = 0.005F,
+    .matching = {
+        {0.001368F, 3.9e-05F, 0.006450001F},
+        {0.002236F, 6.4e-05F, 0.01054999F},
+        {0.004243F, 0.00012F, 0.02005001F},
+        {0.00765F, 0.000217F, 0.03621F},
+        {0.01431F, 0.000396F, 0.06785001F},
+        {0.02319F, 0.00064F, 0.1102F},
+        {0.04351F, 0.00121F, 0.2074F},
+        {0.07763F, 0.00218F, 0.3713F},
+        {0.13438F, 0.004F, 0.6456F},
+        {0.21477F, 0.0073F, 1.03905F},
+        {0.2839F, 0.0116F, 1.3856F},
+        {0.3285F, 0.01684F, 1.62296F},
+        {0.34828F, 0.023F, 1.74706F},
+        {0.34806F, 0.0298F, 1.7826F},
+        {0.3362F, 0.038F, 1.77211F},
+        {0.3187F, 0.048F, 1.7441F},
+        {0.2908F, 0.06F, 1.6692F},
+        {0.2511F, 0.0739F, 1.5281F},
+        {0.19536F, 0.09098F, 1.28764F},
+        {0.1421F, 0.1126F, 1.0419F},
+        {0.09564F, 0.13902F, 0.8129501F},
+        {0.05795001F, 0.1693F, 0.6162F},
+        {0.03201F, 0.20802F, 0.46518F},
+        {0.0147F, 0.2586F, 0.3533F},
+        {0.0049F, 0.323F, 0.272F},
+        {0.0024F, 0.4073F, 0.2123F},
+        {0.0093F, 0.503F, 0.1582F},
+        {0.0291F, 0.6082F, 0.1117F},
+        {0.06327F, 0.71F, 0.07824999F},
+        {0.1096F, 0.7932F, 0.05725001F},
+        {0.1655F, 0.862F, 0.04216F},
+        {0.2257499F, 0.9148501F, 0.02984F},
+        {0.2904F, 0.954F, 0.0203F},
+        {0.3597F, 0.9803F, 0.0134F},
+        {0.4334499F, 0.9949501F, 0.008749999F},
+        {0.5120501F, 1.0F, 0.005749999F},
+        {0.5945F, 0.995F, 0.0039F},
+        {0.6784F, 0.9786F, 0.002749999F},
+        {0.7621F, 0.952F, 0.0021F},
+        {0.8425F, 0.9154F, 0.0018F},
+        {0.9163F, 0.87F, 0.001650001F},
+        {0.9786F, 0.8163F, 0.0014F},
+        {1.0263F, 0.757F, 0.0011F},
+        {1.0567F, 0.6949F, 0.001F},
+        {1.0622F, 0.631F, 0.0008F},
+        {1.0456F, 0.5668F, 0.0006F},
+        {1.0026F, 0.503F, 0.00034F},
+        {0.9384F, 0.4412F, 0.00024F},
+        {0.8544499F, 0.381F, 0.00019F},
+        {0.7514F, 0.321F, 0.0001F},
+        {0.6424F, 0.265F, 4.999999e-05F},
+        {0.5419F, 0.217F, 3e-05F},
+        {0.4479F, 0.175F, 2e-05F},
+        {0.3608F, 0.1382F, 1e-05F},
+        {0.2835F, 0.107F, 0.0F},
+        {0.2187F, 0.0816F, 0.0F},
+        {0.1649F, 0.061F, 0.0F},
+        {0.1212F, 0.04458F, 0.0F},
+        {0.0874F, 0.032F, 0.0F},
+        {0.0636F, 0.0232F, 0.0F},
+        {0.04677F, 0.017F, 0.0F},
+        {0.0329F, 0.01192F, 0.0F},
+        {0.0227F, 0.00821F, 0.0F},
+        {0.01584F, 0.005723F, 0.0F},
+        {0.01135916F, 0.004102F, 0.0F},
+        {0.008110916F, 0.002929F, 0.0F},
+        {0.005790346F, 0.002091F, 0.0F},
+        {0.004109457F, 0.001484F, 0.0F},
+        {0.002899327F, 0.001047F, 0.0F},
+        {0.00204919F, 0.00074F, 0.0F},
+        {0.001439971F, 0.00052F, 0.0F},
+        {0.0009999493F, 0.0003611F, 0.0F},
+        {0.0006900786F, 0.0002492F, 0.0F},
+        {0.0004760213F, 0.0001719F, 0.0F},
+        {0.0003323011F, 0.00012F, 0.0F},
+        {0.0002348261F, 8.48e-05F, 0.0F},
+        {0.0001661505F, 6e-05F, 0.0F},
+        {0.000117413F, 4.24e-05F, 0.0F},
+        {8.307527e-05F, 3e-05F, 0.0F},
+        {5.870652e-05F, 2.12e-05F, 0.0F},
+        {4.150994e-05F, 1.499e-05F, 0.0F}
+    }
+};
 
-PRESET metal_working_gamut rec709_gamut = {.to_xyz = {.c0 = {0.412390799F, 0.212639006F, 0.0193308187F}, .c1 = {0.357584339F, 0.715168679F, 0.11919478F}, .c2 = {0.180480788F, 0.0721923154F, 0.950532152F}}, .from_xyz = {.c0 = {3.24096994F, -0.969243636F, 0.0556300797F}, .c1 = {-1.53738318F, 1.8759675F, -0.203976959F}, .c2 = {-0.49861076F, 0.0415550574F, 1.05697151F}}};
-PRESET metal_working_gamut display_p3_gamut = {.to_xyz = {.c0 = {0.486570949F, 0.228974564F, -3.97207552E-17F}, .c1 = {0.265667693F, 0.691738522F, 0.0451133819F}, .c2 = {0.198217285F, 0.0792869141F, 1.04394437F}}, .from_xyz = {.c0 = {2.49349691F, -0.82948897F, 0.0358458302F}, .c1 = {-0.931383618F, 1.76266406F, -0.0761723893F}, .c2 = {-0.402710784F, 0.0236246858F, 0.956884524F}}};
-PRESET metal_working_gamut rec2020_gamut = {.to_xyz = {.c0 = {0.636958048F, 0.262700212F, 4.99410657E-17F}, .c1 = {0.144616904F, 0.677998072F, 0.028072693F}, .c2 = {0.168880975F, 0.0593017165F, 1.06098506F}}, .from_xyz = {.c0 = {1.71665119F, -0.666684352F, 0.0176398574F}, .c1 = {-0.355670784F, 1.61648124F, -0.0427706133F}, .c2 = {-0.253366281F, 0.0157685458F, 0.942103121F}}};
-PRESET metal_working_gamut acescg_gamut = {.to_xyz = {.c0 = {0.652237542F, 0.26767218F, -0.00538181577F}, .c1 = {0.128236136F, 0.674339989F, 0.00136906021F}, .c2 = {0.169982249F, 0.0579878311F, 1.09307051F}}, .from_xyz = {.c0 = {1.66058533F, -0.659926063F, 0.00900256914F}, .c1 = {-0.315295561F, 1.60839147F, -0.00356687639F}, .c2 = {-0.241509328F, 0.0172985947F, 0.913643313F}}};
+PRESET metal_working_gamut rec709_gamut = {
+    .to_xyz = {.c0 = {0.412390799F, 0.212639006F, 0.0193308187F}, .c1 = {0.357584339F, 0.715168679F, 0.11919478F}, .c2 = {0.180480788F, 0.0721923154F, 0.950532152F}},
+    .from_xyz = {.c0 = {3.24096994F, -0.969243636F, 0.0556300797F}, .c1 = {-1.53738318F, 1.8759675F, -0.203976959F}, .c2 = {-0.49861076F, 0.0415550574F, 1.05697151F}}
+};
+PRESET metal_working_gamut display_p3_gamut = {
+    .to_xyz = {.c0 = {0.486570949F, 0.228974564F, -3.97207552e-17F}, .c1 = {0.265667693F, 0.691738522F, 0.0451133819F}, .c2 = {0.198217285F, 0.0792869141F, 1.04394437F}},
+    .from_xyz = {.c0 = {2.49349691F, -0.82948897F, 0.0358458302F}, .c1 = {-0.931383618F, 1.76266406F, -0.0761723893F}, .c2 = {-0.402710784F, 0.0236246858F, 0.956884524F}}
+};
+PRESET metal_working_gamut rec2020_gamut = {
+    .to_xyz = {.c0 = {0.636958048F, 0.262700212F, 4.99410657e-17F}, .c1 = {0.144616904F, 0.677998072F, 0.028072693F}, .c2 = {0.168880975F, 0.0593017165F, 1.06098506F}},
+    .from_xyz = {.c0 = {1.71665119F, -0.666684352F, 0.0176398574F}, .c1 = {-0.355670784F, 1.61648124F, -0.0427706133F}, .c2 = {-0.253366281F, 0.0157685458F, 0.942103121F}}
+};
+PRESET metal_working_gamut acescg_gamut = {
+    .to_xyz = {.c0 = {0.652237542F, 0.26767218F, -0.00538181577F}, .c1 = {0.128236136F, 0.674339989F, 0.00136906021F}, .c2 = {0.169982249F, 0.0579878311F, 1.09307051F}},
+    .from_xyz = {.c0 = {1.66058533F, -0.659926063F, 0.00900256914F}, .c1 = {-0.315295561F, 1.60839147F, -0.00356687639F}, .c2 = {-0.241509328F, 0.0172985947F, 0.913643313F}}
+};
 
 PRESET metal_spectral_quadrature visible_light = {.shortest = 0.4F, .longest = 0.7F, .count = 16U, .offset = 0.5F, .averaging = 1.0F};
 PRESET metal_spectral_quadrature glowing_light = {.shortest = 0.4F, .longest = 0.76F, .count = 16U, .offset = 0.5F, .averaging = 1.0F};
@@ -229,16 +327,100 @@ PRESET metal_daylight illuminant_d65 = {.temperature = 6504.0F, .luminance = 1.0
 #ifdef __METAL_VERSION__
 
 constexpr constant float luminous_efficacy = 683.002F;
-constexpr constant float2 planck_radiation(1.191042972E+8F, 14387.76877F);
-constexpr constant float boltzmann_constant = 8.617333262E-5F;
+constexpr constant float2 planck_radiation(1.191042972e+8F, 14387.76877F);
+constexpr constant float boltzmann_constant = 8.617333262e-5F;
 constexpr constant float photopic_wavelength = 0.55F;
 constexpr constant float3 fraunhofer_wavelengths(0.6562725F, 0.5875618F, 0.4861327F);
 constexpr constant float color_span = 0.1F;
 constexpr constant float lobe_reach = 3.0F;
 constexpr constant float3 daylight_luminosity(10.67666F, 0.1930196F, 0.07642117F);
 constexpr constant float2 daylight_grid(0.38F, 0.01F);
-constexpr constant packed_float3 daylight_components[] = {packed_float3(63.4F, 38.5F, 3.0F), packed_float3(65.8F, 35.0F, 1.2F), packed_float3(94.8F, 43.4F, -1.1F), packed_float3(104.8F, 46.3F, -0.5F), packed_float3(105.9F, 43.9F, -0.7F), packed_float3(96.8F, 37.1F, -1.2F), packed_float3(113.9F, 36.7F, -2.6F), packed_float3(125.6F, 35.9F, -2.9F), packed_float3(125.5F, 32.6F, -2.8F), packed_float3(121.3F, 27.9F, -2.6F), packed_float3(121.3F, 24.3F, -2.6F), packed_float3(113.5F, 20.1F, -1.8F), packed_float3(113.1F, 16.2F, -1.5F), packed_float3(110.8F, 13.2F, -1.3F), packed_float3(106.5F, 8.6F, -1.2F), packed_float3(108.8F, 6.1F, -1.0F), packed_float3(105.3F, 4.2F, -0.5F), packed_float3(104.4F, 1.9F, -0.3F), packed_float3(100.0F, 0.0F, 0.0F), packed_float3(96.0F, -1.6F, 0.2F), packed_float3(95.1F, -3.5F, 0.5F), packed_float3(89.1F, -3.5F, 2.1F), packed_float3(90.5F, -5.8F, 3.2F), packed_float3(90.3F, -7.2F, 4.1F), packed_float3(88.4F, -8.6F, 4.7F), packed_float3(84.0F, -9.5F, 5.1F), packed_float3(85.1F, -10.9F, 6.7F), packed_float3(81.9F, -10.7F, 7.3F), packed_float3(82.6F, -12.0F, 8.6F), packed_float3(84.9F, -14.0F, 9.8F), packed_float3(81.3F, -13.6F, 10.2F), packed_float3(71.9F, -12.0F, 8.3F), packed_float3(74.3F, -13.3F, 9.6F), packed_float3(76.4F, -12.9F, 8.5F), packed_float3(63.3F, -10.6F, 7.0F), packed_float3(71.7F, -11.6F, 7.6F), packed_float3(77.0F, -12.2F, 8.0F), packed_float3(65.2F, -10.2F, 6.7F), packed_float3(47.7F, -7.8F, 5.2F), packed_float3(68.6F, -11.2F, 7.4F), packed_float3(65.0F, -10.4F, 6.8F)};
-constexpr constant packed_float3 primary_spectra[] = {packed_float3(0.26293F, 0.0F, 0.73707F), packed_float3(0.22034F, 0.0F, 0.77966F), packed_float3(0.17777F, 0.0F, 0.82223F), packed_float3(0.13532F, 0.0F, 0.86468F), packed_float3(0.09339F, 0.0F, 0.90661F), packed_float3(0.0534F, 0.0F, 0.9466F), packed_float3(0.01949F, 0.0F, 0.98051F), packed_float3(0.0F, 0.0F, 1.0F), packed_float3(0.0F, 0.01176F, 0.98824F), packed_float3(0.0F, 0.10479F, 0.89521F), packed_float3(0.0F, 0.2815F, 0.7185F), packed_float3(0.0F, 0.50595F, 0.49405F), packed_float3(0.0F, 0.72663F, 0.27337F), packed_float3(0.0F, 0.8955F, 0.1045F), packed_float3(0.0F, 0.98412F, 0.01588F), packed_float3(0.0F, 1.0F, 0.0F), packed_float3(0.0F, 1.0F, 0.0F), packed_float3(0.0F, 1.0F, 0.0F), packed_float3(0.0F, 0.99505F, 0.00495F), packed_float3(0.03781F, 0.92651F, 0.03568F), packed_float3(0.20312F, 0.74779F, 0.04909F), packed_float3(0.46435F, 0.49684F, 0.03881F), packed_float3(0.7328F, 0.24921F, 0.01799F), packed_float3(0.92337F, 0.07384F, 0.00279F), packed_float3(1.0F, 0.0F, 0.0F), packed_float3(1.0F, 0.0F, 0.0F), packed_float3(1.0F, 0.0F, 0.0F), packed_float3(1.0F, 0.0F, 0.0F), packed_float3(1.0F, 0.0F, 0.0F), packed_float3(1.0F, 0.0F, 0.0F), packed_float3(1.0F, 0.0F, 0.0F), packed_float3(1.0F, 0.0F, 0.0F), packed_float3(1.0F, 0.0F, 0.0F), packed_float3(1.0F, 0.0F, 0.0F), packed_float3(1.0F, 0.0F, 0.0F), packed_float3(1.0F, 0.0F, 0.0F), packed_float3(1.0F, 0.0F, 0.0F), packed_float3(1.0F, 0.0F, 0.0F), packed_float3(0.99999F, 0.0F, 1E-05F), packed_float3(0.99997F, 1E-05F, 2E-05F), packed_float3(0.99996F, 2E-05F, 2E-05F)};
+constexpr constant packed_float3 daylight_components[] = {
+    packed_float3(63.4F, 38.5F, 3.0F),
+    packed_float3(65.8F, 35.0F, 1.2F),
+    packed_float3(94.8F, 43.4F, -1.1F),
+    packed_float3(104.8F, 46.3F, -0.5F),
+    packed_float3(105.9F, 43.9F, -0.7F),
+    packed_float3(96.8F, 37.1F, -1.2F),
+    packed_float3(113.9F, 36.7F, -2.6F),
+    packed_float3(125.6F, 35.9F, -2.9F),
+    packed_float3(125.5F, 32.6F, -2.8F),
+    packed_float3(121.3F, 27.9F, -2.6F),
+    packed_float3(121.3F, 24.3F, -2.6F),
+    packed_float3(113.5F, 20.1F, -1.8F),
+    packed_float3(113.1F, 16.2F, -1.5F),
+    packed_float3(110.8F, 13.2F, -1.3F),
+    packed_float3(106.5F, 8.6F, -1.2F),
+    packed_float3(108.8F, 6.1F, -1.0F),
+    packed_float3(105.3F, 4.2F, -0.5F),
+    packed_float3(104.4F, 1.9F, -0.3F),
+    packed_float3(100.0F, 0.0F, 0.0F),
+    packed_float3(96.0F, -1.6F, 0.2F),
+    packed_float3(95.1F, -3.5F, 0.5F),
+    packed_float3(89.1F, -3.5F, 2.1F),
+    packed_float3(90.5F, -5.8F, 3.2F),
+    packed_float3(90.3F, -7.2F, 4.1F),
+    packed_float3(88.4F, -8.6F, 4.7F),
+    packed_float3(84.0F, -9.5F, 5.1F),
+    packed_float3(85.1F, -10.9F, 6.7F),
+    packed_float3(81.9F, -10.7F, 7.3F),
+    packed_float3(82.6F, -12.0F, 8.6F),
+    packed_float3(84.9F, -14.0F, 9.8F),
+    packed_float3(81.3F, -13.6F, 10.2F),
+    packed_float3(71.9F, -12.0F, 8.3F),
+    packed_float3(74.3F, -13.3F, 9.6F),
+    packed_float3(76.4F, -12.9F, 8.5F),
+    packed_float3(63.3F, -10.6F, 7.0F),
+    packed_float3(71.7F, -11.6F, 7.6F),
+    packed_float3(77.0F, -12.2F, 8.0F),
+    packed_float3(65.2F, -10.2F, 6.7F),
+    packed_float3(47.7F, -7.8F, 5.2F),
+    packed_float3(68.6F, -11.2F, 7.4F),
+    packed_float3(65.0F, -10.4F, 6.8F)
+};
+constexpr constant packed_float3 primary_spectra[] = {
+    packed_float3(0.26293F, 0.0F, 0.73707F),
+    packed_float3(0.22034F, 0.0F, 0.77966F),
+    packed_float3(0.17777F, 0.0F, 0.82223F),
+    packed_float3(0.13532F, 0.0F, 0.86468F),
+    packed_float3(0.09339F, 0.0F, 0.90661F),
+    packed_float3(0.0534F, 0.0F, 0.9466F),
+    packed_float3(0.01949F, 0.0F, 0.98051F),
+    packed_float3(0.0F, 0.0F, 1.0F),
+    packed_float3(0.0F, 0.01176F, 0.98824F),
+    packed_float3(0.0F, 0.10479F, 0.89521F),
+    packed_float3(0.0F, 0.2815F, 0.7185F),
+    packed_float3(0.0F, 0.50595F, 0.49405F),
+    packed_float3(0.0F, 0.72663F, 0.27337F),
+    packed_float3(0.0F, 0.8955F, 0.1045F),
+    packed_float3(0.0F, 0.98412F, 0.01588F),
+    packed_float3(0.0F, 1.0F, 0.0F),
+    packed_float3(0.0F, 1.0F, 0.0F),
+    packed_float3(0.0F, 1.0F, 0.0F),
+    packed_float3(0.0F, 0.99505F, 0.00495F),
+    packed_float3(0.03781F, 0.92651F, 0.03568F),
+    packed_float3(0.20312F, 0.74779F, 0.04909F),
+    packed_float3(0.46435F, 0.49684F, 0.03881F),
+    packed_float3(0.7328F, 0.24921F, 0.01799F),
+    packed_float3(0.92337F, 0.07384F, 0.00279F),
+    packed_float3(1.0F, 0.0F, 0.0F),
+    packed_float3(1.0F, 0.0F, 0.0F),
+    packed_float3(1.0F, 0.0F, 0.0F),
+    packed_float3(1.0F, 0.0F, 0.0F),
+    packed_float3(1.0F, 0.0F, 0.0F),
+    packed_float3(1.0F, 0.0F, 0.0F),
+    packed_float3(1.0F, 0.0F, 0.0F),
+    packed_float3(1.0F, 0.0F, 0.0F),
+    packed_float3(1.0F, 0.0F, 0.0F),
+    packed_float3(1.0F, 0.0F, 0.0F),
+    packed_float3(1.0F, 0.0F, 0.0F),
+    packed_float3(1.0F, 0.0F, 0.0F),
+    packed_float3(1.0F, 0.0F, 0.0F),
+    packed_float3(1.0F, 0.0F, 0.0F),
+    packed_float3(0.99999F, 0.0F, 1e-05F),
+    packed_float3(0.99997F, 1e-05F, 2e-05F),
+    packed_float3(0.99996F, 2e-05F, 2e-05F)
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -302,9 +484,7 @@ struct Tristimulus {
 
     auto color(const metal_working_gamut gamut = rec709_gamut) const -> float3 { return transform(gamut.from_xyz) * safe_div(received, float3(received.y)); }
 
-    auto reflectance(const metal_working_gamut gamut = rec709_gamut) const -> float3 {
-        return transform(gamut.from_xyz) * (transform(gamut.to_xyz) * float3(1.0F) * safe_div(received, emitted));
-    }
+    auto reflectance(const metal_working_gamut gamut = rec709_gamut) const -> float3 { return transform(gamut.from_xyz) * (transform(gamut.to_xyz) * float3(1.0F) * safe_div(received, emitted)); }
 };
 
 template <typename Samples, typename Emitter, typename Response>
@@ -347,7 +527,7 @@ inline auto metal_thermal_emitter::operator()(const Wavelengths at) const -> flo
 }
 
 inline auto metal_daylight::operator()(const Wavelengths at) const -> float4 {
-    const float3 inverse(1.0E+3F / temperature, 1.0E+6F / (temperature * temperature), 1.0E+9F / (temperature * temperature * temperature));
+    const float3 inverse(1.0e+3F / temperature, 1.0e+6F / (temperature * temperature), 1.0e+9F / (temperature * temperature * temperature));
     const float x = temperature <= 7000.0F ? 0.244063F + metal::dot(float3(0.09911F, 2.9678F, -4.6070F), inverse) : 0.237040F + metal::dot(float3(0.24748F, 1.9018F, -2.0064F), inverse);
     const float y = x * (2.870F - 3.000F * x) - 0.275F;
     const float3 shares(0.0241F + 0.2562F * x - 0.7341F * y, -1.3515F - 1.7703F * x + 5.9114F * y, 0.0300F - 31.4424F * x + 30.0717F * y);
@@ -429,6 +609,7 @@ static inline auto dispersed(const uint count, const Tap tap, const metal_workin
         metal::float3x3 whole;
         float weight;
     };
+
     const metal_spectral_quadrature samples{range.shortest, range.longest, count, range.offset, range.averaging};
     const metal::float3x3 entering = gamut_conversion(gamut, rec709_gamut);
     const auto [seen, color, whole, weight] = fold(Steps<metal_spectral_most_wavelengths / 4>(samples.bundles()), Spread{}, [&](const uint bundle, const Spread held) {
@@ -440,10 +621,12 @@ static inline auto dispersed(const uint count, const Tap tap, const metal_workin
             const metal::float2x4 light = weighed(tap(sample.at.length[lane]));
             const float3 shown = matching[int(lane)] * power[lane];
             const float3 share = primaries[int(lane)] * entering;
-            return Spread{sum.seen + shown.y * light[0],
+            return Spread{
+                sum.seen + shown.y * light[0],
                 sum.color + shown * metal::dot(share, light[0].rgb),
                 sum.whole + light[0].a * metal::float3x3(shown * share.x, shown * share.y, shown * share.z),
-                sum.weight + shown.y * light[1].a};
+                sum.weight + shown.y * light[1].a
+            };
         });
     });
     const float3 surface = safe_div(seen.rgb, float3(seen.a));
@@ -589,7 +772,7 @@ struct Repeated_layers {
         const float4 kept = (count - 1.0F) / (count + 1.0F) * metal::exp(-2.0F * wander * wander);
         const auto gathered = [&](const float4 place, const float4 climb) {
             const float4 whole = metal::rint(place);
-            return whole + M_1_PI_F * metal::atan2(climb * metal::sinpi(place - whole), metal::cospi(place - whole));
+            return whole + M_1_PI_F * metal::precise::atan2(climb * metal::sinpi(place - whole), metal::cospi(place - whole));
         };
         const auto polarized = [&](const float ratio) {
             const float4 returned = 0.5F * (ratio - 1.0F / ratio) * metal::sinpi(2.0F * between * gap.thickness / at.length);

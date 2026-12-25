@@ -20,7 +20,9 @@ internal static class NoiseMasks {
                     mask.Frames >= 1 && extent.Height % mask.Frames is 0 && mask.Deviation > 0f && mask.Persistence > 0f && texels <= (int)Noise_mask_limit.texels, ImagingReason.Range, mask))
                 from ranks in scope.Scratch(extent)
                 from ranked in toSeq(Range(0, 1 + (texels - 1) / steps)).IterM(round => scope.Dispatch(From(round * steps).Called("noise_mask_ranks") with {
-                    GroupLimit = Some(new MTLSize(nint.MaxValue, 1, 1)), Block = (extent.Width, extent.Height), WorkUnits = (long)texels * (steps + 1),
+                    GroupLimit = Some(new MTLSize(nint.MaxValue, 1, 1)),
+                    Block = (extent.Width, extent.Height),
+                    WorkUnits = (long)texels * (steps + 1),
                 }, ranks, []))
                 from placed in scope.Dispatch(From(0).Called("noise_mask_values"), destination, [ranks])
                 select placed).Bracket();

@@ -14,7 +14,8 @@ typedef enum neural_constant : uint32_t { neural_constant_width, neural_constant
 
 typedef struct Neural_pass {
     metal_neural_network network;
-    uint32_t pictures MEANING("Pictures read, at most 16 of four numbers a pixel. A neighborhood of each comes first among the inputs, then the place in the picture from 0 to 1 across and down, then zeros");
+    uint32_t pictures MEANING(
+        "Pictures read, at most 16 of four numbers a pixel. A neighborhood of each comes first among the inputs, then the place in the picture from 0 to 1 across and down, then zeros");
     uint32_t targets MEANING("Pictures written, four numbers a pixel each");
     uint32_t side MEANING("Taps along each edge of the neighborhood, odd, with no more taps than the width of the network when they are weighed");
     float spacing MEANING("Pixels of the target between taps. Pictures of another size are read at the same place");

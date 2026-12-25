@@ -140,9 +140,9 @@ public sealed record Scatter(
 
     internal bool IsValid
         => this is {
-                Density.Value: >= 0f and <= 1f, Evenness: >= 0f and <= 1f, Levels: >= 1 and <= 32, Layers: >= 1 and <= 16, Recession: >= 1f and < float.PositiveInfinity,
-                SizeByRank: >= -1f and <= 1f, LightByRank: >= -1f and <= 1f, TintByRank: >= -1f and <= 1f, PhaseByRank: >= -1f and <= 1f, Onset: >= 0f and <= 1f,
-            }
+            Density.Value: >= 0f and <= 1f, Evenness: >= 0f and <= 1f, Levels: >= 1 and <= 32, Layers: >= 1 and <= 16, Recession: >= 1f and < float.PositiveInfinity,
+            SizeByRank: >= -1f and <= 1f, LightByRank: >= -1f and <= 1f, TintByRank: >= -1f and <= 1f, PhaseByRank: >= -1f and <= 1f, Onset: >= 0f and <= 1f,
+        }
             && Spacing > 0f && Sizes.IsValid && Lights.IsValid && float.IsFinite(BrightnessVariation) && double.IsFinite(float.Exp2(Brightness.Value) * Lights.Largest(0d))
             && Life.ForAll(static life => life >= NodaTime.Duration.Zero) && Fade.ForAll(static range => range is >= 0f and <= 1f);
 

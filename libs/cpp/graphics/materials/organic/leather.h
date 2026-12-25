@@ -55,8 +55,12 @@ inline auto material_leather_finish::operator()(const Surface_state held) const 
     const float crest = metal::saturate(held.wear + dome * dome);
     const Surface_state rubbed = rubbing > 0.0F ? redyed(held, [&](const float3 dye) { return dye * (1.0F - rubbing * crest); }) : held;
     const auto filled = load > 0.0F ? wetted(rubbed.surface, load, 1.0F - pull * held.wear, ior) : rubbed.surface;
-    return held.with<&Surface_state::surface>(with<&metal_surface_properties::coat, &metal_surface_properties::coat_roughness, &metal_surface_properties::coat_ior, &metal_surface_properties::roughness, &metal_surface_properties::haze, &metal_surface_properties::haze_spread>(
-        filled, held.surface.coat, held.surface.coat_roughness, held.surface.coat_ior, held.surface.roughness * (1.0F - burnish * dome), haze, haze_spread));
+    return held.with<&Surface_state::surface>(with<&metal_surface_properties::coat,
+        &metal_surface_properties::coat_roughness,
+        &metal_surface_properties::coat_ior,
+        &metal_surface_properties::roughness,
+        &metal_surface_properties::haze,
+        &metal_surface_properties::haze_spread>(filled, held.surface.coat, held.surface.coat_roughness, held.surface.coat_ior, held.surface.roughness * (1.0F - burnish * dome), haze, haze_spread));
 }
 
 // --- [WORK]

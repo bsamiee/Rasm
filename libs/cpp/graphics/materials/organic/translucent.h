@@ -61,6 +61,8 @@ inline auto material_pearl::operator()(const Surface_state held) const -> Surfac
     return weight > 0.0F ? grown() : held;
 }
 
-inline auto material_translucent::operator()(const Surface_state held) const -> Surface_state { return Formed<material_translucent, &material_translucent::body, &material_translucent::pearl>{*this}(held); }
+inline auto material_translucent::operator()(const Surface_state held) const -> Surface_state {
+    return Formed<material_translucent, &material_translucent::body, &material_translucent::pearl>{*this}(held);
+}
 
 #endif

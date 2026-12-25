@@ -11,21 +11,18 @@ internal import ShadingLayout
     public var matching: OpticalFlowParameters = OpticalFlowParameters(contrast: 0.02, outlier: 0.1, steps: 4)
     public var agreement: FlowAgreementParameters = FlowAgreementParameters(tolerance: 1, relative: 0.1)
 
-    private typealias Pyramid = (passes: [Pass], levels: [any MTLTexture])
-
     public func passes(from picture: any MTLTexture, to next: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([picture, next], target)
         try requireParameters()
         let (first, second) = (try pyramid(of: picture), try pyramid(of: next))
         let forward = try descended(first.levels, second.levels)
         let backward = try descended(second.levels, first.levels)
-        return first.passes + second.passes + forward.passes + backward.passes
-            + [ImageGPU.kernel("flow_agreement", into: target, reading: [forward.texture, backward.texture], buffers: [.value(agreement)])]
+        return first.passes + second.passes + forward.passes + backward.passes + [
+            ImageGPU.kernel("flow_agreement", into: target, reading: [forward.texture, backward.texture], buffers: [.value(agreement)])
+        ]
     }
 
-    public func passes(
-        between picture: any MTLTexture, and next: any MTLTexture, at moment: Float, into target: any MTLTexture, tile: Int = 32
-    ) throws(RenderingError) -> [Pass] {
+    public func passes(between picture: any MTLTexture, and next: any MTLTexture, at moment: Float, into target: any MTLTexture, tile: Int = 32) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([picture, next], target)
         try RenderingError.require((0...1).contains(moment) && (1...Int(metal_motion_most_tile)).contains(tile), .parameters)
         let side = min(tile, max(target.width, target.height))
@@ -48,13 +45,11 @@ internal import ShadingLayout
                 && (1...UInt32(optical_flow_most_steps)).contains(matching.steps) && agreement.tolerance.isFinite && agreement.tolerance > 0 && (0...1).contains(agreement.relative), .parameters)
     }
 
-    private func pyramid(of picture: any MTLTexture) throws(RenderingError) -> Pyramid {
+    private func pyramid(of picture: any MTLTexture) throws(RenderingError) -> (passes: [Pass], levels: [any MTLTexture]) {
         let short = min(picture.width, picture.height)
         let most = max(1, Int.bitWidth - 3 - short.leadingZeroBitCount)
         let count = min(max(1, Int(log2(max(reach, 1)).rounded(.up))), most, ImagePyramid.slots - 1)
-        let levels = try (0..<count).map { level throws(RenderingError) in
-            try ImageGPU.surface(picture, width: max(1, picture.width >> (level + 1)), height: max(1, picture.height >> (level + 1)))
-        }
+        let levels = try (0..<count).map { level throws(RenderingError) in try ImageGPU.surface(picture, width: max(1, picture.width >> (level + 1)), height: max(1, picture.height >> (level + 1))) }
         return (try ImagePyramid.passes(of: picture, into: [nil] + levels, reduction: .average), [picture] + levels)
     }
 
@@ -99,9 +94,7 @@ extension CameraBlurParameters: ImageKernel {
         try ImageGPU.match([source, velocity, depth], target)
         let fastest = try maximum(of: velocity, depth: depth)
         return [
-            fastest.pass,
-            Pass(
-                Self.function, bindings: Pass.bindings([target, source, velocity, fastest.texture, depth], buffers: [.value(self)]), library: .rendering, constants: readingDepth(depth))
+            fastest.pass, Pass(Self.function, bindings: Pass.bindings([target, source, velocity, fastest.texture, depth], buffers: [.value(self)]), library: .rendering, constants: readingDepth(depth))
         ]
     }
 

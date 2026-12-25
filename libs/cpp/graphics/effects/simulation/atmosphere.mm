@@ -19,7 +19,7 @@ namespace {
 
 using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
-using graphics::scheduling::Outcome;
+using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::Shape;
@@ -70,7 +70,7 @@ auto disc(const atmosphere_scene& scene) -> shader_clear_sky {
     };
 }
 
-auto drawn(const simulation_library& library, const atmosphere_scene& scene, const Pictures& wanted) -> Outcome<> {
+auto drawn(const simulation_library& library, const atmosphere_scene& scene, const Pictures& wanted) -> std::expected<void, Failure> {
     const auto flat = [](MTLSize cells) static { return Shape{.format = MTLPixelFormatRGBA32Float, .extent = cells}; };
     const auto cells = scene.cloudy != 0U ? scene.cells : 4U;
     const MTLSize shade{.width = cells, .height = cells / 4U, .depth = cells};
@@ -92,7 +92,7 @@ auto drawn(const simulation_library& library, const atmosphere_scene& scene, con
             },
             Pass{.kernel = {.name = "clear_sky_scattering"}, .grid = radiance_cells, .textures = {sky, depth, scattered}, .arguments = {{.slot = 0U, .value = bytes(air)}}, .weight = samples}
         };
-        const auto added = [&](bool given, Pass pass) { given ? passes.push_back(std::move(pass)) : void(); };
+        const auto added = [&](bool given, const Pass& pass) { passes.insert(passes.end(), given ? 1U : 0U, pass); };
         added(stored != nil,
             Pass{
                 .kernel = {.name = "cloud_shading"},
@@ -147,29 +147,30 @@ auto shadow_cells(const atmosphere_fog& fog) -> MTLSize {
     return {.width = along(sides[0]), .height = along(sides[1]), .depth = along(sides[2])};
 }
 
-auto drawn(const simulation_library& library, const atmosphere_fog& fog, std::span<const metal_local_light> lamps, const Fog_pictures& held) -> Outcome<> {
+auto drawn(const simulation_library& library, const atmosphere_fog& fog, std::span<const metal_local_light> lamps, const Fog_pictures& held) -> std::expected<void, Failure> {
     const auto device = library.device();
     const bool ahead = fog.cells > 0U;
     auto layer = fog.layer;
     layer.lights = static_cast<std::uint32_t>(lamps.size());
     layer.density.grid.handle = held.density != nil ? std::bit_cast<std::uint64_t>(held.density.gpuResourceID) : 0U;
     const auto lit = lamps.empty() ? bytes(metal_local_light{}) : std::as_bytes(lamps) | std::ranges::to<std::vector>();
-    const auto stored = ahead ? texture(device, volume(MTLPixelFormatRGBA16Float, shadow_cells(fog))) : Outcome<id<MTLTexture>>{nil};
+    const auto stored = ahead ? texture(device, volume(MTLPixelFormatRGBA16Float, shadow_cells(fog))) : std::expected<id<MTLTexture>, Failure>{nil};
     return stored.and_then([&](id<MTLTexture> _Nullable shadow) {
         return buffer(device, lit).and_then([&](id<MTLBuffer> lights) {
             const auto reached = held.density != nil ? std::vector<id<MTLAllocation>>{held.density} : std::vector<id<MTLAllocation>>{};
             const auto samples = static_cast<double>(layer.march.samples);
             const auto shadows = static_cast<double>(layer.shadow_samples);
             std::vector<Pass> passes{};
-            ahead ? passes.push_back(Pass{
-                        .kernel = {.name = "volume_shading"},
-                        .grid = extent(shadow),
-                        .textures = {shadow},
-                        .arguments = {{.slot = 0U, .value = bytes(layer)}, {.slot = 3U, .value = bytes(fog.medium)}},
-                        .reached = reached,
-                        .weight = 4.0 * shadows
-                    })
-                  : void();
+            passes.insert(passes.end(),
+                ahead ? 1U : 0U,
+                Pass{
+                    .kernel = {.name = "volume_shading"},
+                    .grid = extent(shadow),
+                    .textures = {shadow},
+                    .arguments = {{.slot = 0U, .value = bytes(layer)}, {.slot = 3U, .value = bytes(fog.medium)}},
+                    .reached = reached,
+                    .weight = 4.0 * shadows
+                });
             passes.push_back(Pass{
                 .kernel = {.name = "volume_layer", .constants = {{.index = 0U, .value = static_cast<std::uint32_t>(ahead), .type = MTLDataTypeBool}}},
                 .grid = extent(held.radiance),

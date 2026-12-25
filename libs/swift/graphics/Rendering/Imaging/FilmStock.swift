@@ -15,7 +15,7 @@ public struct FilmStock: Equatable, Sendable {
         let stride = table.width * MemoryLayout<SIMD4<Float>>.stride
         var texels = Data(count: stride * table.height)
         unsafe texels.withUnsafeMutableBytes { bytes in
-            unsafe table.getBytes(bytes.baseAddress!, bytesPerRow: stride, from: MTLRegionMake2D(0, 0, table.width, table.height), mipmapLevel: 0)
+            unsafe bytes.baseAddress.map { first in unsafe table.getBytes(first, bytesPerRow: stride, from: MTLRegionMake2D(0, 0, table.width, table.height), mipmapLevel: 0) } ?? ()
         }
         self.texels = texels
     }
@@ -37,7 +37,5 @@ public struct FilmStock: Equatable, Sendable {
 // --- [LAMP]
 
 extension FlickerStops {
-    public func drawn(into texel: any MTLTexture) -> Pass {
-        ImageGPU.kernel("flicker_stops", into: texel, reading: [], buffers: [.bytes(withUnsafeBytes(of: self) { unsafe Array($0) })])
-    }
+    public func drawn(into texel: any MTLTexture) -> Pass { ImageGPU.kernel("flicker_stops", into: texel, reading: [], buffers: [.bytes(withUnsafeBytes(of: self) { unsafe Array($0) })]) }
 }

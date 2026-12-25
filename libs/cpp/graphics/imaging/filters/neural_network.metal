@@ -29,10 +29,8 @@ inline auto evaluated(const metal_neural_network network, device half* const wei
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void neural_weights(const device float* source [[buffer(0)]],
-    device half* stored [[buffer(1)]],
-    constant metal_neural_network& network [[buffer(2)]],
-    const uint index [[thread_position_in_grid]]) {
+[[kernel]] void neural_weights(
+    const device float* source [[buffer(0)]], device half* stored [[buffer(1)]], constant metal_neural_network& network [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
     shading::Neural_weights{network, stored}.store(source, index);
 }
 

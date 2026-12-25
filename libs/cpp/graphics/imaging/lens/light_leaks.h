@@ -52,7 +52,7 @@ inline auto Light_leak::operator()(const float2 uv, const float aspect) const ->
         const float3 share = 1.0F - variation * draw;
         const float along = point.y - place - scatter * (draw.x - 0.5F) - drift * metal::sin(time * share.z + math_tau * draw.x);
         const float half_width = 0.5F * width * share.y;
-        const float seen = metal::atan2(2.0F * half_width * away, away * away + along * along - half_width * half_width);
+        const float seen = metal::precise::atan2(2.0F * half_width * away, away * away + along * along - half_width * half_width);
         return held + share.x * seen / M_PI_F;
     };
     const auto exposed = [&] {

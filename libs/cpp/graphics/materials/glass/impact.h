@@ -62,9 +62,7 @@ inline auto material_impact::operator()(const Surface_state held) const -> Surfa
         const float left = metal::exp(-radius.value / reach);
         const auto kept = [&](const uint key, const float share) { return float(unit_draws(uint2(key)).x < share); };
         const float arc = math_tau / count;
-        const auto line = [&](const Dual<2> away, const float gap) {
-            return mix(Dual<2>(metal::min(opening / gap, 1.0F)), coverage(away - 0.5F * opening), noise_visibility(pixel / gap));
-        };
+        const auto line = [&](const Dual<2> away, const float gap) { return mix(Dual<2>(metal::min(opening / gap, 1.0F)), coverage(away - 0.5F * opening), noise_visibility(pixel / gap)); };
         const auto edge_of = [&](const Border border, const Dual<2> scale) { return min(border.below, border.above) * scale; };
         const bool near_next = sector.above.value < sector.below.value;
         const uint spoke_key = branch(branch(seed, 4U), uint(near_next ? (sector.index + 1) % int(spokes) : sector.index));
@@ -79,7 +77,8 @@ inline auto material_impact::operator()(const Surface_state held) const -> Surfa
         const Dual<2> rise = (beside * leaned.x + across * leaned.y) * (1.0F - cracked);
         const Surface_state broken = held.replaced(matte(beneath(held.surface, float3(1.0F)), 1.0F), metal::max(cracked.value * glint, powder), held.constituent).raised(rise);
         const float standing = hole > 0.0F ? 1.0F - coverage(rim).value : 1.0F;
-        return broken.with<&Surface_state::surface, &Surface_state::edge>(with<&metal_surface_properties::opacity>(broken.surface, broken.surface.opacity * standing), hole > 0.0F ? max(held.edge, -rim) : held.edge);
+        return broken.with<&Surface_state::surface, &Surface_state::edge>(
+            with<&metal_surface_properties::opacity>(broken.surface, broken.surface.opacity * standing), hole > 0.0F ? max(held.edge, -rim) : held.edge);
     };
     return spokes > 0U && metal::min(reach, first) > 0.0F && growth > 1.0F ? struck() : held;
 }

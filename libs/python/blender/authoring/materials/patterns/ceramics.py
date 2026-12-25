@@ -84,7 +84,11 @@ class FractureAndWear(msgspec.Struct, frozen=True, kw_only=True):
     craze_pitch_m: Distance = 0.016
     craze_width_m: Distance = 0.00034
     craze_depth_m: Distance = 0.00009
-    trace_distance_m: Annotated[Direction, msgspec.Meta(description="Metric distance to each authored curve generation. Negative channels use the corresponding procedural generation.")] = (-1.0, -1.0, -1.0)
+    trace_distance_m: Annotated[Direction, msgspec.Meta(description="Metric distance to each authored curve generation. Negative channels use the corresponding procedural generation.")] = (
+        -1.0,
+        -1.0,
+        -1.0,
+    )
     age: Factor = 0.43
     craze_stain: Factor = 0.48
     stain_color: Color = (0.073, 0.040, 0.022, 1.0)
@@ -196,7 +200,9 @@ def fired_glaze(
     strain = math("MAXIMUM", fracture_and_wear.cooling_fit, 0.0)
     relative_depth = 2.0 * film / (film + application.glaze_thickness_m)
     drive = unit_factor(math("MULTIPLY", fracture_and_wear.crazing, strain * math("SQRT", relative_depth) * (0.54 + kiln * 0.92)))
-    craze, branches, fissure, halo = _cracks(position_m, normal, fracture_and_wear.craze_pitch_m, fracture_and_wear.craze_width_m, drive, fracture_and_wear.age, math("ADD", fired_body.seed, 4.0), fracture_and_wear.trace_distance_m)
+    craze, branches, fissure, halo = _cracks(
+        position_m, normal, fracture_and_wear.craze_pitch_m, fracture_and_wear.craze_width_m, drive, fracture_and_wear.age, math("ADD", fired_body.seed, 4.0), fracture_and_wear.trace_distance_m
+    )
     crack_cut = fissure * fracture_and_wear.craze_depth_m
     score_cut = scratch * fired_body.grain_relief_m * 0.26
     loss = strongest((pit_cut, crack_cut, score_cut))

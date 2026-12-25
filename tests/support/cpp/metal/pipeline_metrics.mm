@@ -180,9 +180,7 @@ auto Pipeline_inspector::State::inspect_graph(std::span<const Compiled_command> 
                     const auto memory = std::ranges::fold_left(kernel.dispatch.threadgroup_memory, pipeline.staticThreadgroupMemoryLength, [](NSUInteger size, const Threadgroup_memory& item) {
                         return size + item.blocks() * Threadgroup_memory::alignment;
                     });
-                    return add(held,
-                        measure(
-                            kernel, Pipeline_metrics{.threads_per_threadgroup = pipeline.maxTotalThreadsPerThreadgroup, .threadgroup_bytes = memory}));
+                    return add(held, measure(kernel, Pipeline_metrics{.threads_per_threadgroup = pipeline.maxTotalThreadsPerThreadgroup, .threadgroup_bytes = memory}));
                 },
                 [&](const Compiled_render& render) {
                     return std::ranges::fold_left(render.draws, std::expected<Pipeline_metrics, Compute_error>{held}, [&](auto metrics, const Compiled_draw& draw) {

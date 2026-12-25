@@ -70,7 +70,7 @@ class Channel(Frozen, frozen=True, kw_only=True, eq=False):
         octaves = bands(plane)
         deviation, sparsity, lean = numpy.transpose([_shape(band) for band in octaves])
         follows = numpy.array(list(starmap(_correlation, zip(lightness, octaves, strict=True))))
-        return cls(levels=numpy.quantile(plane, LEVELS), contrast=deviation, sparsity=sparsity, lean=lean, follows=follows, borrowed=_explained(lab, plane))
+        return cls(levels=numpy.asarray(numpy.quantile(plane, LEVELS), dtype=numpy.float64), contrast=deviation, sparsity=sparsity, lean=lean, follows=follows, borrowed=_explained(lab, plane))
 
     @property
     def own(self) -> bool:
@@ -108,7 +108,7 @@ class Texture(Frozen, frozen=True, kw_only=True, eq=False):
         spread = numpy.linalg.det(numpy.cov(lab[..., 1:].reshape(-1, 2).T))
 
         def channel(plane: NDArray[numpy.floating] | None, /) -> Channel | None:
-            return None if plane is None else Channel.of(numpy.asarray(plane, numpy.float64), lab, light)
+            return None if plane is None else Channel.of(plane.astype(numpy.float64), lab, light)
 
         return cls(
             levels=numpy.quantile(lab.reshape(-1, 3), LEVELS, axis=0).T,

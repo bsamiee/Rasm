@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
 #include "graphics/imaging/media/emulsions.h"
 #include "graphics/imaging/media/film_stocks.h"
-#include "graphics/shading/optics.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/optics.h"
 #include "graphics/shading/sampling.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -36,6 +36,11 @@ struct Film_timing {
     float3 grade;
 };
 
+struct Film_bound {
+    Film_tables settings;
+    Film_stock measured[2];
+};
+
 struct Film_chain {
     Film_tables settings;
     Film_curve negative;
@@ -43,9 +48,10 @@ struct Film_chain {
     Film_timing timing;
 
     static auto of(constant Film_tables& settings) -> Film_chain {
-        const constant Film_stock* const measured = reinterpret_cast<const constant Film_stock*>(&settings + 1);
-        return {settings, {film_stock(settings.camera, measured), settings.negative},
-            {film_stock(settings.print, measured + uint(settings.camera == film_stock_code_measured)), settings.positive}, {}};
+        const constant auto& measured = reinterpret_cast<constant Film_bound&>(settings).measured;
+        return {
+            settings, {film_stock(settings.camera, &measured[0]), settings.negative}, {film_stock(settings.print, &measured[uint(settings.camera == film_stock_code_measured)]), settings.positive}, {}
+        };
     }
 
     auto with(const Film_timing shared) const -> Film_chain { return {settings, negative, positive, shared}; }
@@ -57,9 +63,7 @@ struct Film_chain {
         return fold(Steps<film_wavelengths>(), decltype(weight(0.0F))(0.0F), [&](const uint row, const auto sum) { return sum + weight(daylight_grid.x + daylight_grid.y * float(row)); });
     }
 
-    static auto seen(const float wavelength) -> float3 {
-        return cie_1931_observer(Wavelengths{wavelength, 0.0F})[0];
-    }
+    static auto seen(const float wavelength) -> float3 { return cie_1931_observer(Wavelengths{wavelength, 0.0F})[0]; }
 
     auto printed() const -> bool { return settings.print != film_stock_code_none; }
 
@@ -107,9 +111,7 @@ struct Film_chain {
         return {taken, showing(), pivot, aim, metal::mix(float3(1.0F), (gray(darker) - gray(lighter)) / (darker - lighter), settings.tracking)};
     }
 
-    auto printing(const float3 dye) const -> float3 {
-        return timing.grade * (lit(dye) - timing.pivot) + timing.aim + float3(settings.printer_points) * (decades_per_stop / points_per_stop);
-    }
+    auto printing(const float3 dye) const -> float3 { return timing.grade * (lit(dye) - timing.pivot) + timing.aim + float3(settings.printer_points) * (decades_per_stop / points_per_stop); }
 
     // --- [PROJECTION]
 
@@ -159,7 +161,8 @@ struct Film_chain {
             float4(float3(stock.family.inhibitor_reach), 0.0F),
             float4(float3(settings.lens), lens_foot),
             float4(layered([&](const int layer) { return stock.layers[layer].coating.halation; }) * metal::exp10(-2.0F * backing * stock.antihalation), stock.family.base),
-            float4(film.depths(), stock.family.base_index)};
+            float4(film.depths(), stock.family.base_index)
+        };
         return rows[at];
     }
 
@@ -170,16 +173,17 @@ struct Film_chain {
             float4(timing.exposing[2], 0.0F),
             float4(timing.showing[0], stray()),
             float4(timing.showing[1], 0.0F),
-            float4(timing.showing[2], 0.0F)};
+            float4(timing.showing[2], 0.0F)
+        };
         return rows[at];
     }
 
     auto entry(const uint at) const -> float4 {
         const uint place = at - film_entry_stages;
         const bool camera = place < film_stage_entry_count;
-        return at < film_entry_stages              ? whole(at)
-            : place < 2U * film_stage_entry_count ? stage(camera ? negative : positive, camera ? settings.backing : 1.0F, place % film_stage_entry_count)
-                                                  : float4(0.0F);
+        return at < film_entry_stages                ? whole(at)
+               : place < 2U * film_stage_entry_count ? stage(camera ? negative : positive, camera ? settings.backing : 1.0F, place % film_stage_entry_count)
+                                                     : float4(0.0F);
     }
 
     auto curve(const uint2 at) const -> float4 {
@@ -202,9 +206,11 @@ struct Film_chain {
         const uint row = at.y - film_curve_rows;
         const float3 place = float3(float(at.x % points), float(row % points), float(at.x / points)) / float(points - 1U);
         const float3 filled = place * (1.0F + 2.0F * film_lattice_margin) - film_lattice_margin;
-        return at.y < film_curve_rows ? at.x < film_curve_width ? curve(at) : at.y == film_curve_rows - 1U ? entry(at.x - film_curve_width) : float4(0.0F)
-            : row < points            ? float4(printing(negative.ceiling() * filled), 0.0F)
-            : row < 2U * points       ? float4(metal::log10(shown(shown_film().ceiling() * filled)), 0.0F)
+        return at.y < film_curve_rows ? at.x < film_curve_width        ? curve(at)
+                                        : at.y == film_curve_rows - 1U ? entry(at.x - film_curve_width)
+                                                                       : float4(0.0F)
+               : row < points         ? float4(printing(negative.ceiling() * filled), 0.0F)
+               : row < 2U * points    ? float4(metal::log10(shown(shown_film().ceiling() * filled)), 0.0F)
                                       : float4(shown_through(place), 0.0F);
     }
 };
@@ -327,7 +333,9 @@ static inline auto shared_table(threadgroup Value (&table)[Count], const Worker 
     const auto spot = [&](const int speed) { return Film_spot{crystals.cloud(speed) / format.pixel, 0.0F}; };
     threadgroup packed_float3 weights[3U * spread_taps];
     shared_table(weights, {lane, lanes.x * lanes.y}, [&](const uint place) { return spot(int(place / spread_taps))(place % spread_taps); });
-    const auto spread = [&](const metal::texture2d<float, metal::access::read> grain, const int speed) { return float4(spread_light(along_line(grain, at, false), spot(speed), &weights[uint(speed) * spread_taps]), 0.0F); };
+    const auto spread = [&](const metal::texture2d<float, metal::access::read> grain, const int speed) {
+        return float4(spread_light(along_line(grain, at, false), spot(speed), &weights[uint(speed) * spread_taps]), 0.0F);
+    };
     output.write(spread(fast, 0), at);
     medium_output.write(spread(medium, 1), at);
     slow_output.write(spread(slow, 2), at);
@@ -347,7 +355,9 @@ static inline auto shared_table(threadgroup Value (&table)[Count], const Worker 
     const auto spot = [&](const int speed) { return Film_spot{crystals.cloud(speed) / format.pixel, 0.0F}; };
     threadgroup packed_float3 weights[3U * spread_taps];
     shared_table(weights, {lane, lanes.x * lanes.y}, [&](const uint place) { return spot(int(place / spread_taps))(place % spread_taps); });
-    const auto spread = [&](const metal::texture2d<float, metal::access::read> grain, const int speed) { return spread_light(along_line(grain, at, true), spot(speed), &weights[uint(speed) * spread_taps]); };
+    const auto spread = [&](const metal::texture2d<float, metal::access::read> grain, const int speed) {
+        return spread_light(along_line(grain, at, true), spot(speed), &weights[uint(speed) * spread_taps]);
+    };
     output.write(dyes.read(at) + float4(spread(fast, 0) + spread(medium, 1) + spread(slow, 2), 0.0F), at);
 }
 

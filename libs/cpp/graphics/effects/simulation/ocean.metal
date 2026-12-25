@@ -67,10 +67,13 @@ struct Sea {
         constexpr Steps<128U> steps{};
         const float longest = math_tau / record.sizes[band];
         const float octaves = metal::log(0.5F * side);
-        return fold(steps, 0.0F, [&](const uint at, const float held) {
-            const float wave = longest * metal::exp(octaves * (float(at) + 0.5F) / float(steps.count));
-            return held + density(wave) * window(band, wave, side) * wave * wave * wave * wave;
-        }) * octaves / float(steps.count);
+        return fold(steps,
+                   0.0F,
+                   [&](const uint at, const float held) {
+                       const float wave = longest * metal::exp(octaves * (float(at) + 0.5F) / float(steps.count));
+                       return held + density(wave) * window(band, wave, side) * wave * wave * wave * wave;
+                   })
+               * octaves / float(steps.count);
     }
 };
 
@@ -87,7 +90,9 @@ struct Transform {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto ocean_wave(const uint2 index, const uint side, const float size) -> float2 { return float2(int2(index) - metal::select(int2(0), int2(int(side)), index >= side / 2U)) * (math_tau / size); }
+static inline auto ocean_wave(const uint2 index, const uint side, const float size) -> float2 {
+    return float2(int2(index) - metal::select(int2(0), int2(int(side)), index >= side / 2U)) * (math_tau / size);
+}
 
 static inline auto ocean_gain() -> float { return float(ocean_side) / float(ocean_radix); }
 
@@ -149,10 +154,9 @@ static inline auto ocean_gain() -> float { return float(ocean_side) / float(ocea
     const uint3 local [[thread_position_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
     const uint3 index = grid_index();
-    Transform{{ocean_side, {local.x, lanes.x}}, scratch}(
-        local.y,
-        [&](const uint row) { return input.read(uint2(index.y, row), index.z); },
-        [&](const uint row, const float4 value) { output.write(value / ocean_gain(), uint2(index.y, row), index.z); });
+    Transform{
+        {ocean_side, {local.x, lanes.x}}, scratch
+    }(local.y, [&](const uint row) { return input.read(uint2(index.y, row), index.z); }, [&](const uint row, const float4 value) { output.write(value / ocean_gain(), uint2(index.y, row), index.z); });
 }
 
 [[kernel]] void ocean_foam(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],

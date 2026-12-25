@@ -327,9 +327,7 @@ auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -
         return engine && engine->UseClipPlanes()
                && std::ranges::any_of(engine->ClippingPlanes(), [&](const ON_ClippingPlaneInfo& plane) { return plane.m_bEnabled && plane.m_plane_equation.ValueAt(placed) > 0.0; });
     };
-    const auto placed = places
-                        | std::views::transform([model = pipeline.ModelTransform()](const ON_3dPoint& place) { return model * place; })
-                        | std::ranges::to<std::vector>();
+    const auto placed = places | std::views::transform([model = pipeline.ModelTransform()](const ON_3dPoint& place) { return model * place; }) | std::ranges::to<std::vector>();
     auto shown = std::views::zip_transform([&](const ON_3dPoint& place, const ON_3dPoint& at) { return at.IsValid() && pipeline.IsVisible(place) && !clipped(at); }, places, placed)
                  | std::ranges::to<std::vector<bool>>();
     const auto occluded = [&](const ON_Viewport& camera, const ON_Xform& screen, const ON_Xform& world) -> std::expected<std::vector<std::size_t>, values::Rhino_error> {

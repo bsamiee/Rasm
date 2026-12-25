@@ -82,7 +82,13 @@ struct Depth_reader {
             const auto reflectance = shading::viewed(shading::Base{dielectric_surface(color, roughness), shading::basis(normal)}, {facing});
             const float grazing = 1.0F - metal::saturate(metal::dot(normal, facing));
             const metal_contact_parameters contact{
-                .bias = metal::max(record.shadow_bias, bias_by_distance * center), .thickness = limit, .growth = shadow_growth, .soft = float2(0.0F), .clearance = shadow_clearance, .fade = 0.0F, .steps = shadow_steps
+                .bias = metal::max(record.shadow_bias, bias_by_distance * center),
+                .thickness = limit,
+                .growth = shadow_growth,
+                .soft = float2(0.0F),
+                .clearance = shadow_clearance,
+                .fade = 0.0F,
+                .steps = shadow_steps
             };
             const auto shadowed = [&](const float3 offset, const float trail) {
                 const auto blocker = [&](const uint2 texel) {
@@ -145,9 +151,8 @@ struct Depth_reader {
     });
     const float speed = metal::length_squared(held.xy);
     const float4 fastest = metal::simd_shuffle(held, ushort(metal::simd_min(speed == metal::simd_max(speed) ? lane : UINT_MAX)));
-    each(Steps<1U>(uint(metal::simd_is_first())), [&](const uint) {
-        output.write(float4(fastest.xy, Depth_reader{picture, buffer, blur.depth}(shading::sample_position(texel(uint(fastest.w)))), fastest.z), tile);
-    });
+    each(Steps<1U>(uint(metal::simd_is_first())),
+        [&](const uint) { output.write(float4(fastest.xy, Depth_reader{picture, buffer, blur.depth}(shading::sample_position(texel(uint(fastest.w)))), fastest.z), tile); });
 }
 
 [[kernel]] void camera_motion_blur(metal::texture2d<float, metal::access::write> output [[texture(0)]],

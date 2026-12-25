@@ -44,7 +44,9 @@ TEST_CASE("The viewport intersects four crop edges with a directed half plane be
     const auto flipped = GENERATE(0U, 1U);
     constexpr auto side = 8UZ;
     with_image(side, side, [&](const Image& image) {
-        const Present_uniforms settings{.opacity = 0.5F, .flipped = flipped, .software_linear = 1, .sections = 0, .half_plane = {.start = {0, 0.25F}, .end = {1, 0.75F}}, .clip = {0.125F, 0.125F, 0.875F, 0.625F}, .color = {}};
+        const Present_uniforms settings{
+            .opacity = 0.5F, .flipped = flipped, .software_linear = 1, .sections = 0, .half_plane = {.start = {0, 0.25F}, .end = {1, 0.75F}}, .clip = {0.125F, 0.125F, 0.875F, 0.625F}, .color = {}
+        };
         const auto uniforms = image.uniform(settings);
         const auto input = std::views::indices(side * side) | std::views::transform([](std::size_t pixel) static {
             constexpr auto step = 1.0F / static_cast<float>(side);

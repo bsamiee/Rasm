@@ -53,7 +53,8 @@ inline auto metal_neural_texture::operator()(const float2 uv, const metal::gradi
     const auto broad = [&](const uint layer) { return coarse.sample(smooth, uv, layer, metal::level(lod)); };
     const half4 angle(half2(metal::cospi(2.0F * phase)), half2(metal::sinpi(2.0F * phase)));
     const metal::array<half4, neural_texture_inputs / 4U> features = {
-        {corner(0U), corner(1U), corner(2U), corner(3U), corner(4U), corner(5U), corner(6U), corner(7U), broad(0U), broad(1U), angle, half4(half(lod - level), half3(0.0H))}};
+        {corner(0U), corner(1U), corner(2U), corner(3U), corner(4U), corner(5U), corner(6U), corner(7U), broad(0U), broad(1U), angle, half4(half(lod - level), half3(0.0H))}
+    };
     return shading::Neural_network<Width>{{network, weights}}(features);
 }
 #endif

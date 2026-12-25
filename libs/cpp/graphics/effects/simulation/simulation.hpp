@@ -92,9 +92,9 @@ auto viewed(Item* _Nullable first [[clang::lifetimebound]], std::size_t length) 
 #pragma clang unsafe_buffer_usage end
 }
 
-inline auto valid(std::initializer_list<Rule> rules) -> scheduling::Outcome<> {
+inline auto valid(std::initializer_list<Rule> rules) -> std::expected<void, scheduling::Failure> {
     const auto* const broken = std::ranges::find(rules, false, &Rule::holds);
-    return broken != rules.end() ? scheduling::failure(scheduling::Cause::invalid, broken->reason) : scheduling::Outcome<>{};
+    return broken != rules.end() ? scheduling::failure(scheduling::Cause::invalid, broken->reason) : std::expected<void, scheduling::Failure>{};
 }
 
 template <std::invocable Operation>
@@ -158,14 +158,14 @@ constexpr auto within(std::uint32_t count, std::uint32_t most) -> bool { return 
 
 constexpr auto volume(MTLPixelFormat format, MTLSize cells) -> scheduling::Shape { return {.format = format, .extent = cells, .type = MTLTextureType3D}; }
 
-inline auto held_by(std::span<const scheduling::Shape> shapes) -> scheduling::Outcome<> {
+inline auto held_by(std::span<const scheduling::Shape> shapes) -> std::expected<void, scheduling::Failure> {
     const auto longest =
         std::ranges::max(shapes | std::views::transform([](const scheduling::Shape& shape) static { return std::max({shape.extent.width, shape.extent.height, shape.extent.depth}); }));
     return valid({{.holds = longest <= simulation_most_side, .reason = std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}});
 }
 
 template <std::size_t Count>
-auto volumes(id<MTLDevice> device, const std::array<scheduling::Shape, Count>& wanted) -> scheduling::Outcome<std::array<id<MTLTexture>, Count>> {
+auto volumes(id<MTLDevice> device, const std::array<scheduling::Shape, Count>& wanted) -> std::expected<std::array<id<MTLTexture>, Count>, scheduling::Failure> {
     std::array<id<MTLTexture>, Count> made{};
     const auto filled = [&](std::size_t at) { return scheduling::texture(device, wanted[at]).transform([&](id<MTLTexture> texture) { made[at] = texture; }); };
     return held_by(wanted).and_then([&] { return scheduling::each(std::views::indices(Count), filled); }).transform([&] { return made; });
@@ -174,7 +174,7 @@ auto volumes(id<MTLDevice> device, const std::array<scheduling::Shape, Count>& w
 // --- [SHAPES]
 
 template <typename Record>
-auto shapes(const Record* _Nullable first, std::size_t count) -> scheduling::Outcome<Shapes> {
+auto shapes(const Record* _Nullable first, std::size_t count) -> std::expected<Shapes, scheduling::Failure> {
     constexpr std::size_t most = std::same_as<Record, fluid_source> ? fluid_most_sources : fluid_most_obstacles;
     const auto records = viewed(first, std::min(count, most));
     const auto field = [](const simulation_shape& shape) static->id<MTLTexture> _Nullable {

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../stage.h"
 #include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -61,7 +61,12 @@ inline auto material_beads::operator()(const Surface_state held) const -> Surfac
     };
     const auto beaded = [&] {
         const Seated found = strewn<2>(Strewing{.share = share, .size = size, .levels = metal::min(halvings, uint(material_bead_sizes)) + 1U}, held.stock, seed, Seated{}, seated, joined);
-        const auto returned = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness, &metal_surface_properties::haze, &metal_surface_properties::haze_spread, &metal_surface_properties::retroreflection>(
+        const auto returned = with<&metal_surface_properties::conductor,
+            &metal_surface_properties::edge,
+            &metal_surface_properties::roughness,
+            &metal_surface_properties::haze,
+            &metal_surface_properties::haze_spread,
+            &metal_surface_properties::retroreflection>(
             held.surface, float4(metal::mix(held.surface.base.rgb, held.surface.conductor.rgb, held.surface.conductor.a), 1.0F), packed_float3(1.0F), cone, skirt, skirt_spread, 1.0F);
         return held.raised(found.rise).replaced(overlaid(returned, float3(1.0F), ior, metal::mix(1.0F, roughness, metal::saturate(found.seen / share)), size), found.cover, held.constituent + 1U);
     };

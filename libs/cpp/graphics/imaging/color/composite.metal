@@ -65,8 +65,7 @@ auto layer_at(const Composited_parameters parameters, const metal_table_texture 
     return composite(parameters.blending, parameters.alpha, under, layer_at(parameters, layer, position), share, [&] { return dissolve_threshold(position, parameters.seed); });
 }
 
-[[fragment]] auto placed_layers(
-    const float4 at [[position]], const float4 held [[color(0)]], const device Placed_layer* layers [[buffer(0)]], constant uint& count [[buffer(1)]]) -> float4 {
+[[fragment]] auto placed_layers(const float4 at [[position]], const float4 held [[color(0)]], const device Placed_layer* layers [[buffer(0)]], constant uint& count [[buffer(1)]]) -> float4 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
     return fold(Steps<composited_limit_layers>(count), held, [&](const uint index, const float4 under) {
         const Placed_layer layer = layers[index];

@@ -1,11 +1,11 @@
 #pragma once
 
 #include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+#include "../aggregates/packing.h"
 #include "../coatings/strokes.h"
 #include "../layouts/joints.h"
 #include "../layouts/units.h"
-#include "../../shading/primitives.h"
-#include "../aggregates/packing.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
 
@@ -90,7 +90,8 @@ typedef struct ROLE(finish, 0.5F) material_dressing {
     material_aggregate aggregate MEANING("Stone and sand in the paste");
     material_exposure exposure MEANING("Paste washed from between them and what falls out");
     material_packing air MEANING("Bubbles trapped against the form");
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Depth below the cast face of the plane it is struck or ground to, places lying deeper keeping their skin, 0 where nothing is cut") USUAL(0.001F, 0.008F);
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Depth below the cast face of the plane it is struck or ground to, places lying deeper keeping their skin, 0 where nothing is cut")
+        USUAL(0.001F, 0.008F);
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of the face a hammer leaves, 0 where it is ground flat");
     float pitch PARAMETER(parameter_unit_meter, 0.0005F, 0.2F, "Distance between blows") USUAL(0.004F, 0.02F);
     float persistence PARAMETER(parameter_unit_one, 0.1F, 0.95F, "Relief each halving of that distance keeps") USUAL(0.4F, 0.7F);
@@ -313,7 +314,9 @@ inline auto material_dressing::operator()(const Surface_state held) const -> Sur
     const Dual<2> reached = cutting ? coverage(above) : Dual<2>(1.0F);
     const float bruised = 1.0F + bruise * metal::saturate(0.5F + safe_div(here.blow.value, 2.0F * relief));
     const auto finished = [&](const metal_surface_properties surface) { return retoned(surface, bruised, polish); };
-    const auto shown = [&](const metal_surface_properties stone) { return finished(with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(stone, metal::max(stone.roughness, roughness), roughness)); };
+    const auto shown = [&](const metal_surface_properties stone) {
+        return finished(with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(stone, metal::max(stone.roughness, roughness), roughness));
+    };
     const auto washed = [&](const float3 place) {
         const Struck there = struck({place - normal * metal::dot(place - at.point, normal), at.dx, at.dy});
         return Dual<3>(exposure.recess * there.bare + here.level.value - there.level.value);
@@ -321,7 +324,8 @@ inline auto material_dressing::operator()(const Surface_state held) const -> Sur
     const Packed bubble = air.pores(held.site);
     const Surface_state left = held.with<&Surface_state::pores>(bubble.taken()).raised(bubble.relief);
     const auto dressed = [&] {
-        const Surface_state body = left.with<&Surface_state::surface, &Surface_state::wear>(phase_mixed(held.surface, finished(held.surface), here.bare), metal::max(held.wear, here.bare)).raised(cutting ? min(above, 0.0F) * here.bare : Dual<2>());
+        const Surface_state body = left.with<&Surface_state::surface, &Surface_state::wear>(phase_mixed(held.surface, finished(held.surface), here.bare), metal::max(held.wear, here.bare))
+                                       .raised(cutting ? min(above, 0.0F) * here.bare : Dual<2>());
         return aggregate(body, at, exposure, washed, unobstructed, shown, here.level);
     };
     const Surface_state opened = here.bare * reached.value > 0.0F ? dressed() : left;

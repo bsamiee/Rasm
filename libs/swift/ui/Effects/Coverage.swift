@@ -429,9 +429,7 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
         try RenderingError.require(!limit.coverage.readsPicture || coverage != nil, .requiredInput)
         try destination.requireExtent(of: [source])
         let size = context.size(of: destination)
-        let mask = try coverage.map { raster throws(RenderingError) in
-            try raster.mask(fit: limit.coverage.picture(in: size)?.fit, over: destination, session: session, into: &graph)
-        }
+        let mask = try coverage.map { raster throws(RenderingError) in try raster.mask(fit: limit.coverage.picture(in: size)?.fit, over: destination, session: session, into: &graph) }
         let drawn = base as? any DrawnEffect
         let draw = drawn?.draw(in: size, context: context, budget: budget)
         switch draw {

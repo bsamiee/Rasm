@@ -1,12 +1,12 @@
 #pragma once
 
+#include "../../shading/primitives.h"
+#include "../../shading/spectra.h"
+#include "../stage.h"
 #include "../structure/crystals.h"
 #include "../weathering/growth.h"
 #include "../weathering/handling.h"
 #include "finishes.h"
-#include "../../shading/primitives.h"
-#include "../../shading/spectra.h"
-#include "../stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

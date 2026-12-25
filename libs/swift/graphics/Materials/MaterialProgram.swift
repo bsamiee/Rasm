@@ -1,5 +1,6 @@
 public import ImagingLayout
 public import MaterialsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SchedulingLayout
@@ -38,8 +39,8 @@ public import ShadingLayout
 
         @unsafe fileprivate var record: MaterialDomain {
             unsafe MaterialDomain(
-                placement: placement, positions: positions.map { unsafe opaque($0) }, charts: charts.map { unsafe opaque($0) }, width: UInt32(width), height: UInt32(height), across: across, down: down,
-                overlap: overlap, feather: feather, padding: UInt32(padding), reserved: 0)
+                placement: placement, positions: positions.map { unsafe opaque($0) }, charts: charts.map { unsafe opaque($0) }, width: UInt32(width), height: UInt32(height), across: across,
+                down: down, overlap: overlap, feather: feather, padding: UInt32(padding), reserved: 0)
         }
     }
 
@@ -82,28 +83,18 @@ public import ShadingLayout
             (self.mask, self.channel, self.level, self.joinsCorners, self.capacity, self.stock) = (mask, channel, level, joinsCorners, capacity, stock)
         }
 
-        @unsafe fileprivate var record: MaterialOutline {
-            unsafe MaterialOutline(mask: opaque(mask), channel: channel, level: level, diagonal: joinsCorners ? 1 : 0, capacity: capacity, stock: stock)
-        }
+        @unsafe fileprivate var record: MaterialOutline { unsafe MaterialOutline(mask: opaque(mask), channel: channel, level: level, diagonal: joinsCorners ? 1 : 0, capacity: capacity, stock: stock) }
     }
 
-    public struct Environment: Sendable {
-        public var given: Given
-        public var relaxation: ReliefRelaxation?
-        public var exposure: ReliefExposure?
-        public var weathering: ReliefWeathering?
-        public var wash: MaterialWash?
-        public var grouping: MaterialGrouping?
-        public var outline: Outline?
-        public var finest: Float
-
-        public init(
-            given: Given = Given(), relaxation: ReliefRelaxation? = nil, exposure: ReliefExposure? = nil, weathering: ReliefWeathering? = nil, wash: MaterialWash? = nil,
-            grouping: MaterialGrouping? = nil, outline: Outline? = nil, finest: Float = 0
-        ) {
-            (self.given, self.relaxation, self.exposure, self.weathering) = (given, relaxation, exposure, weathering)
-            (self.wash, self.grouping, self.outline, self.finest) = (wash, grouping, outline, finest)
-        }
+    @MemberwiseInit(.public) public struct Environment: Sendable {
+        public var given: Given = Given()
+        public var relaxation: ReliefRelaxation? = nil
+        public var exposure: ReliefExposure? = nil
+        public var weathering: ReliefWeathering? = nil
+        public var wash: MaterialWash? = nil
+        public var grouping: MaterialGrouping? = nil
+        public var outline: Outline? = nil
+        public var finest: Float = 0
 
         public static func measured(over domain: Domain, given: Given = Given()) -> Self { Self(given: given, exposure: ReliefExposure(), finest: domain.span / 1024) }
 
@@ -169,9 +160,7 @@ public import ShadingLayout
     ) throws(RenderingError) {
         let arena = Arena()
         let bake = unsafe record(of: planes, over: domain, rows: rows, environment: environment, pace: pace, in: arena)
-        try unsafe library.runtime.settled { error in
-            unsafe library.runtime.encode(OpaquePointer(bitPattern: address), Unmanaged.passUnretained(encoder as AnyObject).toOpaque(), bake, error)
-        }
+        try unsafe library.runtime.settled { error in unsafe library.runtime.encode(OpaquePointer(bitPattern: address), Unmanaged.passUnretained(encoder as AnyObject).toOpaque(), bake, error) }
         withExtendedLifetime((arena, planes, domain, rows, environment)) {}
     }
 
@@ -214,11 +203,9 @@ public import ShadingLayout
     }
 }
 
-public struct BakedMaterial: Sendable {
+@MemberwiseInit(.public) public struct BakedMaterial: Sendable {
     public let rows: any MTLTexture
     public let texel: Float
-
-    public init(rows: any MTLTexture, texel: Float) { (self.rows, self.texel) = (rows, texel) }
 
     var extent: SIMD2<Float> { SIMD2(Float(rows.width), Float(rows.height)) * texel }
 

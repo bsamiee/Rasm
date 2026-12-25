@@ -30,8 +30,6 @@ constexpr constant uint most_groups = 1U << (2U * (widest_levels - 2U * tile_lev
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-using Levels = metal::array<metal::texture2d<float, metal::access::write>, 2U * tile_levels + 1U>;
-
 struct Tile_memory {
     float4 even[tile_reach * tile_reach];
     float4 odd[tile_threads * tile_threads];
@@ -68,21 +66,13 @@ inline auto lit_level(const float4 texel) -> float4 {
 
 inline auto mean_level(const float4 held) -> float4 { return held.a > 0.0F ? float4(float3(held.r / held.a), held.a) : float4(0.0F); }
 
-using Mean = Reduction<unchanged, unchanged, false>;
-using Minimum = Reduction<negated, negated, true>;
-using Maximum = Reduction<unchanged, unchanged, true>;
-using Range = Reduction<opposed, spanned, true>;
-using Log_luminance = Reduction<lit_level, mean_level, false>;
-
 // --- [LEVELS]
 
 static inline auto level_extent(const uint2 base, const uint level) -> uint2 { return metal::max(base >> level, 1U); }
 
 template <typename Kind, typename Cell>
 static inline auto row_of(const Cell cell) {
-    return [=](const uint2 at, const uint width) {
-        return metal::float3x4(cell(at), width > 1U ? cell(at + uint2(1U, 0U)) : Kind::empty(), width > 2U ? cell(at + uint2(2U, 0U)) : Kind::empty());
-    };
+    return [=](const uint2 at, const uint width) { return metal::float3x4(cell(at), width > 1U ? cell(at + uint2(1U, 0U)) : Kind::empty(), width > 2U ? cell(at + uint2(2U, 0U)) : Kind::empty()); };
 }
 
 template <typename Kind, typename Row>
@@ -101,13 +91,11 @@ static inline auto reduced(const uint2 cell, const uint2 finer, const Row row) -
 
 template <typename Kind>
 struct Tile {
-    const thread Levels& levels;
+    const thread metal::array<metal::texture2d<float, metal::access::write>, 2U * tile_levels + 1U>& levels;
     threadgroup Tile_memory& memory;
     uint2 position;
 
-    auto slot(const uint level, const uint2 at) const -> threadgroup float4& {
-        return (level & 1U) == 1U ? memory.odd[at.y * tile_threads + at.x] : memory.even[at.y * tile_reach + at.x];
-    }
+    auto slot(const uint level, const uint2 at) const -> threadgroup float4& { return (level & 1U) == 1U ? memory.odd[at.y * tile_threads + at.x] : memory.even[at.y * tile_reach + at.x]; }
 
     auto stored(const uint level, const uint2 cell, const bool owned, const float4 value) const -> float4 {
         owned && !metal::is_null_texture(levels[level]) ? levels[level].write(Kind::resolved(value), cell) : void();
@@ -152,9 +140,7 @@ struct Tile {
 template <typename Kind, typename Texture, typename Map = Sample_identity>
 static inline auto texels(const Tile<Kind> tile, const Texture image, const Map map = {}) {
     return [=](const uint2 at, const uint width) {
-        const auto kept = [&](const uint column, const float4 texel) {
-            return column < width ? tile.stored(0U, at + uint2(column, 0U), true, Kind::read(map(texel))) : Kind::empty();
-        };
+        const auto kept = [&](const uint column, const float4 texel) { return column < width ? tile.stored(0U, at + uint2(column, 0U), true, Kind::read(map(texel))) : Kind::empty(); };
         const auto [left, right] = image.template block_read<2, 1>(edge_texels, int2(at));
         return metal::float3x4(kept(0U, float4(left)), kept(1U, float4(right)), kept(2U, width > 2U ? float4(image.read(at + uint2(2U, 0U))) : float4(0.0F)));
     };
@@ -187,7 +173,8 @@ static inline auto pyramid(const Tile<Kind> tile, const Row source, const uint2 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Kind, typename Source = metal::texture2d<float, metal::access::read>>
-[[kernel, required_threads_per_threadgroup(pyramids::tile_threads, pyramids::tile_threads, 1)]] void image_levels(pyramids::Levels levels [[texture(0)]],
+[[kernel, required_threads_per_threadgroup(pyramids::tile_threads, pyramids::tile_threads, 1)]] void image_levels(
+    metal::array<metal::texture2d<float, metal::access::write>, 2U * pyramids::tile_levels + 1U> levels [[texture(0)]],
     Source source [[texture(13)]],
     coherent(device) device Pyramid_scratch* scratch [[buffer(0)]],
     threadgroup pyramids::Tile_memory& memory [[threadgroup(0)]],

@@ -97,10 +97,14 @@ INSTANTIATE_IMAGE_EFFECT("radial_gauge", half4, Gauge);
 }
 
 [[stitchable]] auto glyph_reveal_group(const float2 position, const SwiftUI::Layer layer, const device void* const record, const int size) -> half4 {
-    return load_record<shader_group_reveal>(record, size, [&] { return layer.sample(position); }, [&](const shader_group_reveal reveal) {
-        const float2 transverse = reveal.vertical != 0U ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
-        return swept([&](const float shift) { return layer.sample(position + transverse * shift); }, reveal.blur) * half(reveal_opacity(position, reveal.phase, reveal.grain, reveal.softness));
-    });
+    return load_record<shader_group_reveal>(
+        record,
+        size,
+        [&] { return layer.sample(position); },
+        [&](const shader_group_reveal reveal) {
+            const float2 transverse = reveal.vertical != 0U ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
+            return swept([&](const float shift) { return layer.sample(position + transverse * shift); }, reveal.blur) * half(reveal_opacity(position, reveal.phase, reveal.grain, reveal.softness));
+        });
 }
 
 [[stitchable]] auto image_compare_layer(const float2 position,
@@ -112,19 +116,23 @@ INSTANTIATE_IMAGE_EFFECT("radial_gauge", half4, Gauge);
     const int,
     const metal::texture2d<half> candidate) -> half4 {
     constexpr metal::sampler lookup(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
-    return load_record<shader_image_comparison>(record, size, [&] { return layer.sample(position); }, [&](const shader_image_comparison held) {
-        const Comparison comparison{held};
-        const float pixel = swiftui_pixel_width(position);
-        const float2 at = swiftui_normalized_uv(position, bounds);
-        const float2 other = comparison.aligned(at);
-        const auto compared = [&] {
-            const auto encoding = swiftui_display_encoding(palette[0], palette[1]);
-            const float2 texel = 1.0F / float2(texture_extent(candidate));
-            const auto first = [&](const float2 shift) { return oklab_premultiplied(float4(layer.sample(position + shift * pixel)), encoding); };
-            const auto second = [&](const float2 shift) { return oklab_premultiplied(float4(candidate.sample(lookup, other + shift * texel)), encoding); };
-            return half4(Color_ramp{palette + 2, held.colors}(comparison.level(first, second)));
-        };
-        const auto divided = [&] { return metal::mix(layer.sample(position), candidate.sample(lookup, other), half(comparison.behind(at, pixel / bounds.zw))); };
-        return held.mode == shader_comparison_mode_split ? divided() : compared();
-    });
+    return load_record<shader_image_comparison>(
+        record,
+        size,
+        [&] { return layer.sample(position); },
+        [&](const shader_image_comparison held) {
+            const Comparison comparison{held};
+            const float pixel = swiftui_pixel_width(position);
+            const float2 at = swiftui_normalized_uv(position, bounds);
+            const float2 other = comparison.aligned(at);
+            const auto compared = [&] {
+                const auto encoding = swiftui_display_encoding(palette[0], palette[1]);
+                const float2 texel = 1.0F / float2(texture_extent(candidate));
+                const auto first = [&](const float2 shift) { return oklab_premultiplied(float4(layer.sample(position + shift * pixel)), encoding); };
+                const auto second = [&](const float2 shift) { return oklab_premultiplied(float4(candidate.sample(lookup, other + shift * texel)), encoding); };
+                return half4(Color_ramp{palette + 2, held.colors}(comparison.level(first, second)));
+            };
+            const auto divided = [&] { return metal::mix(layer.sample(position), candidate.sample(lookup, other), half(comparison.behind(at, pixel / bounds.zw))); };
+            return held.mode == shader_comparison_mode_split ? divided() : compared();
+        });
 }

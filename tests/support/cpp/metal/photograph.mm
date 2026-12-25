@@ -31,9 +31,6 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-template <typename Reference>
-using Owned = std::unique_ptr<std::remove_pointer_t<Reference>, std::constant_wrapper<CFRelease>>;
-
 struct Extent {
     int texel;
     std::size_t side;
@@ -41,30 +38,32 @@ struct Extent {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto opened(const std::filesystem::path& folder, std::string_view map) -> Owned<CGImageRef> {
+auto opened(const std::filesystem::path& folder, std::string_view map) -> std::unique_ptr<std::remove_pointer_t<CGImageRef>, std::constant_wrapper<CFRelease>> {
     const auto holds = [map](const std::filesystem::directory_entry& entry) { return entry.path().stem() == map; };
     const auto files = std::filesystem::directory_iterator{folder}
                        | std::views::filter(holds)
                        | std::views::transform(&std::filesystem::directory_entry::path)
                        | std::ranges::to<std::vector<std::filesystem::path>>();
     const auto decoded = [&] {
-        const Owned<CGImageSourceRef> source{CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:metal::ns_string(files.front().native())], nullptr)};
-        return Owned<CGImageRef>{source ? CGImageSourceCreateImageAtIndex(source.get(), 0U, nullptr) : nullptr};
+        const std::unique_ptr<std::remove_pointer_t<CGImageSourceRef>, std::constant_wrapper<CFRelease>> source{CGImageSourceCreateWithURL(
+            (__bridge CFURLRef)[NSURL fileURLWithPath:metal::ns_string(files.front().native())], nullptr)};
+        return std::unique_ptr<std::remove_pointer_t<CGImageRef>, std::constant_wrapper<CFRelease>>{source ? CGImageSourceCreateImageAtIndex(source.get(), 0U, nullptr) : nullptr};
     };
-    return files.empty() ? Owned<CGImageRef>{} : decoded();
+    return files.empty() ? std::unique_ptr<std::remove_pointer_t<CGImageRef>, std::constant_wrapper<CFRelease>>{} : decoded();
 }
 
 auto sampled(CGImageRef image, bool encoded, float size, Extent extent) -> std::vector<std::array<float, 4>> {
-    const Owned<CGColorSpaceRef> linear{CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB)};
-    const Owned<CGColorSpaceRef> gray{CGColorSpaceCreateWithName(kCGColorSpaceLinearGray)};
-    const Owned<CGColorSpaceRef> curve{CGColorSpaceCreateWithName(kCGColorSpaceSRGB)};
+    const std::unique_ptr<std::remove_pointer_t<CGColorSpaceRef>, std::constant_wrapper<CFRelease>> linear{CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB)};
+    const std::unique_ptr<std::remove_pointer_t<CGColorSpaceRef>, std::constant_wrapper<CFRelease>> gray{CGColorSpaceCreateWithName(kCGColorSpaceLinearGray)};
+    const std::unique_ptr<std::remove_pointer_t<CGColorSpaceRef>, std::constant_wrapper<CFRelease>> curve{CGColorSpaceCreateWithName(kCGColorSpaceSRGB)};
     const bool single = CGColorSpaceGetModel(CGImageGetColorSpace(image)) == kCGColorSpaceModelMonochrome;
-    const Owned<CGImageRef> read{
+    const std::unique_ptr<std::remove_pointer_t<CGImageRef>, std::constant_wrapper<CFRelease>> read{
         encoded ? (single ? CGImageRetain(image) : CGImageCreateCopyWithColorSpace(image, curve.get())) : CGImageCreateCopyWithColorSpace(image, single ? gray.get() : linear.get())
     };
     std::vector<std::array<float, 4>> pixels(extent.side * extent.side);
     const CGBitmapInfo layout = static_cast<CGBitmapInfo>(kCGImageAlphaNoneSkipLast) | static_cast<CGBitmapInfo>(kCGBitmapFloatComponents) | static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Host);
-    const Owned<CGContextRef> context{CGBitmapContextCreate(pixels.data(), extent.side, extent.side, 32U, extent.side * sizeof(pixels.front()), linear.get(), layout)};
+    const std::unique_ptr<std::remove_pointer_t<CGContextRef>, std::constant_wrapper<CFRelease>> context{CGBitmapContextCreate(
+        pixels.data(), extent.side, extent.side, 32U, extent.side * sizeof(pixels.front()), linear.get(), layout)};
     const double width = double(size) / std::exp2(extent.texel);
     const double height = width * double(CGImageGetHeight(image)) / double(CGImageGetWidth(image));
     CGContextSetInterpolationQuality(context.get(), kCGInterpolationHigh);
@@ -155,7 +154,8 @@ auto read_references(const std::filesystem::path& file) -> std::expected<Referen
         bool complete = document != nil;
         [document[@"surfaces"] enumerateKeysAndObjectsUsingBlock:[&](NSString* name, NSArray* row, BOOL*) {
             complete = complete && row.count == statistic_count;
-            complete ? void(found.surfaces.emplace(text_of(name), statistics_of(row))) : void();
+            const auto told = [&] { return complete ? std::optional{std::pair{text_of(name), statistics_of(row)}} : std::nullopt; };
+            found.surfaces.insert_range(told());
         }];
         [document[@"pairings"] enumerateKeysAndObjectsUsingBlock:[&](NSString* preset, NSArray<NSString*>* names, BOOL*) {
             found.pairings.emplace(text_of(preset), Pairing{.look = text_of(names[0]), .shine = names.count > 1U ? std::optional{text_of(names[1])} : std::nullopt});

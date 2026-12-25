@@ -1,12 +1,13 @@
 public import Color
 internal import Darwin
 public import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ImageLocalTone: Sendable {
-    public struct Haze: Sendable {
+@MemberwiseInit(.public) public struct ImageLocalTone: Sendable {
+    @MemberwiseInit(.public) public struct Haze: Sendable {
         public enum Veil: Sendable {
             case measured
             case given(any MTLTexture)
@@ -14,13 +15,11 @@ public struct ImageLocalTone: Sendable {
         }
 
         public var strength: Float
-        public var air: SIMD3<Float>?
-        public var veil: Veil
+        public var air: SIMD3<Float>? = nil
+        public var veil: Veil = .measured
         public var minimumTransmission: Float = 0.1
         public var airTolerance: Float = 0.25
-        public var measurement = AirlightParameters(spread: 0.07, selectivity: 1, smoothness: 0.1, clipping: .infinity)
-
-        public init(strength: Float, air: SIMD3<Float>? = nil, veil: Veil = .measured) { (self.strength, self.air, self.veil) = (strength, air, veil) }
+        public var measurement: AirlightParameters = AirlightParameters(spread: 0.07, selectivity: 1, smoothness: 0.1, clipping: .infinity)
 
         fileprivate var isMeasured: Bool {
             switch veil {
@@ -44,19 +43,17 @@ public struct ImageLocalTone: Sendable {
         }
     }
 
-    public var gains: [Float]
-    public var contrast = SIMD2<Float>(1, 1)
-    public var lift = SIMD2<Float>(0, 0)
-    public var detail = SIMD2<Float>(1, 1)
+    public var gains: [Float] = []
+    public var contrast: SIMD2<Float> = SIMD2(1, 1)
+    public var lift: SIMD2<Float> = SIMD2(0, 0)
+    public var detail: SIMD2<Float> = SIMD2(1, 1)
     public var reach: Float = 2
     public var edge: Float = 1
     public var noise: Float = 0.02
     public var range: ClosedRange<Float> = -9...6
     public var pivot: Float = 0.18
-    public var haze: Haze?
-    public var luminance = Gamut.sRGB.luminanceWeights
-
-    public init(gains: [Float] = [], haze: Haze? = nil) { (self.gains, self.haze) = (gains, haze) }
+    public var haze: Haze? = nil
+    public var luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
@@ -77,8 +74,7 @@ public struct ImageLocalTone: Sendable {
             luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), pivot: log2f(pivot), contrast: .init(x: contrast.x, y: contrast.y), lift: .init(x: lift.x, y: lift.y), reach: reach,
             detail: .init(x: detail.x, y: detail.y), edge: edge, noise: noise, firstReference: range.lowerBound, referenceSpacing: edge, references: UInt32(references), gain: 0, coarsest: 0,
             measuredAir: haze != nil && haze?.air == nil ? 1 : 0, veilLevel: UInt32(veil), veilPower: 4,
-            haze: .init(
-                air: .init(x: air.x, y: air.y, z: air.z), strength: haze?.strength ?? 0, minimumTransmission: haze?.minimumTransmission ?? 1, airTolerance: haze?.airTolerance ?? 0))
+            haze: .init(air: .init(x: air.x, y: air.y, z: air.z), strength: haze?.strength ?? 0, minimumTransmission: haze?.minimumTransmission ?? 1, airTolerance: haze?.airTolerance ?? 0))
         func record(at level: Int) -> Pass.Argument {
             var record = base
             (record.gain, record.coarsest) = (gains.indices.contains(level) ? gains[level] : 0, level == levels ? 1 : 0)
@@ -100,8 +96,7 @@ public struct ImageLocalTone: Sendable {
             return ImageGPU.kernel(
                 "local_tone_collapse", into: changes[level - 1], reading: [fields[level - 1], fields[coarser], level == levels ? source : changes[coarser]], buffers: [record(at: level)])
         }
-        let pyramid: [Pass] =
-            shaped || measured ? [ImageGPU.kernel("local_tone_fields", into: fields[0], reading: [source, sky], buffers: [record(at: 1)], grid: .threads(sizes[0]))] + reduced : []
+        let pyramid: [Pass] = shaped || measured ? [ImageGPU.kernel("local_tone_fields", into: fields[0], reading: [source, sky], buffers: [record(at: 1)], grid: .threads(sizes[0]))] + reduced : []
         let slots: [(any MTLTexture)?] = [target, source, shaped ? fields[0] : nil, shaped ? changes[0] : nil, measured ? fields[veil - 1] : nil, sky, veiled.texture]
         let toned = Pass("local_tone", bindings: Pass.bindings(slots, buffers: [record(at: 0)]), library: .rendering)
         let stages: [[Pass]] = [breathed, veiled.passes, pyramid, shaped ? collapsed : [], [toned]]
@@ -109,17 +104,14 @@ public struct ImageLocalTone: Sendable {
     }
 }
 
-public struct ImageGuidedFilter: Sendable {
+@MemberwiseInit(.public) public struct ImageGuidedFilter: Sendable {
     public let radius: Int
     public let tolerance: Float
-    public let downsample: Int
-    public let channels: UInt32
+    @Init(default: 4) public let downsample: Int
+    @Init(default: 4) public let channels: UInt32
 
-    public init(radius: Int, tolerance: Float, downsample: Int = 4, channels: UInt32 = 4) { (self.radius, self.tolerance, self.downsample, self.channels) = (radius, tolerance, downsample, channels) }
-
-    public func passes(
-        from source: any MTLTexture, guide: (any MTLTexture)? = nil, into target: any MTLTexture, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
-    ) throws(RenderingError) -> [Pass] {
+    public func passes(from source: any MTLTexture, guide: (any MTLTexture)? = nil, into target: any MTLTexture, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) throws(RenderingError) -> [Pass]
+    {
         let variance = tolerance * tolerance
         try RenderingError.require(radius > 0 && variance > 0 && variance.isFinite && downsample > 0 && (channels == 1 || channels == 4), .parameters)
         let grid = (width: 1 + (target.width - 1) / downsample, height: 1 + (target.height - 1) / downsample)
@@ -130,12 +122,11 @@ public struct ImageGuidedFilter: Sendable {
         }
         let (moments, fit) = (pairs[0], pairs[1])
         func averaged(_ input: any MTLTexture, _ output: any MTLTexture, column: UInt32, tolerance: Float = 0) -> Pass {
-            ImageGPU.kernel(
-                "guided_average", into: output, reading: [input], buffers: [.value(GuidedAverageParameters(radius: reach, column: column, tolerance: tolerance))], grid: .threads(grid))
+            ImageGPU.kernel("guided_average", into: output, reading: [input], buffers: [.value(GuidedAverageParameters(radius: reach, column: column, tolerance: tolerance))], grid: .threads(grid))
         }
         return [
-            ImageGPU.kernel("guided_moments", into: moments.0, reading: [source, guide ?? source], buffers: [light], grid: .threads(grid)),
-            averaged(moments.0, moments.1, column: 0), averaged(moments.1, fit.0, column: 1, tolerance: variance), averaged(fit.0, fit.1, column: 0), averaged(fit.1, fit.0, column: 1),
+            ImageGPU.kernel("guided_moments", into: moments.0, reading: [source, guide ?? source], buffers: [light], grid: .threads(grid)), averaged(moments.0, moments.1, column: 0),
+            averaged(moments.1, fit.0, column: 1, tolerance: variance), averaged(fit.0, fit.1, column: 0), averaged(fit.1, fit.0, column: 1),
             ImageGPU.kernel("guided_reconstruction", into: target, reading: [guide ?? source, fit.0], buffers: [light])
         ]
     }
@@ -143,9 +134,7 @@ public struct ImageGuidedFilter: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Pass.Grid {
-    fileprivate static func threads(_ size: (width: Int, height: Int)) -> Self { .threads(MTLSize(width: size.width, height: size.height, depth: 1)) }
-}
+extension Pass.Grid { fileprivate static func threads(_ size: (width: Int, height: Int)) -> Self { .threads(MTLSize(width: size.width, height: size.height, depth: 1)) } }
 
 extension MTLTexture {
     fileprivate func layers(_ count: Int, width: Int, height: Int, format: MTLPixelFormat) throws(RenderingError) -> any MTLTexture {

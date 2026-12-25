@@ -324,9 +324,8 @@ struct WindowProxyPassInput: Equatable {
         let burn = style.burnColor.linearRGBA(.displayP3)
         return WindowProxyUniforms(
             frame: viewport.frame(flags: flags, headroom: style.hdrBoost, shadowColor: style.shadowColor.linearRGBA(.displayP3), shadowFeather: style.shadowFeather),
-            rimColor: style.rimColor.linearRGBA(.displayP3),
-            peekColor: burn * SIMD4(1, 1, 1, 0.45), shadowOffset: style.shadowOffset, genieNear: limits(timing.near), genieFar: limits(timing.far), genieFadeStart: unit(timing.fadeStart),
-            rimWidth: style.rimWidth, peekVeil: 0.5, peekLength: 2 * style.edgePeekExtent)
+            rimColor: style.rimColor.linearRGBA(.displayP3), peekColor: burn * SIMD4(1, 1, 1, 0.45), shadowOffset: style.shadowOffset, genieNear: limits(timing.near), genieFar: limits(timing.far),
+            genieFadeStart: unit(timing.fadeStart), rimWidth: style.rimWidth, peekVeil: 0.5, peekLength: 2 * style.edgePeekExtent)
     }
 }
 

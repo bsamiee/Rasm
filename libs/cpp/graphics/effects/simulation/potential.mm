@@ -5,7 +5,7 @@ namespace {
 using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
 using graphics::scheduling::each;
-using graphics::scheduling::Outcome;
+using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::Shape;
@@ -30,7 +30,7 @@ constexpr auto padded(std::size_t length) -> std::size_t {
 
 auto image(void* _Nullable held) -> id<MTLTexture> _Nullable { return borrowed<id<MTLTexture>>(held); }
 
-auto solved(const simulation_library& library, const simulation_potential& potential, id<MTLTexture> result) -> Outcome<> {
+auto solved(const simulation_library& library, const simulation_potential& potential, id<MTLTexture> result) -> std::expected<void, Failure> {
     const auto& problem = potential.problem;
     const auto device = library.device();
     const MTLSize finest{.width = padded(result.width), .height = padded(result.height), .depth = 1U};
@@ -107,7 +107,7 @@ auto solved(const simulation_library& library, const simulation_potential& poten
     };
     return each(hierarchy(finest), level)
         .and_then([&] { return each(indices, [&](std::size_t at) { return other(channels[at]); }); })
-        .and_then([&] { return steered ? other(way).and_then([&] { return other(curved); }) : Outcome<>{}; })
+        .and_then([&] { return steered ? other(way).and_then([&] { return other(curved); }) : std::expected<void, Failure>{}; })
         .and_then([&] { return buffer(device, pressure_sums * sizeof(float)); })
         .and_then(solve);
 }

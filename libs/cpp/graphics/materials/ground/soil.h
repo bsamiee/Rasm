@@ -1,9 +1,9 @@
 #pragma once
 
-#include "granular.h"
 #include "../../shading/parameter.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
+#include "granular.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

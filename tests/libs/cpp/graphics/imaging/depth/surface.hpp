@@ -1,14 +1,15 @@
 #pragma once
 
+#include <objc/NSObjCRuntime.h>
+#include <objc/objc.h>
+
 #include <array>
 #include <concepts>
 #include <cstdint>
 #include <functional>
 
-#include "metal/image.hpp"
 #include "graphics/shading/sampling.h"
-#include <objc/NSObjCRuntime.h>
-#include <objc/objc.h>
+#include "metal/image.hpp"
 
 extern "C" {
 #include "graphics/shading/projections.h"

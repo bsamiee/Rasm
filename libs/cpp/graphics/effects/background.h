@@ -12,7 +12,15 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_most_color_points = 256, shader_most_curtains = 12, shader_most_strands = 64, shader_most_hex_waves = 64, shader_most_ridges = 16, shader_most_tile_sides = 6, shader_most_truchet_bands = 255 };
+enum {
+    shader_most_color_points = 256,
+    shader_most_curtains = 12,
+    shader_most_strands = 64,
+    shader_most_hex_waves = 64,
+    shader_most_ridges = 16,
+    shader_most_tile_sides = 6,
+    shader_most_truchet_bands = 255
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

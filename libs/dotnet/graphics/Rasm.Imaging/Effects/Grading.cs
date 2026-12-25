@@ -218,7 +218,10 @@ public sealed record InkAdjustment(InkFamilies Inks, [property: Range(0f, 1f)] f
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
         InkChange Shared(InkChange change) => new(Amount * change.Ink, Amount * change.Black);
         InkFamilies inks = Inks with {
-            Hues = Inks.Hues.Map(hue => (hue.Center, Shared(hue.Change))), Whites = Shared(Inks.Whites), Neutrals = Shared(Inks.Neutrals), Blacks = Shared(Inks.Blacks),
+            Hues = Inks.Hues.Map(hue => (hue.Center, Shared(hue.Change))),
+            Whites = Shared(Inks.Whites),
+            Neutrals = Shared(Inks.Neutrals),
+            Blacks = Shared(Inks.Blacks),
         };
         return inks.Hues.Map(static hue => hue.Change).Append([inks.Whites, inks.Neutrals, inks.Blacks]).ForAll(static change => change == default) ? Option<EffectResult>.None
             : EffectResult.Graded(input, new ColorTransform.SelectiveColor(inks, Vector3.Zero, 0f, context.Working));

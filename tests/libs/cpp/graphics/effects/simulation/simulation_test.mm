@@ -365,19 +365,18 @@ TEST_CASE_METHOD(Library, "a grain sends as much light through a pixel, a disc o
 // --- [POTENTIAL] -----------------------------------------------------------------------
 
 struct Pictures : Library {
-    using Picture = std::vector<float>;
 
     static constexpr auto width = 131UZ;
     static constexpr auto height = 97UZ;
 
-    static auto drawn(auto value) -> Picture {
+    static auto drawn(auto value) -> std::vector<float> {
         return std::views::indices(width * height) | std::views::transform([&](std::size_t at) {
             const auto row = at / width;
             return value(static_cast<float>(at % width) + 0.5F, static_cast<float>(row) + 0.5F);
         }) | std::ranges::to<std::vector>();
     }
 
-    auto stored(const Picture& picture) const -> id<MTLTexture> {
+    auto stored(const std::vector<float>& picture) const -> id<MTLTexture> {
         MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:width height:height mipmapped:NO];
         descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
         descriptor.storageMode = MTLStorageModeShared;
@@ -386,8 +385,8 @@ struct Pictures : Library {
         return made;
     }
 
-    auto solved(simulation_potential potential) const -> Picture {
-        Picture picture(width * height);
+    auto solved(simulation_potential potential) const -> std::vector<float> {
+        std::vector<float> picture(width * height);
         const id<MTLTexture> result = stored(picture);
         potential.problem.pitch = 1.0F;
         potential.problem.channels = 1U;
@@ -398,7 +397,7 @@ struct Pictures : Library {
         return picture;
     }
 
-    static auto farthest(const Picture& found, const Picture& expected) -> float {
+    static auto farthest(const std::vector<float>& found, const std::vector<float>& expected) -> float {
         return std::ranges::max(std::views::zip_transform([](float one, float other) static { return std::abs(one - other); }, found, expected));
     }
 };

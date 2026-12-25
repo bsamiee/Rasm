@@ -1,4 +1,3 @@
-#include "graphics/materials/program.h"
 #include "graphics/materials/cement/acoustic.h"
 #include "graphics/materials/cement/concrete.h"
 #include "graphics/materials/cement/drywall.h"
@@ -6,6 +5,7 @@
 #include "graphics/materials/cement/printed.h"
 #include "graphics/materials/cement/rammed_earth.h"
 #include "graphics/materials/cement/terrazzo.h"
+#include "graphics/materials/program.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

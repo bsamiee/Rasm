@@ -21,7 +21,9 @@ namespace {
 constexpr NSUInteger side = 32;
 constexpr NSUInteger blocks = side / codec_limit_block;
 
-auto coded(NSUInteger first, NSUInteger second, NSUInteger third) -> std::array<float, 4> { return {static_cast<float>(first) / 255, static_cast<float>(second) / 255, static_cast<float>(third) / 255, 1}; }
+auto coded(NSUInteger first, NSUInteger second, NSUInteger third) -> std::array<float, 4> {
+    return {static_cast<float>(first) / 255, static_cast<float>(second) / 255, static_cast<float>(third) / 255, 1};
+}
 
 auto shown(NSUInteger x, NSUInteger y) -> std::array<float, 4> { return coded(40 + 4 * x + 2 * y, 200 - 3 * x, 90 + 2 * y); }
 

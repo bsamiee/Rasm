@@ -87,7 +87,8 @@ def mixback() -> Outcome[NodeGroup]:
     base, result = input_socket(MIX_BASE), input_socket(MIX_RESULT)
     background, foreground = straight(base), straight(result)
     pure = menu(
-        input_socket(MODE), {item: mixed(1.0, background, foreground, blend=formula.identifier, socket_type=bpy.types.NodeSocketColor) for formula, item in zip(FORMULAS.enum_items, MODE.items, strict=True)}
+        input_socket(MODE),
+        {item: mixed(1.0, background, foreground, blend=formula.identifier, socket_type=bpy.types.NodeSocketColor) for formula, item in zip(FORMULAS.enum_items, MODE.items, strict=True)},
     )
     covered = with_alpha(with_alpha(mixed(base["Alpha"], foreground, pure), 1.0), result["Alpha"], masked=True)
     mixed_result = switched(pure.at(FORMULAS.enum_items["MIX"].name), covered, result)

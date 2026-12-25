@@ -36,7 +36,7 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Value>
-auto held(Outcome<Value> outcome) -> Value {
+auto held(std::expected<Value, Failure> outcome) -> Value {
     INFO((outcome ? std::string{} : outcome.error().message));
     REQUIRE(outcome.has_value());
     return *std::move(outcome);
@@ -52,7 +52,7 @@ struct Build {
     }
 };
 
-auto work(Schedule& schedule) -> Outcome<> {
+auto work(Schedule& schedule) -> std::expected<void, Failure> {
     return schedule.run(Command{.touched = {}, .encode = [](id<MTL4ComputeCommandEncoder>) static {}}).and_then([&] { return schedule.finish(); });
 }
 

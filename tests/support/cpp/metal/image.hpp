@@ -139,10 +139,8 @@ auto with_image(NSUInteger width, NSUInteger height, std::invocable<const Image&
     }
 }
 
-auto transform_row(std::string function,
-    const auto& parameters,
-    std::span<const std::array<float, 4>> input,
-    std::source_location source = std::source_location::current()) -> std::vector<std::array<float, 4>> {
+auto transform_row(std::string function, const auto& parameters, std::span<const std::array<float, 4>> input, std::source_location source = std::source_location::current())
+    -> std::vector<std::array<float, 4>> {
     return with_image(input.size(), 1U, [&](const Image& image) { return image.color_program(std::move(function), parameters, input, {}, source); }, source);
 }
 

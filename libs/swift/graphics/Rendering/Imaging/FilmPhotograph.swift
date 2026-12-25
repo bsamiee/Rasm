@@ -14,8 +14,6 @@ public import ShadingLayout
         public var marks: [FilmMarks] = []
     }
 
-    private typealias Layer = (passes: [Pass], texture: any MTLTexture)
-
     private static let longestTexel: Float = 60
 
     public let table: any MTLTexture
@@ -31,9 +29,9 @@ public import ShadingLayout
         try FilmStock.requireTable(table)
         try RenderingError.require(frameWidth.isFinite && frameWidth > 0 && flicker.isFinite, .parameters)
         let light = try ImageGPU.surface(target, format: flicker == 0 ? .rgba16Float : .rgba32Float)
-        let exposed: Layer = ([run("film_exposure", into: light, reading: [source], buffers: [.value(FilmExposure(flicker: flicker))])], light)
+        let exposed: (passes: [Pass], texture: any MTLTexture) = ([run("film_exposure", into: light, reading: [source], buffers: [.value(FilmExposure(flicker: flicker))])], light)
         let negative = try stage(camera, .camera, after: exposed, in: target)
-        let shown = try print.map { positive throws(RenderingError) -> Layer in
+        let shown = try print.map { positive throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) in
             let paper = try ImageGPU.surface(target, format: .rgba16Float)
             return try stage(positive, .print, after: (negative.passes + [run("film_printing", into: paper, reading: [negative.texture])], paper), in: target)
         }
@@ -46,7 +44,9 @@ public import ShadingLayout
 
     // --- [STAGES]
 
-    private func stage(_ settings: Stage, _ kind: FilmStage, after light: Layer, in target: any MTLTexture) throws(RenderingError) -> Layer {
+    private func stage(
+        _ settings: Stage, _ kind: FilmStage, after light: (passes: [Pass], texture: any MTLTexture), in target: any MTLTexture
+    ) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
         let format = format(kind, in: target)
         let developed = try developed(light, format)
         let grained = try settings.grain == .zero ? developed : grained(developed, settings, format)
@@ -63,7 +63,7 @@ public import ShadingLayout
         }
     }
 
-    private func developed(_ light: Layer, _ format: FilmFormat) throws(RenderingError) -> Layer {
+    private func developed(_ light: (passes: [Pass], texture: any MTLTexture), _ format: FilmFormat) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
         let soft = try ImageGPU.surface(light.texture, format: light.texture.pixelFormat)
         let formed = try ImageGPU.surface(light.texture, format: .rgba16Float)
         let inhibitor = try ImageGPU.surface(light.texture, format: .rgba16Float)
@@ -72,12 +72,13 @@ public import ShadingLayout
         let softened = try spread(light.texture, into: soft, by: .light, format)
         let inhibited = try spread(formed, into: inhibitor, by: .inhibitor, format)
         return (
-            light.passes + softened + halo.passes + [run("film_inhibition", into: formed, reading: [soft], buffers: [.value(format)])] + inhibited
-                + [run("film_dyes", into: dyes, reading: [soft, halo.texture, inhibitor], buffers: [.value(format)])], dyes
+            light.passes + softened + halo.passes + [run("film_inhibition", into: formed, reading: [soft], buffers: [.value(format)])] + inhibited + [
+                run("film_dyes", into: dyes, reading: [soft, halo.texture, inhibitor], buffers: [.value(format)])
+            ], dyes
         )
     }
 
-    private func grained(_ dyes: Layer, _ settings: Stage, _ format: FilmFormat) throws(RenderingError) -> Layer {
+    private func grained(_ dyes: (passes: [Pass], texture: any MTLTexture), _ settings: Stage, _ format: FilmFormat) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
         func planes() throws(RenderingError) -> [any MTLTexture] { try (0..<3).map { _ throws(RenderingError) in try ImageGPU.surface(dyes.texture, format: .rgba16Float) } }
         let (crystals, clouds) = (try planes(), try planes())
         let grained = try ImageGPU.surface(dyes.texture, format: .rgba16Float)
@@ -100,7 +101,7 @@ public import ShadingLayout
         }
     }
 
-    private func halo(_ light: any MTLTexture, _ format: FilmFormat) throws(RenderingError) -> Layer {
+    private func halo(_ light: any MTLTexture, _ format: FilmFormat) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
         let halvings = min(max(0, Int((Self.longestTexel / format.pixel).exponent)), Int.bitWidth - 1 - max(light.width, light.height).leadingZeroBitCount)
         let levels = try (0..<halvings).map { $0 + 1 }.map { level throws(RenderingError) in
             try ImageGPU.surface(light, width: max(1, light.width >> level), height: max(1, light.height >> level), format: light.pixelFormat)
@@ -116,9 +117,9 @@ public import ShadingLayout
 
     private func format(_ stage: FilmStage, in target: any MTLTexture) -> FilmFormat { FilmFormat(pixel: frameWidth / Float(target.width), stage: stage) }
 
-    private func run(
-        _ function: String, into target: any MTLTexture, alsoWriting outputs: [any MTLTexture] = [], reading inputs: [any MTLTexture], buffers: [Pass.Argument?] = []
-    ) -> Pass { ImageGPU.kernel(function, into: target, alsoWriting: outputs, reading: inputs + [table], buffers: buffers) }
+    private func run(_ function: String, into target: any MTLTexture, alsoWriting outputs: [any MTLTexture] = [], reading inputs: [any MTLTexture], buffers: [Pass.Argument?] = []) -> Pass {
+        ImageGPU.kernel(function, into: target, alsoWriting: outputs, reading: inputs + [table], buffers: buffers)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

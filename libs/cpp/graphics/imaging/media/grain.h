@@ -4,8 +4,8 @@
 #include "../../shading/parameter.h"
 #include "emulsions.h"
 #ifdef __METAL_VERSION__
-#include "film_stocks.h"
 #include "../../shading/color.h"
+#include "film_stocks.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -41,10 +41,16 @@ struct Counted_crystals {
         const float rare = metal::min(share[layer], 1.0F - share[layer]);
         const float odds = rare / (1.0F - rare);
         const float none = metal::exp(crystals * metal::log(1.0F - rare));
-        const float found = fold(Steps<24U>(), float3(0.0F, none, none), [&](const uint counted, const float3 held) {
-            const float next = held.y * odds * metal::max(crystals - float(counted), 0.0F) / float(counted + 1U);
-            return float3(float(counted + 1U), next, held.z + next);
-        }, [&](const float3 held) { return draw > held.z && held.x < crystals; }).x;
+        const float found = fold(
+            Steps<24U>(),
+            float3(0.0F, none, none),
+            [&](const uint counted, const float3 held) {
+                const float next = held.y * odds * metal::max(crystals - float(counted), 0.0F) / float(counted + 1U);
+                return float3(float(counted + 1U), next, held.z + next);
+            },
+            [&](const float3 held) {
+                return draw > held.z && held.x < crystals;
+            }).x;
         return share[layer] > 0.5F ? crystals - found : found;
     }
 

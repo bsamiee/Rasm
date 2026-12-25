@@ -67,7 +67,7 @@ inline auto material_sequins::operator()(const Surface_state held) const -> Surf
         const float cover = coverage(outside).value;
         const auto walled = [&] {
             const float sector = math_tau / float(facets);
-            const float middle = sector * metal::rint(metal::atan2(v.value, u.value) / sector);
+            const float middle = sector * metal::rint(metal::precise::atan2(v.value, u.value) / sector);
             return facets > 0U ? u * metal::cos(middle) + v * metal::sin(middle) : reach;
         };
         const auto lying = [&]() -> Sequin {

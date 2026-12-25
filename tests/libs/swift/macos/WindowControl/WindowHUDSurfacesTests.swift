@@ -87,9 +87,8 @@ struct WindowHUDSurfacesTests {
         #expect(differences.allSatisfy { difference in abs(difference.min()) < 1e-5 && abs(difference.max()) < 1e-5 })
     }
 
-    @Test(arguments: [(OverlayFlags.continuousCorners, true), (OverlayFlags([.continuousCorners, .reduceMotion]), false)]) func aWindowStaysInPlaceUnderReducedMotion(
-        flags: OverlayFlags, moves: Bool
-    ) {
+    @Test(arguments: [(OverlayFlags.continuousCorners, true), (OverlayFlags([.continuousCorners, .reduceMotion]), false)]) func aWindowStaysInPlaceUnderReducedMotion(flags: OverlayFlags, moves: Bool)
+    {
         let proxy = WindowProxyInstanceInput(
             bounds: CGRect(x: 100, y: 100, width: 800, height: 600), targetBounds: CGRect(x: 480, y: 16, width: 40, height: 40), progress: 0.5, cornerRadii: .uniform(16), flags: flags)
         expectNoDifference(ProxyAnimationItem(id: 99, proxy: proxy, mode: .genie).transform != .identity, moves)

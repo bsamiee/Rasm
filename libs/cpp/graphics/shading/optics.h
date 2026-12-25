@@ -1,7 +1,7 @@
 #pragma once
 
-#include "spectra.h"
 #include "parameter.h"
+#include "spectra.h"
 #ifdef __METAL_VERSION__
 #include "fields.h"
 #endif
@@ -116,7 +116,9 @@ struct Conductor {
     float3 edge;
 
     template <typename Index, typename Extinction, typename Layer = metal_film_layer>
-    static auto measured(const Index index, const Extinction extinction, const Layer film = {.index = 1.0F}, const metal_spectral_quadrature samples = visible_light, const metal_working_gamut gamut = rec709_gamut) -> Conductor {
+    static auto measured(
+        const Index index, const Extinction extinction, const Layer film = {.index = 1.0F}, const metal_spectral_quadrature samples = visible_light, const metal_working_gamut gamut = rec709_gamut)
+        -> Conductor {
         const auto exact = [&](const float cosine) {
             return observed(samples, illuminant_d65, [&](const Wavelengths at) { return film_light(cosine, at, film, Phasor(index(at), extinction(at))).reflected; }).reflectance(gamut);
         };
@@ -168,9 +170,7 @@ struct Conductor {
 
 inline auto metal_lens_glass::reference() const -> float { return index > 0.0F ? index : curve({float4(fraunhofer_wavelengths.y), 0.0F}).x; }
 
-inline auto metal_lens_glass::operator()(const Wavelengths at) const -> float4 {
-    return reference() + spread * (curve(at) - curve({float4(fraunhofer_wavelengths.y), 0.0F}));
-}
+inline auto metal_lens_glass::operator()(const Wavelengths at) const -> float4 { return reference() + spread * (curve(at) - curve({float4(fraunhofer_wavelengths.y), 0.0F})); }
 
 static inline auto relative_illumination(const float axial_squared, const float transverse_squared) -> float {
     const float cosine_squared = safe_div(axial_squared, axial_squared + transverse_squared);

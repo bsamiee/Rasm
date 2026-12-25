@@ -31,7 +31,9 @@ TEST_CASE("Defocus changes sign through the split focal plane and clips only aft
         constexpr std::array coverage{std::array<float, 4>{}, std::array{1.0F, 0.0F, 0.0F, 1.0F}};
         const auto mask = image.plane(coverage, coverage.size());
         const Defocus_radius settings{
-            .scale = {.coverage = std::bit_cast<metal_table_texture>(mask.gpuResourceID), .value = 10, .least = 0.2F}, .focus = {.focal_length = 0, .f_number = 1, .sensor_height = 0, .distance = 4, .residual = 0.5F}, .limit = 6
+            .scale = {.coverage = std::bit_cast<metal_table_texture>(mask.gpuResourceID), .value = 10, .least = 0.2F},
+            .focus = {.focal_length = 0, .f_number = 1, .sensor_height = 0, .distance = 4, .residual = 0.5F},
+            .limit = 6
         };
         const auto actual = image.color_program("defocus_radius", settings, image.solid({distance, 0.0F, 0.0F, 1.0F}, scales.size()), {mask});
         image.each_pixel(actual, [&](std::size_t x, std::size_t, const auto& texel) {

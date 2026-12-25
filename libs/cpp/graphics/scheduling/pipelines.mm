@@ -46,7 +46,7 @@ auto reflected(id<MTLComputePipelineState> state) -> Pipeline {
 
 // --- [LIFECYCLE] -----------------------------------------------------------------------
 
-auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives, std::optional<std::uint64_t> layout) -> Outcome<std::unique_ptr<Pipelines>> {
+auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives, std::optional<std::uint64_t> layout) -> std::expected<std::unique_ptr<Pipelines>, Failure> {
     const auto opened = [&] {
         MTL4PipelineDataSetSerializerDescriptor* const captured = [MTL4PipelineDataSetSerializerDescriptor new];
         captured.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
@@ -70,37 +70,40 @@ auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives, std::
     return [device supportsFamily:MTLGPUFamilyMetal4] ? opened() : failure(Cause::unsupported, std::format("{} runs no Metal 4 commands", text(device.name)));
 }
 
-auto Pipelines::save() -> Outcome<> {
+auto Pipelines::save() -> std::expected<void, Failure> {
     const std::unique_lock held{lock_};
-    const auto write = [&]() -> Outcome<> {
+    const auto write = [&]() -> std::expected<void, Failure> {
         const auto kept = folder_ / std::format("{}{}", text(NSProcessInfo.processInfo.globallyUniqueString), archive_suffix);
         const auto staged = std::filesystem::path{kept} += ".new";
         std::error_code refused{};
         std::filesystem::create_directories(folder_, refused);
         NSError* error = nil;
         const bool written = [compiler_.pipelineDataSetSerializer serializeAsArchiveAndFlushToURL:url_of(staged) error:&error];
-        written ? std::filesystem::rename(staged, kept, refused) : void();
-        return written && !refused ? Outcome<>{} : failure(error, std::format("compiled pipelines were not stored in {}: {}", folder_.string(), refused.message()));
+        const auto moved = [&] {
+            std::filesystem::rename(staged, kept, refused);
+            return !refused;
+        };
+        return written && moved() ? std::expected<void, Failure>{} : failure(error, std::format("compiled pipelines were not stored in {}: {}", folder_.string(), refused.message()));
     };
-    return std::exchange(unsaved_, false) && !folder_.empty() ? write() : Outcome<>{};
+    return std::exchange(unsaved_, false) && !folder_.empty() ? write() : std::expected<void, Failure>{};
 }
 
 // --- [LIBRARIES] -----------------------------------------------------------------------
 
-auto Pipelines::add(id<MTLLibrary> library) -> Outcome<> {
+auto Pipelines::add(id<MTLLibrary> library) -> std::expected<void, Failure> {
     const std::unique_lock held{lock_};
     const bool alike = !layout_ || [library.functionNames containsObject:[NSString stringWithFormat:@"layout_%016llx", *layout_]];
-    alike ? libraries_.push_back(library) : void();
-    return alike ? Outcome<>{} : failure(Cause::unsupported, "the shader library was built from other layout headers than this program");
+    libraries_.insert(libraries_.end(), alike ? 1U : 0U, library);
+    return alike ? std::expected<void, Failure>{} : failure(Cause::unsupported, "the shader library was built from other layout headers than this program");
 }
 
-auto Pipelines::add(NSURL* location) -> Outcome<> {
+auto Pipelines::add(NSURL* location) -> std::expected<void, Failure> {
     NSError* error = nil;
     const auto made = [compiler_.device newLibraryWithURL:location error:&error];
     return required<id<MTLLibrary>>(made, error, text(location.path), Cause::missing).and_then([this](id<MTLLibrary> library) { return add(library); });
 }
 
-auto Pipelines::add(std::span<const std::byte> library) -> Outcome<> {
+auto Pipelines::add(std::span<const std::byte> library) -> std::expected<void, Failure> {
     NSError* error = nil;
     const auto made = [compiler_.device newLibraryWithData:dispatch_data_create(library.data(), library.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT) error:&error];
     return required<id<MTLLibrary>>(made, error, "a shader library held in memory", Cause::missing).and_then([this](id<MTLLibrary> found) { return add(found); });
@@ -113,7 +116,7 @@ auto Pipelines::library(const std::string& name) const -> id<MTLLibrary> _Nullab
     return found != libraries_.end() ? *found : nil;
 }
 
-auto Pipelines::function(const std::string& name, std::span<const Constant> constants) const -> Outcome<MTL4FunctionDescriptor*> {
+auto Pipelines::function(const std::string& name, std::span<const Constant> constants) const -> std::expected<MTL4FunctionDescriptor*, Failure> {
     return required<id<MTLLibrary>>(library(name), nil, std::format("no shader library holds '{}'", name), Cause::missing).transform([&](id<MTLLibrary> holder) -> MTL4FunctionDescriptor* {
         MTL4LibraryFunctionDescriptor* const found = [MTL4LibraryFunctionDescriptor new];
         found.name = @(name.c_str());
@@ -135,12 +138,12 @@ auto Pipelines::known(const Kernel& kernel) -> std::optional<Pipeline&> {
     return found != held_.end() ? std::optional<Pipeline&>{found->second} : std::nullopt;
 }
 
-auto Pipelines::find(const Kernel& kernel) -> Outcome<Pipeline*> {
+auto Pipelines::find(const Kernel& kernel) -> std::expected<Pipeline*, Failure> {
     const auto found = known(kernel);
-    return found ? Outcome<Pipeline*>{&*found} : prepare(std::span{&kernel, 1UZ}).transform([&] { return &*known(kernel); });
+    return found ? std::expected<Pipeline*, Failure>{&*found} : prepare(std::span{&kernel, 1UZ}).transform([&] { return &*known(kernel); });
 }
 
-auto Pipelines::prepare(std::span<const Kernel> kernels) -> Outcome<> {
+auto Pipelines::prepare(std::span<const Kernel> kernels) -> std::expected<void, Failure> {
     const auto wanted = kernels | std::views::filter([this](const Kernel& kernel) { return !known(kernel); }) | std::ranges::to<std::set<Kernel>>();
     const dispatch_group_t compiling = dispatch_group_create();
     std::vector<std::shared_ptr<Task>> tasks{};
@@ -150,7 +153,6 @@ auto Pipelines::prepare(std::span<const Kernel> kernels) -> Outcome<> {
         };
         const auto task = tasks.emplace_back(std::make_shared<Task>(Task{.state = std::ranges::fold_left(archives_, id<MTLComputePipelineState>{nil}, stored)}));
         const auto compile = [&] {
-            task->compiled = true;
             dispatch_group_enter(compiling);
             [compiler_ newComputePipelineStateWithDescriptor:descriptor
                                          compilerTaskOptions:nil
@@ -159,8 +161,9 @@ auto Pipelines::prepare(std::span<const Kernel> kernels) -> Outcome<> {
                                                task->error = error;
                                                dispatch_group_leave(compiling);
                                            }];
+            return true;
         };
-        task->state == nil ? compile() : void();
+        task->compiled = task->state == nil && compile();
     };
     const auto keep = [&](const auto& pair) {
         const auto& [kernel, task] = pair;
@@ -176,7 +179,7 @@ auto Pipelines::prepare(std::span<const Kernel> kernels) -> Outcome<> {
                    : each(std::views::zip(wanted, tasks), keep).and_then([&] { return started; });
 }
 
-auto Pipelines::described(const Kernel& kernel) const -> Outcome<MTL4ComputePipelineDescriptor*> {
+auto Pipelines::described(const Kernel& kernel) const -> std::expected<MTL4ComputePipelineDescriptor*, Failure> {
     NSMutableArray<MTL4FunctionDescriptor*>* const reachable = [NSMutableArray new];
     return each(kernel.reachable, [&](const std::string& name) {
         return function(name).transform([&](MTL4FunctionDescriptor* found) { [reachable addObject:found]; });

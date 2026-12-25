@@ -44,10 +44,10 @@ typedef struct ROLE(finish, 0.1F) material_stone_finish {
 
 #ifdef __METAL_VERSION__
 
-#include "../structure/fractures.h"
-#include "../structure/strands.h"
 #include "../../shading/pigment.h"
 #include "../../shading/strewing.h"
+#include "../structure/fractures.h"
+#include "../structure/strands.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -106,7 +106,11 @@ inline auto material_stone_finish::dressed(const Surface_state held, const Stone
         return saturate(grain.edge * (1.0F / chip) + undulation(held.stock, float3(run * chip), branch(seed, splinters)) + normal_quantile(chipping));
     };
     const Dual<2> open = chip > 0.0F && chipping > 0.0F && grain.edge.value > -INFINITY ? torn() : Dual<2>(0.0F);
-    const auto surface = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::roughness, &metal_surface_properties::coat_roughness>(held.surface,
+    const auto surface = with<&metal_surface_properties::base,
+        &metal_surface_properties::subsurface,
+        &metal_surface_properties::subsurface_radius,
+        &metal_surface_properties::roughness,
+        &metal_surface_properties::coat_roughness>(held.surface,
         crushed(held.surface.base),
         crushed(held.surface.subsurface),
         held.surface.subsurface_radius / float4(float3(1.0F + bruising), 1.0F),
@@ -127,7 +131,11 @@ inline auto material_stone_finish::dressed(const Surface_state held, const Stone
         return grain.plane * metal::rsqrt(1.0F + steepness * steepness / (fracture * fracture));
     };
     const auto receded = [&] { return saturate(grain.edge * (-1.0F / easing)) * (-grain.softness * wear); };
-    const Dual<2> dressed_face = (grain.softness * wear > 0.0F ? receded() : Dual<2>(0.0F)) + (swell <= 0.0F ? Dual<2>(0.0F) : blows > 0.0F ? struck() : swelled()) + (fracture > 0.0F ? spalled() : Dual<2>(0.0F)) - open * chip + (saw.pitch > 0.0F && saw.depth > 0.0F ? scored(saw, held.site, branch(seed, blades)) : Dual<2>(0.0F));
+    const Dual<2> dressed_face = (grain.softness * wear > 0.0F ? receded() : Dual<2>(0.0F))
+                                 + (swell <= 0.0F   ? Dual<2>(0.0F)
+                                     : blows > 0.0F ? struck()
+                                                    : swelled())
+                                 + (fracture > 0.0F ? spalled() : Dual<2>(0.0F)) - open * chip + (saw.pitch > 0.0F && saw.depth > 0.0F ? scored(saw, held.site, branch(seed, blades)) : Dual<2>(0.0F));
     return held.with<&Surface_state::surface>(surface).raised(held.height * (relief - 1.0F) + dressed_face);
 }
 

@@ -1,5 +1,11 @@
 #pragma once
 
+#include <Metal/MTLPixelFormat.h>
+#include <Metal/MTLTexture.h>
+#include <Metal/MTLTypes.h>
+#include <objc/objc.h>
+
+#include <cstddef>
 #include <limits>
 #include <optional>
 #include <span>
@@ -7,11 +13,6 @@
 #include <vector>
 
 #include "graphics/scheduling/outcome.hpp"
-#include <Metal/MTLPixelFormat.h>
-#include <Metal/MTLTexture.h>
-#include <Metal/MTLTypes.h>
-#include <cstddef>
-#include <objc/objc.h>
 
 #pragma clang assume_nonnull begin
 
@@ -42,7 +43,7 @@ struct Transients {
     id<MTLHeap> heap;
     std::vector<id<MTLResource>> resources;
 
-    static auto open(id<MTLDevice> device, std::span<const Transient> requests) -> Outcome<Transients>;
+    static auto open(id<MTLDevice> device, std::span<const Transient> requests) -> std::expected<Transients, Failure>;
 
     auto texture(std::size_t index) const -> id<MTLTexture> { return static_cast<id<MTLTexture>>(resources[index]); }
 
@@ -51,11 +52,11 @@ struct Transients {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto texture(id<MTLDevice> device, const Shape& shape, MTLResourceOptions options = MTLResourceStorageModePrivate) -> Outcome<id<MTLTexture>>;
+auto texture(id<MTLDevice> device, const Shape& shape, MTLResourceOptions options = MTLResourceStorageModePrivate) -> std::expected<id<MTLTexture>, Failure>;
 
-auto buffer(id<MTLDevice> device, std::size_t length, MTLResourceOptions options = MTLResourceStorageModePrivate) -> Outcome<id<MTLBuffer>>;
+auto buffer(id<MTLDevice> device, std::size_t length, MTLResourceOptions options = MTLResourceStorageModePrivate) -> std::expected<id<MTLBuffer>, Failure>;
 
-auto buffer(id<MTLDevice> device, std::span<const std::byte> contents) -> Outcome<id<MTLBuffer>>;
+auto buffer(id<MTLDevice> device, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure>;
 
 }
 

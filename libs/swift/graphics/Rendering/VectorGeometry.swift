@@ -62,13 +62,13 @@ public enum VectorGeometry: Sendable {
                     return offset
                 }
             }
-            func shape(_ geometry: PreparedGeometry, stroke: UInt32 = VectorShape.none, paint: UInt32, rule: VectorFillRule) -> VectorShape {
+            func shape(_ geometry: PreparedGeometry, stroke: UInt32 = VectorShape.absent, paint: UInt32, rule: VectorFillRule) -> VectorShape {
                 VectorShape(
                     transform: .init(rows: (SIMD2(1, 0), SIMD2(0, 1), geometry.origin)), bounds: SIMD4(lowHalf: .zero, highHalf: geometry.outline.extent), firstCurve: intern(geometry.outline),
-                    curveCount: UInt32(geometry.outline.points.count / 4), stroke: stroke, paint: paint, mask: VectorShape.none, over: VectorShape.none, fillRule: rule, blendMode: 0, drawn: 0)
+                    curveCount: UInt32(geometry.outline.points.count / 4), stroke: stroke, paint: paint, mask: VectorShape.absent, over: VectorShape.absent, fillRule: rule, blendMode: 0, drawn: 0)
             }
             let path = item.path
-            let masks = zip(path.clips, item.clips).reduce(VectorShape.none) { next, clip in
+            let masks = zip(path.clips, item.clips).reduce(VectorShape.absent) { next, clip in
                 let (source, geometry) = clip
                 let empty = PreparedGeometry(origin: .zero, outline: .init(extent: .zero, points: [], contours: []))
                 var mask = shape(geometry ?? empty, paint: scene.records.append(VectorPaint(SIMD4(1, 1, 1, source.opacity))), rule: source.fillRule)
@@ -76,13 +76,13 @@ public enum VectorGeometry: Sendable {
                 return scene.records.append(mask)
             }
             let width = path.strokeWidthUnit.pixelLength(of: path.strokeWidth, in: viewport)
-            var over = VectorShape.none
-            if width.isFinite, width > 0 {
+            func outlined() -> UInt32 {
                 let stroke = scene.records.append(path.strokeStyle, width: width)
                 var line = shape(item.geometry, stroke: stroke, paint: scene.records.append(VectorPaint(path.strokeColor)), rule: .nonZero)
                 line.blendMode = UInt16(path.blendMode.rawValue)
-                over = scene.records.append(line)
+                return scene.records.append(line)
             }
+            let over = width.isFinite && width > 0 ? outlined() : VectorShape.absent
             var body = shape(item.geometry, paint: scene.records.append(VectorPaint(path.fillColor)), rule: path.fillRule)
             body.mask = masks
             body.over = over
@@ -115,13 +115,16 @@ public enum VectorGeometry: Sendable {
     }
 
     private static func prepareGeometry(_ segments: [VectorSegment], configuration: Configuration) -> PreparedGeometry? {
-        let curves = segments.map(\.controls).filter { curve in curve.allSatisfy(isFinite) && curve.dropFirst().contains { simd_distance_squared($0, curve[0]) > configuration.degenerateDistanceSquared } }
+        let curves = segments.map(\.controls).filter { curve in
+            curve.allSatisfy(isFinite) && curve.dropFirst().contains { simd_distance_squared($0, curve[0]) > configuration.degenerateDistanceSquared }
+        }
         let points = curves.flatMap(\.self)
         let low = points.reduce(SIMD2(repeating: .infinity), simd_min)
         let extent = points.reduce(SIMD2(repeating: -.infinity), simd_max) - low
         let contours = curves.chunked { previous, next in previous[3] == next[0] }.map { chunk in Outline.Contour(count: UInt32(chunk.count), closed: chunk.first?[0] == chunk.last?[3]) }
         switch UInt32(exactly: points.count) {
-        case let count? where count > 0 && isFinite(low) && isFinite(extent): return PreparedGeometry(origin: low, outline: Outline(extent: extent, points: points.map { $0 - low }, contours: contours))
+        case let count? where count > 0 && isFinite(low) && isFinite(extent):
+            return PreparedGeometry(origin: low, outline: Outline(extent: extent, points: points.map { $0 - low }, contours: contours))
         default: return nil
         }
     }

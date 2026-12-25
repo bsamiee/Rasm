@@ -31,8 +31,9 @@ function(compile_metal units includes)
         add_custom_command(
             OUTPUT "${air}"
             COMMAND
-                "${node}" "${CMAKE_SOURCE_DIR}/products/developer/nx/metal/compile.node.ts" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" --config "${config}" "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}"
-                ${library_OPTIONS} "$<$<NOT:${debug_info}>:-strip-debug>" "$<LIST:TRANSFORM,$<REMOVE_DUPLICATES:$<PATH:NORMAL_PATH,${includes}>>,PREPEND,-I>"
+                "${node}" "${CMAKE_SOURCE_DIR}/products/developer/nx/metal/compile.node.ts" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" --config "${config}"
+                "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" ${library_OPTIONS} "$<$<NOT:${debug_info}>:-strip-debug>"
+                "$<LIST:TRANSFORM,$<REMOVE_DUPLICATES:$<PATH:NORMAL_PATH,${includes}>>,PREPEND,-I>"
             DEPENDS "${unit}" "${config}"
             DEPFILE "${air}.d"
             COMMAND_EXPAND_LISTS
