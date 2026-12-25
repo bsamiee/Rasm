@@ -43,7 +43,8 @@ struct Cell_metric {
     float support;
 
     static auto localized(const int rank, const float exponent, const float randomness) -> Cell_metric {
-        return {rank, exponent, rank > 1 && exponent < 1.0F ? 0.5F * float(rank) * (1.0F + randomness) + 2.0F : INFINITY};
+#pragma METAL fp math_mode(safe)
+        return {rank, exponent, rank == 1 || exponent >= 1.0F ? INFINITY : 0.5F * float(rank) * (1.0F + randomness) + 2.0F};
     }
 
     auto order(const float4 delta) const -> float;
@@ -69,7 +70,7 @@ struct Cell_lattice {
     uint field;
 
     Cell_lattice(const Noise_point sample, const float jitter, const uint seed)
-        : point(lattice_split(sample)), rank(sample.rank), randomness(jitter), field(seed) {}
+        : point(lattice_split(sample)), rank(sample.rank), randomness(jitter > 0.0F ? metal::min(jitter, 1.0F) : 0.0F), field(seed) {}
 
     auto metric(const float exponent) const -> Cell_metric { return Cell_metric::localized(rank, exponent, randomness); }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 namespace functions {
@@ -24,6 +25,10 @@ struct Octaves {
     float lacunarity;
 };
 
+struct Noise {
+    std::array<std::uint32_t, 26> words;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto rounds(Range range) -> Rounds;
@@ -31,5 +36,7 @@ auto rounds(Range range) -> Rounds;
 auto octaves(Octaves spectrum) -> std::uint32_t;
 
 auto octave_limit() -> std::uint32_t;
+
+auto noise(const Noise& source, std::array<float, 4> point, float footprint) -> std::uint32_t;
 
 }

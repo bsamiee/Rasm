@@ -18,4 +18,8 @@ auto octaves(const Octaves spectrum) -> std::uint32_t {
 
 auto octave_limit() -> std::uint32_t { return metal_octaves_limit_count; }
 
+auto noise(const Noise& source, const std::array<float, 4> point, const float footprint) -> std::uint32_t {
+    return as_type<uint>(noise_sample(__builtin_bit_cast(metal_noise_source_parameters, source), float4(point[0], point[1], point[2], point[3]), 7U, footprint).value);
+}
+
 }
