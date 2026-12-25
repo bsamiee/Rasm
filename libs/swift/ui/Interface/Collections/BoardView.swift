@@ -1,4 +1,5 @@
 internal import Accessibility
+internal import AppKit
 internal import Color
 internal import Foundation
 internal import IdentifiedCollections
@@ -15,10 +16,11 @@ public import SwiftUI
 
 public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardContent: View, Footer: View, Accessory: View>: View where Card.ID: Sendable {
     @Binding private var board: Board<ColumnID, Card>
+    private let selection: Binding<Set<Card.ID>>?
     private let allows: (Card, ColumnID, ColumnID) -> Bool
     private let open: ((Card) -> Void)?
     private let onMove: (([Card.ID], ReorderDifference<Card.ID, ColumnID>.Destination) -> Void)?
-    private let onDelete: ((Card) -> Void)?
+    private let onDelete: ((Set<Card.ID>) -> Void)?
     private let content: (Card) -> CardContent
     private let footer: (BoardColumn<ColumnID, Card>) -> Footer
     private let accessory: (BoardColumn<ColumnID, Card>) -> Accessory
@@ -30,13 +32,17 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     @FocusState private var focused: Card.ID?
     @State private var position = ScrollPosition(idType: ColumnID.self)
     @State private var awaited: Card.ID?
+    @State private var anchor: Card.ID?
+    @State private var slot: ReorderDifference<Card.ID, ColumnID>.Destination?
 
     public init(
-        _ board: Binding<Board<ColumnID, Card>>, allows: @escaping (_ card: Card, _ from: ColumnID, _ to: ColumnID) -> Bool = { _, _, _ in true }, open: ((Card) -> Void)? = nil,
-        onMove: (([Card.ID], ReorderDifference<Card.ID, ColumnID>.Destination) -> Void)? = nil, onDelete: ((Card) -> Void)? = nil, @ContentBuilder card: @escaping (Card) -> CardContent,
-        @ContentBuilder footer: @escaping (BoardColumn<ColumnID, Card>) -> Footer, @ContentBuilder accessory: @escaping (BoardColumn<ColumnID, Card>) -> Accessory
+        _ board: Binding<Board<ColumnID, Card>>, selection: Binding<Set<Card.ID>>? = nil, allows: @escaping (_ card: Card, _ from: ColumnID, _ to: ColumnID) -> Bool = { _, _, _ in true },
+        open: ((Card) -> Void)? = nil, onMove: (([Card.ID], ReorderDifference<Card.ID, ColumnID>.Destination) -> Void)? = nil, onDelete: ((Set<Card.ID>) -> Void)? = nil,
+        @ContentBuilder card: @escaping (Card) -> CardContent, @ContentBuilder footer: @escaping (BoardColumn<ColumnID, Card>) -> Footer,
+        @ContentBuilder accessory: @escaping (BoardColumn<ColumnID, Card>) -> Accessory
     ) {
         _board = board
+        self.selection = selection
         self.allows = allows
         self.open = open
         self.onMove = onMove
@@ -47,25 +53,35 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     }
 
     public init(
-        _ board: Binding<Board<ColumnID, Card>>, allows: @escaping (_ card: Card, _ from: ColumnID, _ to: ColumnID) -> Bool = { _, _, _ in true }, open: ((Card) -> Void)? = nil,
-        onMove: (([Card.ID], ReorderDifference<Card.ID, ColumnID>.Destination) -> Void)? = nil, onDelete: ((Card) -> Void)? = nil, @ContentBuilder card: @escaping (Card) -> CardContent
+        _ board: Binding<Board<ColumnID, Card>>, selection: Binding<Set<Card.ID>>? = nil, allows: @escaping (_ card: Card, _ from: ColumnID, _ to: ColumnID) -> Bool = { _, _, _ in true },
+        open: ((Card) -> Void)? = nil, onMove: (([Card.ID], ReorderDifference<Card.ID, ColumnID>.Destination) -> Void)? = nil, onDelete: ((Set<Card.ID>) -> Void)? = nil,
+        @ContentBuilder card: @escaping (Card) -> CardContent
     ) where Footer == EmptyView, Accessory == EmptyView {
-        self.init(board, allows: allows, open: open, onMove: onMove, onDelete: onDelete, card: card, footer: { _ in EmptyView() }, accessory: { _ in EmptyView() })
+        self.init(board, selection: selection, allows: allows, open: open, onMove: onMove, onDelete: onDelete, card: card, footer: { _ in EmptyView() }, accessory: { _ in EmptyView() })
     }
 
     public var body: some View {
         ScrollView([.horizontal, .vertical]) {
             LazyHStack(alignment: .top, spacing: theme.spacing.md) { ForEach(board.columns) { column in columnView(column) } }.scrollTargetLayout().padding(theme.spacing.contentPadding).reorders(
-                steps: { (card: Card.ID) in board.steps(for: card, allows: allows) }, move: { cards, destination in move(cards, destination) }
+                steps: { (card: Card.ID) in board.steps(for: card, allows: allows) },
+                move: { cards, destination in
+                    let together = cards.reduce(into: Set<Card.ID>()) { together, card in together.formUnion(chosen(with: card)) }
+                    let ordered = board.cards(together).map(\.id)
+                    move(board.canMove(ordered, to: destination, allows: allows) ? ordered : cards, destination)
+                }
             ).accessibilityElement(children: .contain).reorderContainer(for: Card.self, in: ColumnID.self, isEnabled: isEnabled) { difference in move(difference.sources, difference.destination) }
                 .dropConfiguration { session in
                     let cards = session.localSession?.draggedItemIDs(for: Card.ID.self) ?? []
                     return destination(of: session).map { destination in
                         DropConfiguration(operation: board.canMove(cards, to: destination, allows: allows) ? .move : .forbidden, destination: destination)
                     } ?? DropConfiguration(operation: .forbidden)
-                }
+                }.onDropSessionUpdated { session in $slot.commit(session.phase == .active ? destination(of: session) : nil) }.sensoryFeedback(.alignment, trigger: slot) { previous, current in
+                    previous != nil && current != nil
+                }.dragContainerSelection(Array(selection?.wrappedValue ?? []))
         }.concentricScrollIndicators(edges: .all).scrollPosition($position).scrollBounceBehavior(.basedOnSize, axes: [.horizontal, .vertical]).onChange(of: focused) { _, card in
             awaited = card == awaited ? nil : awaited
+        }.onCommand(#selector(NSResponder.selectAll(_:)), perform: selection.map { selection in { selection.wrappedValue = Set(cardIDs) } }).onChange(of: selection == nil ? [] : cardIDs) { _, ids in
+            change { $0.keep(only: ids) }
         }.onChange(of: focused.map { card in board.location(of: card) }) { previous, current in
             switch (previous, current) {
             case (let place??, .some(nil)): focus(board.card(nearest: place))
@@ -114,21 +130,57 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     }
 
     private func row(_ card: Card) -> some View {
-        content(card).frame(maxWidth: .infinity, alignment: .leading).contentShape([.interaction, .focusEffect], theme.surfaceShape(.control)).onTapGesture {
-            focused = card.id
-            open?(card)
-        }.focusable(isEnabled).focused($focused, equals: card.id).onKeyPress(keys: RovingDelta.keys.union([.return]), phases: [.down, .repeat]) { press in navigate(press, from: card) }.reorderItem(
-            card.id
-        ).contextMenu { ReorderButtons(card.id) }.accessibilityAddTraits(open == nil ? [] : .isButton).accessibilityAction { open?(card) }.onDeleteCommand(
-            perform: onDelete.map { onDelete in { onDelete(card) } }
-        ).onAppear { focused = awaited == card.id ? card.id : focused }
+        content(card).frame(maxWidth: .infinity, alignment: .leading).contentShape([.interaction, .focusEffect], theme.surfaceShape(.control)).selectionCue(
+            selection?.wrappedValue.contains(card.id) == true, in: theme.surfaceShape(.control), prominence: .always
+        ).onTapGesture { click(card) }.simultaneousGesture(TapGesture(count: 2).onEnded { (selection == nil ? nil : open)?(card) }).focusable(isEnabled).focused($focused, equals: card.id).onKeyPress(
+            keys: RovingDelta.keys.union([.return]), phases: [.down, .repeat]
+        ) { press in navigate(press, from: card) }.reorderItem(card.id).contextMenu { ReorderButtons(card.id) }.accessibilityAddTraits(open == nil && selection == nil ? [] : .isButton)
+            .accessibilityAction { activate(card) }.onDeleteCommand(perform: onDelete.map { onDelete in { onDelete(chosen(with: card.id)) } }).onAppear {
+                focused = awaited == card.id ? card.id : focused
+            }
     }
 
+    // --- [SELECTION]
+
+    private var cardIDs: [Card.ID] { board.columns.flatMap { column in column.cards.map(\.id) } }
+
+    private func chosen(with card: Card.ID) -> Set<Card.ID> { selection.map(\.wrappedValue).flatMap { $0.contains(card) ? $0 : nil } ?? [card] }
+
+    private func change(_ edit: (inout SelectionModel<Card.ID>) -> Void) {
+        switch selection {
+        case let selection?:
+            var model = SelectionModel(selection.wrappedValue, anchor: anchor, focus: focused)
+            edit(&model)
+            anchor = model.anchor
+            selection.commit(model.ids)
+        case nil: ()
+        }
+    }
+
+    private func click(_ card: Card) {
+        focused = card.id
+        switch selection {
+        case .some: change { $0.select(card.id, in: cardIDs, modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags)) }
+        case nil: open?(card)
+        }
+    }
+
+    private func activate(_ card: Card) {
+        switch selection {
+        case .some: change { $0.select(card.id, in: cardIDs, modifiers: .command) }
+        case nil: open?(card)
+        }
+    }
+
+    // --- [KEYS]
+
     private func navigate(_ press: KeyPress, from card: Card) -> KeyPress.Result {
-        let delta = press.heldModifiers.isEmpty ? RovingDelta.movement(for: press.key, axes: [.horizontal, .vertical], layoutDirection: layoutDirection) : nil
+        let isWalked = press.heldModifiers.isSubset(of: selection == nil ? [] : .shift)
+        let delta = isWalked ? RovingDelta.movement(for: press.key, axes: [.horizontal, .vertical], layoutDirection: layoutDirection) : nil
         switch (delta.flatMap { board.stepping($0, from: card.id) }, press.heldModifiers.isEmpty && press.key == .return ? open : nil) {
         case (let next?, _):
             focus(next)
+            change { $0.select(next, in: cardIDs, modifiers: press.heldModifiers) }
             return .handled
         case (nil, let open?):
             open(card)

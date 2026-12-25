@@ -79,6 +79,21 @@ struct BoardTests {
     @Test(arguments: [(-20, nil), (-5, "todo"), (0, "todo"), (100, "todo"), (104, "todo"), (106, "doing"), (214, "doing"), (216, nil), (.infinity, nil), (.nan, nil)] as [(CGFloat, String?)])
     func aPointOverTheBoardNamesItsColumn(leading: CGFloat, column: String?) throws { #expect(try board([("todo", [1]), ("doing", [])]).column(at: leading, width: 100, spacing: 10)?.id == column) }
 
+    @Test(arguments: [("doing", 4, [[1, 2, 3], [7, 8, 4], []]), ("done", nil, [[1, 2, 3], [4], [7, 8]]), ("todo", nil, nil), ("lost", nil, nil)] as [(String, Int?, [[Int]]?)])
+    func pastedCardsArriveWhereTheyAreDroppedOrNotAtAll(column: String, anchor: Int?, expected: [[Int]]?) throws {
+        let start = try board([("todo", [1, 2, 3]), ("doing", [4]), ("done", [])], capacity: 3)
+        let destination = ReorderDifference<Int, String>.Destination(position: anchor.map { .before($0) } ?? .end, collectionID: column)
+        expectNoDifference(cards(start.inserting([Card(id: 7), Card(id: 8)], at: destination)), expected)
+        expectNoDifference(cards(start.inserting([Card(id: 1)], at: .init(position: .end, collectionID: "done"))), nil)
+    }
+
+    @Test func removedCardsLeaveTheOthersInPlace() throws {
+        let left = try board([("todo", [1, 2, 3]), ("doing", [4]), ("done", [])]).removing([1, 4, 9])
+        expectNoDifference(cards(left), [[2, 3], [], []])
+        expectNoDifference(left.location(of: 3), .init(column: 0, row: 1))
+        expectNoDifference(left.cards([3, 2, 1]).map(\.id), [2, 3])
+    }
+
     @Test func anEmptyBoardHasNoCardToFocus() throws { #expect(try board([("todo", []), ("done", [])]).card(nearest: .init(column: 0, row: 0)) == nil) }
 }
 

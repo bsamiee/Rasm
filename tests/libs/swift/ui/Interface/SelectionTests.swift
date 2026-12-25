@@ -10,19 +10,12 @@ internal import Testing
 
 private let rows = ["a", "b", "c", "d", "e"]
 
-private struct Click: Sendable, CustomTestStringConvertible {
-    let id: String
-    var modifiers: EventModifiers = []
-    var testDescription: String { "\(modifiers.contains(.shift) ? "shift " : "")\(modifiers.contains(.command) ? "command " : "")\(id)" }
-}
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SelectionTests {
 
     // --- [CLICKS]
 
-    @MainActor
     @Test(
         arguments: [
             ([("b", [])], 0...Int.max, ["b"], "b"), ([("b", []), ("d", .shift)], 0...Int.max, ["b", "c", "d"], "b"), ([("b", []), ("d", .command)], 0...Int.max, ["b", "d"], "d"),

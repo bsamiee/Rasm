@@ -46,6 +46,8 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
 
     public func location(of card: Card.ID) -> Location? { locations[card] }
 
+    public func cards(_ ids: Set<Card.ID>) -> [Card] { ids.compactMap { locations[$0] }.sorted { ($0.column, $0.row) < ($1.column, $1.row) }.map { columns[$0.column].cards[$0.row] } }
+
     func column(at leading: CGFloat, width: CGFloat, spacing: CGFloat) -> BoardColumn<ID, Card>? {
         let index = Int(exactly: ((leading + spacing / 2) / max(1, width + spacing)).rounded(.down))
         return index.flatMap { index in columns.indices.contains(index) ? columns[index] : nil }
@@ -73,6 +75,31 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
             case .pageUp, .pageDown: nil
             }
         }
+    }
+
+    // --- [CONTENT]
+
+    public func inserting(_ cards: [Card], at destination: ReorderDifference<Card.ID, ID>.Destination) -> Self? {
+        columns[id: destination.collectionID].flatMap { column in
+            let fits = column.capacity.map { column.cards.count + cards.count <= $0 } ?? true
+            return (fits ? column.cards.receiving(cards, at: destination.position) : nil).flatMap { received in
+                var updated = columns
+                updated[id: column.id]?.cards = received
+                return Self(updated.elements)
+            }
+        }
+    }
+
+    public func removing(_ ids: Set<Card.ID>) -> Self {
+        var updated = self
+        updated.columns = IdentifiedArray(
+            uniqueElements: columns.map { column in
+                var kept = column
+                kept.cards.removeAll { ids.contains($0.id) }
+                return kept
+            })
+        updated.locations = TreeDictionary(uniqueKeysWithValues: Self.locations(in: updated.columns))
+        return updated
     }
 
     // --- [MOVES]
