@@ -1,5 +1,5 @@
 import { AcrobatScript } from '@rasm/acrobat/script.node';
-import { ProductRegistry } from '@rasm/adobe-installation/product-registry';
+import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import type { Target } from '@rasm/automation-tools/target';
 import { host } from '@rasm/extendscript/host-script';
 import { ExtendScript } from '@rasm/extendscript/script';
@@ -48,7 +48,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
                 const listed = yield* Effect.updateContext(app.pipe(Option.map(UxpPackage.listInstalled), Effect.transposeOption), (current: Context.Context<never>) => Context.merge(platform, current));
                 const plugged = Option.getOrElse(listed, Array.empty)
                     .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')
-                    .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(row.version, Order.isGreaterThanOrEqualTo(ProductRegistry.VersionOrder)(hostMinVersion)));
+                    .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(row.version, Order.isGreaterThanOrEqualTo(AdobeInstallation.VersionOrder)(hostMinVersion)));
                 const stated = yield* row.product === UxpManifest.hosts.ID.product || !plugged ? dictionaries.pipe(Cache.get({ href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }), Effect.asSome) : Effect.succeedNone;
                 const command = Option.flatMap(stated, ({ script }) => script);
                 const commands = Option.toArray(stated).flatMap(({ command: entries }) => entries.map(Struct.get('name')));

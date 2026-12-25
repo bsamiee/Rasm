@@ -86,8 +86,8 @@ describe('ExtendScriptDeclarations', () => {
     it.effect(
         'loads the core classes ExtendScript offers beside JavaScript, ScriptUI and XMPScript among them',
         Effect.fnUntraced(function* () {
-            const { load } = yield* TypeScriptDeclarations.open(join(import.meta.dirname, 'node_modules'));
-            const { index, definition } = yield* Effect.flatMap(load(ExtendScriptDeclarations.core), Struct.get('catalog'));
+            const { load } = yield* TypeScriptDeclarations.make({ modules: join(import.meta.dirname, 'node_modules') });
+            const { index, definition } = yield* load(ExtendScriptDeclarations.core);
             assert.includeMembers([...index.classes], ['CSXSEvent', 'ExternalObject', 'File', 'Folder', 'Socket', 'UnitValue', 'Window', 'XMPMetaInstance']);
             const file = yield* definition('File');
             assert(file._tag === 'Class');

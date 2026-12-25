@@ -13,7 +13,7 @@ const installIllustrator = Effect.fnUntraced(function* (settings: Record.Readonl
         ...Record.mapKeys(settings, (name) => path.join(folder, name)),
         ...Record.mapKeys(presets, (name) => path.join(application, 'Presets.localized', installation.locale, 'Keyboard Shortcuts', name)),
     });
-    return { product: { url: yield* path.toFileUrl(path.join(root, application, `${installation.name}.app/`)), channel: Option.some('beta' as const), version: Option.some(installation.version) }, preferences: path.join(root, installation.preferences), settings: path.join(root, folder) };
+    return { product: { url: yield* path.toFileUrl(path.join(root, application, `${installation.name}.app/`)), channel: Option.some('beta' as const), version: Option.some(installation.version) }, library: root, settings: path.join(root, folder) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,19 +1,19 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
+import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { readPhotoshopShortcuts } from '@rasm/photoshop/shortcuts.node';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { writeVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
 import { createWriter, getWriterBufferNoCopy, writeSignature, writeUint16 } from 'ag-psd/dist/psdWriter.js';
-import { Effect, Option, Path, Schema } from 'effect';
+import { Effect, Option, Path, Record, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readInstalled = Effect.fnUntraced(function* (settings: Parameters<typeof temporaryFolder>[0]) {
     const path = yield* Path.Path;
-    const preferences = yield* temporaryFolder(settings);
-    const url = yield* path.toFileUrl(path.join(preferences, 'Adobe Photoshop (Beta).app/'));
-    return yield* readPhotoshopShortcuts({ url, channel: Option.some('beta') }).pipe(Effect.provideService(PreferencesFolder, preferences));
+    const library = yield* temporaryFolder(Record.mapKeys(settings, (file) => `Preferences/${file}`));
+    const url = yield* path.toFileUrl(path.join(library, 'Adobe Photoshop (Beta).app/'));
+    return yield* readPhotoshopShortcuts({ url, channel: Option.some('beta') }).pipe(Effect.provide(AdobeInstallation.layer({ library })));
 });
 
 // --- [FIXTURES] ------------------------------------------------------------------------

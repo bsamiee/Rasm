@@ -1,5 +1,3 @@
-import process from 'node:process';
-import { isSea } from 'node:sea';
 import { AfterEffectsDeclarations } from '@rasm/aftereffects/declarations.node';
 import type { CompiledScript } from '@rasm/extendscript/compiled-script';
 import { ExtendScriptDeclarations } from '@rasm/extendscript/declarations';
@@ -15,13 +13,18 @@ import type { DeclarationCatalog } from '@rasm/object-model/declaration-catalog'
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { PhotoshopDeclarations } from '@rasm/photoshop/declarations.node';
 import { PremiereProDeclarations } from '@rasm/premierepro/declarations.node';
+import { uxpDeclarations } from '@rasm/uxp/declarations.node';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { Array, Cause, Context, Duration, Effect, Exit, Option, Path, Record, Schema, Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Exit, Option, Record, Schema, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CHECKED = { photoshop: { product: UxpManifest.hosts.PS.product, ...PhotoshopDeclarations }, premierepro: { product: UxpManifest.hosts.premierepro.product, ...PremiereProDeclarations }, indesign: { product: UxpManifest.hosts.ID.product, ...InDesignDeclarations } } as const;
+const CHECKED = {
+    photoshop: { product: UxpManifest.hosts.PS.product, declared: { module: 'photoshop', root: PhotoshopDeclarations.root } },
+    premierepro: { product: UxpManifest.hosts.premierepro.product, declared: { module: 'premierepro', root: PremiereProDeclarations.root, type: "import('@adobe/premierepro').premierepro" } },
+    indesign: { product: UxpManifest.hosts.ID.product, declared: { module: 'indesign', linked: false, ...Struct.omit(InDesignDeclarations, ['lib']) } },
+} as const;
 const PRODUCTS = Record.fromIterableWith(Record.toEntries(CHECKED), ([host, { product }]) => [product, host] as const);
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,25 +33,9 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
-        const [{ entries }, server, path, scope] = yield* Effect.all([ApplicationCatalog, Server, Path.Path, Effect.scope]);
-        const opened = yield* TypeScriptDeclarations.open(path.join(import.meta.dirname, 'node_modules'), Option.liftPredicate({ executable: path.join(path.dirname(process.execPath), 'tsc'), library: path.join(import.meta.dirname, 'typescript') }, isSea)).pipe(Scope.provide(scope), cacheSuccess);
-        const compiled = yield* Effect.all(
-            Record.map(CHECKED, (row, host) => {
-                const requiredType = host === 'premierepro' ? `import('${row.root}').${host}` : `typeof import('${host}')`;
-                const preamble = `declare function require(id: '${host}'): ${requiredType};\ndeclare function require(id: 'uxp'): typeof import('uxp');${host === 'indesign' ? '' : '\ndeclare function resolve(specifier: string): unknown;'}`;
-                return opened.pipe(
-                    Effect.flatMap((reader) => reader.load({ ...Struct.omit(row, ['product']), types: ['@adobe/cc-ext-uxp-types/uxp', ...('types' in row ? row.types : [])], preamble })),
-                    cacheSuccess,
-                );
-            }),
-        );
-        const illustrator = yield* cacheSuccess(
-            opened.pipe(
-                Effect.flatMap((reader) => reader.load(ExtendScriptDeclarations.core)),
-                Effect.flatMap(Struct.get('catalog')),
-                Effect.flatMap((core) => IllustratorDeclarations.read(core)),
-            ),
-        );
+        const [{ entries }, server, { load }] = yield* Effect.all([ApplicationCatalog, Server, TypeScriptDeclarations]);
+        const compiled = yield* Effect.all(Record.map(CHECKED, ({ declared }) => cacheSuccess(uxpDeclarations(declared))));
+        const illustrator = yield* load(ExtendScriptDeclarations.core).pipe(Effect.flatMap(IllustratorDeclarations.read), cacheSuccess);
         const mediaencoder = yield* cacheSuccess(
             Effect.gen(function* () {
                 const { url } = yield* Effect.fromOption(
@@ -60,7 +47,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
         );
         const aftereffects = yield* Effect.cached(AfterEffectsDeclarations);
         const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<DeclarationCatalog, Effect.Error<ReturnType<typeof IllustratorDeclarations.read | typeof MediaEncoderDeclarations.read> | typeof AfterEffectsDeclarations> | Cause.NoSuchElementError>> = {
-            ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))),
+            ...compiled,
             illustrator,
             mediaencoder,
             aftereffects,

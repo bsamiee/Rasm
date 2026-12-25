@@ -1,4 +1,4 @@
-import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
+import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { ShortcutNotation } from '@rasm/adobe-installation/shortcut-notation';
 import { readVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
 import { createReader, readSignature, readUint16 } from 'ag-psd/dist/psdReader.js';
@@ -32,9 +32,9 @@ const Toolbar = Schema.Uint8Array.pipe(
 const decodeShortcuts = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ name: Schema.String, key: Schema.FiniteFromString.pipe(Schema.decodeTo(CharId)) }), children: Schema.Array(ShortcutNotation) })));
 const decodeToolbar = Schema.decodeEffect(Toolbar);
 
-const readPhotoshopShortcuts = Effect.fnUntraced(function* (product: Parameters<typeof PreferencesFolder.findFiles>[0]) {
-    const files = yield* FileSystem.FileSystem;
-    const [sets, toolbars] = yield* Effect.all([PreferencesFolder.findFiles(product, 'Keyboard Shortcuts.psp'), PreferencesFolder.findFiles(product, 'Toolbar Customization.psp')]);
+const readPhotoshopShortcuts = Effect.fnUntraced(function* (product: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'channel'>) {
+    const [files, { settings }] = yield* Effect.all([FileSystem.FileSystem, AdobeInstallation]);
+    const [sets, toolbars] = yield* Effect.all([settings(product, 'Keyboard Shortcuts.psp'), settings(product, 'Toolbar Customization.psp')]);
     const listed = yield* Effect.forEach(sets, (file) => files.stream(file).pipe(Stream.pipeThroughChannel(Xml.decode()), Stream.pipeThroughChannel(Xml.elements(['photoshop-keyboard-shortcuts', 'tool'])), Stream.runCollect));
     const tools = yield* decodeShortcuts(Array.filter(Array.flatten(listed), ({ attributes }) => Record.has(attributes, 'key')));
     const groups = yield* Effect.forEach(toolbars, (file) => Effect.flatMap(files.readFile(file), decodeToolbar));

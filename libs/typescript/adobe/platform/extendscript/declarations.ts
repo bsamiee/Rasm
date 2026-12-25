@@ -54,7 +54,7 @@ const readTyped = (node: Node) => ({
     optional: node.attributes.optional,
 });
 const ExtendScriptDeclarations = {
-    core: { root: 'types-for-adobe/shared', lib: [], types: ['types-for-adobe/shared/global', 'types-for-adobe/shared/ScriptUI'] } satisfies Parameters<TypeScriptDeclarations['load']>[0],
+    core: { root: 'types-for-adobe/shared', lib: [], types: ['types-for-adobe/shared/global', 'types-for-adobe/shared/ScriptUI'] } satisfies Parameters<TypeScriptDeclarations['Service']['load']>[0],
     read: Effect.fn('ExtendScriptDeclarations.read')(function* (dictionary: string, core: DeclarationCatalog) {
         const nodes = yield* Stream.make(dictionary).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['dictionary', 'package', 'classdef'])), Stream.runCollect, Effect.flatMap(decodeDictionary));
         const constructors = nodes.some((node) => elementsAt(node, 'elements').some((group) => group.attributes.type === 'constructor'));

@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
+import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { readIllustratorShortcuts } from '@rasm/illustrator/shortcuts.node';
 import { Effect, FileSystem, Schema } from 'effect';
 import { vi } from 'vitest';
@@ -10,8 +10,8 @@ import { installIllustrator } from '#/install-illustrator';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readRows = Effect.fnUntraced(function* (...files: Parameters<typeof installIllustrator>) {
-    const { product, preferences } = yield* installIllustrator(...files);
-    const { rows } = yield* readIllustratorShortcuts(product).pipe(Effect.provideService(PreferencesFolder, preferences));
+    const { product, library } = yield* installIllustrator(...files);
+    const { rows } = yield* readIllustratorShortcuts(product).pipe(Effect.provide(AdobeInstallation.layer({ library })));
     return rows;
 });
 
@@ -46,9 +46,9 @@ it.layer(layer)('readIllustratorShortcuts', (suite) => {
         'opens the preferences and the chosen set once each',
         Effect.fnUntraced(function* () {
             const files = yield* FileSystem.FileSystem;
-            const { product, preferences } = yield* installIllustrator({ ...CUSTOM_CHOSEN, 'MySets.kys': '/Tools {}' });
+            const { product, library } = yield* installIllustrator({ ...CUSTOM_CHOSEN, 'MySets.kys': '/Tools {}' });
             const readFileString = vi.fn<FileSystem.FileSystem['readFileString']>(files.readFileString);
-            yield* readIllustratorShortcuts(product).pipe(Effect.provideService(FileSystem.FileSystem, { ...files, readFileString }), Effect.provideService(PreferencesFolder, preferences));
+            yield* readIllustratorShortcuts(product).pipe(Effect.provideService(FileSystem.FileSystem, { ...files, readFileString }), Effect.provide(AdobeInstallation.layer({ library })));
             assert.sameMembers(
                 readFileString.mock.calls.map(([file]) => basename(file)),
                 ['.runConfig', 'Adobe Illustrator Prefs', 'MySets.kys'],

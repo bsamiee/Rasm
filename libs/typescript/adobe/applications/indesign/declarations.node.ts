@@ -4,7 +4,7 @@ import typings from 'indesign-uxp-types/package.json' with { type: 'json' };
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const InDesignDeclarations = { root: `${typings.name}/flat`, types: [typings.name], lib: base.compilerOptions.lib.filter((name) => name !== 'dom'), enumeration: 'Enumeration' } as const satisfies Parameters<TypeScriptDeclarations['load']>[0];
+const InDesignDeclarations = { root: `${typings.name}/flat`, types: [typings.name], lib: base.compilerOptions.lib.filter((name) => name !== 'dom'), enumeration: 'Enumeration' } as const satisfies Parameters<TypeScriptDeclarations['Service']['load']>[0];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

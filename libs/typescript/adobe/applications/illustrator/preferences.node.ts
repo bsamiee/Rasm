@@ -1,5 +1,4 @@
-import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
-import type { Installation } from '@rasm/macos-automation/application/installation';
+import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { Effect, FileSystem, Option, Path, Record, Schema } from 'effect';
 import { Dictionary } from '#/dictionary.node';
 
@@ -12,8 +11,8 @@ const decodePreferences = Schema.decodeEffect(
     ),
 );
 
-const readPreferences = Effect.fnUntraced(function* (product: Parameters<typeof PreferencesFolder.findFiles>[0] & Pick<Installation, 'version'>) {
-    const [path, files, configs] = yield* Effect.all([Path.Path, FileSystem.FileSystem, PreferencesFolder.findFiles(product, '*/.runConfig')]);
+const readPreferences = Effect.fnUntraced(function* (product: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'channel' | 'version'>) {
+    const [path, files, configs] = yield* Effect.all([Path.Path, FileSystem.FileSystem, AdobeInstallation.use(({ settings }) => settings(product, '*/.runConfig'))]);
     const ran = yield* Effect.filter(configs, (file) =>
         files.readFileString(file).pipe(
             Effect.flatMap(decodeRunConfig),

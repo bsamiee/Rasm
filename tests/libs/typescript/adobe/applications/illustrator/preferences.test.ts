@@ -1,6 +1,6 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
+import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { readPreferences } from '@rasm/illustrator/preferences.node';
 import { Effect, Option } from 'effect';
 import { installIllustrator } from '#/install-illustrator';
@@ -15,8 +15,8 @@ it.layer(layer)('readPreferences', (suite) => {
     suite.effect(
         'reads the server token and shortcut file of the settings folder its build ran',
         Effect.fnUntraced(function* () {
-            const { product, preferences, settings } = yield* installIllustrator(SETTINGS);
-            assert.deepStrictEqual(yield* readPreferences(product).pipe(Effect.provideService(PreferencesFolder, preferences)), [{ folder: settings, plugin: { AIMCPServer: { AuthToken: 'ilst_test' }, KBSCShortcutFile: { IsPreset: true, FileName: 'Illustrator Defaults' } } }]);
+            const { product, library, settings } = yield* installIllustrator(SETTINGS);
+            assert.deepStrictEqual(yield* readPreferences(product).pipe(Effect.provide(AdobeInstallation.layer({ library }))), [{ folder: settings, plugin: { AIMCPServer: { AuthToken: 'ilst_test' }, KBSCShortcutFile: { IsPreset: true, FileName: 'Illustrator Defaults' } } }]);
         }),
     );
 
@@ -28,8 +28,8 @@ it.layer(layer)('readPreferences', (suite) => {
     ])(
         'reads none for $build',
         Effect.fnUntraced(function* ({ change }) {
-            const { product, preferences } = yield* installIllustrator(SETTINGS);
-            assert.isEmpty(yield* readPreferences({ ...product, ...change }).pipe(Effect.provideService(PreferencesFolder, preferences)));
+            const { product, library } = yield* installIllustrator(SETTINGS);
+            assert.isEmpty(yield* readPreferences({ ...product, ...change }).pipe(Effect.provide(AdobeInstallation.layer({ library }))));
         }),
     );
 });

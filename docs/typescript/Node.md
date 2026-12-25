@@ -13,7 +13,7 @@ Node strips TypeScript type annotations by default and loads workspace source mo
 - Nx resolves workspace plugin executors from source before `executors.json` `./dist/...` paths (`schema-utils.js` `resolveImplementation`)
 - Nx loads plugin `.ts` through native stripping, so `./dist/` paths serve only the published tarball and no setup build exists
 - [Nx pack executor](../TypeScript.md#05-publishing) points package exports and imports at compiled modules
-- `.node.ts`, `.es5.ts`, and `.worker.ts` belong only in multi-runtime packages (`./logs.node` -> `./logs.node.ts`)
+- `.node.ts`, `.es5.ts`, and `.worker.ts` belong only in multi-runtime packages (`./package.node` -> `./package.node.ts`)
 - Folders `.config/typescript/node.json` lists whole omit runtime suffixes
 
 ## [02]-[RUNTIME_PRIMITIVES]

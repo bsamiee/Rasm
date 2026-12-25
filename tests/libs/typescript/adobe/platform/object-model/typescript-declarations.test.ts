@@ -12,9 +12,9 @@ import { Context, Effect, FileSystem, Layer, Option, Schema, Struct } from 'effe
 
 class Press extends Context.Service<Press>()('@rasm/test-object-model/typescript-declarations.test/Press', {
     make: Effect.gen(function* () {
-        const declarations = yield* TypeScriptDeclarations.open(import.meta.dirname);
-        const { check, catalog, model } = yield* declarations.load({ root: 'press', lib: ['es2024'], enumeration: 'Enumeration', preamble: "declare const press: typeof import('press').Press;\ndeclare const hostVersion: number;" });
-        return { check, ...(yield* Effect.all({ catalog, model })) };
+        const { load } = yield* TypeScriptDeclarations.make({ modules: import.meta.dirname });
+        const catalog = yield* load({ root: 'press', lib: ['es2024'], enumeration: 'Enumeration', preamble: "declare const press: typeof import('press').Press;\ndeclare const hostVersion: number;" });
+        return { check: catalog.check, catalog, model: catalog.model() };
     }),
 }) {
     static readonly definition = (name: string) => Effect.flatMap(Press, ({ catalog }) => catalog.definition(name));
@@ -183,8 +183,8 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
 test.effect(
     'reads global declarations as classes: a constructor interface as the static side of its class, and an object of its own type as static members alone',
     Effect.fnUntraced(function* () {
-        const { load } = yield* TypeScriptDeclarations.open(import.meta.dirname);
-        const { index, definition } = yield* Effect.flatMap(load({ root: 'globals', lib: [], types: ['globals/index'] }), Struct.get('catalog'));
+        const { load } = yield* TypeScriptDeclarations.make({ modules: import.meta.dirname });
+        const { index, definition } = yield* load({ root: 'globals', lib: [], types: ['globals/index'] });
         assert.deepStrictEqual(index.classes, ['BaseFile', 'File', 'Math']);
         const declared = yield* Effect.forEach(['File', 'Math'], (name) => Effect.filterOrFail(definition(name), Declaration.guards.Class));
         assert.deepStrictEqual(
@@ -221,9 +221,9 @@ test.effect(
         const library = join(dirname(manifest), 'lib');
         const executable = join(yield* temporaryFolder({ 'lib.d.ts': '' }), 'tsc');
         yield* FileSystem.FileSystem.use((files) => files.copyFile(join(library, 'tsc.original'), executable));
-        const { load } = yield* TypeScriptDeclarations.open(import.meta.dirname, Option.some({ executable, library }));
-        const { check, catalog } = yield* load({ root: 'press', lib: ['es2024'], enumeration: 'Enumeration', preamble: "declare const press: typeof import('press').Press;" });
-        assert.include((yield* catalog).index.classes, 'Document');
+        const { load } = yield* TypeScriptDeclarations.make({ modules: import.meta.dirname, compiler: { executable, library } });
+        const { check, index } = yield* load({ root: 'press', lib: ['es2024'], enumeration: 'Enumeration', preamble: "declare const press: typeof import('press').Press;" });
+        assert.include(index.classes, 'Document');
         assert.deepStrictEqual((yield* check('press.app.activeDocument.tint = [1].at(0);\npress.settings.margin;')).map(Struct.pick(['code', 'line'])), [{ code: 2339, line: Option.some(2) }]);
     }, Effect.provide(platform)),
 );

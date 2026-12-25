@@ -33,7 +33,7 @@ const SHORTCUT = new RegExp(`^(?<modifiers>(?:(?:${Record.keys(MODIFIERS).map(Re
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ShortcutNotation: Schema.Codec<Shortcut, string> = Schema.String.pipe(
+const ShortcutNotation: Schema.Decoder<Shortcut> = Schema.String.pipe(
     Schema.decodeTo(Shortcut, {
         decode: SchemaGetter.transform((text: string) => {
             const { modifiers = '', key = '' } = SHORTCUT.exec(text)?.groups ?? {};

@@ -3,7 +3,7 @@ import base from '@rasm/uxp/tsconfig.base.json' with { type: 'json' };
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const PremiereProDeclarations = { root: '@adobe/premierepro', lib: base.compilerOptions.lib.filter((name) => name !== 'dom') } as const satisfies Parameters<TypeScriptDeclarations['load']>[0];
+const PremiereProDeclarations = { root: '@adobe/premierepro', lib: base.compilerOptions.lib.filter((name) => name !== 'dom') } as const satisfies Parameters<TypeScriptDeclarations['Service']['load']>[0];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

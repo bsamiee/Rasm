@@ -1,7 +1,7 @@
 {
     "name": "@rasm/uxp",
     "version": "0.1.0",
-    "description": "Adobe UXP plugin manifests, host and peer runtimes, Spectrum controls, Vite configuration, log discovery, .ccx packaging, and live reload",
+    "description": "Adobe UXP plugin manifests, host and peer runtimes, Spectrum controls, Vite configuration, declarations, package installation, and live reload",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -14,11 +14,12 @@
     ],
     "imports": {
         "#/*": "./*.ts",
+        "#/*.json": "./*.json",
         "#/*.svg": "./*.svg"
     },
     "exports": {
+        "./declarations.node": "./declarations.node.ts",
         "./host": "./host.ts",
-        "./logs.node": "./logs.node.ts",
         "./manifest": "./manifest.ts",
         "./package.node": "./package.node.ts",
         "./peer": "./peer.ts",

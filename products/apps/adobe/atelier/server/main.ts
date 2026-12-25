@@ -1,9 +1,7 @@
 import 'effect/schema/SchemaJITCompiler/enable';
-import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
-import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
-import { ProductRegistry } from '@rasm/adobe-installation/product-registry';
+import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { AutomationToolkit } from '@rasm/automation-tools/toolkit';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
@@ -12,6 +10,7 @@ import { Cli } from '@rasm/mcp/cli.node';
 import { Upstream } from '@rasm/mcp/client/upstream';
 import { PeerTools } from '@rasm/mcp/protocol/peer-tools';
 import { Specifier } from '@rasm/object-model/specifier';
+import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { Peer } from '@rasm/rpc/transport/peer';
 import { lookup } from '@rasm/search/lookup';
 import { UxpPeer } from '@rasm/uxp/peer';
@@ -84,15 +83,15 @@ Cli.run(
                 Layer.provide(
                     Declarations.make.pipe(
                         Layer.effect(Declarations),
+                        Layer.provide(TypeScriptDeclarations.layerBundled(import.meta.dirname)),
                         Layer.merge(Layer.effect(Applications, Applications.make)),
-                        Layer.provideMerge(ApplicationCatalog.layer({ identify: ProductRegistry.fromInstallations })),
-                        Layer.provideMerge([
-                            Layer.effect(ProductRegistry, Applications.Registry),
-                            Path.Path.pipe(
-                                Effect.map((path) => path.join(homedir(), 'Library', 'Preferences')),
-                                Layer.effect(PreferencesFolder),
+                        Layer.provideMerge(ApplicationCatalog.layer({ identify: (offered) => AdobeInstallation.use(({ identify }) => identify(offered)) })),
+                        Layer.provideMerge(
+                            Applications.Registry.pipe(
+                                Effect.map((registry) => AdobeInstallation.layer({ registry })),
+                                Layer.unwrap,
                             ),
-                        ]),
+                        ),
                     ),
                 ),
                 Layer.provide(layerNodeHttpOptions({ keepAlive: true })),
