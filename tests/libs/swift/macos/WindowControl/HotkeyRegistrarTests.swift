@@ -1,6 +1,5 @@
 internal import AppKit
 internal import AsyncAlgorithms
-internal import CasePathsCore
 internal import Concurrency
 internal import CoreHID
 internal import CustomDump
