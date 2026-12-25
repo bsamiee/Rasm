@@ -6,268 +6,202 @@ import { listen } from '@rasm/web-extension/listen';
 import { ExtensionOverlay } from '@rasm/web-extension/overlay';
 import { ExtensionPort } from '@rasm/web-extension/port';
 import { ExtensionStorage } from '@rasm/web-extension/storage';
-import { Effect, FiberHandle, Function, Option, Record, Result, Schema, Semaphore, Stream, Struct, SynchronizedRef } from 'effect';
+import { Deferred, Duration, Effect, Function, Option, Record, Ref, Result, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { Capture } from '#/capture';
-import { Defaults } from '#/defaults';
 import type manifest from '#/manifest.json';
 import { Message } from '#/message';
-import { path } from '#/overlay/host?script';
-import { release } from '#/overlay/release?function';
-import { Rank } from '#/rank';
-import { Tabs } from '#/tabs';
-import surfaceCss from '#/overlay/surface.css?inline';
+import { openPreviews } from '#/open-previews';
+import { optionColors } from '#/options/colors';
+import { observeModifierRelease } from '#/overlay/observe-modifier-release?function';
+import { openPanel } from '#/overlay/open-panel?function';
+import { RecentTabs } from '#/recent-tabs';
+import panelCss from '#/overlay/open-panel.css?inline';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const DIRECTIONS = { 'cycle-forward': 1, 'cycle-backward': -1 } as const satisfies Record<keyof typeof manifest.commands, number>;
+const STEPS = { 'cycle-forward': 1, 'cycle-backward': -1 } as const satisfies Record<keyof typeof manifest.commands, number>;
 const PAGE = 'switcher/page.html';
-const PORT_MODES: Record.ReadonlyRecord<string, typeof Message.Mode.Type> = Record.mapEntries(Defaults.ports, (port, mode) => [port, mode]);
 const BACKDROPS = [Color.black, Color.white] as const;
-const UNBOUNDED = { concurrency: 'unbounded', discard: true } as const;
 
-const colors = new ExtensionStorage({ area: 'sync', schema: Defaults.Colors });
-const cache = new ExtensionStorage({ area: 'session', schema: Schema.Struct({ material: Schema.optionalKey(Schema.String) }) });
+const cache = new ExtensionStorage({ area: 'session', schema: Schema.Struct({ theme: Schema.optionalKey(Schema.String) }) });
+
+const decodeRelease = Schema.decodeUnknownOption(Schema.Struct({ released: Schema.String }));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Channel<A> = { readonly send: (message: A) => Effect.Effect<void>; readonly close: Effect.Effect<void> };
-
-type Session = {
+type OpenSwitcher = {
     readonly key: string;
     readonly hostTabId: number;
-    readonly hostWindowId: number;
-    readonly by: number;
-    readonly state: typeof Message.State.Type;
-    readonly host: Option.Option<Channel<typeof Message.HostIn.Type>>;
-    readonly view: Option.Option<Channel<typeof Message.ViewIn.Type> & { readonly port: chrome.runtime.Port }>;
+    readonly delta: number;
+    readonly held: boolean;
+    readonly revealed: boolean;
+    readonly closed: Deferred.Deferred<void>;
+    readonly toContentScript: (message: typeof Message.ToContentScript.Type) => Effect.Effect<void>;
+    readonly toPanel: (message: typeof Message.ToSwitcher.Type) => Effect.Effect<void>;
 };
-
-const decodeSubframeRelease = Schema.decodeUnknownOption(Message.SubframeRelease);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sendChannel = <A>(channel: Option.Option<Channel<A>>, payload: A): Effect.Effect<void> => Option.match(channel, { onNone: () => Effect.void, onSome: ({ send }) => send(payload) });
-const closeChannel = <A>(channel: Option.Option<Channel<A>>, farewell: A): Effect.Effect<void> => Option.match(channel, { onNone: () => Effect.void, onSome: ({ send, close }) => send(farewell).pipe(Effect.andThen(close)) });
-const tabIdOrNone = (tab: Option.Option<chrome.tabs.Tab>): number => Option.getOrUndefined(tab)?.id ?? browser.tabs.TAB_ID_NONE;
-const closeSession = ({ key, host, view, hostTabId }: Session): Effect.Effect<void> => {
-    const close = Message.HostIn.cases.Close.make({ key });
-    return Effect.all([closeChannel(host, close), closeChannel(view, Message.ViewIn.cases.Close.make({})), Effect.ignoreCause(ExtensionError.call('close subframe release', () => browser.tabs.sendMessage(hostTabId, close)))], UNBOUNDED);
-};
+const themeCss = ({ seed, accent }: Record<'seed' | 'accent', string>): string =>
+    Result.gen(function* () {
+        const scheme = yield* ColorScheme.derive({ tones: { accent }, variant: { _tag: 'Tonal', source: seed } });
+        const { fills, hairline, specular } = yield* material(scheme, { backdrops: BACKDROPS });
+        const {
+            fills: [veil],
+        } = yield* material(scheme, { backdrops: BACKDROPS, tints: [0], legible: ['neutral-text', 'muted'] });
+        const { canvas, 'accent-text': ring, 'neutral-text': text, muted } = scheme.colors;
+        const colors = {
+            ...Struct.pick(scheme.colors, ['accent-tint-pressed', 'muted', 'neutral-text', 'neutral-tint', 'shadow-key', 'surface']),
+            ...Record.map({ 'scrim-background': veil, 'scrim-muted': muted, 'scrim-opaque': canvas, 'scrim-text': text }, Struct.get('dark')),
+            'glass-opaque': canvas,
+            hairline,
+            ring,
+            specular,
+        };
+        const glass = `linear-gradient(in oklab, ${fills.map((fill) => fill.toCss()).join(', ')})`;
+        return `@layer tokens { :root, :host > [popover] { --accent: ${accent}; --glass-fill: ${glass}; ${Record.collect(colors, (name, color) => `--${name}: ${color.toCss()};`).join(' ')} } }`;
+    }).pipe(Result.getOrElse(Function.constant('')));
 
-const openMissingShortcuts = ExtensionError.call('extension commands', () => browser.commands.getAll(), { _tag: 'Unreadable' }).pipe(
-    Effect.flatMap((cmds) => (cmds.some(({ name = '', shortcut }) => shortcut === '' && Record.has<string, number>(DIRECTIONS, name)) ? ExtensionError.call('shortcuts page', () => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })) : Effect.void)),
+const openMissingShortcuts = ExtensionError.call('extension commands', () => browser.commands.getAll()).pipe(
+    Effect.flatMap((commands) => (commands.some(({ name = '', shortcut }) => shortcut === '' && Record.has<string, number>(STEPS, name)) ? ExtensionError.call('shortcuts page', () => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })) : Effect.void)),
 );
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const main = Effect.gen(function* () {
-    const scope = yield* Effect.scope;
-    const injectRelease = (tabId: number, key: string) => ExtensionError.call('release listener', () => browser.scripting.executeScript({ target: { tabId, allFrames: true }, injectImmediately: true, func: release, args: [key] })).pipe(Effect.ignoreCause, Effect.forkIn(scope), Effect.asVoid);
-    const active = yield* SynchronizedRef.make(Option.none<Session>());
-    const materialRef = yield* SynchronizedRef.make(Option.none<string>());
-    const capture = yield* Capture.make;
-
-    const modifySession = <E = never>(pred: (s: Session) => boolean, upd: (s: Session) => readonly [Effect.Effect<void, E>, Option.Option<Session>]): Effect.Effect<void, E> =>
-        active.pipe(
-            SynchronizedRef.modify((cur) => cur.pipe(Option.filter(pred), Option.match({ onNone: (): readonly [Effect.Effect<void, E>, Option.Option<Session>] => [Effect.void, cur], onSome: upd }))),
-            Effect.flatten,
-        );
-    const dropSession = <E = never>(pred: (s: Session) => boolean, after: Effect.Effect<void, E> = Effect.void): Effect.Effect<void, NoInfer<E>> => modifySession(pred, (s) => [closeSession(s).pipe(Effect.andThen(after)), Option.none()]);
-    const attachToKey = (key: string, onMatch: (s: Session) => Effect.Effect<Session>): Effect.Effect<boolean> =>
-        SynchronizedRef.modifyEffect(active, (state) =>
-            state.pipe(
-                Option.filter((s) => s.key === key),
-                Option.match({ onNone: () => Effect.succeed([false, state] as const), onSome: (s) => onMatch(s).pipe(Effect.map((next) => [true, Option.some(next)] as const)) }),
+Effect.gen(function* () {
+    const [theme, forgetTheme] = yield* cache.get.pipe(
+        Effect.flatMap(({ theme: css }) => Effect.fromNullishOr(css)),
+        Effect.catch(() =>
+            optionColors.get.pipe(
+                Effect.map(themeCss),
+                Effect.tap((css) => cache.set({ theme: css })),
             ),
-        );
-
-    const computeMaterial = colors.get.pipe(
-        Effect.orElseSucceed(() => Defaults.colors),
-        Effect.map(({ seed, accent }) => {
-            const scheme = ColorScheme.derive({ tones: { accent }, variant: { _tag: 'Tonal', source: seed } }).pipe(
-                Result.orElse(() => ColorScheme.derive({ tones: { accent: Defaults.colors.accent }, variant: { _tag: 'Tonal', source: Defaults.colors.seed } })),
-                Result.getOrElse(() => ColorScheme.default),
-            );
-            const { 'accent-tint-pressed': selected, 'accent-text': ring, 'neutral-text': ink, 'neutral-tint': tint, 'shadow-key': key, 'shadow-ambient': ambient, canvas, muted, surface } = scheme.colors;
-            return Result.match(Result.all({ glass: material(scheme, { backdrops: BACKDROPS }), scrim: material(scheme, { backdrops: BACKDROPS, tints: [0], legible: ['neutral-text', 'muted'] }) }), {
-                onFailure: () => `@layer tokens { :root, :host > [popover] { --seed: ${seed}; --accent: ${accent}; } }`,
-                onSuccess: ({ glass, scrim }) => {
-                    const [veil] = scrim.fills;
-                    const adaptive = Record.map({ '--glass-opaque': canvas, '--hairline': glass.hairline, '--specular-top': glass.specular, '--ink': ink, '--ink-muted': muted, '--ring': ring, '--accent-soft': selected, '--card-fill': surface, '--tint': tint, '--shadow-key': key, '--shadow-ambient': ambient }, (pair) =>
-                        pair.toCss(),
-                    );
-                    const dark = Record.map({ '--scrim-bg': veil, '--scrim-opaque': canvas, '--scrim-ink': ink, '--scrim-ink-muted': muted }, (pair) => pair.dark.toCss());
-                    const fill = `linear-gradient(in oklab, ${glass.fills.map((stop) => stop.toCss()).join(', ')})`;
-                    return `@layer tokens { :root, :host > [popover] { --seed: ${seed}; --accent: ${accent}; --glass-fill: ${fill}; ${Record.collect({ ...adaptive, ...dark }, (property, value) => `${property}: ${value};`).join(' ')} } }`;
-                },
-            });
-        }),
-        Effect.tap((css) => Effect.ignoreCause(cache.set({ material: css }))),
+        ),
+        Effect.orElseSucceed(Function.constant('')),
+        Effect.cachedInvalidateWithTTL(Duration.infinity),
     );
-    const readMaterial: Effect.Effect<string> = SynchronizedRef.modifyEffect(
-        materialRef,
-        Option.match({
-            onSome: (css) => Effect.succeed([css, Option.some(css)] as const),
-            onNone: () =>
-                cache.get.pipe(
-                    Effect.flatMap(({ material: css }) => Effect.fromNullishOr(css)),
-                    Effect.catch(() => computeMaterial),
-                    Effect.map((css) => [css, Option.some(css)] as const),
-                ),
-        }),
-    );
-    const syncMaterial = Effect.gen(function* () {
-        const css = yield* computeMaterial;
-        yield* SynchronizedRef.set(materialRef, Option.some(css));
-        yield* Option.match(yield* SynchronizedRef.get(active), { onNone: () => Effect.void, onSome: ({ host, view }) => Effect.all([sendChannel(host, Message.HostIn.cases.Theme.make({ css: `${surfaceCss}\n${css}` })), sendChannel(view, Message.ViewIn.cases.Theme.make({ css }))], UNBOUNDED) });
-    });
-    const stepDirect = (hostTabId: number, by: number) => Tabs.snapshot(hostTabId).pipe(Effect.flatMap(({ tabs }) => Option.match(Rank.step(tabs, hostTabId, by), { onNone: () => Effect.void, onSome: ({ id, windowId }) => Tabs.activate(id, windowId) })));
-    const stepAndClose = (s: Session) => [closeSession(s).pipe(Effect.andThen(stepDirect(s.hostTabId, s.by))), Option.none()] as const;
-    const handleRelease = (key: string) =>
-        modifySession(
-            (s) => s.key === key && s.state !== 'Latched',
-            (s) => (s.state === 'Arming' ? stepAndClose(s) : Option.match(s.view, { onNone: () => stepAndClose(s), onSome: ({ send }) => [send(Message.ViewIn.cases.Released.make({})), Option.some(s)] as const })),
+    const deriveTheme = cache.remove().pipe(Effect.andThen(forgetTheme), Effect.andThen(theme));
+    const { recent } = yield* RecentTabs.track;
+    const opened = yield* Ref.make(Option.none<OpenSwitcher>());
+    const find = (key: string) =>
+        Effect.map(
+            Ref.get(opened),
+            Option.filter((switcher) => switcher.key === key),
         );
-
-    const invokeOverlay = Effect.fnUntraced(function* (tab: chrome.tabs.Tab, by: number, held: boolean) {
-        yield* capture.schedule(tab);
-        const hostTabId = tab.id ?? browser.tabs.TAB_ID_NONE;
-        const materialCss = yield* readMaterial;
-        const { key, previous } = yield* SynchronizedRef.modifyEffect(active, (current) =>
-            current.pipe(
-                Option.filter((s) => s.hostTabId === hostTabId),
-                Option.match({
-                    onSome: Effect.fnUntraced(function* (s) {
-                        const unlatched = held && s.state === 'Latched';
-                        yield* Effect.all([sendChannel(s.view, Message.ViewIn.cases.Step.make({ by })), unlatched ? injectRelease(hostTabId, s.key) : Effect.void], UNBOUNDED);
-                        return [Option.none<{ readonly key: string; readonly previous: Option.Option<Session> }>(), Option.some<Session>({ ...s, by: s.by + by, state: unlatched ? 'Holding' : s.state })] as const;
-                    }),
-                    onNone: () => {
-                        const minted = SecureRandom.uuidV7Unsafe();
-                        return Effect.succeed([Option.some({ key: minted, previous: current }), Option.some<Session>({ key: minted, hostTabId, hostWindowId: tab.windowId, by, state: held ? 'Arming' : 'Latched', host: Option.none(), view: Option.none() })] as const);
-                    },
-                }),
+    const attach = (key: string, patch: Partial<OpenSwitcher>) =>
+        Effect.map(
+            Ref.updateAndGet(
+                opened,
+                Option.map((switcher) => (switcher.key === key ? { ...switcher, ...patch } : switcher)),
             ),
-        ).pipe(Effect.flatMap(Effect.fromOption));
-        yield* Option.match(previous, { onNone: () => Effect.void, onSome: closeSession });
-        const [zoom] = yield* ExtensionError.call('overlay host', () => Promise.all([browser.tabs.getZoom(hostTabId), browser.scripting.executeScript({ target: { tabId: hostTabId, frameIds: [0] }, injectImmediately: true, files: [path] })])).pipe(
-            Effect.tapError(() =>
-                dropSession((s) => s.key === key).pipe(
-                    Effect.andThen(ExtensionError.call('popup', () => browser.action.setPopup({ tabId: hostTabId, popup: PAGE }).then(() => browser.action.openPopup({ windowId: tab.windowId })))),
-                    Effect.catch(() => stepDirect(hostTabId, by)),
-                ),
-            ),
-            Effect.option,
-            Effect.flatMap(Effect.fromOption),
+            Option.filter((switcher) => switcher.key === key),
         );
-        yield* held ? injectRelease(hostTabId, key) : Effect.void;
-        yield* Effect.gen(function* () {
-            const rawPort = yield* Effect.try({ try: () => browser.tabs.connect(hostTabId, { name: Defaults.hostPort, frameId: 0 }), catch: ExtensionError.from({ _tag: 'Unavailable' }, Defaults.hostPort) });
-            const host = yield* ExtensionPort.open(rawPort, { incoming: Message.HostOut, outgoing: Message.HostIn });
-            const channel = { send: (p: typeof Message.HostIn.Type) => Effect.ignoreCause(host.send(p)), close: host.close };
-            yield* host.messages.pipe(
-                Stream.runForEach(Message.HostOut.match({ Mounted: () => Effect.void, Blurred: (m) => modifySession((i) => i.key === m.key, stepAndClose), Released: (m) => handleRelease(m.key), Dismissed: (m) => dropSession((s) => s.key === m.key) })),
-                Effect.ignoreCause,
-                Effect.when(
-                    attachToKey(key, (i) =>
-                        channel
-                            .send(Message.HostIn.cases.Open.make({ key, src: browser.runtime.getURL(`${PAGE}#${key}`), title: browser.i18n.getMessage('switcher'), zoom, panelBlock: Defaults.panelBlock, css: `${surfaceCss}\n${materialCss}`, reveal: i.state !== 'Arming' }))
-                            .pipe(Effect.as({ ...i, host: Option.some(channel) })),
-                    ),
-                ),
-            );
-        }).pipe(Effect.scoped, Effect.ensuring(dropSession((s) => s.key === key)), Effect.forkIn(scope));
-    }, Effect.catchNoSuchElement);
-
-    yield* Tabs.track;
-    yield* colors.changes.pipe(
-        Stream.runForEach(() => syncMaterial),
-        Effect.ignoreCause({ log: 'Warn' }),
-        Effect.forkScoped,
-    );
-    ExtensionOverlay.forwardPageZoom();
-    yield* listen(browser.commands.onCommand, (command, tab) =>
-        Record.get<string, number>(DIRECTIONS, command).pipe(
-            Option.map((direction) => (tab === undefined ? stepDirect(browser.tabs.TAB_ID_NONE, direction) : invokeOverlay(tab, direction, true))),
-            Effect.transposeOption,
+    const previews = yield* openPreviews((tabId) =>
+        Effect.map(
+            Ref.get(opened),
+            Option.exists(({ hostTabId }) => hostTabId === tabId),
         ),
     );
-    yield* listen(browser.action.onClicked, (tab) => invokeOverlay(tab, DIRECTIONS['cycle-forward'], false));
-    yield* listen(browser.runtime.onConnect, (rawPort) =>
-        Option.match(Record.get(PORT_MODES, rawPort.name), {
-            onNone: () => Effect.void,
-            onSome: Effect.fnUntraced(function* (mode: typeof Message.Mode.Type) {
-                const [thumbs, live, pushes] = yield* Effect.all([FiberHandle.make<void, never>(), FiberHandle.make<void, never>(), Semaphore.make(1)]);
-                const view = yield* ExtensionPort.open(rawPort, { incoming: Message.ViewOut, outgoing: Message.ViewIn });
-                const send = (p: typeof Message.ViewIn.Type): Effect.Effect<void> => Effect.ignoreCause(view.send(p));
-                const close = Effect.all([FiberHandle.clear(thumbs), FiberHandle.clear(live)], UNBOUNDED).pipe(Effect.andThen(view.close));
-                const owns = (s: Session) => Option.exists(s.view, ({ port }) => port === rawPort);
-                const sendSnapshot = (hostTabId: number) => pushes.withPermit(Tabs.snapshot(hostTabId).pipe(Effect.flatMap((snapshot) => send(Message.ViewIn.cases.Updated.make(snapshot)))));
-                const closeActive = <E = never>(after: Effect.Effect<void, E> = Effect.void) => (mode === 'popup' ? close.pipe(Effect.andThen(after)) : dropSession(owns, after));
-                const initialize = Effect.fnUntraced(function* (init: typeof Message.ViewIn.cases.Init.Type) {
-                    yield* send(init);
-                    const previews = capture.stream(init.tabs.map(Struct.get('url')), (url, blob) => send(Message.ViewIn.cases.Thumb.make({ url, blob })));
-                    const updates = Tabs.changes.pipe(Stream.runForEach(() => Effect.ignoreCause(sendSnapshot(init.hostTabId))));
-                    yield* Effect.all([previews.pipe(Effect.ignoreCause, FiberHandle.run(thumbs)), FiberHandle.run(live, updates)], UNBOUNDED);
-                });
-                const onView = Message.ViewOut.match({
-                    Ready:
-                        mode === 'popup'
-                            ? Effect.fnUntraced(function* () {
-                                  const [css, activeTab] = yield* Effect.all([readMaterial, Tabs.current], { concurrency: 'unbounded' });
-                                  const hostTabId = tabIdOrNone(activeTab);
-                                  const { tabs, closed } = yield* Tabs.snapshot(hostTabId);
-                                  yield* initialize(Message.ViewIn.cases.Init.make({ tabs, closed, hostTabId, hostWindowId: Option.getOrUndefined(activeTab)?.windowId ?? browser.windows.WINDOW_ID_NONE, by: 0, state: 'Latched', css }));
-                              })
-                            : Effect.fnUntraced(function* ({ key }) {
-                                  const [css, current] = yield* Effect.all([readMaterial, SynchronizedRef.get(active)], { concurrency: 'unbounded' });
-                                  const { hostTabId } = yield* current.pipe(
-                                      Option.filter((s) => s.key === key),
-                                      Effect.fromOption,
-                                      Effect.tapError(() => send(Message.ViewIn.cases.Close.make({})).pipe(Effect.andThen(view.close))),
-                                  );
-                                  const { tabs, closed } = yield* Tabs.snapshot(hostTabId);
-                                  yield* attachToKey(key, (i) =>
-                                      closeChannel(
-                                          Option.filter(i.view, ({ port }) => port !== rawPort),
-                                          Message.ViewIn.cases.Close.make({}),
-                                      ).pipe(Effect.andThen(initialize(Message.ViewIn.cases.Init.make({ hostTabId: i.hostTabId, hostWindowId: i.hostWindowId, by: i.by, state: i.state, css, tabs, closed }))), Effect.as({ ...i, view: Option.some({ send, close, port: rawPort }) })),
-                                  ).pipe(Effect.filterOrElse(Function.identity, () => view.close));
-                              }, Effect.catchNoSuchElement),
-                    Painted: () =>
-                        modifySession(
-                            (s) => owns(s) && s.state === 'Arming',
-                            (s) => [sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })).pipe(Effect.andThen(send(Message.ViewIn.cases.Reveal.make({})))), Option.some({ ...s, state: 'Holding' })],
-                        ),
-                    Resize: ({ panelBlock }) => modifySession(owns, (s) => [sendChannel(s.host, Message.HostIn.cases.Resize.make({ panelBlock })), Option.some(s)]),
-                    Latched: () => modifySession(owns, (s) => [s.state === 'Arming' ? sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })) : Effect.void, Option.some({ ...s, state: 'Latched' })]),
-                    Unlatched: () =>
-                        modifySession(
-                            (s) => owns(s) && s.state === 'Latched',
-                            (s) => [injectRelease(s.hostTabId, s.key), Option.some({ ...s, state: 'Holding' })],
-                        ),
-                    Commit: ({ target }) => closeActive(Message.Target.match(target, { Tab: ({ tabId, windowId }) => Tabs.activate(tabId, windowId), Closed: ({ sessionId }) => Tabs.restoreClosed(sessionId) })),
-                    Cancel: () => closeActive(),
-                    Copy: ({ url }) => ExtensionError.call('clipboard', () => navigator.clipboard.writeText(url)),
-                    Action: (action) => {
-                        const perform = (hostTabId: number) => Tabs.perform(action, hostTabId).pipe(Effect.andThen(sendSnapshot(hostTabId)));
-                        return mode === 'popup'
-                            ? SynchronizedRef.get(active).pipe(Effect.flatMap(Option.match({ onSome: ({ hostTabId }) => perform(hostTabId), onNone: () => Tabs.current.pipe(Effect.map(tabIdOrNone), Effect.flatMap(perform)) })))
-                            : modifySession(owns, (session) => [perform(session.hostTabId), Option.some(session)]);
-                    },
-                });
-                yield* view.messages.pipe(Stream.runForEach(onView), Effect.ensuring(mode === 'popup' ? Effect.void : dropSession(owns)));
-            }, Effect.scoped),
-        }),
-    );
-    yield* listen(browser.runtime.onMessage, (m: unknown, { frameId }) => Option.match(frameId === 0 ? Option.none() : decodeSubframeRelease(m), { onNone: () => Effect.void, onSome: ({ key }) => handleRelease(key) }));
-    yield* listen(browser.tabs.onActivated, ({ windowId }) => capture.survey({ windowId }));
-    yield* listen(browser.windows.onFocusChanged, (windowId) => (windowId === browser.windows.WINDOW_ID_NONE ? Effect.void : capture.survey({ windowId })), { windowTypes: ['normal'] });
-    yield* listen(browser.tabs.onUpdated, (_id, { status, url }, tab) => (tab.active && (status ?? url) !== undefined ? capture.schedule(tab) : Effect.void));
-    yield* listen(browser.runtime.onStartup, () => readMaterial);
-    yield* listen(browser.runtime.onExtensionLoaded, ({ reason }) => Effect.all([syncMaterial, capture.survey({ windowType: 'normal' }), reason === 'install' ? openMissingShortcuts : Effect.void], UNBOUNDED));
-    return yield* Effect.never;
-}).pipe(Effect.scoped, Effect.ignoreCause({ log: 'Warn' }));
 
-Effect.runFork(main);
+    // --- [CLOSING]
+
+    const step = ({ hostTabId, delta }: Pick<OpenSwitcher, 'hostTabId' | 'delta'>) =>
+        Effect.all([ExtensionError.call('open tabs', () => browser.tabs.query({ windowType: 'normal' })), recent], { concurrency: 'unbounded' }).pipe(
+            Effect.flatMap(([tabs, order]) => Option.match(order.step(tabs, hostTabId, delta), { onNone: () => Effect.void, onSome: (tab) => ExtensionError.call('tab activation', () => RecentTabs.activate(tab)) })),
+        );
+
+    const end = ({ key, closed, hostTabId }: OpenSwitcher) => Effect.andThen(Deferred.succeed(closed, undefined), Effect.ignore(ExtensionError.call('release observers', () => browser.tabs.sendMessage(hostTabId, { closed: key }))));
+    const close = (key: string) => Ref.modify(opened, (current) => (Option.exists(current, (switcher) => switcher.key === key) ? [current, Option.none()] : [Option.none(), current])).pipe(Effect.tap(Option.match({ onNone: () => Effect.void, onSome: end })));
+    const finish = (key: string) => Effect.flatMap(close(key), Option.match({ onNone: () => Effect.void, onSome: step }));
+
+    // --- [OPENING]
+
+    const openPopup = (tabId: number, windowId: number) =>
+        Effect.andThen(
+            ExtensionError.call('popup page', () => browser.action.setPopup({ tabId, popup: PAGE })),
+            ExtensionError.call('popup', () => browser.action.openPopup({ windowId })),
+        );
+
+    const open = ({ key, hostTabId, delta, held }: OpenSwitcher, windowId: number) =>
+        Effect.all([ExtensionError.call('page zoom', () => browser.tabs.getZoom(hostTabId)), theme], { concurrency: 'unbounded' }).pipe(
+            Effect.flatMap(([zoom, css]) =>
+                ExtensionError.call('panel', () =>
+                    browser.scripting.executeScript({ target: { tabId: hostTabId, frameIds: [0] }, injectImmediately: true, func: openPanel, args: [{ key, zoom, css: `${panelCss}\n${css}`, src: browser.runtime.getURL(`${PAGE}#${key}`), title: browser.i18n.getMessage('switcher'), revealed: !held }] }),
+                ),
+            ),
+            Effect.matchEffect({
+                onFailure: () =>
+                    close(key).pipe(
+                        Effect.andThen(openPopup(hostTabId, windowId)),
+                        Effect.catch(() => step({ hostTabId, delta })),
+                    ),
+                onSuccess: ([frame]) =>
+                    Option.match(Option.fromNullishOr(frame?.result), {
+                        onNone: () => finish(key),
+                        onSome: ({ framed }) => (framed ? ExtensionError.call('release observers', () => browser.scripting.executeScript({ target: { tabId: hostTabId, allFrames: true }, injectImmediately: true, func: observeModifierRelease, args: [key] })) : Effect.void),
+                    }),
+            }),
+        );
+
+    const release = (key: string) => Effect.flatMap(find(key), Option.match({ onNone: () => Effect.void, onSome: ({ revealed, toPanel }) => (revealed ? toPanel(Message.ToSwitcher.cases.Released.make({})) : finish(key)) }));
+
+    const press = Effect.fnUntraced(function* (tab: chrome.tabs.Tab, delta: number, held: boolean) {
+        const { id = browser.tabs.TAB_ID_NONE, windowId } = tab;
+        yield* previews.capture(tab);
+        const fresh: OpenSwitcher = { key: SecureRandom.uuidV7Unsafe(), hostTabId: id, delta, held, revealed: !held, closed: Deferred.makeUnsafe<void>(), toContentScript: Function.constant(Effect.void), toPanel: Function.constant(Effect.void) };
+        const shown = yield* Ref.getAndUpdate(opened, (current) => Option.some(Option.match(current, { onNone: () => fresh, onSome: (switcher) => (switcher.hostTabId === id ? { ...switcher, delta: switcher.delta + delta } : fresh) })));
+        yield* Option.match(shown, { onNone: () => open(fresh, windowId), onSome: (switcher) => (switcher.hostTabId === id ? switcher.toPanel(Message.ToSwitcher.cases.Step.make({ delta })) : Effect.andThen(end(switcher), open(fresh, windowId))) });
+    });
+
+    // --- [PORTS]
+
+    const serveContentScript = Effect.fnUntraced(function* (connected: chrome.runtime.Port) {
+        const { messages, send } = yield* ExtensionPort.open(connected, { incoming: Schema.Never, outgoing: Message.ToContentScript });
+        yield* attach(connected.name, { toContentScript: (message) => Effect.ignoreCause(send(message)) });
+        yield* Stream.runDrain(messages);
+    });
+
+    const servePanel = Effect.fnUntraced(function* (connected: chrome.runtime.Port) {
+        const { name } = connected;
+        const { messages, send } = yield* ExtensionPort.open(connected, { incoming: Message.FromSwitcher, outgoing: Message.ToSwitcher });
+        const toPanel = (message: typeof Message.ToSwitcher.Type) => Effect.ignoreCause(send(message), { log: 'Warn' });
+        const [css, order] = yield* Effect.all([theme, recent], { concurrency: 'unbounded' });
+        const { delta, held, toContentScript } = Option.getOrElse(yield* attach(name, { toPanel }), () => ({ delta: 0, held: false, toContentScript: Function.constant(Effect.void) }));
+        yield* toPanel(Message.ToSwitcher.cases.Init.make({ css, recent: order, delta, held }));
+        yield* messages.pipe(
+            Stream.runForEach(
+                Message.FromSwitcher.match({
+                    Painted: () => Effect.andThen(attach(name, { revealed: true }), toContentScript(Message.ToContentScript.cases.Reveal.make({}))),
+                    Resize: toContentScript,
+                    Closed: () => close(name),
+                    Previews: ({ urls }) =>
+                        previews.read(urls).pipe(
+                            Effect.flatMap((stored) => toPanel(Message.ToSwitcher.cases.Previews.make({ previews: stored }))),
+                            Effect.ignoreCause({ log: 'Warn' }),
+                        ),
+                }),
+            ),
+        );
+    });
+
+    const serve = Effect.fnUntraced(function* (connected: chrome.runtime.Port) {
+        const { name, sender } = connected;
+        const framed = (sender?.frameId ?? 0) !== 0;
+        yield* Option.match(yield* find(name), {
+            onNone: () => (name === '' && !framed ? servePanel(connected) : Effect.sync(() => connected.disconnect())),
+            onSome: ({ closed }) => (framed ? servePanel(connected) : serveContentScript(connected)).pipe(Effect.raceFirst(Deferred.await(closed)), Effect.ensuring(close(name))),
+        });
+    }, Effect.scoped);
+
+    // --- [EVENTS]
+
+    ExtensionOverlay.forwardPageZoom();
+    yield* listen(browser.commands.onCommand, (command, tab) => Option.match(Record.get<string, number>(STEPS, command), { onNone: () => Effect.void, onSome: (delta) => (tab === undefined ? step({ hostTabId: browser.tabs.TAB_ID_NONE, delta }) : press(tab, delta, true)) }));
+    yield* listen(browser.action.onClicked, (tab) => press(tab, STEPS['cycle-forward'], false));
+    yield* listen(browser.runtime.onConnect, serve);
+    yield* listen(browser.runtime.onMessage, (message: unknown) => Option.match(decodeRelease(message), { onNone: () => Effect.void, onSome: ({ released }) => release(released) }));
+    yield* listen(browser.storage.sync.onChanged, () => deriveTheme);
+    yield* listen(browser.runtime.onStartup, () => theme);
+    yield* listen(browser.runtime.onExtensionLoaded, ({ reason }) => Effect.andThen(deriveTheme, reason === 'install' ? openMissingShortcuts : Effect.void));
+    return yield* Effect.never;
+}).pipe(Effect.scoped, Effect.ignoreCause({ log: 'Warn' }), Effect.runFork);

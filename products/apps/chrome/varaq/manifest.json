@@ -11,7 +11,7 @@
     "background": { "service_worker": "service-worker.js", "type": "module" },
     "web_accessible_resources": [{ "resources": ["switcher/page.html"], "matches": ["<all_urls>"] }],
     "commands": { "cycle-forward": { "suggested_key": { "default": "Alt+Q", "mac": "Alt+Tab" }, "description": "__MSG_cycle_forward__" }, "cycle-backward": { "suggested_key": { "default": "Alt+Shift+Q", "mac": "Alt+Shift+Tab" }, "description": "__MSG_cycle_backward__" } },
-    "permissions": ["activeTab", "clipboardWrite", "favicon", "scripting", "sessions", "storage", "tabGroups", "tabs"],
+    "permissions": ["activeTab", "favicon", "scripting", "sessions", "storage", "tabGroups", "tabs"],
     "host_permissions": ["<all_urls>"],
     "incognito": "split",
     "message_serialization": "structured_clone"

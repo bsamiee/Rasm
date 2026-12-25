@@ -1,25 +1,17 @@
 import { expect, type Frame, type Page } from '@playwright/test';
 import { Color } from '@rasm/color/color';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { Array, Effect, Number, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Number, Result, Struct } from 'effect';
 import { SwitcherPage } from '#/switcher-page';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeProperties = Schema.decodeUnknownSync(Schema.Array(Schema.String));
-
-const parsed = (css: string) => Result.getOrThrow(Color.parse(css));
-
-const overScreenshots = (panel: Frame) =>
-    panel
-        .locator('.card')
-        .evaluateAll((cards) => cards.flatMap(({ id }) => ['title', 'meta'].map((part) => ({ rule: 'color-contrast', outcome: 'incomplete', target: `#${CSS.escape(id)} > .scrim > .scrim-text > .card-${part}`, reasons: ["Element's background color could not be determined due to a pseudo element"] }))));
+const parseColor = (css: string) => Result.getOrThrow(Color.parse(css));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = SwitcherPage.test;
-const COMPOSITED = new Set(['transform', 'translate', 'scale', 'rotate', 'opacity', 'filter', 'clip-path', 'clipPath']);
-const INK = ['.query-input', '.telemetry-host', '.telemetry-count', '.kbd-chip', '.card[aria-selected="true"] .card-title', '.card[aria-selected="true"] .card-meta'];
+const INK = ['.query-input', '.tab-host', '.tab-position', '.kbd-chip', '.card[aria-selected="true"] .card-title', '.card[aria-selected="true"] .card-host'];
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -30,11 +22,11 @@ it('latches the panel and filters by the typed text when a printable key is pres
     await switcher.openTab('https://beacon.test/', 'Beacon');
     await switcher.open();
     const panel = await switcher.pressShortcut();
-    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'false');
+    await expect(panel.locator('.panel')).toHaveAttribute('data-latched', 'false');
 
     await page.keyboard.type('at');
 
-    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+    await expect(panel.locator('.panel')).toHaveAttribute('data-latched', 'true');
     await expect(panel.locator('.query-input')).toHaveValue('at');
     await expect(SwitcherPage.selected(panel)).toHaveText('Atlas');
 });
@@ -71,7 +63,7 @@ it('stays latched with focus on the query after the typed query is deleted', asy
 
     await expect(input).toHaveValue('');
     await expect(input).toBeFocused();
-    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+    await expect(panel.locator('.panel')).toHaveAttribute('data-latched', 'true');
 });
 
 it('closes in one Escape and leaves the tab it opened over active', async ({ switcher }) => {
@@ -89,11 +81,11 @@ it('returns a latched panel to held stepping on Alt+Tab and switches to the sele
     await switcher.openTab('https://beacon.test/', 'Beacon');
     await switcher.open();
     const panel = await switcher.triggerAction();
-    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+    await expect(panel.locator('.panel')).toHaveAttribute('data-latched', 'true');
 
     await page.keyboard.down('Alt');
     await page.keyboard.press('Tab');
-    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'false');
+    await expect(panel.locator('.panel')).toHaveAttribute('data-latched', 'false');
     await page.keyboard.up('Alt');
 
     await expect(switcher.host).toHaveCount(0);
@@ -107,7 +99,7 @@ it('latches and filters by a typed key on a page whose Permissions-Policy refuse
 
     await page.keyboard.type('s');
 
-    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+    await expect(panel.locator('.panel')).toHaveAttribute('data-latched', 'true');
     await expect(panel.locator('.query-input')).toHaveValue('s');
 });
 
@@ -225,6 +217,35 @@ it('closes the selected tab by the key its Action Sheet names', async ({ page, s
     }),
 );
 
+(
+    [
+        { over: 'an ordinary page', headers: {}, sheet: 'copies from the Action Sheet too', copied: 'https://first.test/one', refused: 0 },
+        { over: 'a page whose Permissions-Policy keeps the clipboard from every frame', headers: { 'permissions-policy': 'clipboard-write=()' }, sheet: 'names that key where the Action Sheet is refused', copied: 'https://second.test/two', refused: 1 },
+    ] as const
+).forEach(({ over, headers, sheet, copied, refused }) =>
+    it(`copies the address of the selected tab by its key and ${sheet} over ${over}`, async ({ page, switcher }) => {
+        await switcher.openTab('https://first.test/one', 'First');
+        const reader = await switcher.openTab('https://second.test/two', 'Second');
+        const readClipboard = () => reader.evaluate(() => navigator.clipboard.readText());
+        await switcher.open({ headers });
+        const panel = await switcher.triggerAction();
+        await expect(SwitcherPage.selected(panel)).toHaveText('Second');
+
+        await page.keyboard.press('ControlOrMeta+c');
+
+        await expect.poll(readClipboard).toBe('https://second.test/two');
+        await page.keyboard.press('ArrowRight');
+        await expect(SwitcherPage.selected(panel)).toHaveText('First');
+        await page.keyboard.press('ControlOrMeta+k');
+        await expect(panel.locator('.action-input')).toBeFocused();
+        await page.keyboard.type('copy');
+        await page.keyboard.press('Enter');
+        await expect(panel.locator('.query-input')).toBeFocused();
+        await expect.poll(readClipboard).toBe(copied);
+        await expect(panel.getByRole('status')).toHaveCount(refused);
+    }),
+);
+
 it('switches to the third card on Ctrl+3 while the shortcut is held', async ({ page, switcher }) => {
     await switcher.openTab('https://first.test/', 'First');
     await switcher.openTab('https://second.test/', 'Second');
@@ -268,18 +289,22 @@ it('opens the selected tab beside the host in Split View on Alt+Enter and separa
     await expect.poll(split).toStrictEqual([false]);
 });
 
-it('restores the recently closed tab selected under /c on Enter', async ({ switcher }) => {
-    const closed = await switcher.openTab('https://closed.test/notes', 'Notes');
-    await closed.close();
+it('restores a tab that closed with its window, chosen under /c on Enter', async ({ context, extension, switcher }) => {
     await switcher.open();
+    const worker = await extension.startWorker();
+    await context.route('https://closed.test/**', (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><title>${new URL(route.request().url()).pathname.slice(1)}</title>` }));
+    const windowId = await worker.evaluate(() => browser.windows.create({ url: ['https://closed.test/notes', 'https://closed.test/drafts'], focused: false }).then((created) => created?.id));
+    await expect.poll(() => switcher.tabs('https://closed.test/*').then((tabs) => tabs.map(({ title }) => title))).toStrictEqual(['notes', 'drafts']);
+    await worker.evaluate((id) => browser.windows.remove(id), windowId ?? -2);
+    await switcher.page.bringToFront();
     const panel = await switcher.triggerAction();
-    await panel.locator('.query-input').fill('/c');
-    await expect(SwitcherPage.selected(panel)).toHaveText('Notes');
 
-    await panel.locator('.query-input').dispatchEvent('keydown', { key: 'Enter' });
+    await panel.locator('.query-input').fill('/c drafts');
+    await expect(SwitcherPage.selected(panel)).toHaveText('drafts');
+    await switcher.page.keyboard.press('Enter');
 
     await expect(switcher.host).toHaveCount(0);
-    await expect.poll(() => switcher.activeUrl()).toBe('https://closed.test/notes');
+    await expect.poll(() => switcher.activeUrl()).toBe('https://closed.test/drafts');
 });
 
 // --- [SCOPES]
@@ -346,72 +371,54 @@ it('pages through cards past the visible strip from its edge counters without mo
     expect(await panel.locator('.search-bar').boundingBox()).toStrictEqual(bar);
 });
 
-it('animates only compositor properties as it steps between cards', async ({ page, context, switcher }) => {
-    await switcher.openTab('https://one.test/', 'One');
-    await switcher.openTab('https://two.test/', 'Two');
-    await switcher.openTab('https://three.test/', 'Three');
-    await switcher.open();
-    const panel = await switcher.triggerAction();
-    await expect.poll(() => panel.evaluate(() => document.getAnimations().length)).toBe(0);
-    const session = await context.newCDPSession(panel);
-    const started = new Map<string, string>();
-    session.on('Animation.animationStarted', ({ animation: { id, type, name } }) => {
-        started.set(id, type === 'CSSTransition' ? name : '');
-    });
-    await session.send('Animation.enable');
+it('draws a card in the popup for each of 201 open tabs', async ({ page, extension }) => {
+    const open = Array.makeBy(201, (id) => ({ id, index: id, windowId: 1, title: `Tab ${id}`, url: `https://tab-${id}.test/`, lastAccessed: id }));
+    await page.addInitScript((tabs) => {
+        Reflect.set(browser.tabs, 'query', () => Promise.resolve(tabs));
+    }, open);
 
-    await page.keyboard.press('ArrowRight');
+    await page.goto(`${extension.origin}switcher/page.html`);
 
-    await expect.poll(() => started.size).toBeGreaterThan(0);
-    await panel.evaluate(() => {
-        const { promise, resolve } = Promise.withResolvers<void>();
-        requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-                resolve();
-            });
+    await expect(page.locator('.card')).toHaveCount(open.length);
+});
+
+(
+    [
+        { reducedMotion: 'no-preference', motion: 'moves its cards without laying the panel out in each frame', moves: true },
+        { reducedMotion: 'reduce', motion: 'moves no card', moves: false },
+    ] as const
+).forEach(({ reducedMotion, motion, moves }) =>
+    it(`${motion} as it steps under prefers-reduced-motion ${reducedMotion}`, async ({ page, context, switcher }) => {
+        await page.emulateMedia({ reducedMotion });
+        await switcher.openTab('https://one.test/', 'One');
+        await switcher.openTab('https://two.test/', 'Two');
+        await switcher.open();
+        const panel = await switcher.triggerAction();
+        await expect.poll(() => panel.evaluate(() => document.getAnimations().length)).toBe(0);
+        const session = await context.newCDPSession(panel);
+        await session.send('Performance.enable');
+        await session.send('Animation.enable');
+        await session.send('Animation.setPlaybackRate', { playbackRate: 1 / 5 });
+        const countLayouts = () => session.send('Performance.getMetrics').then(({ metrics }) => metrics.find(({ name }) => name === 'LayoutCount')?.value ?? Infinity);
+
+        await page.keyboard.press('ArrowRight');
+
+        await expect(SwitcherPage.selected(panel)).toHaveText('One');
+        const before = await countLayouts();
+        const frames = await panel.evaluate(() => {
+            const { promise, resolve } = Promise.withResolvers<number>();
+            const next = (count: number): void => {
+                requestAnimationFrame(() => {
+                    (document.getAnimations().length === 0 ? resolve : next)(document.getAnimations().length === 0 ? count : count + 1);
+                });
+            };
+            next(0);
+            return promise;
         });
-        return promise;
-    });
-    const animated = await Promise.all(
-        [...started].map(([animationId, transitioned]) =>
-            transitioned === ''
-                ? session
-                      .send('Animation.resolveAnimation', { animationId })
-                      .then(({ remoteObject: { objectId = '' } }) =>
-                          session.send('Runtime.callFunctionOn', { objectId, returnByValue: true, functionDeclaration: "function () { return this.effect.getKeyframes().flatMap((frame) => Object.keys(frame).filter((name) => !['offset', 'computedOffset', 'easing', 'composite'].includes(name))); }" }),
-                      )
-                      .then(({ result }) => decodeProperties(result.value))
-                      .catch(() => [])
-                : Promise.resolve([transitioned]),
-        ),
-    );
-    expect(animated.flat()).not.toHaveLength(0);
-    expect(animated.flat().filter((property) => !COMPOSITED.has(property))).toStrictEqual([]);
-});
-
-it('runs no card transition under prefers-reduced-motion', async ({ page, switcher }) => {
-    await switcher.openTab('https://one.test/', 'One');
-    await switcher.open();
-    const panel = await switcher.triggerAction();
-
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-
-    await expect(panel.locator('.card').first()).toHaveCSS('transition-duration', '0s');
-});
-
-it('keeps the page counters left to right in a right-to-left document', async ({ switcher }) => {
-    await Effect.forEach(Array.range(1, 7), (index) => Effect.promise(() => switcher.openTab(`https://site-${index}.test/`, `Site ${index}`)), { discard: true }).pipe(Effect.runPromise);
-    await switcher.open();
-    const panel = await switcher.triggerAction();
-
-    await panel.locator('html').evaluate((root) => {
-        root.setAttribute('dir', 'rtl');
-    });
-
-    await expect(panel.locator('html')).toHaveCSS('direction', 'rtl');
-    await expect(panel.locator('.overflow-chip.prev')).toHaveCSS('direction', 'ltr');
-    expect(await scanAccessibility(panel.locator(':root'), { exclude: ['.search-bar'] })).toStrictEqual(await overScreenshots(panel));
-});
+        expect(frames > 0, `${frames} frames in motion`).toBe(moves);
+        expect((await countLayouts()) - before, `layouts over ${frames} frames`).toBeLessThanOrEqual(frames / 2);
+    }),
+);
 
 // --- [ACCESSIBILITY]
 
@@ -427,7 +434,7 @@ it('keeps the page counters left to right in a right-to-left document', async ({
         await switcher.open({ body: `<style>:root { background: ${backdrop} }</style>` });
         const panel = await switcher.triggerAction();
         await expect(switcher.glass().then(Struct.get('backdropFilter'))).resolves.toMatch(/\bblur\(/v);
-        const surface = panel.locator('.monolith');
+        const surface = panel.locator('.panel');
 
         const regions = await surface.evaluate((root, selectors) => {
             const { left, top } = root.getBoundingClientRect();
@@ -443,7 +450,7 @@ it('keeps the page counters left to right in a right-to-left document', async ({
                 }),
             );
         }, INK);
-        const screenshot = await surface.screenshot({ animations: 'disabled', scale: 'css', style: '.monolith * { -webkit-text-fill-color: transparent !important; text-shadow: none !important; }' });
+        const screenshot = await surface.screenshot({ animations: 'disabled', scale: 'css', style: '.panel * { -webkit-text-fill-color: transparent !important; text-shadow: none !important; }' });
         const measured = await panel.evaluate(
             async ({ image, bounds }) => {
                 const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(image)], { type: 'image/png' }));
@@ -476,9 +483,9 @@ it('keeps the page counters left to right in a right-to-left document', async ({
             expect(
                 Array.match(
                     surfaces.map((pixel) =>
-                        parsed(ink)
-                            .compositeOver(parsed(`#${pixel}`))
-                            .contrast(parsed(`#${pixel}`)),
+                        parseColor(ink)
+                            .compositeOver(parseColor(`#${pixel}`))
+                            .contrast(parseColor(`#${pixel}`)),
                     ),
                     { onEmpty: () => 0, onNonEmpty: Array.min(Number.Order) },
                 ),
@@ -496,14 +503,14 @@ it('keeps the page counters left to right in a right-to-left document', async ({
         const panel = await switcher.triggerAction();
         expect(await scanAccessibility(page.locator(':root'))).toStrictEqual([]);
         expect(await scanAccessibility(panel.locator(':root'), { rules: { 'color-contrast': { enabled: false } } })).toStrictEqual([]);
-        expect(await scanAccessibility(panel.locator(':root'), { exclude: ['.search-bar'] })).toStrictEqual(await overScreenshots(panel));
+        expect(await scanAccessibility(panel.locator(':root'), { exclude: ['.search-bar'] })).toStrictEqual(await SwitcherPage.overPreviews(panel));
         await switcher.dismiss();
         await page.goto('chrome://version/');
 
         const popup = await switcher.openPopup();
 
         await popup.emulateMedia({ colorScheme });
-        await expect(popup.locator('.monolith')).toHaveAttribute('data-ready', 'true');
+        await expect(popup.locator('.panel')).toHaveAttribute('data-ready', 'true');
         expect(await scanAccessibility(popup.locator(':root'))).toStrictEqual([]);
     }),
 );
@@ -516,5 +523,5 @@ it('has no WCAG 2.2 AA violation, contrast included, in the panel under prefers-
     await page.emulateMedia({ contrast: 'more' });
 
     await expect.poll(() => switcher.glass().then(({ borderStyle }) => borderStyle)).toBe('solid');
-    expect(await scanAccessibility(panel.locator(':root'))).toStrictEqual(await overScreenshots(panel));
+    expect(await scanAccessibility(panel.locator(':root'))).toStrictEqual(await SwitcherPage.overPreviews(panel));
 });

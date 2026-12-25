@@ -6,13 +6,13 @@ import { SwitcherPage } from '#/switcher-page';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const flattened = <N extends { readonly children?: readonly N[]; readonly shadowRoots?: readonly N[]; readonly pseudoElements?: readonly N[] }>(node: N): readonly N[] => [node, ...[node.children, node.shadowRoots, node.pseudoElements].flatMap((nested = []) => nested.flatMap(flattened))];
+const flatten = <N extends { readonly children?: readonly N[]; readonly shadowRoots?: readonly N[]; readonly pseudoElements?: readonly N[] }>(node: N): readonly N[] => [node, ...[node.children, node.shadowRoots, node.pseudoElements].flatMap((nested = []) => nested.flatMap(flatten))];
 
-const piercedNodes = (session: CDPSession) => session.send('DOM.getDocument', { depth: -1, pierce: true }).then(({ root }) => flattened(root));
+const piercedNodes = (session: CDPSession) => session.send('DOM.getDocument', { depth: -1, pierce: true }).then(({ root }) => flatten(root));
 
 const isPopover = ({ attributes = [] }: { readonly attributes?: readonly string[] }) => attributes.some((name, index) => index % 2 === 0 && name === 'popover');
 
-const extent = (surface: Element) => {
+const readSize = (surface: Element) => {
     const { width, height } = surface.getBoundingClientRect();
     return { width, height };
 };
@@ -67,7 +67,7 @@ it('leaves no popover, frame, shadow host, or growth in nodes and listeners on t
     const session = await context.newCDPSession(page);
     await session.send('Performance.enable');
     await session.send('HeapProfiler.enable');
-    const cycled = (times: number) =>
+    const repeatCycle = (times: number) =>
         Effect.promise(async () => {
             await page.keyboard.down('Alt');
             const panel = await switcher.pressShortcut();
@@ -75,7 +75,7 @@ it('leaves no popover, frame, shadow host, or growth in nodes and listeners on t
             await switcher.dismiss();
             await page.keyboard.up('Alt');
         }).pipe(Effect.repeat({ times: times - 1 }), Effect.runPromise);
-    const measured = async () => {
+    const measure = async () => {
         await page.evaluate(() => {
             const { promise, resolve } = Promise.withResolvers<void>();
             requestAnimationFrame(() => {
@@ -92,12 +92,12 @@ it('leaves no popover, frame, shadow host, or growth in nodes and listeners on t
         const { Nodes = Infinity, JSEventListeners = Infinity } = Object.fromEntries(metrics.map(({ name, value }) => [name, value]));
         return { nodes: Nodes, listeners: JSEventListeners, elements: { popovers: nodes.filter(isPopover).length, iframes: nodes.filter(({ nodeName }) => nodeName === 'IFRAME').length, shadowHosts: nodes.filter(({ shadowRoots = [] }) => shadowRoots.length > 0).length, frames: page.frames().length } };
     };
-    await cycled(2);
-    const before = await measured();
+    await repeatCycle(2);
+    const before = await measure();
 
-    await cycled(10);
+    await repeatCycle(10);
 
-    const after = await measured();
+    const after = await measure();
     expect(after.elements).toStrictEqual(before.elements);
     expect(after.listeners - before.listeners, 'JS event listener growth').toBeLessThanOrEqual(4);
     expect(after.nodes - before.nodes, 'DOM node growth').toBeLessThanOrEqual(4);
@@ -126,7 +126,7 @@ it('leaves no popover, frame, shadow host, or growth in nodes and listeners on t
                 const nodes = await piercedNodes(session);
                 const popover = nodes.find(isPopover);
                 const [backdrop = [], frame = []] = await Promise.all(
-                    [popover?.pseudoElements?.find(({ pseudoType }) => pseudoType === 'before'), popover && flattened(popover).find(({ nodeName }) => nodeName === 'IFRAME')].map((node) =>
+                    [popover?.pseudoElements?.find(({ pseudoType }) => pseudoType === 'before'), popover && flatten(popover).find(({ nodeName }) => nodeName === 'IFRAME')].map((node) =>
                         node === undefined
                             ? Promise.resolve([])
                             : session
@@ -165,7 +165,7 @@ it('leaves no popover, frame, shadow host, or growth in nodes and listeners on t
             .poll(async () => {
                 const { backgroundColor, backdropFilter, borderStyle } = await switcher.glass();
                 const scrimBackdropFilter = await panel
-                    .locator('.scrim')
+                    .locator('.card-caption')
                     .first()
                     .evaluate((scrim) => getComputedStyle(scrim, '::before').backdropFilter);
                 return { opaque: (Result.getOrThrow(Color.parse(backgroundColor)).alpha ?? 1) === 1, backdropFilter, borderStyle, scrimBackdropFilter };
@@ -174,13 +174,22 @@ it('leaves no popover, frame, shadow host, or growth in nodes and listeners on t
     }),
 );
 
-it('marks the glass and the panel of a split Incognito window for its dark appearance', async ({ extension, switcher }) => {
-    const incognito = await switcher.incognito();
+it('paints in an Incognito window under a light color scheme the glass and text it paints under a dark one', async ({ switcher }) => {
+    const painted = async (shown: SwitcherPage, colorScheme: 'light' | 'dark') => {
+        await shown.page.emulateMedia({ colorScheme });
+        const panel = await shown.triggerAction();
+        const text = await panel.locator('.query-input').evaluate((input) => getComputedStyle(input).color);
+        const { backgroundImage } = await shown.glass();
+        await shown.dismiss();
+        return { text, backgroundImage };
+    };
+    await switcher.open();
+    const light = await painted(switcher, 'light');
+    const dark = await painted(switcher, 'dark');
+    expect(dark, 'dark tones that differ from the light ones').not.toStrictEqual(light);
+    const incognito = await switcher.openIncognito();
 
-    const panel = await incognito.triggerAction();
-
-    await expect(panel.locator('html')).toHaveAttribute('data-incognito', '');
-    expect(await extension.evaluate(incognito.page, "browser.dom.openOrClosedShadowRoot(document.querySelector('varaq-switcher')).querySelector('[popover]').hasAttribute('data-incognito')")).toBe(true);
+    expect(await painted(incognito, 'light')).toStrictEqual(dark);
 });
 
 // --- [HOSTILE_PAGES]
@@ -198,7 +207,7 @@ it('draws the panel of a plain page on a page whose CSS unsets every element, se
     await switcher.openTab('https://peer.test/', 'Peer');
     await switcher.open();
     const plainPanel = await switcher.triggerAction();
-    const plain = await plainPanel.locator('.monolith').evaluate(extent);
+    const plain = await plainPanel.locator('.panel').evaluate(readSize);
     await switcher.dismiss();
     await switcher.open({
         url: 'https://hostile.test/',
@@ -207,7 +216,7 @@ it('draws the panel of a plain page on a page whose CSS unsets every element, se
 
     const panel = await switcher.triggerAction();
 
-    expect(await panel.locator('.monolith').evaluate(extent)).toStrictEqual(plain);
+    expect(await panel.locator('.panel').evaluate(readSize)).toStrictEqual(plain);
 });
 
 it('types into the query on a page whose capturing listeners stop and cancel every key', async ({ page, switcher }) => {

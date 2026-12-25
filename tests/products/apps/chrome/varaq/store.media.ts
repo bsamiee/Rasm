@@ -79,7 +79,7 @@ const stage = { url: address(SITES[0]), body: markup(SITES[0]) };
 
 // --- [PANEL]
 
-const staged = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) => (page: Page, extension: ChromeExtension) =>
+const showPanel = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) => (page: Page, extension: ChromeExtension) =>
     Effect.gen(function* () {
         const context = page.context();
         const others = SITES.slice(1).toReversed();
@@ -122,7 +122,7 @@ const staged = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) => 
         );
         const [panel] = yield* Effect.all([Effect.promise(() => page.waitForEvent('framenavigated', (frame) => frame.url().startsWith(`chrome-extension://${extension.id}/`))), Effect.promise(() => extension.dispatchCommand('cycle-forward', page))], { concurrency: 'unbounded' });
         yield* Effect.promise(() => expect(panel.locator('.query-input')).toBeFocused());
-        yield* Effect.promise(() => expect(panel.locator('.telemetry-count')).toContainText(`/${SITES.length}`));
+        yield* Effect.promise(() => expect(panel.locator('.tab-position')).toContainText(`/${SITES.length}`));
         yield* drive(panel, page);
         yield* Effect.all([Effect.promise(() => expect.poll(() => panel.evaluate('document.getAnimations().length')).toBe(0)), Effect.promise(() => expect.poll(() => extension.evaluate(page, "browser.dom.openOrClosedShadowRoot(document.querySelector('varaq-switcher')).getAnimations().length")).toBe(0))]);
         yield* Effect.promise(() => expect(panel.locator('.card[aria-selected="true"] canvas[data-status="loaded"]')).toBeVisible());
@@ -132,17 +132,17 @@ const staged = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) => 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 storeMedia({ folder: join(import.meta.dirname, '../../../../../.artifacts/vite/@rasm/varaq'), mark: join(import.meta.dirname, '../../../../../products/apps/chrome/varaq/icons/mark.svg'), color: varaq.config.brand, font: FONT }, [
-    { ...stage, name: 'switch', after: staged(() => Effect.void) },
+    { ...stage, name: 'switch', after: showPanel(() => Effect.void) },
     {
         ...stage,
         name: 'cycle-dark',
         colorScheme: 'dark',
-        after: staged((panel) =>
+        after: showPanel((panel) =>
             Effect.repeat(
                 Effect.promise(() => panel.locator('.query-input').press('ArrowRight')),
                 { times: 2 },
             ),
         ),
     },
-    { ...stage, name: 'filter', after: staged((panel, page) => Effect.promise(() => page.keyboard.type('re')).pipe(Effect.andThen(Effect.promise(() => expect(panel.locator('.telemetry-count')).not.toContainText(`/${SITES.length}`))))) },
+    { ...stage, name: 'filter', after: showPanel((panel, page) => Effect.promise(() => page.keyboard.type('re')).pipe(Effect.andThen(Effect.promise(() => expect(panel.locator('.tab-position')).not.toContainText(`/${SITES.length}`))))) },
 ]);
