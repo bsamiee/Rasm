@@ -64,14 +64,17 @@ private func resigned(_ tool: FilePath, as identifier: String) async throws -> F
         #expect(tool.signed != nil && impostor.signed == nil)
     }
 
-    @Test func refusesAnUnsignedFileAndAMissingOneByReason() async throws {
+    @Test func onlyAFileThatIsThereReadsAsUnsigned() async throws {
         let unsigned = try TemporaryFolder.current.path.appending("notes.txt")
         try Data("notes".utf8).write(to: URL(filePath: unsigned.string))
         #expect(try await CodeSignature(of: unsigned) == nil)
-        let refusal = await #expect(throws: ApplicationError.self) { try await CodeSignature.validate(unsigned) }
-        expectNoDifference(refusal, .security(SecurityStatus(errSecCSUnsigned), nil))
-        let absence = await #expect(throws: ApplicationError.self) { try await CodeSignature(of: missing) }
-        expectNoDifference(absence, .security(SecurityStatus(errSecCSStaticCodeNotFound), nil))
+        await #expect(throws: ApplicationError.security(SecurityStatus(errSecCSStaticCodeNotFound), nil)) { try await CodeSignature(of: missing) }
+    }
+
+    @Test func anUnsignedFileIsNotValidCode() async throws {
+        let unsigned = try TemporaryFolder.current.path.appending("notes.txt")
+        try Data("notes".utf8).write(to: URL(filePath: unsigned.string))
+        await #expect(throws: ApplicationError.security(SecurityStatus(errSecCSUnsigned), nil)) { try await CodeSignature.validate(unsigned) }
     }
 
     // --- [FIELDS]
