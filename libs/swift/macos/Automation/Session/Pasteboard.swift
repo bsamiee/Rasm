@@ -1,4 +1,5 @@
 public import AppKit
+internal import Algorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import Dispatch
@@ -180,11 +181,8 @@ extension NSPasteboard {
     }
 
     fileprivate func replaceContents(with objects: [any NSPasteboardWriting]) throws(AutomationError) {
-        switch objects.isEmpty {
-        case true: throw .refused
-        case false: _ = prepareForNewContents(with: .currentHostOnly)
-        }
-        let written: Result<Void, AutomationError> = writeObjects(objects) ? .success(()) : .failure(.refused)
+        let cleared: Int? = objects.isEmpty ? nil : prepareForNewContents(with: .currentHostOnly)
+        let written: Result<Void, AutomationError> = cleared != nil && writeObjects(objects) ? .success(()) : .failure(.refused)
         try written.get()
     }
 
@@ -201,6 +199,6 @@ extension NSPasteboard {
     private var picture: Data? {
         let readable = Set(CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
         return data(forType: .png)
-            ?? types?.lazy.filter { type in readable.contains(type.rawValue) && UTType(type.rawValue)?.conforms(to: .image) == true }.compactMap { type in self.data(forType: type) }.first
+            ?? types?.lazy.filter { type in readable.contains(type.rawValue) && UTType(type.rawValue)?.conforms(to: .image) == true }.firstNonNil { type in self.data(forType: type) }
     }
 }
