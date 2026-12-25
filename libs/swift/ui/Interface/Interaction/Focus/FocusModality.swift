@@ -45,39 +45,22 @@ struct FocusModalityState: Equatable, Sendable {
 }
 
 @MainActor @Observable package final class FocusModalityTracker {
-    struct PointerInput: Equatable {
-        let buttons: MouseButton.Mask
-        let modifiers: EventModifiers
-    }
-
     private struct Trap { weak var root: NSView? }
 
     private static let trackers = NSMapTable<NSWindow, FocusModalityTracker>.weakToWeakObjects()
 
-    private static let monitor = EventMonitor.local(matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .mouseCancelled])
-    { event in
-        let window =
-            switch event.type {
-            case .keyDown, .flagsChanged: event.window ?? NSApp.keyWindow
-            default: event.window
-            }
-        let receiving = window.flatMap(trackers.object(forKey:))
-        switch event.type {
-        case .keyDown:
-            let consumed = window.map { receiving?.receiveKeyDown(event, in: $0) == true } ?? false
-            return consumed ? nil : event
-        case .leftMouseUp, .rightMouseUp, .otherMouseUp:
-            let observers = trackers.objectEnumerator()?.allObjects.compactMap { object in object as? FocusModalityTracker } ?? []
-            let change = MouseButton.Change(event)
-            observers.forEach { tracker in tracker.receive(change, modifiers: tracker === receiving ? event.modifierFlags : nil) }
-        default: receiving?.receive(MouseButton.Change(event), modifiers: event.modifierFlags)
+    private static let monitor = EventMonitor.local(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
+        let window = event.type == .keyDown ? event.window ?? NSApp.keyWindow : event.window
+        switch (event.type, window, window.flatMap(trackers.object(forKey:))) {
+        case (.keyDown, let window?, let tracker?): return tracker.receiveKeyDown(event, in: window) ? nil : event
+        case (_, _, let tracker?): tracker.record(.pointerDown)
+        case (_, _, nil): ()
         }
         return event
     }
 
     package private(set) var modality: FocusModality = .pointer
     private(set) var isKey: Bool
-    private(set) var pointerInput = PointerInput(buttons: [], modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags))
 
     @ObservationIgnored private var traps: [Trap] = []
     @ObservationIgnored private var observation: WindowObservation?
@@ -86,15 +69,11 @@ struct FocusModalityState: Equatable, Sendable {
     private init(window: NSWindow) {
         isKey = window.isKeyWindow
         touches = TouchObservation(in: window) { [weak self] _ in self?.record(.pointerDown) }
-        observation = WindowObservation(for: window) { [weak self, weak window] event, state in
+        observation = WindowObservation(for: window) { [weak self] event, _ in
             switch event {
             case .becameKey: self?.isKey = true
             case .resignedKey, .willClose: self?.isKey = false
             default: break
-            }
-            switch WindowInputInterruption.classify(event, state: state, window: window) {
-            case .some: self?.publish(buttons: [], flags: NSEvent.modifierFlags)
-            case nil: break
             }
         }
     }
@@ -138,31 +117,6 @@ struct FocusModalityState: Equatable, Sendable {
                 return true
             } ?? false
         default: return false
-        }
-    }
-
-    private func receive(_ change: MouseButton.Change?, modifiers: NSEvent.ModifierFlags?) {
-        let previous = pointerInput.buttons
-        let buttons: MouseButton.Mask =
-            switch change {
-            case .button(let button, .down): previous.union(MouseButton.Mask(button))
-            case .button(let button, .up): previous.subtracting(MouseButton.Mask(button))
-            case .cancelled: []
-            case .button(_, .dragged), nil: previous
-            }
-        switch change {
-        case .button(_, .down): record(.pointerDown)
-        default: break
-        }
-        publish(buttons: buttons, flags: modifiers)
-    }
-
-    private func publish(buttons: MouseButton.Mask, flags: NSEvent.ModifierFlags?) {
-        let input = PointerInput(buttons: buttons, modifiers: flags.map(EventModifiers.init(appKitFlags:)) ?? pointerInput.modifiers)
-        let changed = pointerInput == input ? nil : input
-        switch changed {
-        case let updated?: pointerInput = updated
-        case nil: break
         }
     }
 }
