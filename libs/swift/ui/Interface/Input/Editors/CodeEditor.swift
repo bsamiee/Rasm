@@ -1,6 +1,8 @@
+internal import Algorithms
 internal import AppKit
-internal import Color
+public import Color
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -18,21 +20,57 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
         }
     }
 
-    func path(in rect: CGRect, pointsLeft: Bool) -> NSBezierPath {
-        let path = NSBezierPath()
+    var shape: CodeGutterMark.Shape {
         switch self {
-        case .addition: path.appendRect(rect)
-        case .modification:
-            stride(from: rect.minY, to: rect.maxY, by: max(1, rect.width * 2)).forEach { y in path.appendRect(CGRect(x: rect.minX, y: y, width: rect.width, height: min(rect.width, rect.maxY - y))) }
-        case .removal:
-            let (base, tip) = pointsLeft ? (rect.maxX, rect.maxX - rect.width * 2) : (rect.minX, rect.minX + rect.width * 2)
-            path.move(to: CGPoint(x: base, y: rect.maxY - rect.width * 2))
-            path.line(to: CGPoint(x: tip, y: rect.maxY - rect.width))
-            path.line(to: CGPoint(x: base, y: rect.maxY))
-            path.close()
+        case .addition: .bar
+        case .removal: .wedge
+        case .modification: .dashes
         }
-        return path
     }
+}
+
+@MemberwiseInit(.public) public struct CodeGutterMark: Sendable {
+    public enum Shape: Hashable, Sendable {
+        case bar
+        case dashes
+        case wedge
+        case dot
+        case symbol(String)
+        case text(String)
+
+        @MainActor func draw(in row: NSRect, color: NSColor, font: NSFont, metrics: EditorMetrics, isRightToLeft: Bool) {
+            let width = metrics.gutterDiffMarkerWidth
+            let edge = NSRect(x: isRightToLeft ? row.minX + 1 : row.maxX - width - 1, y: row.minY + 1, width: width, height: max(2, row.height - 2))
+            let leading = { (size: CGSize) -> NSRect in
+                NSRect(origin: CGPoint(x: isRightToLeft ? row.maxX - size.width - 4 : row.minX + 4, y: row.minY + max(0, (row.height - size.height) / 2)), size: size)
+            }
+            color.setFill()
+            switch self {
+            case .bar: edge.fill()
+            case .dashes: stride(from: edge.minY, to: edge.maxY, by: max(1, width * 2)).forEach { y in NSRect(x: edge.minX, y: y, width: width, height: min(width, edge.maxY - y)).fill() }
+            case .wedge:
+                let (base, tip) = isRightToLeft ? (edge.minX, edge.minX + width * 2) : (edge.maxX, edge.maxX - width * 2)
+                let path = NSBezierPath()
+                path.move(to: CGPoint(x: base, y: edge.maxY - width * 2))
+                path.line(to: CGPoint(x: tip, y: edge.maxY - width))
+                path.line(to: CGPoint(x: base, y: edge.maxY))
+                path.close()
+                path.fill()
+            case .dot: NSBezierPath(ovalIn: leading(CGSize(width: metrics.gutterBreakpointDiameter, height: metrics.gutterBreakpointDiameter))).fill()
+            case .symbol(let name):
+                NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [color]))?.draw(
+                    in: leading(CGSize(width: metrics.gutterDiagnosticSize, height: metrics.gutterDiagnosticSize)))
+            case .text(let text):
+                let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+                (text as NSString).draw(in: leading((text as NSString).size(withAttributes: attributes)), withAttributes: attributes)
+            }
+        }
+    }
+
+    @Init(label: "_") public var shape: Shape
+    public var role: SolvedColorScheme.Role = .accent
+    public var label: LocalizedStringResource? = nil
+    public var action: (@MainActor @Sendable () -> Void)? = nil
 }
 
 public struct CodeEditorConfiguration: Equatable, Hashable, Sendable {
@@ -93,6 +131,7 @@ final class CodeLineGutterView: NSView {
     @Invalidating(.display) var diagnostics: [CodeDiagnostic] = []
     var breakpoints: Binding<Set<Int>>? { didSet { breakpointLines = breakpoints?.wrappedValue ?? [] } }
     var canToggleBreakpoints = true
+    var marks: (@MainActor (_ line: Int) -> [(mark: CodeGutterMark, color: NSColor)])? { didSet { needsDisplay = true } }
     var folds = Set<Range<Int>>() { didSet { (oldValue == folds ? nil : self)?.refreshFoldStarts() } }
     var unfold: (@MainActor (Range<Int>) -> Void)?
     var isRightToLeft = false {
@@ -158,7 +197,6 @@ final class CodeLineGutterView: NSView {
                 let scrollOffsetY = textView.enclosingScrollView?.contentView.bounds.minY ?? 0
                 let insetTop = textView.textContainerOrigin.y
                 let visible = (scrollOffsetY - 40)...(scrollOffsetY + bounds.height + 40)
-                let markerWidth = metrics.gutterDiffMarkerWidth
                 let dotSize = metrics.gutterBreakpointDiameter
                 let activeAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: palette.activeNumber, .paragraphStyle: paragraphStyle]
                 let normalAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: palette.lineNumber, .paragraphStyle: paragraphStyle]
@@ -185,13 +223,6 @@ final class CodeLineGutterView: NSView {
                                 NSRect(x: highlightX, y: yInGutter, width: max(0, bounds.width - 1), height: frame.height).fill()
                             case false: ()
                             }
-                            switch diffMarkers[line + 1] {
-                            case let marker?:
-                                palette.diff[marker]?.setFill()
-                                let markerX = isRightToLeft ? 1 : bounds.width - markerWidth - 1
-                                marker.path(in: NSRect(x: markerX, y: yInGutter + 1, width: markerWidth, height: max(2, frame.height - 2)), pointsLeft: !isRightToLeft).fill()
-                            case nil: break
-                            }
                             let folded = foldStarts[lineIndex.lineRange(forLine: line).upperBound] != nil
                             let label = (isRightToLeft ? "\(folded ? "◂ " : "")\(line + 1)" : "\(line + 1)\(folded ? " ▸" : "")") as NSString
                             let textX: CGFloat = isRightToLeft ? 8 : 4
@@ -204,12 +235,12 @@ final class CodeLineGutterView: NSView {
                             severities[line].flatMap { severity in palette.symbols[severity] }?.draw(
                                 in: NSRect(x: symbolX, y: yInGutter + max(0, (frame.height - size) / 2), width: size, height: size))
 
-                            switch breakpointLines.contains(line + 1) {
-                            case true:
-                                palette.breakpoint.setFill()
-                                let dotX = isRightToLeft ? bounds.width - dotSize - 4 : 4
-                                NSBezierPath(ovalIn: NSRect(x: dotX, y: yInGutter + max(0, (frame.height - dotSize) / 2), width: dotSize, height: dotSize)).fill()
-                            case false: ()
+                            let row = NSRect(x: bounds.minX, y: yInGutter, width: bounds.width, height: frame.height)
+                            let given: [(shape: CodeGutterMark.Shape, color: NSColor)] = marks?(line + 1).map { entry in (entry.mark.shape, entry.color) } ?? []
+                            let change: (shape: CodeGutterMark.Shape, color: NSColor)? = diffMarkers[line + 1].flatMap { marker in palette.diff[marker].map { color in (marker.shape, color) } }
+                            let stop: (shape: CodeGutterMark.Shape, color: NSColor)? = breakpointLines.contains(line + 1) ? (.dot, palette.breakpoint) : nil
+                            [given, [change, stop].compactMap(\.self)].joined().forEach { mark in
+                                mark.shape.draw(in: row, color: mark.color, font: font, metrics: metrics, isRightToLeft: isRightToLeft)
                             }
                             return true
                         }
@@ -260,10 +291,14 @@ final class CodeLineGutterView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         let line = line(at: point)
         let isDisclosure = isRightToLeft ? point.x <= bounds.minX + 24 : point.x >= bounds.maxX - 24
+        let lane = metrics.gutterBreakpointDiameter + metrics.gutterDiagnosticSize + 6
+        let isLeading = isRightToLeft ? point.x >= bounds.maxX - lane : point.x <= lane
         let fold = line.flatMap { line in foldStarts[lineIndex.lineRange(forLine: line).upperBound] }
-        switch (line, isDisclosure, fold) {
-        case (_, true, let fold?): unfold?(fold)
-        case (let line?, _, _) where toggleBreakpoint(atLine: line): ()
+        let action = (isLeading ? line : nil).flatMap { line in marks?(line + 1) }?.firstNonNil { entry in entry.mark.action }
+        switch (line, isDisclosure, fold, action) {
+        case (_, true, let fold?, _): unfold?(fold)
+        case (_, _, _, let action?): action()
+        case (let line?, _, _, _) where toggleBreakpoint(atLine: line): ()
         default: super.mouseDown(with: event)
         }
     }

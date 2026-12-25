@@ -9,6 +9,7 @@ struct EditorLandmark: Equatable, Sendable {
         case problems
         case breakpoints
         case changes
+        case marks
         case folds
         case headings
 
@@ -18,6 +19,7 @@ struct EditorLandmark: Equatable, Sendable {
             case .problems: LocalizedStringResource("Problems", bundle: .module)
             case .breakpoints: LocalizedStringResource("Breakpoints", bundle: .module)
             case .changes: LocalizedStringResource("Changes", bundle: .module)
+            case .marks: LocalizedStringResource("Marks", bundle: .module)
             case .folds: LocalizedStringResource("Folds", bundle: .module)
             case .headings: LocalizedStringResource("Headings", bundle: .module)
             }

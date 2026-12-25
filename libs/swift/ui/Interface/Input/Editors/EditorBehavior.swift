@@ -36,6 +36,7 @@ struct EditorBehavior: Sendable {
     var completionTriggers: Set<Character> = []
     var completions: (@MainActor (_ word: String, _ text: String, _ offset: Int) -> [String])?
     var files: (@MainActor ([URL]) -> String?)?
+    var gutter: (@MainActor (_ line: Int) -> [CodeGutterMark])?
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -52,6 +53,8 @@ extension View {
     public func editorCompletions(after triggers: Set<Character> = [], _ words: @escaping @MainActor (_ word: String, _ text: String, _ offset: Int) -> [String]) -> some View {
         transformEnvironment(\.editorBehavior) { behavior in (behavior.completionTriggers, behavior.completions) = (triggers, words) }
     }
+
+    public func editorGutter(_ marks: @escaping @MainActor (_ line: Int) -> [CodeGutterMark]) -> some View { transformEnvironment(\.editorBehavior) { behavior in behavior.gutter = marks } }
 
     public func editorFiles(_ text: @escaping @MainActor ([URL]) -> String?) -> some View { transformEnvironment(\.editorBehavior) { behavior in behavior.files = text } }
 }

@@ -213,6 +213,7 @@ internal import os
         mounted = nil
         nativeEdit = .clean
         gutterView.breakpoints = nil
+        gutterView.marks = nil
         textView.setAccessibilityCustomActions(nil)
         textView.documentUndoManager = nil
     }
@@ -293,6 +294,8 @@ internal import os
         gutterView.breakpoints = requested.breakpoints
         gutterView.canToggleBreakpoints = requested.isEnabled
         gutterView.diffMarkers = requested.diffMarkers
+        let colors = requested.theme.colors
+        gutterView.marks = behavior.gutter.map { marks in { line in marks(line).map { mark in (mark, NSColor(colors[mark.role].swiftUIColor)) } } }
         gutterView.diagnostics = presentation.diagnostics
         gutterView.folds = presentation.position.folds
         nativeFolds = presentation.position.folds
@@ -508,6 +511,11 @@ internal import os
             return gutterView.diffMarkers.sorted { first, next in first.key < next.key }.map { line, marker in
                 EditorLandmark(range: lines.lineRange(forLine: line - 1), label: marker.label.resolved(in: editor?.locale ?? .current))
             }
+        case .marks:
+            let locale = editor?.locale ?? .current
+            return (gutterView.marks == nil ? 0..<0 : 0..<lines.lineCount).flatMap { line -> [EditorLandmark] in
+                gutterView.marks?(line + 1).compactMap { entry in entry.mark.label.map { label in EditorLandmark(range: lines.lineRange(forLine: line), label: label.resolved(in: locale)) } } ?? []
+            }
         case .folds:
             return nativeFolds.sorted { first, next in first.lowerBound < next.lowerBound }.map { fold in
                 EditorLandmark(range: lines.lineRange(forLine: lines.lineIndex(atUTF16Offset: fold.lowerBound) - 1))
@@ -521,14 +529,19 @@ internal import os
 
     private func refreshToolTips() {
         toolTips.forEach { view, tag in view.removeToolTip(tag) }
-        let views: [NSView] = gutterView.diagnostics.isEmpty ? [] : [textView, gutterView]
+        let hasProblems = !gutterView.diagnostics.isEmpty
+        let explained: [(view: NSView, isExplained: Bool)] = [(textView, hasProblems), (gutterView, hasProblems || gutterView.marks != nil)]
+        let views: [NSView] = explained.filter(\.isExplained).map(\.view)
         toolTips = views.map { view in (view, unsafe view.addToolTip(view.visibleRect, owner: self, userData: nil)) }
     }
 
     func view(_ view: NSView, stringForToolTip _: NSView.ToolTipTag, point: NSPoint, userData _: UnsafeMutableRawPointer?) -> String {
         let line = view === gutterView ? gutterView.line(at: point) : nil
         let found = line.map { line in gutterView.diagnostics.filter { diagnostic in gutterView.lineIndex.lineIndex(atUTF16Offset: diagnostic.range.location) == line } }
-        return (found ?? (view === textView ? diagnostics(at: textView.characterIndexForInsertion(at: point)) : [])).map(\.message).joined(separator: "\n")
+        let problems: [String] = (found ?? (view === textView ? diagnostics(at: textView.characterIndexForInsertion(at: point)) : [])).map(\.message)
+        let locale = editor?.locale ?? .current
+        let marked: [String] = line.flatMap { line in gutterView.marks?(line + 1) }?.compactMap { entry in entry.mark.label?.resolved(in: locale) } ?? []
+        return [problems, marked].flatMap(\.self).joined(separator: "\n")
     }
 
     func textView(_ view: NSTextView, completions words: [String], forPartialWordRange range: NSRange, indexOfSelectedItem _: UnsafeMutablePointer<Int>?) -> [String] {
