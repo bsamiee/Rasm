@@ -232,7 +232,7 @@ const complete = HttpApiBuilder.handler(
         );
         const differing = held.find(({ object, stat }) => Option.exists(stat, ({ size, contentType }) => ByteSize.toNumberUnsafe(size) !== object.size || contentType !== object.mime));
         yield* Option.fromUndefinedOr(differing).pipe(
-            Option.map(({ object }) => Api.UploadRefusedError.of({ _tag: 'Size', key: object.key })),
+            Option.map(({ object }) => Api.UploadRefusedError.of({ _tag: 'Mismatch', key: object.key })),
             Effect.transposeOption,
         );
         yield* completeUpload(id, attempt);

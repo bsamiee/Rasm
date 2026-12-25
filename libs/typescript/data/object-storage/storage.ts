@@ -1,4 +1,4 @@
-import { Array, ByteSize, Cause, type Config, Context, DateTime, Duration, Effect, ErrorReporter, Function, Layer, Option, Order, Predicate, Record, Ref, Result, Schema, type Scope, Stream, String, Struct, type Types, UndefinedOr } from 'effect';
+import { Array, ByteSize, Cause, type Config, Context, DateTime, Duration, Effect, ErrorReporter, Filter, Function, Layer, Option, Order, Predicate, Record, Ref, Result, Schema, type Scope, Stream, String, Struct, type Types, UndefinedOr } from 'effect';
 import { Headers, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { buildContentDisposition, ObjectChangedError, ObjectNotFoundError, type ObjectStore, representationCoding, StoreUnavailableError, parseRetryAfterSeconds, toObjectBody } from 'partial-content';
 import { type ServeContext, type ServeObjectOptions, serveObject } from 'partial-content/web';
@@ -15,6 +15,14 @@ const encoder = new TextEncoder();
 
 type Attributes = typeof ObjectInfo.Attributes.Encoded;
 
+interface ListOptions {
+    readonly prefix?: string | undefined;
+    readonly limit?: number | undefined;
+    readonly pageSize?: number | undefined;
+    readonly concurrency?: number | undefined;
+}
+
+const Entry = Schema.TaggedUnion({ Object: { info: Schema.toType(ObjectInfo) }, Folder: { prefix: Schema.String } });
 const ByteRange = Schema.Struct({ start: Schema.Natural, end: Schema.optional(Schema.Natural) }).check(Schema.makeFilter(({ start, end = start }) => end >= start));
 
 class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-storage/storage/ObjectStorage', {
@@ -79,47 +87,45 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
         ) {
             const { maxExpiry, run } = yield* supported(provider.sign, 'sign', target.key);
             const lifetime = yield* Duration.fromInputUnsafe(expiresIn).pipe(Duration.max(Duration.seconds(1)), Option.liftPredicate(Predicate.and(Duration.isFinite, Duration.isLessThanOrEqualTo(maxExpiry))), Effect.fromOption(ObjectStorageError.from({ _tag: 'ExpiryOutOfRange' }, 'sign', { key: target.key })));
-            const [signedAt, attributes] = yield* Effect.all([DateTime.now, decodeAttributes(options)]);
+            const contentDisposition = target._tag === 'GetObject' && target.filename !== undefined ? buildContentDisposition(target.filename, { type: 'attachment' }) : undefined;
+            const [signedAt, attributes] = yield* Effect.all([DateTime.now, decodeAttributes({ contentDisposition, ...options })]);
             const signed = yield* Effect.mapError(run(target, { attributes, size: UndefinedOr.map(size, ByteSize.toNumberUnsafe), overwrite, signedAt, expiresAt: DateTime.addDuration(signedAt, lifetime) }), fail('sign', target.key));
             return PresignedUrl.make({ ...signed, method: PresignedUrl.methods[target._tag] });
         });
+
+        const browse = (operation: string, { prefix = '', limit = Number.POSITIVE_INFINITY, pageSize = limit, concurrency = 16 }: ListOptions = {}, delimiter = '') => {
+            const refuse = fail(operation, prefix);
+            const group = (key: string) => (delimiter === '' ? Option.none<string>() : Option.map(String.indexOf(delimiter, prefix.length)(key), (at) => key.slice(0, at + delimiter.length)));
+            const entries: Stream.Stream<typeof Entry.Type, ObjectStorageError> =
+                'entries' in provider.list
+                    ? provider.list.entries(Record.filter({ prefix, delimiter }, String.isNonEmpty), Math.min(limit, pageSize)).pipe(Stream.mapEffect(toEntry), Stream.mapError(refuse))
+                    : provider.list.keys(prefix).pipe(
+                          Effect.mapBoth({
+                              onFailure: refuse,
+                              onSuccess: (keys) =>
+                                  keys
+                                      .filter((key) => key.startsWith(prefix))
+                                      .toSorted(Order.String)
+                                      .map((key) => Option.getOrElse(group(key), () => key)),
+                          }),
+                          Effect.map(Array.dedupeAdjacent),
+                          Stream.fromIterableEffect,
+                          Stream.mapEffect(
+                              (key): Effect.Effect<Option.Option<typeof Entry.Type>, ObjectStorageError> => (Option.isSome(group(key)) ? Effect.succeedSome(Entry.cases.Folder.make({ prefix: key })) : Effect.map(find(operation, key), (found) => Option.map(found, (info) => Entry.cases.Object.make({ info })))),
+                              { concurrency },
+                          ),
+                          Stream.filterMap(Result.fromOption(Function.constVoid)),
+                      );
+            return entries.pipe(Stream.take(limit), Stream.withSpan(`ObjectStorage.${operation}`));
+        };
 
         return Effect.succeed({
             get,
             put,
             sign,
             head: Effect.fn('ObjectStorage.head')((key: string) => find('head', key)),
-            list: ({
-                prefix = '',
-                delimiter = '',
-                limit = Number.POSITIVE_INFINITY,
-                pageSize = limit,
-                concurrency = 16,
-            }: { readonly prefix?: string | undefined; readonly delimiter?: string | undefined; readonly limit?: number | undefined; readonly pageSize?: number | undefined; readonly concurrency?: number | undefined } = {}) => {
-                const refuse = fail('list', prefix);
-                const group = (key: string) => (delimiter === '' ? Option.none<string>() : Option.map(String.indexOf(delimiter, prefix.length)(key), (at) => key.slice(0, at + delimiter.length)));
-                const entries: Stream.Stream<ObjectInfo | string, ObjectStorageError> =
-                    'entries' in provider.list
-                        ? provider.list.entries(Record.filter({ prefix, delimiter }, String.isNonEmpty), Math.min(limit, pageSize)).pipe(
-                              Stream.mapEffect((entry): Effect.Effect<ObjectInfo | string, Effect.Error<ReturnType<typeof decodeInfo>>> => (Predicate.isString(entry) ? Effect.succeed(entry) : decodeInfo(entry))),
-                              Stream.mapError(refuse),
-                          )
-                        : provider.list.keys(prefix).pipe(
-                              Effect.mapBoth({
-                                  onFailure: refuse,
-                                  onSuccess: (keys) =>
-                                      keys
-                                          .filter((key) => key.startsWith(prefix))
-                                          .toSorted(Order.String)
-                                          .map((key) => Option.getOrElse(group(key), () => key)),
-                              }),
-                              Effect.map(Array.dedupeAdjacent),
-                              Stream.fromIterableEffect,
-                              Stream.mapEffect((entry): Effect.Effect<Option.Option<ObjectInfo | string>, ObjectStorageError> => (Option.isSome(group(entry)) ? Effect.succeedSome(entry) : find('list', entry)), { concurrency }),
-                              Stream.filterMap(Result.fromOption(Function.constVoid)),
-                          );
-                return entries.pipe(Stream.take(limit), Stream.withSpan('ObjectStorage.list'));
-            },
+            list: (options?: ListOptions) => browse('list', options).pipe(Stream.filterMap(Filter.tagged('Object')), Stream.map(Struct.get('info'))),
+            folder: ({ delimiter = '/', ...options }: ListOptions & { readonly delimiter?: string | undefined } = {}) => browse('folder', options, delimiter),
             copy: Effect.fn('ObjectStorage.copy')(
                 function* (sourceKey: string, destinationKey: string, { ifNoneMatch, ...options }: Attributes & { readonly ifNoneMatch?: '*' | undefined } = {}) {
                     const overrides = yield* decodeAttributes(options);
@@ -175,13 +181,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                         ),
                     ...(provider.sign !== undefined && {
                         createSignedUrl: (key, { expiresInSeconds, downloadFilename = 'download', cacheControl, signal }) =>
-                            read(
-                                key,
-                                sign(PresignedUrl.Request.cases.GetObject.make({ key }), { expiresIn: Duration.seconds(expiresInSeconds), contentType: 'application/octet-stream', contentDisposition: buildContentDisposition(downloadFilename, { type: 'attachment' }), cacheControl }).pipe(
-                                    Effect.map(({ url }) => ({ ok: true as const, url })),
-                                ),
-                                signal,
-                            ),
+                            read(key, sign(PresignedUrl.Request.cases.GetObject.make({ key, filename: downloadFilename }), { expiresIn: Duration.seconds(expiresInSeconds), contentType: 'application/octet-stream', cacheControl }).pipe(Effect.map(({ url }) => ({ ok: true as const, url }))), signal),
                     }),
                 };
                 const served = serveObject(store, {
@@ -198,6 +198,8 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
         });
     },
 }) {
+    static readonly Entry = Entry;
+
     static readonly driver = <C, E, R>(open: (config: C) => Effect.Effect<Provider, E, R | Scope.Scope>) => ({
         layer: (config: C) => open(config).pipe(Effect.flatMap(ObjectStorage.make), Layer.effect(ObjectStorage)),
         layerConfig: (config: Config.Config<C>) => config.pipe(Effect.flatMap(open), Effect.flatMap(ObjectStorage.make), Layer.effect(ObjectStorage)),
@@ -213,6 +215,8 @@ const decodeInfo = Function.flow(
     Schema.decodeEffect(ObjectInfo),
     Effect.mapError((cause) => ({ _tag: 'Unavailable' as const, cause })),
 );
+
+const toEntry = (entry: typeof ObjectInfo.Encoded | string): Effect.Effect<typeof Entry.Type, Effect.Error<ReturnType<typeof decodeInfo>>> => (Predicate.isString(entry) ? Effect.succeed(Entry.cases.Folder.make({ prefix: entry })) : Effect.map(decodeInfo(entry), (info) => Entry.cases.Object.make({ info })));
 
 const toStoreMetadata = ({ size, lastModified, contentEncoding, ...info }: ObjectInfo) => ({
     ...Struct.pick(info, ['etag', 'digest', 'contentType']),

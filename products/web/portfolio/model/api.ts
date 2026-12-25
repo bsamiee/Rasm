@@ -11,7 +11,7 @@ const Recovery = Schema.Struct({ id: Asset.Id, name: Schema.NonEmptyString, stat
 const Revision = Schema.TemplateLiteralParser(['"', Schema.Natural, '"']).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.transform({ decode: ([, revision]) => revision, encode: (revision) => ['"', revision, '"'] as const })));
 const draftEtag = { 'draft-etag': Revision };
 const Upload = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String, width: Schema.optionalKey(Schema.Int) })) });
-const Refusal = Schema.TaggedUnion({ Unknown: { key: Schema.String }, Size: { key: Schema.String }, Missing: { keys: Schema.NonEmptyArray(Schema.String) } });
+const Refusal = Schema.TaggedUnion({ Unknown: { key: Schema.String }, Mismatch: { key: Schema.String }, Missing: { keys: Schema.NonEmptyArray(Schema.String) } });
 
 class PreconditionFailedError extends Schema.TaggedError<PreconditionFailedError, { readonly brand: unique symbol }>()('PreconditionFailedError', { revision: Schema.Natural, message: Schema.String }, { httpApiStatus: 412 }) {
     static readonly of = (revision: number) => PreconditionFailedError.make({ revision, message: `Stored draft is at revision ${revision}` });
@@ -33,7 +33,7 @@ class PlacementConflictError extends Schema.TaggedError<PlacementConflictError, 
 }
 class UploadRefusedError extends Schema.TaggedError<UploadRefusedError, { readonly brand: unique symbol }>()('UploadRefusedError', { reason: Refusal, message: Schema.String }, { httpApiStatus: 400 }) {
     static readonly of = (reason: UploadRefusedError['reason']) =>
-        UploadRefusedError.make({ reason, message: Refusal.match(reason, { Unknown: ({ key }) => `Object ${key} belongs to no open upload`, Size: ({ key }) => `Object ${key} differs from its declared size or type`, Missing: ({ keys }) => `Objects ${keys.join(', ')} are not uploaded` }) });
+        UploadRefusedError.make({ reason, message: Refusal.match(reason, { Unknown: ({ key }) => `Object ${key} belongs to no open upload`, Mismatch: ({ key }) => `Object ${key} differs from its declared size or type`, Missing: ({ keys }) => `Objects ${keys.join(', ')} are not uploaded` }) });
 
     override get [ErrorReporter.ignore]() {
         return true;

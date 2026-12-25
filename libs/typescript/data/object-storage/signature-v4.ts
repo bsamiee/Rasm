@@ -22,8 +22,6 @@ class SignatureV4 extends Data.Class<{
     static readonly environment = {
         region: Config.NonEmptyString('AWS_REGION'),
         endpoint: Config.NonEmptyString('AWS_ENDPOINT_URL_S3'),
-        publicEndpoint: Config.withDefault(Config.NonEmptyString('S3_PUBLIC_ENDPOINT_URL'), undefined),
-        forcePathStyle: Config.withDefault(Config.Boolean('S3_FORCE_PATH_STYLE'), undefined),
         credentials: Config.all({ accessKeyId: Config.Redacted('AWS_ACCESS_KEY_ID'), secretAccessKey: Config.Redacted('AWS_SECRET_ACCESS_KEY'), sessionToken: Config.withDefault(Config.Redacted('AWS_SESSION_TOKEN'), undefined) }),
     };
 

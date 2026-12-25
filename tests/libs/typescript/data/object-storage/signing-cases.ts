@@ -66,6 +66,16 @@ const signingCases = (it: Vitest.MethodsNonLive<ObjectStorage | HttpClient.HttpC
     );
 
     it.effect(
+        'answers a signed read as a download under the file name it was signed with',
+        Effect.fnUntraced(function* () {
+            const storage = yield* ObjectStorage;
+            yield* storage.put('signed/plan.txt', 'held');
+            const { headers } = yield* send(yield* storage.sign(GetObject.make({ key: 'signed/plan.txt', filename: 'Résumé "2026".txt' })));
+            assert.match(headers['content-disposition'] ?? '', /^attachment;.*filename\*=UTF-8''R%C3%A9sum%C3%A9%20%222026%22\.txt/v);
+        }),
+    );
+
+    it.effect(
         'lets a signed removal remove its object',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;

@@ -3,7 +3,7 @@ import { assert, it } from '@effect/vitest';
 import { assertNone } from '@effect/vitest/utils';
 import { DirectoryProvider } from '@rasm/object-storage/providers/directory';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Array, Effect, FileSystem, Latch, Layer, Path, Predicate, Ref, Stream } from 'effect';
+import { Array, Effect, FileSystem, Latch, Layer, Path, Ref, Stream, Struct } from 'effect';
 import { storageCases } from '#/storage-cases';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -119,10 +119,7 @@ it.layer(platform)('DirectoryProvider over files it did not write', (files) => {
             const keys = yield* Effect.gen(function* () {
                 const storage = yield* ObjectStorage;
                 yield* Effect.forEach(['plans/level-1/a.svg', 'plans/level-1/rooms/b.svg', 'plans/level-2/c.svg', 'photos/2026/d.jpg', 'plans.txt'], (key) => storage.put(key, key), { discard: true });
-                return yield* storage.list({ prefix: 'plans/level-1' }).pipe(
-                    Stream.map((entry) => (Predicate.isString(entry) ? entry : entry.key)),
-                    Stream.runCollect,
-                );
+                return yield* storage.list({ prefix: 'plans/level-1' }).pipe(Stream.map(Struct.get('key')), Stream.runCollect);
             }).pipe(Effect.provide(DirectoryProvider.layer({ root })), Effect.provideService(FileSystem.FileSystem, recorded));
             assert.deepStrictEqual(keys, ['plans/level-1/a.svg', 'plans/level-1/rooms/b.svg']);
             assert.deepStrictEqual(yield* Ref.get(read), ['', 'plans', 'plans/level-1', 'plans/level-1/rooms']);
@@ -137,10 +134,7 @@ it.layer(platform)('DirectoryProvider over files it did not write', (files) => {
                 const storage = yield* ObjectStorage;
                 yield* storage.put('folder/file.txt', 'held');
                 yield* storage.delete('folder');
-                return yield* storage.list().pipe(
-                    Stream.map((entry) => (Predicate.isString(entry) ? entry : entry.key)),
-                    Stream.runCollect,
-                );
+                return yield* storage.list().pipe(Stream.map(Struct.get('key')), Stream.runCollect);
             }).pipe(Effect.provide(DirectoryProvider.layer({ root })));
             assert.deepStrictEqual(keys, ['folder/file.txt']);
         }),

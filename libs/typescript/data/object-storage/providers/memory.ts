@@ -7,7 +7,7 @@ import { ObjectStorage } from '#/storage';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const MemoryProvider = ObjectStorage.driver(
-    Effect.fnUntraced(function* (initial: Record.ReadonlyRecord<string, Uint8Array | string>) {
+    Effect.fnUntraced(function* ({ objects: initial = {} }: { readonly objects?: Record.ReadonlyRecord<string, Uint8Array | string> | undefined }) {
         const digester = yield* Digest.Digest;
         const hold = (key: string, body: Uint8Array, attributes: typeof ObjectInfo.Attributes.Type = {}) =>
             Effect.zipWith(digester.digest(Digest.sha256, body), DateTime.nowAsDate, (hash, lastModified) => {

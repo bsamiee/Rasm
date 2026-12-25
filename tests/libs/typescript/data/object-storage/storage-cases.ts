@@ -1,7 +1,7 @@
 import { assert, type Vitest } from '@effect/vitest';
 import { ObjectInfo } from '@rasm/object-storage/object-info';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Array, Bytes, ByteSize, Effect, Option, Predicate, Stream, Struct } from 'effect';
+import { Array, Bytes, ByteSize, Effect, Option, Stream, Struct } from 'effect';
 import { HttpServerRequest, HttpServerResponse } from 'effect/http';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -11,13 +11,8 @@ const read = (key: string, options?: Parameters<ObjectStorage['Service']['get']>
         Effect.flatMap(({ bytes }) => bytes),
         Effect.map((body) => new TextDecoder().decode(body)),
     );
-const list = (options: Parameters<ObjectStorage['Service']['list']>[0]) =>
-    ObjectStorage.use((storage) =>
-        storage.list(options).pipe(
-            Stream.map((entry) => (Predicate.isString(entry) ? entry : entry.key)),
-            Stream.runCollect,
-        ),
-    );
+const list = (options: Parameters<ObjectStorage['Service']['list']>[0]) => ObjectStorage.use((storage) => storage.list(options).pipe(Stream.map(Struct.get('key')), Stream.runCollect));
+const folder = (options: Parameters<ObjectStorage['Service']['folder']>[0]) => ObjectStorage.use((storage) => Stream.runCollect(storage.folder(options))).pipe(Effect.map((entries) => entries.map(ObjectStorage.Entry.match({ Folder: ({ prefix }) => ({ prefix }), Object: ({ info }) => ({ key: info.key }) }))));
 const serve = (key: string, init: RequestInit = {}) =>
     ObjectStorage.use((storage) => storage.serve({ key, mime: 'text/plain' })).pipe(
         Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request(`https://storage.test/${key}`, init))),
@@ -48,7 +43,7 @@ const storageCases = (
             const listed = yield* Stream.runCollect(storage.list({ prefix: key }));
             const etag = yield* Effect.fromNullishOr(stored.etag);
             assert.deepStrictEqual(
-                [stored, held, info, ...listed.flatMap((entry) => (Predicate.isString(entry) ? [] : [entry]))].map((entry) => ({ key: entry.key, size: entry.size, etag: entry.etag })),
+                [stored, held, info, ...listed].map((entry) => ({ key: entry.key, size: entry.size, etag: entry.etag })),
                 Array.replicate({ key, size: ByteSize.bytes(expected.byteLength), etag }, 4),
             );
             assert.deepStrictEqual(yield* bytes, expected);
@@ -232,24 +227,25 @@ const storageCases = (
     );
 
     it.effect(
-        'lists keys under a prefix in order, groups them at a delimiter, and stops at a limit',
+        'lists the objects under a prefix in order up to a limit, and one level of them as objects and folders',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             yield* Effect.forEach(['listed/b', 'listed/sub/c', 'listed/a', 'listed-beside', 'listed/sub/d'], (key) => storage.put(key, key), { discard: true });
             assert.deepStrictEqual(yield* list({ prefix: 'listed/' }), ['listed/a', 'listed/b', 'listed/sub/c', 'listed/sub/d']);
-            assert.sameMembers([...(yield* list({ prefix: 'listed/', delimiter: '/' }))], ['listed/a', 'listed/b', 'listed/sub/']);
+            assert.sameDeepMembers([...(yield* folder({ prefix: 'listed/' }))], [{ key: 'listed/a' }, { key: 'listed/b' }, { prefix: 'listed/sub/' }]);
+            assert.sameDeepMembers([...(yield* folder({ prefix: 'listed', delimiter: '-' }))], [{ key: 'listed/a' }, { key: 'listed/b' }, { key: 'listed/sub/c' }, { key: 'listed/sub/d' }, { prefix: 'listed-' }]);
             assert.deepStrictEqual(yield* list({ prefix: 'listed/', limit: 3 }), ['listed/a', 'listed/b', 'listed/sub/c']);
         }),
     );
 
     it.effect(
-        'lists every page of the objects under a prefix, grouped or not',
+        'lists every page of a prefix and of a folder',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             const keys = ['paged/a/1', 'paged/a/2', 'paged/b', 'paged/c', 'paged/d'];
             yield* Effect.forEach(keys, (key) => storage.put(key, key), { concurrency: keys.length, discard: true });
             assert.deepStrictEqual(yield* list({ prefix: 'paged/', pageSize: 2 }), keys);
-            assert.deepStrictEqual((yield* list({ prefix: 'paged/', delimiter: '/', pageSize: 1 })).toSorted(), ['paged/a/', 'paged/b', 'paged/c', 'paged/d']);
+            assert.sameDeepMembers([...(yield* folder({ prefix: 'paged/', pageSize: 1 }))], [{ prefix: 'paged/a/' }, { key: 'paged/b' }, { key: 'paged/c' }, { key: 'paged/d' }]);
         }),
     );
 

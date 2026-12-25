@@ -1,9 +1,10 @@
+import { PutBucketCorsCommand, S3Client } from '@aws-sdk/client-s3';
 import { assert, layer } from '@effect/vitest';
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { S3 } from '@rasm/object-storage/providers/s3';
 import { SignatureV4 } from '@rasm/object-storage/signature-v4';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { ByteSize, Config, Effect, Option, Redacted } from 'effect';
+import { ByteSize, Config, Effect, Option, Redacted, Struct } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest } from 'effect/http';
 import { rustfs } from '#/rustfs';
 import { signingCases } from '#/signing-cases';
@@ -38,6 +39,24 @@ layer(rustfs, { excludeTestServices: true })('S3', (it) => {
             const target = PutObject.make({ key: 'presigned/resized.txt' });
             assert.strictEqual((yield* send(target, 'twelve bytes', 11)).status, 403);
             assert.deepStrictEqual(yield* ObjectStorage.use((storage) => storage.head(target.key)), Option.none());
+        }),
+    );
+
+    it.effect(
+        'lets a page of another origin send every header it signs, under the rules PresignedUrl states',
+        Effect.fnUntraced(function* () {
+            const { bucket, credentials, ...connection } = yield* settings;
+            const { methods, headers, exposeHeaders } = PresignedUrl.cors;
+            const client = yield* Effect.acquireRelease(
+                Effect.sync(() => new S3Client({ ...connection, forcePathStyle: true, credentials: { accessKeyId: Redacted.value(credentials.accessKeyId), secretAccessKey: Redacted.value(credentials.secretAccessKey) } })),
+                (opened) => Effect.sync(() => opened.destroy()),
+            );
+            yield* Effect.promise(() => client.send(new PutBucketCorsCommand({ Bucket: bucket, CORSConfiguration: { CORSRules: [{ AllowedOrigins: ['https://app.test'], AllowedMethods: [...methods], AllowedHeaders: headers, ExposeHeaders: exposeHeaders }] } })));
+            const signed = yield* ObjectStorage.use((storage) => storage.sign(PutObject.make({ key: 'cors.txt' }), { contentType: 'text/plain', contentEncoding: 'gzip', contentLanguage: 'fa', contentDisposition: 'inline', cacheControl: 'no-cache' }));
+            const names = Struct.keys(signed.headers);
+            const preflight = yield* HttpClient.execute(HttpClientRequest.options(signed.url, { headers: { origin: 'https://app.test', 'access-control-request-method': signed.method, 'access-control-request-headers': names.join() } }));
+            const allowed = (preflight.headers['access-control-allow-headers'] ?? '').toLowerCase().split(/, ?/v);
+            assert.deepStrictEqual([names.length, names.filter((name) => !allowed.includes(name)), preflight.headers['access-control-allow-origin']], [6, [], 'https://app.test']);
         }),
     );
 

@@ -2,7 +2,7 @@ import { assert, it, layer } from '@effect/vitest';
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { MemoryProvider } from '@rasm/object-storage/providers/memory';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Array, Effect, ErrorReporter, Formatter, Layer, Predicate, Record, Schema, Stream } from 'effect';
+import { Array, Effect, ErrorReporter, Formatter, Layer, Record, Schema, Stream, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { HttpServerRequest } from 'effect/http';
 import { TestConsole } from 'effect/testing';
@@ -12,9 +12,13 @@ import { storageCases } from '#/storage-cases';
 
 const Key = Schema.NonEmptyArray(Schema.Literals(['a', 'b', '/'])).check(Schema.isMaxLength(6));
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const nameOf = ObjectStorage.Entry.match({ Folder: Struct.get('prefix'), Object: ({ info }) => info.key });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const holding = (initial: Record.ReadonlyRecord<string, string>) => MemoryProvider.layer(initial).pipe(Layer.provide(Digest.layerWebCrypto));
+const holding = (initial: Record.ReadonlyRecord<string, string>) => MemoryProvider.layer({ objects: initial }).pipe(Layer.provide(Digest.layerWebCrypto));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -67,9 +71,9 @@ it.effect.prop(
     Effect.fnUntraced(function* ({ keys, prefix: characters }) {
         const prefix = characters.join('');
         const held = Array.dedupe(keys.map((key) => key.join('')));
-        const entries = yield* ObjectStorage.use((storage) => Stream.runCollect(storage.list({ prefix, delimiter: '/' }))).pipe(Effect.provide(holding(Record.fromIterableWith(held, (key) => [key, key]))));
-        const covering = entries.map((entry) => (Predicate.isString(entry) ? held.filter((key) => key.startsWith(entry)) : held.filter((key) => key === entry.key)));
-        const names = entries.map((entry) => (Predicate.isString(entry) ? entry : entry.key));
+        const entries = yield* ObjectStorage.use((storage) => Stream.runCollect(storage.folder({ prefix }))).pipe(Effect.provide(holding(Record.fromIterableWith(held, (key) => [key, key]))));
+        const covering = entries.map(ObjectStorage.Entry.match({ Folder: (entry) => held.filter((key) => key.startsWith(entry.prefix)), Object: ({ info }) => held.filter((key) => key === info.key) }));
+        const names = entries.map(nameOf);
         assert.deepStrictEqual(names, Array.dedupe(names).toSorted());
         assert.sameMembers(
             covering.flat(),
@@ -77,7 +81,7 @@ it.effect.prop(
         );
         assert.deepStrictEqual(
             names.map((name) => name.indexOf('/', prefix.length)),
-            entries.map((entry) => (Predicate.isString(entry) ? entry.length - 1 : -1)),
+            entries.map((entry) => (entry._tag === 'Folder' ? entry.prefix.length - 1 : -1)),
         );
     }),
 );
