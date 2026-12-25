@@ -46,6 +46,8 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
 
     readonly #points: readonly ChartPoint<D, X, Y>[];
 
+    readonly #alike: (point: ChartPoint<D, X, Y>) => readonly ChartPoint<D, X, Y>[];
+
     readonly #supplied: () => readonly ChartValue[];
 
     readonly #ordered: boolean;
@@ -67,10 +69,13 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
         this.axis = focus === 'group-y' || focus === 'nearest-y' ? 'y' : 'x';
         const points = viewportInteractionPoints(scene).filter((point) => this.#inPlot(point[this.axis]));
         this.#points = focus === false ? [] : points.filter(({ datum }) => !extensions.has(datum));
+        const valueOf = (point: ChartPoint<D, X, Y>) => keyOf(point[`${this.axis}Value`]);
+        const byValue = Map.groupBy(this.#points, valueOf);
+        this.#alike = Predicate.isString(focus) ? (point) => byValue.get(valueOf(point)) ?? [] : () => this.#points;
         const preset = Option.fromUndefinedOr(resolveChartFocusStrategy(focus));
         this.#reach = maxFocusDistance ?? (Option.isSome(preset) ? Number.Number.POSITIVE_INFINITY : 48);
         this.#supplied = () => {
-            const drawn = new Set(points.map((point) => keyOf(point[`${this.axis}Value`])));
+            const drawn = new Set(points.map(valueOf));
             const values = Option.match(this.#scale(this.axis), { onNone: () => [], onSome: ({ invert, domain }) => (invert === undefined ? domain : positions(this.axis)) });
             return Option.isNone(preset) || this.#ordered ? [] : [...new Map(values.map((value) => [keyOf(value), value])).values()].filter((value) => !drawn.has(keyOf(value)));
         };
@@ -164,7 +169,7 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
     }
 
     #read(point: ChartPoint<D, X, Y>): Reading<D, X, Y> {
-        return { value: point[`${this.axis}Value`], points: this.#strategy.group(this.#points, { point }), x: point.x, y: point.y };
+        return { value: point[`${this.axis}Value`], points: this.#strategy.group(this.#alike(point), { point }), x: point.x, y: point.y };
     }
 
     #inPlot(position: number): boolean {
