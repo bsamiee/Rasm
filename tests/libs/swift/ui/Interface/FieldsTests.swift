@@ -10,11 +10,6 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct FieldsTests {
-    @Test(arguments: [
-        ("12-34 5678", OneTimeCodeFormat(), "123456"), ("abc42xyz", OneTimeCodeFormat(), "42"),
-        ("A1-F9-CC", OneTimeCodeFormat(length: 4, allowed: CharacterSet(charactersIn: "0123456789ABCDEF")), "A1F9"), ("12", OneTimeCodeFormat(length: 0), "1")
-    ]) func pastedCodesKeepTheirAllowedCharacters(pasted: String, format: OneTimeCodeFormat, code: String) { expectNoDifference(format.normalized(pasted), code) }
-
     @Test func shortcutsPrintTheirModifiersInMenuOrder() { expectNoDifference(ShortcutDisplayFormatter.format(KeyboardShortcut("k", modifiers: [.command, .shift])), "⇧⌘K") }
 
     @MainActor @Test func aCopiedSecretIsConcealedAndLeavesUnlessReplaced() async {

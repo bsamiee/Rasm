@@ -14,6 +14,11 @@ public struct OneTimeCodeFormat: Hashable, Sendable {
     }
 
     public func normalized(_ candidate: String) -> String { String(candidate.lazy.filter { $0.unicodeScalars.allSatisfy(allowed.contains) }.prefix(length)) }
+
+    func entry(_ typed: String, replacing text: String) -> (code: String, isComplete: Bool) {
+        let code = normalized(typed)
+        return (code, code.count == length && code != normalized(text))
+    }
 }
 
 public struct OneTimeCodeField: View {
@@ -46,9 +51,11 @@ public struct OneTimeCodeField: View {
                 field.textFieldStyle(.plain).focusEffectDisabled().font(theme.typography.code).padding(.vertical, theme.field.codeCellInset).opacity(0.011).overlay { cells }.modifier(FieldCaption())
             }
         }.onChange(of: text, initial: true) { entry = format.normalized(text) }.onChange(of: entry) { _, typed in
-            entry = format.normalized(typed)
-            $text.commit(entry)
-        }.onChange(of: entry.count == format.length) { _, isComplete in (isComplete ? onComplete : nil)?(entry) }
+            let (code, isComplete) = format.entry(typed, replacing: text)
+            entry = code
+            $text.commit(code)
+            (isComplete ? onComplete : nil)?(code)
+        }
     }
 
     private func offset(of index: String.Index) -> Int { entry.distance(from: entry.startIndex, to: min(index, entry.endIndex)) }
