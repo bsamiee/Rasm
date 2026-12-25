@@ -13,10 +13,10 @@ const install = executor(Schema.Struct({}).annotate({ description: 'Loads the un
     const folders = yield* Effect.filterMapEffect(manifests, (file) => NxWorkspace.decodeFile(ExtensionManifest.Json, file, { root }).pipe(Effect.as(join(root, dirname(file))), Effect.result)).pipe(
         Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`${project.name}:${targetName} finds no ${ExtensionManifest.file} it takes`)),
     );
-    const { status, connected, start } = DevTools.daemon;
+    const { status, autoConnectFlag, start } = DevTools.daemon;
     yield* host(
         DevTools.connect,
-        Result.all([CommandLine.join(status), CommandLine.quote(connected), CommandLine.join(start)]).pipe(
+        Result.all([CommandLine.join(status), CommandLine.quote(autoConnectFlag), CommandLine.join(start)]).pipe(
             Effect.fromResult,
             Effect.map(([probe, marker, session]) => ({ command: ['sh', '-c', `${probe} | grep -Fq -e ${marker} || ${session}`] })),
         ),
