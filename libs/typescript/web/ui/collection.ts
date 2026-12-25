@@ -24,6 +24,8 @@ const triggerTags = ['a', 'button', 'div', 'th'] as const;
 
 const treeIndent = 24;
 
+const choosableRoles: ReadonlySet<string> = new Set(['option', 'row']);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Values = Record.ReadonlyRecord<string, unknown>;
@@ -631,34 +633,36 @@ const Collection = {
                     );
                     return { step, ids: payload.ids, list: Option.match(target, { onNone: () => payload.from ?? '', onSome: ({ list }) => list }), position, count, refusal };
                 };
+                const findDestination = (place: typeof DragPlacement.Place.Type): Option.Option<Pick<CollectionMove<Item>, 'list' | 'before'>> =>
+                    DragPlacement.Place.match(place, { Between: ({ list, before }) => Option.some({ list, before }), On: ({ id }) => Option.some({ list: id, before: null }).pipe(Option.filter(({ list }) => !arrangement.entriesById.has(list))), At: () => Option.none() });
+                const checkDrop = (payload: typeof DragPlacement.Payload.Type, list: string): Option.Option<boolean | string> => {
+                    const items = payload.ids.flatMap((id) => Array.fromNullishOr(arrangement.entriesById.get(id))).map(({ item }) => item);
+                    return Array.findFirst(
+                        items.map((item) => props.canDrop?.(item, { list }) ?? true),
+                        (answer) => answer !== true,
+                    );
+                };
                 const drop = (payload: typeof DragPlacement.Payload.Type, place: typeof DragPlacement.Place.Type) => {
                     const rules = DragPlacement.of(board);
                     const isUnchanged = Option.exists(
                         Option.flatMap(Array.head(payload.ids), (id) => rules.origin(payload, id)),
                         Equal.equals(place),
                     );
-                    return DragPlacement.Place.guards.Between(place) && !isUnchanged && Option.isNone(rules.refusal(payload, place))
-                        ? $.evolve({ drag: describeDrag('dropped', payload, Option.some(place)), refused: [] }).emit(
-                              Events.Moved({ move: { ids: payload.ids, from: payload.from, list: place.list, before: place.before, items: moveItems(props.items, arrangement, { ids: payload.ids, list: place.list, before: place.before }) } }),
-                          )
-                        : $.evolve({ drag: undefined, refused: [] });
-                };
-                const refuse = (payload: typeof DragPlacement.Payload.Type): typeof Refused.Type => {
-                    const items = payload.ids.flatMap((id) => Array.fromNullishOr(arrangement.entriesById.get(id))).map(({ item }) => item);
-                    return Array.fromNullishOr(props.canDrop).flatMap((canDrop) =>
-                        DragPlacement.of(board)
-                            .places(payload)
-                            .flat()
-                            .filter(DragPlacement.Place.guards.Between)
-                            .flatMap((place) =>
-                                items
-                                    .map((item) => canDrop(item, { list: place.list }))
-                                    .filter((answer) => answer !== true)
-                                    .slice(0, 1)
-                                    .map((answer) => ({ place, refusal: DragPlacement.Refusal.cases.Refused.make({ reason: Predicate.isString(answer) ? answer : '' }) })),
+                    const destination = Option.filter(findDestination(place), ({ list }) => !isUnchanged && Option.isNone(checkDrop(payload, list)) && Option.isNone(rules.refusal(payload, place)));
+                    return Option.match(destination, {
+                        onNone: () => $.evolve({ drag: undefined, refused: [] }),
+                        onSome: ({ list, before }) =>
+                            $.evolve({ drag: Record.has(board.lists, list) ? describeDrag('dropped', payload, Option.some(place)) : undefined, refused: [] }).emit(
+                                Events.Moved({ move: { ids: payload.ids, from: payload.from, list, before, items: Record.has(board.lists, list) ? moveItems(props.items, arrangement, { ids: payload.ids, list, before }) : props.items } }),
                             ),
-                    );
+                    });
                 };
+                const refuse = (payload: typeof DragPlacement.Payload.Type): typeof Refused.Type =>
+                    DragPlacement.of(board)
+                        .places(payload)
+                        .flat()
+                        .filter(DragPlacement.Place.guards.Between)
+                        .flatMap((place) => Option.toArray(Option.map(checkDrop(payload, place.list), (answer) => ({ place, refusal: DragPlacement.Refusal.cases.Refused.make({ reason: Predicate.isString(answer) ? answer : '' }) }))));
                 const reportCurrent = (id: string) => (id === model.current ? [] : [Events.ChangedCurrent({ id })]);
                 const activate = (id: string) =>
                     Option.match(
@@ -690,7 +694,7 @@ const Collection = {
                                     ),
                                 }),
                             Targeted: ({ payload, place, refusal }) => {
-                                const next = Option.match(refusal, { onNone: () => (Option.isNone(place) ? model.drag : describeDrag('moved', payload, place)), onSome: (reason) => describeDrag('refused', payload, place, reason) });
+                                const next = Option.match(refusal, { onNone: () => (Option.exists(place, DragPlacement.Place.guards.Between) ? describeDrag('moved', payload, place) : model.drag), onSome: (reason) => describeDrag('refused', payload, place, reason) });
                                 const isAtOrigin = model.drag?.step === 'lifted' && Option.isNone(refusal) && next?.list === model.drag.list && next.position === model.drag.position;
                                 return isAtOrigin ? $.model : $.evolve({ drag: next });
                             },
@@ -787,7 +791,12 @@ const Collection = {
                     movePosition: p.part('select', (b, index: number) => b.value(`${index}`).on('change', ({ value }) => Message.MovedSelection({ index: globalThis.Number(value) }))),
                     root: p.part(containerTags, (b) =>
                         b
-                            .attrs({ [DragDrop.zone]: props.isMovable && query.group === null ? '' : undefined, role: props.roles.root === 'list' && query.group !== null ? 'group' : props.roles.root, 'aria-label': props.label, 'aria-multiselectable': props.isSelectable ? 'true' : undefined })
+                            .attrs({
+                                [DragDrop.zone]: props.isMovable && query.group === null ? '' : undefined,
+                                role: props.roles.root === 'list' && query.group !== null ? 'group' : props.roles.root,
+                                'aria-label': props.label,
+                                'aria-multiselectable': props.isSelectable && choosableRoles.has(props.roles.row) ? 'true' : undefined,
+                            })
                             .onMount(
                                 RovingFocus({ current: model.current ?? undefined, typeahead: true, focus: model.focus }).pipe(
                                     Mount.map((event) => RovingFocus.Event.match(event, { Moved: Message.Moved, Picked: Message.Picked, Toggled: ({ id, shift }) => Message.Selected({ event: ListSelection.ofPress(id, { shift }, { behavior: 'toggle' }) }), RequestedScroll: ({ id }) => Message.RequestedFocus({ id }) })),
@@ -803,7 +812,7 @@ const Collection = {
                             'aria-label': isInteractive || isTree ? getLabel(id) : undefined,
                             [RovingFocus.item]: isInteractive || isTree ? id : undefined,
                             [DragDrop.item]: props.isMovable ? id : undefined,
-                            'aria-selected': props.isSelectable ? `${isSelected(id)}` : undefined,
+                            'aria-selected': props.isSelectable && choosableRoles.has(props.roles.row) ? `${isSelected(id)}` : undefined,
                             'aria-current': props.current === id ? 'true' : undefined,
                             'aria-disabled': isDisabled === false ? undefined : 'true',
                             'aria-description': Predicate.isString(isDisabled) ? isDisabled : undefined,

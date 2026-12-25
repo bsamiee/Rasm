@@ -12,9 +12,9 @@ const Meeting = Schema.Struct({ id: Schema.String, title: Schema.String, start: 
 
 const Meetings = Collection.of(Meeting, { key: 'id', title: 'title' });
 
-const Message = UiSchema.TaggedEnum({ ChangedView: { view: CollectionCalendar.View }, ChangedEnd: { id: Schema.String, end: Schema.DateTimeUtc }, RequestedMeeting: { start: Schema.DateTimeUtc, end: Schema.DateTimeUtc }, Opened: { title: Schema.String } });
+const Message = UiSchema.TaggedEnum({ ChangedView: { view: CollectionCalendar.View }, ChangedEnd: { id: Schema.String, end: Schema.DateTimeUtc }, RequestedMeeting: { start: Schema.DateTimeUtc, end: Schema.DateTimeUtc }, Opened: { title: Schema.String }, Moved: { id: Schema.String, start: Schema.DateTimeUtc } });
 
-const Props = Schema.Struct({ meetings: Schema.Array(Schema.toType(Meeting)), period: CollectionCalendar.View.fields.period });
+const Props = Schema.Struct({ meetings: Schema.Array(Schema.toType(Meeting)), period: CollectionCalendar.View.fields.period, movable: Schema.optional(Schema.Boolean) });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -39,19 +39,24 @@ const Schedule = Html.component({ name: 'Schedule', props: Props, model: Schema.
         ChangedEnd: ($, { id, end }) => $.evolve({ status: `${id} until ${DateTime.formatIso(end)}` }),
         RequestedMeeting: ($, { start, end }) => $.evolve({ status: `new ${DateTime.formatIso(start)} ${DateTime.formatIso(end)}` }),
         Opened: ($, { title }) => $.evolve({ status: title }),
+        Moved: ($, { id, start }) => $.evolve({ status: `${id} moved to ${DateTime.formatIso(start)}` }),
     },
     view: (h, { view, status }) =>
-        h.div
-            .style({ display: 'grid', gridTemplateRows: 'minmax(0, 1fr) auto', blockSize: '100%' })
-            .children(
-                Meetings(h, {
-                    label: 'Schedule',
-                    items: h.props.meetings,
-                    itemAction: ({ title }) => ({ message: Message.Opened({ title }) }),
-                    layout: CollectionCalendar({ span: ({ start, end, allDay }) => ({ start, end, allDay }), timeZone: 'Europe/Berlin', view, onView: (next) => Message.ChangedView({ view: next }), onSpan: ({ id, end }) => Message.ChangedEnd({ id, end }), onCreate: Message.RequestedMeeting }),
+        h.div.style({ display: 'grid', gridTemplateRows: 'minmax(0, 1fr) auto', blockSize: '100%' }).children(
+            Meetings(h, {
+                label: 'Schedule',
+                items: h.props.meetings,
+                itemAction: ({ title }) => ({ message: Message.Opened({ title }) }),
+                ...(h.props.movable === true && {
+                    onMove: ({ ids: [id = ''], list }: { readonly ids: readonly string[]; readonly list: string }) => {
+                        const meeting = h.props.meetings.find((other) => other.id === id) ?? { start: view.date };
+                        return Message.Moved({ id, start: CollectionCalendar.moveSpan(meeting, list, 'Europe/Berlin').start });
+                    },
                 }),
-                h.output.attr('aria-label', 'Status').children(status),
-            ),
+                layout: CollectionCalendar({ span: ({ start, end, allDay }) => ({ start, end, allDay }), timeZone: 'Europe/Berlin', view, onView: (next) => Message.ChangedView({ view: next }), onSpan: ({ id, end }) => Message.ChangedEnd({ id, end }), onCreate: Message.RequestedMeeting }),
+            }),
+            h.output.attr('aria-label', 'Status').children(status),
+        ),
 });
 
 const SchedulePage = Html.component({ name: 'SchedulePage', props: Schema.Struct({ ...Props.fields, locale: Schema.optional(Schema.String), width: Schema.optional(Schema.Finite) }), model: Schema.Null, message: Schema.Never }).make({
@@ -77,6 +82,7 @@ const CalendarCases = Case.make(SchedulePage, {
     day: { props: { meetings, period: 'day' as const, width: 480 } },
     month: { props: { meetings: crowded, period: 'month' as const } },
     monthPersian: { props: { meetings: crowded, period: 'month' as const, locale: 'fa' } },
+    monthMovable: { props: { meetings, period: 'month' as const, movable: true } },
     monthBritish: { props: { meetings, period: 'month' as const, locale: 'en-GB' } },
 });
 

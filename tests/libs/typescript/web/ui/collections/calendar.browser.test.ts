@@ -127,3 +127,19 @@ it.effect(
         yield* expectStatus('new 2026-12-22T07:00:00.000Z 2026-12-22T07:30:00.000Z');
     }),
 );
+
+it.live(
+    'moves a meeting to the day it is dropped on, at the time it had',
+    Effect.fnUntraced(function* () {
+        const { point } = yield* openCase(CalendarCases.monthMovable, { width: 1024, height: 900 });
+        const middle = ({ left, top, width, height }: DOMRect, down = 0) => ({ coords: { x: left + width / 2, y: top + height / 2 + down } });
+        const day = findDay('Thursday, December 24').element().getBoundingClientRect();
+        yield* Effect.addFinalizer(() => point({ keys: '[/MouseLeft]' }));
+        yield* point({ ...middle(measureMeeting('Call')), keys: '[MouseLeft>]' });
+        yield* point(middle(measureMeeting('Call'), 12));
+        yield* point(middle(day));
+        yield* point(middle(day, 2));
+        yield* point({ keys: '[/MouseLeft]' });
+        yield* expectStatus('call moved to 2026-12-24T09:30:00.000Z');
+    }),
+);

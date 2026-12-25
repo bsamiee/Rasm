@@ -131,4 +131,4 @@ class OptionSelection<Value, Msg, R> {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { joinSlots, OptionSelection, type OptionInput, type OptionItem, type Options };
+export { joinSlots, OptionSelection, type OptionInput, type Options };
