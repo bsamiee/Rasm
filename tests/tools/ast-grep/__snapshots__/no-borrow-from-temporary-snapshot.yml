@@ -1,0 +1,406 @@
+id: no-borrow-from-temporary
+snapshots:
+  "let font = CFDictionaryGetValue(makeAttributes(), key).map { pointer in Unmanaged<CTFont>.fromOpaque(pointer).takeUnretainedValue() }":
+    labels:
+    - source: CFDictionaryGetValue(makeAttributes(), key)
+      style: primary
+      start: 11
+      end: 54
+    - source: takeUnretainedValue
+      style: secondary
+      start: 110
+      end: 129
+    - source: takeUnretainedValue
+      style: secondary
+      start: 110
+      end: 129
+    - source: Unmanaged<CTFont>.fromOpaque(pointer).takeUnretainedValue
+      style: secondary
+      start: 72
+      end: 129
+    - source: "{ pointer in Unmanaged<CTFont>.fromOpaque(pointer).takeUnretainedValue() }"
+      style: secondary
+      start: 59
+      end: 133
+    - source: >-
+        CFDictionaryGetValue(makeAttributes(), key).map { pointer in
+        Unmanaged<CTFont>.fromOpaque(pointer).takeUnretainedValue() }
+      style: secondary
+      start: 11
+      end: 133
+    - source: CFDictionaryGetValue
+      style: secondary
+      start: 11
+      end: 31
+    - source: makeAttributes()
+      style: secondary
+      start: 32
+      end: 48
+    - source: makeAttributes()
+      style: secondary
+      start: 32
+      end: 48
+    - source: (makeAttributes(), key)
+      style: secondary
+      start: 31
+      end: 54
+    - source: (makeAttributes(), key)
+      style: secondary
+      start: 31
+      end: 54
+  "let run = Unmanaged<CTRun>.fromOpaque(CFArrayGetValueAtIndex(CTLineGetGlyphRuns(makeLine()), 0)!).takeUnretainedValue()":
+    labels:
+    - source: CFArrayGetValueAtIndex(CTLineGetGlyphRuns(makeLine()), 0)
+      style: primary
+      start: 38
+      end: 95
+    - source: takeUnretainedValue
+      style: secondary
+      start: 98
+      end: 117
+    - source: takeUnretainedValue
+      style: secondary
+      start: 98
+      end: 117
+    - source: >-
+        .fromOpaque(CFArrayGetValueAtIndex(CTLineGetGlyphRuns(makeLine()),
+        0)!).takeUnretainedValue
+      style: secondary
+      start: 26
+      end: 117
+    - source: CFArrayGetValueAtIndex
+      style: secondary
+      start: 38
+      end: 60
+    - source: CTLineGetGlyphRuns
+      style: secondary
+      start: 61
+      end: 79
+    - source: makeLine()
+      style: secondary
+      start: 80
+      end: 90
+    - source: makeLine()
+      style: secondary
+      start: 80
+      end: 90
+    - source: (makeLine())
+      style: secondary
+      start: 79
+      end: 91
+    - source: (makeLine())
+      style: secondary
+      start: 79
+      end: 91
+    - source: CTLineGetGlyphRuns(makeLine())
+      style: secondary
+      start: 61
+      end: 91
+    - source: CTLineGetGlyphRuns(makeLine())
+      style: secondary
+      start: 61
+      end: 91
+    - source: (CTLineGetGlyphRuns(makeLine()), 0)
+      style: secondary
+      start: 60
+      end: 95
+    - source: (CTLineGetGlyphRuns(makeLine()), 0)
+      style: secondary
+      start: 60
+      end: 95
+  let surface = CVPixelBufferGetIOSurface(Frame(format).buffer)?.takeUnretainedValue():
+    labels:
+    - source: CVPixelBufferGetIOSurface(Frame(format).buffer)
+      style: primary
+      start: 14
+      end: 61
+    - source: takeUnretainedValue
+      style: secondary
+      start: 63
+      end: 82
+    - source: takeUnretainedValue
+      style: secondary
+      start: 63
+      end: 82
+    - source: CVPixelBufferGetIOSurface(Frame(format).buffer)?.takeUnretainedValue
+      style: secondary
+      start: 14
+      end: 82
+    - source: CVPixelBufferGetIOSurface
+      style: secondary
+      start: 14
+      end: 39
+    - source: Frame(format)
+      style: secondary
+      start: 40
+      end: 53
+    - source: Frame(format).buffer
+      style: secondary
+      start: 40
+      end: 60
+    - source: Frame(format).buffer
+      style: secondary
+      start: 40
+      end: 60
+    - source: (Frame(format).buffer)
+      style: secondary
+      start: 39
+      end: 61
+    - source: (Frame(format).buffer)
+      style: secondary
+      start: 39
+      end: 61
+  let surface = CVPixelBufferGetIOSurface(frame(format))!.takeUnretainedValue():
+    labels:
+    - source: CVPixelBufferGetIOSurface(frame(format))
+      style: primary
+      start: 14
+      end: 54
+    - source: takeUnretainedValue
+      style: secondary
+      start: 56
+      end: 75
+    - source: takeUnretainedValue
+      style: secondary
+      start: 56
+      end: 75
+    - source: CVPixelBufferGetIOSurface(frame(format))!.takeUnretainedValue
+      style: secondary
+      start: 14
+      end: 75
+    - source: CVPixelBufferGetIOSurface
+      style: secondary
+      start: 14
+      end: 39
+    - source: frame(format)
+      style: secondary
+      start: 40
+      end: 53
+    - source: frame(format)
+      style: secondary
+      start: 40
+      end: 53
+    - source: (frame(format))
+      style: secondary
+      start: 39
+      end: 54
+    - source: (frame(format))
+      style: secondary
+      start: 39
+      end: 54
+  let surface = CVPixelBufferGetIOSurface(frame(format))?.takeUnretainedValue():
+    labels:
+    - source: CVPixelBufferGetIOSurface(frame(format))
+      style: primary
+      start: 14
+      end: 54
+    - source: takeUnretainedValue
+      style: secondary
+      start: 56
+      end: 75
+    - source: takeUnretainedValue
+      style: secondary
+      start: 56
+      end: 75
+    - source: CVPixelBufferGetIOSurface(frame(format))?.takeUnretainedValue
+      style: secondary
+      start: 14
+      end: 75
+    - source: CVPixelBufferGetIOSurface
+      style: secondary
+      start: 14
+      end: 39
+    - source: frame(format)
+      style: secondary
+      start: 40
+      end: 53
+    - source: frame(format)
+      style: secondary
+      start: 40
+      end: 53
+    - source: (frame(format))
+      style: secondary
+      start: 39
+      end: 54
+    - source: (frame(format))
+      style: secondary
+      start: 39
+      end: 54
+  let surface = CVPixelBufferGetIOSurface(pool.next ?? (frame(format) as! CVPixelBuffer))?.takeUnretainedValue():
+    labels:
+    - source: CVPixelBufferGetIOSurface(pool.next ?? (frame(format) as! CVPixelBuffer))
+      style: primary
+      start: 14
+      end: 87
+    - source: takeUnretainedValue
+      style: secondary
+      start: 89
+      end: 108
+    - source: takeUnretainedValue
+      style: secondary
+      start: 89
+      end: 108
+    - source: >-
+        CVPixelBufferGetIOSurface(pool.next ?? (frame(format) as!
+        CVPixelBuffer))?.takeUnretainedValue
+      style: secondary
+      start: 14
+      end: 108
+    - source: CVPixelBufferGetIOSurface
+      style: secondary
+      start: 14
+      end: 39
+    - source: frame(format)
+      style: secondary
+      start: 54
+      end: 67
+    - source: frame(format) as! CVPixelBuffer
+      style: secondary
+      start: 54
+      end: 85
+    - source: (frame(format) as! CVPixelBuffer)
+      style: secondary
+      start: 53
+      end: 86
+    - source: pool.next ?? (frame(format) as! CVPixelBuffer)
+      style: secondary
+      start: 40
+      end: 86
+    - source: pool.next ?? (frame(format) as! CVPixelBuffer)
+      style: secondary
+      start: 40
+      end: 86
+    - source: (pool.next ?? (frame(format) as! CVPixelBuffer))
+      style: secondary
+      start: 39
+      end: 87
+    - source: (pool.next ?? (frame(format) as! CVPixelBuffer))
+      style: secondary
+      start: 39
+      end: 87
+  let surface = CVPixelBufferGetIOSurface(try await frame(format))?.takeUnretainedValue():
+    labels:
+    - source: CVPixelBufferGetIOSurface(try await frame(format))
+      style: primary
+      start: 14
+      end: 64
+    - source: takeUnretainedValue
+      style: secondary
+      start: 66
+      end: 85
+    - source: takeUnretainedValue
+      style: secondary
+      start: 66
+      end: 85
+    - source: CVPixelBufferGetIOSurface(try await frame(format))?.takeUnretainedValue
+      style: secondary
+      start: 14
+      end: 85
+    - source: CVPixelBufferGetIOSurface
+      style: secondary
+      start: 14
+      end: 39
+    - source: frame(format)
+      style: secondary
+      start: 50
+      end: 63
+    - source: await frame(format)
+      style: secondary
+      start: 44
+      end: 63
+    - source: try await frame(format)
+      style: secondary
+      start: 40
+      end: 63
+    - source: try await frame(format)
+      style: secondary
+      start: 40
+      end: 63
+    - source: (try await frame(format))
+      style: secondary
+      start: 39
+      end: 64
+    - source: (try await frame(format))
+      style: secondary
+      start: 39
+      end: 64
+  "let surface = try #require(unsafe CVPixelBufferGetIOSurface(frame(format))?.takeUnretainedValue())":
+    labels:
+    - source: CVPixelBufferGetIOSurface(frame(format))
+      style: primary
+      start: 34
+      end: 74
+    - source: takeUnretainedValue
+      style: secondary
+      start: 76
+      end: 95
+    - source: takeUnretainedValue
+      style: secondary
+      start: 76
+      end: 95
+    - source: unsafe CVPixelBufferGetIOSurface(frame(format))?.takeUnretainedValue
+      style: secondary
+      start: 27
+      end: 95
+    - source: CVPixelBufferGetIOSurface
+      style: secondary
+      start: 34
+      end: 59
+    - source: frame(format)
+      style: secondary
+      start: 60
+      end: 73
+    - source: frame(format)
+      style: secondary
+      start: 60
+      end: 73
+    - source: (frame(format))
+      style: secondary
+      start: 59
+      end: 74
+    - source: (frame(format))
+      style: secondary
+      start: 59
+      end: 74
+  "let surface = unsafe CVPixelBufferGetIOSurface(try #require(frames.first))?.takeUnretainedValue()":
+    labels:
+    - source: "CVPixelBufferGetIOSurface(try #require(frames.first))"
+      style: primary
+      start: 21
+      end: 74
+    - source: takeUnretainedValue
+      style: secondary
+      start: 76
+      end: 95
+    - source: takeUnretainedValue
+      style: secondary
+      start: 76
+      end: 95
+    - source: "CVPixelBufferGetIOSurface(try #require(frames.first))?.takeUnretainedValue"
+      style: secondary
+      start: 21
+      end: 95
+    - source: CVPixelBufferGetIOSurface
+      style: secondary
+      start: 21
+      end: 46
+    - source: "#require(frames.first)"
+      style: secondary
+      start: 51
+      end: 73
+    - source: "try #require(frames.first)"
+      style: secondary
+      start: 47
+      end: 73
+    - source: "try #require(frames.first)"
+      style: secondary
+      start: 47
+      end: 73
+    - source: "(try #require(frames.first))"
+      style: secondary
+      start: 46
+      end: 74
+    - source: "(try #require(frames.first))"
+      style: secondary
+      start: 46
+      end: 74

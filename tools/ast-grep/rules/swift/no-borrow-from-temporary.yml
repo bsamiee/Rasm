@@ -1,0 +1,29 @@
+language: swift
+severity: error
+utils:
+    lends: { nthChild: 1, kind: simple_identifier, regex: 'Get[A-Z]' }
+    unretained: { kind: navigation_expression, has: { field: suffix, has: { field: suffix, regex: '^takeUnretainedValue$' } } }
+    element: { kind: call_expression, has: { kind: call_suffix, has: { kind: value_arguments, regex: '^\[' } } }
+    temporary:
+        any:
+            - kind: macro_invocation
+            - { kind: call_expression, not: { any: [{ has: { matches: lends } }, { has: { matches: unretained } }, { matches: element }] } }
+            - { kind: 'try_expression, unsafe_expression, await_expression, as_expression, postfix_expression, tuple_expression, navigation_expression, nil_coalescing_expression', has: { matches: temporary } }
+            - { matches: element, has: { nthChild: 1, matches: temporary } }
+            - matches: borrow
+    borrow:
+        kind: call_expression
+        all:
+            - has: { matches: lends }
+            - has: { kind: call_suffix, has: { kind: value_arguments, has: { kind: value_argument, nthChild: { position: 1, ofRule: { kind: value_argument } }, has: { field: value, matches: temporary } } } }
+rule:
+    kind: call_expression
+    pattern: $READ
+    matches: borrow
+    any:
+        - inside: { stopBy: { kind: statements }, field: target, matches: unretained }
+        - inside:
+              stopBy: { not: { kind: 'navigation_expression, postfix_expression, tuple_expression, unsafe_expression' } }
+              kind: call_expression
+              has: { kind: call_suffix, has: { stopBy: end, matches: unretained } }
+message: '`$READ` borrows from a value nothing holds once the call returns, so the borrowed object can be gone before it is retained. Bind the owner and read inside `withExtendedLifetime(owner) { … }`'

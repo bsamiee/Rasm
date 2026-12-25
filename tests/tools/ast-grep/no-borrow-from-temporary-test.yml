@@ -1,0 +1,22 @@
+id: no-borrow-from-temporary
+valid:
+    - 'let surface = withExtendedLifetime(buffer) { CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() }'
+    - 'let surface = pixels.withUnsafeBuffer { buffer in unsafe CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() }'
+    - 'let surface = CVPixelBufferGetIOSurface(frames[0])?.takeUnretainedValue()'
+    - 'let surface = CVPixelBufferGetIOSurface(Unmanaged<CVPixelBuffer>.fromOpaque(info).takeUnretainedValue())?.takeUnretainedValue()'
+    - 'let font = CFDictionaryGetValue(CTRunGetAttributes(run), key).map { Unmanaged<CTFont>.fromOpaque($0).takeUnretainedValue() }'
+    - 'let value = CFDictionaryGetValue(entries, Unmanaged.passUnretained(key).toOpaque()).map { Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() }'
+    - 'let owner = Unmanaged<Stream>.fromOpaque(UnsafeRawPointer(info)).takeUnretainedValue()'
+    - 'let details = IOPSCopyPowerSourcesList(makeInfo())?.takeRetainedValue()'
+    - 'let width = CVPixelBufferGetWidth(makeFrame())'
+    - 'resize(to: CVPixelBufferGetWidth(makeFrame())) { info in Unmanaged<Stream>.fromOpaque(info).takeUnretainedValue() }'
+invalid:
+    - 'let surface = CVPixelBufferGetIOSurface(frame(format))?.takeUnretainedValue()'
+    - 'let surface = CVPixelBufferGetIOSurface(frame(format))!.takeUnretainedValue()'
+    - 'let surface = try #require(unsafe CVPixelBufferGetIOSurface(frame(format))?.takeUnretainedValue())'
+    - 'let surface = CVPixelBufferGetIOSurface(try await frame(format))?.takeUnretainedValue()'
+    - 'let surface = unsafe CVPixelBufferGetIOSurface(try #require(frames.first))?.takeUnretainedValue()'
+    - 'let surface = CVPixelBufferGetIOSurface(Frame(format).buffer)?.takeUnretainedValue()'
+    - 'let surface = CVPixelBufferGetIOSurface(pool.next ?? (frame(format) as! CVPixelBuffer))?.takeUnretainedValue()'
+    - 'let font = CFDictionaryGetValue(makeAttributes(), key).map { pointer in Unmanaged<CTFont>.fromOpaque(pointer).takeUnretainedValue() }'
+    - 'let run = Unmanaged<CTRun>.fromOpaque(CFArrayGetValueAtIndex(CTLineGetGlyphRuns(makeLine()), 0)!).takeUnretainedValue()'
