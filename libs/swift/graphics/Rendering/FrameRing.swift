@@ -120,8 +120,14 @@ public final class FrameRing: Sendable {
         public var passLimit: Int = 4_096
         public var scratch: ScratchArena.Configuration = .standard
         public var residency: ResidencyLedger.Configuration = .standard
+        public var logState: (any MTLLogState)? = nil
 
         public static let standard = Self()
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            (lhs.depth, lhs.label, lhs.commandLimit, lhs.passLimit, lhs.scratch, lhs.residency) == (rhs.depth, rhs.label, rhs.commandLimit, rhs.passLimit, rhs.scratch, rhs.residency)
+                && lhs.logState === rhs.logState
+        }
     }
 
     public let device: any MTLDevice
@@ -129,6 +135,7 @@ public final class FrameRing: Sendable {
     public let residency: ResidencyLedger
     public let depth: RingDepth
     private let passLimit: Int
+    private let logState: (any MTLLogState)?
     private let trimIdleFrames: Int
     let history = FrameHistory()
     let vectors: VectorPreparation
@@ -166,6 +173,7 @@ public final class FrameRing: Sendable {
         self.residency = residency
         self.depth = configuration.depth
         passLimit = configuration.passLimit
+        logState = configuration.logState
         self.trimIdleFrames = configuration.scratch.idleFrameRetention
         schedule = FrameSchedule(depth: configuration.depth.rawValue, limit: configuration.commandLimit, access: access)
         slots = Mutex(initialSlots)
@@ -311,7 +319,9 @@ public final class FrameRing: Sendable {
         let owner = slot.owner
         let slotIndex = slot.index
         commandBuffer.label = label
-        commandBuffer.beginCommandBuffer(allocator: allocator)
+        let options = MTL4CommandBufferOptions()
+        options.logState = logState
+        commandBuffer.beginCommandBuffer(allocator: allocator, options: options)
         var workingTracker = tracker
         workingTracker.beginSubmission(completedThrough: schedule.completedThrough.rawValue)
         var graph = PassGraph(
