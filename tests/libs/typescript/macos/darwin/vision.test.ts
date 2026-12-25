@@ -68,7 +68,7 @@ layer(Vision.layer, { excludeTestServices: true })('Vision of the native library
             const { recognizeDocument, recognizeText } = yield* Vision;
             const count = yield* Effect.flip(recognizeDocument(IMAGE, { maximumCandidateCount: 0 }));
             assert.include(count.reason, { _tag: 'BadArgument', method: 'recognizeDocument' });
-            assert.include(count.message, 'Count lies outside 1...10');
+            assert.include(count.message, '0 lies outside 1...10');
             assert.include((yield* Effect.flip(recognizeText(IMAGE, { regionOfInterest: { x: 0.5, y: 0, width: 0.6, height: 1 } }))).message, 'Region lies outside the unit square');
         }),
     );
@@ -139,7 +139,7 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
 
     suite.effect.each([
         { name: 'an unsupported request', reply: { $error: { _tag: 'DarwinExportsError', reason: 'unsupported', values: ['tlh'], message: 'unsupported language' } }, statuses: [darwin_vision_status_ready], tag: 'BadArgument' },
-        { name: 'a setting Vision holds outside its limits', reply: { $error: { _tag: 'DarwinExportsError', reason: 'malformed', values: [], message: 'Count lies outside 1...10' } }, statuses: [darwin_vision_status_ready], tag: 'BadArgument' },
+        { name: 'a setting Vision holds outside its limits', reply: { $error: { _tag: 'DarwinExportsError', reason: 'malformed', values: [], message: '0 lies outside 1...10' } }, statuses: [darwin_vision_status_ready], tag: 'BadArgument' },
         { name: 'a Vision failure', reply: { $error: { _tag: 'DarwinExportsError', reason: 'vision', values: [], message: 'vision failed' } }, statuses: [darwin_vision_status_ready], tag: 'Unknown' },
         { name: 'a reply of another shape', reply: [{ text: 'Cell' }], statuses: [darwin_vision_status_ready], tag: 'InvalidData' },
         { name: 'a failed status', reply: [], statuses: [darwin_vision_status_failed], tag: 'InvalidData' },

@@ -49,7 +49,18 @@ const container = {
     text: Text,
     title: Schema.optionalKey(Text),
     paragraphs: Schema.Array(Text),
-    barcodes: Schema.Array(Schema.Struct({ symbology: Schema.String, ...Struct.Record(['payloadText', 'supplementalPayloadText'], Schema.optionalKey(Schema.String)), ...Struct.Record(['payloadData', 'supplementalPayloadData'], Schema.optionalKey(Schema.Uint8ArrayFromBase64)), ...Struct.Record(['isGS1DataCarrier', 'isColorInverted'], Schema.optionalKey(Schema.Boolean)), quad: Geometry.quad })),
+    barcodes: Schema.Array(
+        Schema.Struct({
+            symbology: Schema.String,
+            payloadText: Schema.optionalKey(Schema.String),
+            payloadData: Schema.optionalKey(Schema.Uint8ArrayFromBase64),
+            supplementalPayloadText: Schema.optionalKey(Schema.String),
+            supplementalPayloadData: Schema.optionalKey(Schema.Uint8ArrayFromBase64),
+            isGS1DataCarrier: Schema.optionalKey(Schema.Boolean),
+            isColorInverted: Schema.optionalKey(Schema.Boolean),
+            quad: Geometry.quad,
+        }),
+    ),
 };
 interface Container extends Schema.Struct.Type<typeof container> {
     readonly lists: readonly { readonly bounds?: Box; readonly items: readonly { readonly marker: string; readonly markerType?: string; readonly transcript: string; readonly content: Container }[] }[];
