@@ -437,10 +437,7 @@ extension ServerConnection { func transientWindows(of process: pid_t) -> Set<CGW
 
 extension Sequence<WindowRecord> {
     func transients(of process: pid_t) -> Set<CGWindowID> {
-        Set(
-            filter { record in
-                record.ownerPID == process && record.isVisible && record.isTransientSurface && record.level != CGWindowLevelForKey(.mainMenuWindow) && !record.tags.contains(.mergesWithMenuBar)
-            }.map(\.id))
+        Set(filter { record in record.ownerPID == process && record.isVisible && record.isTransientSurface && record.level != CGWindowLevelForKey(.mainMenuWindow) }.map(\.id))
     }
 
     func popUps(of process: pid_t) -> [CGWindowID] {
@@ -452,10 +449,7 @@ extension Sequence<WindowRecord> {
 extension WindowRecord {
     var isVisible: Bool { isOrderedIn && alpha > 0 && !bounds.isEmpty && tags.isDisjoint(with: [.hidden, .minimized, .desktopPicture]) }
 
-    var isTransientSurface: Bool {
-        !tags.isDisjoint(with: [.hideOnDeactivate, .attachesToMenuBar]) || level >= CGWindowLevelForKey(.popUpMenuWindow)
-            || (level == CGWindowLevelForKey(.statusWindow) && !tags.contains(.mergesWithMenuBar))
-    }
+    var isTransientSurface: Bool { !tags.isDisjoint(with: [.hideOnDeactivate, .attachesToMenuBar]) || level >= CGWindowLevelForKey(.popUpMenuWindow) || level == CGWindowLevelForKey(.statusWindow) }
 
     func isDocumentWindow(of process: pid_t) -> Bool {
         ownerPID == process && isVisible && !isTransientSurface && level >= CGWindowLevelForKey(.normalWindow) && level != CGWindowLevelForKey(.mainMenuWindow)
