@@ -34,9 +34,9 @@
         "./sender": "./sender.ts",
         "./signing/jwt": "./signing/jwt.ts",
         "./signing/key": "./signing/key.ts",
-        "./signing/scheme": "./signing/scheme.ts",
+        "./signing/header-scheme": "./signing/header-scheme.ts",
         "./signing/signature-scheme": "./signing/signature-scheme.ts",
-        "./signing/twilio": "./signing/twilio.ts",
+        "./signing/twilio-scheme": "./signing/twilio-scheme.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

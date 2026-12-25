@@ -6,7 +6,7 @@ import { Option, Result, Schema, SchemaIssue } from 'effect';
 import type { Headers } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
 import { Endpoint } from '#/endpoint';
-import { Scheme } from '#/signing/scheme';
+import { HeaderScheme } from '#/signing/header-scheme';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ const single = (events: readonly CloudEvent[]) => (events.length === 1 ? events[
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const CloudEvents = Endpoint.make({
-    scheme: Scheme.bearer,
+    scheme: HeaderScheme.bearer,
     payload: Schema.Array(JsonFormat.definition),
     contentType: JsonFormat.batchMediaType,
     binding: {

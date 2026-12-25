@@ -5,7 +5,7 @@ import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertSome } from '@effect/vitest/utils';
 import { HttpError } from '@rasm/http/errors';
 import { Twilio } from '@rasm/webhooks/providers/twilio';
-import { TwilioScheme } from '@rasm/webhooks/signing/twilio';
+import { TwilioScheme } from '@rasm/webhooks/signing/twilio-scheme';
 import { Effect, Redacted } from 'effect';
 import { Headers, HttpBody, HttpClientRequest, HttpServerRequest, Url, UrlParams } from 'effect/http';
 import { outcome } from '#/outcome';

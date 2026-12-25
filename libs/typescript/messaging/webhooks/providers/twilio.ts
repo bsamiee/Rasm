@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { Endpoint } from '#/endpoint';
-import { TwilioScheme } from '#/signing/twilio';
+import { TwilioScheme } from '#/signing/twilio-scheme';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 import { Function, Schema, Tuple } from 'effect';
 import { HttpServerResponse } from 'effect/http';
 import { Endpoint } from '#/endpoint';
-import { Scheme } from '#/signing/scheme';
+import { HeaderScheme } from '#/signing/header-scheme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ const Payload = Schema.Union([
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Discord = Endpoint.make({
-    scheme: Scheme.ed25519('x-signature-ed25519', { timestamp: { header: 'x-signature-timestamp' }, content: { separator: '' } }),
+    scheme: HeaderScheme.ed25519('x-signature-ed25519', { timestamp: { header: 'x-signature-timestamp' }, content: { separator: '' } }),
     payload: Payload,
     eventType: Payload.match({ Ping: Function.constUndefined, Event: ({ event }) => event.type }),
     handshake: Payload.match({ Ping: () => HttpServerResponse.empty(), Event: Function.constUndefined }),

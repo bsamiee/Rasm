@@ -43,13 +43,13 @@ interface SignatureOptions extends Pick<Layout, 'id' | 'timestamp' | 'content'> 
     readonly encoding?: ByteEncoding | undefined;
 }
 
-class Scheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: (secret: K) => Effect.Effect<SigningKey, CryptoError.CryptoError, R> }> {
+class HeaderScheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: (secret: K) => Effect.Effect<SigningKey, CryptoError.CryptoError, R> }> {
     // --- [CONVENTIONS]
 
-    static readonly prefixed = (prefix: string) =>
-        new Scheme({ signatureHeader: `${prefix}-signature`, entries: { separator: ' ', valueSeparator: ',' }, id: { header: `${prefix}-id`, signed: true }, timestamp: { header: `${prefix}-timestamp` }, encoding: Base64, loadKey: (secret: Secret | Mac.Key | Ed25519Key) => loadStandardKey(secret) });
+    static readonly standardWithPrefix = (prefix: string) =>
+        new HeaderScheme({ signatureHeader: `${prefix}-signature`, entries: { separator: ' ', valueSeparator: ',' }, id: { header: `${prefix}-id`, signed: true }, timestamp: { header: `${prefix}-timestamp` }, encoding: Base64, loadKey: (secret: Secret | Mac.Key | Ed25519Key) => loadStandardKey(secret) });
 
-    static readonly standard = Scheme.prefixed('webhook');
+    static readonly standard = HeaderScheme.standardWithPrefix('webhook');
 
     static readonly standardAsymmetric = (endpointId: string) => {
         const id = Result.getOrThrow(
@@ -59,8 +59,8 @@ class Scheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: (secre
                 () => new Cause.IllegalArgumentError('endpointId must not be empty or contain "."'),
             ),
         );
-        return new Scheme({
-            ...Scheme.standard,
+        return new HeaderScheme({
+            ...HeaderScheme.standard,
             content: { prefix: id },
             loadKey: Effect.fnUntraced(function* (secret: Secret | Ed25519Key) {
                 const standardKey = Redacted.isRedacted(secret) ? yield* decodeStandardKey(Redacted.value(secret)) : secret;
@@ -74,21 +74,21 @@ class Scheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: (secre
     };
 
     static readonly hmac = (signatureHeader: string, { algorithm = Mac.hmacSha256, label = '', separator = ',', encoding = Hex, ...parts }: SignatureOptions & { readonly algorithm?: Mac.Algorithm | undefined } = {}) =>
-        new Scheme({ ...parts, signatureHeader, entries: label === '' ? undefined : { separator, valueSeparator: '=' }, encoding, loadKey: (secret: Secret | Mac.Key) => Effect.flatMap(SigningKey.macKey(algorithm, secret), (key) => SigningKey.mac(label, key)) });
+        new HeaderScheme({ ...parts, signatureHeader, entries: label === '' ? undefined : { separator, valueSeparator: '=' }, encoding, loadKey: (secret: Secret | Mac.Key) => Effect.flatMap(SigningKey.macKey(algorithm, secret), (key) => SigningKey.mac(label, key)) });
 
     static readonly ed25519 = (signatureHeader: string, { label = '', encoding = Hex, ...options }: SignatureOptions = {}) =>
-        new Scheme({
-            ...Scheme.hmac(signatureHeader, { ...options, label, encoding }),
+        new HeaderScheme({
+            ...HeaderScheme.hmac(signatureHeader, { ...options, label, encoding }),
             loadKey: (secret: Secret | Ed25519Key) => Effect.flatMap(Redacted.isRedacted(secret) ? Effect.flatMap(decodeWith(encoding, Redacted.value(secret)), (bytes) => Signature.publicKey(Signature.ed25519, bytes)) : Effect.succeed(secret), (key) => SigningKey.ed25519(label, key)),
         });
 
     static readonly token = (signatureHeader: string, { label = '', ...parts }: Pick<Layout, 'id' | 'queryParam'> & { readonly label?: string | undefined } = {}) =>
-        new Scheme({ ...parts, signatureHeader, entries: label === '' ? undefined : { valueSeparator: ' ' }, encoding: textEncoding, loadKey: (secret: Secret) => loadToken(label, secret) });
+        new HeaderScheme({ ...parts, signatureHeader, entries: label === '' ? undefined : { valueSeparator: ' ' }, encoding: textEncoding, loadKey: (secret: Secret) => loadToken(label, secret) });
 
-    static readonly bearer = Scheme.token('authorization', { label: 'Bearer', queryParam: 'access_token' });
+    static readonly bearer = HeaderScheme.token('authorization', { label: 'Bearer', queryParam: 'access_token' });
 
-    static readonly firstOf = <Key, Services>(...choices: Array.NonEmptyReadonlyArray<{ readonly scheme: Scheme<Key, Services>; readonly holds?: ((secret: Key) => boolean) | undefined }>): SignatureScheme<Key, Services> => {
-        const loadEach = <A>(secrets: Array.NonEmptyReadonlyArray<Key>, load: (scheme: Scheme<Key, Services>, own: Array.NonEmptyReadonlyArray<Key>) => Effect.Effect<A, CryptoError.CryptoError, Services>) =>
+    static readonly firstOf = <Key, Services>(...choices: Array.NonEmptyReadonlyArray<{ readonly scheme: HeaderScheme<Key, Services>; readonly holds?: ((secret: Key) => boolean) | undefined }>): SignatureScheme<Key, Services> => {
+        const loadEach = <A>(secrets: Array.NonEmptyReadonlyArray<Key>, load: (scheme: HeaderScheme<Key, Services>, own: Array.NonEmptyReadonlyArray<Key>) => Effect.Effect<A, CryptoError.CryptoError, Services>) =>
             Effect.forEach(choices, ({ scheme, holds = Function.constTrue }) => Array.match(secrets.filter(holds), { onEmpty: () => Effect.succeed([]), onNonEmpty: (own) => Effect.map(load(scheme, own), (loaded) => [{ scheme, loaded }]) })).pipe(
                 Effect.map(Array.flatten),
                 Effect.filterOrFail(Array.isArrayNonEmpty, () => SigningKey.invalidKeyError('no scheme takes any of the secrets')),
@@ -117,12 +117,12 @@ class Scheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: (secre
 
     // --- [KEYS]
 
-    static readonly generateSecret = Effect.fn('Scheme.generateSecret')(function* () {
+    static readonly generateSecret = Effect.fn('HeaderScheme.generateSecret')(function* () {
         const random = yield* SecureRandom.SecureRandom;
         return Redacted.make(`${KEY_PREFIXES.shared}${Base64.encode(yield* random.randomBytes(32))}`);
     });
 
-    static readonly generateKeyPair = Effect.fn('Scheme.generateKeyPair')(function* () {
+    static readonly generateKeyPair = Effect.fn('HeaderScheme.generateKeyPair')(function* () {
         const { privateKey, publicKey } = yield* Signature.Signature.use((signer) => signer.generateKeyPair(Signature.ed25519));
         const [seed, point] = yield* Effect.all([Signature.toBytes(privateKey), Signature.toBytes(publicKey)]);
         return { privateKey: Redacted.make(`${KEY_PREFIXES.private}${Base64.encode(seed)}`), publicKey: `${KEY_PREFIXES.public}${Base64.encode(point)}` };
@@ -245,7 +245,7 @@ class Scheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: (secre
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeEpochSeconds = Schema.decodeResult(Schema.FiniteFromString.pipe(Schema.decodeTo(Scheme.EpochSeconds)));
+const decodeEpochSeconds = Schema.decodeResult(Schema.FiniteFromString.pipe(Schema.decodeTo(HeaderScheme.EpochSeconds)));
 
 const decodeWith = (encoding: ByteEncoding, text: string) => Effect.mapError(Effect.fromResult(encoding.decode(text)), (cause) => SigningKey.invalidKeyError('key text is malformed', cause));
 
@@ -276,4 +276,4 @@ const loadToken = (label: string, secret: Secret): Effect.Effect<SigningKey, Cry
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Scheme };
+export { HeaderScheme };

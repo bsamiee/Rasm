@@ -10,8 +10,8 @@ import { Paddle } from '@rasm/webhooks/providers/paddle';
 import { Slack } from '@rasm/webhooks/providers/slack';
 import { Stripe } from '@rasm/webhooks/providers/stripe';
 import { Tailscale } from '@rasm/webhooks/providers/tailscale';
+import { HeaderScheme } from '@rasm/webhooks/signing/header-scheme';
 import { SigningKey } from '@rasm/webhooks/signing/key';
-import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { Array, Bytes, Cause, DateTime, Duration, Effect, Layer, Number, Option, Redacted, Ref } from 'effect';
 import { Mac, Signature } from 'effect/crypto';
 import { Base64, Hex } from 'effect/encoding';
@@ -45,11 +45,11 @@ const addForeignEntries = (signed: string) => `${signed.replace(',', ',v1=00ff,v
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
-    { name: 'Standard Webhooks HMAC-SHA256', source: 'https://github.com/standard-webhooks/standard-webhooks/blob/main/libraries/javascript/src/webhook.test.ts', scheme: Scheme.standard, header: 'webhook-signature', secret: standardSecret, signed: standardSigned },
+    { name: 'Standard Webhooks HMAC-SHA256', source: 'https://github.com/standard-webhooks/standard-webhooks/blob/main/libraries/javascript/src/webhook.test.ts', scheme: HeaderScheme.standard, header: 'webhook-signature', secret: standardSecret, signed: standardSigned },
     {
         name: 'Standard Webhooks raw 256-byte binary payload',
         source: 'Standard Webhooks v1 HMAC-SHA256 over bytes 0x00..0xff',
-        scheme: Scheme.standard,
+        scheme: HeaderScheme.standard,
         header: 'webhook-signature',
         secret: standardSecret,
         bytes: Uint8Array.from({ length: 256 }, (_, index) => index),
@@ -58,7 +58,7 @@ it.effect.each([
     {
         name: 'Standard Webhooks Ed25519 v1a (RFC 8032 §7.1 test key)',
         source: 'RFC 8032 §7.1 / Standard Webhooks v1a',
-        scheme: Scheme.standard,
+        scheme: HeaderScheme.standard,
         header: 'webhook-signature',
         secret: ed25519Private,
         verifyKey: ed25519Public,
@@ -68,7 +68,7 @@ it.effect.each([
     {
         name: 'Svix',
         source: 'https://docs.svix.com/receiving/verifying-payloads/how-manual',
-        scheme: Scheme.prefixed('svix'),
+        scheme: HeaderScheme.standardWithPrefix('svix'),
         header: 'svix-signature',
         secret: 'whsec_plJ3nmyCDGBKInavdOK15jsl',
         id: 'msg_loFOjxBNrRLzqYUf',
@@ -142,7 +142,7 @@ it.effect.each([
 ])(
     'refuses standard request with $label as $reason on $subject',
     Effect.fnUntraced(function* ({ change, reason, subject }) {
-        const [{ sign }, { verify }] = yield* Effect.all([Scheme.standard.loadSigner([Redacted.make(standardSecret)]), Scheme.standard.loadVerifier([Redacted.make(standardSecret)])]);
+        const [{ sign }, { verify }] = yield* Effect.all([HeaderScheme.standard.loadSigner([Redacted.make(standardSecret)]), HeaderScheme.standard.loadVerifier([Redacted.make(standardSecret)])]);
         yield* Duration.seconds(standardAt).pipe(Duration.toMillis, TestClock.setTime);
         const signed = yield* sign(postBytes(encoder.encode(standardBody)), { nonce: standardId });
         const failure = yield* Effect.flip(verify(HttpServerRequest.fromClientRequest(change(signed))));
@@ -154,7 +154,7 @@ it.effect.each([
 it.effect(
     'ignores malformed signature entries before a valid standard signature',
     Effect.fnUntraced(function* () {
-        const [{ sign }, { verify }] = yield* Effect.all([Scheme.standard.loadSigner([Redacted.make(standardSecret)]), Scheme.standard.loadVerifier([Redacted.make(standardSecret)])]);
+        const [{ sign }, { verify }] = yield* Effect.all([HeaderScheme.standard.loadSigner([Redacted.make(standardSecret)]), HeaderScheme.standard.loadVerifier([Redacted.make(standardSecret)])]);
         yield* Duration.seconds(standardAt).pipe(Duration.toMillis, TestClock.setTime);
         const signed = yield* sign(postBytes(encoder.encode(standardBody)), { nonce: standardId });
         const mixed = HttpClientRequest.setHeader(signed, 'webhook-signature', `v1 v1,not-base64! ${standardSigned}`);
@@ -171,7 +171,7 @@ it.effect(
             Mac.Mac,
             Effect.map(Mac.Mac, (mac) => ({ ...mac, sign: (key: Mac.Key, data: Uint8Array) => count(mac.sign(key, data)), verify: (key: Mac.Key, tag: Uint8Array, data: Uint8Array) => count(mac.verify(key, tag, data)) })),
         ).pipe(Layer.provide(layer));
-        const { verify } = yield* Scheme.standard.loadVerifier([Redacted.make(standardSecret), Redacted.make('whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD')]).pipe(Effect.provide(counted));
+        const { verify } = yield* HeaderScheme.standard.loadVerifier([Redacted.make(standardSecret), Redacted.make('whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD')]).pipe(Effect.provide(counted));
         yield* Duration.seconds(standardAt).pipe(Duration.toMillis, TestClock.setTime);
         const signature = Array.makeBy(200, () => standardSigned.replace('g0hM', 'AAAA')).join(' ');
         const forged = postBytes(encoder.encode(standardBody)).pipe(HttpClientRequest.setHeaders({ 'webhook-id': standardId, 'webhook-timestamp': `${standardAt}`, 'webhook-signature': signature }));
@@ -182,8 +182,8 @@ it.effect(
 );
 
 it.effect.each([
-    { label: 'a signing secret of no bytes', refusal: Effect.flip(Scheme.standard.loadVerifier([Redacted.make('whsec_')])) },
-    { label: 'an empty token', refusal: Effect.flip(Scheme.bearer.loadVerifier([Redacted.make('')])) },
+    { label: 'a signing secret of no bytes', refusal: Effect.flip(HeaderScheme.standard.loadVerifier([Redacted.make('whsec_')])) },
+    { label: 'an empty token', refusal: Effect.flip(HeaderScheme.bearer.loadVerifier([Redacted.make('')])) },
 ])(
     'refuses $label',
     Effect.fnUntraced(function* ({ refusal }) {
@@ -194,7 +194,7 @@ it.effect.each([
 it.effect(
     'verifies with a standard secret given without its prefix',
     Effect.fnUntraced(function* () {
-        const { verify } = yield* Scheme.standard.loadVerifier([Redacted.make(standardSecret.slice('whsec_'.length))]);
+        const { verify } = yield* HeaderScheme.standard.loadVerifier([Redacted.make(standardSecret.slice('whsec_'.length))]);
         yield* Duration.seconds(standardAt).pipe(Duration.toMillis, TestClock.setTime);
         const signed = postBytes(encoder.encode(standardBody)).pipe(HttpClientRequest.setHeaders({ 'webhook-id': standardId, 'webhook-timestamp': `${standardAt}`, 'webhook-signature': standardSigned }));
         assert.deepStrictEqual(yield* verify(HttpServerRequest.fromClientRequest(signed)), { parameters: { nonce: standardId }, unsignedId: undefined, credentialInUrl: false });
@@ -211,7 +211,7 @@ it.effect(
                     .digest(),
             ),
         );
-        const [{ sign }, { verify }] = yield* Effect.all([Scheme.standard.loadSigner([held]), Scheme.standard.loadVerifier([held])]);
+        const [{ sign }, { verify }] = yield* Effect.all([HeaderScheme.standard.loadSigner([held]), HeaderScheme.standard.loadVerifier([held])]);
         yield* Duration.seconds(standardAt).pipe(Duration.toMillis, TestClock.setTime);
         const signed = yield* sign(postBytes(encoder.encode(standardBody)), { nonce: standardId });
         assertSome(Headers.get(signed.headers, 'webhook-signature'), standardSigned);
@@ -223,7 +223,7 @@ it.effect(
 it.effect(
     'signs only the bytes of a view into a larger buffer',
     Effect.fnUntraced(function* () {
-        const { sign } = yield* Scheme.standard.loadSigner([Redacted.make(standardSecret)]);
+        const { sign } = yield* HeaderScheme.standard.loadSigner([Redacted.make(standardSecret)]);
         yield* Duration.seconds(standardAt).pipe(Duration.toMillis, TestClock.setTime);
         const view = encoder.encode(`--${standardBody}--`).subarray(2, -2);
         const signed = yield* sign(postBytes(view), { nonce: standardId });
@@ -234,7 +234,7 @@ it.effect(
 it.effect(
     'signs a UTF-8 BOM as raw payload bytes so stripping it breaks verification',
     Effect.fnUntraced(function* () {
-        const [{ sign }, { verify }] = yield* Effect.all([Scheme.standard.loadSigner([Redacted.make(standardSecret)]), Scheme.standard.loadVerifier([Redacted.make(standardSecret)])]);
+        const [{ sign }, { verify }] = yield* Effect.all([HeaderScheme.standard.loadSigner([Redacted.make(standardSecret)]), HeaderScheme.standard.loadVerifier([Redacted.make(standardSecret)])]);
         const plain = encoder.encode(standardBody);
         const marked = yield* sign(postBytes(Bytes.concat([encoder.encode('\uFEFF'), plain])), { nonce: standardId });
         yield* verify(HttpServerRequest.fromClientRequest(marked));
@@ -247,7 +247,7 @@ it.effect(
 it.effect(
     'reads its own entries back, whatever their case and Base64 padding',
     Effect.fnUntraced(function* () {
-        const padded = Scheme.hmac('x-signature', { label: 'Sig', timestamp: { entry: 'Time' }, encoding: Base64 });
+        const padded = HeaderScheme.hmac('x-signature', { label: 'Sig', timestamp: { entry: 'Time' }, encoding: Base64 });
         const key = Redacted.make('tskey-webhook-kExample1CNTRL-0123456789abcdef');
         const [{ sign }, { verify }] = yield* Effect.all([padded.loadSigner([key]), padded.loadVerifier([key])]);
         const bytes = encoder.encode('[{"type":"test"}]');
@@ -301,8 +301,8 @@ it.effect(
 );
 
 it.effect.each([
-    { provider: 'Bearer (RFC 6750 §2.1)', scheme: Scheme.bearer, secret: 'bearer-fixture-token', headers: { authorization: 'Bearer bearer-fixture-token' } },
-    { provider: 'GitLab legacy secret token (https://docs.gitlab.com/user/project/integrations/webhooks/)', scheme: Scheme.token('x-gitlab-token', { id: { header: 'x-gitlab-event-uuid' } }), secret: 'gitlab-fixture-token', headers: { 'x-gitlab-token': 'gitlab-fixture-token', 'x-gitlab-event-uuid': providerId } },
+    { provider: 'Bearer (RFC 6750 §2.1)', scheme: HeaderScheme.bearer, secret: 'bearer-fixture-token', headers: { authorization: 'Bearer bearer-fixture-token' } },
+    { provider: 'GitLab legacy secret token (https://docs.gitlab.com/user/project/integrations/webhooks/)', scheme: HeaderScheme.token('x-gitlab-token', { id: { header: 'x-gitlab-event-uuid' } }), secret: 'gitlab-fixture-token', headers: { 'x-gitlab-token': 'gitlab-fixture-token', 'x-gitlab-event-uuid': providerId } },
 ])(
     '$provider sends and accepts the documented token header',
     Effect.fnUntraced(function* ({ scheme, secret, headers }) {
@@ -324,7 +324,7 @@ it.effect.each([
 ])(
     'accepts Bearer $name with credentialInUrl=$credentialInUrl',
     Effect.fnUntraced(function* ({ request, credentialInUrl }) {
-        const { verify } = yield* Scheme.bearer.loadVerifier([Redacted.make('bearer-fixture-token')]);
+        const { verify } = yield* HeaderScheme.bearer.loadVerifier([Redacted.make('bearer-fixture-token')]);
         const verified = yield* verify(HttpServerRequest.fromClientRequest(request(postBytes(providerBody))));
         assert.strictEqual(verified.credentialInUrl, credentialInUrl);
     }, Effect.provide(layer)),
@@ -337,7 +337,7 @@ it.effect.each([
 ])(
     'refuses Bearer $name as $reason',
     Effect.fnUntraced(function* ({ request, reason }) {
-        const { verify } = yield* Scheme.bearer.loadVerifier([Redacted.make('bearer-fixture-token')]);
+        const { verify } = yield* HeaderScheme.bearer.loadVerifier([Redacted.make('bearer-fixture-token')]);
         const failure = yield* Effect.flip(verify(HttpServerRequest.fromClientRequest(request(postBytes(providerBody)))));
         assertInstanceOf(failure, HttpError);
         assert.strictEqual(failure.reason._tag, reason);
@@ -345,7 +345,7 @@ it.effect.each([
 );
 
 it.effect.each([
-    { label: 'standard', refuse: (key: Mac.Key) => Effect.flip(Scheme.standard.loadVerifier([key])) },
+    { label: 'standard', refuse: (key: Mac.Key) => Effect.flip(HeaderScheme.standard.loadVerifier([key])) },
     { label: 'Stripe', refuse: (key: Mac.Key) => Effect.flip(Stripe.scheme.loadVerifier([key])) },
 ])(
     'refuses an HMAC-SHA1 key in the SHA-256 $label scheme',
@@ -357,14 +357,14 @@ it.effect.each([
 
 it.each(['', 'ep.with.dot'])('refuses %j as an asymmetric endpoint id', (refused) => {
     assert.throws(() => {
-        Scheme.standardAsymmetric(refused);
+        HeaderScheme.standardAsymmetric(refused);
     }, Cause.IllegalArgumentError);
 });
 
 it.effect(
     'refuses a shared secret in an asymmetric scheme',
     Effect.fnUntraced(function* () {
-        const failure = yield* Effect.flip(Scheme.standardAsymmetric('ep_valid').loadVerifier([Redacted.make(standardSecret)]));
+        const failure = yield* Effect.flip(HeaderScheme.standardAsymmetric('ep_valid').loadVerifier([Redacted.make(standardSecret)]));
         assert.strictEqual(failure._tag, 'CryptoError');
     }, Effect.provide(layer)),
 );
@@ -372,8 +372,8 @@ it.effect(
 it.live(
     'exchanges asymmetric v2a signatures with the reference Standard Webhooks library',
     Effect.fnUntraced(function* () {
-        const { privateKey, publicKey } = yield* Scheme.generateKeyPair();
-        const scheme = Scheme.standardAsymmetric(endpointId);
+        const { privateKey, publicKey } = yield* HeaderScheme.generateKeyPair();
+        const scheme = HeaderScheme.standardAsymmetric(endpointId);
         const [{ sign }, { verify }] = yield* Effect.all([scheme.loadSigner([privateKey]), scheme.loadVerifier([Redacted.make(publicKey)])]);
         const request = postBytes(encoder.encode(standardBody));
         const ours = yield* sign(request, { nonce: standardId });
@@ -387,8 +387,8 @@ it.live(
 it.effect(
     'answers endpoint challenges as the reference Standard Webhooks library does',
     Effect.fnUntraced(function* () {
-        const [secret, { publicKey }] = yield* Effect.all([Scheme.generateSecret(), Scheme.generateKeyPair()]);
-        const verifiers = yield* Effect.all([Scheme.standard.loadVerifier([secret]), Scheme.standardAsymmetric(endpointId).loadVerifier([Redacted.make(publicKey)])]);
+        const [secret, { publicKey }] = yield* Effect.all([HeaderScheme.generateSecret(), HeaderScheme.generateKeyPair()]);
+        const verifiers = yield* Effect.all([HeaderScheme.standard.loadVerifier([secret]), HeaderScheme.standardAsymmetric(endpointId).loadVerifier([Redacted.make(publicKey)])]);
         const answers = yield* Effect.forEach(verifiers, ({ answerChallenge }) => answerChallenge?.('challenge-token') ?? Effect.undefined);
         assert.deepStrictEqual(answers, [new Webhook(Redacted.value(secret)).endpointVerificationResponse('challenge-token'), new WebhookAsymmetric(endpointId, [publicKey]).endpointVerificationResponse('challenge-token')]);
     }, Effect.provide(layer)),
