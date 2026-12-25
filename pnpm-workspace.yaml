@@ -484,10 +484,14 @@ catalogs:
         '@types/chrome': ^0.3.10
         '@types/node': ^26.6.12
         '@types/photoshop': ^27.11.0
+        '@typescript/native': npm:typescript@^7.2.0-0
         '@uswriting/exiftool': ^1.0.9
         '@videojs/html': ^10.10.0
         '@vitest/browser-playwright': ^5.2.0-0
         ag-psd: ^34.2.9
+        '@vscode/debugadapter': ^1.68.0
+        '@vscode/debugprotocol': ^1.68.0
+        acorn-loose: ^8.5.2
         avsc: ^6.0.0-0
         axe-core: ^4.14.1
         dfx: ^1.1.2

@@ -37,6 +37,7 @@
         "@rasm/extendscript": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@types/node": "catalog:",
+        "@typescript/native": "catalog:",
         "effect": "catalog:",
         "indesign-uxp-types": "catalog:",
         "parse5": "catalog:"

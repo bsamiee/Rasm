@@ -28,13 +28,13 @@
     },
     "dependencies": {
         "@rasm/errors": "workspace:*",
-        "@rasm/search": "workspace:*",
-        "@typescript/native": "catalog:"
+        "@rasm/search": "workspace:*"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
+        "@typescript/native": "catalog:",
         "effect": "catalog:",
         "typescript": "catalog:",
         "vite": "catalog:"
@@ -42,6 +42,7 @@
     "peerDependencies": {
         "@effect/platform-node": "catalog:peers",
         "@rasm/vite": "workspace:^",
+        "@typescript/native": "catalog:peers",
         "effect": "catalog:peers",
         "vite": "catalog:peers"
     },
@@ -50,6 +51,9 @@
             "optional": true
         },
         "@rasm/vite": {
+            "optional": true
+        },
+        "@typescript/native": {
             "optional": true
         },
         "vite": {

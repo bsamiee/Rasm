@@ -24,31 +24,47 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@effect/platform-node": "catalog:",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@swc/wasm": "catalog:",
-        "@vscode/debugadapter": "catalog:",
-        "@vscode/debugprotocol": "catalog:",
         "acorn": "catalog:",
-        "acorn-loose": "catalog:",
         "acorn-walk": "catalog:",
         "extendscript-compat": "catalog:"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@types/node": "catalog:",
+        "@vscode/debugadapter": "catalog:",
+        "@vscode/debugprotocol": "catalog:",
+        "acorn-loose": "catalog:",
         "effect": "catalog:",
         "es5-shim": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
+        "@effect/platform-node": "catalog:peers",
+        "@vscode/debugadapter": "catalog:peers",
+        "@vscode/debugprotocol": "catalog:peers",
+        "acorn-loose": "catalog:peers",
         "effect": "catalog:peers",
         "types-for-adobe": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@effect/platform-node": {
+            "optional": true
+        },
+        "@vscode/debugadapter": {
+            "optional": true
+        },
+        "@vscode/debugprotocol": {
+            "optional": true
+        },
+        "acorn-loose": {
+            "optional": true
+        },
         "types-for-adobe": {
             "optional": true
         },

@@ -1039,6 +1039,9 @@ catalogs:
     '@types/chrome':
       specifier: ^0.3.10
       version: 0.3.10
+    '@typescript/native':
+      specifier: npm:typescript@^7.2.0-0
+      version: 7.2.0-dev.20261217.1
     knip:
       specifier: ^6.58.0
       version: 6.58.0
@@ -1473,6 +1476,9 @@ importers:
       '@rasm/uxp':
         specifier: workspace:*
         version: link:../../platform/uxp
+      '@typescript/native':
+        specifier: catalog:peers
+        version: typescript@7.2.0-dev.20261217.1
     devDependencies:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
@@ -1526,6 +1532,9 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      '@typescript/native':
+        specifier: 'catalog:'
+        version: typescript@7.2.0-dev.20261217.1
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
@@ -1622,9 +1631,6 @@ importers:
 
   libs/typescript/adobe/platform/extendscript:
     dependencies:
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../object-model
@@ -1640,18 +1646,9 @@ importers:
       '@swc/wasm':
         specifier: 'catalog:'
         version: 1.16.32
-      '@vscode/debugadapter':
-        specifier: 'catalog:'
-        version: 1.68.0
-      '@vscode/debugprotocol':
-        specifier: 'catalog:'
-        version: 1.68.0
       acorn:
         specifier: 'catalog:'
         version: 8.19.2
-      acorn-loose:
-        specifier: 'catalog:'
-        version: 8.5.2
       acorn-walk:
         specifier: 'catalog:'
         version: 8.3.5
@@ -1662,9 +1659,21 @@ importers:
         specifier: catalog:peers
         version: 7.2.6
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      '@vscode/debugadapter':
+        specifier: 'catalog:'
+        version: 1.68.0
+      '@vscode/debugprotocol':
+        specifier: 'catalog:'
+        version: 1.68.0
+      acorn-loose:
+        specifier: 'catalog:'
+        version: 8.5.2
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
@@ -1708,9 +1717,6 @@ importers:
       '@rasm/search':
         specifier: workspace:*
         version: link:../../../text/search
-      '@typescript/native':
-        specifier: 'catalog:'
-        version: typescript@7.2.0-dev.20261217.1
     devDependencies:
       '@effect/platform-node':
         specifier: 'catalog:'
@@ -1721,6 +1727,9 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      '@typescript/native':
+        specifier: 'catalog:'
+        version: typescript@7.2.0-dev.20261217.1
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
@@ -1757,6 +1766,9 @@ importers:
       '@rasm/vite':
         specifier: workspace:*
         version: link:../../../developer/vite
+      '@typescript/native':
+        specifier: catalog:peers
+        version: typescript@7.2.0-dev.20261217.1
       core-js:
         specifier: 'catalog:'
         version: 3.52.0
@@ -2483,9 +2495,6 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 'catalog:'
         version: 1.45.0
-      '@rasm/cloudevents':
-        specifier: workspace:*
-        version: link:../cloudevents
       '@rasm/errors':
         specifier: workspace:*
         version: link:../../observability/errors
@@ -2499,6 +2508,9 @@ importers:
         specifier: 'catalog:'
         version: 5.0.0
     devDependencies:
+      '@rasm/cloudevents':
+        specifier: workspace:*
+        version: link:../cloudevents
       '@types/whatwg-mimetype':
         specifier: 'catalog:'
         version: 5.0.0
@@ -2836,9 +2848,6 @@ importers:
         specifier: 'catalog:'
         version: 3.2.1
     devDependencies:
-      '@rasm/web-ui':
-        specifier: workspace:*
-        version: link:../ui
       '@tanstack/charts':
         specifier: 'catalog:'
         version: 1.6.1(lit@3.3.3)
@@ -3286,6 +3295,9 @@ importers:
       '@types/photoshop':
         specifier: 'catalog:'
         version: 27.11.0
+      '@typescript/native':
+        specifier: 'catalog:'
+        version: typescript@7.2.0-dev.20261217.1
       indesign-uxp-types:
         specifier: 'catalog:'
         version: 2.0.0(@adobe/cc-ext-uxp-types@7.3.1)

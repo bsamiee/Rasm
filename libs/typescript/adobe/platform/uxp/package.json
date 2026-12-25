@@ -55,6 +55,7 @@
     "peerDependencies": {
         "@adobe-uxp-types/uxp": "catalog:peers",
         "@types/node": "catalog:peers",
+        "@typescript/native": "catalog:peers",
         "effect": "catalog:peers",
         "vite": "catalog:peers"
     },
@@ -63,6 +64,9 @@
             "optional": true
         },
         "@types/node": {
+            "optional": true
+        },
+        "@typescript/native": {
             "optional": true
         },
         "vite": {
