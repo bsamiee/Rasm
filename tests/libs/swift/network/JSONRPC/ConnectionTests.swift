@@ -160,21 +160,31 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
         expectNoDifference(total, 2)
     }
 
-    @Test func aRequestPastItsLimitStopsItsPeerAndIgnoresTheLateReply() async throws {
-        let limit = Duration.seconds(10)
-        let clock = TestClock()
-        let (failure, interrupt, id, total) = try await Peer.connect(options: .init(clock: clock)) { connection, peer in
+    @Test func aRequestPastItsLimitFailsAndStopsItsPeer() async throws {
+        let (limit, clock) = (Duration.seconds(10), TestClock())
+        let (failure, interrupt, id) = try await Peer.connect(options: .init(clock: clock)) { connection, peer in
             async let expired = Result { () async throws(JSONRPCError) in try await connection.request(.sum, [1], within: limit) }
             let id = try #require(try await peer.sent()["id"])
             await clock.advance(by: limit)
-            let (failed, interrupt) = (await expired, try await peer.sent())
-            try peer.reply(["id": id, "result": .integer(1)])
-            async let answer = connection.request(.sum, [2])
-            try peer.reply(["id": try #require(try await peer.sent()["id"]), "result": .integer(2)])
-            return (failed[case: \.failure], interrupt, id, try await answer)
+            let failed = await expired
+            return (failed[case: \.failure], try await peer.sent(), id)
         }
         expectNoDifference(failure?[case: \.timedOut], limit)
         expectNoDifference(interrupt, control("Interrupt", id))
+    }
+
+    @Test func aReplyPastItsLimitLeavesTheNextRequestAlone() async throws {
+        let (limit, clock) = (Duration.seconds(10), TestClock())
+        let total = try await Peer.connect(options: .init(clock: clock)) { connection, peer in
+            async let expired = Result { () async throws(JSONRPCError) in try await connection.request(.sum, [1], within: limit) }
+            let id = try #require(try await peer.sent()["id"])
+            await clock.advance(by: limit)
+            _ = (await expired, try await peer.sent())
+            try peer.reply(["id": id, "result": .integer(1)])
+            async let answer = connection.request(.sum, [2])
+            try peer.reply(["id": try #require(try await peer.sent()["id"]), "result": .integer(2)])
+            return try await answer
+        }
         expectNoDifference(total, 2)
     }
 
@@ -349,18 +359,21 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
 
     // --- [CHILD_PROCESS]
 
-    @Test func talksToAChildAndEndsWithItsStatusAndErrors() async throws {
-        let script = #"IFS= read -r line; printf '%s\n' "$line" | sed 's/"method":"[^"]*"/"result":7/'; echo served >&2; exit 3"#
-        let errors = Mutex<[String]>([])
-        let configuration = Configuration(executable: .path("/bin/sh"), arguments: ["-c", script])
-        let connection = Connection(to: .process(configuration, standardError: { line in errors.withLock { held in held.append(line) } }), options: .init(timeout: .seconds(5)))
-        async let running = Result { () async throws(JSONRPCError) in try await connection.run() }
-        #expect(try await connection.processIdentifier != nil)
-        let sum = try await connection.request(.sum)
-        expectNoDifference(sum, 7)
-        let outcome = await running
-        let ended = #expect(throws: JSONRPCError.self) { try outcome.get() }
-        #expect(try #require(ended?[case: \.exited]) == (.exited(3), "served\n"))
-        expectNoDifference(errors.withLock(\.self), ["served"])
+    @Test func theChildItNamesAnswersThroughItsStandardStreams() async throws {
+        let script = #"IFS= read -r line; printf '%s\n' "$line" | sed "s/\"method\":\"[^\"]*\"/\"result\":$$/""#
+        let connection = Connection(to: .process(Configuration(executable: .path("/bin/sh"), arguments: ["-c", script])), options: .init(timeout: .seconds(5)))
+        async let _ = Result { () async throws(JSONRPCError) in try await connection.run() }
+        let child = try #require(try await connection.processIdentifier)
+        let answer = try await connection.request(.sum)
+        expectNoDifference(answer, Int(child.value))
+    }
+
+    @Test func endsWithTheStatusOfItsChildAndEachLineOfItsErrors() async throws {
+        let lines = Mutex<[String]>([])
+        let child = Configuration(executable: .path("/bin/sh"), arguments: ["-c", #"printf 'first\nlast\n' >&2; exit 3"#])
+        let connection = Connection(to: .process(child, standardError: { line in lines.withLock { held in held.append(line) } }))
+        let ended = await #expect(throws: JSONRPCError.self) { try await connection.run() }
+        #expect(try #require(ended?[case: \.exited]) == (.exited(3), "first\nlast\n"))
+        expectNoDifference(lines.withLock(\.self), ["first", "last"])
     }
 }
