@@ -46,7 +46,7 @@ const SplitView = <Msg, R = never>(
         onEmit: { Resized: ({ changes }) => onSizes?.(tree.resize(changes).sizes), Equalized: ({ divider }) => onSizes?.(tree.equalize(divider).sizes), Activated: () => undefined },
         view: (frame) =>
             frame.root(h.div.attrs({ role: 'group', 'aria-label': label })).children(
-                panes.map(({ id, title, content }) => frame.pane(h.section.key(id).attr('aria-label', title), id).children(content())),
+                panes.map(({ id, title, content }) => frame.pane(h.section.key(id).attr('aria-label', title), id).attr('tabindex', '0').children(content())),
                 frame.dividers.map((divider) => frame.divider(h.div.key(`divider ${divider.divider}`).attr('aria-label', messages.divider({ first: titlesOf(divider.panes.first), second: titlesOf(divider.panes.second) })), divider)),
             ),
     });

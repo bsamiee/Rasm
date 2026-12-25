@@ -125,11 +125,11 @@ const PanesFrame = Html.component({ name: 'Panes', props: Props, model: Model, m
             divider: p.part('div', (b, { divider, axis, frame, collapsed, panes, aria }: (typeof dividers)[number]) => {
                 const { next, previous } = ListNavigation.arrowKeys(axis === 'inline' ? 'horizontal' : 'vertical', rtl);
                 const steps: Record.ReadonlyRecord<string, number> = { [next]: step, [previous]: -step, Home: -1, End: 1 };
-                const onKeyDown = ({ key, shift, composing }: { readonly key: string; readonly shift: boolean; readonly composing: boolean }) => {
+                const onKeyDown = ({ key, shift, ctrl, alt, meta, composing }: Html.KeyPayload) => {
                     const fraction = steps[key];
                     const stepped = fraction === undefined ? undefined : Message.Stepped({ divider, fraction: shift && Math.abs(fraction) < 1 ? fraction * 4 : fraction });
                     const message = key === 'Enter' ? Message.Toggled({ divider }) : stepped;
-                    return composing ? undefined : message;
+                    return composing || ctrl || alt || meta ? undefined : message;
                 };
                 return b
                     .attrs({

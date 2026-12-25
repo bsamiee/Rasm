@@ -38,7 +38,7 @@
 
     [part~='Collection-count'] { font-size: var(--text--1); font-variant-numeric: tabular-nums; color: var(--color-secondary); }
 
-    [part~='Collection-row'] { position: relative; contain-intrinsic-block-size: auto var(--control-size); padding-block: var(--space-2xs); padding-inline: calc(var(--space-2xs) + var(--depth, 0) * var(--space-m)) var(--space-2xs); content-visibility: auto; border-radius: var(--control-radius); }
+    [part~='Collection-row'] { position: relative; contain-intrinsic-block-size: auto var(--control-size); padding-block: var(--space-2xs); padding-inline: calc(var(--space-2xs) + var(--depth, 0) * var(--indent, 1.5rem)) var(--space-2xs); content-visibility: auto; border-radius: var(--control-radius); }
 
     [part~='Collection-item'] { flex: 1; min-inline-size: 0; }
 
@@ -73,6 +73,21 @@
         &[aria-checked='true']::after { opacity: 1; }
 
         &[aria-checked='mixed']::after { block-size: 0; border-block-width: 0 2px; border-inline-width: 0; opacity: 1; rotate: 0deg; }
+    }
+
+    [part~='Collection-dragHandle'] {
+        display: grid;
+        flex: none;
+        place-items: center;
+        inline-size: var(--target-minimum);
+        block-size: var(--target-minimum);
+        padding: 0;
+        touch-action: none;
+        cursor: grab;
+        background: none;
+        border: 0;
+
+        &::before { inline-size: 0.375rem; block-size: 0.75rem; content: ''; border: dotted currentcolor; border-block-width: 0; border-inline-width: 2px; }
     }
 
     [part~='Collection-expandButton'] {
@@ -301,6 +316,8 @@
 /* --- [STATES] ----------------------------------------------------------------------- */
 
 @layer states {
+    [part~='Collection-container'][data-dragging] { z-index: auto; box-shadow: none; opacity: 1; }
+
     [part~='Collection-container'][data-interactive] [part~='Collection-row'] {
         cursor: default;
 

@@ -79,7 +79,7 @@
         @media (forced-colors: active) { [aria-current], [data-contains-current] { color: HighlightText; forced-color-adjust: none; background: Highlight; } }
     }
 
-    [part~='Tabs-root'] {
+    [part~='tabs'] {
         display: grid;
         gap: var(--space-s);
         min-inline-size: 0;

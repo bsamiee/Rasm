@@ -1,5 +1,5 @@
-import { Array, Effect, MutableRef, Number, Option, Schema } from 'effect';
-import { Component, Mount } from 'effect/ui';
+import { Array, Effect, MutableRef, Number, Option, Schema, Stream } from 'effect';
+import { Mount } from 'effect/ui';
 import { scrollers } from '#/scroll/scrollers';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -26,29 +26,34 @@ const scrollTo = (node: Element, target: Element, behavior: ScrollBehavior): voi
         },
     );
 
-const ScrollReveal = Mount.make('ScrollReveal', { args: { item: Schema.String } }, (node: HTMLElement, { item }) =>
-    Effect.gen(function* () {
-        const signal = yield* Effect.abortSignal;
-        const revealed = MutableRef.make<Element | null>(null);
-        const reveal = (behavior: ScrollBehavior) => {
-            const target = node.querySelector(item);
-            const previous = MutableRef.getAndSet(revealed, target);
-            Option.match(Option.fromNullOr(target === previous ? null : target), { onNone: () => undefined, onSome: (element) => scrollTo(node, element, behavior) });
-        };
-        const observer = new MutationObserver(() => reveal('auto'));
-        reveal('instant');
-        observer.observe(node, { subtree: true, childList: true, attributes: true });
-        node.addEventListener(
-            'toggle',
-            ({ target }) => {
-                MutableRef.set(revealed, target === node ? null : MutableRef.get(revealed));
+const ScrollReveal = Mount.makeStream('ScrollReveal', { args: { item: Schema.String } }, (node: HTMLElement, { item }) =>
+    Stream.callback<never>(
+        Effect.fnUntraced(function* () {
+            const signal = yield* Effect.abortSignal;
+            const revealed = MutableRef.make<Element | null>(null);
+            const reveal = (behavior: ScrollBehavior) => {
+                const target = node.querySelector(item);
+                const previous = MutableRef.getAndSet(revealed, target);
+                Option.match(Option.fromNullOr(target === previous ? null : target), { onNone: () => undefined, onSome: (element) => scrollTo(node, element, behavior) });
+            };
+            const revealAgain = () => {
+                MutableRef.set(revealed, null);
                 reveal('instant');
-            },
-            { signal },
-        );
-        yield* Effect.addFinalizer(() => Effect.sync(() => observer.disconnect()));
-        return Component.noop;
-    }),
+            };
+            const mutations = new MutationObserver(() => reveal('auto'));
+            const sizes = new ResizeObserver(revealAgain);
+            reveal('instant');
+            mutations.observe(node, { subtree: true, childList: true, attributes: true });
+            sizes.observe(node);
+            node.addEventListener('toggle', revealAgain, { signal });
+            yield* Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                    mutations.disconnect();
+                    sizes.disconnect();
+                }),
+            );
+        }),
+    ),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
