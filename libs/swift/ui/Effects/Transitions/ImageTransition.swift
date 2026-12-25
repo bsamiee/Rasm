@@ -145,6 +145,12 @@ public enum ImageTransition: Equatable, Sendable {
         }
     }
 
+    internal enum Share: Sendable {
+        case whole
+        case leaving
+        case arriving
+    }
+
     private struct Resolved {
         let record: any TransitionRecord & BitwiseCopyable
         let reach: SIMD2<Double>
@@ -224,9 +230,9 @@ public enum ImageTransition: Equatable, Sendable {
 
     public func frame(at progress: CGFloat, to destination: Image? = nil) -> Frame { Frame(transition: self, progress: progress, destination: destination) }
 
-    internal func pass(in size: CGSize, progress: CGFloat, destination: Image?, context: EffectContext, budget: EffectBudget) -> InlinePass {
+    internal func pass(in size: CGSize, progress: CGFloat, destination: Image?, share: Share = .whole, context: EffectContext, budget: EffectBudget) -> InlinePass {
         let transition = budget.prefersTransitionCrossfade || (destination != nil && maskImage != nil) ? Self.linearCrossfade() : self
-        let resolved = transition.resolve(at: progress, size: size, context: context, budget: budget)
+        let resolved = transition.resolve(at: progress, size: size, share: share, context: context, budget: budget)
         let grid = resolved.grid.map { grid in Shader.Argument.float2(Float(grid.columns), Float(grid.rows)) } ?? .float2(0, 0)
         let mask = transition.maskImage
         let image = (destination ?? mask).map { image in [Shader.Argument.image(image)] } ?? []
@@ -234,7 +240,7 @@ public enum ImageTransition: Equatable, Sendable {
         func shader(_ record: some TransitionRecord & BitwiseCopyable) -> Shader {
             Shader(
                 function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "transition_\(type(of: record).name)_\(variant)"),
-                arguments: [.boundingRect, .data(withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) }), .float(transitionProgress(progress)), .floatArray(resolved.grid?.values ?? []), grid]
+                arguments: [.boundingRect, .data(withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) }), .float(transitionProgress(progress)), .float(share == .arriving ? 1 : 0), .floatArray(resolved.grid?.values ?? []), grid]
                     + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + image)
         }
         return .layer(shader(resolved.record), maxSampleOffset: CGSize(width: resolved.reach.x, height: resolved.reach.y))
@@ -259,12 +265,13 @@ public enum ImageTransition: Equatable, Sendable {
         try encodePaired(resolved.record, frame: frame, from: source, to: destination, into: output, graph: &graph, maps: (map, nil, nil), filtering: transition.minifies ? 0 : nil)
     }
 
-    private func resolve(at progress: CGFloat, size: CGSize, context: EffectContext, budget: EffectBudget, sampled: Bool = false) -> Resolved {
+    private func resolve(at progress: CGFloat, size: CGSize, share: Share = .whole, context: EffectContext, budget: EffectBudget, sampled: Bool = false) -> Resolved {
         let direction: Float = context.isRTL ? -1 : 1
         func positive(_ value: CGFloat) -> Float { Float(value).isFinite ? max(0, Float(value)) : 0 }
         let p = Double(transitionProgress(progress))
         let extent = SIMD2(Double(max(1, size.width)), Double(max(1, size.height)))
         let taps = { (count: Int) in UInt32(max(1, min(48, Int(Double(min(max(1, count), 48)) * budget.sampleScale)))) }
+        func ink(_ color: Color?, _ side: Share) -> SIMD4<Float> { color.flatMap { color in share == .whole || share == side ? context.resolveLinearSRGB(color) : nil } ?? .zero }
         let rect = { (value: CGRect) in SIMD4(Float(value.minX / extent.x), Float(value.minY / extent.y), Float(value.width / extent.x), Float(value.height / extent.y)) }
 
         return switch self {
@@ -321,7 +328,7 @@ public enum ImageTransition: Equatable, Sendable {
         case .mapWipe(let map, let softness, let edge, let inverted):
             Resolved(
                 MapWipe(
-                    leading: edge.map { edge in context.resolveLinearSRGB(edge.leading) } ?? .zero, trailing: edge.map { edge in context.resolveLinearSRGB(edge.trailing) } ?? .zero,
+                    leading: ink(edge?.leading, .arriving), trailing: ink(edge?.trailing, .arriving),
                     map: sampled ? .sampled : map.record(at: context.time), softness: Float(max(0, softness)), edge: edge.map { edge in Float(max(0, edge.width)) } ?? 0, inverted: inverted ? 1 : 0,
                     refraction: positive(edge?.refraction ?? 0)), reach: SIMD2(repeating: Double(positive(edge?.refraction ?? 0))), grid: map.grid)
         case .containerMorph(let from, let to, let fromRadius, let toRadius, let overlap, let shadow, let feather):
@@ -380,7 +387,7 @@ public enum ImageTransition: Equatable, Sendable {
                 let rows = min(max(rows ?? Int((CGFloat(columns) * CGFloat(extent.y / extent.x)).rounded()), 1), 512)
                 let count = SIMD2(Double(columns), Double(rows))
                 let record = TileFlip(
-                    ground: context.resolveLinearSRGB(color), map: sampled ? .sampled : delay.record(at: context.time), count: SIMD2<Float>(count), angle: Float(axis.radians),
+                    ground: ink(color, .leaving), map: sampled ? .sampled : delay.record(at: context.time), count: SIMD2<Float>(count), angle: Float(axis.radians),
                     perspective: Float(max(0, perspective)), delay: min(0.95, transitionProgress(amount)), material: material.record(ambient: transitionProgress(shade), context: context))
                 return Resolved(record, reach: extent / count, grid: delay.grid)
             }()

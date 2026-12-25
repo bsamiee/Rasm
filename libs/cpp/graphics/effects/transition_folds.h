@@ -29,7 +29,8 @@ static inline auto paired(const shader_container_morph morph, const Pair_locatio
     const float radius = metal::mix(morph.from_radius, morph.to_radius, progress);
     const float distance = sdf_continuous_squircle(local - 0.5F * extent, 0.5F * extent, radius);
     const float coverage = sdf_aa_fill(distance, morph.pixel_length);
-    const float shadow = morph.shadow_feather > 0.0F ? sdf_analytic_shadow(distance, morph.shadow_feather) * (location.to_extent.x == 0.0F ? 1.0F - progress : 1.0F) : 0.0F;
+    const float held = location.from_extent.x == 0.0F ? progress : location.to_extent.x == 0.0F ? 1.0F - progress : 1.0F;
+    const float shadow = morph.shadow_feather > 0.0F ? sdf_analytic_shadow(distance, morph.shadow_feather) * held : 0.0F;
     const float2 uv = metal::saturate(local / extent);
     const auto crop = [&](const float2 source) {
         const float2 fit = extent * source.yx;

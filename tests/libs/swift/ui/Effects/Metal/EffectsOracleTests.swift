@@ -176,6 +176,16 @@ struct EffectsOracleTests {
         expectNoDifference(pixel.w, Float(1 - progress))
     }
 
+    @MainActor @Test(.gpu, arguments: [ImageTransition.mapWipe(.direction(.zero), softness: 0), .mapWipe(.clock()), .geometricGrid(feather: 0), .radialSweep(feather: 0)])
+    func swappedViewsFillTheirFrameTogether(_ transition: ImageTransition) throws {
+        let size = CGSize(width: 40, height: 24)
+        let drawn = try [ImageTransition.Share.leaving, .arriving].map { share in
+            let pass = transition.pass(in: size, progress: 0.5, destination: nil, share: share, context: .idle, budget: .full)
+            return try Offscreen().raster(of: Color.white.visualEffect { view, _ in view.applying(pass, isEnabled: true) }, size: size).values
+        }
+        #expect(zip(drawn[0], drawn[1]).allSatisfy { leaving, arriving in abs(Int(leaving.w) + Int(arriving.w) - 255) <= 2 })
+    }
+
     // --- [CHAINS]
 
     @Test(.gpu, arguments: [(EffectBudget.full, false, SIMD4<UInt8>(128, 128, 128, 255)), (.full, true, SIMD4(0, 0, 0, 255)), (.minimal, false, SIMD4(0, 255, 0, 255))])

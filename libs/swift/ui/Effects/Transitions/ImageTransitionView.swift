@@ -181,21 +181,25 @@ private nonisolated struct AnimatedTransition: ViewModifier, Animatable {
     @Environment(\.surfaceEffectContext) private var context
     var policy = EffectPolicy()
     let transition: ImageTransition
+    var replaces = false
     var animatableData: Double
 
     @MainActor func body(content: Content) -> some View {
-        let progress = transitionProgress(animatableData)
+        let arrives = replaces && animatableData < 0
+        let progress = transitionProgress(arrives ? 1 + animatableData : animatableData)
+        let absence = Double(arrives ? 1 - progress : progress)
         let budget = policy.budget
         let spatial = policy.motion.permitsMotion && budget.permitsShaders && !budget.prefersTransitionCrossfade
-        let enabled = spatial && progress > 0
+        let enabled = spatial && absence > 0
+        let share: ImageTransition.Share = arrives ? .arriving : replaces ? .leaving : .whole
         let crossfadeOpacity: Double =
             switch (spatial, policy.motion == .disabled) {
             case (true, _): 1
-            case (false, true): progress < 0.5 ? 1 : 0
-            case (false, false): 1 - Double(progress)
+            case (false, true): absence < 0.5 ? 1 : 0
+            case (false, false): 1 - absence
             }
         return content.compositingGroup().opacity(crossfadeOpacity).visualEffect { [transition, context] view, proxy in
-            let pass = enabled ? transition.pass(in: proxy.size, progress: CGFloat(progress), destination: nil, context: context, budget: budget) : .disabled
+            let pass = enabled ? transition.pass(in: proxy.size, progress: CGFloat(progress), destination: nil, share: share, context: context, budget: budget) : .disabled
             return view.applying(pass, isEnabled: enabled)
         }
     }
@@ -210,3 +214,15 @@ extension ImageTransition: Transition {
         content.modifier(AnimatedTransition(transition: self, animatableData: phase.isIdentity ? 0 : 1)).environment(\.surfaceEffectColors, authoredColors)
     }
 }
+
+public struct ImageReplacement: Transition {
+    fileprivate let transition: ImageTransition
+
+    public static var properties: TransitionProperties { ImageTransition.properties }
+
+    @MainActor public func body(content: Content, phase: TransitionPhase) -> some View {
+        content.modifier(AnimatedTransition(transition: transition, replaces: true, animatableData: phase.value)).environment(\.surfaceEffectColors, transition.authoredColors)
+    }
+}
+
+extension ImageTransition { public var replacement: ImageReplacement { ImageReplacement(transition: self) } }

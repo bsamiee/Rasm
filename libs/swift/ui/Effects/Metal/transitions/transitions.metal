@@ -54,19 +54,20 @@ struct Layer_sources {
     SwiftUI::Layer layer;
     Value_grid grid;
     metal_pixel_encoding pixels;
+    bool arrives;
     Image destination;
 
-    auto raw_from(const float2 uv) const -> half4 { return layer.sample(metal::fma(metal::saturate(uv), bounds.zw, bounds.xy)); }
+    auto picture(const float2 uv) const -> half4 { return layer.sample(metal::fma(metal::saturate(uv), bounds.zw, bounds.xy)); }
 
-    auto from(const float2 uv) const -> float4 { return display_decoded(float4(raw_from(uv)), pixels); }
+    auto from(const float2 uv) const -> float4 { return arrives ? float4(0.0F) : display_decoded(float4(picture(uv)), pixels); }
 
     auto coverage(const shader_coverage mask, const float2 uv) const -> float {
-        return covered(mask, {bounds, metal::fma(uv, bounds.zw, bounds.xy), 1.0F, pixels.encoding, mask_of(destination)}, [&] { return raw_from(uv); });
+        return covered(mask, {bounds, metal::fma(uv, bounds.zw, bounds.xy), 1.0F, pixels.encoding, mask_of(destination)}, [&] { return picture(uv); });
     }
 
     auto arriving(const float2 uv) const -> float4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        return float4(destination.sample(linear, uv));
+        return arrives ? float4(picture(uv)) : float4(destination.sample(linear, uv));
     }
 
     auto to(const float2 uv) const -> float4 { return display_decoded(arriving(uv), pixels); }
@@ -82,10 +83,13 @@ static inline auto paired_layer(const float2 position, const Transition transiti
     const float2 extent = metal::max(bounds.zw, 1e-4F);
     const float2 uv = (position - bounds.xy) / extent;
     const auto applied = [&]() {
-        const Pair_location location{uv, extent, bounds.zw, float2(sources.destination.get_width(), sources.destination.get_height())};
+        const float2 second = float2(sources.destination.get_width(), sources.destination.get_height());
+        const Pair_location location{uv, extent, sources.arrives ? float2(0.0F) : bounds.zw, sources.arrives ? bounds.zw : second};
         return display_encoded(paired(transition, location, progress, sources), sources.pixels);
     };
-    const auto endpoint = [&](const bool incoming) { return incoming ? sources.arriving(uv) : float4(sources.layer.sample(position)); };
+    const auto endpoint = [&](const bool incoming) {
+        return incoming == sources.arrives ? float4(sources.layer.sample(position)) : sources.arrives ? float4(0.0F) : sources.arriving(uv);
+    };
     return metal::all(uv == metal::saturate(uv)) ? half4(pair_transition(progress, endpoint, applied)) : half4(0.0H);
 }
 
@@ -98,6 +102,7 @@ template <typename Transition, typename Target = Cleared_image, typename... Imag
     const device void* const ptr,
     const int size,
     const float progress,
+    const float arrives,
     const device float* const values,
     const int count,
     const float2 grid,
@@ -105,7 +110,7 @@ template <typename Transition, typename Target = Cleared_image, typename... Imag
     const half4 red,
     const Image... destination) {
     const metal_pixel_encoding pixels{swiftui_display_encoding(gray, red), metal_pixel_alpha_premultiplied};
-    const Layer_sources<Target> sources{bounds, layer, {values, uint(count), uint2(grid)}, pixels, {destination...}};
+    const Layer_sources<Target> sources{bounds, layer, {values, uint(count), uint2(grid)}, pixels, arrives > 0.5F, {destination...}};
     return load_record<Transition>(ptr, size, [&] { return layer.sample(position); }, [&](const Transition transition) { return paired_layer(position, transition, progress, sources); });
 }
 
