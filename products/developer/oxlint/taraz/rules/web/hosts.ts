@@ -5,15 +5,7 @@ import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const TARGETS = new Map([
-    ['window', 'globalThis'],
-    ['self', 'globalThis'],
-    ['globalThis', 'globalThis'],
-    ['document', 'document'],
-    ['navigation', 'navigation'],
-    ['process', 'process'],
-    ['visualViewport', 'visualViewport'],
-]);
+const EVENT_TARGETS = ['document', 'navigation', 'process', 'visualViewport'];
 const DOM = new Map([
     ['addEventListener', true],
     ['removeEventListener', false],
@@ -25,29 +17,19 @@ const EMITTER = new Map([
     ['off', false],
     ['removeListener', false],
 ]);
-const HOSTS = new Set([...TARGETS.keys(), ...DOM.keys()]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [WORKERS]
 
-const opening = (program: Program, input: Site, seen: ReadonlySet<ESTree.Node> = new Set()): string => {
-    const node = program.origin(input);
-    const value = node?.type === 'TemplateLiteral' ? node.quasis[0]?.value.cooked : program.value(node)?.value;
-    const sum = node?.type === 'BinaryExpression' && node.operator === '+' && !seen.has(node) ? node : undefined;
-    const left = sum === undefined ? '' : opening(program, sum.left, new Set([...seen, sum]));
-    return typeof value === 'string' ? value : left;
-};
+const opening = (program: Program, input: Site): string =>
+    Nodes.acyclic('', (given, again) => {
+        const node = program.origin(given);
+        const value = node?.type === 'TemplateLiteral' ? node.quasis[0]?.value.cooked : program.value(node)?.value;
+        return typeof value === 'string' ? value : again(node?.type === 'BinaryExpression' && node.operator === '+' ? node.left : undefined);
+    })(input);
 
 // --- [LISTENERS]
-
-const accesses = (program: Program, receiver: ESTree.Node, target: string): readonly (readonly [callee: ESTree.Node, target: string])[] =>
-    program.uses(receiver).flatMap((read) => {
-        const member = Nodes.owner(read, 'MemberExpression', 'object');
-        const nested = target === 'globalThis' ? TARGETS.get(Nodes.key(member) ?? '') : undefined;
-        const direct = member === undefined ? [] : [[member, target] as const];
-        return member === undefined || nested === undefined ? direct : accesses(program, member, nested);
-    });
 
 const processes = (program: Program, statement: ESTree.Node): readonly ESTree.Node[] => {
     const declaration = Nodes.as(statement, 'ImportDeclaration');
@@ -55,15 +37,14 @@ const processes = (program: Program, statement: ESTree.Node): readonly ESTree.No
     return (isProcess ? declaration.specifiers : []).flatMap((specifier) => {
         const isDefault = specifier.type === 'ImportDefaultSpecifier' || (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && Nodes.name(specifier.imported) === 'default');
         const reads = program.reads(specifier.local);
-        const members = specifier.type === 'ImportNamespaceSpecifier' ? reads.flatMap((read) => Nodes.owner(read, 'MemberExpression', 'object') ?? []) : [];
-        return isDefault ? reads : members.filter((member) => Nodes.key(member) === 'default');
+        const defaults = reads.map((read) => Nodes.access(read)).flatMap(({ member, name }) => (member !== undefined && name === 'default' && specifier.type === 'ImportNamespaceSpecifier' ? [member] : []));
+        return isDefault ? reads : defaults;
     });
 };
 
 const flagged = (program: Program, options: Site, name: string): boolean | undefined => {
-    const property = program.property(options, name);
-    const known = program.value(property);
-    return property === null || known !== undefined ? Boolean(known?.value) : undefined;
+    const known = program.option(options, name);
+    return known && Boolean(known.value);
 };
 
 const isAborted = (program: Program, signal: Site): boolean => {
@@ -74,8 +55,8 @@ const isAborted = (program: Program, signal: Site): boolean => {
         owner !== undefined &&
         (Program.isModuleLevel(owner) ||
             program.reads(owner).some((read) => {
-                const member = Nodes.owner(read, 'MemberExpression', 'object');
-                return member === undefined || (Nodes.key(member) === 'abort' && Nodes.call(member) !== undefined);
+                const { member, name, call } = Nodes.access(read);
+                return member === undefined || (name === 'abort' && call !== undefined);
             }));
     const isOrphan = program.isGlobal(Nodes.as(controller, 'NewExpression')?.callee, 'AbortController') && !isOwned;
     return signal === undefined || (origin !== undefined && !isOrphan && program.value(origin) === undefined);
@@ -91,8 +72,7 @@ const operation = (program: Program, callee: ESTree.Node, target: string) => {
 
     const handler = given && Nodes.unwrap(given);
     const origin = program.origin(handler);
-    const definition = program.definition(origin)?.node;
-    const direct = Nodes.isCallable(definition) ? definition : origin;
+    const direct = program.callable(origin) ?? origin;
     const binding = program.variable(origin);
     const isStable = binding === undefined || program.isFixed(binding);
     const named = direct?.type === 'Identifier' && isStable ? (binding ?? direct.name) : undefined;
@@ -118,7 +98,7 @@ const hosts = defineRules(import.meta.url, {
                 const [source, options] = node.arguments;
                 const { source: module, name } = program.builtin(node.callee) ?? {};
                 const isThread = module === 'worker_threads' && name === 'Worker';
-                const isWorker = isThread || ['Worker', 'SharedWorker'].some((host) => program.isGlobal(program.origin(node.callee), host));
+                const isWorker = isThread || program.isGlobal(program.origin(node.callee), 'Worker', 'SharedWorker');
                 const address = isWorker ? program.origin(source) : undefined;
                 const input = program.origin(program.urlInput(address)?.[0] ?? address);
                 const created = Nodes.receiver(input, 'createObjectURL');
@@ -135,13 +115,13 @@ const hosts = defineRules(import.meta.url, {
         messages: { attached: 'Remove the listener from `{{target}}` with the same event and listener, and match the capture option when present', unmatched: 'A newly allocated listener cannot remove the registered listener, pass the registered listener' },
         check: {
             Program: ({ body }, program) => {
-                const native = program.globals(HOSTS).flatMap((root) => {
-                    const target = TARGETS.get(Nodes.as(root, 'Identifier')?.name ?? '');
-                    return target === undefined ? [[root, 'globalThis'] as const] : accesses(program, root, target);
-                });
-                const imported = body.flatMap((statement) => processes(program, statement)).flatMap((read) => accesses(program, read, 'process'));
+                const targets = [...program.globals(new Set(EVENT_TARGETS)), ...body.flatMap((statement) => processes(program, statement)).map((node) => ({ node, name: 'process' }))];
+                const called = [
+                    ...program.globals(new Set(DOM.keys())).map(({ node }) => [node, 'globalThis'] as const),
+                    ...targets.flatMap(({ node, name }) => program.uses(node).flatMap((use) => Nodes.access(use).member ?? []).map((member) => [member, name] as const)),
+                ];
                 const [removals, additions] = Map.groupBy(
-                    [...native, ...imported].flatMap(([callee, target]) => operation(program, callee, target)),
+                    called.flatMap(([callee, target]) => operation(program, callee, target)),
                     ({ isAdded }) => isAdded,
                 )
                     .entries()

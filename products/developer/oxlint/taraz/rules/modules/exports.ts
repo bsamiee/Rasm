@@ -44,12 +44,11 @@ const holds = (program: Program, owner: ESTree.Class, factory: ESTree.Function, 
 
 const inlined = (program: Program, node: ESTree.Node, key: string | undefined, value: ESTree.Node): { readonly declarator: ESTree.VariableDeclarator; readonly isCallable: boolean; readonly fits: boolean } | undefined => {
     const variable = value.type === 'Identifier' ? program.variable(value) : undefined;
-    const [read, ...others] = program.reads(variable);
-    const constant = variable !== undefined && Program.isModuleLevel(variable) && read === value && others.length === 0 ? Nodes.constant(program.definition(variable)?.node) : undefined;
+    const constant = variable !== undefined && Program.isModuleLevel(variable) && Nodes.sole(program.reads(variable)) === value ? Nodes.constant(program.definition(variable)?.node) : undefined;
     const declarator = constant?.id.type === 'Identifier' && Nodes.annotation(constant.id) === undefined && !Exports.of(program).has(constant) ? constant : undefined;
     const property = Nodes.as(node, 'Property');
     const next = property?.computed === false ? Nodes.closest(property, Nodes.is('VariableDeclarator')) : undefined;
-    const object = next?.init?.type === 'TSAsExpression' && Nodes.isConst(next.init.typeAnnotation) ? next.init.expression : next?.init;
+    const object = Nodes.literal(next?.init);
     const statement = Nodes.as(next?.parent, 'VariableDeclaration');
     const declaration = Nodes.as(declarator?.parent, 'VariableDeclaration');
     const following = statement?.parent.type === 'ExportNamedDeclaration' ? statement.parent : statement;

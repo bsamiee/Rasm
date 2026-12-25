@@ -32,9 +32,8 @@ const runtimes = defineRules(import.meta.url, {
         uses: { ManagedRuntime: ['make'] },
         member: (member, program) => {
             const node = Nodes.call(member);
-            const read = Nodes.owner(node, 'MemberExpression', 'object');
-            const name = Nodes.key(read) ?? '';
-            return node !== undefined && program.is(node.callee, { ManagedRuntime: ['make'] }) && (name === 'contextEffect' || (RUNNER.test(name) && Nodes.call(read) !== undefined)) && { node, messageId: 'abandoned' };
+            const { name, call } = Nodes.access(node);
+            return node !== undefined && program.is(node.callee, { ManagedRuntime: ['make'] }) && (name === 'contextEffect' || (RUNNER.test(name) && call !== undefined)) && { node, messageId: 'abandoned' };
         },
     },
     'no-run-outside-program': {

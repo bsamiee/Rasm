@@ -15,23 +15,24 @@ const ROOT = new URL('.', import.meta.url).pathname;
 type Finding<M extends string> = { readonly node: ESTree.Node; readonly messageId: M; readonly data?: DiagnosticData; readonly captures?: Pieces; readonly to?: string | readonly Fix[] | undefined };
 type Findings<M extends string> = Finding<M> | false | undefined | readonly Findings<M>[];
 type Handler<N, M extends string> = { check(node: N, program: Program, context: Context): Findings<M> }['check'];
+type Row<M extends string> = { readonly messageId: M; readonly from: string; readonly to?: string | undefined };
 type Definition<M extends string> = Pick<RuleMeta, 'defaultOptions' | 'schema'> &
     Required<Pick<RuleMeta, 'type'>> & {
         readonly description: string;
         readonly messages: Readonly<Record<M, string | { readonly fix: string } | { readonly suggest: string }>>;
-        readonly templates?: readonly { readonly messageId: NoInfer<M>; readonly from: string; readonly to?: string; readonly when?: (captures: Captures, program: Program, node: ESTree.Node) => boolean }[];
+        readonly templates?: readonly Row<NoInfer<M>>[];
+        readonly rewrite?: { write(captures: Captures, program: Program, node: ESTree.Node, row: Row<NoInfer<M>>): string | false | undefined }['write'];
         readonly directives?: readonly string[];
         readonly uses?: Selector;
         readonly member?: Handler<ESTree.Node, NoInfer<M>>;
+        readonly methods?: readonly string[];
+        readonly call?: Handler<ReturnType<Program['methods']>[number], NoInfer<M>>;
         readonly check?: { readonly [K in ESTree.Node['type']]?: Handler<ESTree.Node & { readonly type: K }, NoInfer<M>> } & Readonly<Record<string, Handler<ESTree.Node, NoInfer<M>> | undefined>>;
     };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const listed = (findings: Findings<string>): readonly Finding<string>[] => {
-    const own = typeof findings === 'object' && 'node' in findings ? [findings] : [];
-    return Array.isArray(findings) ? findings.flatMap(listed) : own;
-};
+const listed = (findings: Findings<string>): readonly Finding<string>[] => (Array.isArray(findings) ? findings.flatMap(listed) : [findings].flatMap((finding) => (typeof finding === 'object' && 'node' in finding ? [finding] : [])));
 
 const isTranslated = ({ options: [option] }: Context, site: ESTree.Node): boolean => {
     const directives = typeof option === 'object' && option !== null && !Array.isArray(option) ? option['directives'] : undefined;
@@ -40,7 +41,7 @@ const isTranslated = ({ options: [option] }: Context, site: ESTree.Node): boolea
 
 const defineRules = <const M extends Readonly<Record<string, string>>>(url: string, rules: { readonly [K in keyof M]: Definition<M[K]> }): Readonly<Record<string, CreateOnceRule>> =>
     Object.fromEntries(
-        Object.entries<Definition<string>>(rules).map(([id, { type, description, messages, directives, check = {}, member, templates = [], uses = {}, ...options }]) => {
+        Object.entries<Definition<string>>(rules).map(([id, { type, description, messages, directives, check = {}, member, methods = [], call, templates = [], rewrite, uses = {}, ...options }]) => {
             const rows = Map.groupBy(templates, ({ from }) => Templates.root(from));
             const edits = new Map(Object.entries(messages).flatMap(([key, message]) => (typeof message === 'string' ? [] : [[key, 'fix' in message ? 'fix' : 'suggest'] as const])));
             const kinds = new Set(edits.values());
@@ -56,8 +57,7 @@ const defineRules = <const M extends Readonly<Record<string, string>>>(url: stri
                             <N extends ESTree.Node>(handler: Handler<N, string>) =>
                             (node: N): void => {
                                 const program = Program.of(context.sourceCode);
-                                [handler(node, program, context)]
-                                    .flatMap(listed)
+                                listed(handler(node, program, context))
                                     .filter((finding) => !isTranslated(context, finding.node))
                                     .forEach(({ node: site, messageId, data: given, captures = {}, to }) => {
                                         const kind = edits.get(messageId);
@@ -67,24 +67,26 @@ const defineRules = <const M extends Readonly<Record<string, string>>>(url: stri
                                         context.report({ node: site, messageId, data, ...(fix !== undefined && kind === 'fix' && { fix }), ...(fix !== undefined && kind === 'suggest' && { suggest: [{ messageId, data, fix }] }) });
                                     });
                             };
-                        const rewrite =
+                        const rewritten =
                             (held: typeof templates): Handler<ESTree.Node, string> =>
                             (node, program) =>
                                 held
                                     .values()
-                                    .flatMap(({ from, when, ...row }) => {
-                                        const captures = Templates.match(program, from, node);
-                                        return captures === undefined || when?.(captures, program, node) === false ? [] : [{ node, captures, ...row }];
+                                    .flatMap((row) => {
+                                        const captures = Templates.match(program, row.from, node);
+                                        const written = captures && { captures, to: rewrite === undefined ? row.to : rewrite(captures, program, node, row) };
+                                        return written === undefined || written.to === false ? [] : [{ node, messageId: row.messageId, captures: written.captures, to: written.to }];
                                     })
                                     .take(1)
                                     .toArray();
-                        const visit = (select: (program: Program) => readonly ESTree.Node[], handler: Handler<ESTree.Node, string>) => ['Program', () => select(Program.of(context.sourceCode)).forEach(run(handler))] as const;
+                        const visit = <N extends ESTree.Node>(select: (program: Program) => readonly N[], handler: Handler<N, string>) => ['Program', () => select(Program.of(context.sourceCode)).forEach(run(handler))] as const;
                         const visits = [
                             ...Object.entries<Handler<ESTree.Node, string> | undefined>(check).flatMap(([key, handler]) => (handler === undefined ? [] : [[key, run(handler)] as const])),
                             ...(member === undefined ? [] : [visit((program) => program.members(uses), member)]),
+                            ...(call === undefined ? [] : [visit((program) => program.methods(...methods), call)]),
                             ...rows.entries().map(([root, held]) => {
-                                const [module = '', name] = root.split('.');
-                                return name === undefined ? ([root, run(rewrite(held))] as const) : visit((program) => program.calls({ [module]: [name] }), rewrite(held));
+                                const [module = '', name = ''] = root.split('.');
+                                return visit((program) => (module === 'globalThis' ? program.globals(new Set([name])).flatMap(({ node }) => Nodes.access(node).call ?? []) : program.calls({ [module]: [name] })), rewritten(held));
                             }),
                         ];
                         return Object.fromEntries(

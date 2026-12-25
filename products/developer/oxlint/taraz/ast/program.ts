@@ -1,15 +1,12 @@
 import { isBuiltin } from 'node:module';
 import type { Definition, ESTree, Reference, Scope, SourceCode, Variable } from '@oxlint/plugins';
-import { Nodes, type Site } from '#/ast/nodes';
+import { type Callable, Nodes, type Site } from '#/ast/nodes';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CONSTANTS = [
-    ['Infinity', { value: Infinity }],
-    ['undefined', { value: undefined }],
-] as const;
 const FAMILY = /^(?:effect|@effect\/[^\/]+)(?:\/|$)/v;
 const MODULE = /^[A-Z]/v;
+const HOSTS = new Set(['globalThis', 'self', 'window']);
 const ARRAY_COPIES = new Set(['concat', 'filter', 'flat', 'flatMap', 'map', 'slice', 'toReversed', 'toSorted', 'toSpliced', 'with']);
 const ARRAY_BUILDERS = [['empty', 'make'], ['copy', 'getSomes', 'reverse'], ['filter', 'filterMap', 'flatMap', 'makeBy', 'map', 'range', 'sort'], ['sortWith']];
 const TIMEOUTS = new Set(['timeout', 'timeoutOption', 'timeoutOrElse']);
@@ -23,8 +20,10 @@ const COMPOSES_EFFECT = new Set(['andThen', 'as', 'asVoid', 'catch', 'catchCause
 type Member = { readonly module: string; readonly name: string; readonly source: string };
 type Selector = Readonly<Record<string, readonly string[] | RegExp>>;
 type Import = { readonly declaration: ESTree.ImportDeclaration; readonly module: string; readonly name: string | undefined; readonly source: string; readonly specifier: ESTree.Node; readonly typeOnly: boolean; readonly variable: Variable };
+type Named = { readonly node: ESTree.Node; readonly name: string };
+type Method = ESTree.CallExpression & { readonly callee: ESTree.MemberExpression };
 type Static = { readonly value: string | number | bigint | boolean | null | undefined };
-type Step = { readonly node: ESTree.Node; readonly callee: ESTree.Node; readonly subject: ESTree.Node | undefined; readonly rest: readonly ESTree.Node[] };
+type Step = { readonly node: ESTree.Node; readonly callee: ESTree.Node; readonly subject?: ESTree.Node | undefined; readonly rest: readonly ESTree.Node[] };
 
 class Program {
     static readonly #held = new WeakMap<SourceCode['ast'], Program>();
@@ -68,9 +67,16 @@ class Program {
         return defs?.find(({ node }) => node.type !== 'TSTypeAliasDeclaration' && node.type !== 'TSInterfaceDeclaration') ?? defs?.[0];
     }
 
-    parameter(node: Site): { readonly callable: ESTree.Function | ESTree.ArrowFunctionExpression; readonly position: number } | undefined {
+    parameter(node: Site | Variable): { readonly callable: Callable; readonly position: number } | undefined {
         const definition = this.definition(node);
         return definition?.type === 'Parameter' && Nodes.isCallable(definition.node) ? { callable: definition.node, position: definition.node.params.indexOf(definition.name) } : undefined;
+    }
+
+    callable(node: Site): Callable | undefined {
+        const origin = this.origin(node);
+        const { type, node: declared } = this.definition(origin) ?? {};
+        const held = type === 'FunctionName' && this.isFixed(origin) ? declared : origin;
+        return Nodes.isCallable(held) ? held : undefined;
     }
 
     lookup(from: ESTree.Node | Scope | null, name: string): Variable | undefined {
@@ -90,16 +96,30 @@ class Program {
         return this.variable(held)?.references.every((reference) => reference.init || !reference.isWrite()) === true;
     }
 
-    isGlobal(node: Site, name: string): boolean {
-        const isNamed = (identifier: Site, global: string): boolean => identifier?.type === 'Identifier' && identifier.name === global && (this.variable(identifier)?.defs.length ?? 0) === 0;
-        return isNamed(node, name) || (node?.type === 'MemberExpression' && Nodes.key(node) === name && ['globalThis', 'window'].some((host) => isNamed(node.object, host)));
+    isGlobal(node: Site, ...names: readonly string[]): boolean {
+        const isNamed = (identifier: Site, globals: readonly string[]): boolean => identifier?.type === 'Identifier' && globals.includes(identifier.name) && (this.variable(identifier)?.defs.length ?? 0) === 0;
+        return isNamed(node, names) || (node?.type === 'MemberExpression' && names.includes(Nodes.key(node) ?? '') && isNamed(node.object, [...HOSTS]));
     }
 
-    globals(names: ReadonlySet<string>): readonly ESTree.Node[] {
+    globals(names: ReadonlySet<string>): readonly Named[] {
+        const reached = (host: ESTree.Node): readonly Named[] =>
+            this.uses(host)
+                .map((use) => Nodes.access(use))
+                .flatMap(({ member, name }) => (member === undefined ? [] : named(member, name)));
+        const named = (node: ESTree.Node, name: string): readonly Named[] => (names.has(name) || !HOSTS.has(name) ? [{ node, name }].filter(() => names.has(name)) : reached(node));
         return this.#referenced
             .values()
-            .filter(({ identifier, resolved }) => names.has(identifier.name) && (resolved?.defs.length ?? 0) === 0)
-            .map(({ identifier }) => identifier)
+            .filter(({ resolved }) => (resolved?.defs.length ?? 0) === 0)
+            .flatMap(({ identifier }) => named(identifier, identifier.name))
+            .toArray();
+    }
+
+    methods(...names: readonly string[]): readonly Method[] {
+        const isMethod = (call: ESTree.CallExpression | undefined): call is Method => call?.callee.type === 'MemberExpression' && names.includes(this.key(call.callee) ?? '');
+        return this.source.text
+            .matchAll(new RegExp(String.raw`\b(?:${names.join('|')})\b|\](?=\s*\()`, 'gv'))
+            .map(({ index }) => this.source.getNodeByRangeIndex(index))
+            .flatMap((node) => [Nodes.call(Nodes.as(node, 'MemberExpression') ?? Nodes.owner(node, 'MemberExpression', 'property'))].filter(isMethod))
             .toArray();
     }
 
@@ -110,11 +130,18 @@ class Program {
             .toArray();
     }
 
+    fits(node: ESTree.Node, site: ESTree.Node): boolean {
+        return this.references(node).every(({ identifier, resolved }) => {
+            const held = this.lookup(site, identifier.name);
+            return held === (resolved ?? undefined) || (held?.defs.length ?? 0) + (resolved?.defs.length ?? 0) === 0 || resolved?.identifiers.some((declared) => Nodes.contains(node, declared)) === true;
+        });
+    }
+
     isClosed(node: ESTree.Node): boolean {
         return !this.isSuspended(node) && this.references(node).every(({ resolved }) => resolved === null || Program.isModuleLevel(resolved) || resolved.identifiers.every((identifier) => Nodes.contains(node, identifier)));
     }
 
-    isUnread(callable: ESTree.Function | ESTree.ArrowFunctionExpression): boolean {
+    isUnread(callable: Callable): boolean {
         return this.source
             .getDeclaredVariables(callable)
             .filter(({ defs }) => defs.some(({ type }) => type === 'Parameter'))
@@ -137,12 +164,16 @@ class Program {
         return Nodes.constant(declarator)?.id.type === 'Identifier' ? this.variable(declarator?.id) : undefined;
     }
 
-    origin(node: Site, mode: 'value' | 'unescaped' = 'value', seen: ReadonlySet<ESTree.Node> = new Set()): ESTree.Node | undefined {
-        const unwrapped = node === null || node === undefined ? undefined : Nodes.unwrap(node);
-        const held = unwrapped === undefined || seen.has(unwrapped) ? undefined : unwrapped;
-        const isShared = mode === 'unescaped' && this.reads(held).some((read) => read !== held);
-        const initializer = held === undefined || isShared ? undefined : this.initializer(held);
-        return held === undefined || initializer === undefined ? held : this.origin(initializer, mode, new Set([...seen, held]));
+    origin(node: Site, mode: 'value' | 'unescaped' = 'value'): ESTree.Node | undefined {
+        return Nodes.acyclic<ESTree.Node | undefined>(undefined, (given, again) => {
+            const held = Nodes.unwrap(given);
+            const initializer = mode === 'unescaped' && this.reads(held).some((read) => read !== held) ? undefined : this.initializer(held);
+            return initializer === undefined ? held : again(initializer);
+        })(node);
+    }
+
+    literal<const T extends 'ArrayExpression' | 'ObjectExpression'>(node: Site, type: T): (ESTree.Node & { readonly type: T }) | undefined {
+        return Nodes.as(this.origin(node, 'unescaped'), type);
     }
 
     uses(node: ESTree.Node): readonly ESTree.Node[] {
@@ -153,16 +184,19 @@ class Program {
         return [node, ...(wrapper?.expression === node ? this.uses(wrapper) : []), ...(this.isFixed(variable) ? this.reads(variable).flatMap((read) => this.uses(read)) : [])];
     }
 
-    value(node: Site, seen: ReadonlySet<ESTree.Node> = new Set()): Static | undefined {
-        const held = node === null || node === undefined ? undefined : Nodes.unwrap(node);
-        const read = (source: Site) => (held === undefined || seen.has(held) ? undefined : this.value(source, new Set([...seen, held])));
-        const known = Nodes.match<Static | undefined>(held, {
-            Literal: (literal) => ('regex' in literal ? undefined : { value: literal.value }),
-            TemplateLiteral: ({ expressions, quasis: [only] }) => (expressions.length === 0 && typeof only?.value.cooked === 'string' ? { value: only.value.cooked } : undefined),
-            UnaryExpression: ({ operator, argument }) => UNARY[operator]?.(read(argument)),
-            Identifier: (name) => read(this.initializer(name)),
-        });
-        return known ?? CONSTANTS.find(([name]) => this.isGlobal(held, name))?.[1] ?? (Nodes.key(held) === 'POSITIVE_INFINITY' && held?.type === 'MemberExpression' && this.isGlobal(held.object, 'Number') ? { value: Infinity } : undefined);
+    value(node: Site): Static | undefined {
+        return Nodes.acyclic<Static | undefined>(undefined, (given, again) => {
+            const held = Nodes.unwrap(given);
+            const known = Nodes.match<Static | undefined>(held, {
+                Literal: (literal) => ('regex' in literal ? undefined : { value: literal.value }),
+                TemplateLiteral: ({ expressions, quasis: [only] }) => (expressions.length === 0 && typeof only?.value.cooked === 'string' ? { value: only.value.cooked } : undefined),
+                UnaryExpression: ({ operator, argument }) => UNARY[operator]?.(again(argument)),
+                Identifier: (name) => again(this.initializer(name)),
+            });
+            const isInfinite = this.isGlobal(held, 'Infinity') || (Nodes.key(held) === 'POSITIVE_INFINITY' && held.type === 'MemberExpression' && this.isGlobal(held.object, 'Number'));
+            const constant = isInfinite ? { value: Infinity } : undefined;
+            return known ?? (this.isGlobal(held, 'undefined') ? { value: undefined } : constant);
+        })(node);
     }
 
     key(node: ESTree.Node): string | undefined {
@@ -177,17 +211,31 @@ class Program {
         return this.equal(left, right) || (value !== undefined && other !== undefined && Object.is(value.value, other.value));
     }
 
-    property(node: Site, name: string, seen: ReadonlySet<ESTree.Node> = new Set()): ESTree.Node | null | undefined {
-        const object = this.origin(node, 'unescaped');
-        const fields = object?.type === 'ObjectExpression' && !seen.has(object) ? object.properties : undefined;
-        const isAbsent = fields !== undefined || node === null || node === undefined || this.value(node) !== undefined;
-        const read = (field: ESTree.ObjectExpression['properties'][number]) => {
-            const key = Nodes.key(field);
-            const supplied = key === name && field.type === 'Property' && field.kind === 'init' ? field.value : undefined;
-            const own = key === undefined || key === name || Nodes.isPrototype(field) ? supplied : null;
-            return field.type === 'SpreadElement' ? this.property(field.argument, name, new Set([...seen, field.parent])) : own;
-        };
-        return (fields ?? []).reduceRight<ESTree.Node | null | undefined>((later, field) => (later === null ? read(field) : later), isAbsent ? null : undefined);
+    property(node: Site, name: string): ESTree.Node | null | undefined {
+        const read = Nodes.acyclic<ESTree.Node | null | undefined>(undefined, (held, again) => {
+            const fields = this.literal(held, 'ObjectExpression')?.properties;
+            const isAbsent = fields !== undefined || this.value(held) !== undefined;
+            return (fields ?? []).reduceRight<ESTree.Node | null | undefined>(
+                (later, field) => {
+                    const key = Nodes.key(field);
+                    const own = key === name && field.type === 'Property' && field.kind === 'init' ? field.value : undefined;
+                    const earlier = field.type === 'SpreadElement' ? again(field.argument) : own;
+                    return later === null && (key === undefined || key === name || Nodes.isPrototype(field)) ? earlier : later;
+                },
+                isAbsent ? null : undefined,
+            );
+        });
+        return node === null || node === undefined ? null : read(node);
+    }
+
+    option(node: Site, name: string): Static | undefined {
+        const property = this.property(node, name);
+        return property === null ? { value: undefined } : this.value(property);
+    }
+
+    isOption(node: Site, name: string, values: readonly Static['value'][]): boolean {
+        const known = this.option(node, name);
+        return known !== undefined && values.includes(known.value);
     }
 
     annotation(node: Site): ESTree.TSType | undefined {
@@ -207,7 +255,7 @@ class Program {
         const input = construction?.arguments[0];
         const arity = member?.module === 'Array' && construction?.type === 'CallExpression' ? construction.arguments.length : -1;
         const built = ARRAY_BUILDERS.findIndex((names) => names.includes(member?.name ?? ''));
-        const isOwned = input?.type === 'NewExpression' && ['Set', 'Map'].some((name) => this.isGlobal(input.callee, name));
+        const isOwned = input?.type === 'NewExpression' && this.isGlobal(input.callee, 'Set', 'Map');
         const receiver = Nodes.as(callee, 'MemberExpression')?.object;
         const isBuilt =
             value?.type === 'ArrayExpression' ||
@@ -221,12 +269,12 @@ class Program {
 
     isArrayType(annotation: ESTree.TSType | null | undefined): boolean {
         const type = Nodes.mutable(annotation);
-        const name = Nodes.as(Nodes.as(type, 'TSTypeReference')?.typeName, 'Identifier');
+        const name = Nodes.as(Nodes.typeName(type), 'Identifier');
         return type?.type === 'TSArrayType' || type?.type === 'TSTupleType' || (name !== undefined && (name.name === 'Array' || name.name === 'ReadonlyArray') && !this.binds(name, name.name));
     }
 
-    isNative(callee: Site, names: ReadonlySet<string>): callee is ESTree.MemberExpression {
-        return callee?.type === 'MemberExpression' && names.has(Nodes.key(callee) ?? '') && this.isArray(callee.object);
+    isNative(callee: Site, names: readonly string[]): callee is ESTree.MemberExpression {
+        return callee?.type === 'MemberExpression' && names.includes(Nodes.key(callee) ?? '') && this.isArray(callee.object);
     }
 
     // --- [TREE]
@@ -362,47 +410,53 @@ class Program {
         return this.members(selector).map((member) => this.applied(member)?.node ?? member);
     }
 
-    #chained(node: Site): Step | undefined {
-        const callee = Nodes.as(Nodes.as(node, 'CallExpression')?.callee, 'MemberExpression');
-        return node?.type === 'CallExpression' && callee !== undefined && Nodes.key(callee) !== 'pipe' && this.member(callee) === undefined ? { node, callee, subject: callee.object, rest: node.arguments } : undefined;
+    #apply(node: ESTree.Node, given: ESTree.Node, subject?: ESTree.Node, rest: readonly ESTree.Node[] = []): Step {
+        const callee = this.origin(given) ?? given;
+        const partial = subject === undefined || subject.type === 'SpreadElement' || rest.length > 0 ? undefined : Nodes.as(callee, 'CallExpression');
+        return { node, callee: partial === undefined ? callee : (this.origin(partial.callee) ?? partial.callee), subject, rest: partial?.arguments ?? rest };
+    }
+
+    #called(node: ESTree.CallExpression): Step {
+        const { callee, arguments: given } = node;
+        const isChained = callee.type === 'MemberExpression' && Nodes.key(callee) !== 'pipe' && this.member(callee) === undefined;
+        return isChained ? { node, callee, subject: callee.object, rest: given } : this.#apply(node, callee, given[0], given.slice(1));
+    }
+
+    #stage(node: Site): Step | undefined {
+        const stages = this.steps(node?.parent);
+        const subject = node === null || node === undefined ? undefined : stages[stages.indexOf(node) - 1];
+        return node === null || node === undefined || subject === undefined ? undefined : this.#apply(node, node, subject);
+    }
+
+    made(node: Site): Step | undefined {
+        const origin = this.steps(node).at(-1) ?? this.origin(node);
+        const own = Nodes.match<Step>(origin, { CallExpression: (call) => this.#called(call) }) ?? (origin && { node: origin, callee: origin, rest: [] });
+        return this.#stage(node) ?? (origin === node ? own : this.made(origin));
     }
 
     applied(callee: ESTree.Node): Step | undefined {
-        const node = Nodes.call(callee) ?? callee;
-        const steps = this.steps(node.parent);
-        const subject = steps[steps.indexOf(node) - 1];
-        const direct = node.type === 'CallExpression' ? { node, callee, subject: node.arguments[0], rest: node.arguments.slice(1) } : undefined;
-        return subject === undefined ? (curried(direct?.subject !== undefined && direct.rest.length === 0 ? Nodes.call(node) : undefined) ?? direct) : step(node, subject);
-    }
-
-    method(node: ESTree.Node, names: ReadonlySet<string>): Step | undefined {
-        const called = this.#chained(node);
-        return names.has(Nodes.key(called?.callee) ?? '') ? called : undefined;
+        const call = Nodes.call(callee);
+        const outer = Nodes.call(call);
+        return this.made(outer?.arguments.length === 1 && outer.arguments[0]?.type !== 'SpreadElement' ? outer : (call ?? callee));
     }
 
     next(node: ESTree.Node): Step | undefined {
         const { parent } = node;
-        const member = Nodes.owner(node, 'MemberExpression', 'object');
-        const steps = this.steps(member === undefined ? parent : member.parent);
-        const position = steps.indexOf(node);
-        const following = position === -1 ? undefined : steps[position + 1];
-        const call = Nodes.as(parent, 'CallExpression');
-        const direct = call?.arguments[0] === node ? (curried(call) ?? { node: call, callee: call.callee, subject: node, rest: call.arguments.slice(1) }) : this.#chained(Nodes.call(member));
-        const outer = position !== -1 && parent !== null ? this.next(parent) : direct;
-        return following === undefined ? outer : step(following, node);
+        const { call = Nodes.as(parent, 'CallExpression') } = Nodes.access(node);
+        const stages = this.steps(call);
+        const position = stages.indexOf(node);
+        const following = position === -1 ? undefined : stages[position + 1];
+        const read = call && this.#called(call);
+        const outer = position === -1 || parent === null ? undefined : this.next(parent);
+        return following === undefined ? (outer ?? (read?.subject === node ? read : undefined)) : this.#apply(following, following, node);
     }
 
-    fold<A>(stages: readonly Site[], module: string, unknown: A, read: (stage: { readonly name: string; readonly args: readonly ESTree.Argument[]; readonly rest: readonly ESTree.Argument[]; readonly previous: () => A; readonly again: (held: Site) => A }) => A, seen: ReadonlySet<ESTree.Node> = new Set()): A {
-        const [first, ...others] = stages;
-        const start = this.origin(first);
-        const again = (held: readonly Site[]): A => this.fold(held, module, unknown, read, new Set([...seen, ...(start === undefined ? [] : [start])]));
-        const apply = (stage: Site, prior?: A): A => {
-            const member = this.member(Nodes.head(stage));
-            const args = Nodes.as(stage, 'CallExpression')?.arguments ?? [];
-            return member?.module === module ? read({ name: member.name, args, rest: prior === undefined ? args.slice(1) : args, previous: () => prior ?? again([args[0]]), again: (held) => again([held]) }) : unknown;
-        };
-        const steps = this.steps(start);
-        return start === undefined || seen.has(start) ? unknown : others.reduce<A>((prior, stage) => apply(this.origin(stage), prior), steps.length === 0 ? apply(start) : again(steps));
+    fold<A>(node: Site, module: string, unknown: A, read: (step: Step & { readonly name: string }, previous: () => A, again: (held: Site) => A) => A): A {
+        return Nodes.acyclic<A>(unknown, (held, again) => {
+            const step = this.made(held);
+            const member = this.member(step?.callee);
+            return step === undefined || member?.module !== module ? unknown : read({ ...step, name: member.name }, () => again(step.subject), again);
+        })(node);
     }
 
     get runs(): readonly ESTree.Node[] {
@@ -419,21 +473,18 @@ class Program {
 
     canCancel(node: ESTree.Node): boolean {
         const result = this.result(node);
-        const race = Nodes.as(result.parent, 'CallExpression');
-        const reversed = race?.arguments[1] === result && this.is(this.origin(race.callee), RACES) ? { node: race, callee: race.callee, rest: race.arguments.slice(0, 1) } : undefined;
-        const next = this.next(node) ?? reversed;
-        const callee = this.origin(next?.callee);
-        const operation = this.member(Nodes.head(callee));
+        const race = Nodes.argument(result, 1);
+        const reversed = race !== undefined && this.is(this.origin(race.callee), RACES) ? { node: race, callee: race.callee, rest: race.arguments.slice(0, 1) } : undefined;
+        const { node: outer, callee, rest: [option] = [] } = this.next(node) ?? reversed ?? {};
+        const operation = this.member(this.origin(callee));
         const name = operation?.module === 'Effect' ? operation.name : '';
-        const option = callee?.type === 'CallExpression' ? callee.arguments[0] : next?.rest[0];
-        const peer = this.origin(option);
-        const head = Nodes.head(peer);
-        const isOpen = this.is(head, { Effect: ['never'] }) || (peer?.type === 'CallExpression' && this.is(head, { Effect: ['sleep'] }) && this.isIndefinite(peer.arguments[0]));
-        const races = this.is(Nodes.head(callee), RACES);
+        const peer = this.made(option);
+        const isOpen = this.is(peer?.callee, { Effect: ['never'] }) || (this.is(peer?.callee, { Effect: ['sleep'] }) && this.isIndefinite(peer?.subject));
+        const races = this.is(this.origin(callee), RACES);
         return (
             (TIMEOUTS.has(name) && !this.isIndefinite(name === 'timeoutOrElse' ? this.property(option, 'duration') : option)) ||
-            (races && peer !== undefined && !isOpen && (name !== 'race' || !this.is(head, FAILS))) ||
-            (next !== undefined && (TIMEOUTS.has(name) || races || COMPOSES_EFFECT.has(name)) && this.canCancel(next.node))
+            (races && peer !== undefined && !isOpen && (name !== 'race' || !this.is(peer.callee, FAILS))) ||
+            (outer !== undefined && (TIMEOUTS.has(name) || races || COMPOSES_EFFECT.has(name)) && this.canCancel(outer))
         );
     }
 }
@@ -443,14 +494,6 @@ class Program {
 const UNARY: Partial<Record<ESTree.UnaryOperator, (inner: Static | undefined) => Static | undefined>> = {
     '-': (inner) => (typeof inner?.value === 'number' || typeof inner?.value === 'bigint' ? { value: -inner.value } : undefined),
     '!': (inner) => inner && { value: [undefined, null, false, '', 0, 0n, Number.NaN].includes(inner.value) },
-};
-
-const step = (node: ESTree.Node, subject: ESTree.Node): Step => (node.type === 'CallExpression' ? { node, callee: node.callee, subject, rest: node.arguments } : { node, callee: node, subject, rest: [] });
-
-const curried = (node: ESTree.CallExpression | undefined): Step | undefined => {
-    const inner = Nodes.as(node?.callee, 'CallExpression');
-    const [subject, ...others] = node?.arguments ?? [];
-    return node === undefined || inner === undefined || subject === undefined || subject.type === 'SpreadElement' || others.length > 0 ? undefined : { node, callee: inner.callee, subject, rest: inner.arguments };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

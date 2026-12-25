@@ -1,12 +1,12 @@
 import type { ESTree } from '@oxlint/plugins';
-import { Nodes, type Site } from '#/ast/nodes';
+import { Nodes } from '#/ast/nodes';
 import type { Program } from '#/ast/program';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DEFINITIONS = { Component: ['define'], Html: ['component'], OpenTui: ['component'] };
 const BUILDERS = new Set(['logic', 'make']);
-const ARRAY_METHODS = new Set(['every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'forEach', 'map', 'reduce', 'reduceRight', 'some', 'sort', 'toSorted']);
+const ARRAY_METHODS = ['every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'forEach', 'map', 'reduce', 'reduceRight', 'some', 'sort', 'toSorted'];
 const EFFECT_ARRAY = { Array: ['every', 'filter', 'filterMap', 'findFirst', 'findLast', 'flatMap', 'forEach', 'map', 'some'] };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,23 +23,17 @@ class Lifecycle {
     }
 
     static of(program: Program, names: readonly string[]): readonly Lifecycle[] {
-        const callable = (node: Site) => {
-            const value = program.origin(node);
-            const declaration = program.isFixed(value) ? program.definition(value)?.node : undefined;
-            return Nodes.isCallable(value) ? value : Nodes.as(declaration, 'FunctionDeclaration');
-        };
         return program
             .members(DEFINITIONS)
-            .flatMap((member) => Nodes.call(member) ?? [])
-            .flatMap((defined) => program.uses(defined))
+            .flatMap((member) => program.uses(Nodes.call(member) ?? member))
             .flatMap((use) => {
-                const builder = Nodes.owner(use, 'MemberExpression', 'object');
-                const spec = BUILDERS.has(Nodes.key(builder) ?? '') ? Nodes.call(builder)?.arguments[0] : undefined;
+                const { name, call } = Nodes.access(use);
+                const spec = BUILDERS.has(name) ? call?.arguments[0] : undefined;
                 return names.flatMap((callback) => {
                     const property = program.property(spec, callback);
-                    const table = callback === 'update' ? Nodes.as(program.origin(property, 'unescaped'), 'ObjectExpression') : undefined;
-                    const handlers = [property, ...[...new Set(table?.properties.map(Nodes.key))].map((key) => (key === undefined ? undefined : program.property(table, key)))].flatMap((held) => callable(held) ?? []);
-                    return handlers.map((value) => new Lifecycle(program, callback, value));
+                    const table = callback === 'update' ? program.literal(property, 'ObjectExpression') : undefined;
+                    const handlers = [property, ...new Set(table?.properties.map(Nodes.key)).values().map((key) => (key === undefined ? undefined : program.property(table, key)))];
+                    return handlers.flatMap((handler) => program.callable(handler) ?? []).map((value) => new Lifecycle(program, callback, value));
                 });
             });
     }

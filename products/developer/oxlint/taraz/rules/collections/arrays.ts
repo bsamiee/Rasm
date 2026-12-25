@@ -10,7 +10,6 @@ const IDENTITY = new Set(['indexOf', 'lastIndexOf']);
 const SEARCH = new Set(['findIndex', 'findLastIndex']);
 const NATIVE = new Set(['add', 'delete', 'get', 'getOrInsert', 'getOrInsertComputed', 'has', 'set']);
 const HASH_ARGS = new Map([...['add', 'get', 'getUnsafe', 'has', 'remove'].map((name) => [name, 2] as const), ...['set', 'modify', 'modifyAt'].map((name) => [name, 3] as const)]);
-const KEYED = ['Map', 'Set'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,8 +33,8 @@ const isVocabulary = (program: Program, set: Site, receiver: ESTree.Node | undef
         !isExported &&
         words.elements.every((item) => typeof program.value(item)?.value === 'string') &&
         program.reads(set).every((read) => {
-            const member = Nodes.owner(read, 'MemberExpression', 'object');
-            return Nodes.key(member) === 'has' && Nodes.call(member) !== undefined;
+            const { name, call } = Nodes.access(read);
+            return name === 'has' && call !== undefined;
         })
     );
 };
@@ -49,7 +48,7 @@ const isKey = (program: Program, key: ESTree.Node): boolean => {
     const method = Nodes.as(first?.callee, 'MemberExpression');
     const held = NATIVE.has(Nodes.key(method) ?? '') ? method?.object : undefined;
     const receiver = Nodes.as(program.origin(held), 'NewExpression');
-    const type = Nodes.as(Nodes.as(program.annotation(held), 'TSTypeReference')?.typeName, 'Identifier');
+    const type = Nodes.as(Nodes.typeName(program.annotation(held)), 'Identifier');
     const entries = Nodes.owner(node, 'ArrayExpression', 'elements');
     const rows = entries?.elements[0] === node ? Nodes.owner(entries, 'ArrayExpression', 'elements') : undefined;
     const isBuilt = (list: Site, constructor: string) => {
@@ -58,13 +57,15 @@ const isKey = (program: Program, key: ESTree.Node): boolean => {
     };
     return (
         (arity !== undefined && call?.arguments.length === arity - Number(first !== undefined)) ||
-        (KEYED.some((constructor) => program.isGlobal(receiver?.callee, constructor)) && !(Nodes.key(method) === 'has' && isVocabulary(program, held, receiver))) ||
+        (program.isGlobal(receiver?.callee, 'Map', 'Set') && !(Nodes.key(method) === 'has' && isVocabulary(program, held, receiver))) ||
         (type !== undefined && /^(?:Readonly)?(?:Map|Set)$/v.test(type.name) && !program.binds(type, type.name)) ||
         isBuilt(entries, 'Set') ||
         isBuilt(rows, 'Map') ||
         program.reads(program.bound(node)).some((use) => use.range[0] >= node.range[1] && isKey(program, use))
     );
 };
+
+const lengthOf = (node: Site): ESTree.Node | undefined => (Nodes.key(node) === 'length' ? Nodes.as(node, 'MemberExpression')?.object : undefined);
 
 const joined = (node: ESTree.Node, program: Program) => isKey(program, node) && (varying(program, node) ?? 0) > 1 && { node, messageId: 'joined' as const };
 
@@ -75,10 +76,10 @@ const arrays = defineRules(import.meta.url, {
         type: 'problem',
         description: 'Report deduplication by searching the list for each element',
         messages: { scan: { suggest: '`filter` searches the same array for each element. Index stable keys once, preserving equality and which occurrence survives' } },
-        check: {
-            CallExpression: (node, program) => {
+        methods: ['filter'],
+        call: (node, program) => {
                 const [callback] = node.arguments;
-                const items = node.optional ? undefined : Nodes.receiver(node, 'filter');
+                const items = node.optional ? undefined : node.callee.object;
                 const [item, index, array] = Nodes.isCallable(callback) ? callback.params : [];
                 const test = Nodes.as(Nodes.returned(items === undefined ? undefined : callback), 'BinaryExpression');
                 const sides = test?.operator === '==' || test?.operator === '===' ? [test.left, test.right] : [];
@@ -100,7 +101,6 @@ const arrays = defineRules(import.meta.url, {
                     (candidate.type === 'MemberExpression' && held.type === 'MemberExpression' && !candidate.optional && !held.optional && Nodes.key(candidate) !== undefined && Nodes.key(candidate) === Nodes.key(held) && isPair(candidate.object, held.object));
                 const isEqual = matched?.operator === '===' && (isPair(matched.left, matched.right) || isPair(matched.right, matched.left));
                 return ((IDENTITY.has(name) && argument !== undefined && program.reads(item).includes(argument)) || isEqual) && { node: node.callee, messageId: 'scan', to: name === 'indexOf' && items !== undefined ? Edits.to(program, node, '[...new globalThis.Set($items)]', { $items: items }) : undefined };
-            },
         },
     },
     'no-joined-key': {
@@ -110,10 +110,11 @@ const arrays = defineRules(import.meta.url, {
         check: {
             TemplateLiteral: (node, program) => node.expressions.length > 1 && joined(node, program),
             BinaryExpression: (node, program) => node.operator === '+' && joined(node, program),
-            CallExpression: (node, program) => {
-                const parts = Nodes.as(program.origin(node.optional ? undefined : Nodes.receiver(node, 'join')), 'ArrayExpression');
-                return parts !== undefined && parts.elements.filter((part) => part !== null && program.value(part) === undefined).length > 1 && isKey(program, node) && { node, messageId: 'joined' };
-            },
+        },
+        methods: ['join'],
+        call: (node, program) => {
+            const parts = Nodes.as(program.origin(node.optional ? undefined : node.callee.object), 'ArrayExpression');
+            return parts !== undefined && parts.elements.filter((part) => part !== null && program.value(part) === undefined).length > 1 && isKey(program, node) && { node, messageId: 'joined' };
         },
     },
     'no-range-by-last-index': {
@@ -126,12 +127,12 @@ const arrays = defineRules(import.meta.url, {
             const [first, last, ...others] = call?.arguments ?? [];
             const end = Nodes.as(last === undefined ? undefined : Nodes.unwrap(last), 'BinaryExpression');
             const start = program.value(first)?.value;
-            const items = Nodes.key(end?.left) === 'length' ? Nodes.as(end?.left, 'MemberExpression')?.object : undefined;
+            const items = lengthOf(end?.left);
             const isInterval = call?.optional === false && others.length === 0 && typeof start === 'number' && Number.isSafeInteger(start) && end?.operator === '-' && program.value(end.right)?.value === 1;
-            const listed = Nodes.as(program.origin(items, 'unescaped'), 'ArrayExpression')?.elements.filter((item) => item?.type !== 'SpreadElement').length;
+            const listed = program.literal(items, 'ArrayExpression')?.elements.filter((item) => item?.type !== 'SpreadElement').length;
             const required = Nodes.as(Nodes.mutable(program.annotation(items)), 'TSTupleType')?.elementTypes.filter((part) => part.type !== 'TSRestType' && part.type !== 'TSOptionalType' && (part.type !== 'TSNamedTupleMember' || !part.optional)).length;
             const condition = Nodes.as(Nodes.owner(call, 'ConditionalExpression', 'consequent')?.test, 'BinaryExpression');
-            const checked = Nodes.key(condition?.left) === 'length' ? Nodes.as(condition?.left, 'MemberExpression')?.object : undefined;
+            const checked = lengthOf(condition?.left);
             const isChecked = items !== undefined && program.variable(items) !== undefined && program.variable(checked) === program.variable(items) && program.isArray(items);
             const threshold = isChecked ? program.value(condition?.right)?.value : undefined;
             const least = [program.value(end?.left)?.value, listed, required, typeof threshold === 'number' && condition?.operator === '>' ? threshold + 1 : undefined, condition?.operator === '>=' ? threshold : undefined];

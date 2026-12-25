@@ -9,6 +9,7 @@ const COMPARISONS = new Set(['===', '!==', '==', '!=', '<', '>', '<=', '>=', 'in
 type Site = ESTree.Node | null | undefined;
 type Kind = ESTree.Node['type'];
 type Of<T extends Kind> = ESTree.Node & { readonly type: T };
+type Callable = ESTree.Function | ESTree.ArrowFunctionExpression;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,6 +25,13 @@ const Nodes = {
 
     is,
     as: <const T extends Kind>(node: Site, ...types: readonly T[]): Of<T> | undefined => (is(...types)(node) ? node : undefined),
+    acyclic: <A>(closed: A, read: (node: ESTree.Node, again: (node: Site) => A) => A): ((node: Site) => A) => {
+        const enter =
+            (seen: ReadonlySet<ESTree.Node>) =>
+            (node: Site): A =>
+                node === null || node === undefined || seen.has(node) ? closed : read(node, (next) => enter(new Set([...seen, node]))(next));
+        return enter(new Set());
+    },
     match: <R>(node: Site, cases: { readonly [K in Kind]?: { read(node: Of<K>): R }['read'] }): R | undefined => {
         const handlers: Partial<Record<string, { read(node: ESTree.Node): R }['read']>> = cases;
         return node === null || node === undefined ? undefined : handlers[node.type]?.(node);
@@ -55,6 +63,10 @@ const Nodes = {
         const call = Nodes.as(node?.parent, 'CallExpression');
         return call?.arguments.at(at) === node ? call : undefined;
     },
+    access: (object: Site) => {
+        const member = Nodes.owner(object, 'MemberExpression', 'object');
+        return { member, name: Nodes.key(member) ?? '', call: Nodes.call(member) };
+    },
     isUnder: (node: ESTree.Node, directives: readonly unknown[]): boolean => {
         const owner = Nodes.closest(node, Nodes.isCallable);
         return owner !== undefined && (Nodes.as(owner.body, 'BlockStatement')?.body.some((statement) => 'directive' in statement && directives.includes(statement.directive)) === true || Nodes.isUnder(owner, directives));
@@ -69,12 +81,17 @@ const Nodes = {
         const callee = Nodes.as(Nodes.as(call, 'CallExpression')?.callee, 'MemberExpression');
         return Nodes.key(callee) === method ? callee?.object : undefined;
     },
+    choices: (node: Site): readonly ESTree.Node[] => {
+        const held = node === null || node === undefined ? undefined : Nodes.unwrap(node);
+        return held?.type === 'ConditionalExpression' ? [held.consequent, held.alternate].flatMap(Nodes.choices) : [held ?? []].flat();
+    },
+    literal: (node: Site): ESTree.Node | undefined => (node?.type === 'TSAsExpression' && Nodes.isConst(node.typeAnnotation) ? node.expression : (node ?? undefined)),
+    sole: <A>(items: readonly A[] | undefined): A | undefined => (items?.length === 1 ? items[0] : undefined),
+    statements: (body: Site): readonly ESTree.Node[] => (body?.type === 'BlockStatement' ? body.body : [body ?? []].flat()),
     constant: (node: Site): ESTree.VariableDeclarator | undefined => (node?.type === 'VariableDeclarator' && node.parent.type === 'VariableDeclaration' && node.parent.kind === 'const' ? node : undefined),
     returned: (node: Site): ESTree.Node | undefined => {
         const body = Nodes.isCallable(node) ? node.body : undefined;
-        const [only, ...others] = Nodes.as(body, 'BlockStatement')?.body ?? [];
-        const result = body?.type === 'BlockStatement' ? Nodes.as(others.length === 0 ? only : undefined, 'ReturnStatement')?.argument : body;
-        return result ?? undefined;
+        return (body?.type === 'BlockStatement' ? Nodes.as(Nodes.sole(body.body), 'ReturnStatement')?.argument : body) ?? undefined;
     },
     property: (node: Site, name: string): ESTree.Node | undefined => {
         const property = Nodes.as(node, 'ObjectExpression')?.properties.find((held) => Nodes.key(held) === name);
@@ -96,11 +113,12 @@ const Nodes = {
 
     // --- [TYPES]
 
-    isConst: (type: ESTree.TSType): boolean => Nodes.as(Nodes.as(type, 'TSTypeReference')?.typeName, 'Identifier')?.name === 'const',
+    typeName: (type: Site): ESTree.TSTypeName | undefined => Nodes.as(type, 'TSTypeReference')?.typeName,
+    isConst: (type: ESTree.TSType): boolean => Nodes.as(Nodes.typeName(type), 'Identifier')?.name === 'const',
     mutable: (type: ESTree.TSType | null | undefined): ESTree.TSType | null | undefined => (type?.type === 'TSTypeOperator' && type.operator === 'readonly' ? type.typeAnnotation : type),
     annotation: (node: Site): ESTree.TSType | undefined => (node !== null && node !== undefined && 'typeAnnotation' in node && node.typeAnnotation?.type === 'TSTypeAnnotation' ? node.typeAnnotation.typeAnnotation : undefined),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Nodes, type Site };
+export { type Callable, Nodes, type Site };

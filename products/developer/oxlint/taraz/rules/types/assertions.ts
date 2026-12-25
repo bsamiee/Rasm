@@ -1,5 +1,5 @@
 import type { ESTree, Reference } from '@oxlint/plugins';
-import { Nodes, type Site } from '#/ast/nodes';
+import { type Callable, Nodes, type Site } from '#/ast/nodes';
 import type { Program } from '#/ast/program';
 import { defineRules } from '#/define-rules';
 
@@ -18,9 +18,8 @@ const isClient = (program: Program, node: Site): boolean => {
     return module === name && module.endsWith('Client') && SQL.test(source);
 };
 
-const isClientType = (program: Program, annotation: ESTree.TSType | null | undefined): boolean =>
-    Nodes.match<boolean>(annotation, { TSTypeReference: ({ typeName }) => isClient(program, typeName) || program.is(typeName, CONSTRUCTORS), TSIntersectionType: ({ types }) => types.some((entry) => isClientType(program, entry)), TSParenthesizedType: ({ typeAnnotation }) => isClientType(program, typeAnnotation) }) ===
-    true;
+const isClientType = (program: Program, annotation: ESTree.TSType | undefined): boolean =>
+    Nodes.acyclic(false, (type, again) => isClient(program, Nodes.typeName(type)) || program.is(Nodes.typeName(type), CONSTRUCTORS) || (type.type === 'TSIntersectionType' && type.types.some((part) => again(part))) || again(Nodes.as(type, 'TSParenthesizedType')?.typeAnnotation))(annotation);
 
 const collected = (program: Program, node: Site): Site => {
     const { name, node: declaration } = program.definition(node) ?? {};
@@ -35,22 +34,22 @@ const collected = (program: Program, node: Site): Site => {
     return key === undefined ? placed : program.property(Nodes.as(batch, 'ObjectExpression'), key);
 };
 
-const isStatement = (program: Program, node: Site, seen: ReadonlySet<ESTree.Node> = new Set()): boolean => {
-    const origin = program.origin(node);
-    const isService = (held: Site): boolean => isClient(program, program.origin(held));
-    const next = (held: Site): boolean => origin !== undefined && isStatement(program, held, new Set([...seen, origin]));
-    const parameter = program.parameter(node);
-    const use = parameter?.position === 0 ? Nodes.as(Nodes.argument(parameter.callable, 0)?.callee, 'MemberExpression') : undefined;
-    const member = Nodes.as(origin?.type === 'CallExpression' ? origin.callee : origin, 'MemberExpression');
-    const isUnwrapped = Nodes.key(member) === (member === origin ? 'safe' : 'withoutTransforms');
-    const isBound = program.isFixed(node) && (isClientType(program, program.annotation(node)) || (USING_CLIENT.has(Nodes.key(use) ?? '') && isService(use?.object)) || isService(collected(program, node)));
-    const isRead = Nodes.match<boolean>(origin, { YieldExpression: ({ delegate, argument }) => delegate && isService(argument), CallExpression: ({ callee, arguments: args }) => program.is(callee, { Context: ['get', 'getUnsafe'] }) && isService(args[1]), Identifier: () => origin !== node && next(origin) });
-    return origin !== undefined && !seen.has(origin) && (isRead === true || isBound || (isUnwrapped && next(member?.object)));
-};
+const isStatement = (program: Program, callee: Site): boolean =>
+    Nodes.acyclic(false, (node, again) => {
+        const origin = program.origin(node);
+        const isService = (value: Site): boolean => isClient(program, program.origin(value));
+        const parameter = program.parameter(node);
+        const use = parameter?.position === 0 ? Nodes.as(Nodes.argument(parameter.callable, 0)?.callee, 'MemberExpression') : undefined;
+        const member = Nodes.as(origin?.type === 'CallExpression' ? origin.callee : origin, 'MemberExpression');
+        const isUnwrapped = Nodes.key(member) === (member === origin ? 'safe' : 'withoutTransforms');
+        const isBound = program.isFixed(node) && (isClientType(program, program.annotation(node)) || (USING_CLIENT.has(Nodes.key(use) ?? '') && isService(use?.object)) || isService(collected(program, node)));
+        const isRead = Nodes.match<boolean>(origin, { YieldExpression: ({ delegate, argument }) => delegate && isService(argument), CallExpression: ({ callee: reader, arguments: given }) => program.is(reader, { Context: ['get', 'getUnsafe'] }) && isService(given[1]), Identifier: () => origin !== node && again(origin) });
+        return isRead === true || isBound || (isUnwrapped && again(member?.object));
+    })(callee);
 
 // --- [PREDICATES]
 
-const isInspected = (program: Program, callable: ESTree.Function | ESTree.ArrowFunctionExpression, body: ESTree.Node, param: ESTree.ParamPattern): boolean => {
+const isInspected = (program: Program, callable: Callable, body: ESTree.Node, param: ESTree.ParamPattern): boolean => {
     const type = Nodes.mutable(Nodes.annotation(param));
     const predicate = Nodes.as(Nodes.as(type, 'TSFunctionType')?.returnType.typeAnnotation, 'TSTypePredicate');
     const isErased = Nodes.match<boolean>(type, { TSUnionType: ({ types }) => types.some(Nodes.is('TSUnknownKeyword', 'TSAnyKeyword')), TSIntersectionType: ({ types }) => types.some(Nodes.is('TSAnyKeyword')) }) === true;
@@ -58,7 +57,7 @@ const isInspected = (program: Program, callable: ESTree.Function | ESTree.ArrowF
     const isInspecting = (reference: Reference): boolean => {
         const { identifier } = reference;
         const { parent } = identifier;
-        const isLength = program.isArrayType(type) && Nodes.key(Nodes.owner(identifier, 'MemberExpression', 'object')) === 'length';
+        const isLength = program.isArrayType(type) && Nodes.access(identifier).name === 'length';
         const isDropped = isVoided(identifier) || (parent.type === 'UnaryExpression' && parent.operator === 'typeof') || isLength || (predicate?.asserts === false && isVoided(Nodes.call(identifier)));
         return reference.isRead() && !isDropped && parent.type !== 'TSTypeQuery' && parent.type !== 'TSQualifiedName' && Nodes.contains(body, identifier);
     };
@@ -80,9 +79,9 @@ const assertions = defineRules(import.meta.url, {
                 const [row] = params;
                 const callee = Nodes.as(parent, 'CallExpression')?.callee ?? Nodes.as(parent, 'TSInstantiationExpression')?.expression;
                 const fields = Nodes.as(row, 'TSTypeLiteral')?.members;
-                const [shape, ...others] = fields ?? [];
-                const isOpen = shape?.type === 'TSIndexSignature' && others.length === 0 && shape.parameters[0]?.typeAnnotation.typeAnnotation.type === 'TSStringKeyword' && shape.typeAnnotation.typeAnnotation.type === 'TSUnknownKeyword';
-                const isWide = row === undefined || row.type === 'TSObjectKeyword' || fields?.length === 0 || isOpen || program.is(Nodes.as(row, 'TSTypeReference')?.typeName, { SqlConnection: ['Row'] });
+                const shape = Nodes.sole(fields);
+                const isOpen = shape?.type === 'TSIndexSignature' && shape.parameters[0]?.typeAnnotation.typeAnnotation.type === 'TSStringKeyword' && shape.typeAnnotation.typeAnnotation.type === 'TSUnknownKeyword';
+                const isWide = row === undefined || row.type === 'TSObjectKeyword' || fields?.length === 0 || isOpen || program.is(Nodes.typeName(row), { SqlConnection: ['Row'] });
                 const origin = isWide ? undefined : program.origin(callee);
                 const unsafe = Nodes.key(origin) === 'unsafe' ? Nodes.as(origin, 'MemberExpression')?.object : undefined;
                 return origin !== undefined && (program.is(origin, { Statement: ['statement'] }) || isStatement(program, unsafe ?? callee)) && { node, messageId: 'asserted' };

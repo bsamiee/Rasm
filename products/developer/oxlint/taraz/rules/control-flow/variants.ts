@@ -1,6 +1,5 @@
 import { Edits } from '#/ast/edits';
 import { Nodes } from '#/ast/nodes';
-import type { Captures } from '#/ast/templates';
 import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -97,18 +96,17 @@ const variants = defineRules(import.meta.url, {
                 const isAbsent = absent === undefined ? 'Predicate.isNullish($value)' : `$value === ${absent}`;
                 const isPresent = absent === undefined ? 'Predicate.isNotNullish($value)' : `$value !== ${absent}`;
                 const choose = (fallback: string) => (absent === undefined ? `$value ?? ${fallback}` : `$value === ${absent} ? ${fallback} : $value`);
-                const isRepeatable = ({ $value }: Captures) => absent === undefined || $value?.type === 'Identifier';
                 return [
                     { messageId: absent === 'undefined' ? 'direct' : 'nullish', from: `Option.getOrUndefined(${option})`, to: absent === 'undefined' ? '$value' : '$value ?? undefined' },
                     { messageId: absent === 'null' ? 'direct' : 'nullish', from: `Option.getOrNull(${option})`, to: absent === 'null' ? '$value' : '$value ?? null' },
                     { messageId: 'presence', from: `Option.isSome(${option})`, to: isPresent },
                     { messageId: 'presence', from: `Option.isNone(${option})`, to: isAbsent },
-                    { messageId: 'fallback', from: `Option.getOrElse(${option}, () => $fallback)`, to: choose('$fallback'), when: isRepeatable },
-                    { messageId: 'fallback', from: `Option.getOrElse(${option}, $read)`, to: choose('$read()'), when: (captures: Captures) => isRepeatable(captures) && captures['$read']?.type === 'Identifier' },
-                    { messageId: 'fallback', from: `Option.getOrElse(${option}, $read)` },
+                    { messageId: 'fallback', from: `Option.getOrElse(${option}, () => $fallback)`, to: choose('$fallback') },
+                    { messageId: 'fallback', from: `Option.getOrElse(${option}, $read)`, to: choose('$read()') },
                 ] as const;
             }),
         ],
+        rewrite: ({ $read }, _program, _node, { to }) => ($read === undefined || $read.type === 'Identifier' ? to : undefined),
     },
 });
 

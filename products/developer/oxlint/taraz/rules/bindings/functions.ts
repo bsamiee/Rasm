@@ -138,8 +138,8 @@ const functions = defineRules(import.meta.url, {
                 const options = flags === undefined ? '' : program.value(flags)?.value;
                 const uses = program.bound(node);
                 const isMatch = (read: Site): boolean => {
-                    const member = Nodes.owner(read, 'MemberExpression', 'object');
-                    return MATCH_OPERATIONS.has(Nodes.key(member) ?? '') && Nodes.call(member) !== undefined;
+                    const { name, call } = Nodes.access(read);
+                    return MATCH_OPERATIONS.has(name) && call !== undefined;
                 };
                 const isConfigured = node.arguments.slice(0, 2).some((argument) => Nodes.unwrap(argument).type === 'Identifier');
                 const isStateless = typeof options === 'string' && !/[gy]/v.test(options) && typeof program.value(pattern)?.value === 'string' && program.isGlobal(node.callee, 'RegExp');

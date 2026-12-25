@@ -14,7 +14,7 @@ const PROTECTED = { ...Object.fromEntries(FORKS.map((name) => [`Effect.${name}(E
 
 const isEffectPipe = (program: Program, stage: ESTree.Node | undefined): boolean => {
     const receiver = Nodes.receiver(stage?.parent, 'pipe');
-    return receiver === undefined || program.is(Nodes.head(program.origin(receiver)), EFFECTS);
+    return receiver === undefined || program.is(program.made(receiver)?.callee, EFFECTS);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -26,23 +26,13 @@ const fibers = defineRules(import.meta.url, {
         messages: { closed: 'Closing the scope immediately after forking can interrupt the fiber before its work runs. Run the work directly or fork in the scope that owns it' },
         uses: { Effect: ['forkScoped'] },
         member: (member, program) => {
-            const call = Nodes.call(member);
-            const curried = Nodes.call(call);
             const applied = program.applied(member);
-            const fork = curried ?? applied?.node;
-            const subject = curried === undefined ? applied?.subject : curried.arguments[0];
-            const options = curried === undefined ? applied?.rest[0] : call?.arguments[0];
-            const isDeferred = ['startImmediately', 'uninterruptible'].every((field) => {
-                const configured = program.property(options, field);
-                const known = program.value(configured);
-                return configured === null || (known !== undefined && (known.value === false || known.value === undefined));
-            });
-            const [read, ...others] = fork === undefined ? [] : program.reads(program.bound(program.result(fork)));
-            const held = others.length === 0 ? (read ?? fork) : fork;
-            const next = held && program.next(held);
+            const fork = applied?.node ?? member;
+            const subject = applied?.subject;
+            const isDeferred = ['startImmediately', 'uninterruptible'].every((field) => program.isOption(applied?.rest[0], field, [undefined, false]));
+            const next = program.next(Nodes.sole(program.reads(program.bound(program.result(fork)))) ?? fork);
             const close = next !== undefined && program.is(next.callee, { Effect: ['as', 'asVoid'] }) ? program.next(next.node) : next;
             return (
-                fork !== undefined &&
                 subject !== undefined &&
                 !Nodes.is('ObjectExpression', 'SpreadElement')(subject) &&
                 !program.isGlobal(subject, 'undefined') &&
@@ -60,17 +50,12 @@ const fibers = defineRules(import.meta.url, {
         member: (member, program) => {
             const applied = program.applied(member);
             const fork = applied?.subject === undefined ? undefined : program.next(applied.node);
-            const callee = program.origin(fork?.callee);
-            const operation = Nodes.head(callee);
-            const options = (Nodes.as(callee, 'CallExpression')?.arguments ?? fork?.rest)?.[program.is(operation, { Effect: ['forkIn'] }) ? 1 : 0];
-            const start = program.property(options, 'startImmediately');
-            const isDeferred = start === null || Nodes.isLiteral(start, false) || program.isGlobal(start, 'undefined');
+            const options = fork?.rest[program.is(fork.callee, { Effect: ['forkIn'] }) ? 1 : 0];
             return (
                 fork !== undefined &&
-                operation !== undefined &&
-                program.is(operation, { Effect: [...FORKS, 'forkIn'] }) &&
-                isDeferred &&
-                program.property(options, 'uninterruptible') === null && { node: fork.node, messageId: 'late', data: { name: program.text(operation) }, to: Edits.rewrite(program, fork.node, PROTECTED) }
+                program.is(fork.callee, { Effect: [...FORKS, 'forkIn'] }) &&
+                program.isOption(options, 'startImmediately', [undefined, false]) &&
+                program.property(options, 'uninterruptible') === null && { node: fork.node, messageId: 'late', data: { name: program.text(fork.callee) }, to: Edits.rewrite(program, fork.node, PROTECTED) }
             );
         },
     },

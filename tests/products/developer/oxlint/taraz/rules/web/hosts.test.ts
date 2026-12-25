@@ -59,6 +59,7 @@ testRule('no-undetached-listener', {
         { name: 'ignores a removal from another emitter', code: `widget.off('focus', () => true);` },
     ],
     invalid: [
+        { name: 'reports a listener whose cleanup removes another parameter', code: `const swap = (first, second) => { window.addEventListener('x', first); window.removeEventListener('x', second); };`, errors: [{ messageId: 'attached', line: 1 }] },
         {
             name: 'reports undetached process.on inside a function and newly allocated removal callbacks on process or window',
             code: `const a = () => {\nprocess.on('exit', stop); };\nprocess.off('x', () => stop());\nwindow.removeEventListener('blur', () => refresh());`,

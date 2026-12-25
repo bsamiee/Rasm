@@ -132,7 +132,8 @@ const Templates = {
     global: (pattern: Syntax): string | undefined => name(pattern) ?? (name(read(pattern, 'object')) === 'globalThis' ? name(read(pattern, 'property')) : undefined),
     root: (text: string): string => {
         const syntax = Templates.parse(text);
-        return Templates.member(syntax)?.join('.') ?? syntax.type;
+        const owner = read(read(syntax, 'callee'), 'object');
+        return Templates.member(syntax)?.join('.') ?? `globalThis.${isSyntax(owner) ? Templates.global(owner) : ''}`;
     },
     match: (program: Program, text: string, node: ESTree.Node): Captures | undefined => matchers.getOrInsertComputed(text, () => compile(Templates.parse(text)))(program, node, {}),
     render: (text: string, replace: (node: Syntax, parent: Syntax | null, slot: string | undefined) => Piece | undefined): string => {

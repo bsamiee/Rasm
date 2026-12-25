@@ -28,9 +28,9 @@ const text = (program: Program, node: Site): string => {
 
 const paths = (program: Program, input: ESTree.Node): readonly ESTree.Node[] =>
     program.uses(input).flatMap((use) => {
-        const member = Nodes.owner(use, 'MemberExpression', 'object');
+        const { member } = Nodes.access(use);
         const call = Nodes.call(use);
-        const method = call === undefined ? undefined : program.builtin(use);
+        const method = call && program.builtin(use);
         const name = method?.name.replace(/Sync$/v, '') ?? '';
         const isFile = method !== undefined && name !== 'glob' && (name in fs.promises || FS_ONLY.has(method.name)) && typeof Object.getOwnPropertyDescriptor(method.source === 'fs' ? fs : fs.promises, method.name)?.value === 'function';
         return member === undefined ? (call?.arguments.slice(0, isFile ? 1 + Number(DESTINATIONS.has(name)) : 0) ?? []) : paths(program, member);
@@ -41,7 +41,7 @@ const paths = (program: Program, input: ESTree.Node): readonly ESTree.Node[] =>
 const isModuleUrl = (program: Program, node: ESTree.Node | undefined): boolean => node !== undefined && Templates.match(program, 'import.meta.url', node) !== undefined;
 
 const isUnchanged = (use: ESTree.Node): boolean => {
-    const member = Nodes.owner(use, 'MemberExpression', 'object');
+    const { member } = Nodes.access(use);
     const isWritten = Nodes.owner(member, 'AssignmentExpression', 'left') !== undefined;
     return Nodes.constant(use.parent)?.id.type === 'Identifier' || (member !== undefined && !isWritten) || Nodes.is('TSNonNullExpression', 'TSSatisfiesExpression', 'TSAsExpression')(use.parent);
 };
@@ -64,11 +64,7 @@ const isPathname = (program: Program, argument: ESTree.Node): boolean => {
     const method = Nodes.as(strip?.callee, 'MemberExpression');
     const [from, to] = (strip?.arguments ?? []).map((held) => program.value(held)?.value);
     const source = program.origin(method?.object);
-    const strips = new Map([
-        ['slice', from === filePrefix.length],
-        ['substring', from === filePrefix.length],
-        ['replace', from === filePrefix && to === ''],
-    ]).get(Nodes.key(method) ?? '');
+    const strips = { slice: from === filePrefix.length, substring: from === filePrefix.length, replace: from === filePrefix && to === '' }[Nodes.key(method) ?? ''];
     return fileUrl(program, argument, { isLocal: true }) !== undefined || (strips === true && (isModuleUrl(program, source) || fileUrl(program, source, { isLocal: true, key: 'href' }) !== undefined));
 };
 
@@ -92,8 +88,8 @@ const platform = defineRules(import.meta.url, {
             const single = Nodes.owner(service, 'YieldExpression', 'argument');
             const list = Nodes.owner(service, 'ArrayExpression', 'elements');
             const declarator = Nodes.closest(service, Nodes.is('VariableDeclarator'));
-            const using = Nodes.owner(service, 'MemberExpression', 'object');
-            const callback = Nodes.key(using) === 'use' ? Nodes.call(using)?.arguments[0] : undefined;
+            const { name: method, call } = Nodes.access(service);
+            const callback = method === 'use' ? call?.arguments[0] : undefined;
             const patterns: readonly Site[] = [
                 single !== undefined && declarator?.init === single ? declarator.id : undefined,
                 declarator?.init?.type === 'YieldExpression' ? Nodes.as(declarator.id, 'ArrayPattern')?.elements.find((_, position) => list?.elements[position] === service) : undefined,
@@ -130,8 +126,8 @@ const platform = defineRules(import.meta.url, {
                 program.uses(parent).map((use) => {
                     const template = Nodes.owner(use, 'TemplateLiteral', 'expressions');
                     const sum = Nodes.owner(use, 'BinaryExpression', 'left');
-                    const member = Nodes.owner(Nodes.owner(use, 'ArrayExpression', 'elements'), 'MemberExpression', 'object');
-                    const call = Nodes.key(member) === 'join' ? Nodes.call(member) : undefined;
+                    const joined = Nodes.access(Nodes.owner(use, 'ArrayExpression', 'elements'));
+                    const call = joined.name === 'join' ? joined.call : undefined;
                     const isTemplate = template?.quasis.find(({ range }) => range[0] >= use.range[1])?.value.raw.startsWith('/') === true && !template.quasis.some(({ value }) => PATTERN.test(value.raw));
                     const isSum = sum?.operator === '+' && text(program, sum.right).startsWith('/');
                     const isJoin = text(program, call?.arguments[0]) === '/';

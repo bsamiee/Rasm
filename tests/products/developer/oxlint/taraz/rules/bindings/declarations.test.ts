@@ -32,6 +32,7 @@ testRule('binding-case', {
 
 testRule('no-aliased-binding', {
     valid: [
+        { name: 'ignores a constant that names itself', code: `const limit = limit; export const size = limit + 1;` },
         { name: 'accepts renaming an import named by a reserved word', code: `import { delete as remove } from 'x'; export { remove };` },
         { name: 'accepts naming a key that is no identifier', code: `const { 'data-id': id } = node; export { id };` },
         { name: 'allows disambiguating colliding imports', code: `import { join } from 'a'; import { join as joinText } from 'b'; export { join, joinText };` },

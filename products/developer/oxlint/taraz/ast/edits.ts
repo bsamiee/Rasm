@@ -81,7 +81,7 @@ const importing = (program: Program, site: ESTree.Node, { replaced, kept, module
     const root = held.get('');
     const names = new Map([...modules].map((module) => [module, held.get(module) ?? (root === undefined ? module : `${root}.${module}`)] as const));
     const missing = root === undefined ? [...modules].filter((module) => !held.has(module)) : [];
-    const isFree = missing.every((module) => !program.binds(site, module) && program.globals(new Set([module])).length === 0);
+    const isFree = missing.every((module) => !program.binds(site, module) && program.globals(new Set([module])).every(({ node }) => node.type !== 'Identifier'));
     const unused = new Set(rows.filter(({ variable: { name, references } }) => references.length > 0 && !names.values().toArray().includes(name) && references.every(({ identifier }) => Nodes.contains(replaced, identifier) && !kept.some((piece) => Nodes.contains(piece, identifier)))).map(({ specifier }) => specifier));
     const listed = (declaration: ESTree.ImportDeclaration) => declaration.specifiers.filter((specifier) => specifier.type === 'ImportSpecifier');
     const declarations = [...new Set(rows.map(({ declaration }) => declaration))];
@@ -139,8 +139,10 @@ const Edits = {
         const opened = Nodes.closest(site, Nodes.is('ExpressionStatement'))?.range[0];
         const continues = opened === site.range[0] && ![undefined, ';', '{', '}'].includes(program.source.getTokenBefore(site)?.value) && CONTINUATIONS.test(continued);
         const isAmbiguous = continues || (opened === range[0] && BLOCK_STARTS.test(continued));
+        const written: readonly string[] = template.match(/\$\w+/gv) ?? [];
+        const repeats = Object.entries(captures).some(([label, held]) => written.indexOf(label) !== written.lastIndexOf(label) && !['Identifier', 'Literal'].includes(held.type));
         const losesType = program.all(site, isTyped, (child) => !kept.some((piece) => Nodes.contains(piece, child))).some((held) => Nodes.contains({ range }, held));
-        return plan === undefined || isAmbiguous || losesType ? undefined : [...plan.edits, { range, text: wrap(continued) }];
+        return plan === undefined || isAmbiguous || losesType || repeats ? undefined : [...plan.edits, { range, text: wrap(continued) }];
     },
     rewrite: (program: Program, node: ESTree.Node | undefined, rows: Readonly<Record<string, string>>): readonly Fix[] | undefined =>
         node === undefined

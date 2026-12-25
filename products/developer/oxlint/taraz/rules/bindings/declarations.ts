@@ -31,7 +31,7 @@ const isAmbient = (node: ESTree.Node | undefined): node is ESTree.Node & { reado
 const isShape = Nodes.is('TSTypeLiteral', 'TSFunctionType', 'TSConstructorType', 'TSUnionType', 'TSIntersectionType', 'TSTupleType', 'TSArrayType', 'TSMappedType', 'TSTemplateLiteralType');
 const isBindable = (name: string): boolean => isIdentifierName(name) && !isKeyword(name) && !isStrictBindReservedWord(name, true);
 const isShorthand = ({ parent }: ESTree.Node): boolean => Nodes.as(parent?.type === 'AssignmentPattern' ? parent.parent : parent, 'Property')?.shorthand === true;
-const isUntyped = (id: ESTree.BindingPattern): boolean => (id.typeAnnotation ?? null) === null;
+const isUntyped = (id: ESTree.BindingPattern): boolean => Nodes.annotation(id) === undefined;
 
 // --- [NAMES]
 
@@ -55,25 +55,41 @@ const canRename = (program: Program, variable: Variable | undefined, name: strin
             ((declared.parent.type !== 'ImportSpecifier' || Nodes.name(declared.parent.imported) !== name) && [declared.parent, declared.parent.parent].every((holder) => holder?.type !== 'Property' || Nodes.key(holder) !== name)),
     );
 
+const miscased = (program: Program, variable: Variable) => {
+    const {
+        name,
+        defs: [definition],
+        identifiers: [node],
+    } = variable;
+    const bare = name.replaceAll(/^_+|(?<!_)_+$/gv, '');
+    const { kind, casing, patterns } = KINDS.find(({ holds }) => holds(variable)) ?? LOCAL;
+    const isCased = bare === '' || name.includes('$') || patterns.some((pattern) => pattern.test(bare));
+    const isGiven = () => definition === undefined || definition.type === 'ImportBinding' || isAmbient(definition.node) || Nodes.closest(definition.node, isAmbient) !== undefined || [...variable.identifiers, ...program.reads(variable)].some(isShorthand);
+    const renamed = (declared: ESTree.Node): readonly Fix[] | undefined => {
+        const words = bare.split('_').filter((word) => word !== '');
+        const cased = words.map((word) => (word === word.toUpperCase() ? word.toLowerCase() : word)).map((word, position) => (position === 0 && kind !== 'type' ? word : `${word.charAt(0).toUpperCase()}${word.slice(1)}`));
+        const text = name.replace(bare, cased.join(''));
+        return !Exports.of(program).has(definition?.node) && canRename(program, variable, text) ? [{ range: [declared.range[0], declared.range[0] + name.length], text }, ...Edits.rename(program, variable, text)] : undefined;
+    };
+    return !isCased && node !== undefined && !isGiven() && { node, messageId: 'cased' as const, data: { name, kind, casing }, to: renamed(node) };
+};
+
 // --- [ALIASES]
 
 const aliased = (node: ESTree.Node, name: string, alias: string, to?: readonly Fix[]) => ({ node, messageId: 'aliased' as const, data: { name, alias }, to });
 
-const replaced = (program: Program, declaration: ESTree.Node, variable: Variable | undefined, declared: Fix, name: string): readonly Fix[] | undefined =>
-    variable === undefined || program.reads(variable).some(({ parent }) => parent?.type === 'ExportSpecifier') || declaration.parent?.type === 'ExportNamedDeclaration' ? undefined : [declared, ...Edits.rename(program, variable, name)];
+const replaced = (program: Program, declaration: ESTree.Node, id: ESTree.Node, name: string, declared = Edits.remove(program, declaration)): readonly Fix[] | undefined => {
+    const variable = program.variable(id);
+    return variable === undefined || program.reads(variable).some(({ parent }) => parent?.type === 'ExportSpecifier') || declaration.parent?.type === 'ExportNamedDeclaration' ? undefined : [declared, ...Edits.rename(program, variable, name)];
+};
 
-const removed = (program: Program, declaration: ESTree.Node, id: ESTree.Node, name: string): readonly Fix[] | undefined => replaced(program, declaration, program.variable(id), Edits.remove(program, declaration), name);
+const inlined = (program: Program, { id, parent }: ESTree.VariableDeclarator, name: string): readonly Fix[] | undefined => (parent.type === 'VariableDeclaration' && parent.declarations.length === 1 ? replaced(program, parent, id, name) : undefined);
 
-const inlined = (program: Program, { id, parent }: ESTree.VariableDeclarator, name: string): readonly Fix[] | undefined => (parent.type === 'VariableDeclaration' && parent.declarations.length === 1 ? removed(program, parent, id, name) : undefined);
+const canReplace = (program: Program, id: ESTree.Node, name: ESTree.Node): boolean => program.variable(id) !== program.variable(name) && program.reads(id).every((read) => program.fits(name, read));
 
 const rootName = (name: ESTree.TSTypeName): ESTree.IdentifierReference | undefined => {
     const root = name.type === 'TSQualifiedName' ? rootName(name.left) : name;
     return root?.type === 'Identifier' ? root : undefined;
-};
-
-const canRead = (program: Program, root: ESTree.IdentifierReference, variable: Variable | undefined): boolean => {
-    const owner = program.variable(root);
-    return variable?.defs.length === 1 && variable !== owner && variable.references.every(({ from, init }) => init || program.lookup(from, root.name) === owner);
 };
 
 const unparenthesized = (type: ESTree.TSType): ESTree.TSType => (type.type === 'TSParenthesizedType' ? unparenthesized(type.typeAnnotation) : type);
@@ -82,17 +98,15 @@ const unparenthesized = (type: ESTree.TSType): ESTree.TSType => (type.type === '
 
 const unread = (program: Program, node: ESTree.Node, kind: 'expression' | 'type' | 'value', isHot = false) => {
     const [variable] = program.source.getDeclaredVariables(node);
-    const [read, ...others] = program.reads(variable);
-    const isPlaced = (reader: ESTree.Node): boolean => program.references(node).every(({ resolved, identifier }) => (resolved === null ? !program.binds(reader, identifier.name) : resolved.identifiers.some((declared) => Nodes.contains(node, declared)) || program.lookup(reader, identifier.name) === resolved));
-    const isEligible = variable?.defs.length === 1 && read !== undefined && others.length === 0 && !Nodes.contains(node, read) && !Exports.of(program).has(node) && !Exports.of(program).values.has(read);
-    const isQueried = isEligible && kind === 'value' && Nodes.closest(read, Nodes.is('TSTypeQuery')) !== undefined;
-    const isHeld =
-        isEligible &&
-        ((kind === 'type' && !(Nodes.owner(read, 'TSTypeReference', 'typeName') !== undefined && isPlaced(read))) ||
-            (kind === 'value' && Nodes.enclosing(read, (call) => TABLE_RUNNERS.has(Nodes.key(call.callee) ?? '') && call.arguments.some((argument) => Nodes.contains(argument, read))) !== undefined) ||
-            (isHot && (isQueried || Nodes.closest(read, Nodes.isCallable) !== undefined || Nodes.closest(read, isLoop) !== undefined)));
+    const only = Nodes.sole(program.reads(variable));
+    const exported = Exports.of(program);
+    const read = variable?.defs.length === 1 && only !== undefined && !Nodes.contains(node, only) && !exported.has(node) && !exported.values.has(only) ? only : undefined;
+    const isQueried = read !== undefined && kind === 'value' && Nodes.closest(read, Nodes.is('TSTypeQuery')) !== undefined;
+    const isTabled = (reader: ESTree.Node) => Nodes.enclosing(reader, (call) => TABLE_RUNNERS.has(Nodes.key(call.callee) ?? '') && call.arguments.some((argument) => Nodes.contains(argument, reader))) !== undefined;
+    const isRepeated = (reader: ESTree.Node) => isQueried || Nodes.closest(reader, Nodes.isCallable) !== undefined || Nodes.closest(reader, isLoop) !== undefined;
+    const stays = { expression: () => false, type: (reader: ESTree.Node) => Nodes.owner(reader, 'TSTypeReference', 'typeName') === undefined || !program.fits(node, reader), value: isTabled }[kind];
     const isText = node.type === 'VariableDeclarator' && isUntyped(node.id) && (node.init?.type === 'Literal' || (node.init?.type === 'TemplateLiteral' && node.init.expressions.length === 0));
-    return isEligible && !isHeld && { node: variable.identifiers[0] ?? node, messageId: 'singleUse' as const, data: { name: variable.name, kind }, to: kind === 'value' && !isQueried && isText ? Edits.inline(program, node, read) : undefined };
+    return variable !== undefined && read !== undefined && !stays(read) && !(isHot && isRepeated(read)) && { node: variable.identifiers[0] ?? node, messageId: 'singleUse' as const, data: { name: variable.name, kind }, to: kind === 'value' && !isQueried && isText ? Edits.inline(program, node, read) : undefined };
 };
 
 const isTest = (node: ESTree.Node): boolean =>
@@ -114,36 +128,7 @@ const declarations = defineRules(import.meta.url, {
         type: 'suggestion',
         description: 'Report a declared name off the casing its kind takes: PascalCase types, camelCase or PascalCase values, and UPPER_SNAKE_CASE module constants',
         messages: { cased: { fix: '`{{name}}` names a {{kind}}, write it in {{casing}}' } },
-        check: {
-            Program: (_, program) =>
-                program.source.scopeManager.scopes.flatMap(({ variables }) =>
-                    variables.map((variable) => {
-                        const {
-                            name,
-                            defs: [definition],
-                            identifiers: [node],
-                        } = variable;
-                        const bare = name.replaceAll(/^_+|(?<!_)_+$/gv, '');
-                        const { kind, casing, patterns } = KINDS.find(({ holds }) => holds(variable)) ?? LOCAL;
-                        const isGiven = definition === undefined || definition.type === 'ImportBinding' || isAmbient(definition.node) || Nodes.closest(definition.node, isAmbient) !== undefined || bare === '' || name.includes('$') || [...variable.identifiers, ...program.reads(variable)].some(isShorthand);
-                        const words = bare.split('_').filter((word) => word !== '');
-                        const target = name.replace(
-                            bare,
-                            words
-                                .map((word) => (word === word.toUpperCase() ? word.toLowerCase() : word))
-                                .map((word, position) => (position === 0 && kind !== 'type' ? word : `${word.charAt(0).toUpperCase()}${word.slice(1)}`))
-                                .join(''),
-                        );
-                        const isPrivate = () => !Exports.of(program).has(definition?.node) && program.reads(variable).every(({ parent }) => parent?.type !== 'ExportSpecifier') && canRename(program, variable, target);
-                        return (
-                            node !== undefined && !isGiven && !patterns.some((pattern) => pattern.test(bare)) && { node, messageId: 'cased', data: { name, kind, casing }, to: isPrivate() ? [{ range: [node.range[0], node.range[0] + name.length], text: target }, ...Edits.rename(program, variable, target)] : undefined }
-                        );
-                    }),
-                ),
-            AccessorProperty: privateCase,
-            MethodDefinition: privateCase,
-            PropertyDefinition: privateCase,
-        },
+        check: { Program: (_, program) => program.source.scopeManager.scopes.flatMap(({ variables }) => variables.map((variable) => miscased(program, variable))), AccessorProperty: privateCase, MethodDefinition: privateCase, PropertyDefinition: privateCase },
     },
     'no-aliased-binding': {
         type: 'suggestion',
@@ -157,13 +142,13 @@ const declarations = defineRules(import.meta.url, {
                 const { type, node: holder } = program.definition(variable?.scope.set.get(name)) ?? {};
                 const declaration = Nodes.as(holder?.parent, 'VariableDeclaration') ?? holder;
                 const isLocal = type !== undefined && type !== 'ImportBinding' && !isAmbient(declaration) && declaration?.parent?.type !== 'ExportNamedDeclaration' && !Exports.of(program).has(holder);
-                return [isLocal && { node, messageId: 'collision', data: { name, alias } }, !isLocal && canRename(program, variable, name) && aliased(node, name, alias, replaced(program, node, variable, { range: [node.imported.range[0], node.range[1]], text: name }, name))];
+                return [isLocal && { node, messageId: 'collision', data: { name, alias } }, !isLocal && canRename(program, variable, name) && aliased(node, name, alias, replaced(program, node, node.local, name, { range: [node.imported.range[0], node.range[1]], text: name }))];
             },
             TSImportEqualsDeclaration: (node, program) => {
                 const { id, moduleReference } = node;
                 const target = moduleReference.type === 'TSExternalModuleReference' ? undefined : rootName(moduleReference);
                 const name = program.text(moduleReference);
-                return target !== undefined && canRead(program, target, program.variable(id)) && aliased(node, name, id.name, removed(program, node, id, name));
+                return target !== undefined && program.variable(id)?.defs.length === 1 && canReplace(program, id, target) && aliased(node, name, id.name, replaced(program, node, id, name));
             },
             TSTypeAliasDeclaration: (node, program) => {
                 const { id, typeAnnotation, typeParameters } = node;
@@ -175,7 +160,7 @@ const declarations = defineRules(import.meta.url, {
                 const passes = parameters.map((parameter) => program.text(parameter)).join() === (reference?.typeArguments?.params ?? []).map((argument) => program.text(unparenthesized(argument))).join() && parameters.every(({ name }) => name.name !== target?.name);
                 const variable = isNamed && passes ? program.lookup(node, id.name) : undefined;
                 const name = program.text(type);
-                return variable !== undefined && (target === undefined ? variable.defs.length === 1 : canRead(program, target, variable)) && aliased(node, name, id.name, typeParameters === null ? replaced(program, node, variable, Edits.remove(program, node), name) : undefined);
+                return variable?.defs.length === 1 && (target === undefined || canReplace(program, id, target)) && aliased(node, name, id.name, typeParameters === null ? replaced(program, node, id, name) : undefined);
             },
             ExportSpecifier: (node, program) => {
                 const name = Nodes.name(node.local);
@@ -190,7 +175,7 @@ const declarations = defineRules(import.meta.url, {
                 const variable = local !== undefined && local.name !== name && (!CAMEL.test(local.name) || CAMEL.test(name)) ? program.variable(local) : undefined;
                 const isOmitted = variable?.references.every((reference) => !reference.isRead()) === true && node.parent.properties.at(-1)?.type === 'RestElement';
                 const text = given === undefined ? name : `${name} = ${program.text(given.right)}`;
-                return local !== undefined && !isOmitted && canRename(program, variable, name) && aliased(node, name, local.name, replaced(program, node, variable, { range: node.range, text }, name));
+                return local !== undefined && !isOmitted && canRename(program, variable, name) && aliased(node, name, local.name, replaced(program, node, local, name, { range: node.range, text }));
             },
             'VariableDeclaration[kind="const"] > VariableDeclarator[init.type="Identifier"]': (node: ESTree.VariableDeclarator & { readonly init: ESTree.IdentifierReference }, program) => {
                 const {
@@ -201,21 +186,19 @@ const declarations = defineRules(import.meta.url, {
                 const variable = program.variable(init);
                 const { type, node: owner } = program.definition(variable) ?? {};
                 const isStable = type !== undefined && (type !== 'ImportBinding' || owner?.type === 'ImportNamespaceSpecifier') && program.isFixed(variable);
-                return id.type === 'Identifier' && isUntyped(id) && isStable && program.reads(id).every((reader) => program.lookup(reader, name) === variable) && aliased(node, name, id.name, inlined(program, node, name));
+                return id.type === 'Identifier' && isUntyped(id) && isStable && canReplace(program, id, init) && aliased(node, name, id.name, inlined(program, node, name));
             },
             'VariableDeclaration[kind="const"] > VariableDeclarator[init.type="MemberExpression"]': (node: ESTree.VariableDeclarator & { readonly init: ESTree.MemberExpression }, program) => {
                 const { id, init } = node;
-                const owner = init.object.type === 'MemberExpression' ? init.object.object : init.object;
-                const binding = owner.type === 'Identifier' ? program.variable(owner) : undefined;
                 const reads = program.reads(id);
                 return (
                     id.type === 'Identifier' &&
                     isUntyped(id) &&
                     node.parent.parent?.type !== 'ExportNamedDeclaration' &&
                     /^effect(?:\/|$)/v.test(program.member(init)?.source ?? '') &&
-                    binding !== undefined &&
                     reads.length > 0 &&
-                    reads.every((read) => program.lookup(read, binding.name) === binding && read.parent?.type !== 'ExportSpecifier' && Nodes.as(read.parent, 'Property')?.shorthand !== true) &&
+                    canReplace(program, id, init) &&
+                    reads.every((read) => read.parent?.type !== 'ExportSpecifier' && Nodes.as(read.parent, 'Property')?.shorthand !== true) &&
                     aliased(node, program.text(init), id.name, inlined(program, node, program.text(init)))
                 );
             },
@@ -228,7 +211,7 @@ const declarations = defineRules(import.meta.url, {
         check: {
             'VariableDeclarator[id.type=/^(Array|Object)Pattern$/u]': (node: ESTree.VariableDeclarator, program) => {
                 const { id, init, parent } = node;
-                const literal = init?.type === 'TSAsExpression' && Nodes.isConst(init.typeAnnotation) ? init.expression : init;
+                const literal = Nodes.literal(init);
                 const fields = (Nodes.as(literal, 'ObjectExpression')?.properties ?? []).map((property) => {
                     const held = property.type === 'Property' && property.kind === 'init' && !property.method ? property : undefined;
                     return [Nodes.key(held), held?.value ?? property] as const;

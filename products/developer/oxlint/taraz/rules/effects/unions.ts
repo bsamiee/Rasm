@@ -1,3 +1,4 @@
+import { isIdentifierName } from '@babel/helper-validator-identifier';
 import type { ESTree } from '@oxlint/plugins';
 import { Nodes, type Site } from '#/ast/nodes';
 import type { Program } from '#/ast/program';
@@ -5,7 +6,6 @@ import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const IDENTIFIER = /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/v;
 const ENUMERATORS = new Set(['entries', 'getOwnPropertyDescriptors', 'getOwnPropertyNames', 'getOwnPropertySymbols', 'keys', 'values']);
 const PARTS = new Set(['members', 'mapMembers', 'discriminants']);
 
@@ -23,7 +23,7 @@ const tagged = (program: Program, element: ESTree.Node | null) => {
     const call = Nodes.as(element, 'CallExpression');
     const [tag, field, ...others] = program.is(call?.callee, { Schema: ['TaggedStruct'] }) ? (call?.arguments ?? []) : [];
     const name = tag?.type === 'Literal' && typeof tag.value === 'string' && tag.value !== '__proto__' && !/^\d+$/v.test(tag.value) ? tag.value : undefined;
-    return tag === undefined || field === undefined || name === undefined || others.length > 0 ? undefined : { name, text: `${IDENTIFIER.test(name) ? name : program.text(tag)}: ${program.text(field)}` };
+    return tag === undefined || field === undefined || name === undefined || others.length > 0 ? undefined : { name, text: `${isIdentifierName(name) ? name : program.text(tag)}: ${program.text(field)}` };
 };
 
 const stated = (type: ESTree.TSType): string | undefined => {
@@ -54,7 +54,7 @@ const unions = defineRules(import.meta.url, {
                 const isAssigned = isObject && name === 'assign' && call !== undefined && call.arguments.length > 1;
                 const isEnumerated = isFirst && ((isObject && ENUMERATORS.has(name)) || (isReflect && name === 'ownKeys'));
                 const isDefined = isFirst && (isObject || isReflect) && name === 'defineProperty' && call.arguments.length === 3;
-                const isWritten = Nodes.owner(Nodes.owner(node, 'MemberExpression', 'object'), 'AssignmentExpression', 'left') !== undefined;
+                const isWritten = Nodes.owner(Nodes.access(node).member, 'AssignmentExpression', 'left') !== undefined;
                 const isOverwritten = isDefined || isWritten || (isAssigned && isFirst && call.arguments.slice(1).some((source) => isFilled(program, source)));
                 return (isOverwritten || (isAssigned && !isFirst) || isSpread || isEnumerated) && { node, messageId: isOverwritten ? 'overwrite' : 'copy' };
             }),

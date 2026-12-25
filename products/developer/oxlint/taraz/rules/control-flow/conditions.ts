@@ -2,7 +2,6 @@ import type { ESTree } from '@oxlint/plugins';
 import { Edits } from '#/ast/edits';
 import { Nodes } from '#/ast/nodes';
 import type { Program } from '#/ast/program';
-import type { Captures } from '#/ast/templates';
 import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -25,15 +24,6 @@ const opposite = (program: Program, test: ESTree.Expression) => {
     const operator = test.type === 'BinaryExpression' ? program.source.getFirstTokenBetween(test.left, test.right, ({ value }) => value === test.operator) : null;
     return operator === null || text === undefined ? undefined : Edits.apply(program, test, [{ range: operator.range, text }]);
 };
-
-const isHeld = ({ $input, $test }: Captures, program: Program, node: ESTree.Node): boolean => {
-    const definition = $test?.type === 'Identifier' ? program.definition($test) : undefined;
-    const isBound = definition !== undefined && definition.type !== 'ImportBinding' && definition.node.range[0] < node.range[0] && program.isFixed($test);
-    const isFresh = !program.is(Nodes.head(node), { Array: ['filter'] }) || ($input !== undefined && program.isArray($input, 'fresh'));
-    return isFresh && (isBound || $test === undefined || ($test.type === 'Literal' && typeof $test.value === 'boolean'));
-};
-
-const areNames = ({ $input, $test }: Captures): boolean => [$input, $test].every((operand) => operand?.type === 'Identifier');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -67,26 +57,26 @@ const conditions = defineRules(import.meta.url, {
         description: 'Report an already-held condition lifted solely to decide whether to run an effect or keep a value',
         messages: { when: { fix: '`{{test}}` already decides whether to run this effect. Choose the effect or `Effect.void` directly' }, ignored: { fix: 'The predicate never reads its input. Choose on its condition directly, preserving evaluation of the input' } },
         templates: [
-            {
-                messageId: 'when',
-                from: 'Effect.when($effect, Effect.succeed($test))',
-                to: '$test ? $effect : Effect.void',
-                when: ({ $effect }, program, node) => {
-                    const { parent } = program.result(node);
-                    return $effect?.type === 'Identifier' && parent?.type === 'YieldExpression' && parent.delegate && parent.parent.type === 'ExpressionStatement';
-                },
-            },
+            { messageId: 'when', from: 'Effect.when($effect, Effect.succeed($test))', to: '$test ? $effect : Effect.void' },
             ...Object.entries({
                 'Array.filter($input, $predicate)': '$test ? $input : []',
                 'Option.filter($input, $predicate)': '$test ? $input : Option.none()',
                 'Option.liftPredicate($input, $predicate)': '$test ? Option.some($input) : Option.none()',
                 'Result.liftPredicate($input, $predicate, $orFail)': undefined,
-            }).flatMap(([from, to]) => {
-                const when = (...held: Parameters<typeof isHeld>): boolean => from.includes('.liftPredicate') || isHeld(...held);
-                const row = (predicate: string) => ({ messageId: 'ignored' as const, from: from.replace('$predicate', predicate), when });
-                return [...['() => $test', 'Function.constant($test)'].map(row).flatMap((lifted) => [...(to === undefined ? [] : [{ ...lifted, to, when: (...held: Parameters<typeof isHeld>) => areNames(held[0]) && when(...held) }]), lifted]), ...['Function.constFalse', 'Function.constTrue'].map(row)];
-            }),
+            }).flatMap(([from, to]) => ['() => $test', 'Function.constant($test)', 'Function.constFalse', 'Function.constTrue'].map((predicate) => ({ messageId: 'ignored' as const, from: from.replace('$predicate', predicate), to }))),
         ],
+        rewrite: ({ $effect, $input, $test }, program, node, { messageId, to }) => {
+            const { parent } = program.result(node);
+            const isRun = $effect?.type === 'Identifier' && parent?.type === 'YieldExpression' && parent.delegate && parent.parent.type === 'ExpressionStatement';
+            const callee = program.made(node)?.callee;
+            const definition = $test?.type === 'Identifier' ? program.definition($test) : undefined;
+            const isBound = definition !== undefined && definition.type !== 'ImportBinding' && definition.node.range[0] < node.range[0] && program.isFixed($test);
+            const isSettled = isBound || $test === undefined || ($test.type === 'Literal' && typeof $test.value === 'boolean');
+            const isFresh = !program.is(callee, { Array: ['filter'] }) || ($input !== undefined && program.isArray($input, 'fresh'));
+            const isMet = messageId === 'when' ? isRun : program.is(callee, { Option: ['liftPredicate'], Result: ['liftPredicate'] }) || (isFresh && isSettled);
+            const text = messageId === 'when' || ($input?.type === 'Identifier' && $test?.type === 'Identifier') ? to : undefined;
+            return isMet ? text : false;
+        },
     },
 });
 

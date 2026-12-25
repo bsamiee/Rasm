@@ -1,6 +1,7 @@
 import { Edits } from '#/ast/edits';
 import { Nodes, type Site } from '#/ast/nodes';
 import type { Program } from '#/ast/program';
+import { recurrence } from '#/ast/recurrence';
 import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -9,7 +10,6 @@ const FOLDS = new Set(['at', 'join', 'reduce']);
 const READS = new Set(['0', 'length']);
 const FOLDED = { 'Effect.map(Stream.runCollect($stream), ($items) => $items.length)': 'Stream.runCount($stream)', 'Effect.map(Stream.runCollect($stream), Array.head)': 'Stream.runHead($stream)', 'Effect.map(Stream.runCollect($stream), Array.last)': 'Stream.runLast($stream)' };
 const PRESERVES_COMPLETION = new Set(['as', 'drop', 'dropRight', 'filter', 'filterMap', 'map', 'rechunk', 'scan']);
-const PERPETUAL = { Schedule: ['forever', 'spaced', 'fixed', 'exponential', 'fibonacci', 'windowed'] };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,10 +17,9 @@ type Completion = 'open' | 'finite' | 'unknown';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const completion = (program: Program, stages: readonly Site[]): Completion =>
-    program.fold<Completion>(stages, 'Stream', 'unknown', ({ name, args, rest, previous }) => {
-        const [first, second, options] = args;
-        const isPerpetual = (policy: Site) => program.is(Nodes.head(program.origin(policy)), PERPETUAL);
+const completion = (program: Program, stream: Site): Completion =>
+    program.fold<Completion>(stream, 'Stream', 'unknown', ({ name, subject, rest: [first, second] }, previous) => {
+        const isPerpetual = (policy: Site) => ['open', 'ineffective'].includes(recurrence(program, policy));
         const open = (): Completion => 'open';
         const finite = (): Completion => 'finite';
         const when = (holds: boolean): Completion => (holds ? previous() : 'unknown');
@@ -32,16 +31,13 @@ const completion = (program: Program, stages: readonly Site[]): Completion =>
             make: finite,
             succeed: finite,
             forever: repeated,
-            repeat: () => (isPerpetual(rest[0]) ? repeated() : when(previous() === 'open')),
-            take: () => when(program.value(rest[0])?.value === Infinity),
-            takeWhile: () => when(Nodes.isLiteral(Nodes.returned(rest[0]), true)),
-            takeUntil: () => when(Nodes.isLiteral(Nodes.returned(rest[0]), false)),
-            range: () => (Number.isFinite(program.value(first)?.value) && program.value(second)?.value === Infinity ? 'open' : 'unknown'),
-            fromSchedule: () => (isPerpetual(first) ? 'open' : 'unknown'),
-            fromEventListener: () => {
-                const once = program.property(options, 'once');
-                return second !== undefined && (once === null || program.value(once)?.value === false) ? 'open' : 'unknown';
-            },
+            repeat: () => (isPerpetual(first) ? repeated() : when(previous() === 'open')),
+            take: () => when(program.value(first)?.value === Infinity),
+            takeWhile: () => when(Nodes.isLiteral(Nodes.returned(first), true)),
+            takeUntil: () => when(Nodes.isLiteral(Nodes.returned(first), false)),
+            range: () => (Number.isFinite(program.value(subject)?.value) && program.value(first)?.value === Infinity ? 'open' : 'unknown'),
+            fromSchedule: () => (isPerpetual(subject) ? 'open' : 'unknown'),
+            fromEventListener: () => (first !== undefined && program.isOption(second, 'once', [undefined, false]) ? 'open' : 'unknown'),
         };
         return (completions[name] ?? (PRESERVES_COMPLETION.has(name) ? previous : undefined))?.() ?? 'unknown';
     });
@@ -59,10 +55,9 @@ const streams = defineRules(import.meta.url, {
         },
         uses: { Stream: ['runCollect'] },
         member: (member, program) => {
-            const collected = program.applied(member)?.node ?? member;
-            const steps = program.steps(collected.parent);
-            const at = steps.indexOf(collected);
-            const isOpen = completion(program, at > 0 ? steps.slice(0, at) : (Nodes.as(collected, 'CallExpression')?.arguments.slice(0, 1) ?? [])) === 'open' && !program.canCancel(collected);
+            const applied = program.applied(member);
+            const collected = applied?.node ?? member;
+            const isOpen = completion(program, applied?.subject) === 'open' && !program.canCancel(collected);
 
             const next = program.next(collected);
             const fold = program.is(next?.callee, { Effect: ['map'] }) ? next?.rest[0] : undefined;

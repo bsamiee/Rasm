@@ -14,11 +14,11 @@ const isBuilt = (program: Program, input: Site, reader: ESTree.Node): boolean =>
     const { type, name, node } = program.definition(input) ?? {};
     const declaration = Nodes.constant(node);
     const origin = declaration?.init;
-    const isConstructed = origin?.type === 'CallExpression' ? program.is(origin.callee, CONSTRUCTORS) : program.is(origin, { Effect: ['void'] });
+    const isConstructed = program.is(origin?.type === 'CallExpression' ? origin.callee : undefined, CONSTRUCTORS) || program.is(origin, { Effect: ['void'] });
     const block = declaration?.parent.parent;
     const enclosing = Nodes.closest(reader, (ancestor): ancestor is typeof ancestor => ancestor.parent === block || !Nodes.isOwn(ancestor));
     const isBefore = declaration?.id.type === 'Identifier' && Nodes.annotation(declaration.id) === undefined && block !== undefined && enclosing?.parent === block && Nodes.isOwn(enclosing) && declaration.range[1] <= enclosing.range[0];
-    const isParameter = type === 'Parameter' && Nodes.isCallable(node) && node.body !== null && Nodes.contains(node.body, reader) && program.isFixed(input) && program.is(Nodes.as(Nodes.annotation(name), 'TSTypeReference')?.typeName, { Effect: ['Effect'] });
+    const isParameter = type === 'Parameter' && Nodes.isCallable(node) && node.body !== null && Nodes.contains(node.body, reader) && program.isFixed(input) && program.is(Nodes.typeName(Nodes.annotation(name)), { Effect: ['Effect'] });
     return (isConstructed && isBefore) || isParameter;
 };
 
@@ -62,7 +62,7 @@ const generators = defineRules(import.meta.url, {
         member: (member, program) => {
             const named = Nodes.call(member);
             const step = Nodes.call(named)?.arguments.at(-1);
-            const operation = Nodes.head(program.origin(step));
+            const operation = program.made(step)?.callee;
             const isNamed = typeof program.value(named?.arguments[0])?.value === 'string';
             return step !== undefined && isNamed && program.is(operation, { Layer: /./v, Stream: /./v }) && !program.is(operation, RETURNS_EFFECT) && { node: step, messageId: 'untraced', data: { step: program.text(step) } };
         },

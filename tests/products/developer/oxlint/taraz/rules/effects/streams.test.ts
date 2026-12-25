@@ -20,6 +20,7 @@ testRule('no-fold-over-run-collect', {
         { name: 'accepts an endless stream raced first by a failure', code: `import { Effect, Stream } from 'effect'; Stream.tick(0).pipe(Stream.runCollect, Effect.raceFirst(Effect.fail('closed')));` },
     ],
     invalid: [
+        { name: 'reports events collected with their option left undefined', code: `import { Stream } from 'effect';\nStream.fromEventListener(target, 'change', { once: undefined }).pipe(Stream.runCollect);`, errors: [{ messageId: 'unbounded', line: 2 }] },
         { name: 'fixes Effect.map reading length over Stream.runCollect to Stream.runCount', code: `import { Effect, Stream } from 'effect';\nEffect.map(Stream.runCollect(s), (rows) => rows.length);`, output: `import { Stream } from 'effect';\nStream.runCount(s);`, errors: [{ messageId: 'folded', line: 2 }] },
         { name: 'reports folding Stream.runCollect with Array.join without autofixing', code: `import { Array, Effect, Stream } from 'effect';\ns.pipe(Stream.runCollect, Effect.map(Array.join('')));`, errors: [{ messageId: 'folded', line: 2 }] },
         {

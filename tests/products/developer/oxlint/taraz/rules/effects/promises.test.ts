@@ -30,6 +30,7 @@ testRule('require-abort-signal', {
         { name: 'accepts a signal combined with another', code: `import { Effect } from 'effect'; Effect.promise((signal) => fetch('https://example.test', { signal: AbortSignal.any([external, signal]) })).pipe(Effect.timeout('2 seconds'));` },
         { name: 'accepts options built from the signal', code: `import { Effect } from 'effect'; Effect.promise((signal) => fetch('https://example.test', configured(signal))).pipe(Effect.timeout('2 seconds'));` },
         { name: 'accepts a signal held under another name', code: `import { Effect } from 'effect'; Effect.promise((signal) => { observe(signal); const requestSignal = signal; return fetch('https://example.test', { signal: requestSignal }); }).pipe(Effect.timeout(100));` },
+        { name: 'accepts a request beside a callback the caller supplies', code: `import { Effect } from 'effect'; const load = (read) => { fetch('https://example.test'); return Effect.tryPromise(read); };` },
         { name: 'accepts a request built outside the module', code: `import { Effect } from 'effect'; Effect.promise(() => fetch(request));` },
         { name: 'accepts an external signal without a timeout', code: `import { Effect } from 'effect'; Effect.promise(() => fetch(request, { signal: external }));` },
         { name: 'ignores a fetch method of another object', code: `import { Effect } from 'effect'; Effect.promise(() => deferredContainer.fetch('https://example.test'));` },

@@ -17,15 +17,16 @@ const signalOf = (program: Program, options: Site): ReturnType<Program['property
     return known !== undefined && known.value === undefined ? null : signal;
 };
 
-const requested = (program: Program, input: Site, seen: ReadonlySet<ESTree.Node> = new Set()): ReturnType<typeof signalOf> => {
-    const origin = program.origin(input);
-    const type = program.annotation(origin);
-    const request = origin?.type === 'NewExpression' && !seen.has(origin) && program.isGlobal(program.origin(origin.callee), 'Request') ? origin : undefined;
-    const isUrl = origin?.type === 'TemplateLiteral' || typeof program.value(origin)?.value === 'string' || type?.type === 'TSStringKeyword' || (type?.type === 'TSTypeReference' && program.isUrl(type.typeName)) || program.urlInput(origin) !== undefined;
-    const own = request && signalOf(program, request.arguments[1]);
-    const inherited = own === null && request !== undefined ? requested(program, request.arguments[0], new Set([...seen, request])) : own;
-    return isUrl ? null : inherited;
-};
+const requested = (program: Program, input: Site): ReturnType<typeof signalOf> =>
+    Nodes.acyclic<ReturnType<typeof signalOf>>(undefined, (given, again) => {
+        const origin = program.origin(given);
+        const type = program.annotation(origin);
+        const request = origin?.type === 'NewExpression' && program.isGlobal(program.origin(origin.callee), 'Request') ? origin : undefined;
+        const isUrl = origin?.type === 'TemplateLiteral' || typeof program.value(origin)?.value === 'string' || type?.type === 'TSStringKeyword' || (type?.type === 'TSTypeReference' && program.isUrl(type.typeName)) || program.urlInput(origin) !== undefined;
+        const own = request && signalOf(program, request.arguments[1]);
+        const inherited = own === null ? again(request?.arguments[0]) : own;
+        return isUrl ? null : inherited;
+    })(input);
 
 const supplied = (program: Program, node: Site): ESTree.Node | undefined => {
     const origin = program.origin(node);
@@ -78,10 +79,7 @@ const promises = defineRules(import.meta.url, {
         member: (member, program) => {
             const bridge = Nodes.call(member);
             const slot = bridge?.arguments[0];
-            const evaluate = program.origin(slot);
-            const callback = Nodes.isCallable(evaluate) || evaluate?.type === 'Identifier' ? evaluate : program.origin(program.property(slot, 'try'));
-            const held = callback?.type === 'Identifier' ? program.definition(callback)?.node : callback;
-            const evaluator = Nodes.isCallable(held) ? held : undefined;
+            const evaluator = program.callable(slot) ?? program.callable(program.property(slot, 'try'));
             const isCancellable = bridge !== undefined && program.canCancel(bridge);
             const parameter = evaluator?.params.find((param) => param.type !== 'Identifier' || param.name !== 'this');
             const given = parameter?.type === 'RestElement' ? parameter.argument : parameter;
