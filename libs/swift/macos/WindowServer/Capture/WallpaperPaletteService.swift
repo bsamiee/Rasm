@@ -44,19 +44,19 @@ internal import Tagged
             currentInstant: { .now },
             read: { display throws(WindowServerError) in
                 let pictured: ImagePalette? =
-                    switch await Self.stillPicture(on: display) {
-                    case let file?:
+                    switch await Self.picture(on: display) {
+                    case let file? where Self.isStill(file):
                         switch await Result(catching: { () async throws(RenderingError) in try await ImagePalette.extract(from: .file(file), count: swatchCount, queue: capture.imagingQueue) }) {
                         case .success(let palette): palette
                         case .failure: nil
                         }
-                    case nil: nil
+                    case .some, nil: nil
                     }
                 switch (pictured, Permission.screenCapture.missing) {
                 case (let palette?, _): return (nil, palette)
                 case (nil, let missing?): throw WindowServerError.privacy(missing)
                 case (nil, nil):
-                    let shot = try await capture.captureWallpaper(over: display?.bounds)
+                    let shot = try await capture.captureWallpaper(over: display?.bounds ?? Display.ID.main.bounds)
                     let palette: ImagePalette? =
                         switch shot {
                         case let shot?:
@@ -68,12 +68,12 @@ internal import Tagged
             })
     }
 
-    @MainActor private static func stillPicture(on display: Display?) -> URL? {
+    @MainActor private static func picture(on display: Display?) -> URL? {
         let screen = display.map(\.id.screen) ?? NSScreen.screens.first
-        return screen.flatMap(NSWorkspace.shared.desktopImageURL(for:)).flatMap { file in
-            CGImageSourceCreateWithURL(file as CFURL, nil).flatMap { source in CGImageSourceGetCount(source) == 1 ? file : nil }
-        }
+        return screen.flatMap(NSWorkspace.shared.desktopImageURL(for:))
     }
+
+    private static func isStill(_ file: URL) -> Bool { CGImageSourceCreateWithURL(file as CFURL, nil).map(CGImageSourceGetCount) == 1 }
 
     @concurrent public func palette(on display: Display? = nil, maximumAge: Duration = .seconds(5)) async throws(WindowServerError) -> ImagePalette? {
         let now = currentInstant()
