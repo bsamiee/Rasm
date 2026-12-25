@@ -62,10 +62,12 @@ it.effect.prop(
         tick(0);
         const seen = Array.makeBy(160, (frame) => {
             const now = (frame + 1) / 8;
-            const come = arrivals.filter(({ at }) => at <= now).map(({ second }) => second);
-            supply([...past, ...come]);
+            const come = arrivals.filter(({ at }) => at <= now);
+            come.filter(({ at }) => at > now - 1 / 8)
+                .slice(0, 1)
+                .forEach(() => supply([...past, ...come.map(({ second }) => second)]));
             tick(now);
-            return { at: present(), newest: come.at(-1) ?? 0 };
+            return { at: present(), newest: come.at(-1)?.second ?? 0 };
         });
         const strides = Array.zipWith(seen, seen.slice(1), (before, after) => after.at - before.at);
         const last = Array.lastNonEmpty(seen);
