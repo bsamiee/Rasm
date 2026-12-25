@@ -73,6 +73,8 @@
 
         [part~='initials'] { translate: calc(var(--covered-side, 0) * -0.5 * var(--inline-direction, 1) * (var(--avatar-overlap, 0px) + var(--avatar-gap, 0px))); }
 
+        &[part~='remaining'] [part~='initials'] { font-size: 0.8em; }
+
         [part~='picture'] { position: absolute; inset: 0; print-color-adjust: exact; background: none center / cover no-repeat; }
 
         > [part~='presence'] {
@@ -179,7 +181,7 @@
 
         li:not(:first-child) { margin-block-start: calc(0.4 * var(--prose-flow, 0.7lh)); }
 
-        li:has(> input) { list-style-type: ''; > input { float: inline-start; margin-inline-start: -1.5em; } > input + * { margin-block-start: 0; } }
+        li:has(> input) { list-style-type: ''; > input { float: inline-start; inline-size: 1em; block-size: 1em; margin-block: calc((1lh - 1em) / 2) 0; margin-inline: -1.5em 0; } > input + * { margin-block-start: 0; } }
 
         blockquote { padding-inline-start: 1em; color: var(--color-secondary); border-inline-start: 0.2em solid var(--color-separator-strong); }
 

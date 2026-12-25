@@ -68,7 +68,9 @@ const drawPeople = <Msg>(h: Localized<Msg>, { label, people, total = people.leng
         .attrs({ role: 'list', 'aria-label': label })
         .children(
             people.map((person, index) => drawPerson(h, person, 'li', false).key(`${index}`)),
-            hiddenCount > 0 ? decorate(h.li.key('remaining'), 'avatar').children(h.span.attrs({ part: 'portrait', role: 'img', 'aria-label': text.formatRemaining(hiddenCount) }).children(h.span.attrs({ part: 'initials', 'aria-hidden': 'true' }).children(text.remainingCount(hiddenCount)))) : undefined,
+            hiddenCount > 0
+                ? decorate(h.li.key('remaining').attr('part', 'remaining'), 'avatar').children(h.span.attrs({ part: 'portrait', role: 'img', 'aria-label': text.formatRemaining(hiddenCount) }).children(h.span.attrs({ part: 'initials', 'aria-hidden': 'true' }).children(text.remainingCount(hiddenCount))))
+                : undefined,
         );
 };
 
