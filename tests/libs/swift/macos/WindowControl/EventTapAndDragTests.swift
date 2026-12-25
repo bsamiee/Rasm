@@ -534,21 +534,27 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         expectNoDifference(reads, 3)
     }
 
-    @Test(arguments: [false, true]) func dragSpansMultipleZonesAndComputesDropZonePreview(stacks: Bool) async throws {
-        let display = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800)))
-        let (double, router, events, stream) = try start(
-            DragMonitorPolicy(snapMode: .zones, enableMultiZoneSpanning: true, stackAtCenter: stacks, centerHalfFraction: stacks ? 0.35 : DropZone.centerHalfFraction))
+    @Test(arguments: [(true, [[0], [0, 1]], CGRect(x: 0, y: 24, width: 1440, height: 876)), (false, [[0], [1]], CGRect(x: 720, y: 24, width: 720, height: 876))] as [(Bool, [[Int]], CGRect)])
+    func aDragIntoTheNextZoneKeepsTheFirstWhereItMaySpan(spans: Bool, zones: [[Int]], frame: CGRect) async throws {
+        let (double, router, events, stream) = try start(DragMonitorPolicy(snapMode: .zones, enableMultiZoneSpanning: spans))
+        router.update { context in context.desktop.zones = [1: ZoneLayout(name: "Columns", kind: .columns(count: 2), showSpacing: false, spacing: 0)] }
+        _ = try drag(double, from: CGPoint(x: 300, y: 110), through: CGPoint(x: 1200, y: 400))
+        events.finish()
+        let previews = await Array(stream).compactMap { event in event[case: \.dragHover]?.zonePreview }
+        expectNoDifference(previews.map(\.zoneIndices), zones)
+        expectNoDifference(previews.last?.frame, frame)
+    }
+
+    @Test(arguments: [(200, false, .split(edge: .left)), (800, false, .split(edge: .right)), (500, false, .centerSwap), (500, true, .centerStack)] as [(Double, Bool, DropZone)])
+    func aDropOntoAWindowSplitsItAtASideAndTakesItsCentre(x: Double, stacks: Bool, zone: DropZone) async throws {
+        let (double, router, events, stream) = try start(DragMonitorPolicy(stackAtCenter: stacks))
         router.update { context in
-            context.windows = [WindowRecord(id: 99, ownerPID: 1, bounds: CGRect(x: 150, y: 350, width: 200, height: 200)), WindowRecord(id: 50, ownerPID: 2, bounds: display.bounds)]
-            context.desktop.displays = [display]
-            context.desktop.zones = [1: ZoneLayout(name: "Columns", kind: .columns(count: 2), showSpacing: false, spacing: 0)]
+            context.windows += [WindowRecord(id: 50, ownerPID: 2, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))]
             context.desktop.dropZones = [1: .alongside]
         }
-        _ = try drag(double, from: CGPoint(x: 200, y: 360), through: CGPoint(x: 200, y: 400), CGPoint(x: 800, y: 400))
+        _ = try drag(double, from: CGPoint(x: 300, y: 110), through: CGPoint(x: x, y: 400))
         events.finish()
         let hovers = await Array(stream).compactMap { event in event[case: \.dragHover] }
-        expectNoDifference(hovers.map { hover in hover.zonePreview?.zoneIndices }, [[0], [0], [0, 1]])
-        expectNoDifference(hovers.last?.zonePreview?.frame, display.bounds)
-        expectNoDifference(hovers.map(\.dropTarget?.zone), stacks ? [.centerStack, .centerStack, .centerStack] : [.split(edge: .left), .split(edge: .left), .split(edge: .right)])
+        expectNoDifference(hovers.last?.dropTarget?.zone, zone)
     }
 }
