@@ -74,8 +74,8 @@ struct TilingZoneStashWorkspaceTests {
         let stack = try #require(state.tileDrop(center, dragging: 2))
         _ = state.drop(stack)
         switch state.workspaceKey(for: 10).flatMap({ key in state.layoutWorkspaces[key] })?.tiling.root {
-        case .leaf(let members, _, _): expectNoDifference(members, [1, 2])
-        case .split, .container, nil: Issue.record("Expected stacked leaf node")
+        case .stack(let stack): expectNoDifference(stack.members, [1, 2])
+        case .container, nil: Issue.record("Expected stacked leaf node")
         }
     }
 

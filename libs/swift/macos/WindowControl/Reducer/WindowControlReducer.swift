@@ -50,12 +50,8 @@ extension DesktopState {
             layoutWorkspaces[key] = layoutWorkspaces[key].map { workspace in
                 let bounds = display(uuid: key.surface.displayUUID).map { display in display.paddedBounds(using: policy.padding) }
                 let refresh = { (layout: LogicalWorkspace.Layout) -> LogicalWorkspace.Layout in
-                    let tiling = layout.tiling
-                    let rebuilt =
-                        tiling.maxLeafMembers == policy.maximumTileStack
-                        ? tiling : TilingWorkspace(root: tiling.root, maxLeafMembers: policy.maximumTileStack, states: tiling.states, frozenFocus: tiling.frozenFocus)
-                    return LogicalWorkspace.Layout(
-                        mode: layout.mode, tiling: rebuilt,
+                    LogicalWorkspace.Layout(
+                        mode: layout.mode, tiling: TilingWorkspace(root: layout.tiling.root, states: layout.tiling.states, stackLimit: policy.maximumTileStack),
                         strip: bounds.map { bounds in layout.strip.fitted(to: bounds.size, gap: policy.padding.windowGap, policy: policy.stripLayout) } ?? layout.strip)
                 }
                 var updated = workspace

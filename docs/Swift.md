@@ -119,7 +119,7 @@ Benchmark manifests:
 - `tests/support/swift/BenchmarkSupport` shares measurement code across benchmark packages
 - `swift-headless-benchmarks` declares one `BenchmarkPlugin` executable per `suites` key, and `swift-metal-benchmarks` declares `MetalBenchmarks`
 - Benchmark executables sit at `Benchmarks/<Suite>`
-- Benchmark manifests declare each remote package whose products a suite names (`swift-tagged`)
+- Benchmark manifests declare each remote package whose products a suite names
 - Omitted target settings inherit package defaults. Insert them into an explicit list with `.defaults`
 - Explicit target settings without `.defaults` replace inherited settings, including with an empty list
 - Benchmarks stay outside the root package, as scheme `Rasm-Package` builds every executable target of the root package

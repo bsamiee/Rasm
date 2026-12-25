@@ -123,8 +123,8 @@ extension DesktopState {
                 return shown.strip?.neighbor(of: id, toward: direction).map { neighbor in editStrip(in: key, over: shown) { strip in strip.swapping(id, with: neighbor) } } ?? []
             case (.tileMove(let direction), let id?, _), (.tileSwap(let direction), let id?, _):
                 let drop: DropZone = command == .tileMove(direction: direction) ? .split(edge: direction) : .centerSwap
-                return shown.tree?.neighbor(of: id, direction: direction, includingTabs: false).map { neighbor in
-                    editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.applyingDrop(drop, dragged: id, onto: neighbor) }
+                return shown.tree?.neighbor(of: id, toward: direction, includingTabs: false).map { neighbor in
+                    editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.dropping(drop, dragging: id, onto: neighbor) }
                 } ?? []
             case (.tilePromote, let id?, .strip): return shown.frames[id] == nil ? [] : editStrip(in: key, over: shown) { strip in strip.focusing(id).movingActiveColumn(by: -strip.columns.count) }
             case (.tilePromote, let id?, _): return editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.promoting(id) }
@@ -165,17 +165,12 @@ extension DesktopState {
     }
 
     private func layoutNeighbor(of id: WindowSnapshot.ID, direction: DisplayDirection, in shown: WorkspaceProjection) -> WindowSnapshot.ID? {
-        let tiled = shown.strip?.neighbor(of: id, toward: direction) ?? shown.tree?.neighbor(of: id, direction: direction)
+        let tiled = shown.strip?.neighbor(of: id, toward: direction) ?? shown.tree?.neighbor(of: id, toward: direction)
         return tiled
             ?? (shown.frames[id] ?? shown.floatingFrames[id]).flatMap { source in
-                let step = direction.step
-                let candidates = orderedWindows.lazy.compactMap { window -> (id: WindowSnapshot.ID, distance: CGFloat)? in
-                    (shown.frames[window.id] ?? shown.floatingFrames[window.id]).flatMap { frame in
-                        let (x, y) = (frame.midX - source.midX, frame.midY - source.midY)
-                        return x * CGFloat(step.dx) + y * CGFloat(step.dy) > policy.directionalProjectionThreshold ? (window.id, hypot(x, y)) : nil
-                    }
-                }
-                return candidates.min { lhs, rhs in lhs.distance < rhs.distance }?.id
+                source.neighbor(
+                    toward: direction, among: orderedWindows.compactMap { window in (shown.frames[window.id] ?? shown.floatingFrames[window.id]).map { frame in (window.id, frame) } },
+                    minimumTravel: policy.directionalProjectionThreshold)
             }
     }
 
@@ -236,17 +231,13 @@ extension DesktopState {
         let destination: CGRect?
         switch (shown.tree, shown.strip) {
         case (let tree?, nil):
-            switch workspace.tiling.dropping(zone, dragged: windowID, onto: targetID) {
-            case .changed(let tiling):
-                next.tiling = tiling
-                let eligible = Set(tree.windowIDs).union([windowID])
-                destination = tiling.inhabited(by: eligible.contains)?.resolveFrames(in: shown.bounds, gap: gap, minimumSize: policy.minimumWindowSize)[windowID]
-            case .unchanged, .refused: return nil
-            }
+            next.tiling = workspace.tiling.dropping(zone, dragging: windowID, onto: targetID)
+            let eligible = Set(tree.windowIDs).union([windowID])
+            destination = next.tiling == workspace.tiling ? nil : next.tiling.tiled(where: eligible.contains)?.frames(in: shown.bounds, gap: gap, minimumSize: policy.minimumWindowSize)[windowID]
         case (nil, let strip?):
             let original = fitted(workspace.strip, to: shown.bounds)
             let columnID = next.allocateColumnID()
-            let floated = workspace.tiling.isFloating(windowID)
+            let floated = workspace.tiling.states[windowID] == .floating
             let edited = zone == .centerSwap && floated ? original : original.dropping(zone, dragging: windowID, onto: targetID, newColumnID: columnID, stackLimit: policy.maximumTileStack)
             next.tiling = floated ? workspace.tiling.togglingFloating(windowID) : workspace.tiling
             next.strip = edited.focusingColumn()
@@ -301,7 +292,7 @@ extension DesktopState {
         let mode = layoutMode(for: plan.workspace)
         switch (current, mode) {
         case (let window?, .bsp), (let window?, .dwindle), (let window?, .containers):
-            return window.isVisible && isWorkspaceVisible(plan.workspace) && stash[id: window.id] == nil && layoutWorkspaces[plan.workspace]?.tiling.isFloating(window.id) != true
+            return window.isVisible && isWorkspaceVisible(plan.workspace) && stash[id: window.id] == nil && layoutWorkspaces[plan.workspace]?.tiling.states[window.id] != .floating
                 ? editLayout(in: plan.workspace, includingDragged: plan.nativeAnchor == nil, retainingFrameOf: plan.nativeAnchor, recordingHistory: false) { workspace in
                     workspace.tiling = plan.resizing(workspace.tiling, to: position)
                 } : []
@@ -399,7 +390,7 @@ extension DesktopState {
         let previous = layoutWorkspaces[key] ?? LogicalWorkspace(policy: policy)
         var next = previous
         edit(&next)
-        let invalidatedMotion = next.strip.columns != previous.strip.columns || next.tiling.floating != previous.tiling.floating
+        let invalidatedMotion = next.strip.columns != previous.strip.columns || next.tiling.states != previous.tiling.states
         next.stripMotion = invalidatedMotion ? nil : next.stripMotion
         let focused = member.map { id in rememberingLayoutFocus(id, in: next, on: key) } ?? next
         let changed = focused != previous
@@ -431,10 +422,11 @@ extension DesktopState {
                     let next = state.0.inserting(window.id, beside: anchor, axis: axis)
                     let tiling: TilingWorkspace<WindowSnapshot.ID> =
                         switch (mode, next.root) {
-                        case (.containers, .split), (.containers, .leaf): next.settingContainerStyle(.tiles)
+                        case (.containers, .container(let container)?) where container.style.kind != .split: next
+                        case (.containers, _): next.settingContainerStyle(.tiles)
                         case (_, _): next
                         }
-                    return (tiling, tiling.isFloating(window.id) ? anchor : window.id)
+                    return (tiling, tiling.states[window.id] == .floating ? anchor : window.id)
                 }.0
         case .strip:
             let existing = Set(workspace.strip.columns.flatMap(\.members))
@@ -681,7 +673,8 @@ extension DesktopState {
                 rehome(window.id, to: target)
                 var workspace = layoutWorkspaces[target] ?? LogicalWorkspace(policy: policy)
                 workspace.tiling =
-                    outcome.manageFloating.map { floating in workspace.tiling.isFloating(window.id) == floating ? workspace.tiling : workspace.tiling.togglingFloating(window.id) } ?? workspace.tiling
+                    outcome.manageFloating.map { floating in (workspace.tiling.states[window.id] == .floating) == floating ? workspace.tiling : workspace.tiling.togglingFloating(window.id) }
+                    ?? workspace.tiling
                 layoutWorkspaces[target] = workspace
                 seed(windows[window.id].map { current in [current] } ?? [], in: target)
                 return target
@@ -758,7 +751,7 @@ extension DesktopState {
     @discardableResult mutating func rehome(_ windowID: WindowSnapshot.ID, to destination: LogicalWorkspaceKey) -> LogicalWorkspaceKey? {
         switch windowMembership[windowID] {
         case let key? where key != destination:
-            let mark: TilingWorkspace<WindowSnapshot.ID>.MemberState? = layoutWorkspaces[key]?.tiling.isFloating(windowID) == true ? .floating : nil
+            let mark: TilingWorkspace<WindowSnapshot.ID>.WindowState? = layoutWorkspaces[key]?.tiling.states[windowID] == .floating ? .floating : nil
             windowMembership[windowID] = destination
             evict(windowID, from: key)
             switch mark {
@@ -790,7 +783,7 @@ extension DesktopState {
     private mutating func evict(_ windowID: WindowSnapshot.ID, from key: LogicalWorkspaceKey, retainingFloating: Bool = false) {
         let remove = { (layout: LogicalWorkspace.Layout) -> LogicalWorkspace.Layout in
             let removed = layout.tiling.removing(windowID)
-            let tiling = retainingFloating && layout.tiling.isFloating(windowID) ? removed.settingState(.floating, for: windowID) : removed
+            let tiling = retainingFloating && layout.tiling.states[windowID] == .floating ? removed.settingState(.floating, for: windowID) : removed
             return LogicalWorkspace.Layout(mode: layout.mode, tiling: tiling, strip: layout.strip.retaining { member in member != windowID })
         }
         layoutWorkspaces[key] = layoutWorkspaces[key].map { workspace in
@@ -892,7 +885,7 @@ extension DesktopState {
     func rememberingLayoutFocus(_ id: WindowSnapshot.ID, in current: LogicalWorkspace, on key: LogicalWorkspaceKey) -> LogicalWorkspace {
         var next = current
         next.focused = id
-        next.tiling = current.tiling.focusingMember(id)
+        next.tiling = current.tiling.focusing(id)
         let shown = (current.mode ?? policy.defaultLayoutMode) == .strip ? projection(for: key, using: current) : nil
         next.strip =
             shown.flatMap { shown in

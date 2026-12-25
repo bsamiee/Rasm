@@ -9,8 +9,7 @@ let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPa
 
 let suites: KeyValuePairs<String, KeyValuePairs<String, [String]>> = [
     "AppearanceBenchmarks": [workspaceIdentity: ["Color", "Encoding"]], "ConcurrencyRPCBenchmarks": [workspaceIdentity: ["Concurrency", "Encoding", "JSONRPC"]],
-    "DataBenchmarks": [workspaceIdentity: ["Encoding", "Search"]], "InterfaceBenchmarks": [workspaceIdentity: ["Interface"]],
-    "WindowLayoutBenchmarks": [workspaceIdentity: ["Desktop", "Interface"], "swift-identified-collections": ["IdentifiedCollections"], "swift-tagged": ["Tagged"]]
+    "DataBenchmarks": [workspaceIdentity: ["Encoding", "Search"]], "InterfaceBenchmarks": [workspaceIdentity: ["Interface"]], "WindowLayoutBenchmarks": [workspaceIdentity: ["Desktop"]]
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -25,8 +24,7 @@ let package = Package(
     ], traits: [.trait(name: "AllocationCounting")],
     dependencies: [
         .package(path: workspace.path(percentEncoded: false)), .package(path: "../../../support/swift/BenchmarkSupport"),
-        .package(url: "https://github.com/ordo-one/benchmark", from: "1.44.1", traits: [.trait(name: "MallocInterposer", condition: .when(traits: ["AllocationCounting"]))]),
-        .package(url: "https://github.com/pointfreeco/swift-identified-collections", from: "1.1.1"), .package(url: "https://github.com/pointfreeco/swift-tagged", from: "0.10.0")
+        .package(url: "https://github.com/ordo-one/benchmark", from: "1.44.1", traits: [.trait(name: "MallocInterposer", condition: .when(traits: ["AllocationCounting"]))])
     ],
     targets: suites.map { suite, packages in
         .executableTarget(

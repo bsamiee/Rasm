@@ -57,7 +57,7 @@ struct LogicalWorkspace: Equatable, Sendable {
     var motionRevision: UInt64 = 0
 
     init(policy: DesktopPolicy) {
-        tiling = TilingWorkspace(maxLeafMembers: policy.maximumTileStack)
+        tiling = TilingWorkspace(stackLimit: policy.maximumTileStack)
         strip = StripWorkspace(gap: policy.padding.windowGap, policy: policy.stripLayout)
     }
 
@@ -515,14 +515,15 @@ extension DesktopState {
             let mode = workspace?.mode ?? policy.defaultLayoutMode
             let tree: TilingNode<WindowSnapshot.ID>? =
                 switch mode {
-                case .bsp, .dwindle, .containers: workspace?.tiling.inhabited(by: candidates.contains)
+                case .bsp, .dwindle, .containers: workspace?.tiling.tiled(where: candidates.contains)
                 case .float, .strip: nil
                 }
-            let strip = mode == .strip ? workspace.map { workspace in fitted(workspace.strip, to: bounds).retaining { id in candidates.contains(id) && !workspace.tiling.isFloating(id) } } : nil
+            let strip =
+                mode == .strip ? workspace.map { workspace in fitted(workspace.strip, to: bounds).retaining { id in candidates.contains(id) && workspace.tiling.states[id] != .floating } } : nil
             let swipe = interactionMode[case: \.swiping].flatMap { swipe in swipe.workspace == key ? swipe.geometry : nil }
             let geometry = strip.map { strip in strip.geometry(reusing: workspace?.stripMotion?.geometry ?? swipe) }
             let frames =
-                geometry.flatMap { solved in strip.map { strip in solved.frames(from: bounds.origin, at: strip.viewport.offset) } } ?? tree?.resolveFrames(
+                geometry.flatMap { solved in strip.map { strip in solved.frames(from: bounds.origin, at: strip.viewport.offset) } } ?? tree?.frames(
                     in: bounds, gap: gap, minimumSize: policy.minimumWindowSize) ?? [:]
             let tabs = strip?.backgroundTabs ?? tree?.backgroundTabs ?? [:]
             let neighbors = displays.filter { other in other.uuid != display.uuid }.map(\.bounds)
@@ -532,7 +533,7 @@ extension DesktopState {
             let visibleFrames = frames.filter { id, _ in tabs[id] == nil && !offscreen.contains(id) }
             let floatingFrames = Dictionary(
                 uniqueKeysWithValues: members.filter { window in
-                    !nativeTabs.contains(window.id) && (mode == .float || workspace?.tiling.isFloating(window.id) == true || window.isSticky || scratch.contains(window.id))
+                    !nativeTabs.contains(window.id) && (mode == .float || workspace?.tiling.states[window.id] == .floating || window.isSticky || scratch.contains(window.id))
                 }.map { window in (window.id, window.frame) })
             return WorkspaceProjection(
                 display: display, bounds: bounds, tree: tree, strip: strip, stripGeometry: geometry, frames: visibleFrames, floatingFrames: floatingFrames, backgroundTabs: tabs,

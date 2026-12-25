@@ -61,6 +61,13 @@ extension CGRect {
         }
     }
 
+    public func neighbor<ID>(toward direction: DisplayDirection, among frames: some Sequence<(id: ID, frame: CGRect)>, minimumTravel: Double = 0.5) -> ID? {
+        let source = facing(direction)
+        return frames.lazy.map { candidate in (id: candidate.id, frame: candidate.frame.facing(direction)) }.filter { candidate in candidate.frame.midX - source.midX > minimumTravel }.min {
+            lhs, rhs in hypot(lhs.frame.midX - source.midX, lhs.frame.midY - source.midY) < hypot(rhs.frame.midX - source.midX, rhs.frame.midY - source.midY)
+        }?.id
+    }
+
     public func parked(beyond edge: DisplayDirection, of bounds: CGRect, peek: CGFloat, avoiding others: [CGRect] = []) -> CGRect {
         let place = { (side: DisplayDirection) -> CGRect in
             let (rect, limit) = (facing(side), bounds.facing(side))
