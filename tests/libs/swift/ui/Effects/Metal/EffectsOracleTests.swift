@@ -28,15 +28,12 @@ struct EffectsOracleTests {
                     pass.configuration.map { shader, _, usage -> (pass: InlinePass, name: String, kernel: String?, kind: [AnyHashable]) in
                         let name = shader.function.name
                         let effect = String(name.trimmingPrefix("limited_"))
-                        let form = drawnApart.contains(effect) ? nil : ["image", "planar"].first { form in available.contains("\(form)_\(effect)") }
-                        let kind = form.map { form -> [AnyHashable] in [form, usage, name == effect] } ?? [effect]
-                        return (pass, name, form.map { form in "\(form)_\(effect)" }, kind)
+                        let kernel = drawnApart.contains(effect) ? nil : ["image_\(effect)"].first(where: available.contains)
+                        return (pass, name, kernel, kernel == nil ? [effect] : [usage, name == effect])
                     }
                 }
                 expectNoDifference(passes.map(\.name).filter { name in !available.contains(name) }, [])
-                let kernels = passes.compactMap(\.kernel).map { kernel in
-                    EffectLibrary.Pipeline.compute(kernel, constants: kernel.hasPrefix("planar_") ? [0: .uint32(MaterialChannels.lit.rawValue)] : [:])
-                }
+                let kernels = passes.compactMap(\.kernel).map { kernel in EffectLibrary.Pipeline.compute(kernel) }
                 let kinds = Dictionary(passes.map { entry in (entry.kind, entry.pass) }, uniquingKeysWith: { first, _ in first })
                 async let compiled = EffectLibrary.prepare(Set(kernels), device: device, format: .rgba8Unorm)
                 await EffectLibrary.prewarm(maxConcurrent: device.maximumConcurrentCompilationTaskCount, passes: Array(kinds.values)).forEach { failure in Issue.record(failure) }
