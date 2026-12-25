@@ -150,4 +150,10 @@ struct WindowHUDSurfacesTests {
         undo.redo()
         expectNoDifference(model, second)
     }
+
+    @Test func aStartShowsTheWindowsThatACrashLeftHiddenAndNoOther() {
+        let hidden = [HiddenWindow(id: 1, pid: 70, alpha: 0.9), HiddenWindow(id: 2, pid: 70, alpha: 1), HiddenWindow(id: 3, pid: 70, alpha: 1)]
+        let owners: [CGWindowID: pid_t] = [1: 70, 2: 71]
+        expectNoDifference(HiddenWindow.standing(hidden) { id in owners[id] }, [hidden[0]])
+    }
 }

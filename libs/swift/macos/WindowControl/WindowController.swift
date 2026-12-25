@@ -280,6 +280,7 @@ public actor WindowController: Service {
                 default: throw WindowControlError.windowServer(error)
                 }
             }
+            do throws(WindowServerError) { try live.showHiddenWindows() } catch { logger.warning("Windows hidden by an animation could not be shown again", error: error) }
             session = live
             return live
         }

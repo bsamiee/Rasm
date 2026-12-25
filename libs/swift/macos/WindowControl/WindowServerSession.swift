@@ -4,6 +4,7 @@ internal import CasePathsCore
 internal import Color
 internal import Desktop
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import Privacy
 internal import Processes
@@ -23,6 +24,7 @@ struct WindowServerSession: Sendable {
     private let menuBar: MenuBarClearanceMonitor
     private let hud: HUDPresenter
     private let clock: any Clock<Duration>
+    private let hidden: JSONFile<[HiddenWindow]>?
     let logger = Logger(subsystem: "WindowControl", category: "Session")
 
     init(stateDirectory: FilePath?, hud: HUDPresenter, clock: any Clock<Duration>) throws(WindowServerError) {
@@ -32,6 +34,14 @@ struct WindowServerSession: Sendable {
         menuBar = MenuBarClearanceMonitor(connection: connection)
         self.hud = hud
         self.clock = clock
+        hidden = stateDirectory.map { directory in JSONFile(directory.appending("hidden-windows.json").url) }
+    }
+
+    func showHiddenWindows() throws(WindowServerError) {
+        let recorded = try WindowServerError.catching { try hidden?.read() ?? [] }
+        let standing = HiddenWindow.standing(recorded) { id in connection.window(id: id, reading: [])?.ownerPID }
+        try connection.performTransaction(standing.flatMap(\.restoration))
+        _ = try WindowServerError.catching { try hidden?.remove() }
     }
 
     // --- [EFFECTS]
@@ -102,7 +112,13 @@ struct WindowServerSession: Sendable {
                     return ProxyAnimationItem(id: window.id, proxy: proxy, mode: mode, ownerPID: window.ownerPID)
                 }
             }
-            return await hud.animateProxy(items, motion: eased, rendering: rendering, on: connection) { settled in await apply(motion: .instant, onSettled: settled) }
+            do throws(FileError) { try hidden?.write(items.map { item in HiddenWindow(id: item.id, pid: item.ownerPID ?? 0, alpha: item.proxy.opacity) }) } catch {
+                logger.error("Moving windows at once, as they could not be recorded: \(String(describing: error), privacy: .public)")
+                return await apply(motion: .instant)
+            }
+            let moved = await hud.animateProxy(items, motion: eased, rendering: rendering, on: connection) { settled in await apply(motion: .instant, onSettled: settled) }
+            do throws(FileError) { _ = try moved.failures.isEmpty ? hidden?.remove() : nil } catch { logger.error("\(String(describing: error), privacy: .public)") }
+            return moved
         }
     }
 
