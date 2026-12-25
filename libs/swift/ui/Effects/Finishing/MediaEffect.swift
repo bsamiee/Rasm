@@ -427,36 +427,35 @@ public enum MediaEffect {
         let space = CGColorSpaceCreateDeviceRGB()
         let format = CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big)
         func sheet(_ count: Int) -> CGContext? { unsafe CGContext(data: nil, width: side * count, height: side, bitsPerComponent: UInt8.bitWidth, bytesPerRow: 0, space: space, bitmapInfo: format) }
-        return CTFontCreateUIFontForLanguage(.userFixedPitch, width * 0.9, nil).flatMap { font in
-            let tiles = " .:-=+*#%@".utf16.compactMap { code -> (CGImage, Int)? in
-                sheet(1).flatMap { context in
-                    var character = code
-                    var glyph = CGGlyph.zero
-                    let present = unsafe CTFontGetGlyphsForCharacters(font, &character, &glyph, 1)
-                    let path = present ? CTFontCreatePathForGlyph(font, glyph, nil) : nil
-                    path.map { shape in
-                        let bounds = shape.boundingBoxOfPath
-                        context.translateBy(x: width / 2 - bounds.midX, y: width / 2 - bounds.midY)
-                        context.setFillColor(CGColor(gray: 1, alpha: 1))
-                        context.addPath(shape)
-                        context.fillPath()
-                    }
-                    return context.makeImage().flatMap { image in
-                        unsafe context.data.map { base in
-                            let bytes = unsafe base.assumingMemoryBound(to: UInt8.self)
-                            let ink = (0..<side).reduce(0) { total, row in total + (0..<side).reduce(0) { sum, column in sum + Int(unsafe bytes[row * context.bytesPerRow + 4 * column + 3]) } }
-                            return (image, ink)
-                        }
+        let font = CTFont(.userFixedPitch, size: width * 0.9)
+        let tiles = " .:-=+*#%@".utf16.compactMap { code -> (CGImage, Int)? in
+            sheet(1).flatMap { context in
+                var character = code
+                var glyph = CGGlyph.zero
+                let present = unsafe CTFontGetGlyphsForCharacters(font, &character, &glyph, 1)
+                let path = present ? CTFontCreatePathForGlyph(font, glyph, nil) : nil
+                path.map { shape in
+                    let bounds = shape.boundingBoxOfPath
+                    context.translateBy(x: width / 2 - bounds.midX, y: width / 2 - bounds.midY)
+                    context.setFillColor(CGColor(gray: 1, alpha: 1))
+                    context.addPath(shape)
+                    context.fillPath()
+                }
+                return context.makeImage().flatMap { image in
+                    unsafe context.data.map { base in
+                        let bytes = unsafe base.assumingMemoryBound(to: UInt8.self)
+                        let ink = (0..<side).reduce(0) { total, row in total + (0..<side).reduce(0) { sum, column in sum + Int(unsafe bytes[row * context.bytesPerRow + 4 * column + 3]) } }
+                        return (image, ink)
                     }
                 }
-            }.sorted { left, right in left.1 < right.1 }
-            return tiles.isEmpty
-                ? nil
-                : sheet(tiles.count).flatMap { atlas in
-                    tiles.enumerated().forEach { index, tile in atlas.draw(tile.0, in: CGRect(x: CGFloat(index) * width, y: 0, width: width, height: width)) }
-                    return atlas.makeImage()
-                }
-        }
+            }
+        }.sorted { left, right in left.1 < right.1 }
+        return tiles.isEmpty
+            ? nil
+            : sheet(tiles.count).flatMap { atlas in
+                tiles.enumerated().forEach { index, tile in atlas.draw(tile.0, in: CGRect(x: CGFloat(index) * width, y: 0, width: width, height: width)) }
+                return atlas.makeImage()
+            }
     }()
 }
 
