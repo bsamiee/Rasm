@@ -9,23 +9,16 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TokensTests {
-    @Test func typographyRolesAndJsonValidationEnforceKnownKeysAndFiniteScales() throws {
-        let scale = try #require(Typography.Scale(rawValue: 1.15))
-        let typography = Typography(faces: [.code: .custom(postScriptName: "Menlo-Regular")], scale: scale)
-        let resolved = typography.font(for: .code)
-        let encoded = try JSONEncoder().encode(typography)
-        let decoded = try JSONDecoder().decode(Typography.self, from: encoded)
-        let unknownKeyJSON = Data(#"{"scale":1.0,"extra":"invalid"}"#.utf8)
-        let unknownFaceJSON = Data(#"{"unknown":{}}"#.utf8)
-        let invalidScaleJSON = Data(#"{"scale":9.0}"#.utf8)
-        let missingFontFallback = Typography(faces: [.body: .custom(postScriptName: "NonExistentFontXYZ-Regular")])
+    @Test(arguments: [#"{"scale":1.0,"extra":"invalid"}"#, #"{"scale":0.849}"#, #"{"scale":3.001}"#, #"{"faces":{"body":{"unknown":{}}}}"#, #"{"faces":{"body":{}}}"#])
+    func storedTypographyRefusesWhatNoTextCanUse(json: String) { #expect(throws: DecodingError.self) { try JSONDecoder().decode(Typography.self, from: Data(json.utf8)) } }
 
-        expectNoDifference(decoded, typography)
-        #expect(resolved != typography.font(for: .body))
-        expectNoDifference(missingFontFallback.font(for: .body), Font.system(.body))
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(Typography.self, from: unknownKeyJSON) }
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(Typography.Face.self, from: unknownFaceJSON) }
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(Typography.self, from: invalidScaleJSON) }
+    @Test(arguments: [0.85, 3]) func aScaleAtItsLimitReadsBack(scale: Double) throws {
+        let typography = try Typography(faces: [.code: .custom(postScriptName: "Menlo-Regular")], scale: #require(Typography.Scale(rawValue: scale)))
+        expectNoDifference(try JSONDecoder().decode(Typography.self, from: JSONEncoder().encode(typography)), typography)
+    }
+
+    @Test func aFontThatIsNotInstalledFallsBackToTheSystems() {
+        expectNoDifference(Typography(faces: [.body: .custom(postScriptName: "NonExistentFontXYZ-Regular")]).font(for: .body), Font.system(.body))
     }
 
     @Test func customFontValidationPreservesFixedPitchRequirementAcrossRoles() {

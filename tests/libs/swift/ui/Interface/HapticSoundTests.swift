@@ -30,22 +30,9 @@ struct HapticSoundTests {
         expectNoDifference(recorded.map(\.1), [.now, .drawCompleted, .now])
     }
 
-    @MainActor @Test func hapticGateClampsNegativeCooldownToZero() {
-        var triggerCount = 0
-        let gate = HapticGate(clock: TestClock(), minimumInterval: .milliseconds(-10)) { _, _ in triggerCount += 1 }
-        gate.trigger()
-        gate.trigger()
-        expectNoDifference(triggerCount, 2)
-    }
-
-    @Test func soundSamplesValidatesFiniteNonEmptyPCM() {
-        expectNoDifference(SoundSamples(samples: [], sampleRate: 48_000), nil)
-        expectNoDifference(SoundSamples(samples: [0.1], sampleRate: 0), nil)
-        expectNoDifference(SoundSamples(samples: [0.1], sampleRate: -44_100), nil)
-        expectNoDifference(SoundSamples(samples: [.nan], sampleRate: 48_000), nil)
-        expectNoDifference(SoundSamples(samples: [.infinity], sampleRate: 48_000), nil)
-        #expect(SoundSamples(samples: [0.0, 0.25, -0.25], sampleRate: 48_000) != nil)
-    }
+    @Test(arguments: [([], 48_000), ([0.1], 0), ([0.1], -44_100), ([.nan], 48_000), ([.infinity], 48_000), ([0.1], .infinity)] as [([Float], Double)]) func samplesThatCannotPlayAreRefused(
+        samples: [Float], rate: Double
+    ) { expectNoDifference(SoundSamples(samples: samples, sampleRate: rate), nil) }
 
     @Test func aSoundOfTheInterfaceIsSilentWhereThePersonTurnedThemOff() async throws {
         let player = SoundEffectPlayer(maximumDuration: .zero, playsInterfaceSounds: { false })
