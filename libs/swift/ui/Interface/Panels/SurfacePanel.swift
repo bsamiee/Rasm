@@ -12,7 +12,11 @@ public import SwiftUI
             let previous = NSWorkspace.shared.frontmostApplication
             NSApp.activate()
             return previous
-        }, yieldActivation: { application in NSApp.yieldActivation(to: application) },
+        },
+        returnActivation: { application in
+            NSApp.yieldActivation(to: application)
+            _ = application.activate(from: .current)
+        },
         present: { panel, profile in
             switch profile {
             case let profile where profile.allowsKeyWindow && profile.takesKeyOnPresentation: panel?.makeKeyAndOrderFront(nil)
@@ -24,17 +28,18 @@ public import SwiftUI
 
     public let offscreen: WindowState?
     public var activateApplication: @MainActor () -> NSRunningApplication?
-    public var yieldActivation: @MainActor (NSRunningApplication) -> Void
+    public var returnActivation: @MainActor (NSRunningApplication) -> Void
     public var present: @MainActor (SurfacePanelWindow?, PanelProfile) -> Void
     public var dismiss: @MainActor (SurfacePanelWindow?) -> Void
 
     public init(
-        offscreen: WindowState? = nil, activateApplication: @escaping @MainActor () -> NSRunningApplication? = { nil }, yieldActivation: @escaping @MainActor (NSRunningApplication) -> Void = { _ in },
-        present: @escaping @MainActor (SurfacePanelWindow?, PanelProfile) -> Void = { _, _ in }, dismiss: @escaping @MainActor (SurfacePanelWindow?) -> Void = { _ in }
+        offscreen: WindowState? = nil, activateApplication: @escaping @MainActor () -> NSRunningApplication? = { nil },
+        returnActivation: @escaping @MainActor (NSRunningApplication) -> Void = { _ in }, present: @escaping @MainActor (SurfacePanelWindow?, PanelProfile) -> Void = { _, _ in },
+        dismiss: @escaping @MainActor (SurfacePanelWindow?) -> Void = { _ in }
     ) {
         self.offscreen = offscreen
         self.activateApplication = activateApplication
-        self.yieldActivation = yieldActivation
+        self.returnActivation = returnActivation
         self.present = present
         self.dismiss = dismiss
     }
@@ -239,7 +244,7 @@ private struct SurfacePanelRootView<Content: View>: View {
             let previous = panelWindow.flatMap { relinquishedActivation(of: $0, reason: .programmatic) }
             panelWindow?.attachedSheet.map { panelWindow?.endSheet($0, returnCode: .abort) }
             presenter.dismiss(panelWindow)
-            previous.map(presenter.yieldActivation)
+            previous.map(presenter.returnActivation)
         case .hidden: break
         }
         sleepGate.performTeardown()
@@ -595,7 +600,7 @@ private struct SurfacePanelRootView<Content: View>: View {
             }
         default: break
         }
-        previous.map(presenter.yieldActivation)
+        previous.map(presenter.returnActivation)
     }
 
     private func yieldKeyboard(of window: NSWindow) {
