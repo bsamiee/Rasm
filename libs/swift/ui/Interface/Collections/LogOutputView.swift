@@ -12,8 +12,9 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
     @Environment(\.timeZone) private var timeZone
-    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var position = ScrollPosition(idType: ID.self, edge: .bottom)
     @State private var isSearching = false
+    @State private var rest: ID?
     @FocusState private var isQueryFocused: Bool
 
     public init(_ output: LogOutput<ID>, wrapsLines: Bool = true) {
@@ -28,8 +29,8 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             controls(time)
             ScrollView(axes) {
-                LazyVStack(alignment: .leading, spacing: theme.spacing.xxs) { ForEach(output.blocks) { block in LogBlock(block: block, time: time, wrapsLines: wrapsLines) } }.textSelection(.enabled)
-                    .font(theme.typography.code).padding(theme.spacing.sm).frame(maxWidth: .infinity, alignment: .leading)
+                LazyVStack(alignment: .leading, spacing: theme.spacing.xxs) { ForEach(output.blocks) { block in LogBlock(block: block, time: time, wrapsLines: wrapsLines) } }.scrollTargetLayout()
+                    .textSelection(.enabled).font(theme.typography.code).padding(theme.spacing.sm).frame(maxWidth: .infinity, alignment: .leading)
             }.overlay {
                 output.matchCount == 0
                     ? Text(output.count == 0 ? LocalizedStringResource("Waiting for output…", bundle: .module) : LocalizedStringResource("No matches", bundle: .module)).foregroundStyle(
@@ -37,32 +38,62 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
             }.scrollEdgeEffectStyle(.soft, for: edges).concentricScrollIndicators(edges: edges).scrollBounceBehavior(.basedOnSize, axes: axes).scrollPosition($position).defaultScrollAnchor(
                 .bottom, for: .initialOffset
             ).defaultScrollAnchor(position.isPositionedByUser ? nil : .bottom, for: .sizeChanges).background(theme.colors.canvas, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape)
-        }.focusable().focusEffectDisabled().onKeyPress(keys: ["f"], phases: .down) { press in
-            isSearching = isSearching || press.heldModifiers == .command
-            isQueryFocused = press.heldModifiers == .command
-            return press.heldModifiers == .command ? .handled : .ignored
+                .onScrollPhaseChange { _, phase, context in
+                    switch phase == .idle && position.isPositionedByUser && context.geometry.isNear(.bottom, within: 0.01) {
+                    case true: position.scrollTo(edge: .bottom)
+                    case false: ()
+                    }
+                }
+        }.focusable().focusEffectDisabled().onCommand(#selector(NSResponder.performTextFinderAction(_:)), perform: openSearch).onKeyPress(keys: ["f"], phases: .down) { press in
+            switch press.heldModifiers {
+            case .command:
+                openSearch()
+                return .handled
+            default: return .ignored
+            }
         }
     }
 
+    // --- [SEARCH]
+
+    private func openSearch() { (isSearching, isQueryFocused) = (true, true) }
+
+    private func closeSearch() {
+        search("")
+        isSearching = false
+    }
+
+    private func search(_ text: String) {
+        rest = output.query.isEmpty ? position.isPositionedByUser ? position.viewID(type: ID.self) : nil : rest
+        output.query = text
+        switch (text.isEmpty, rest) {
+        case (true, let line?): position.scrollTo(id: line, anchor: .top)
+        case (true, nil): position.scrollTo(edge: .bottom)
+        case (false, _): ()
+        }
+    }
+
+    // --- [CONTROLS]
+
     private func controls(_ time: Date.FormatStyle) -> some View {
         HStack(spacing: theme.spacing.sm) {
-            isSearching
-                ? TextField(text: Bindable(output).query, prompt: Text(.search)) { Text(.search) }.textFieldStyle(.roundedBorder).focused($isQueryFocused).onExitCommand {
-                    output.query = ""
-                    isSearching = false
-                } : nil
+            isSearching ? SearchField(text: Binding(get: { output.query }, set: search), clearsOnEscape: false).focused($isQueryFocused).onExitCommand(perform: closeSearch) : nil
             Text(output.matchCount, format: .number).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).accessibilityLabel(
                 Text("\(output.matchCount) lines", bundle: .module))
             Spacer(minLength: 0)
+            let (title, symbol, toggle) = isSearching ? (LocalizedStringResource.dismiss, "xmark", closeSearch) : (.find, "magnifyingglass", openSearch)
             Group {
+                Button(title, systemImage: symbol, action: toggle)
                 position.isPositionedByUser ? Button(.followOutput, systemImage: "arrow.down.to.line") { position.scrollTo(edge: .bottom) } : nil
-                Button(.find, systemImage: "magnifyingglass") { (isSearching, isQueryFocused) = (true, true) }
                 Button(LocalizedStringResource("Copy All", bundle: .module), systemImage: "doc.on.doc") {
-                    let transcript = output.lines.map { line in (line.timestamp.map { [$0.formatted(time)] } ?? []) + [line.text] }.map { $0.joined(separator: " ") }.joined(separator: "\n")
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(transcript, forType: .string)
-                }
-            }.labelStyle(.iconOnly).buttonStyle(.borderless).disabled(output.count == 0)
+                    let lines = output.lines
+                    Task {
+                        let transcript = await lines.transcript(time)
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(transcript, forType: .string)
+                    }
+                }.disabled(output.count == 0)
+            }.labelStyle(.iconOnly).buttonStyle(.borderless)
         }
     }
 }
@@ -89,6 +120,12 @@ private struct LogBlock<ID: Hashable & Sendable>: View, Equatable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Array {
+    @concurrent fileprivate func transcript<ID>(_ time: Date.FormatStyle) async -> String where Element == LogLine<ID> {
+        map { line in line.timestamp.map { date in "\(date.formatted(time)) \(line.text)" } ?? line.text }.joined(separator: "\n")
+    }
+}
 
 extension LogLine.Level {
     fileprivate var traits: (role: Palette.Role, symbol: String?) {
