@@ -3,7 +3,9 @@ import { assert, expect, it } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { MotionScheme } from '@rasm/web-motion/scheme';
-import { Effect } from 'effect';
+import { MotionToken } from '@rasm/web-motion/token';
+import { Transition } from '@rasm/web-motion/transition';
+import { Effect, Record } from 'effect';
 import { TestClock } from 'effect/testing';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { vi } from 'vitest';
@@ -53,6 +55,8 @@ const nears = (read: () => readonly number[], [x, y]: readonly [number, number])
     );
 
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
+
+const slowDown = attachElement('style', { textContent: MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier('1 minute', [0.4, 0, 0.6, 1])) }).toCss() });
 
 const flying = () => page.getByRole('group', { name: 'Card' }).element().getAnimations().length;
 
@@ -120,6 +124,7 @@ it.effect(
         yield* flight.finish;
         yield* expectEventually(at, [300, 0]);
         yield* expectEventually(reports, 'Started Released Settled');
+        yield* slowDown;
         yield* press('Return the card');
         yield* expectEventually(flying, 1);
         yield* flight.seek({ elapsed: 0 });
@@ -260,6 +265,7 @@ it.effect(
         touch('pointerup', 150, 90);
         yield* flight.seek({ progress: 0.25 });
         const [, turned = 0] = at();
+        yield* slowDown;
         yield* press('Lower the card');
         yield* expectEventually(() => page.getByRole('group', { name: 'Card' }).element().matches('[style*="--drag-y: 80px"]'), true);
         yield* flight.seek({ elapsed: 8 });
