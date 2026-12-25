@@ -83,7 +83,6 @@ Callers count as an agent or a terminal by a terminal on a standard stream or by
 Placement follows where capacity, state and credentials are:
 - Sandboxes cap their commands: a whole-workspace run, a cache bypass or a repeated build fills one sandbox's vCPUs and no machine's
 - Overlapping commands of one checkout take a ready spare, or wait 10 seconds for their own sandbox before another one starts
-- Agents' linked programs that run on the calling machine do so at the lowest priority
 - Subagents work in their parent's checkout, and their commands overlap as any others do
 - No verdict depends on where a command ran, as each sandbox enters the Nix shell its checkout's files state
 - Checkouts of a Linux agent host hold sources alone, so a new worktree costs `git worktree add` and a removed one deletes few files
@@ -108,8 +107,9 @@ Work only one system or machine can do reaches it inside the same call:
 - Sandbox runs hand targets of their caller's system back as the original call, run on that caller once file changes return
 - Runs fail only where every named target is one no system of that run takes, and each run lists targets it did not run
 - Sandbox runs hand Mac-only targets to `run-on darwin nx run-many`, where a call names project and target and `REMOTE_PLATFORMS` holds `darwin`
-- `run-on` sends its checkout's files to the Mac over Git, runs the command in a checkout kept there, one per running call, and brings tracked edits back
+- `run-on` sends its checkout's files to the Mac over Git, runs its command in a checkout kept there per running call, and brings tracked edits back
 - Stopping a `run-on` call ends its command on the Mac
+- `run-on darwin --detach <command>` leaves its command running there, and `run-on darwin` alone returns its output, status and tracked edits
 - Calls naming no such target (`nx affected -t check`) list Mac targets with the command that runs each, so a wide run from Linux loads no Mac
 - Status 125 of `run-on` means the Mac gave no result, and a call whose Linux targets ran keeps their status then
 - `run-on darwin <command>` runs any other program there (`xcodebuild`, `xcrun`)
@@ -181,13 +181,14 @@ Files cross by Git's rules:
 - Spares follow the steps, key files and base of the default branch
 - Commands take the free sandbox their checkout used last, then the one holding most of its steps
 - Commands take an idle sandbox of another checkout once Boat refuses a start
-- Creates ask for one size and wait for Boat to build a machine, and a start ends after 5 minutes
-- Boat draws machines of differing speed under one size, so the helper replaces a spare below `min_thread_mib_per_second` once in 10 minutes
+- Creates ask for one size and for Boat's answer at once, so Boat counts no start while no machine is ready
+- Sandboxes Boat reports as starting stay until they run, as Boat can deliver one minutes after its create
+- Boat draws machines of differing speed under one size, so commands take a spare below `min_thread_mib_per_second` last
 - Running commands keep their sandbox awake, and a sandbox stops `idle_minutes` after its last command or its client's death
 - `boatparty` moves Boat's stop deadline at each command, as Boat counts it from creation, so a sandbox of the Boat CLI stops by age
 - Sandboxes run with snapshots off, as Boat's first save on each new machine sends its whole disk while a first command compiles
 - Stopped sandboxes are gone with their build outputs, and a checkout's next command takes a spare or a new sandbox from its base
-- `boatparty` waits for a whole restore before setup, as the overlay on `/nix/store` fails to mount during one
+- `boatparty` waits for a whole restore before setup, as a mount made during one is lost once it ends
 - Processes started during a restore keep a retired path as their folder once it ends
 - `boatparty` replaces a sandbox with a stalled restore, failing steps of an older base, or no command started in 5 minutes
 - Sandboxes failing together, at least 2 and half of a machine's running ones, end their commands as `outage`, and none is replaced
@@ -331,14 +332,14 @@ Sandboxes of every machine run one Nix closure at one checkout path, so they hit
 
 Boat offers fixed sizes and no custom image, so capacity has one rule per key of `sandboxes.account.defaults` in a Forge host row:
 
-| [INDEX] | [SETTING]      | [KEY]                             | [RULE]                                                                |
-| :-----: | :------------- | :-------------------------------- | :-------------------------------------------------------------------- |
-|  [01]   | Size           | `machine`, or `[sandbox] machine` | One size for every sandbox, as work that divides takes more sandboxes |
-|  [02]   | Sandbox count  | `max_sandboxes`                   | Above checkouts and overlapping commands of one project at once       |
-|  [03]   | Spares         | `spares`                          | Parts of a split command less one, as each spare costs a start        |
-|  [04]   | Speed floor    | `min_thread_mib_per_second`       | Between Boat's slow and fast machines of one size                     |
-|  [05]   | Idle window    | `idle_minutes`                    | Above most gaps between commands of one checkout, as a stop costs one |
-|  [06]   | Sandbox wait   | `acquire_wait_seconds`            | Longest wait for a sandbox                                            |
+| [INDEX] | [SETTING]     | [KEY]                             | [RULE]                                                                |
+| :-----: | :------------ | :-------------------------------- | :-------------------------------------------------------------------- |
+|  [01]   | Size          | `machine`, or `[sandbox] machine` | One size for every sandbox, as work that divides takes more sandboxes |
+|  [02]   | Sandbox count | `max_sandboxes`                   | Above checkouts and overlapping commands of one project at once       |
+|  [03]   | Spares        | `spares`                          | Parts of a split command less one, as each spare costs a start        |
+|  [04]   | Speed floor   | `min_thread_mib_per_second`       | Between Boat's slow and fast machines of one size                     |
+|  [05]   | Idle window   | `idle_minutes`                    | Above most gaps between commands of one checkout, as a stop costs one |
+|  [06]   | Sandbox wait  | `acquire_wait_seconds`            | Longest wait for a sandbox                                            |
 
 - Projects at their sandbox count move an idle sandbox to another checkout, and its first checkout then takes a new one
 - Idle windows trade running time against creates, each restoring a base and counting a start
@@ -386,7 +387,7 @@ Each change has one owner:
 - Repository -> `devSandbox` in its Nix shell file, and `/boatparty.toml` in its `.gitignore`
 - Machine -> Forge host row with `sandboxes`, and `threads` for a CPU reserve
 - Machine leaving sandboxes -> Forge host row without `sandboxes`
-- Limit of sandboxes, spares, idle window, wait or starts -> `sandboxes.account.defaults` of a Forge host row
+- Limit of sandboxes, spares, idle window or wait -> `sandboxes.account.defaults` of a Forge host row
 - State a boot loses -> `[[setup]]` step with a `check`
 - Content every sandbox needs -> `[[ensure]]` step with a `check`, run by a base builder and skipped by a sandbox created from its base
 - Content one kind of work needs -> `[[ensure]]` step keyed by that work's own lockfile, as a base charges its files to every restore
