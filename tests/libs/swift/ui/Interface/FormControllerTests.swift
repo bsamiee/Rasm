@@ -25,11 +25,23 @@ private enum Field: Hashable, Sendable { case name, age }
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct FormControllerTests {
-    @Test(arguments: [
-        ("", [FieldRule<String>.nonEmpty()], true), (" \n", [.nonEmpty()], true), ("a", [.nonEmpty()], false), ("ab", [.length(in: 3...5)], true), ("abc", [.length(in: 3...5)], false),
-        ("abcdef", [.length(in: 3...5)], true), ("   ", [.length(in: 3...5) && .nonEmpty()], true), ("ab", [.length(in: 2...2) || .length(in: 5...6)], false),
-        ("abcd", [.length(in: 2...2) || .length(in: 5...6)], true), ("short", [FieldRule<Int>.range(6...).pullback(\.count)], true)
-    ]) nonisolated func rulesRefuseEachSideOfTheirLimits(text: String, rules: [FieldRule<String>], isInvalid: Bool) { #expect(rules.allSatisfy { $0.evaluate(text).isInvalid == isInvalid }) }
+    @Test(arguments: [("", true), (" \n", true), ("a", false)]) nonisolated func aRequiredTextHoldsMoreThanBlanks(text: String, isInvalid: Bool) {
+        expectNoDifference(FieldRule<String>.nonEmpty().evaluate(text).isInvalid, isInvalid)
+    }
+
+    @Test(arguments: [("ab", true), ("abc", false), ("abcde", false), ("abcdef", true), ("   ", true)]) nonisolated func bothRulesOfAPairHold(text: String, isInvalid: Bool) {
+        let rule: FieldRule<String> = .length(in: 3...5) && .nonEmpty()
+        expectNoDifference(rule.evaluate(text).isInvalid, isInvalid)
+    }
+
+    @Test(arguments: [("ab", false), ("abcd", true), ("abcde", false)]) nonisolated func oneRuleOfAChoiceIsEnough(text: String, isInvalid: Bool) {
+        let rule: FieldRule<String> = .length(in: 2...2) || .length(in: 5...6)
+        expectNoDifference(rule.evaluate(text).isInvalid, isInvalid)
+    }
+
+    @Test(arguments: [("short", true), ("longer", false)]) nonisolated func aRuleReadsAPartOfItsValue(text: String, isInvalid: Bool) {
+        expectNoDifference(FieldRule<Int>.range(6...).pullback(\.count).evaluate(text).isInvalid, isInvalid)
+    }
 
     @Test nonisolated func anErrorIsNeverHiddenByAWarning() {
         let (warning, refusal) = (FieldValidation.warning(Text(verbatim: "Weak")), FieldValidation.invalid(Text(verbatim: "Taken")))

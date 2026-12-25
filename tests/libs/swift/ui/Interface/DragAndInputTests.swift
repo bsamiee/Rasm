@@ -50,7 +50,7 @@ struct DragAndInputTests {
         #expect(sample.relativeVelocity(to: CGPoint(x: 10, y: 10), from: CGPoint(x: 0, y: 10)).dx > 0)
         #expect(sample.relativeVelocity(to: CGPoint(x: 0, y: 10), from: CGPoint(x: 10, y: 10)).dx < 0)
         _ = drag.receive(.cancelled)
-        #expect(drag.velocity == .zero)
+        expectNoDifference(drag.velocity, .zero)
     }
 
     @Test @MainActor func capturedDragRejectsEarlierOrMismatchedReleasesAndUsesProjectedPoints() throws {

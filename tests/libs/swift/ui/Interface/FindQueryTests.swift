@@ -1,4 +1,5 @@
 internal import CasePathsCore
+internal import CustomDump
 internal import Foundation
 internal import Testing
 
@@ -12,7 +13,7 @@ struct FindQueryTests {
     @Test(.timeLimit(.minutes(1))) func aPatternThatNeverFinishesEndsAtItsLimitWithAnError() {
         var query = FindQuery(pattern: "(a+)+$", options: [.regularExpression], timeLimit: .milliseconds(50))
         query.search(endless)
-        #expect(query.patternError?.is(\.slowPattern) == true)
+        #expect(query.patternError?.is(\.slowPattern) ?? false)
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: [FindQuery.Replacement.all, .active]) func anUnfinishedSearchReplacesNothing(scope: FindQuery.Replacement) {
@@ -20,20 +21,20 @@ struct FindQueryTests {
         var text = source
         var query = FindQuery(pattern: "b|(a+)+$", replacement: "c", options: [.regularExpression], timeLimit: .milliseconds(50))
         query.search(text)
-        #expect(query.matches.first == NSRange(0..<1))
+        expectNoDifference(query.matches.first, NSRange(0..<1))
         let edits = query.replace(in: &text, scope: scope)
-        #expect(edits.count == 0)
-        #expect(text == source)
+        expectNoDifference(edits.count, 0)
+        expectNoDifference(text, source)
     }
 
     @Test func aRaisedLimitSearchesAgain() {
         var query = FindQuery(pattern: "foo", timeLimit: .zero)
         query.search("foo foo")
-        #expect(query.patternError?.is(\.slowPattern) == true)
+        #expect(query.patternError?.is(\.slowPattern) ?? false)
         query.timeLimit = .seconds(10)
         query.search("foo foo")
-        #expect(query.patternError == nil)
-        #expect(query.matches.count == 2)
+        expectNoDifference(query.patternError?.localizedDescription, nil)
+        expectNoDifference(query.matches.count, 2)
     }
 
     @Test func theActiveMatchIsReplacedWithItsOwnGroups() {
@@ -43,7 +44,7 @@ struct FindQueryTests {
         query.step(by: 1)
         query.step(by: 1)
         let edits = query.replace(in: &text)
-        #expect(edits.count == 1)
-        #expect(text == "v1 r23 v4")
+        expectNoDifference(edits.count, 1)
+        expectNoDifference(text, "v1 r23 v4")
     }
 }

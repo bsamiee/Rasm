@@ -41,19 +41,21 @@ private let records = [
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct FilterQueryTests {
-    @Test(arguments: [
-        (Field.title, FilterCondition.text(.init(.contains, "cafe")), [true, false]), (.title, .text(.init(.doesNotContain, "cafe")), [false, true]),
-        (.title, .text(.init(.equals, "CAFE launch")), [true, false]), (.title, .text(.init(.equals, "cafe")), [false, false]), (.title, .text(.init(.startsWith, "CAFE")), [true, false]),
-        (.title, .text(.init(.endsWith, "audit")), [false, true]), (.title, .text(.init(.isEmpty)), [false, false]), (.title, .text(.init(.contains, "")), [true, true]),
-        (.score, .number(.init(.equal, 5)), [true, false]), (.score, .number(.init(.equal, 4.5)), [false, false]), (.score, .number(.init(.notEqual, 4.5)), [true, true]),
-        (.score, .number(.init(.less, 4.5)), [false, true]), (.score, .number(.init(.atMost, 4)), [false, true]), (.score, .number(.init(.greater, 4)), [true, false]),
-        (.score, .number(.init(.atLeast, 5)), [true, false]), (.score, .number(.init(between: 4.2...5)), [true, false]), (.ratio, .number(.init(between: 0.25...0.3)), [false, true]),
-        (.due, .date(.init(.equal, day(0, hour: 23))), [true, false]), (.due, .date(.init(.notEqual, day(0))), [false, true]), (.due, .date(.init(.less, day(0, hour: 23))), [false, false]),
-        (.due, .date(.init(.less, day(1))), [true, false]), (.due, .date(.init(.greater, day(0))), [false, false]), (.due, .date(.init(.atMost, day(0))), [true, false]),
-        (.due, .date(.init(between: day(-1)...day(0))), [true, false]), (.due, .date(.init(between: day(-2)...day(-1))), [false, false]), (.status, .choice(.init(["open"])), [true, false]),
-        (.status, .choice(.init(["open"], excludes: true)), [false, true]), (.status, .choice(.init()), [true, true]), (.tags, .choice(.init(["ui"])), [true, false]),
-        (.tags, .choice(.init(["ui"], excludes: true)), [false, true]), (.done, .flag(true), [false, true]), (.done, .number(.init(.equal, 1)), [false, false])
-    ]) private func conditionsAdmitAndRefuseByTheirRelation(field: Field, condition: FilterCondition, admitted: [Bool]) throws {
+    @Test(
+        arguments: [
+            (.title, .text(.init(.contains, "cafe")), [true, false]), (.title, .text(.init(.doesNotContain, "cafe")), [false, true]), (.title, .text(.init(.equals, "CAFE launch")), [true, false]),
+            (.title, .text(.init(.equals, "cafe")), [false, false]), (.title, .text(.init(.startsWith, "CAFE")), [true, false]), (.title, .text(.init(.endsWith, "audit")), [false, true]),
+            (.title, .text(.init(.isEmpty)), [false, false]), (.title, .text(.init(.contains, "")), [true, true]), (.score, .number(.init(.equal, 5)), [true, false]),
+            (.score, .number(.init(.equal, 4.5)), [false, false]), (.score, .number(.init(.notEqual, 4.5)), [true, true]), (.score, .number(.init(.less, 4.5)), [false, true]),
+            (.score, .number(.init(.atMost, 4)), [false, true]), (.score, .number(.init(.greater, 4)), [true, false]), (.score, .number(.init(.atLeast, 5)), [true, false]),
+            (.score, .number(.init(between: 4.2...5)), [true, false]), (.ratio, .number(.init(between: 0.25...0.3)), [false, true]), (.due, .date(.init(.equal, day(0, hour: 23))), [true, false]),
+            (.due, .date(.init(.notEqual, day(0))), [false, true]), (.due, .date(.init(.less, day(0, hour: 23))), [false, false]), (.due, .date(.init(.less, day(1))), [true, false]),
+            (.due, .date(.init(.greater, day(0))), [false, false]), (.due, .date(.init(.atMost, day(0))), [true, false]), (.due, .date(.init(between: day(-1)...day(0))), [true, false]),
+            (.due, .date(.init(between: day(-2)...day(-1))), [false, false]), (.status, .choice(.init(["open"])), [true, false]), (.status, .choice(.init(["open"], excludes: true)), [false, true]),
+            (.status, .choice(.init()), [true, true]), (.tags, .choice(.init(["ui"])), [true, false]), (.tags, .choice(.init(["ui"], excludes: true)), [false, true]),
+            (.done, .flag(true), [false, true]), (.done, .number(.init(.equal, 1)), [false, false])
+        ] as [(Field, FilterCondition, [Bool])]) private func conditionsAdmitAndRefuseByTheirRelation(field: Field, condition: FilterCondition, admitted: [Bool]) throws
+    {
         let predicate = FilterQuery<Field>(criteria: [.init(fieldID: field, condition: condition)]).predicate(over: Record.fields, calendar: calendar)
         expectNoDifference(try records.map(predicate.evaluate), admitted)
     }
