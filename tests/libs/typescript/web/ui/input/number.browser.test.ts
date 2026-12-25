@@ -11,6 +11,11 @@ import { NumberCases } from '#/input/number.cases';
 
 const field = page.getByRole('textbox', { name: 'Radius px' });
 
+const focusButton = (name: string) =>
+    Effect.sync(() => {
+        HTMLElement.prototype.focus.call(page.getByRole('button', { name }).element());
+    });
+
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
 
 const shows = (text: string) => Effect.promise(() => expect.element(field).toHaveValue(text));
@@ -59,5 +64,10 @@ it.live(
         yield* keys('{Tab}');
         yield* Effect.promise(() => expect.element(field).toHaveAccessibleDescription('“.” is not a number'));
         yield* reads('Value', '20');
+        yield* focusButton('Clear');
+        yield* keys('{Enter}');
+        yield* reads('Value', 'none');
+        yield* shows('');
+        yield* focused(field);
     }),
 );
