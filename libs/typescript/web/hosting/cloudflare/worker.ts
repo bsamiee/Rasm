@@ -42,12 +42,12 @@ class CloudflareWorker extends Context.Service<CloudflareWorker, ExecutionContex
             Effect.gen(function* () {
                 const router = yield* Deferred.make<Context.Context<never>>();
                 const routes = yield* HttpRouter.use(() => Effect.contextWith((context: Context.Context<never>) => Deferred.succeed(router, context))).pipe(Layer.provideMerge(handlers.fetch ?? Layer.empty), Layer.provide(HttpServer.layerServices), HttpRouter.toHttpEffect);
-                const handled = handlers.fetchMiddleware?.(routes) ?? routes;
+                const httpEffect = handlers.fetchMiddleware?.(routes) ?? routes;
                 const app = Effect.gen(function* () {
                     const { promise, resolve } = Promise.withResolvers<void>();
                     (yield* PendingTasks).add(promise);
                     yield* Effect.addFinalizer(() => Effect.sync(resolve));
-                    return yield* handled;
+                    return yield* httpEffect;
                 });
                 return HttpEffect.toWebHandlerWith<never, Effect.Services<typeof app>, never>(yield* Deferred.await(router))(app, handlers.disableLogger === true ? HttpMiddleware.baggage : Function.flow(HttpMiddleware.logger, HttpMiddleware.baggage));
             }),
@@ -70,7 +70,7 @@ class CloudflareWorker extends Context.Service<CloudflareWorker, ExecutionContex
                 const exit = yield* effect.pipe(Scope.provide(scope), Effect.provideContext(invocation), Effect.exit);
                 execution.waitUntil(
                     Effect.promise(() => Promise.allSettled(pending)).pipe(
-                        Effect.repeat({ until: (settled) => settled.length === pending.size }),
+                        Effect.repeat({ until: (results) => results.length === pending.size }),
                         Effect.andThen(Scope.close(scope, exit)),
                         Effect.andThen(
                             invocation.pipe(

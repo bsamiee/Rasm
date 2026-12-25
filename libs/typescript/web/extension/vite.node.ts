@@ -67,9 +67,9 @@ class BuildManifest extends ExtensionManifest.extend<BuildManifest>('BuildManife
     }
 
     get files() {
-        const written = [...listPaths([this.icons, this.action?.default_icon, this.background?.service_worker, this.scripts]), ...this.chunks.map(Struct.get('id'))];
-        const stated = listPaths([this.content_scripts.map(Struct.get('css')), this.storage, this.declarative_net_request, this.web_accessible_resources]);
-        return Array.difference(stated, written).filter((path) => !path.includes('*'));
+        const emittedPaths = [...listPaths([this.icons, this.action?.default_icon, this.background?.service_worker, this.scripts]), ...this.chunks.map(Struct.get('id'))];
+        const referencedPaths = listPaths([this.content_scripts.map(Struct.get('css')), this.storage, this.declarative_net_request, this.web_accessible_resources]);
+        return Array.difference(referencedPaths, emittedPaths).filter((path) => !path.includes('*'));
     }
 }
 
@@ -116,17 +116,17 @@ const drawIcons = Effect.fnUntraced(function* (root: string, { icons, action }: 
         Effect.flatMap(decodeBrand),
         Effect.map(({ config }) => config.brand),
     );
-    const shown = action?.default_icon ?? {};
+    const defaultIcon = action?.default_icon ?? {};
     const store = yield* decodeSizes(Record.toEntries(icons));
-    const toolbar = yield* decodeSizes(Record.toEntries(Predicate.isString(shown) ? { [UNSIZED_ICON]: shown } : shown));
-    const painted = yield* Effect.flatMap(theme === undefined ? brand : Effect.succeed(theme), Schema.decodeEffect(IconTheme.Input));
+    const toolbar = yield* decodeSizes(Record.toEntries(Predicate.isString(defaultIcon) ? { [UNSIZED_ICON]: defaultIcon } : defaultIcon));
+    const iconTheme = yield* Effect.flatMap(theme === undefined ? brand : Effect.succeed(theme), Schema.decodeEffect(IconTheme.Input));
     const family = yield* IconFamily.load(join(root, file));
     const requests = Array.groupBy([...store.map(([size, path]) => ({ size, path, use: 'store' as const })), ...toolbar.map(([size, path]) => ({ size, path, use: 'action' as const }))], Struct.get('path'));
     return yield* Effect.forEach(
         Record.toEntries(requests),
-        ([fileName, sharing]) => {
-            const width = Number.ReducerMax.combineAll(sharing.map(Struct.get('size')));
-            return Renderer.use((renderer) => renderer.png(family, { theme: painted, frame: frame(width, Array.headNonEmpty(sharing).use) })).pipe(Effect.map((image) => ({ type: 'asset', fileName, source: image }) as const));
+        ([fileName, fileRequests]) => {
+            const width = Number.ReducerMax.combineAll(fileRequests.map(Struct.get('size')));
+            return Renderer.use((renderer) => renderer.png(family, { theme: iconTheme, frame: frame(width, Array.headNonEmpty(fileRequests).use) })).pipe(Effect.map((image) => ({ type: 'asset', fileName, source: image }) as const));
         },
         { concurrency: 'unbounded' },
     ).pipe(Effect.provide(Resvg.layer()));
@@ -158,7 +158,7 @@ const extensionVite = Object.assign(
                 order: 'pre',
                 filter: { id: /\?(?:function|script)$/v },
                 handler(source, importer, options) {
-                    return this.resolve(source, importer, { ...options, skipSelf: true }).then((resolved) => (resolved?.external === false ? `\0${resolved.id}` : resolved));
+                    return this.resolve(source, importer, { ...options, skipSelf: true }).then((resolution) => (resolution?.external === false ? `\0${resolution.id}` : resolution));
                 },
             },
             load: {
@@ -175,7 +175,7 @@ const extensionVite = Object.assign(
             name: '@rasm/web-extension/vite.node',
             apply: 'build',
             sharedDuringBuild: true,
-            config: ({ root = '.', build: stated = {} }) =>
+            config: ({ root = '.', build: buildOptions = {} }) =>
                 BuildManifest.read(resolve(root)).pipe(
                     Effect.map(({ minimum_chrome_version }): UserConfig => ({
                         build: {
@@ -183,7 +183,7 @@ const extensionVite = Object.assign(
                             assetsInlineLimit: () => true,
                             modulePreload: { polyfill: false },
                             sourcemap: true,
-                            ...Struct.pick(stated, ['target', 'assetsInlineLimit', 'modulePreload', 'sourcemap']),
+                            ...Struct.pick(buildOptions, ['target', 'assetsInlineLimit', 'modulePreload', 'sourcemap']),
                             rolldownOptions: { input: NO_ENTRY },
                         },
                     })),
@@ -226,7 +226,7 @@ const extensionVite = Object.assign(
             },
         },
     ],
-    { entries: (root: string) => Effect.flatMap(BuildManifest.inspect(root), (found) => Effect.transposeOption(Option.map(found, (manifest) => findSources(root, manifest)))) },
+    { entries: (root: string) => Effect.flatMap(BuildManifest.inspect(root), (manifestOption) => Effect.transposeOption(Option.map(manifestOption, (manifest) => findSources(root, manifest)))) },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

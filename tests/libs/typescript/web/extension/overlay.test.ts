@@ -88,14 +88,14 @@ it.for(['input', 'iframe'] as const)('returns focus to the %s that held it in a 
             const button = document.createElement('button');
             overlay.popover.append(button);
             button.focus();
-            const taken = root.activeElement === null;
+            const isBlurred = root.activeElement === null;
             overlay.close();
-            return { taken, returned: root.activeElement === field };
+            return { isBlurred, isRefocused: root.activeElement === field };
         },
         { options: OPTIONS, name },
     );
 
-    expect(focused).toStrictEqual({ taken: true, returned: true });
+    expect(focused).toStrictEqual({ isBlurred: true, isRefocused: true });
 });
 
 it.for([
@@ -132,13 +132,13 @@ it('lays a deferred overlay out unseen and inert until revealed', async ({ page 
     const states = await page.evaluate((options) => {
         const { ExtensionOverlay, Option } = globalThis.window.modules;
         const overlay = Option.getOrThrow(ExtensionOverlay.open({ ...options, deferred: true }));
-        const read = () => ({ inert: overlay.popover.inert, laidOut: overlay.popover.checkVisibility(), seen: overlay.popover.checkVisibility({ opacityProperty: true }) });
+        const read = () => ({ isInert: overlay.popover.inert, isLaidOut: overlay.popover.checkVisibility(), isVisible: overlay.popover.checkVisibility({ opacityProperty: true }) });
         const deferred = read();
         overlay.reveal();
         return { deferred, revealed: read() };
     }, OPTIONS);
 
-    expect(states).toStrictEqual({ deferred: { inert: true, laidOut: true, seen: false }, revealed: { inert: false, laidOut: true, seen: true } });
+    expect(states).toStrictEqual({ deferred: { isInert: true, isLaidOut: true, isVisible: false }, revealed: { isInert: false, isLaidOut: true, isVisible: true } });
 });
 
 it.for(['removed by its page', 'closed before it was shown'] as const)('keeps an overlay unseen when its caller reveals it once it was %s', async (ended, { page }) => {
@@ -148,14 +148,14 @@ it.for(['removed by its page', 'closed before it was shown'] as const)('keeps an
             const overlay = Option.getOrThrow(ExtensionOverlay.open({ ...options, deferred: true }));
             ({ 'removed by its page': () => document.querySelector(options.tag)?.remove(), 'closed before it was shown': () => overlay.close() })[act]();
             const revealed = overlay.reveal();
-            const seen = overlay.popover.checkVisibility({ opacityProperty: true });
+            const isVisible = overlay.popover.checkVisibility({ opacityProperty: true });
             overlay.popover.getAnimations().forEach((animation) => animation.finish());
-            return { revealed, seen };
+            return { revealed, isVisible };
         },
         { options: { ...OPTIONS, css: '[popover] { transition: display 60s allow-discrete, overlay 60s allow-discrete; }' }, act: ended },
     );
 
-    expect(states).toStrictEqual({ revealed: false, seen: false });
+    expect(states).toStrictEqual({ revealed: false, isVisible: false });
 
     await page.locator(OPTIONS.tag).waitFor({ state: 'detached' });
 });
@@ -283,7 +283,7 @@ it('runs its closing motion in full when told to close twice', async ({ page }) 
 });
 
 it('stays when opened again during its closing motion', async ({ page }) => {
-    const kept = await page.evaluate(
+    const state = await page.evaluate(
         async (options) => {
             const { ExtensionOverlay, Option } = globalThis.window.modules;
             const first = Option.getOrThrow(ExtensionOverlay.open(options));
@@ -301,7 +301,7 @@ it('stays when opened again during its closing motion', async ({ page }) => {
         { ...OPTIONS, css: '[popover] { transition: display 60s allow-discrete, overlay 60s allow-discrete; }' },
     );
 
-    expect(kept).toStrictEqual({ moved: true, open: true, aborted: false });
+    expect(state).toStrictEqual({ moved: true, open: true, aborted: false });
 });
 
 it('runs its closing motion in full when closed before its opening motion ends', async ({ page }) => {

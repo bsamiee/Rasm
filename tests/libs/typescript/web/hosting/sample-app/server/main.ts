@@ -50,7 +50,7 @@ export default serveApp(hosting, ({ NOTES, EXPORTS, DOWNLOADS }, { archive }) =>
         HttpRouter.add('GET', '/downloads', Effect.as(DOWNLOADS('A-101'), HttpServerResponse.text('A-101'))),
         HttpRouter.add('GET', '/session', Effect.map(Identity.session, HttpServerResponse.text)),
         HttpRouter.add('GET', '/token', Config.NonEmptyString('TOKEN').pipe(Effect.match({ onSuccess: () => 'set', onFailure: ({ message }) => message }), Effect.map(HttpServerResponse.text))),
-        htmlRoutes(SheetRoute, (route, stated) => HtmlRenderer.render(SheetPage, { route }, { ...stated, responses })),
+        htmlRoutes(SheetRoute, (route, options) => HtmlRenderer.render(SheetPage, { route }, { ...options, responses })),
         HttpRouter.addAll(
             Effect.gen(function* () {
                 const services = yield* Effect.context<Layer.Success<typeof NOTES> | Layer.Success<typeof EXPORTS>>();

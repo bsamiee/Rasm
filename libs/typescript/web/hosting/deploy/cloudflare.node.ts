@@ -102,7 +102,7 @@ const decodePostgresUrl = Schema.decodeEffect(
 
 const isUnsupportedBinding = Schema.is(Schema.Struct({ type: Schema.Union([Schema.Literals(['agent-memory', 'analytics-sql', 'federated-credential', 'logfwdr', 'oidc-token', 'otlp', 'realtime-kit', 'stream']), Schema.TemplateLiteral(['unsafe:', Schema.String])]) }));
 
-const refuse = (subject: string, fields: readonly string[]) => Array.match(fields, { onEmpty: () => Effect.void, onNonEmpty: (unsupported) => Effect.fail(HostingError.of({ _tag: 'Unsupported', fields: unsupported }, subject)) });
+const refuse = (subject: string, fields: readonly string[]) => Array.match(fields, { onEmpty: () => Effect.void, onNonEmpty: (unsupportedFields) => Effect.fail(HostingError.of({ _tag: 'Unsupported', fields: unsupportedFields }, subject)) });
 
 const buildFailure = (root: string) => (cause: unknown) => {
     const { code, unknownFields = [] } = cause instanceof BuildOutputError ? cause : { code: 'invalid' };
@@ -110,14 +110,14 @@ const buildFailure = (root: string) => (cause: unknown) => {
 };
 
 const indexByName = <B extends { readonly name?: string | undefined }>(kind: string, bindings: readonly B[], setting: (binding: B) => unknown) =>
-    Effect.reduce(bindings, Record.empty<string, B>, (indexed, binding) =>
+    Effect.reduce(bindings, Record.empty<string, B>, (index, binding) =>
         Effect.fromNullishOr(binding.name).pipe(
             Effect.mapError(() => HostingError.of({ _tag: 'Invalid' }, `${kind}.name`)),
             Effect.filterOrFail(
-                (name) => !Option.exists(Record.get(indexed, name), (earlier) => !Equal.equals(setting(earlier), setting(binding))),
+                (name) => !Option.exists(Record.get(index, name), (duplicate) => !Equal.equals(setting(duplicate), setting(binding))),
                 (name) => HostingError.of({ _tag: 'Invalid' }, `${kind}.${name}`),
             ),
-            Effect.map((name) => Record.set(indexed, name, binding)),
+            Effect.map((name) => Record.set(index, name, binding)),
         ),
     );
 
@@ -162,19 +162,19 @@ const stageWorker = Effect.fnUntraced(function* ({ config, bundleDir, assetsDir 
     const relocateVersion = Effect.fnUntraced(function* ([resource, ...children]: readonly Record.ReadonlyRecord<string, unknown>[]) {
         const version = yield* decodePreviousVersion(resource).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `${workerName}.state`)));
         const names = Array.dedupe((version.inputs.modules ?? []).flatMap(({ name, contentFile }) => (contentFile === undefined ? [] : [name])));
-        const absent = yield* Effect.filter(names, (name) => Effect.map(fs.exists(path.join(modulesDir, name)), (isPresent) => !isPresent)).pipe(Effect.mapError(unavailable));
-        const downloaded = (absent.length === 0 ? [] : yield* downloadModules(accountId, version)).filter(({ name }) => absent.includes(name));
-        yield* Effect.forEach(downloaded, ({ name, content_base64 }) => writeModule(name, (file) => fs.writeFile(file, content_base64)), { concurrency: 'unbounded', discard: true });
-        const missingModules = new Set(Array.difference(absent, downloaded.map(Struct.get('name'))));
+        const absentNames = yield* Effect.filter(names, (name) => Effect.map(fs.exists(path.join(modulesDir, name)), (isPresent) => !isPresent)).pipe(Effect.mapError(unavailable));
+        const downloadedModules = (absentNames.length === 0 ? [] : yield* downloadModules(accountId, version)).filter(({ name }) => absentNames.includes(name));
+        yield* Effect.forEach(downloadedModules, ({ name, content_base64 }) => writeModule(name, (file) => fs.writeFile(file, content_base64)), { concurrency: 'unbounded', discard: true });
+        const missingModules = new Set(Array.difference(absentNames, downloadedModules.map(Struct.get('name'))));
         const relocate = <P extends typeof version.outputs>(properties: P) => ({
             ...properties,
-            ...UndefinedOr.map(properties.modules, (staged) => ({ modules: staged.filter(({ name }) => !missingModules.has(name)).map((module) => (module.contentFile === undefined ? module : { ...module, contentFile: path.join(modulesDir, module.name) })) })),
+            ...UndefinedOr.map(properties.modules, (versionModules) => ({ modules: versionModules.filter(({ name }) => !missingModules.has(name)).map((module) => (module.contentFile === undefined ? module : { ...module, contentFile: path.join(modulesDir, module.name) })) })),
             ...(properties.assets?.directory !== undefined && { assets: { ...properties.assets, directory: stagedAssetsDir } }),
         });
         const outputs = relocate(version.outputs);
-        const relocated = { ...version, inputs: relocate(version.inputs), outputs: missingModules.size === 0 ? outputs : Record.remove(outputs, '__pulumi_raw_state_delta') };
+        const relocatedVersion = { ...version, inputs: relocate(version.inputs), outputs: missingModules.size === 0 ? outputs : Record.remove(outputs, '__pulumi_raw_state_delta') };
         yield* version.inputs.assets?.directory === undefined ? Effect.void : fs.makeDirectory(stagedAssetsDir, { recursive: true }).pipe(Effect.mapError(unavailable));
-        return Equal.equals(relocated, version) ? undefined : { newState: [relocated, ...children] };
+        return Equal.equals(relocatedVersion, version) ? undefined : { newState: [relocatedVersion, ...children] };
     });
 
     return { modules: Array.match(modules, { onEmpty: () => undefined, onNonEmpty: Array.map(({ name, contentType }) => ({ name, contentType, contentFile: path.join(modulesDir, name) })) }), assets, stateMigration: (({ oldState }) => Effect.runPromiseWith(context)(relocateVersion(oldState))) satisfies StateMigration };
@@ -185,11 +185,11 @@ const readWorker = Effect.fnUntraced(function* (worker: BuildOutputWorker, folde
     const { env = {}, exports = {}, triggers = [], placement } = config;
     const isProduction = environment === 'production';
     const name = `${config.name}${App.environments[environment].suffix}`;
-    const [bindings, unsupported] = Array.partition(Record.toEntries(env), ([variable, binding]) => (isUnsupportedBinding(binding) ? Result.fail(`env.${variable}=${binding.type}`) : Result.succeed([variable, binding] as const)));
+    const [bindings, unsupportedBindings] = Array.partition(Record.toEntries(env), ([variable, binding]) => (isUnsupportedBinding(binding) ? Result.fail(`env.${variable}=${binding.type}`) : Result.succeed([variable, binding] as const)));
     yield* refuse(
         name,
         Array.dedupe([
-            ...unsupported,
+            ...unsupportedBindings,
             ...bindings.flatMap(([variable, binding]) =>
                 Match.value(binding).pipe(
                     Match.when({ type: 'worker', props: Match.defined }, () => [`env.${variable}.props`]),
@@ -258,8 +258,8 @@ const createStores = Effect.fnUntraced(function* (workers: Workers, { app, envir
         Struct.get('deliveryDelay'),
     );
     const connections = yield* Effect.all(Record.map(Record.filter(app.env, App.Binding.$is('Postgres')), (_, variable) => readPostgres(variable)));
-    const consumed = Record.values(workers).flatMap(({ triggers }) => triggers.flatMap((trigger) => (trigger.type === 'queue' ? [trigger.name, ...Array.fromNullishOr(trigger.deadLetterQueue)] : [])));
-    const notified = ruledBuckets.flatMap(({ rules: { notify = {} } }) => Record.keys(notify));
+    const consumedQueues = Record.values(workers).flatMap(({ triggers }) => triggers.flatMap((trigger) => (trigger.type === 'queue' ? [trigger.name, ...Array.fromNullishOr(trigger.deadLetterQueue)] : [])));
+    const notifiedQueues = ruledBuckets.flatMap(({ rules: { notify = {} } }) => Record.keys(notify));
     const d1 = Record.map(databases, ({ jurisdiction }, database) => {
         const name = `${database}${suffix}`;
         return new D1Database(name, { accountId, name, jurisdiction }, protectOptions);
@@ -276,20 +276,20 @@ const createStores = Effect.fnUntraced(function* (workers: Workers, { app, envir
         const name = app.resourceName(environment, variable);
         return new HyperdriveConfig(name, { accountId, name, origin: { scheme: 'postgres', ...origin, password: secret(password) }, mtls: isEncrypted ? { sslmode: 'require' } : undefined }, options);
     });
-    const queues = Record.fromIterableWith(Array.dedupe([...consumed, ...Record.keys(producers), ...notified]), (queue) => {
+    const queues = Record.fromIterableWith(Array.dedupe([...consumedQueues, ...Record.keys(producers), ...notifiedQueues]), (queue) => {
         const queueName = `${queue}${suffix}`;
         return [queue, new Queue(queueName, { accountId, queueName, settings: UndefinedOr.map(producers[queue]?.deliveryDelay, (deliveryDelay) => ({ deliveryDelay })) }, options)];
     });
     const s3Variables = Array.match(Record.values(r2), {
         onEmpty: () => ({}),
-        onNonEmpty: (created) => {
-            const { variables, secrets } = createR2Credentials(app.resourceName(environment), { buckets: created, access: ['Write'] }, options);
+        onNonEmpty: (r2Buckets) => {
+            const { variables, secrets } = createR2Credentials(app.resourceName(environment), { buckets: r2Buckets, access: ['Write'] }, options);
             return { ...Record.map(variables, (text) => ({ type: 'plain_text', text })), ...Record.map(secrets, (text) => ({ type: 'secret_text', text })) };
         },
     });
     const bucketRules = ruledBuckets.flatMap(({ bucket, variable, rules: { notify = {}, expire, ...rules } }) =>
-        Array.fromNullishOr(r2[bucket]).flatMap((created) =>
-            createR2BucketRules(app.resourceName(environment, variable), created, { ...rules, expire: expire?.[environment], notify: Record.toEntries(notify).flatMap(([queue, events]) => Array.fromNullishOr(queues[queue]).map(({ queueId }) => ({ queue, queueId, events }))) }, options),
+        Array.fromNullishOr(r2[bucket]).flatMap((r2Bucket) =>
+            createR2BucketRules(app.resourceName(environment, variable), r2Bucket, { ...rules, expire: expire?.[environment], notify: Record.toEntries(notify).flatMap(([queue, events]) => Array.fromNullishOr(queues[queue]).map(({ queueId }) => ({ queue, queueId, events }))) }, options),
         ),
     );
     return { d1, r2, kv, queues, hyperdrive, s3Variables, bucketRules };
@@ -356,7 +356,7 @@ const versionBinding = (
             'ai-search': ({ name }) => bind({ instanceName: name }),
             'ai-search-namespace': ({ namespace }) => bind({ namespace }),
             artifacts: ({ namespace }) => bind({ namespace }),
-            'secrets-store-secret': (stored) => bind(Struct.pick(stored, ['storeId', 'secretName'])),
+            'secrets-store-secret': (secretBinding) => bind(Struct.pick(secretBinding, ['storeId', 'secretName'])),
             'rate-limit': ({ namespace, simple }) => bind({ namespaceId: `${Math.abs(Hash.string(withSuffix(namespace)))}`, simple }, 'ratelimit'),
             'send-email': (email) => bind(Struct.pick(email, ['destinationAddress', 'allowedDestinationAddresses', 'allowedSenderAddresses'])),
         }),
@@ -370,8 +370,8 @@ const versionExports = (exports: Workers[string]['exports'], rename: (worker: st
         Record.filter(exports, (entry) => entry.type !== 'workflow'),
         Record.map((entry) =>
             Match.value(entry).pipe(
-                Match.when({ type: 'durable-object', state: 'transferred' }, (transferred) => ({ ...transferred, transferredTo: rename(transferred.transferredTo) })),
-                Match.when({ type: 'durable-object', state: 'expecting-transfer' }, (expecting) => ({ ...expecting, transferFrom: rename(expecting.transferFrom) })),
+                Match.when({ type: 'durable-object', state: 'transferred' }, (durableObject) => ({ ...durableObject, transferredTo: rename(durableObject.transferredTo) })),
+                Match.when({ type: 'durable-object', state: 'expecting-transfer' }, (durableObject) => ({ ...durableObject, transferFrom: rename(durableObject.transferFrom) })),
                 Match.orElse((other) => other),
             ),
         ),
@@ -390,7 +390,7 @@ const rolloutVersions = (versionId: string, rollout: number, serving: readonly {
 const createTriggers = ({ name, exports, triggers, domains }: Workers[string], { script, queues, suffix }: { readonly script: Worker; readonly queues: Record.ReadonlyRecord<string, Queue>; readonly suffix: string }, { environment, accountId, options }: Target) => {
     const scriptName = script.name;
     const zoneId = (zone: string) => getZoneOutput({ filter: { name: zone, account: { id: accountId } } }, invokeOutputOptionsFromResourceOptions(options)).zoneId;
-    const withSuffix = (configured: string) => `${configured}${suffix}`;
+    const withSuffix = (resourceName: string) => `${resourceName}${suffix}`;
     const schedules = triggers.flatMap((trigger) => (trigger.type === 'scheduled' ? [{ cron: trigger.schedule }] : []));
     const customDomains = domains.map(({ hostname, production, previews }) => new WorkersCustomDomain(hostname, { accountId, hostname, service: scriptName, enabled: production, previewsEnabled: previews }, options));
     const events = [
@@ -459,7 +459,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
     const stores = yield* createStores(workers, target);
     const names = new Set(Record.values(workers).map(({ config }) => config.name));
     const deployedName = (worker: string) => (names.has(worker) ? `${worker}${suffix}` : worker);
-    const created = Record.map(workers, (worker) => ({
+    const createdWorkers = Record.map(workers, (worker) => ({
         ...worker,
         script: new Worker(
             worker.name,
@@ -474,10 +474,10 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
             target.options,
         ),
     }));
-    const scripts = Record.fromIterableWith(Record.values(created), ({ config, script }) => [config.name, script]);
-    const deployed = yield* Effect.all(
+    const scripts = Record.fromIterableWith(Record.values(createdWorkers), ({ config, script }) => [config.name, script]);
+    const deployedWorkers = yield* Effect.all(
         Record.map(
-            created,
+            createdWorkers,
             Effect.fnUntraced(function* (worker, directory) {
                 const { config, name, script, modules, assets, stateMigration, exports } = worker;
                 const access = directory === DEFAULT_WORKER_DIRECTORY_NAME ? UndefinedOr.map(app.access, ({ allowedEmails }) => createAccess(allowedEmails, worker, target)) : undefined;
@@ -529,7 +529,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
             }),
         ),
     );
-    return { origin: output(deployed[DEFAULT_WORKER_DIRECTORY_NAME]).apply((worker) => UndefinedOr.map(worker?.domains[0], (domain) => `https://${domain}`) ?? worker?.url), workers: deployed };
+    return { origin: output(deployedWorkers[DEFAULT_WORKER_DIRECTORY_NAME]).apply((worker) => UndefinedOr.map(worker?.domains[0], (domain) => `https://${domain}`) ?? worker?.url), workers: deployedWorkers };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

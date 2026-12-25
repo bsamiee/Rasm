@@ -59,8 +59,8 @@ class WebStoreClient extends Context.Service<WebStoreClient>()('@rasm/web-extens
             upload: Effect.fnUntraced(function* (itemId: string, archive: string) {
                 const request = yield* HttpClientRequest.bodyFile(HttpClientRequest.post(`/upload/${pathOf(itemId, ':upload')}`), archive, { contentType: 'application/zip' });
                 const { uploadState } = yield* Effect.flatMap(client.execute(request), HttpClientResponse.schemaBodyJson(Upload));
-                const processed = status(itemId).pipe(Effect.repeat({ schedule: Schedule.spaced('2 seconds'), until: ({ lastAsyncUploadState }) => lastAsyncUploadState !== 'IN_PROGRESS' }), Effect.map(Struct.get('lastAsyncUploadState')));
-                const state = uploadState === 'IN_PROGRESS' ? yield* processed : uploadState;
+                const awaitProcessing = status(itemId).pipe(Effect.repeat({ schedule: Schedule.spaced('2 seconds'), until: ({ lastAsyncUploadState }) => lastAsyncUploadState !== 'IN_PROGRESS' }), Effect.map(Struct.get('lastAsyncUploadState')));
+                const state = uploadState === 'IN_PROGRESS' ? yield* awaitProcessing : uploadState;
                 return yield* state === 'SUCCEEDED' ? Effect.void : Effect.fail(ExtensionError.of({ _tag: 'Refused', detail: state ?? 'UNKNOWN' }, `${archive} upload`));
             }),
             publish: (itemId: string, options?: { readonly publishType?: 'DEFAULT_PUBLISH' | 'STAGED_PUBLISH'; readonly deployInfos?: readonly { readonly deployPercentage: number }[]; readonly skipReview?: boolean; readonly blockOnWarnings?: boolean }) =>

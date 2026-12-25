@@ -109,14 +109,14 @@ class WebHost extends Context.Service<WebHost, { readonly waitUntil: <A, E>(effe
 const signIn = (access: App['access']) =>
     UndefinedOr.match(access, {
         onUndefined: () => Effect.succeed(Layer.succeedContext(Context.makeUnsafe<Access>(new Map()))),
-        onDefined: (declared) =>
+        onDefined: (accessOptions) =>
             Config.Boolean(ReservedNames.variables.development).pipe(
                 Config.withDefault(false),
-                Effect.map((development) => Identity.layer(declared, { development })),
+                Effect.map((development) => Identity.layer(accessOptions, { development })),
             ),
     }).pipe(Layer.unwrap);
 
-const findTask = (tasks: WebHostState['Service']['tasks']) => (name: string) => Effect.flatMap(Ref.get(tasks), (held) => Effect.fromOption(Record.get(held, name), () => HostingError.of({ _tag: 'Missing' }, `schedules.${name}`)));
+const findTask = (tasks: WebHostState['Service']['tasks']) => (name: string) => Effect.flatMap(Ref.get(tasks), (currentTasks) => Effect.fromOption(Record.get(currentTasks, name), () => HostingError.of({ _tag: 'Missing' }, `schedules.${name}`)));
 
 const registerTask = (tasks: WebHostState['Service']['tasks'], name: string) =>
     Effect.fnUntraced(function* <A, E, R>(task: Effect.Effect<A, E, R>) {
@@ -156,7 +156,7 @@ const bindEnvironment = <const E extends App['env'], TImages>(app: App<E, App['a
             ),
         ),
     );
-    const read = Record.map(app.env, (binding, variable): Effect.Effect<unknown, Config.ConfigError | Schema.SchemaError | HostingError> =>
+    const readers = Record.map(app.env, (binding, variable): Effect.Effect<unknown, Config.ConfigError | Schema.SchemaError | HostingError> =>
         App.Binding.$match(binding, {
             ...Struct.Record(Struct.keys(schemas), () => HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`)),
             Secret: () => Config.Redacted(variable),
@@ -166,7 +166,7 @@ const bindEnvironment = <const E extends App['env'], TImages>(app: App<E, App['a
             ...bindings(variable),
         }),
     );
-    return Effect.flatMap(Effect.all(read, { concurrency: 'unbounded' }), (values) => decodeEnvironment(values));
+    return Effect.flatMap(Effect.all(readers, { concurrency: 'unbounded' }), (values) => decodeEnvironment(values));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -30,7 +30,7 @@ const cluster = Effect.suspend(() => decodeClusterObjects(exports)).pipe(
     Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'exports')),
     Effect.zipWith(
         Effect.promise(() => import('#/cloudflare/cluster-bindings')),
-        (objects, { clusterBindings }) => clusterBindings(Record.map(ReservedNames.clusterObjects, (exported) => objects[exported])),
+        (objects, { clusterBindings }) => clusterBindings(Record.map(ReservedNames.clusterObjects, (className) => objects[className])),
     ),
 );
 

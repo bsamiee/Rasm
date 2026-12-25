@@ -139,11 +139,11 @@ it.layer(layer)('deployCloudflare', (methods) => {
     );
 
     methods.effect.each([
-        { version: 'still holds', status: 200, kept: ['index.js', 'sheet.js'] },
-        { version: 'no longer holds', status: 404, kept: ['index.js'] },
+        { version: 'still holds', status: 200, moduleNames: ['index.js', 'sheet.js'] },
+        { version: 'no longer holds', status: 404, moduleNames: ['index.js'] },
     ])(
         'reads the state of a deploy from another folder as its own, with a module Cloudflare $version',
-        Effect.fnUntraced(function* ({ status, kept }) {
+        Effect.fnUntraced(function* ({ status, moduleNames }) {
             const [earlier, root] = yield* Effect.all([folder, folder]);
             yield* build(earlier, { modules: { 'index.js': 'export default {};', 'sheet.js': 'earlier' } });
             const { props } = yield* findVersion(yield* deploy(earlier, 'production'));
@@ -164,9 +164,9 @@ it.layer(layer)('deployCloudflare', (methods) => {
 
             assert.deepStrictEqual(
                 modules.map(({ name, contentFile }) => [name, contentFile.startsWith(root)]),
-                kept.map((name) => [name, true]),
+                moduleNames.map((name) => [name, true]),
             );
-            assert.deepStrictEqual(texts, ['export default {};', 'earlier'].slice(0, kept.length));
+            assert.deepStrictEqual(texts, ['export default {};', 'earlier'].slice(0, moduleNames.length));
         }),
     );
 });

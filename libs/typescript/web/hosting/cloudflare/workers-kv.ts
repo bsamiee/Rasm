@@ -11,7 +11,7 @@ const WorkersKv = {
     layer: (namespace: KVNamespace) => {
         const listKeys = (method: string, options?: KVNamespaceListOptions) =>
             Stream.paginate<string | null, string, KeyValueStore.KeyValueStoreError>(null, (cursor) =>
-                Effect.tryPromise({ try: () => namespace.list({ ...options, cursor }), catch: kvError({ method }) }).pipe(Effect.map((page) => [page.keys.map(({ name }) => name), page.list_complete ? Option.none() : Option.liftPredicate(page.cursor, (next) => next !== '' && next !== cursor)] as const)),
+                Effect.tryPromise({ try: () => namespace.list({ ...options, cursor }), catch: kvError({ method }) }).pipe(Effect.map((page) => [page.keys.map(({ name }) => name), page.list_complete ? Option.none() : Option.liftPredicate(page.cursor, (nextCursor) => nextCursor !== '' && nextCursor !== cursor)] as const)),
             );
         const deleteKeys = (method: string, options?: KVNamespaceListOptions) =>
             listKeys(method, options).pipe(

@@ -239,9 +239,9 @@ it.layer(Layer.merge(layerNodeHttp, layer), { excludeTestServices: true, timeout
                         cacheDir: join(state, 'cache'),
                         server: { host: '127.0.0.1', port: 0 },
                         plugins: [reportAddress, hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27', vite: { persistState: { path: join(state, 'storage') }, inspectorPort: false, remoteBindings: false } } })],
-                    }).then((created) => created.listen()),
+                    }).then((server) => server.listen()),
                 ),
-                (held) => Effect.promise(() => held.close()),
+                (server) => Effect.promise(() => server.close()),
             );
             const answers = Queue.take(listening).pipe(
                 Effect.flatMap(decodeAddress),

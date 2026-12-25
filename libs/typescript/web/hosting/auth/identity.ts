@@ -51,7 +51,7 @@ const ProviderJson = Schema.fromJsonString(Provider);
 class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/identity', {
     make: Effect.fnUntraced(function* ({ allowedEmails }: { readonly allowedEmails: readonly string[] }, options?: { readonly development?: boolean }) {
         const [identityProvider, emails] = yield* Effect.all([Config.option(Config.schema(ProviderJson, ReservedNames.variables.identityProvider)), Config.schema(Emails, ReservedNames.variables.allowedEmails).pipe(Config.withDefault(allowedEmails))]);
-        const allowed = new Set(emails.map(String.toLowerCase));
+        const allowlist = new Set(emails.map(String.toLowerCase));
         const htmlResponse = (status?: number) =>
             HtmlServer.renderToHtml(SignInPage, { emails }).pipe(
                 Effect.map((rendered) =>
@@ -61,10 +61,10 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         const signInPost = Effect.gen(function* () {
             yield* origins.checkCrossOrigin();
             const { email } = yield* HttpServerRequest.schemaBodyUrlParams(SignInForm);
-            const encoded = yield* Effect.orDie(encodeUser({ id: email, email: Option.some(email), name: Option.none() }));
-            return HttpServerResponse.setCookieUnsafe(yield* redirectBack, developmentCookie, encoded, { path: '/', httpOnly: true, sameSite: 'lax' });
+            const encodedUser = yield* Effect.orDie(encodeUser({ id: email, email: Option.some(email), name: Option.none() }));
+            return HttpServerResponse.setCookieUnsafe(yield* redirectBack, developmentCookie, encodedUser, { path: '/', httpOnly: true, sameSite: 'lax' });
         }).pipe(Effect.catchTag('SchemaError', () => htmlResponse(HttpStatus.fromLiteral('BadRequest'))));
-        yield* Option.isNone(identityProvider) && options?.development !== true && allowed.size > 0 ? HostingError.of({ _tag: 'Unconfigured' }, 'Identity') : Effect.void;
+        yield* Option.isNone(identityProvider) && options?.development !== true && allowlist.size > 0 ? HostingError.of({ _tag: 'Unconfigured' }, 'Identity') : Effect.void;
         const { user, routes } = yield* Option.match(identityProvider, {
             onNone: () =>
                 Effect.succeed(
@@ -100,7 +100,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                     })),
                 ),
         });
-        return { user, allowed, routes };
+        return { user, allowlist, routes };
     }),
 }) {
     static readonly layer = (...input: Parameters<typeof Identity.make>) =>
@@ -112,14 +112,14 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         );
 
     static readonly user = Identity.use(Struct.get('user'));
-    static readonly session: Effect.Effect<State, HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(({ user, allowed }) =>
-        Effect.map(user, Option.match({ onNone: (): State => 'signedOut', onSome: (current): State => (isAllowed(allowed, current) ? 'allowed' : 'signedIn') })),
+    static readonly session: Effect.Effect<State, HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(({ user, allowlist }) =>
+        Effect.map(user, Option.match({ onNone: (): State => 'signedOut', onSome: (currentUser): State => (isAllowed(allowlist, currentUser) ? 'allowed' : 'signedIn') })),
     ).pipe(Effect.withSpan('Identity.session'));
-    static readonly requireSignedIn: Effect.Effect<typeof CurrentUser.Service, HttpApiError.Unauthorized | HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.user.pipe(Effect.flatMap((current) => Effect.fromOption(current, () => HttpApiError.Unauthorized.make())));
-    static readonly requireAllowed: Effect.Effect<typeof CurrentUser.Service, HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(({ allowed }) =>
+    static readonly requireSignedIn: Effect.Effect<typeof CurrentUser.Service, HttpApiError.Unauthorized | HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.user.pipe(Effect.flatMap((currentUser) => Effect.fromOption(currentUser, () => HttpApiError.Unauthorized.make())));
+    static readonly requireAllowed: Effect.Effect<typeof CurrentUser.Service, HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(({ allowlist }) =>
         Identity.requireSignedIn.pipe(
             Effect.filterOrFail(
-                (user) => isAllowed(allowed, user),
+                (user) => isAllowed(allowlist, user),
                 () => HttpApiError.Forbidden.make(),
             ),
         ),
@@ -154,7 +154,7 @@ const encodeEmails = Schema.encodeEffect(Emails);
 const isNonEmpty = Schema.is(Schema.NonEmptyString);
 
 const signOut = <E, R>(response: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) => Array.map(['GET', 'POST'] as const, (method) => HttpRouter.route(method, Session.paths.signOut, signOutOrigins.checkCrossOrigin().pipe(Effect.andThen(response), Effect.map(ResponsePolicy.clearSiteData()))));
-const isAllowed = (allowed: ReadonlySet<string>, user: typeof CurrentUser.Service): boolean => Option.exists(user.email, (value) => allowed.has(String.toLowerCase(value)));
+const isAllowed = (allowlist: ReadonlySet<string>, user: typeof CurrentUser.Service): boolean => Option.exists(user.email, (value) => allowlist.has(String.toLowerCase(value)));
 const nonEmpty = (value: string | undefined): Option.Option<string> => Option.filter(Option.fromUndefinedOr(value), String.isNonEmpty);
 const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe(
     Effect.option,

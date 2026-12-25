@@ -26,11 +26,11 @@ const PageCondition = {
                             .values()
                             .filter((node) => node.textContent.trim() === condition.value),
                     );
-                const known = { stale: matchingNodes() };
+                const state = { staleNodes: matchingNodes() };
                 return () => {
-                    const shown = matchingNodes();
-                    known.stale = known.stale.intersection(shown);
-                    return shown.size > known.stale.size;
+                    const currentNodes = matchingNodes();
+                    state.staleNodes = state.staleNodes.intersection(currentNodes);
+                    return currentNodes.size > state.staleNodes.size;
                 };
             },
             Attached: () => () => document.querySelector(condition.value) !== null,

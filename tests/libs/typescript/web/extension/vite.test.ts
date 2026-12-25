@@ -116,8 +116,8 @@ it.layer(layer, { excludeTestServices: true })('extensionVite', (suite) => {
             const messages = { title: { message: 'Drawing tools' } };
             const root = yield* writeExtension(manifest, { 'worker.ts': 'console.log(JSON.stringify("started"));', 'popup.html': '<!doctype html><title>Choose a drawing</title>', '_locales/en/messages.json': yield* Schema.encodeEffect(Json)(messages) });
             const outDir = yield* buildExtension(root);
-            const written = yield* Effect.forEach(['manifest.json', '_locales/en/messages.json'], (path) => Effect.flatMap(fs.readFileString(join(outDir, path)), Schema.decodeEffect(Json)));
-            assert.deepStrictEqual(written, [manifest, messages]);
+            const files = yield* Effect.forEach(['manifest.json', '_locales/en/messages.json'], (path) => Effect.flatMap(fs.readFileString(join(outDir, path)), Schema.decodeEffect(Json)));
+            assert.deepStrictEqual(files, [manifest, messages]);
             assert.strictEqual(yield* runWorker(outDir), 'started');
             assert.include(yield* fs.readFileString(join(outDir, 'popup.html')), '<title>Choose a drawing</title>');
         }),
@@ -128,26 +128,26 @@ it.layer(layer, { excludeTestServices: true })('extensionVite', (suite) => {
             request: 'each at its size, one two keys share at its largest',
             action: { 32: 'icons/shared.png' },
             icons: { 16: 'icons/small.png', 48: 'icons/shared.png' },
-            drawn: [
+            images: [
                 { path: 'icons/small.png', size: 16, artwork: 16 },
                 { path: 'icons/shared.png', size: 48, artwork: 48 },
             ],
         },
-        { request: 'one stated without a size at 512 pixels, by whole steps of its grid', action: 'icons/action.png', icons: {}, drawn: [{ path: 'icons/action.png', size: 512, artwork: 21 * 24 }] },
-        { request: 'that of the store with 96 pixels of artwork in 128', action: {}, icons: { 128: 'icons/store.png' }, drawn: [{ path: 'icons/store.png', size: 128, artwork: 96 }] },
+        { request: 'one stated without a size at 512 pixels, by whole steps of its grid', action: 'icons/action.png', icons: {}, images: [{ path: 'icons/action.png', size: 512, artwork: 21 * 24 }] },
+        { request: 'that of the store with 96 pixels of artwork in 128', action: {}, icons: { 128: 'icons/store.png' }, images: [{ path: 'icons/store.png', size: 128, artwork: 96 }] },
     ])(
         'draws the icons a manifest declares, $request',
-        Effect.fnUntraced(function* ({ action, icons, drawn }) {
+        Effect.fnUntraced(function* ({ action, icons, images }) {
             const root = yield* writeExtension({ ...WORKER_MANIFEST, action: { default_icon: action }, icons }, { 'worker.ts': '', 'package.json': yield* Schema.encodeEffect(Json)({ config: { brand: '#2458a4' } }), 'icons/mark.svg': FULL_BLEED });
             const outDir = yield* buildExtension(root);
-            const measured = yield* Effect.forEach(drawn, ({ path }) =>
+            const measured = yield* Effect.forEach(images, ({ path }) =>
                 Effect.promise(async () => {
                     const file = join(outDir, path);
                     const [{ width }, { info }] = await Promise.all([sharp(file).metadata(), sharp(file).trim({ background: '#00000000' }).toBuffer({ resolveWithObject: true })]);
                     return { path, size: width, artwork: info.width };
                 }),
             );
-            assert.deepStrictEqual(measured, drawn);
+            assert.deepStrictEqual(measured, images);
         }),
     );
 
@@ -162,16 +162,16 @@ it.layer(layer, { excludeTestServices: true })('extensionVite', (suite) => {
     );
 
     suite.effect.each([
-        { version: '84', config: {}, kept: false },
-        { version: '85.0.4183.83', config: {}, kept: true },
-        { version: '85', config: { build: { target: 'chrome84' } }, kept: false },
+        { version: '84', config: {}, keepsSyntax: false },
+        { version: '85.0.4183.83', config: {}, keepsSyntax: true },
+        { version: '85', config: { build: { target: 'chrome84' } }, keepsSyntax: false },
     ])(
-        'keeps logical assignment, new in Chrome 85, for minimum Chrome $version under $config: $kept',
-        Effect.fnUntraced(function* ({ version, config, kept }) {
+        'keeps logical assignment, new in Chrome 85, for minimum Chrome $version under $config: $keepsSyntax',
+        Effect.fnUntraced(function* ({ version, config, keepsSyntax }) {
             const fs = yield* FileSystem.FileSystem;
             const root = yield* writeExtension({ ...WORKER_MANIFEST, minimum_chrome_version: version }, { 'worker.ts': 'globalThis.name ||= "untitled";' });
             const worker = yield* Effect.flatMap(buildExtension(root, config), (outDir) => fs.readFileString(join(outDir, 'worker.js')));
-            assert.strictEqual(worker.includes('||='), kept);
+            assert.strictEqual(worker.includes('||='), keepsSyntax);
         }),
     );
 
@@ -188,15 +188,15 @@ it.layer(layer, { excludeTestServices: true })('extensionVite', (suite) => {
                     declarative_net_request: { rule_resources: [{ id: 'ads', enabled: true, path: 'rules/ads.json' }] },
                     web_accessible_resources: [{ resources: ['guide.txt', 'pages/content.js', '*.ts'], matches: ['https://drawings.test/*'] }],
                 },
-                { ...files, 'public/vendor.js': 'var unit = "mm";', 'public/print.css': ':root { accent-color: gray; }', 'pages/content.ts': 'import { label } from "./label"; const unit = globalThis.unit; globalThis.drawn.push(label(unit));', 'pages/label.ts': 'export const label = (unit: string) => `4 ${unit}`;' },
+                { ...files, 'public/vendor.js': 'var unit = "mm";', 'public/print.css': ':root { accent-color: gray; }', 'pages/content.ts': 'import { label } from "./label"; const unit = globalThis.unit; globalThis.labels.push(label(unit));', 'pages/label.ts': 'export const label = (unit: string) => `4 ${unit}`;' },
             );
             const outDir = yield* buildExtension(root);
-            const page = createContext({ drawn: [] });
+            const page = createContext({ labels: [] });
             const scripts = yield* Effect.forEach(['vendor.js', 'pages/content.js'], (path) => fs.readFileString(join(outDir, path)));
             scripts.forEach((script) => {
                 runInContext(script, page);
             });
-            assert.deepStrictEqual({ ...page }, { drawn: ['4 mm'], unit: 'mm' });
+            assert.deepStrictEqual({ ...page }, { labels: ['4 mm'], unit: 'mm' });
             assert.isFalse(yield* fs.exists(join(outDir, 'pages/content.ts')));
             assert.deepStrictEqual(yield* Effect.all(Record.map(files, (_, path) => fs.readFileString(join(outDir, path)))), files);
         }),
@@ -208,14 +208,14 @@ it.layer(layer, { excludeTestServices: true })('extensionVite', (suite) => {
             const fs = yield* FileSystem.FileSystem;
             const root = yield* writeExtension(WORKER_MANIFEST, {
                 'worker.ts': 'import { path } from "./ruler.ts?script"; import { unit } from "./unit.ts?function"; console.log(JSON.stringify([path, unit()]));',
-                'ruler.ts': 'globalThis.drawn.push(UNIT, import.meta.env.MODE);',
+                'ruler.ts': 'globalThis.labels.push(UNIT, import.meta.env.MODE);',
                 'unit.ts': 'export const unit = () => [UNIT, import.meta.env.MODE];',
             });
             const outDir = yield* buildExtension(root, { mode: 'staging', define: { UNIT: '"mm"' } });
             const [path, unit] = yield* Effect.flatMap(runWorker(outDir), Schema.decodeUnknownEffect(Schema.Tuple([Schema.String, Schema.Unknown])));
-            const page = createContext({ drawn: [] });
+            const page = createContext({ labels: [] });
             runInContext(yield* fs.readFileString(join(outDir, path)), page);
-            assert.deepStrictEqual([{ ...page }, unit], [{ drawn: ['mm', 'staging'] }, ['mm', 'staging']]);
+            assert.deepStrictEqual([{ ...page }, unit], [{ labels: ['mm', 'staging'] }, ['mm', 'staging']]);
         }),
     );
 
@@ -237,17 +237,17 @@ it.layer(layer, { excludeTestServices: true })('extensionVite', (suite) => {
             const fs = yield* FileSystem.FileSystem;
             const root = yield* writeExtension(WORKER_MANIFEST, {
                 'worker.ts': 'import { path as ruler } from "./ruler.ts?script"; import { path as nested } from "./grid/ruler.ts?script"; console.log(JSON.stringify([ruler, nested]));',
-                'ruler.ts': 'import { unit } from "virtual:units"; export const label = unit; globalThis.drawn.push(label);',
-                'grid/ruler.ts': 'const label = "grid"; globalThis.drawn.push(label);',
+                'ruler.ts': 'import { unit } from "virtual:units"; export const label = unit; globalThis.labels.push(label);',
+                'grid/ruler.ts': 'const label = "grid"; globalThis.labels.push(label);',
             });
             const outDir = yield* buildExtension(root, {}, { plugins: () => [UNITS_MODULE] });
             const paths = yield* Effect.flatMap(runWorker(outDir), Schema.decodeUnknownEffect(Schema.Tuple([Schema.String, Schema.String])));
             const scripts = yield* Effect.forEach(paths, (path) => fs.readFileString(join(outDir, path)));
-            const page = createContext({ drawn: [] });
+            const page = createContext({ labels: [] });
             [...scripts, ...scripts].forEach((script) => {
                 runInContext(script, page);
             });
-            assert.deepStrictEqual({ ...page }, { drawn: ['mm', 'grid', 'mm', 'grid'] });
+            assert.deepStrictEqual({ ...page }, { labels: ['mm', 'grid', 'mm', 'grid'] });
         }),
     );
 
@@ -256,19 +256,19 @@ it.layer(layer, { excludeTestServices: true })('extensionVite', (suite) => {
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
             const parent = yield* writeExtension(MANIFEST, {
-                'ruler.ts': 'globalThis.drawn.push("outside");',
+                'ruler.ts': 'globalThis.labels.push("outside");',
                 'extension/manifest.json': yield* Schema.encodeEffect(Json)(WORKER_MANIFEST),
                 'extension/worker.ts': 'import { path as outside } from "../ruler.ts?script"; import { path as inside } from "./ruler.tsx?script"; console.log(JSON.stringify([outside, inside]));',
-                'extension/ruler.tsx': 'globalThis.drawn.push("inside");',
+                'extension/ruler.tsx': 'globalThis.labels.push("inside");',
             });
             const outDir = yield* buildExtension(join(parent, 'extension'));
             const paths = yield* Effect.flatMap(runWorker(outDir), Schema.decodeUnknownEffect(Schema.Array(Schema.String)));
-            const page = createContext({ drawn: [] });
+            const page = createContext({ labels: [] });
             const scripts = yield* Effect.forEach(paths, (path) => fs.readFileString(join(outDir, path)));
             scripts.forEach((script) => {
                 runInContext(script, page);
             });
-            assert.deepStrictEqual({ ...page }, { drawn: ['outside', 'inside'] });
+            assert.deepStrictEqual({ ...page }, { labels: ['outside', 'inside'] });
         }),
     );
 
@@ -277,12 +277,12 @@ it.layer(layer, { excludeTestServices: true })('extensionVite', (suite) => {
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
             const source = (greeting: string) => `import { path } from "./ruler.ts?script"; console.log(JSON.stringify(["${greeting}", path]));`;
-            const root = yield* writeExtension(WORKER_MANIFEST, { 'worker.ts': source('first'), 'ruler.ts': 'globalThis.drawn.push("ruler");' });
+            const root = yield* writeExtension(WORKER_MANIFEST, { 'worker.ts': source('first'), 'ruler.ts': 'globalThis.labels.push("ruler");' });
             const outDir = join(root, 'unpacked');
             const built = yield* Queue.unbounded<string>();
             const watcher = yield* Effect.acquireRelease(
                 Effect.promise(() => build({ configFile: false, root, logLevel: 'silent', build: { outDir, watch: {} }, plugins: [extensionVite()] })),
-                (held) => Effect.promise(async () => ('close' in held ? held.close() : undefined)),
+                (watching) => Effect.promise(async () => ('close' in watching ? watching.close() : undefined)),
             );
             ('on' in watcher ? watcher : undefined)?.on('event', ({ code }) => {
                 Queue.offerAllUnsafe(
@@ -295,9 +295,9 @@ it.layer(layer, { excludeTestServices: true })('extensionVite', (suite) => {
             yield* fs.writeFileString(join(root, 'worker.ts'), source('second'));
             assert.strictEqual(yield* Queue.take(built), 'END');
             const [greeting, path] = yield* Effect.flatMap(runWorker(outDir), Schema.decodeUnknownEffect(Schema.Tuple([Schema.String, Schema.String])));
-            const page = createContext({ drawn: [] });
+            const page = createContext({ labels: [] });
             runInContext(yield* fs.readFileString(join(outDir, path)), page);
-            assert.deepStrictEqual([greeting, { ...page }], ['second', { drawn: ['ruler'] }]);
+            assert.deepStrictEqual([greeting, { ...page }], ['second', { labels: ['ruler'] }]);
         }, Effect.scoped),
     );
 });

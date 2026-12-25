@@ -19,9 +19,9 @@ class ExtensionStorage<S extends Schema.Struct<Record.ReadonlyRecord<string, Sch
 
     get get() {
         return ExtensionError.call(`storage.${this.#area} get`, () => browser.storage[this.#area].get(Record.keys(this.#codecs)), { _tag: 'Unreadable' }).pipe(
-            Effect.flatMap((stored) =>
+            Effect.flatMap((storedItems) =>
                 Effect.forEach(Record.values(this.#codecs), (codec) =>
-                    Schema.decodeUnknownEffect(codec)(stored).pipe(
+                    Schema.decodeUnknownEffect(codec)(storedItems).pipe(
                         Effect.tapError((error) => Effect.logWarning('Read past a refused item').pipe(Effect.annotateLogs({ area: this.#area, error }))),
                         Effect.catch(() => Schema.decodeEffect(codec)({})),
                     ),
@@ -40,7 +40,7 @@ class ExtensionStorage<S extends Schema.Struct<Record.ReadonlyRecord<string, Sch
     }
 
     set(items: Partial<S['Type']>) {
-        return Effect.flatMap(Schema.encodeUnknownEffect(Schema.toCodecJson(Schema.Struct(Record.filter(this.#fields, (_, key) => key in items))))(items), (encoded) => ExtensionError.call(`storage.${this.#area} set`, () => browser.storage[this.#area].set<typeof encoded>(encoded)));
+        return Effect.flatMap(Schema.encodeUnknownEffect(Schema.toCodecJson(Schema.Struct(Record.filter(this.#fields, (_, key) => key in items))))(items), (encodedItems) => ExtensionError.call(`storage.${this.#area} set`, () => browser.storage[this.#area].set<typeof encodedItems>(encodedItems)));
     }
 
     remove(names: readonly (keyof S['fields'] & string)[] = Record.keys(this.#codecs)) {

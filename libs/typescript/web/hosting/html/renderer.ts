@@ -54,10 +54,10 @@ class HtmlRenderer extends Context.Service<HtmlRenderer>()('@rasm/web-hosting/ht
         const settings = { ...options, nonce: policy.nonces.style };
         const page = yield* deadline === undefined ? Effect.map(HtmlServer.renderToHtml(component, props, settings), (rendered) => ({ ...rendered, late: Stream.empty })) : HtmlServer.renderToStream(component, props, { ...settings, deadline });
         const html = yield* Effect.try({ try: () => fillTemplate(page, policy.nonces.script ?? ''), catch: HostingError.from({ _tag: 'Invalid' }, component.definition.name) });
-        const cached = Record.getSomes({ 'cache-control': Option.map(Option.fromUndefinedOr(renderer.cacheControl), ({ header }) => header), 'cache-tag': Option.map(Option.liftPredicate(cacheTags, Array.isReadonlyArrayNonEmpty), Array.join(',')) });
+        const cacheHeaders = Record.getSomes({ 'cache-control': Option.map(Option.fromUndefinedOr(renderer.cacheControl), ({ header }) => header), 'cache-tag': Option.map(Option.liftPredicate(cacheTags, Array.isReadonlyArrayNonEmpty), Array.join(',')) });
         const response = {
             status: page.model === undefined ? HttpStatus.fromLiteral('InternalServerError') : status,
-            headers: { ...policy.headers, ...(Array.isReadonlyArrayEmpty(page.failures) ? { ...cached, ...Headers.fromInput(headers) } : { ...Headers.remove(Headers.fromInput(headers), 'cache-tag'), 'cache-control': CacheControl.noStore.header }) },
+            headers: { ...policy.headers, ...(Array.isReadonlyArrayEmpty(page.failures) ? { ...cacheHeaders, ...Headers.fromInput(headers) } : { ...Headers.remove(Headers.fromInput(headers), 'cache-tag'), 'cache-control': CacheControl.noStore.header }) },
             cookies,
             contentType: 'text/html; charset=utf-8',
         };

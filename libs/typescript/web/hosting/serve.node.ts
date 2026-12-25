@@ -31,12 +31,12 @@ const decodePath = Option.liftThrowable(decodeURIComponent);
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const queue = PersistedQueue.layer.pipe(Layer.merge(PersistedQueue.layerCleanup()), Layer.provide(PersistedQueue.layerStoreSql()));
-const assetsRoot = (path: Path.Path, stated?: string) => path.resolve(stated ?? path.join(process.argv[1] === undefined ? process.cwd() : path.dirname(process.argv[1]), App.bundle.assets));
+const assetsRoot = (path: Path.Path, folder?: string) => path.resolve(folder ?? path.join(process.argv[1] === undefined ? process.cwd() : path.dirname(process.argv[1]), App.bundle.assets));
 
-const assetFiles = ({ cache }: App, stated?: string) =>
+const assetFiles = ({ cache }: App, folder?: string) =>
     Effect.gen(function* () {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const root = assetsRoot(path, stated);
+        const root = assetsRoot(path, folder);
         const names = yield* fs.readDirectory(root, { recursive: true }).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
         const { publicAsset, hashedAsset } = yield* Effect.all(Record.map(Struct.pick(cache, ['publicAsset', 'hashedAsset']), ({ header }) => HttpStaticServer.make({ root, index: undefined, cacheControl: header })));
         const files = Record.fromEntries([
@@ -44,7 +44,7 @@ const assetFiles = ({ cache }: App, stated?: string) =>
             ['/index.html', Effect.succeed(HttpServerResponse.redirect('/', { status: HttpStatus.fromLiteral('PermanentRedirect') }))] as const,
         ]);
         const find = ({ method, url }: HttpServerRequest.HttpServerRequest) => (method === 'GET' || method === 'HEAD' ? Option.flatMap(decodePath(String.split(url, '?')[0]), (name) => Record.get(files, name)) : Option.none());
-        return HttpRouter.middleware((handled) => HttpServerRequest.HttpServerRequest.use((request) => Option.match(find(request), { onNone: () => handled, onSome: Effect.catchReason('HttpServerError', 'RouteNotFound', () => handled) })), { global: true });
+        return HttpRouter.middleware((httpEffect) => HttpServerRequest.HttpServerRequest.use((request) => Option.match(find(request), { onNone: () => httpEffect, onSome: Effect.catchReason('HttpServerError', 'RouteNotFound', () => httpEffect) })), { global: true });
     }).pipe(Layer.unwrap);
 
 const cluster = Layer.provideMerge(ClusterWorkflowEngine.layer, SingleRunner.layer({ runnerStorage: 'memory' }));
