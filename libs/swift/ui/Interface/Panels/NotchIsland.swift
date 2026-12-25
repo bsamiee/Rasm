@@ -109,9 +109,14 @@ private struct NotchShadow: View {
     }
 }
 
-@Animatable private struct NotchOutline: Shape {
+private struct NotchOutline: Shape {
     var region: CGRect
     var shape: NotchIslandShape
+
+    var animatableData: AnimatablePair<CGRect.AnimatableData, NotchIslandShape.AnimatableData> {
+        get { AnimatablePair(region.animatableData, shape.animatableData) }
+        set { (region.animatableData, shape.animatableData) = (newValue.first, newValue.second) }
+    }
 
     func path(in _: CGRect) -> Path { shape.path(in: region) }
 }
