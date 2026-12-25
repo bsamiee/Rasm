@@ -57,6 +57,7 @@ const options = {
     wordsplit: { zsh: ['shwordsplit'], sh: true },
 } as const satisfies Record.ReadonlyRecord<string, Record.ReadonlyRecord<'zsh' | 'sh', true | readonly string[]>>;
 const letters: Record.ReadonlyRecord<'zsh' | 'sh', Record.ReadonlyRecord<string, string>> = { zsh: { a: 'allexport', e: 'errexit', F: 'noglob', G: 'nullglob', u: 'nounset', y: 'shwordsplit' }, sh: { a: 'allexport', B: 'braceexpand', e: 'errexit', f: 'noglob', u: 'nounset' } };
+const attributes: Record.ReadonlyRecord<string, string> = { a: 'array', A: 'association', i: 'integer', l: 'lower', n: 'nameref', r: 'readonly', t: 'trace', u: 'upper', x: 'export' };
 const builtins = [
     ':',
     '.',
@@ -106,13 +107,39 @@ const builtins = [
     'wait',
 ] as const;
 const without = (...absent: readonly (keyof typeof features)[]) => new Set(Struct.keys(features)).difference(new Set(absent));
-const bash = { features: without('wide', 'parameterQuotes'), settings: { braceexpand: true, globskipdots: true, noglob: false, patsub_replacement: true }, own: ['declare', 'mapfile', 'readarray', 'shopt'] };
+const bash = {
+    features: without('wide', 'parameterQuotes'),
+    settings: { braceexpand: true, globskipdots: true, noglob: false, patsub_replacement: true },
+    adds: ['declare', 'mapfile', 'readarray', 'shopt'],
+    sets: 'BASH BASHOPTS BASHPID BASH_ARGV0 BASH_COMMAND BASH_EXECUTION_STRING BASH_LOADABLES_PATH BASH_MONOSECONDS BASH_SUBSHELL BASH_VERSION COMP_WORDBREAKS EPOCHREALTIME EPOCHSECONDS EUID HISTCMD HOSTNAME HOSTTYPE LINENO MACHTYPE OPTERR OPTIND OSTYPE PATH PPID PS4 RANDOM SECONDS SHELL SHELLOPTS SHLVL SRANDOM TERM UID _'.split(
+        ' ',
+    ),
+    lists: 'BASH_ALIASES BASH_ARGC BASH_ARGV BASH_CMDS BASH_LINENO BASH_SOURCE BASH_VERSINFO DIRSTACK GROUPS'.split(' '),
+};
 const shells = {
     bash: { ...bash, variant: LangVariant.LangBash },
     bats: { ...bash, variant: LangVariant.LangBats },
-    mksh: { variant: LangVariant.LangMirBSDKorn, features: new Set<keyof typeof features>(['unicode', 'wide', 'negativeLength', 'quotedArithmetic', 'commandQuotes', 'parameterQuotes', 'leadingNulls']), settings: { braceexpand: true, noglob: false }, own: [] },
-    sh: { variant: LangVariant.LangPOSIX, features: new Set<keyof typeof features>(), settings: { noglob: false, posix: true }, own: [] },
-    zsh: { variant: LangVariant.LangZsh, features: without('caseModification', 'narrow', 'parameterTransformation'), settings: { aliases: true, braceexpand: true, equals: true, glob: true, multios: true, nomatch: true }, own: ['declare', 'setopt', 'unsetopt'] },
+    mksh: {
+        variant: LangVariant.LangMirBSDKorn,
+        features: new Set<keyof typeof features>(['unicode', 'wide', 'negativeLength', 'quotedArithmetic', 'commandQuotes', 'parameterQuotes', 'leadingNulls']),
+        settings: { braceexpand: true, noglob: false },
+        adds: [],
+        sets: 'BASHPID EPOCHREALTIME KSHEGID KSHGID KSHUID KSH_VERSION LINENO OPTIND PATH PGRP PPID PS1 PS2 PS3 PS4 RANDOM SECONDS SHELL TMOUT USER_ID _'.split(' '),
+        lists: 'PIPESTATUS'.split(' '),
+    },
+    sh: { variant: LangVariant.LangPOSIX, features: new Set<keyof typeof features>(), settings: { noglob: false, posix: true }, adds: [], sets: 'LINENO OPTIND PATH PPID PS1 PS2 PS4'.split(' '), lists: [] },
+    zsh: {
+        variant: LangVariant.LangZsh,
+        features: without('caseModification', 'narrow', 'parameterTransformation'),
+        settings: { aliases: true, braceexpand: true, equals: true, glob: true, multios: true, nomatch: true },
+        adds: ['declare', 'setopt', 'unsetopt'],
+        sets: 'ARGC CDPATH COLUMNS CPUTYPE EGID EUID FIGNORE FPATH FUNCNEST GID HISTCHARS HISTCMD HISTSIZE HOME HOST KEYTIMEOUT LINENO LINES LISTMAX LOGNAME MACHTYPE MAILCHECK MAILPATH MANPATH MODULE_PATH NULLCMD OPTARG OPTIND OSTYPE PATH PPID PROMPT PROMPT2 PROMPT3 PROMPT4 PS1 PS2 PS3 PS4 PSVAR RANDOM READNULLCMD SAVEHIST SECONDS SHLVL SPROMPT TERM TIMEFMT TMPPREFIX TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT TTY TTYIDLE UID USERNAME VENDOR WATCH WORDCHARS ZSH_ARGZERO ZSH_EVAL_CONTEXT ZSH_EXECUTION_STRING ZSH_NAME ZSH_PATCHLEVEL ZSH_SUBSHELL ZSH_VERSION _ histchars prompt status'.split(
+            ' ',
+        ),
+        lists: 'aliases argv builtins cdpath commands dirstack fignore fpath funcfiletrace funcsourcetrace funcstack functions functrace galiases history historywords jobdirs jobstates jobtexts keymaps mailpath manpath module_path modules nameddirs options parameters patchars path pipestatus psvar reswords saliases signals termcap terminfo userdirs usergroups watch widgets zsh_eval_context'.split(
+            ' ',
+        ),
+    },
 } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -129,13 +156,15 @@ class Dialect extends Data.Class<{
     readonly builtins: ReadonlySet<string>;
     readonly aliases: ReadonlyMap<string, { readonly text: string; readonly global: boolean }>;
     readonly suffixes: ReadonlyMap<string, string>;
-    readonly variables: ReadonlyMap<string, { readonly value: Option.Option<string>; readonly exported: boolean; readonly list: boolean }>;
+    readonly variables: ReadonlyMap<string, { readonly value: Option.Option<string>; readonly attributes: ReadonlySet<string> }>;
     readonly complete: boolean;
 }> {
     static of(shell: keyof typeof shells, { binary = shell, environment }: { readonly binary?: string; readonly environment?: Record.ReadonlyRecord<string, string> } = {}): Dialect {
-        const { variant, settings, own, ...spoken } = shells[shell];
-        const variables = Record.toEntries(environment ?? {}).map(([name, value]) => [name, { value: Option.some(value), exported: true, list: false }] as const);
-        return new Dialect({ ...spoken, variant, binary, environment: environment ?? {}, settings: new Map(Object.entries(settings)), builtins: new Set([...builtins, ...own]), aliases: new Map(), suffixes: new Map(), variables: new Map(variables), complete: environment !== undefined });
+        const { variant, settings, adds, sets, lists, ...spoken } = shells[shell];
+        const variable = (name: string, value: Option.Option<string>, ...traits: readonly string[]) => [name, { value, attributes: new Set(traits) }] as const;
+        const own = environment === undefined ? [] : [...sets.map((name) => variable(name, Option.none())), ...lists.map((name) => variable(name, Option.none(), 'array'))];
+        const variables = [...own, ...Record.toEntries(environment ?? {}).map(([name, value]) => variable(name, Option.some(value), 'export'))];
+        return new Dialect({ ...spoken, variant, binary, environment: environment ?? {}, settings: new Map(Object.entries(settings)), builtins: new Set([...builtins, ...adds]), aliases: new Map(), suffixes: new Map(), variables: new Map(variables), complete: environment !== undefined });
     }
 
     static switches(words: readonly string[]): readonly Parameters<Dialect['configure']>[0][] {
@@ -163,9 +192,15 @@ class Dialect extends Data.Class<{
                 Array.groupBy(Array.zip(records, listed), ([[kind]]) => kind),
                 Array.flatMap(([, found]) => found),
             );
-            const { option = [], builtin = [], alias = [], global = [], suffix = [], variable = [], exported = [], value = [] } = rows;
-            const kinds = new Map(variable);
-            const names = new Set([...exported.map(([name]) => name), ...Record.keys(environment)]);
+            const { option = [], builtin = [], alias = [], global = [], suffix = [], variable = [], exported = [], readonly = [], value = [] } = rows;
+            const traits = Map.groupBy(
+                [
+                    ...variable.map(([name, written]) => ({ name, attributes: shell === 'zsh' ? written.split('-') : Array.getSomes([...written].map((letter) => Record.get(attributes, letter))) })),
+                    ...[...exported.map(([name]) => name), ...Record.keys(environment)].map((name) => ({ name, attributes: ['export'] })),
+                    ...readonly.map(([name]) => ({ name, attributes: ['readonly'] })),
+                ],
+                ({ name }) => name,
+            );
             const values = new Map(value.flatMap(([name, written]) => (written.startsWith('1') ? [[name, Option.liftPredicate(written.slice(1), (text) => name === 'IFS' || environment[name] === text)] as const] : [])));
             return new Dialect({
                 ...plain,
@@ -173,7 +208,7 @@ class Dialect extends Data.Class<{
                 builtins: new Set(builtin.map(([name]) => name)),
                 aliases: new Map([...alias.map((row) => [row, false] as const), ...global.map((row) => [row, true] as const)].map(([[name, text], isGlobal]) => [name, { text, global: isGlobal }])),
                 suffixes: new Map(suffix),
-                variables: new Map([...kinds.keys(), ...values.keys()].map((name) => [name, { value: values.get(name) ?? Option.none(), exported: names.has(name) || /export/v.test(kinds.get(name) ?? ''), list: /array|association/v.test(kinds.get(name) ?? '') }])),
+                variables: new Map([...variable.map(([name]) => name), ...values.keys()].map((name) => [name, { value: values.get(name) ?? Option.none(), attributes: new Set(traits.get(name)?.flatMap(Struct.get('attributes'))) }])),
             });
         });
 
@@ -271,7 +306,8 @@ while [ "$#" -gt 0 ]; do printf "value\\0%s\\0%s\\0" "$1" "\${(P)+1}\${\${(P)1-}
 else for b in ${builtins.join(' ')}; do case $(unalias "$b" 2>/dev/null; unset -f "$b" 2>/dev/null; command -v -- "$b" 2>/dev/null) in */*|'') ;; *) printf 'builtin\\0%s\\0\\0' "$b" ;; esac; done
 fi
 { set -o; shopt; } 2>/dev/null | while read -r o s _; do printf 'option\\0%s\\0%s\\0' "$o" "$s"; done
-printf 'variable\\0\\0'; set; printf '\\0exported\\0\\0'; export -p; printf '\\0alias\\0\\0'; alias; printf '\\0'
+printf 'variable\\0\\0'; if compgen -v >/dev/null 2>&1; then compgen -v | while read -r v; do declare -p "$v"; done 2>/dev/null; else set; fi
+printf '\\0exported\\0\\0'; export -p; printf '\\0readonly\\0\\0'; readonly -p; printf '\\0alias\\0\\0'; alias; printf '\\0'
 while [ "$#" -gt 0 ]; do eval "printf 'value\\\\0%s\\\\0%s\\\\0' \\"\\$1\\" \\"\\\${$1+1}\\\${$1-}\\""; shift; done ;;
 esac`,
             binary,
@@ -287,9 +323,14 @@ esac`,
         Effect.flatMap(Effect.fromOption),
         Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, binary)),
     );
+const named = ({ args }: CallExpr | DeclClause, read: (word: Word) => Option.Option<string>): readonly Row[] => args.flatMap((arg) => (arg.type === 'Assign' ? Array.fromNullishOr(arg.name?.value) : Option.toArray(read(arg)).flatMap((text) => /^[A-Z_a-z]\w*(?==)/v.exec(text) ?? []))).map((name) => [name, '']);
 const listings: Record.ReadonlyRecord<string, (call: CallExpr | DeclClause, read: (word: Word) => Option.Option<string>) => readonly Row[]> = {
-    variable: ({ assigns }) => assigns.flatMap(({ name, array }): readonly Row[] => (name === null ? [] : [[name.value, array === null ? '' : 'array']])),
-    exported: ({ args }, read) => args.flatMap((arg) => (arg.type === 'Assign' ? Array.fromNullishOr(arg.name?.value) : Option.toArray(read(arg)).flatMap((text) => /^[A-Z_a-z]\w*(?==)/v.exec(text) ?? []))).map((name): Row => [name, '']),
+    variable: (call, read) => {
+        const flags = call.type === 'DeclClause' ? call.args.flatMap(({ name, value }) => (name === null && value !== null ? Option.toArray(read(value)) : [])) : [];
+        return (call.type === 'DeclClause' ? call.args : call.assigns).flatMap(({ name, naked, array }): readonly Row[] => (name === null || naked ? [] : [[name.value, `${flags.join('')}${array === null ? '' : 'a'}`]]));
+    },
+    exported: named,
+    readonly: named,
     alias: ({ args, assigns }, read) => {
         const assigned = assigns.flatMap(({ name, value }) => (name === null || value === null ? [] : Option.toArray(Option.map(read(value), (text): Row => [name.value, text]))));
         const spelled = args

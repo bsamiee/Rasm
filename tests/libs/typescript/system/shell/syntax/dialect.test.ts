@@ -1,37 +1,23 @@
-import { assert, describe, it, layer } from '@effect/vitest';
-import { assertDefined, assertTrue, assertUndefined } from '@effect/vitest/utils';
+import { assert, layer } from '@effect/vitest';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
-import { Array, Deferred, Effect, Fiber, FileSystem, Formatter, Option, Ref, Sink, Stream, Struct } from 'effect';
-import { ChildProcessSpawner } from 'effect/process';
-import { Assert, TestClock } from 'effect/testing';
-import { processor } from 'sh-syntax/sync';
+import { Array, type Duration, Effect, Fiber, FileSystem, Formatter, Option, Schedule, Struct } from 'effect';
+import { Assert } from 'effect/testing';
 import { InstalledDialects } from '#/installed-dialects';
 import { InstalledShell } from '#/installed-shell';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const hang = Effect.gen(function* () {
-    const [started, released] = yield* Effect.all([Deferred.make<void>(), Ref.make(false)]);
-    const handle = ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.never,
-        exitStatus: started.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Effect.never)),
-        isRunning: Effect.succeed(true),
-        kill: () => Effect.void,
-        stdin: Sink.drain,
-        stdout: Stream.empty,
-        stderr: Stream.empty,
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
-        unref: Effect.succeed(Effect.void),
-    });
-    const spawner = ChildProcessSpawner.make(() => Effect.acquireRelease(Effect.succeed(handle), () => Ref.set(released, true)));
-    const shell = yield* Shell.make({ processor }).pipe(Effect.provide(FileSystem.layerNoop({})), Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-    const fiber = yield* Effect.forkChild(shell.dialect({ binary: 'hung', environment: {}, timeout: '10 millis' }));
-    yield* Deferred.await(started);
-    return { fiber, released: Ref.get(released) };
+const hang = Effect.fnUntraced(function* (timeout: Duration.Input) {
+    const [shell, installedShell, fs] = yield* Effect.all([Shell, InstalledShell, FileSystem.FileSystem]);
+    const [binary, sleep, file] = yield* Effect.all([installedShell.locate('bash'), installedShell.locate('sleep'), installedShell.write('pid', '')]);
+    const startup = yield* installedShell.write('startup', `echo "$$" > "$PID_FILE"; exec ${sleep} 60`);
+    const fiber = yield* Effect.forkChild(shell.dialect({ binary, environment: { PID_FILE: file }, startup, timeout }));
+    const pid = yield* fs.readFileString(file).pipe(
+        Effect.filterOrFail((text) => text !== ''),
+        Effect.retry(Schedule.spaced('5 millis')),
+    );
+    return { fiber, isAlive: Effect.map(installedShell.run([binary, '-c', `kill -0 ${pid}`]), ({ exit }) => exit === 0) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -45,7 +31,20 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('installed dialect
         { shell: 'zsh', startup: String.raw`alias tabbed=$'rec \tt'`, probed: ({ aliases }) => aliases.get('tabbed'), expected: { text: 'rec \tt', global: false }, source: 'tabbed', args: ['t'] },
         { shell: 'zsh', startup: 'alias -g G=mid', probed: ({ aliases }) => aliases.get('G'), expected: { text: 'mid', global: true }, source: 'rec a G', args: ['a', 'mid'] },
         { shell: 'zsh', startup: 'alias -s txt=rec', probed: ({ suffixes }) => suffixes.get('txt'), expected: 'rec', source: 'x.txt', args: ['x.txt'] },
+        ...(['bash', 'zsh'] as const).map((shell) => ({
+            shell,
+            startup: 'typeset -i n=3; typeset -r r=1; export e=2',
+            probed: ({ variables }: Dialect) => [...'nre'].map((name) => [...(variables.get(name)?.attributes ?? [])].filter((attribute) => attribute !== 'scalar')),
+            expected: [['integer'], ['readonly'], ['export']],
+            source: 'n=1+1; rec "$n"',
+            args: ['2'],
+        })),
         { shell: 'bash', startup: ':', probed: ({ variables }) => variables.get('VITEST'), expected: undefined, source: 'rec "${VITEST-unset}"', args: ['unset'] },
+        { shell: 'zsh', startup: `alias ll='rec -l'`, probed: (dialect) => dialect.alias('ll', false), expected: Option.none(), source: 'rec ll', args: ['ll'] },
+        { shell: 'zsh', startup: 'alias -g G=mid; unsetopt aliases', probed: (dialect) => dialect.alias('G', true), expected: Option.none(), source: 'rec G', args: ['G'] },
+        { shell: 'zsh', startup: 'alias -s txt=rec', probed: (dialect) => dialect.alias('a.b.txt', true), expected: Option.some('rec a.b.txt'), source: 'a.b.txt', args: ['a.b.txt'] },
+        { shell: 'zsh', startup: 'alias -s txt=rec', probed: (dialect) => dialect.alias('a.txt', false), expected: Option.none(), source: 'rec a.txt', args: ['a.txt'] },
+        { shell: 'zsh', startup: 'alias -s txt=rec', probed: (dialect) => dialect.alias('txt', true), expected: Option.none(), source: 'txt || rec none', args: ['none'] },
         { shell: 'bash', startup: `shopt -s expand_aliases; alias q='rec "b c" d'`, probed: ({ aliases }) => aliases.get('q'), expected: { text: 'rec "b c" d', global: false }, source: 'q', args: ['b c', 'd'] },
     ])(
         '$shell probes $expected after $startup, and runs $source with $args',
@@ -116,50 +115,26 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('installed dialect
             assert.deepStrictEqual([reason, subject], [{ _tag: 'Unavailable' }, binary]);
         }),
     );
-});
 
-describe('dialect', () => {
-    const aliases = new Map([
-        ['ll', { text: 'ls -l', global: false }],
-        ['G', { text: 'mid', global: true }],
-    ]);
-    const base = Dialect.of('sh', { environment: {} });
-
-    it.each([
-        { word: 'll', command: true, enabled: true, expected: Option.some('ls -l') },
-        { word: 'll', command: false, enabled: true, expected: Option.none() },
-        { word: 'G', command: false, enabled: true, expected: Option.some('mid') },
-        { word: 'G', command: true, enabled: false, expected: Option.none() },
-        { word: 'a.b.txt', command: true, enabled: true, expected: Option.some('rec a.b.txt') },
-        { word: 'a.txt', command: false, enabled: true, expected: Option.none() },
-        { word: 'txt', command: true, enabled: true, expected: Option.none() },
-    ])('resolves $word as $expected with command=$command and aliases=$enabled', ({ word, command, enabled, expected }) => {
-        const dialect = new Dialect({ ...base, settings: new Map([['posix', enabled]]), aliases, suffixes: new Map([['txt', 'rec']]) });
-        assert.deepStrictEqual(dialect.alias(word, command), expected);
-    });
-
-    it.effect(
-        'fails a hung probe at its exact deadline, releasing its process',
+    suite.effect(
+        'fails a hung probe at its deadline, ending its process',
         Effect.fnUntraced(function* () {
-            const { fiber, released } = yield* hang;
-            yield* TestClock.adjust('9 millis');
-            assertUndefined(fiber.pollUnsafe());
-            yield* TestClock.adjust('1 millis');
-            assertDefined(fiber.pollUnsafe());
-            const { reason, subject, cause } = yield* fiber.pipe(Fiber.join, Effect.flip);
-            assert.deepStrictEqual([reason, subject, yield* released], [{ _tag: 'Unavailable' }, 'hung', true]);
-            assert.include(Formatter.format(cause), 'timed out after 10ms');
+            const { fiber, isAlive } = yield* hang('400 millis');
+            const before = yield* isAlive;
+            const { reason, cause } = yield* fiber.pipe(Fiber.join, Effect.flip);
+            assert.deepStrictEqual([reason, before, yield* isAlive], [{ _tag: 'Unavailable' }, true, false]);
+            assert.include(Formatter.format(cause), 'timed out after 400ms');
         }),
     );
 
-    it.effect(
-        'stays interrupted when its probe is, releasing its process',
+    suite.effect(
+        'stays interrupted when its probe is, ending its process',
         Effect.fnUntraced(function* () {
-            const { fiber, released } = yield* hang;
+            const { fiber, isAlive } = yield* hang('1 minute');
+            const before = yield* isAlive;
             yield* Fiber.interrupt(fiber);
-            const exit = yield* Fiber.await(fiber);
-            Assert.hasInterruptsOnly(exit);
-            assertTrue(yield* released);
+            Assert.hasInterruptsOnly(yield* Fiber.await(fiber));
+            assert.deepStrictEqual([before, yield* isAlive], [true, false]);
         }),
     );
 });

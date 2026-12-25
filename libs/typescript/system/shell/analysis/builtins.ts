@@ -68,7 +68,8 @@ const store = (scope: Scope, { arguments: args }: Invocation, value: Parameter, 
 };
 const unset = (scope: Scope, invocation: Invocation): Scope => {
     const clear = (cleared: Scope, name: string) => cleared.set(name.replace(/\[.*/sv, ''), name.includes('[') ? Parameter.unknown([], true) : Parameter.unset);
-    return Option.match(invocation.args, { onNone: () => scope.havoc(), onSome: (names) => (invocation.has('-f') && !invocation.has('-v') ? scope : names.reduce(clear, scope)) });
+    const isFunction = (name: string) => scope.dialect.isBash && !invocation.has('-v') && Option.exists(scope.get(name).items, Array.isReadonlyArrayEmpty);
+    return Option.match(Option.all(invocation.arguments.operands.map(({ word }) => word.text)), { onNone: () => scope.havoc(), onSome: (names) => (invocation.has('-f') && !invocation.has('-v') ? scope.forget(names) : names.reduce(clear, scope.forget(names.filter(isFunction)))) });
 };
 
 // --- [OPTIONS]

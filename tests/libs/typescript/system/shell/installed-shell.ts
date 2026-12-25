@@ -20,10 +20,16 @@ class InstalledShell extends Context.Service<InstalledShell>()('@rasm/test-shell
                 Effect.mapError((cause) => new Cause.UnknownError(cause, `${program} is on no PATH directory`)),
             );
         yield* Effect.forEach(['cat', 'find'], (name) => Effect.flatMap(locate(name), (file) => fs.symlink(file, path.join(bin, name))), { concurrency: 'unbounded', discard: true });
+        const keys = path.join(folder, 'keys');
+        yield* fs.makeDirectory(keys);
+        const [ssh, sshd, keygen] = yield* Effect.all([locate('ssh'), locate('sshd'), locate('ssh-keygen')]);
+        yield* Effect.forEach(['host', 'user'], (name) => spawner.exitCode(ChildProcess.make(keygen, ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(keys, name)])), { concurrency: 'unbounded', discard: true });
+        yield* fs.writeFileString(path.join(keys, 'sshd_config'), `HostKey ${keys}/host\nAuthorizedKeysFile ${keys}/user.pub\nStrictModes no\nUsePAM no\nPermitRootLogin yes\nAcceptEnv RECORD\nForceCommand PATH=${bin} /bin/sh -c "$SSH_ORIGINAL_COMMAND"\n`);
+        yield* fs.writeFileString(path.join(keys, 'ssh_config'), `ProxyCommand ${sshd} -i -f ${keys}/sshd_config\nIdentityFile ${keys}/user\nIdentitiesOnly yes\nStrictHostKeyChecking no\nUserKnownHostsFile /dev/null\nLogLevel ERROR\nSendEnv RECORD\n`);
         yield* Effect.forEach(
             [
                 ['rec', `#!${yield* locate('bash')} -p\nIFS= read -rd '' input\nprintf '%s\\0' "$#" "$PWD" "\${0##*/}" "$@" "$input" >> "$RECORD"\n`],
-                ['ssh', '#!/bin/sh\nshift\nexec /bin/sh -c "$*"\n'],
+                ['ssh', `#!/bin/sh\nexec ${ssh} -F ${keys}/ssh_config "$@"\n`],
             ] as const,
             ([name, body]) => Effect.andThen(fs.writeFileString(path.join(bin, name), body), fs.chmod(path.join(bin, name), 0o755)),
             { concurrency: 'unbounded', discard: true },
@@ -63,6 +69,7 @@ class InstalledShell extends Context.Service<InstalledShell>()('@rasm/test-shell
             runShell: (program: string, source: string, given?: Readonly<Record<string, string>>) => Effect.flatMap(locate(program), (binary) => run([binary, '-c', source], given)),
             startup,
             write,
+            covers,
             fits,
             findUnmatched: (recorded: Effect.Success<ReturnType<typeof run>>['records'], analyzed: { readonly candidates: readonly Invocation[]; readonly invocations: readonly Invocation[]; readonly files: ReadonlyMap<string, string> }) =>
                 recorded

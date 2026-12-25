@@ -195,11 +195,13 @@ const flatten = (invocations: readonly Invocation[]): readonly Invocation[] => i
 const nest = Effect.fnUntraced(function* (invocation: Invocation, scope: Scope, context: Context): Effect.fn.Return<Invocation, ShellError> {
     const { arguments: args, stdin, words } = invocation;
     const name = Option.getOrElse(invocation.name, () => '');
-    const directory = Array.last(args.collect('directory').flatMap(Struct.get('words')));
-    const entered = Option.match(directory, { onNone: () => scope, onSome: ({ field }) => scope.set('PWD', Parameter.from(field.resolve(context.cwd(scope)).text)) });
-    const passed = invocation.assigns.map(({ name: key, value }) => [key, value.parameter] as const);
-    const environment = [...passed, ...args.environment].reduce((given, [key, value]) => given.set(key, value, true), args.isolated ? entered.isolate() : entered);
-    const inside = context.enter(Invocation.EvaluationContext.Wrapper({ name })).set({ stage: Option.none(), background: false });
+    const isMoved = args.collect('directory').length > 0;
+    const given = invocation.assigns.reduce((from, { name: key, value }) => from.set(key, value.parameter, true), scope);
+    const cleared = Option.match(args.cleared, { onNone: () => given, onSome: (value) => given.clear(value) });
+    const entered = isMoved || Option.isSome(args.host) ? cleared.set('PWD', isMoved ? Parameter.from(args.folder.text) : Parameter.unknown()) : cleared;
+    const environment = args.environment.reduce((from, [key, value]) => from.set(key, value, true), entered);
+    const remote = Option.orElse(Option.map(args.host, Struct.get('field')), () => context.remote);
+    const inside = context.with({ remote }).enter(Invocation.EvaluationContext.Wrapper({ name })).set({ stage: Option.none(), background: false });
     const isFed = Option.exists(args.input, ({ roles }) => roles.includes('command'));
     const wrapped = inside.set({ stdin: isFed ? Invocation.Stdin.Closed() : stdin });
     const commands = yield* Effect.forEach(args.commands, (command) => {
@@ -209,7 +211,6 @@ const nest = Effect.fnUntraced(function* (invocation: Invocation, scope: Scope, 
             onSome: (written) => Effect.flatMap(context.services.programs(basename(written)), (usage) => nest(wrapped.invoke(parts, entered, Invocation.Program.External({ name: basename(written) }), usage), environment, wrapped)),
         });
     });
-    const remote = Option.orElse(Option.map(args.host, Struct.get('field')), () => context.remote);
     const shell = Option.getOrElse(Option.flatMap(Array.head(words), Struct.get('text')), () => name);
     const bodies = yield* Effect.forEach(
         args.sources,
@@ -217,16 +218,16 @@ const nest = Effect.fnUntraced(function* (invocation: Invocation, scope: Scope, 
             const dialect = Option.isSome(remote) ? Option.some(remoteShell) : yield* context.services.probe(isShell ? shell : 'sh', context.script.dialect.environment);
             const read = Match.valueTags(from, {
                 Text: ({ text }) => ({ source: Effect.succeed(text), frames: [], stdin }),
-                File: ({ path }) => ({ source: context.fetch(path, remote), frames: framesOf(path), stdin }),
+                File: ({ path }) => ({ source: inside.fetch(path), frames: framesOf(path), stdin }),
                 Input: () => (stdin._tag === 'Text' ? { source: Effect.succeed(stdin.text), frames: [], stdin: Invocation.Stdin.Text({ text: Option.none() }) } : { source: Effect.succeedNone, frames: [], stdin }),
             });
-            const opened = yield* inside.open(yield* read.source, dialect, remote);
+            const opened = yield* inside.open(yield* read.source, dialect);
             return yield* Effect.transposeOption(
                 Option.map(opened, (body) => {
                     const { scope: started, tree } = body.script;
                     const switched = isShell ? started.configure(Dialect.switches(words.slice(1).map((word) => Option.getOrElse(word.text, () => ''))).flat()) : started;
                     const called = Option.getOrElse(Option.flatMap(zero, Struct.get('text')), () => started.name);
-                    const own = Option.isSome(remote) ? started : environment.enter(switched, CommandWord.positional(operands), called);
+                    const own = environment.enter(switched, CommandWord.positional(operands), called);
                     const fresh = body
                         .with({ aliased: new Set(), guarded: false, breakable: false, called: false })
                         .enter(...read.frames)
@@ -269,19 +270,21 @@ const chdir: Call = Effect.fnUntraced(function* (invocation, scope, context) {
 const include: Call = Effect.fnUntraced(function* (invocation, scope, context) {
     const [file] = invocation.arguments.files;
     const opened = file === undefined ? Option.none() : yield* context.open(yield* context.fetch(file.path), Option.some(context.script.dialect));
-    yield* context.emit(new Invocation({ ...invocation, opaque: invocation.opaque || Option.isNone(opened) }));
+    yield* context.emit(new Invocation({ ...invocation, opaque: Option.isNone(opened) }));
     const operands = file?.operands ?? [];
     const enter = (body: Context) => run(body.script.tree.syntax.stmts)(operands.length === 0 ? scope : scope.position(CommandWord.positional(operands)), body.with({ called: true }).enter(...(file === undefined ? [] : framesOf(file.path))));
     const flow = yield* Option.match(opened, { onNone: () => Effect.succeed(Flow.either(scope.havoc())), onSome: enter });
     return flow.land('returns').map((after) => (operands.length === 0 || Option.isNone(opened) ? after : after.position(scope.positional)));
 });
-const interpret: Call = Effect.fnUntraced(function* (invocation, scope, context) {
-    const source = Option.map(invocation.args, (args) => (args[0] === '--' ? args.slice(1) : args).join(' '));
-    const opened = yield* context.open(source, Option.some(context.script.dialect));
-    const unread = context.invoke({ ...invocation, words: [], assigns: [] }, scope, Invocation.Program.Unknown({ origin: Origin.Script() }));
-    yield* context.emit(invocation, ...(Option.isNone(opened) ? [unread] : []));
-    return yield* Option.match(opened, { onNone: () => Effect.succeed(Flow.either(scope.havoc())), onSome: (body) => run(body.script.tree.syntax.stmts)(scope, body.enter(Invocation.EvaluationContext.Eval())) });
-});
+const evaluate = (enter: (scope: Scope) => Scope, leave: (flow: Flow, scope: Scope) => Flow): Call =>
+    Effect.fnUntraced(function* (invocation, scope, context) {
+        const source = Array.match(invocation.arguments.sources, { onEmpty: () => Option.some(''), onNonEmpty: ([{ from }]) => (from._tag === 'Text' ? from.text : Option.none()) });
+        const opened = yield* context.open(source, Option.some(context.script.dialect));
+        const unread = context.invoke({ ...invocation, words: [], assigns: [] }, scope, Invocation.Program.Unknown({ origin: Origin.Script() }));
+        yield* context.emit(invocation, ...(Option.isNone(opened) ? [unread] : []));
+        const flow = yield* Option.match(opened, { onNone: () => Effect.succeed(Flow.either(scope.havoc())), onSome: (body) => run(body.script.tree.syntax.stmts)(enter(scope), body.enter(Invocation.EvaluationContext.Eval())) });
+        return leave(flow, scope);
+    });
 const select: Call = Effect.fnUntraced(function* (invocation, scope, context) {
     const [words = []] = invocation.arguments.commands;
     const name = Option.getOrElse(Option.flatMap(Array.head(words), Struct.get('text')), () => '');
@@ -290,7 +293,20 @@ const select: Call = Effect.fnUntraced(function* (invocation, scope, context) {
     const captured = context.capture((inside) => callBuiltin(name)(inner, scope, inside)).pipe(Effect.tap(([, found]) => context.emit(new Invocation({ ...invocation, inner: found }))));
     return yield* context.script.dialect.builtins.has(name) ? Effect.map(captured, ([flow]) => flow) : spawn(invocation, scope, context);
 });
-const calls: Record.ReadonlyRecord<string, Call> = { cd: chdir, chdir, pushd: (invocation, scope, context) => (Option.exists(invocation.args, Predicate.isTupleOf(1)) ? chdir : spawn)(invocation, scope, context), builtin: select, command: select, source: include, '.': include, eval: interpret };
+const calls: Record.ReadonlyRecord<string, Call> = {
+    cd: chdir,
+    chdir,
+    pushd: (invocation, scope, context) => (Option.exists(invocation.args, Predicate.isTupleOf(1)) ? chdir : spawn)(invocation, scope, context),
+    builtin: select,
+    command: select,
+    source: include,
+    '.': include,
+    eval: evaluate(Function.identity, Function.identity),
+    trap: evaluate(
+        (scope) => scope.havoc(),
+        (_, scope) => Flow.succeed(scope),
+    ),
+};
 const callBuiltin = (name: string): Call => Option.getOrElse(Record.get(calls, name), () => spawn);
 const call = Effect.fnUntraced(function* (name: string, command: Parameters<Context['invoke']>[0], scope: Scope, context: Context): Effect.fn.Return<Flow, ShellError> {
     const isBuiltin = context.script.dialect.builtins.has(name);

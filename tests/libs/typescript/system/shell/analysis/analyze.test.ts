@@ -2,6 +2,7 @@ import { assert, layer } from '@effect/vitest';
 import type { Field } from '@rasm/shell/evaluation/field';
 import type { Origin } from '@rasm/shell/evaluation/origin';
 import { Shell } from '@rasm/shell/shell';
+import { Dialect } from '@rasm/shell/syntax/dialect';
 import { Arbitrary, Array, Effect, FileSystem, Match, Number, Option, Path, PlatformError, Predicate, Ref, Schema, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
 import { InstalledDialects } from '#/installed-dialects';
@@ -107,6 +108,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         { shell: 'bash', source: `x=1; export y=2; z=3 /bin/sh -c 'rec "$x" "$y" "$z" "$0" "$1"' zero one` },
         { shell: 'zsh', source: `/bin/sh -c 'x="a b"; rec $x'; x="a b"; rec $x` },
         { shell: 'bash', source: 'f() { local v=in; rec "$1" "$v"; }; v=out; f a; rec "$v"' },
+        { shell: 'bash', source: 'f() { rec f; }; g() { rec g; }; h() { rec h; }; h=1; unset -f f; unset g h; f; g; h; unset h; h; rec end' },
         { shell: 'bash', source: 'f() { export X=in; local L=in; }; L=out; f; rec "$X" "$L"' },
         { shell: 'bash', source: 'x=1; f() { local x; rec "$x"; local -a l; l+=(z); rec "${l[@]}"; }; f; rec "$x"' },
         { shell: 'zsh', source: 'x=1; f() { local x y=3; rec "$x" $y; }; f; rec "$x" "$y"' },
@@ -166,6 +168,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         { shell: 'bash', source: '/usr/bin/env X=1 rec env', wrapper: 'env' },
         { shell: 'bash', source: `/bin/sh -c 'rec nested; rec "two words"'`, wrapper: 'sh' },
         { shell: 'zsh', source: `ssh host 'rec remote'`, wrapper: 'ssh' },
+        ...['ssh -p 22 h rec "a b" c', 'ssh h -p 22 rec b', 'ssh h -- rec c', 'ssh h rec -l x -p', 'ssh -- h rec d', `cd /; ssh -4 h 'cd /usr && rec "$PWD"'`, `export Y=1; ssh h 'rec "<$Y>"'`].map((source) => ({ shell: 'bash', source, wrapper: 'ssh' })),
         { shell: 'bash', source: `/bin/sh <<'EOF'\nrec heredoc\nEOF`, wrapper: 'sh' },
         { shell: 'bash', source: `/usr/bin/env /bin/sh -c 'rec deep'`, wrapper: 'sh' },
         { shell: 'bash', source: 'find . -maxdepth 0 -exec rec found {} +', wrapper: 'find' },
@@ -204,6 +207,29 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
             assert.deepStrictEqual(unmatched(candidates, new Map([[file, body]])), []);
             assert.deepStrictEqual(invocations.filter(({ opaque, program }) => opaque && program._tag === 'External' && program.name === wrapper).map(Struct.get('label')), []);
             assert.deepStrictEqual(printed, expected);
+        }),
+    );
+
+    it.effect.each([
+        { source: 'docker exec c rm /data', host: 'c', deletes: ['/data'] },
+        { source: 'docker run --rm -w /w image rm data', host: 'image', deletes: ['/w/data'] },
+        { source: 'docker compose exec web rm data', host: 'web', deletes: ['<Variable>/data'] },
+        { source: 'kubectl exec pod -c c -- rm /data', host: 'pod', deletes: ['/data'] },
+        { source: 'chroot /mnt rm /data', host: '/mnt', deletes: ['/data'] },
+        { source: `ssh h 'cd /srv && rm "$APP" data'`, host: 'h', deletes: ['<Variable>', '/srv/data'] },
+        { source: `sudo Y=/y sh -c 'rm "$Y" "$APP" data'`, deletes: ['/y', '<Variable>', '/tmp/data'] },
+        { source: `sudo -E sh -c 'rm "$APP"'`, deletes: ['/app'] },
+        { source: `su root -c 'rm "$APP" data'`, deletes: ['<Variable>', '/tmp/data'] },
+        { source: `doas sh -c 'rm "$APP"'`, deletes: ['<Variable>'] },
+    ])(
+        'states that $source deletes $deletes on $host',
+        Effect.fnUntraced(function* ({ source, host, deletes }) {
+            const { parse } = yield* Shell;
+            const calls = yield* Effect.flatMap(parse(source, { dialect: Dialect.of('bash', { environment: { APP: '/app' } }), cwd: '/tmp' }), Struct.get('invocations'));
+            assert.deepStrictEqual(
+                calls.filter((call) => call.runs('rm')).map((call) => [call.host._tag === 'Remote' ? call.host.name.toString() : undefined, call.deletes.map((path) => path.toString())]),
+                [[host, deletes]],
+            );
         }),
     );
 

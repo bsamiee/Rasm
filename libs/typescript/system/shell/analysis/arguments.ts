@@ -9,18 +9,18 @@ import { Usage } from '#/programs/usage';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const arities = { none: { attached: 0, total: 0 }, optional: { attached: 1, total: 0 }, one: { attached: 1, total: 1 }, rest: { attached: 1, total: Infinity } } as const;
-const counts = { one: { minimum: 1, maximum: 1 }, optional: { minimum: 0, maximum: 1 }, rest: { minimum: 0, maximum: Infinity } } as const;
+const counts = { one: { minimum: 1, maximum: 1 }, optional: { minimum: 0, maximum: 1 }, rest: { minimum: 0, maximum: Infinity }, before: { minimum: 0, maximum: 0 } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type UsageArgument = Usage['arguments'][number];
 type UsageFlag = Usage['flags'][number];
-type Bound = { readonly argument: UsageArgument; readonly words: readonly CommandWord[] };
+type Bound = { readonly argument: UsageArgument; readonly words: readonly CommandWord[]; readonly isImplied: boolean };
 type Occurrence = { readonly spelling: string; readonly attached: Option.Option<CommandWord> };
-type Reading = Pick<Arguments, 'subcommands' | 'flags' | 'ambiguous'> & { readonly usage: Usage; readonly operands: readonly CommandWord[]; readonly dashed: Option.Option<number>; readonly isEnded: boolean; readonly next: number };
+type Reading = Pick<Arguments, 'subcommands' | 'flags' | 'dashed' | 'ambiguous'> & { readonly usage: Usage; readonly operands: readonly CommandWord[]; readonly isEnded: boolean; readonly next: number };
 type Source = { readonly from: Data.TaggedEnum<{ Text: { readonly text: Option.Option<string> }; File: { readonly path: Field }; Input: object }>; readonly isShell: boolean; readonly zero: Option.Option<CommandWord>; readonly operands: readonly CommandWord[] };
 
-class FlagBinding extends Data.Class<{ readonly spellings: UsageFlag['spellings']; readonly spelling: string; readonly spelled: CommandWord; readonly values: readonly CommandWord[]; readonly argument: Option.Option<UsageArgument>; readonly depth: number }> {
+class FlagBinding extends Data.Class<{ readonly spellings: UsageFlag['spellings']; readonly spelling: string; readonly spelled: CommandWord; readonly values: readonly CommandWord[]; readonly alternatives: readonly UsageArgument[]; readonly depth: number }> {
     spells(...names: readonly string[]): boolean {
         return this.spellings.some((spelling) => names.includes(spelling));
     }
@@ -32,27 +32,36 @@ class Arguments extends Data.Class<{
     readonly flags: readonly FlagBinding[];
     readonly positional: readonly Bound[];
     readonly extras: readonly CommandWord[];
-    readonly rest: readonly CommandWord[];
+    readonly dashed: Option.Option<number>;
     readonly ambiguous: boolean;
     readonly cwd: Field;
 }> {
     static parse(usage: Option.Option<Usage>, words: readonly CommandWord[], cwd: Field): Arguments {
         const start: Reading = { usage: Option.getOrElse(usage, () => Usage.blank), subcommands: [], flags: [], operands: [], dashed: Option.none(), isEnded: false, ambiguous: false, next: 1 };
-        const { operands, dashed, ...read } = words.reduce(bind, start);
-        const declared = Option.getOrElse(read.usage.operands, () => []).filter(meets(read.flags));
-        const suffixes = Array.scanRight(declared, 0, (total, { count }) => total + counts[count].minimum);
+        const { operands, ...read } = dash(start.usage, words).reduce(bind, start);
+        const declared = Option.getOrElse(read.usage.operands, () => []).filter(meets(read));
+        const limits = { ...counts, before: { minimum: 0, maximum: Option.getOrElse(read.dashed, () => 0) } };
+        const suffixes = Array.scanRight(declared, 0, (total, { count }) => total + limits[count].minimum);
         const [consumed, positional] = Array.mapAccum(declared, 0, (from, argument, at) => {
-            const size = Number.clamp(operands.length - from - (suffixes[at + 1] ?? 0), counts[argument.count]);
-            const candidates = operands.slice(from, from + size);
-            const accepted = argument.roles.includes('assignment') ? Array.takeWhile(candidates, ({ text }) => Option.exists(text, (written) => Scope.assignment.test(written))) : candidates;
-            return [from + accepted.length, { argument, words: accepted }];
+            const size = Number.clamp(operands.length - from - (suffixes[at + 1] ?? 0), limits[argument.count]);
+            const isTaken = (word: CommandWord) => !word.spells(...argument.ends) && (!argument.roles.includes('assignment') || Option.exists(word.text, (written) => Scope.assignment.test(written)));
+            const accepted = Array.takeWhile(operands.slice(from, from + size), isTaken);
+            return [from + accepted.length, { argument, words: accepted, isImplied: argument.count !== 'rest' || from === 0 }];
         });
-        return new Arguments({ ...Struct.pick(read, ['subcommands', 'flags', 'ambiguous']), usage: Option.as(usage, read.usage), positional, extras: operands.slice(consumed), rest: Option.match(dashed, { onNone: () => [], onSome: (at) => operands.slice(at) }), cwd });
+        return new Arguments({ ...Struct.pick(read, ['subcommands', 'flags', 'dashed', 'ambiguous']), usage: Option.as(usage, read.usage), positional, extras: operands.slice(consumed), cwd });
     }
 
     // --- [WORDS]
 
-    readonly #bound: readonly Bound[] = [...this.positional, ...this.flags.flatMap(({ argument, values }) => Option.toArray(argument).map((declared) => ({ argument: declared, words: values })))];
+    readonly #bound: readonly Bound[] = [...this.positional, ...this.flags.flatMap(({ alternatives, values }) => Option.toArray(Array.findFirst(alternatives, meets(this))).map((argument) => ({ argument, words: values, isImplied: true })))];
+
+    readonly folder: Field = this.collect('directory')
+        .flatMap(Struct.get('words'))
+        .reduce((folder, { field }) => field.resolve(folder), this.cwd);
+
+    get rest(): readonly CommandWord[] {
+        return Option.match(this.dashed, { onNone: () => [], onSome: (at) => this.operands.slice(at).map(Struct.get('word')) });
+    }
 
     get operands(): readonly { readonly word: CommandWord; readonly roles: UsageArgument['roles'] }[] {
         return [...this.positional.flatMap(({ argument, words }) => words.map((word) => ({ word, roles: argument.roles }))), ...this.extras.map((word) => ({ word, roles: [] }))];
@@ -67,8 +76,8 @@ class Arguments extends Data.Class<{
         return this.#stream('output');
     }
 
-    #stream(side: 'input' | 'output'): Option.Option<UsageArgument> {
-        return Option.filter(Option.flatMap(this.usage, Struct.get(side)), meets(this.flags));
+    #stream(side: 'input' | 'output' | 'clears'): Option.Option<UsageArgument> {
+        return Option.filter(Option.flatMap(this.usage, Struct.get(side)), meets(this));
     }
 
     collect(...roles: UsageArgument['roles']): readonly { readonly argument: UsageArgument; readonly words: Array.NonEmptyReadonlyArray<CommandWord> }[] {
@@ -83,11 +92,14 @@ class Arguments extends Data.Class<{
     // --- [EFFECTS]
 
     get reads(): readonly Field[] {
-        return this.#paths('read', 'execute');
+        const urls = this.collect('host').flatMap(({ words }) => words.flatMap(({ field }) => (field.prefix.startsWith('file://') ? [field.drop('file://'.length)] : [])));
+        return [...this.#paths('read', 'execute'), ...urls];
     }
 
     get writes(): readonly Field[] {
-        return this.#paths('write', 'create');
+        const paths = this.#paths('write', 'create');
+        const suffixes = this.collect('suffix').flatMap(({ words }) => words.flatMap(({ text }) => Option.toArray(Option.filter(text, String.isNonEmpty))));
+        return [...paths, ...suffixes.flatMap((suffix) => paths.map((path) => Option.match(path.text, { onNone: () => Field.unknown(...path.origins), onSome: (text) => Field.known(backup(text, suffix)) })))];
     }
 
     get deletes(): readonly Field[] {
@@ -95,20 +107,29 @@ class Arguments extends Data.Class<{
     }
 
     #paths(...roles: UsageArgument['roles']): readonly Field[] {
-        return this.collect(...roles).flatMap(({ argument, words }) =>
-            words.flatMap(({ field }) => {
-                const path = field.resolve(this.cwd);
-                return [path, ...(argument.tree ? Option.toArray(path.subtree) : [])];
-            }),
-        );
+        const isStream = (word: CommandWord) => word.spells('-') && !roles.includes('delete');
+        const isRemote = ({ remotes }: UsageArgument, { field }: CommandWord) => remotes && /^[^\/]+:/v.test(field.prefix);
+        return this.#bound
+            .filter(({ argument }) => argument.roles.some((role) => roles.includes(role)))
+            .flatMap(({ argument, words, isImplied }) => {
+                const named = words
+                    .filter((word) => !isStream(word) && !isRemote(argument, word))
+                    .flatMap((word) => {
+                        const path = word.field.resolve(argument.initial ? this.cwd : this.folder);
+                        const isKept = roles.includes('delete') && (argument.kept || Option.exists(word.text, (text) => /(?:^|\/)\.{1,2}\/*$/v.test(text)));
+                        return [...(isKept ? [] : [path]), ...(argument.tree ? Option.toArray(path.subtree) : [])];
+                    });
+                return argument.implicit && isImplied && words.length === 0 ? Option.toArray(this.folder.subtree) : named;
+            });
     }
 
     get host(): Option.Option<CommandWord> {
-        return Option.map(Array.head(this.collect('host')), ({ words: [host] }) => host);
+        return Option.map(Array.head(this.collect('host', 'container')), ({ words: [host] }) => host);
     }
 
-    get isolated(): boolean {
-        return this.#bound.some(({ argument, words }) => argument.roles.includes('unset') && words.length === 0);
+    get cleared(): Option.Option<Parameter> {
+        const stated = Option.map(this.#stream('clears'), ({ roles }) => (roles.includes('unset') ? Parameter.unset : Parameter.unknown()));
+        return Option.orElse(stated, () => Option.as(this.host, Parameter.unknown()));
     }
 
     get environment(): readonly (readonly [name: string, value: Parameter])[] {
@@ -120,7 +141,8 @@ class Arguments extends Data.Class<{
     // --- [CODE]
 
     get opaque(): boolean {
-        return Option.isNone(this.usage) || this.ambiguous || this.collect('code').length > 0 || Option.exists(this.input, ({ roles }) => roles.includes('command') || roles.includes('code'));
+        const isUnstated = Option.isNone(Option.flatMap(this.usage, Struct.get('operands')));
+        return isUnstated || this.ambiguous || Array.isReadonlyArrayNonEmpty(this.extras) || this.collect('code').length > 0 || (!this.isShell && this.files.length > 0) || Option.exists(this.input, ({ roles }) => roles.includes('code') || (roles.includes('command') && this.commands.length === 0));
     }
 
     get code(): readonly CommandWord[] {
@@ -142,16 +164,20 @@ class Arguments extends Data.Class<{
     }
 
     get files(): readonly { readonly word: CommandWord; readonly path: Field; readonly operands: readonly CommandWord[] }[] {
-        return this.collect('execute').map(({ argument, words: [word, ...operands] }) => ({ word, path: word.field.resolve(this.cwd), operands: [...operands, ...this.#follow(argument)] }));
+        return this.collect('execute').map(({ argument, words: [word, ...operands] }) => ({ word, path: word.field.resolve(this.folder), operands: [...operands, ...this.#follow(argument)] }));
+    }
+
+    get isShell(): boolean {
+        return Option.exists(this.usage, (usage) => usage.arguments.some(({ roles }) => roles.includes('shell')));
     }
 
     get sources(): readonly Source[] {
-        const isShell = Option.exists(this.usage, (usage) => usage.arguments.some(({ roles }) => roles.includes('shell')));
-        const written = this.collect('script', 'shell').map(({ argument, words }): Source => {
+        const coded = this.collect('script', 'shell').filter(({ words: [word] }) => !word.spells('-'));
+        const written = coded.map(({ argument, words }): Source => {
             const [zero, ...operands] = argument.roles.includes('shell') ? this.#follow(argument) : [];
             return { from: { _tag: 'Text', text: Option.map(Option.all(words.map(Struct.get('text'))), Array.join(' ')) }, isShell: argument.roles.includes('shell'), zero: Option.fromUndefinedOr(zero), operands };
         });
-        const filed = isShell ? this.files.map(({ word, path, operands }): Source => ({ from: { _tag: 'File', path }, isShell, zero: Option.some(word), operands })) : [];
+        const filed = this.isShell ? this.files.map(({ word, path, operands }): Source => ({ from: { _tag: 'File', path }, isShell: true, zero: Option.some(word), operands })) : [];
         const fed = Option.toArray(this.input).flatMap(({ roles }): readonly Source[] => (roles.includes('script') || roles.includes('shell') ? [{ from: { _tag: 'Input' }, isShell: roles.includes('shell'), zero: Option.none(), operands: this.operands.map(({ word }) => word) }] : []));
         return [...written, ...filed, ...fed];
     }
@@ -159,23 +185,37 @@ class Arguments extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const meets = (flags: Arguments['flags']) => {
-    const isGiven = (names: readonly string[]) => flags.some((bound) => bound.spells(...names));
-    return ({ when, unless }: UsageArgument) => (when.length === 0 || isGiven(when)) && !isGiven(unless);
+const meets = ({ flags, dashed }: Pick<Arguments, 'flags' | 'dashed'>) => {
+    const isGiven = (names: readonly string[]) => (names.includes('--') && Option.isSome(dashed)) || flags.some((bound) => bound.spells(...names));
+    return ({ when, unless, only }: UsageArgument) => (when.length === 0 || isGiven(when)) && !isGiven(unless) && (only.length === 0 || flags.every((bound) => bound.spells(...only)));
+};
+const backup = (path: string, suffix: string) => {
+    const at = path.lastIndexOf('/') + 1;
+    return suffix.includes('*') ? `${path.slice(0, at)}${suffix.replaceAll('*', path.slice(at))}` : `${path}${suffix}`;
 };
 const patternsOf = ({ placeholders }: UsageArgument) => Option.toArray(placeholders).map(({ source }) => source);
 
 // --- [FLAGS]
 
+const dash = (usage: Usage, [program, letters, ...others]: readonly CommandWord[]): readonly CommandWord[] => {
+    const written = Option.contains(usage.undashed, true) ? Option.filter(Option.fromUndefinedOr(letters?.text).pipe(Option.flatten), (text) => /^[A-Za-z]+$/v.test(text)) : Option.none<string>();
+    const [following, spelled] = Array.mapAccum([...Option.getOrElse(written, () => '')], others, (left, letter) => {
+        const taken = Option.exists(usage.flag(`-${letter}`), ({ arity }) => arity === 'one') ? left.slice(0, 1) : [];
+        return [left.slice(taken.length), [CommandWord.of(`-${letter}`), ...taken]];
+    });
+    const kept = Option.isSome(written) ? spelled.flat() : Array.fromNullishOr(letters);
+    return [...Array.fromNullishOr(program), ...kept, ...following];
+};
 const open = (reading: Reading, { spelling, attached }: Occurrence, words: readonly CommandWord[], at: number): Reading => {
     const known = reading.usage.flag(spelling);
     const { spellings, arity } = Option.getOrElse(known, (): UsageFlag => ({ spellings: [spelling], arity: 'optional' }));
-    const argument = reading.usage.value({ spellings });
-    const { ends } = Option.getOrElse(argument, () => ({ ends: [] }));
+    const alternatives = reading.usage.value({ spellings });
+    const ends = alternatives.flatMap(Struct.get('ends'));
     const inline = Option.toArray(attached).slice(0, arities[arity].attached);
-    const candidates = words.slice(at + 1, at + 1 + arities[arity].total - inline.length);
+    const total = arity === 'optional' && words[at + 1]?.spells('') === true ? 1 : arities[arity].total;
+    const candidates = words.slice(at + 1, at + 1 + total - inline.length);
     const following = Array.takeWhile(candidates, (word) => !word.spells(...ends));
-    const flag = new FlagBinding({ spellings, spelling, spelled: words[at] ?? CommandWord.of(spelling), values: [...inline, ...following], argument, depth: reading.subcommands.length });
+    const flag = new FlagBinding({ spellings, spelling, spelled: words[at] ?? CommandWord.of(spelling), values: [...inline, ...following], alternatives, depth: reading.subcommands.length });
     const isDoubtful = Option.isNone(known) && inline.length === 0 && Option.exists(Array.get(words, at + 1), ({ text }) => !Option.exists(text, String.startsWith('-')));
     return { ...reading, flags: [...reading.flags, flag], next: at + 1 + following.length + (following.length < candidates.length ? 1 : 0), ambiguous: reading.ambiguous || isDoubtful };
 };
@@ -204,7 +244,7 @@ const bind = (reading: Reading, word: CommandWord, at: number, words: readonly C
     const written = Option.getOrElse(word.text, () => (/^-(?:[^\-]|-[^\-=][^=]*=)/v.test(word.field.prefix) ? word.field.prefix : ''));
     const isFlag = !isEnded && written.startsWith('-') && written.length > 1;
     const command = operands.length === 0 && !isEnded ? Option.flatMap(word.text, (text) => usage.command(text)) : Option.none();
-    const placed = Option.match(command, { onNone: () => ({ ...reading, operands: [...operands, word], isEnded: isEnded || Option.contains(usage.interspersed, false) }), onSome: (inner) => ({ ...reading, usage: inner, subcommands: [...subcommands, word] }) });
+    const placed = Option.match(command, { onNone: () => ({ ...reading, operands: [...operands, word], isEnded: isEnded || Option.exists(usage.interspersed, (count) => operands.length >= count) }), onSome: (inner) => ({ ...reading, usage: inner, subcommands: [...subcommands, word] }) });
     const flagged = () => (written === '--' ? { ...reading, isEnded: true, dashed: Option.some(operands.length) } : occurrences(usage, word).reduce((bound, occurrence) => open(bound, occurrence, words, at), reading));
     const read = isFlag ? flagged : () => placed;
     return at < reading.next ? reading : read();

@@ -13,10 +13,10 @@ const Default = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema
 const List = <S extends Schema.Top>(item: S) => Default(Schema.Array(item), [], []);
 const Optional = <S extends Schema.Top>(schema: S) => Schema.OptionFromOptionalKey(schema).pipe(Schema.withConstructorDefault(Effect.succeedNone));
 const Argument = Schema.Struct({
-    roles: List(Schema.Literals(['read', 'write', 'create', 'delete', 'execute', 'copy', 'directory', 'host', 'user', 'container', 'assignment', 'variable', 'unset', 'command', 'shell', 'script', 'code', 'placeholder'])),
-    count: Default(Schema.Literals(['one', 'optional', 'rest']), 'one', 'one'),
-    ...Struct.Record(['tree', 'appends'], Default(Schema.Boolean, false, false)),
-    ...Struct.Record(['ends', 'when', 'unless'], List(Schema.String)),
+    roles: List(Schema.Literals(['read', 'write', 'create', 'delete', 'execute', 'copy', 'directory', 'host', 'user', 'container', 'assignment', 'variable', 'unset', 'command', 'shell', 'script', 'code', 'placeholder', 'suffix'])),
+    count: Default(Schema.Literals(['one', 'optional', 'rest', 'before']), 'one', 'one'),
+    ...Struct.Record(['tree', 'kept', 'implicit', 'initial', 'remotes', 'appends'], Default(Schema.Boolean, false, false)),
+    ...Struct.Record(['ends', 'when', 'unless', 'only'], List(Schema.String)),
     placeholders: Optional(Schema.RegExp),
 });
 const Flag = Schema.Struct({ spellings: Schema.NonEmptyArray(Schema.String), arity: Schema.Literals(Struct.keys(marks)) });
@@ -38,10 +38,11 @@ const fields = {
     name: Schema.String,
     aliases: List(Schema.String),
     ...Struct.Record(['flags', 'inherited'], Default(Synopsis, '', [])),
-    values: Default(Schema.Record(Schema.String, Argument), {}, {}),
+    values: Default(Schema.Record(Schema.String, Schema.ArrayEnsure(Argument)), {}, {}),
     operands: Argument.pipe(Schema.Array, Optional),
-    ...Struct.Record(['input', 'output'], Optional(Argument)),
-    ...Struct.Record(['abbreviates', 'interspersed'], Optional(Schema.Boolean)),
+    ...Struct.Record(['input', 'output', 'clears'], Optional(Argument)),
+    ...Struct.Record(['abbreviates', 'undashed'], Optional(Schema.Boolean)),
+    interspersed: Optional(Schema.Natural),
 };
 
 class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@rasm/shell/Usage')(
@@ -60,7 +61,7 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
     }
 
     get arguments(): readonly (typeof Argument.Type)[] {
-        return [...Option.getOrElse(this.operands, () => []), ...Record.values(this.values), ...Option.toArray(this.input)];
+        return [...Option.getOrElse(this.operands, () => []), ...Record.values(this.values).flat(), ...Option.toArray(this.input)];
     }
 
     flag(spelling: string): Option.Option<typeof Flag.Type> {
@@ -74,13 +75,16 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
         return Option.map(HashMap.get(commands, word), descend);
     }
 
-    value({ spellings }: Pick<typeof Flag.Type, 'spellings'>): Option.Option<typeof Argument.Type> {
-        return Array.findFirst(spellings, (spelling) => Record.get(this.values, spelling));
+    value({ spellings }: Pick<typeof Flag.Type, 'spellings'>): readonly (typeof Argument.Type)[] {
+        return Option.getOrElse(
+            Array.findFirst(spellings, (spelling) => Record.get(this.values, spelling)),
+            () => [],
+        );
     }
 
     merge(over: Usage): Usage {
         const [local, persistent] = Array.partition(over.flags, Filter.fromPredicate(disjoint(this.inherited)));
-        const policies = Struct.pick(over, ['operands', 'input', 'output', 'abbreviates', 'interspersed']);
+        const policies = Struct.pick(over, ['operands', 'input', 'output', 'clears', 'abbreviates', 'undashed', 'interspersed']);
         return Usage.make({
             ...this,
             ...Record.filter(policies, (policy) => Option.isSome<unknown>(policy)),
