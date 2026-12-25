@@ -66,33 +66,33 @@ it.live.each([
 ] as const)(
     'keeps or undoes one part of a change by button and by key and leaves the others, $layout',
     Effect.fnUntraced(function* ({ state }) {
-        const { container, keys, focused } = yield* openCase(state);
+        const { container, keyboard, expectFocus } = yield* openCase(state);
         const read = (name: string) => page.getByRole('status', { name }).element().textContent;
         const change = (name: string) => page.getByRole('group', { name });
         const readChanges = () => [rows(container, ['delete']), rows(container, ['insert'])];
-        yield* until(readChanges, [
+        yield* waitUntil(readChanges, [
             ['const value3 = 3;', 'const value20 = 20;', 'const value24 = 24;'],
             ['const value3 = 33;', 'const extra = true;', 'const last = 0;'],
         ]);
         yield* Effect.promise(() => userEvent.click(change('Change 2 of 4').getByRole('button', { name: 'Undo' })));
-        yield* until(() => read('Decision'), 'undone, 3 left');
-        yield* until(readChanges, [
+        yield* waitUntil(() => read('Decision'), 'undone, 3 left');
+        yield* waitUntil(readChanges, [
             ['const value3 = 3;', 'const value20 = 20;', 'const value24 = 24;'],
             ['const value3 = 33;', 'const last = 0;'],
         ]);
-        yield* focused(change('Change 2 of 3'));
-        yield* keys('{Control>}{Enter}{/Control}');
-        yield* until(() => read('Decision'), 'kept, 2 left');
-        yield* until(readChanges, [
+        yield* expectFocus(change('Change 2 of 3'));
+        yield* keyboard('{Control>}{Enter}{/Control}');
+        yield* waitUntil(() => read('Decision'), 'kept, 2 left');
+        yield* waitUntil(readChanges, [
             ['const value3 = 3;', 'const value24 = 24;'],
             ['const value3 = 33;', 'const last = 0;'],
         ]);
-        yield* focused(change('Change 2 of 2'));
-        yield* keys('{Control>}{Enter}{/Control}');
-        yield* focused(change('Change 1 of 1'));
-        yield* keys('{Control>}{Backspace}{/Control}');
-        yield* until(() => read('Decision'), 'undone, 0 left');
-        yield* focused(page.getByRole('group', { name: 'total.ts' }));
+        yield* expectFocus(change('Change 2 of 2'));
+        yield* keyboard('{Control>}{Enter}{/Control}');
+        yield* expectFocus(change('Change 1 of 1'));
+        yield* keyboard('{Control>}{Backspace}{/Control}');
+        yield* waitUntil(() => read('Decision'), 'undone, 0 left');
+        yield* expectFocus(page.getByRole('group', { name: 'total.ts' }));
         const decided = `${before.split('\n').toSpliced(23, 1, 'const last = 0;').toSpliced(19, 1).join('\n')}\n`;
 
         assert.deepStrictEqual([read('Before'), read('After')], [decided, decided]);
