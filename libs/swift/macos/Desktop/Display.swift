@@ -138,7 +138,7 @@ public struct MenuBarClearance: Hashable, Sendable {
     @Init(default: nil) public let notch: CGRect?
     @Init(default: BezelRadii.zero) public let bezelRadii: BezelRadii
     @Init(default: nil) public let stageManagerEdge: Direction?
-    public package(set) var stageManagerExtent: Double? = nil
+    @Init(.public) public package(set) var stageManagerExtent: Double? = nil
     @Init(default: SystemTiling()) public let systemTiling: SystemTiling
 
     public init(unobstructed configuration: Configuration) { self.init(configuration: configuration, usableBounds: configuration.bounds) }
