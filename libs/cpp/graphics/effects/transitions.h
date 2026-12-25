@@ -149,6 +149,7 @@ typedef struct shader_map_wipe {
 } shader_map_wipe;
 
 typedef struct shader_liquid_wipe {
+    simd_float4 highlight;
     simd_float2 flow;
     float amplitude;
     float reach;
@@ -156,6 +157,7 @@ typedef struct shader_liquid_wipe {
     float band;
     float frequency;
     uint32_t seed;
+    float highlight_width;
 } shader_liquid_wipe;
 
 typedef struct shader_crosswarp {
@@ -202,7 +204,7 @@ typedef struct shader_fluid_dust {
 } shader_fluid_dust;
 
 static_assert(sizeof(shader_map_wipe) == 128U && alignof(shader_map_wipe) == 16U);
-static_assert(sizeof(shader_liquid_wipe) == 32U && alignof(shader_liquid_wipe) == 8U);
+static_assert(sizeof(shader_liquid_wipe) == 64U && alignof(shader_liquid_wipe) == 16U);
 static_assert(sizeof(shader_crosswarp) == 24U && alignof(shader_crosswarp) == 8U);
 static_assert(sizeof(shader_radial_sweep) == 24U && alignof(shader_radial_sweep) == 8U);
 static_assert(sizeof(shader_wind_dissolve) == 32U && alignof(shader_wind_dissolve) == 8U);

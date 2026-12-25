@@ -166,7 +166,7 @@ public enum ImageTransition: Equatable, Sendable {
 
     case liquidWipe(
         edge: SwiftUI.Edge = .leading, amplitude: CGFloat = 0.06, refraction: CGFloat = 8, feather: WipeWidth = .fraction(0.04), meniscus: WipeWidth = .fraction(1.0 / 24.0), frequency: CGFloat = 6,
-        seed: UInt32 = 71)
+        seed: UInt32 = 71, highlight: Color = .white.opacity(0.3), highlightWidth: WipeWidth = .points(2))
     case genie(toward: SwiftUI.Edge = .bottom, at: CGFloat = 0.5, pinch: CGFloat = 0.92, lift: CGFloat = 0.85)
     case crosswarp(edge: SwiftUI.Edge = .leading, compression: CGFloat = 0.35, curvature: CGFloat = 0.15, feather: WipeWidth = .fraction(0.09))
     case swirl(radius: CGFloat = 0.75, angle: Angle = .radians(8), center: UnitPoint = .center, falloff: Float = 2)
@@ -197,12 +197,13 @@ public enum ImageTransition: Equatable, Sendable {
 
     var authoredColors: Set<Color> {
         switch self {
+        case .liquidWipe(_, _, _, _, _, _, _, let highlight, _): [highlight]
         case .mapWipe(_, _, let edge?, _): [edge.leading, edge.trailing]
         case .containerMorph(_, _, _, _, _, let shadow, _): [shadow]
         case .pageCurl(_, _, let back, _, _, let material): [back, material.light.color]
         case .tileFlip(_, _, _, _, _, _, let ground, _, let material): [ground, material.light.color]
         case .panelFold(_, _, _, _, let material): [material.light.color]
-        case .linearCrossfade, .mapWipe, .displaceCrossfade, .crossZoom, .whipPan, .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve, .geometricGrid, .fluidDust: []
+        case .linearCrossfade, .mapWipe, .displaceCrossfade, .crossZoom, .whipPan, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve, .geometricGrid, .fluidDust: []
         }
     }
 
@@ -284,7 +285,7 @@ public enum ImageTransition: Equatable, Sendable {
         let rect = { (value: CGRect) in SIMD4(Float(value.minX / extent.x), Float(value.minY / extent.y), Float(value.width / extent.x), Float(value.height / extent.y)) }
 
         return switch self {
-        case .liquidWipe(let edge, let amplitude, let refraction, let feather, let meniscus, let frequency, let seed):
+        case .liquidWipe(let edge, let amplitude, let refraction, let feather, let meniscus, let frequency, let seed, let highlight, let highlightWidth):
             {
                 let flow = flow(toward: edge.opposite)
                 let length = length(along: flow)
@@ -292,7 +293,8 @@ public enum ImageTransition: Equatable, Sendable {
                 let reach = band > 0 ? positive(refraction) : 0
                 let feather = feather.fraction(of: length)
                 let record = LiquidWipe(
-                    flow: flow, amplitude: min(positive(amplitude), (1 + 2 * feather) / .pi), reach: reach, feather: feather, band: band, frequency: positive(frequency), seed: seed)
+                    highlight: context.resolveLinearSRGB(highlight), flow: flow, amplitude: min(positive(amplitude), (1 + 2 * feather) / .pi), reach: reach, feather: feather, band: band,
+                    frequency: positive(frequency), seed: seed, highlightWidth: highlightWidth.fraction(of: length))
                 return Resolved(record, reach: SIMD2(Double(abs(flow.x) * reach), Double(abs(flow.y) * reach)))
             }()
         case .genie(let edge, let place, let pinch, let lift):

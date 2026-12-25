@@ -82,7 +82,10 @@ static inline auto paired(const shader_liquid_wipe wipe, const Pair_location at,
     const float distance = metal::dot(uv, weights) + wave - metal::mix(-wipe.feather, weights.x + weights.y + wipe.feather, p);
     const float normalized = distance / metal::max(wipe.band, FLT_EPSILON);
     const float2 shift = wipe.flow * wipe.reach * metal::fast::exp(-normalized * normalized) * swell / at.extent;
-    return pair_mix(sources, at.uv + shift, at.uv - shift, feathered(-distance, wipe.feather));
+    const float4 image = pair_mix(sources, at.uv + shift, at.uv - shift, feathered(-distance, wipe.feather));
+    const float depth = -distance / metal::max(wipe.highlight_width, FLT_EPSILON) - 2.0F;
+    const float glint = wipe.highlight.a * image.a * metal::fast::exp(-depth * depth) * metal::min(1.0F, 4.0F * swell);
+    return float4(image.rgb + wipe.highlight.rgb * glint, image.a);
 }
 
 template <typename Sources>

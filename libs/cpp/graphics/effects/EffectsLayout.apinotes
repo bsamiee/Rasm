@@ -664,7 +664,10 @@ Tags:
       Fields:
           - { Name: rim_width, SwiftName: rimWidth }
     - { Name: shader_transition_shard, SwiftName: TransitionShard }
-    - { Name: shader_liquid_wipe, SwiftName: LiquidWipe }
+    - Name: shader_liquid_wipe
+      SwiftName: LiquidWipe
+      Fields:
+          - { Name: highlight_width, SwiftName: highlightWidth }
     - { Name: shader_genie_warp, SwiftName: GenieWarp }
     - { Name: shader_crosswarp, SwiftName: Crosswarp }
     - { Name: shader_swirl, SwiftName: Swirl }
