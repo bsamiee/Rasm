@@ -682,12 +682,24 @@ Tags:
       SwiftName: KeySortStepRecord
       Fields:
           - { Name: direction_mask, SwiftName: directionMask }
-    - Name: shader_particle_uniforms
-      SwiftName: ParticleUniforms
+    - { Name: shader_particle_occasion, SwiftName: ParticleOccasion, EnumKind: CFClosedEnum }
+    - Name: shader_particle_births
+      SwiftName: ParticleBirthsRecord
       Fields:
+          - { Name: per_burst, SwiftName: perBurst }
+          - { Name: newest_age, SwiftName: newestAge }
+    - Name: shader_particle_system
+      SwiftName: ParticleSystemRecord
+      Fields:
+          - { Name: curl_strength, SwiftName: curlStrength }
+          - { Name: curl_scale, SwiftName: curlScale }
           - { Name: delta_time, SwiftName: deltaTime }
-          - { Name: birth_probability, SwiftName: birthProbability }
-          - { Name: frame_seed, SwiftName: frameSeed }
+    - Name: shader_particle_flight
+      SwiftName: ParticleFlightRecord
+      Fields:
+          - { Name: fade_start, SwiftName: fadeStart }
+          - { Name: first_ramp, SwiftName: firstRamp }
+          - { Name: faces_motion, SwiftName: facesMotion }
     - Name: shader_particle_state
       SwiftName: ParticleState
       Fields:
@@ -696,12 +708,6 @@ Tags:
       SwiftName: ParticleFlockRecord
       Fields:
           - { Name: cell_size, SwiftName: cellSize }
-    - { Name: shader_particle_emission, SwiftName: ParticleEmissionRecord }
-    - Name: shader_particle_forces
-      SwiftName: ParticleForceRecord
-      Fields:
-          - { Name: curl_strength, SwiftName: curlStrength }
-          - { Name: curl_scale, SwiftName: curlScale }
     - { Name: shader_image_placement, SwiftName: ImagePlacementRecord }
     - Name: shader_image_particle_motion
       SwiftName: ImageParticleMotionRecord
@@ -864,6 +870,8 @@ Enumerators:
     # --- [PARTICLES]
 
     - { Name: shader_key_block_stages, SwiftName: KeySortStepRecord.blockStages }
+    - { Name: shader_particle_most_stages, SwiftName: ParticleSystemRecord.mostStages }
+    - { Name: shader_particle_most_neighbors, SwiftName: ParticleFlockRecord.mostNeighbors }
 
     # --- [VISUALIZATION]
 

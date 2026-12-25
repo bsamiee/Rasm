@@ -100,6 +100,12 @@ extension Effect {
     public var authoredColors: Set<Color> { [] }
     public var degradesOnReduceTransparency: Bool { false }
 
+    public func with(_ edit: (inout Self) -> Void) -> Self {
+        var copy = self
+        edit(&copy)
+        return copy
+    }
+
     internal func isEnabled(context: EffectContext, budget: EffectBudget) -> Bool { budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency) }
 }
 
