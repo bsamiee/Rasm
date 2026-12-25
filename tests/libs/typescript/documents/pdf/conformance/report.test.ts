@@ -149,6 +149,24 @@ describe('validation', () => {
     );
 
     it.effect(
+        'judges a locked file by every check an open one gets, and names its lock where the standard forbids one',
+        Effect.fnUntraced(function* () {
+            const lock = Effect.fnUntraced(function* (document: Document) {
+                return yield* Document.open(yield* document.save({ protection: { userPassword: 'user', ownerPassword: 'owner' } }), { password: 'user' });
+            });
+            const open = yield* plain;
+            const locked = yield* lock(open);
+            const judged = yield* Effect.forEach([open, locked], (document) =>
+                Effect.forEach(['2b', 'ua1', 'x4'] as const, (standard) => Effect.map(ConformanceReport.validate(document, standard), ({ findings }) => findings.filter(({ source }) => source !== 'kura').map(Struct.pick(['source', 'code', 'detail', 'pages'])))),
+            );
+            const [expected = [], found = []] = judged;
+            const { compliant, findings } = yield* ConformanceReport.validate(yield* Effect.flatMap(archive, lock), '2b');
+            assert.deepStrictEqual(found, expected);
+            assert.deepStrictEqual([expected.every(Array.isReadonlyArrayNonEmpty), compliant, new Set(findings.map(Struct.get('source')))], [true, false, new Set(['kura'])]);
+        }),
+    );
+
+    it.effect(
         'refuses a file over the limits it is given',
         Effect.fnUntraced(function* () {
             const { reason } = yield* Effect.flip(ConformanceReport.validate(yield* samplePdf({}, {}), '2b', { limits: { maxObjectCount: 3 } }));
