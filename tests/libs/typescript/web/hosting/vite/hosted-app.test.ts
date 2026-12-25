@@ -30,12 +30,9 @@ const build = Effect.fnUntraced(function* (app: App, worker: NonNullable<Paramet
 
 it.layer(layer, { excludeTestServices: true })('hostedApp', (methods) => {
     methods.effect.each([
-        { date: '2026-08-03', flags: [], expected: ['enable_request_signal', 'nodejs_als'] },
-        { date: '2026-08-04', flags: [], expected: ['enable_request_signal'] },
-        { date: '2026-11-16', flags: ['nodejs_compat'], expected: ['nodejs_compat', 'enable_request_signal'] },
+        { date: '2026-08-03', flags: [], expected: ['enable_request_signal', 'nodejs_compat'] },
+        { date: '2026-08-03', flags: ['nodejs_compat', 'disable_request_signal'], expected: ['nodejs_compat', 'disable_request_signal'] },
         { date: '2026-11-17', flags: [], expected: [] },
-        { date: '2026-08-03', flags: ['nodejs_als', 'enable_request_signal'], expected: ['nodejs_als', 'enable_request_signal'] },
-        { date: '2026-08-03', flags: ['disable_request_signal'], expected: ['disable_request_signal', 'nodejs_als'] },
     ])(
         'adds to $flags the compatibility flags $date lacks',
         Effect.fnUntraced(function* ({ date, flags, expected }) {
@@ -80,6 +77,15 @@ it.layer(layer, { excludeTestServices: true })('hostedApp', (methods) => {
         Effect.fnUntraced(function* () {
             const { config } = yield* build(App.make({ name: 'drawing', cache: { document: CacheControl.make({ public: true, 'max-age': Duration.seconds(19) }) } }), { compatibilityDate: '2026-11-17' });
             assert.deepStrictEqual(Struct.pick(config, ['cache', 'env']), { cache: { enabled: true }, env: { APP_ASSETS_BINDING: { type: 'json', value: null }, APP_ENVIRONMENT: { type: 'text', value: 'production' } } });
+        }),
+    );
+
+    methods.effect(
+        'refuses a schedule of seconds, which Cloudflare cannot fire',
+        Effect.fnUntraced(function* () {
+            const { cause } = yield* build(App.make({ name: 'drawing', schedules: { poll: '*/10 * * * * *' } }), { compatibilityDate: '2026-11-17' }).pipe(Effect.catchTag('PlatformError', Effect.die), Effect.flip);
+            assertInstanceOf(cause, HostingError);
+            assert.deepStrictEqual(cause.reason, { _tag: 'Unsupported', fields: ['poll'] });
         }),
     );
 

@@ -1,7 +1,7 @@
 import type { SqlDialect } from '@rasm/database/sql-dialect';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import type { ObjectStorage } from '@rasm/object-storage/storage';
-import { type Array, Config, Context, type Duration, Effect, Layer, Option, Predicate, Record, Ref, Schema, type Scope, Struct } from 'effect';
+import { type Array, Config, Context, type Cron, type Duration, Effect, Layer, Option, Predicate, Record, Ref, Schema, type Scope, Struct } from 'effect';
 import type { Sharding } from 'effect/cluster';
 import { Aead, Cipher, Digest, Kdf, KeyAgreement, KeyWrap, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { Headers, type HttpClient, HttpEffect, HttpMiddleware, HttpRouter, type HttpServer, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
@@ -111,7 +111,7 @@ class WebHost extends Context.Service<WebHost, { readonly waitUntil: <A, E>(effe
                         const identity = Identity.layer(app.access ?? { allowedEmails: [] }, { development: yield* Config.Boolean(Reserved.variables.development).pipe(Config.withDefault(false)) });
                         const application: Layer.Layer<never, Err, Requirements | Access | HttpRouter.Request.From<'Requires', Access>> = routes(
                             bound,
-                            Record.map<keyof S & string, string, Schedule>(app.schedules, (_, name) => (task) => schedule(name, task)),
+                            Record.map<keyof S & string, Cron.Cron, Schedule>(app.schedules, (_, name) => (task) => schedule(name, task)),
                         );
                         const signed = application.pipe(HttpRouter.provideRequest(identity), Layer.provideMerge(identity));
                         const scheduled = Layer.tap(signed, () => WebHostState.use(({ schedules }) => Ref.get(schedules)).pipe(Effect.flatMap((tasks) => Effect.forEach(Record.keys(app.schedules), (name) => task(tasks, name), { discard: true }))));

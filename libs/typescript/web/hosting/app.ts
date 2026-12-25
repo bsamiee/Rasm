@@ -1,7 +1,7 @@
 import type { RateLimitBindingOptions } from '@cloudflare/config/public';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { type Array, type ByteSize, Cron, Data, Duration, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, type ByteSize, Cron, Data, Duration, Number, Record, Result, Schema, String, Struct } from 'effect';
 import type { Entity } from 'effect/cluster';
 import { Reserved } from '#/app/reserved';
 import { HostingError } from '#/errors';
@@ -33,7 +33,7 @@ const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Dur
 const BucketAges = Schema.Record(Schema.String, PositiveDuration);
 const Access = Schema.Struct({ allowedEmails: Schema.NonEmptyArray(Schema.NonEmptyString) });
 
-class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, const A extends typeof Access.Type | undefined = typeof Access.Type | undefined, const S extends Record.ReadonlyRecord<string, string> = Record.ReadonlyRecord<string, string>> extends Data.Class<{
+class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, const A extends typeof Access.Type | undefined = typeof Access.Type | undefined, const S extends Record.ReadonlyRecord<string, Cron.Cron> = Record.ReadonlyRecord<string, Cron.Cron>> extends Data.Class<{
     readonly name: string;
     readonly env: E;
     readonly access: A;
@@ -70,8 +70,8 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
     }
 
     static make<const B extends Record.ReadonlyRecord<string, Binding> = Readonly<Record<never, Binding>>, const C extends typeof Access.Type | undefined = undefined, const T extends Record.ReadonlyRecord<string, string> = Readonly<Record<never, string>>>(
-        props: Pick<App, 'name'> & { readonly env?: B; readonly access?: C; readonly schedules?: T; readonly domains?: readonly string[]; readonly cache?: Partial<App['cache']>; readonly responses?: App['responses']; readonly limits?: App['limits']; readonly gracefulShutdownTimeout?: Duration.Input },
-    ): App<B, C, T>;
+        props: Pick<App, 'name'> & Partial<Pick<App, 'domains' | 'responses' | 'limits'>> & { readonly env?: B; readonly access?: C; readonly schedules?: T; readonly cache?: Partial<App['cache']>; readonly gracefulShutdownTimeout?: Duration.Input },
+    ): App<B, C, { readonly [K in keyof T]: Cron.Cron }>;
     static make({
         name,
         env = {},
@@ -82,36 +82,45 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
         responses = ResponsePolicy.make({}),
         limits,
         gracefulShutdownTimeout = Duration.seconds(20),
-    }: Pick<App, 'name'> & Partial<Omit<App, 'cache' | 'gracefulShutdownTimeout'>> & { readonly cache?: Partial<App['cache']>; readonly gracefulShutdownTimeout?: Duration.Input }): App {
-        const app = new App({
-            name,
-            env,
-            access,
-            responses,
-            limits,
-            schedules,
-            domains,
-            gracefulShutdownTimeout: Duration.fromInputUnsafe(gracefulShutdownTimeout),
-            cache: {
-                document: CacheControl.make({ private: true, 'no-cache': true }),
-                hashedAsset: CacheControl.make({ public: true, 'max-age': Duration.days(365), immutable: true }),
-                publicAsset: CacheControl.make({ public: true, 'max-age': Duration.zero, 'must-revalidate': true }),
-                api: CacheControl.noStore,
-                ...cache,
-            },
-        });
-        const fits = (...variables: readonly string[]) => Struct.keys(App.environments).every((environment) => app.resourceName(environment, ...variables).length <= 63);
-        return Result.all([
-            APP_NAME.test(name) && fits() ? Result.void : Result.fail(HostingError.of({ _tag: 'Invalid' }, 'name')),
-            App.#decodeAccess(access).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, 'access'))),
-            ...domains.map((domain) => (URL.parse(`https://${domain}`)?.host === domain ? Result.void : Result.fail(HostingError.of({ _tag: 'Invalid' }, `domains.${domain}`)))),
-            ...Record.collect(schedules, (schedule, expression) => Cron.parse(expression).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `schedules.${schedule}`)))),
-            ...Record.collect(env, (variable, binding) =>
-                Result.all([ENV_VARIABLE.test(variable) && !App.#reservedVariables.has(variable) && fits(variable) ? Result.void : Result.failVoid, App.Binding.$is('Bucket')(binding) ? App.#decodeBucket(binding) : Result.void]).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `env.${variable}`))),
-            ),
-        ]).pipe(
-            Result.map(() => app),
-            Result.getOrThrow,
+    }: Pick<App, 'name'> & Partial<Pick<App, 'env' | 'access' | 'domains' | 'responses' | 'limits'>> & { readonly schedules?: Record.ReadonlyRecord<string, string>; readonly cache?: Partial<App['cache']>; readonly gracefulShutdownTimeout?: Duration.Input }): App {
+        return Result.gen(function* () {
+            const app = new App({
+                name,
+                env,
+                access,
+                responses,
+                limits,
+                domains,
+                schedules: yield* Result.all(Record.map(schedules, (expression, schedule) => Cron.parse(expression, 'UTC').pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `schedules.${schedule}`))))),
+                gracefulShutdownTimeout: Duration.fromInputUnsafe(gracefulShutdownTimeout),
+                cache: {
+                    document: CacheControl.make({ private: true, 'no-cache': true }),
+                    hashedAsset: CacheControl.make({ public: true, 'max-age': Duration.days(365), immutable: true }),
+                    publicAsset: CacheControl.make({ public: true, 'max-age': Duration.zero, 'must-revalidate': true }),
+                    api: CacheControl.noStore,
+                    ...cache,
+                },
+            });
+            const fits = (...variables: readonly string[]) => Struct.keys(App.environments).every((environment) => app.resourceName(environment, ...variables).length <= 63);
+            yield* APP_NAME.test(name) && fits() ? Result.void : Result.fail(HostingError.of({ _tag: 'Invalid' }, 'name'));
+            yield* App.#decodeAccess(access).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, 'access')));
+            yield* Result.all(domains.map((domain) => (URL.parse(`https://${domain}`)?.host === domain ? Result.void : Result.fail(HostingError.of({ _tag: 'Invalid' }, `domains.${domain}`)))));
+            yield* Result.all(
+                Record.map(env, (binding, variable) =>
+                    Result.andThen(ENV_VARIABLE.test(variable) && !App.#reservedVariables.has(variable) && fits(variable) ? Result.void : Result.failVoid, App.Binding.$is('Bucket')(binding) ? App.#decodeBucket(binding) : Result.void).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `env.${variable}`))),
+                ),
+            );
+            return app;
+        }).pipe(Result.getOrThrow);
+    }
+
+    get cronTriggers(): Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<string>> {
+        return Record.map(
+            Array.groupBy(Record.toEntries(this.schedules), ([, schedule]) => {
+                const [, minutes, hours, days, months] = String.split(Cron.format(schedule, { includeSeconds: true }), ' ');
+                return [minutes, hours, days, months, schedule.weekdays.size === 0 ? '*' : Array.fromIterable(schedule.weekdays).map(Number.increment).join()].join(' ');
+            }),
+            Array.map(([name]) => name),
         );
     }
 
