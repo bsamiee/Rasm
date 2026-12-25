@@ -17,7 +17,7 @@ describe(preserve, () => {
     );
 
     it.effect(
-        'rolls back preferences changed before a later setter refuses the replacement',
+        'names the preference whose setter refuses its replacement, and rolls back those changed before it',
         Effect.fnUntraced(function* () {
             const preferences = {
                 level: 'interactive',
@@ -29,7 +29,7 @@ describe(preserve, () => {
                 },
             };
             const failed = yield* Effect.flip(preserve(preferences, { level: 'silent', visible: false }).pipe(Effect.scoped));
-            assert.deepStrictEqual([failed.reason, preferences.level], [{ _tag: 'Refused' }, 'interactive']);
+            assert.deepStrictEqual([failed.reason, failed.subject, preferences.level], [{ _tag: 'Refused' }, 'property visible', 'interactive']);
         }),
     );
 

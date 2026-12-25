@@ -255,13 +255,13 @@ describe('Containment host reads', () => {
 
 describe('Containment.reference', () => {
     it.effect.each([
-        { held: 'the root', value: APPLICATION, expected: { type: 'Object', name: Option.none(), specifier: '/' } },
-        { held: 'a document named with a quote, the range word, and a bracket', value: PLAN, expected: { type: 'Document', name: Option.some(PLAN.name), specifier: String.raw`/document[@name="Plan \"B\" to print]"]` } },
-        { held: 'a named page', value: SECOND, expected: { type: 'Page', name: Option.some('ii'), specifier: '/document[@name="cover.indd"]/page[@name="ii"]' } },
-        { held: 'a page without a name', value: UNNAMED, expected: { type: 'Page', name: Option.none(), specifier: '/document[@name="cover.indd"]/page[2]' } },
-        { held: 'a layer inside a layer', value: INK, expected: { type: 'Layer', name: Option.some('Ink'), specifier: '/document[@name="cover.indd"]/layer[@name="Art"]/layer[@name="Ink"]' } },
+        { subject: 'the root', value: APPLICATION, expected: { type: 'Object', name: Option.none(), specifier: '/' } },
+        { subject: 'a document named with a quote, the range word, and a bracket', value: PLAN, expected: { type: 'Document', name: Option.some(PLAN.name), specifier: String.raw`/document[@name="Plan \"B\" to print]"]` } },
+        { subject: 'a named page', value: SECOND, expected: { type: 'Page', name: Option.some('ii'), specifier: '/document[@name="cover.indd"]/page[@name="ii"]' } },
+        { subject: 'a page without a name', value: UNNAMED, expected: { type: 'Page', name: Option.none(), specifier: '/document[@name="cover.indd"]/page[2]' } },
+        { subject: 'a layer inside a layer', value: INK, expected: { type: 'Layer', name: Option.some('Ink'), specifier: '/document[@name="cover.indd"]/layer[@name="Art"]/layer[@name="Ink"]' } },
     ])(
-        'names $held by a specifier that finds it again',
+        'names $subject by a specifier that finds it again',
         Effect.fnUntraced(function* ({ value, expected }) {
             assert.deepStrictEqual(DOCUMENTS.reference(value), Option.some({ ...expected, valid: true }));
             assert.strictEqual(yield* resolve(DOCUMENTS, expected.specifier), value);
@@ -303,6 +303,7 @@ describe('Containment.reference', () => {
         { cause: 'its owner is itself', kinds: { swatch: Containment.kind({ items: () => [new Swatch()], owner: (value) => value }) } },
         { cause: 'its kind test throws', kinds: { swatch: Containment.kind({ items: () => [new Swatch()], is: (_value): _value is Swatch => unavailable() }) } },
         { cause: 'its owner throws', kinds: { swatch: Containment.kind({ items: () => [new Swatch()], owner: unavailable }) } },
+        { cause: 'its owner does not hold it', kinds: { swatch: Containment.kind({ items: (): readonly Swatch[] => [] }) } },
     ])('names no object when $cause', ({ kinds }) => {
         assert.deepStrictEqual(new Containment<string>({}, kinds).reference(new Swatch()), Option.none());
     });

@@ -50,7 +50,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                             const describe = ({ line, text }: (typeof errors)[number]) => `${line.pipe(Option.flatMap(program.line), Option.match({ onNone: () => '', onSome: (at) => `line ${at}: ` }))}${text}`;
                             const refuse = Effect.gen(function* () {
                                 const { classes, enumerations } = catalog.index;
-                                const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(errors, ({ declared }) => declared))), [...classes, ...enumerations]);
+                                const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(errors, ({ typeName }) => typeName))), [...classes, ...enumerations]);
                                 const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
                                 yield* Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true });
                                 return yield* new Cause.IllegalArgumentError([`${row.name} declarations refused the body before it ran:`, ...Array.map(errors, describe)].join('\n'));

@@ -178,14 +178,14 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
             );
         const listResolved = flow(resolvePath, Option.getOrElse(Array.empty));
         const held = (holds: Predicate.Predicate<(typeof ObjectModel.Type)['fields'][string][string]>) =>
-            Effect.forEach(Array.take(listResolved(specifier.parent.path), 1), (at) => Effect.map(InDesign.declaration(at.constructorName), ({ fields }) => Array.flatMap(Record.keys(Record.filter(fields, holds)), (field) => Array.ensure<unknown>(Reflect.get(at, field))))).pipe(Effect.map(Array.flatten));
+            Effect.forEach(Array.take(listResolved(specifier.parent().path), 1), (at) => Effect.map(InDesign.declaration(at.constructorName), ({ fields }) => Array.flatMap(Record.keys(Record.filter(fields, holds)), (field) => Array.ensure<unknown>(Reflect.get(at, field))))).pipe(Effect.map(Array.flatten));
         const refuseSelected = Specifier.Selector.match({
             Index: () => {
-                const siblings = listResolved(specifier.collection.path);
+                const siblings = listResolved(specifier.collection().path);
                 return SearchError.from({ _tag: 'Missing' }, Array.match(siblings, { onEmpty: () => 'object', onNonEmpty: (all) => `object among indexes 0 to ${all.length - 1}` }), { query })();
             },
             Key: () => {
-                const siblings = listResolved(specifier.collection.path);
+                const siblings = listResolved(specifier.collection().path);
                 return held(({ array }) => Option.exists(Option.product(Array.head(siblings), array), ([{ constructorName }, classes]) => classes.includes(constructorName))).pipe(
                     Effect.map((related) => related.filter(InDesign.is.Named).filter(({ name }) => Option.contains(specifier.key('name'), name))),
                     Effect.flatMap((related) => SearchError.from({ _tag: 'Missing' }, 'object', { query, candidates: Array.dedupe(Array.map([...siblings, ...related], (each) => each.toSpecifier())) })()),

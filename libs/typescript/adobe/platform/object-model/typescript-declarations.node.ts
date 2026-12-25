@@ -17,7 +17,7 @@ const SCRIPT = '/script.ts';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const has = (symbol: Symbol, flags: SymbolFlags) => (symbol.flags & flags) !== 0;
-const findTag = (checker: Checker, symbol: Symbol, ...names: readonly string[]) => Array.findFirst(symbol.getJsDocTags(checker), ({ name, text }) => Option.filter(Option.fromUndefinedOr(text), (held) => names.includes(name) && String.isNonEmpty(held)));
+const findTag = (checker: Checker, symbol: Symbol, ...names: readonly string[]) => Array.findFirst(symbol.getJsDocTags(checker), ({ name, text }) => Option.filter(Option.fromUndefinedOr(text), (value) => names.includes(name) && String.isNonEmpty(value)));
 const decodeRange = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([Schema.String, '(Range: ', Schema.Finite, ' to ', Schema.Finite, ')', Schema.String]));
 const formatScript = (preamble: string, program: string) => `${preamble}\n${program}\nexport {};\n`;
 
@@ -25,12 +25,12 @@ const readDeclarations = ({ checker, program }: Project, root: string, enumerati
     // --- [SYMBOLS]
 
     const files = program.getSourceFileNames().filter((name) => name === root || name.startsWith(`${root}/`));
-    const owned: ReadonlySet<string> = new Set(files.map((file) => program.getCanonicalFileName(file)));
+    const packageFiles: ReadonlySet<string> = new Set(files.map((file) => program.getCanonicalFileName(file)));
     const walk = (symbol: Symbol): readonly Symbol[] =>
         checker.getExportsOfModule(symbol).flatMap((each) => (has(each, SymbolFlags.Alias) ? [checker.getAliasedSymbol(each)] : [each, ...(has(each, SymbolFlags.Module) && !has(each, SymbolFlags.Variable | SymbolFlags.Class | SymbolFlags.Function | SymbolFlags.Enum) ? walk(each) : [])]));
     const named = Record.fromIterableBy(
         [
-            ...checker.getSymbolsInScope({ document: SCRIPT, position: 0 }, SymbolFlags.Type | SymbolFlags.Value).filter(({ declarations }) => declarations.some(({ path }) => owned.has(path))),
+            ...checker.getSymbolsInScope({ document: SCRIPT, position: 0 }, SymbolFlags.Type | SymbolFlags.Value).filter(({ declarations }) => declarations.some(({ path }) => packageFiles.has(path))),
             ...(Array.isReadonlyArrayNonEmpty(files) ? checker.getSymbolOfSourceFile(files) : []).filter(Predicate.isNotUndefined).flatMap(walk),
         ],
         Struct.get('name'),
@@ -57,8 +57,11 @@ const readDeclarations = ({ checker, program }: Project, root: string, enumerati
 
     // --- [READS]
 
-    const typed = (symbols: readonly Symbol[]) => (Array.isReadonlyArrayNonEmpty(symbols) ? Array.zip(symbols, checker.getTypeOfSymbol(symbols)) : []);
-    const members = (symbol: Symbol) =>
+    const memberTypes = (symbols: readonly Symbol[]) => {
+        const stringKeyed = symbols.filter(({ name }) => !name.startsWith('__@'));
+        return Array.isReadonlyArrayNonEmpty(stringKeyed) ? Array.zip(stringKeyed, checker.getTypeOfSymbol(stringKeyed)) : [];
+    };
+    const enumerators = (symbol: Symbol) =>
         has(symbol, SymbolFlags.Namespace)
             ? checker.getExportsOfModule(symbol)
             : checker
@@ -69,9 +72,9 @@ const readDeclarations = ({ checker, program }: Project, root: string, enumerati
     const isPromise = (type: Type) => (checker.getAwaitedType(type)?.id ?? type.id) !== type.id;
     const describe = (symbol: Symbol) => ({ name: symbol.name, description: Option.liftPredicate(symbol.getDocumentationComment(checker), String.isNonEmpty) });
     const annotate = (symbol: Symbol) => {
-        const stated = describe(symbol);
-        const range = Option.flatMap(stated.description, decodeRange);
-        return { ...stated, minimum: Option.map(range, (parsed) => parsed[2]), maximum: Option.map(range, (parsed) => parsed[4]) };
+        const described = describe(symbol);
+        const range = Option.flatMap(described.description, decodeRange);
+        return { ...described, minimum: Option.map(range, (parsed) => parsed[2]), maximum: Option.map(range, (parsed) => parsed[4]) };
     };
     const versionOf = (symbol: Symbol) => findTag(checker, symbol, 'minVersion', 'since');
     const ownerOf = (type: Type, symbol = type.getSymbol()): string | undefined => {
@@ -79,24 +82,22 @@ const readDeclarations = ({ checker, program }: Project, root: string, enumerati
         return owner !== undefined && (Record.has(classes, owner.name) || Record.has(enumerations, owner.name)) ? owner.name : (type.getBaseTypes() ?? []).map((parent) => ownerOf(parent)).find(Predicate.isNotUndefined);
     };
     const ownersOf = (types: readonly Type[]): readonly string[] => {
-        const held = types.flatMap((type) => (type.isUnionType() ? type.getTypes() : [type]));
-        return held.some(({ flags }) => (flags & TypeFlags.StringLike) !== 0) ? [] : Array.dedupe(Array.flatMapNullishOr(held, (type) => ownerOf(type)));
+        const constituents = types.flatMap((type) => (type.isUnionType() ? type.getTypes() : [type]));
+        return constituents.some(({ flags }) => (flags & TypeFlags.StringLike) !== 0) ? [] : Array.dedupe(Array.flatMapNullishOr(constituents, (type) => ownerOf(type)));
     };
 
     const modelField = (member: Symbol, type: Type) => {
-        const settable = !checker.isReadonlySymbol(member);
-        const setter = Array.flatMapNullishOr(member.declarations, (handle) => handle.resolve()).find(isSetAccessorDeclaration)?.parameters[0]?.type;
+        const acceptedType = has(member, SymbolFlags.SetAccessor) ? Array.flatMapNullishOr(member.declarations, (handle) => handle.resolve()).find(isSetAccessorDeclaration)?.parameters[0]?.type : undefined;
         const element = type.isTypeReference() && checker.isArrayType(type) ? checker.getTypeArguments(type)[0] : undefined;
         return {
-            settable,
+            setter: checker.isReadonlySymbol(member) ? Option.none() : Option.some(ownersOf([acceptedType === undefined ? type : checker.getTypeFromTypeNode(acceptedType)])),
             collection: Option.flatMap(Option.fromUndefinedOr(type.getSymbol()), (owner) => findTag(checker, owner, 'collection')),
             array: Option.liftPredicate(ownersOf(Array.fromNullishOr(element)), Array.isReadonlyArrayNonEmpty),
-            classes: settable ? ownersOf([setter === undefined ? type : checker.getTypeFromTypeNode(setter)]) : [],
         };
     };
     const modelMethod = (type: Type) =>
         Iterator.zip(
-            type.getCallSignatures().map((signature) => typed(signature.getParameters())),
+            type.getCallSignatures().map((signature) => memberTypes(signature.getParameters())),
             { mode: 'longest' },
         )
             .map((column) => ownersOf(Array.flatMapNullishOr(column, (each) => each?.[1])))
@@ -107,47 +108,44 @@ const readDeclarations = ({ checker, program }: Project, root: string, enumerati
         classes: Record.map(classes, (symbol) => () => {
             const instance = checker.getDeclaredTypeOfSymbol(symbol);
             const constructor = has(symbol, SymbolFlags.Class | SymbolFlags.Variable) ? checker.getTypeOfSymbol(symbol) : undefined;
-            const held = [...(constructor?.id === instance.id ? [] : typed(instance.getProperties()).map((member) => [...member, false] as const)), ...typed((constructor?.getProperties() ?? []).filter(({ name }) => name !== 'prototype')).map((member) => [...member, true] as const)].map(([member, type, isStatic]) => ({
-                member,
-                type,
-                signatures: has(member, SymbolFlags.Method) ? type.getCallSignatures() : [],
-                stated: { ...annotate(member), version: versionOf(member), static: isStatic },
-            }));
+            const members = [...(constructor?.id === instance.id ? [] : memberTypes(instance.getProperties()).map((member) => [...member, false] as const)), ...memberTypes((constructor?.getProperties() ?? []).filter(({ name }) => name !== 'prototype')).map((member) => [...member, true] as const)].map(
+                ([member, type, isStatic]) => ({ member, type, signatures: has(member, SymbolFlags.Method) ? type.getCallSignatures() : [], shared: { ...annotate(member), version: versionOf(member), static: isStatic } }),
+            );
             return Declaration.cases.Class.make({
                 ...describe(symbol),
                 version: versionOf(symbol),
                 parents: (instance.getBaseTypes() ?? []).flatMap((parent) => Option.toArray(format(parent))),
                 constructible: Array.isReadonlyArrayNonEmpty(constructor?.getConstructSignatures() ?? []),
-                fields: held.filter(({ signatures }) => Array.isReadonlyArrayEmpty(signatures)).map(({ member, type, stated }) => Declaration.Field.make({ ...stated, type: format(type), async: isPromise(type), readonly: checker.isReadonlySymbol(member), optional: has(member, SymbolFlags.Optional) })),
-                methods: held.flatMap(({ signatures, stated }) =>
+                fields: members.filter(({ signatures }) => Array.isReadonlyArrayEmpty(signatures)).map(({ member, type, shared }) => Declaration.Field.make({ ...shared, type: format(type), async: isPromise(type), readonly: checker.isReadonlySymbol(member), optional: has(member, SymbolFlags.Optional) })),
+                methods: members.flatMap(({ signatures, shared }) =>
                     signatures.map((signature) => {
                         const answer = signature.getReturnType();
-                        const parameters = typed(signature.getParameters()).map(([parameter, type]) => {
+                        const parameters = memberTypes(signature.getParameters()).map(([parameter, type]) => {
                             const node = parameter.valueDeclaration?.resolve();
                             return Declaration.Parameter.make({ ...annotate(parameter), type: format(type), optional: node !== undefined && isParameterDeclaration(node) && (node.questionToken ?? node.initializer ?? node.dotDotDotToken) !== undefined });
                         });
-                        return Declaration.Method.make({ ...stated, type: format(answer), async: isPromise(answer), parameters });
+                        return Declaration.Method.make({ ...shared, type: format(answer), async: isPromise(answer), parameters });
                     }),
                 ),
             });
         }),
         enumerations: Record.map(enumerations, (symbol) => () => {
-            const values = members(symbol).map((member) => {
+            const values = enumerators(symbol).map((member) => {
                 const node = member.valueDeclaration?.resolve();
                 return { ...describe(member), value: Option.fromUndefinedOr(node && checker.getConstantValue(node)) };
             });
             return Declaration.cases.Enumeration.make({ ...describe(symbol), version: versionOf(symbol), members: values });
         }),
         model: (): typeof ObjectModel.Type => {
-            const held = Record.map(classes, (symbol) => typed(checker.getDeclaredTypeOfSymbol(symbol).getProperties()));
+            const members = Record.map(classes, (symbol) => memberTypes(checker.getDeclaredTypeOfSymbol(symbol).getProperties()));
             const pick = <A>(method: boolean, read: (member: Symbol, type: Type) => A) =>
-                Record.map(held, (listed) =>
+                Record.map(members, (listed) =>
                     Record.fromIterableWith(
                         listed.filter(([member]) => has(member, SymbolFlags.Method) === method),
                         ([member, type]) => [member.name, read(member, type)],
                     ),
                 );
-            return { fields: pick(false, modelField), methods: pick(true, (_, type) => modelMethod(type)), enumerations: Record.map(enumerations, (symbol) => members(symbol).map(Struct.get('name'))) };
+            return { fields: pick(false, modelField), methods: pick(true, (_, type) => modelMethod(type)), enumerations: Record.map(enumerations, (symbol) => enumerators(symbol).map(Struct.get('name'))) };
         },
     };
 };
@@ -174,7 +172,7 @@ class TypeScriptDeclarations extends Context.Service<TypeScriptDeclarations>()('
                         createPrograms: [{ rootFiles: [SCRIPT], compilerOptions: { module: ModuleKind.ESNext, moduleResolution: ModuleResolutionKind.Bundler, strict: false, skipLibCheck: true, noEmit: true, lib: [...lib], types: [...types] } }],
                     });
                     const project = snapshot.operation.createdPrograms[0].getProject();
-                    const read = Function.memoize((held: Project) => readDeclarations(held, resolve(folder, root), enumeration));
+                    const declarationsOf = Function.memoize((typings: Project) => readDeclarations(typings, resolve(folder, root), enumeration));
                     const check = (code: string) =>
                         Effect.sync(() => {
                             using next = snapshot.update({ fileSystem: createFileSystemLayer([[SCRIPT, formatScript(preamble, code)]]), fileNotifications: { changed: [SCRIPT] }, ensurePrograms: true });
@@ -189,7 +187,7 @@ class TypeScriptDeclarations extends Context.Service<TypeScriptDeclarations>()('
                                     code: number,
                                     text: [text, ...Option.toArray(advice)].join(' '),
                                     line: Option.map(Option.fromUndefinedOr(startPosition), ({ line }) => line - preamble.split('\n').length + 1),
-                                    declared: Option.fromUndefinedOr(receiver && read(project).ownerOf(receiver, receiver.getAliasSymbol() ?? receiver.getSymbol())),
+                                    typeName: Option.fromUndefinedOr(receiver && declarationsOf(project).ownerOf(receiver, receiver.getAliasSymbol() ?? receiver.getSymbol())),
                                 };
                             };
                             return {
@@ -200,7 +198,7 @@ class TypeScriptDeclarations extends Context.Service<TypeScriptDeclarations>()('
                                     .map(report),
                             };
                         });
-                    return Object.assign(new DeclarationCatalog(() => read(project)), { model: () => read(project).model(), check });
+                    return Object.assign(new DeclarationCatalog(() => declarationsOf(project)), { model: () => declarationsOf(project).model(), check });
                 }).pipe(Effect.withSpan('TypeScriptDeclarations.load')),
         };
     }),

@@ -56,7 +56,7 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
             InDesign.declaration(this.object.constructorName),
             flow(
                 Struct.get('fields'),
-                Record.filterMap(({ settable }, name) => (settable && name !== PROPERTIES && Option.isNone(this.unavailable(name, 'read')) ? Result.try((): unknown => Reflect.get(this.object, name)).pipe(Result.filterOrFail(Predicate.not(InDesign.isNothing), Function.constVoid)) : Result.failVoid)),
+                Record.filterMap(({ setter }, name) => (Option.isSome(setter) && name !== PROPERTIES && Option.isNone(this.unavailable(name, 'read')) ? Result.try((): unknown => Reflect.get(this.object, name)).pipe(Result.filterOrFail(Predicate.not(InDesign.isNothing), Function.constVoid)) : Result.failVoid)),
             ),
         );
     }
@@ -148,7 +148,7 @@ const decodeWrites = Effect.fnUntraced(function* (target: InDesignObject, values
                       decodeWrites(new InDesignObject({ object: held }), value),
                       Array.map(([name, write]) => [`${field}.${name}`, write] as const),
                   )
-                : Effect.map(target.decode(value, Option.match(Record.get(fields, field), { onNone: Array.empty<string>, onSome: Struct.get('classes') })), (native) => [[field, Effect.try({ try: () => Object.assign(object, { [field]: native }), catch: refused })] as const]);
+                : Effect.map(target.decode(value, Record.get(fields, field).pipe(Option.flatMap(Struct.get('setter')), Option.getOrElse(Array.empty<string>))), (native) => [[field, Effect.try({ try: () => Object.assign(object, { [field]: native }), catch: refused })] as const]);
         }),
     ).pipe(Effect.map(Array.flatten));
 });

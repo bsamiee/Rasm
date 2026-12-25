@@ -33,7 +33,7 @@ const overrides = (text: Pick<Text, 'textHasOverrides' | 'toSpecifier'>) =>
     InDesign.use(({ StyleType }) => Effect.try({ try: () => ({ paragraph: text.textHasOverrides(StyleType.PARAGRAPH_STYLE_TYPE), character: text.textHasOverrides(StyleType.CHARACTER_STYLE_TYPE) }), catch: ObjectModelError.refused(`overrides of ${text.toSpecifier()}`) }));
 const readDiffering = Effect.fnUntraced(function* (object: InDesignDOMObject<unknown>, held: Record.ReadonlyRecord<string, unknown>, { base, except }: { readonly base: Record.ReadonlyRecord<string, unknown>; readonly except: Schema.Struct.Fields }) {
     const { fields } = yield* InDesign.declaration(object.constructorName);
-    return Record.filter(held, (value, name) => Option.exists(Record.get(fields, name), Struct.get('settable')) && !Record.has(except, name) && !Equal.equals(Fields.encoded(value), Fields.encoded(base[name])));
+    return Record.filter(held, (value, name) => Option.exists(Record.get(fields, name), ({ setter }) => Option.isSome(setter)) && !Record.has(except, name) && !Equal.equals(Fields.encoded(value), Fields.encoded(base[name])));
 });
 const readings = Effect.fn('readings')(function* (found: InDesignDOMObject<unknown>, wanted: readonly string[] | undefined) {
     const { fields } = yield* InDesign.declaration(found.constructorName);
