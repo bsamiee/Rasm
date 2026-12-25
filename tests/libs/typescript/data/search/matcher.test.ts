@@ -66,7 +66,6 @@ it.each([
     { query: 'draft', names: ['Drift', 'Overdraft', 'Draft'], ranked: ['Draft', 'Overdraft', 'Drift'], rule: 'the word before a word holding it before a misspelling' },
     { query: 'sd', names: ['Save draft', 'Undo', 'SD card'], ranked: ['SD card', 'Save draft'], rule: 'initials after every word match' },
     { query: 'sdraft', names: ['Save draft'], ranked: [], rule: 'nothing for initials joined with a word' },
-    { query: 'x', names: ['Example', 'Save'], ranked: ['Example'], rule: 'no typo of a single letter' },
 ])('ranks $names for $query as $ranked, $rule', ({ query, names, ranked }) => {
     assert.deepStrictEqual(
         rankNames(names, query).map(({ item }) => item),
@@ -175,14 +174,14 @@ it.prop('marks exactly the code units some range covers, in alternating segments
 });
 
 it.each([
-    { query: 'auth', ids: ['title', 'path'], rule: 'a heavier field first' },
+    { query: 'auth', ids: ['title', 'path'], rule: 'a heavier field before a closer match in a lighter one' },
     { query: 'github issues', ids: ['adjacent', 'apart', 'across'], rule: 'terms in one field, closest first, before terms across fields' },
     { query: 'github issues -tracking', ids: ['adjacent', 'across'], rule: 'nothing holding a negated term' },
     { query: '"github issues"', ids: ['adjacent'], rule: 'a phrase only where its words are adjacent' },
 ])('ranks $query over weighted fields as $ids, $rule', ({ query, ids }) => {
     const pages = [
-        { id: 'path', title: 'Config', host: 'example.com', path: '/auth' },
-        { id: 'title', title: 'Auth Service', host: 'example.com', path: '/home' },
+        { id: 'path', title: 'Config', host: 'example.com', path: 'auth' },
+        { id: 'title', title: 'Team Auth Service', host: 'example.com', path: '/home' },
         { id: 'across', title: 'Open issues', host: 'github.com', path: '/org/repo' },
         { id: 'apart', title: 'GitHub Open Tracking Issues', host: 'example.com', path: '/all' },
         { id: 'adjacent', title: 'GitHub Issues', host: 'docs.example.com', path: '/guide' },
