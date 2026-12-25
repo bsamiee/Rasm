@@ -83,8 +83,7 @@ const plugin = Plugin({
         const manifests = configFiles.filter((file) => basename(file) === 'Package.swift');
         const { SwiftPackage } = yield* Effect.promise(() => import('#/swift-package'));
         const reader = yield* SwiftPackage.open(context, manifests);
-        const available = reader.installed.length > 0;
-        const containerFiles = available ? configFiles.filter((file) => basename(file) === 'project.xcproj' || (basename(file) === 'contents.xcworkspacedata' && isPackagePath(dirname(dirname(file))))) : [];
+        const containerFiles = reader.available ? configFiles.filter((file) => basename(file) === 'project.xcproj' || (basename(file) === 'contents.xcworkspacedata' && isPackagePath(dirname(dirname(file))))) : [];
         const xcodeCache = posix.join(cacheRoot, 'xcode');
         const derivedData = posix.join(xcodeCache, 'DerivedData');
         const xcode = yield* XcodeProject.read(workspaceRoot, containerFiles);
@@ -713,7 +712,7 @@ const plugin = Plugin({
         const parts = [...packageParts, ...containerParts];
         const grouped = Record.toEntries(Array.groupBy(parts, Struct.get('root')));
         const conflicts = grouped.filter(([, group]) => group.some(({ name }) => name !== group[0].name)).map(([root, group]) => ({ file: group[0].file, error: new Cause.UnknownError(root, `${root} holds projects named ${group.map(Struct.get('name')).join(' and ')}`) }));
-        const legacy = (available ? configFiles : []).filter((file) => basename(file) === 'project.pbxproj' && !configFiles.includes(posix.join(dirname(file), 'project.xcproj'))).map((file) => ({ file, error: new Cause.UnknownError(file, `${file}: no project.xcproj beside it`) }));
+        const legacy = (reader.available ? configFiles : []).filter((file) => basename(file) === 'project.pbxproj' && !configFiles.includes(posix.join(dirname(file), 'project.xcproj'))).map((file) => ({ file, error: new Cause.UnknownError(file, `${file}: no project.xcproj beside it`) }));
         const failures = new Map<string, Error>([...legacy, ...xcode.failures, ...unreadable, ...conflicts].map(({ file, error }) => [file, error] as const));
         const projects = Record.fromIterableWith(grouped, ([root, group]) => {
             const owner = group.find(({ technology }) => technology === 'xcode') ?? group[0];
@@ -767,12 +766,12 @@ const plugin = Plugin({
             locals.flatMap(({ file, targets }) => targets.map(({ at }) => ({ file, at }))),
             manifests,
         ).filter(([{ file, at }, inner]) => inner !== file && NxWorkspace.ancestors(inner).includes(at));
-        const missing = SwiftPackage.platforms.some((supported) => supported === platform) && !available;
+        const missing = SwiftPackage.platforms.some((supported) => supported === platform) && !reader.available;
         const stated = { projects, edges, warnings: [...(missing && manifests.length > 0 ? [`no project from ${manifests.join(', ')}: no Swift toolchain`] : []), ...reader.warnings, ...nestedManifests.map(([{ file }, inner]) => `${inner}: compiled into a target of ${file}, exclude or move it`)] };
         const tracked = {
             sources: [PROJECT_MARKERS, '**/xcshareddata/xcschemes/*.xcscheme', ...containers.flatMap(({ inputs, codegen }) => [...inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob), ...codegen.flatMap(Struct.get('sources'))]), ...locals.flatMap(Struct.get('sources'))],
             listings: [PROJECT_MARKERS, ...sourceGlobs, ...locals.flatMap(Struct.get('listings'))],
-            installed: [...(missing ? ['/var/db/xcode_select_link', '/Applications/Xcode.app', '/Library/Developer/CommandLineTools'] : reader.installed), ...xcconfigInstalled, ...modules.flatMap(Struct.get('installed'))],
+            installed: [...reader.installed, ...(missing ? ['/Applications/Xcode.app', '/Library/Developer/CommandLineTools'] : []), ...xcconfigInstalled, ...modules.flatMap(Struct.get('installed'))],
             environment: [...SwiftPackage.environment, 'XCODE_XCCONFIG_FILE'],
             executables: reader.executables,
         };

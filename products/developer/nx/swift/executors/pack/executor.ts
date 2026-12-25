@@ -1,7 +1,7 @@
-import { basename, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { runProcess } from '@rasm/process/run';
-import { Array, Config, Effect, FileSystem, Option, Schema, UndefinedOr } from 'effect';
+import { Array, Config, Effect, FileSystem, Option, Record, Schema, UndefinedOr } from 'effect';
 import { runDeveloperTool } from '#/run-developer-tool';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -48,7 +48,7 @@ const pack = executor(
                   }),
               )
             : Effect.succeedNone;
-        yield* Effect.forEach(
+        const delivered = yield* Effect.forEach(
             exports,
             Effect.fnUntraced(function* ({ archive, outputDir }) {
                 const archivePath = resolve(root, archive);
@@ -74,8 +74,24 @@ const pack = executor(
                             Effect.andThen(inherit(['syspolicy_check', 'distribution', output])),
                         ),
                 });
-                yield* fs.rename(output, join(folder, basename(output)));
+                const destination = join(folder, basename(output));
+                yield* fs.rename(output, destination);
+                return destination;
             }, Effect.scoped),
+        );
+        yield* Effect.forEach(
+            Record.toEntries(Array.groupBy(delivered, (file) => join(dirname(file), `*${extname(file)}`))),
+            Effect.fnUntraced(function* ([pattern, files]) {
+                const held = yield* fs.glob(basename(pattern), { root: dirname(pattern) });
+                yield* Effect.forEach(
+                    Array.difference(
+                        held,
+                        files.map((file) => basename(file)),
+                    ),
+                    (file) => fs.remove(join(dirname(pattern), file), { force: true }),
+                    { discard: true },
+                );
+            }),
             { discard: true },
         );
         yield* Effect.forEach(

@@ -33,6 +33,7 @@ const BENCHMARK_PLUGIN = 'BenchmarkPlugin';
 const TOOLCHAIN_ENVIRONMENT = ['DEVELOPER_DIR', 'TOOLCHAINS', 'EXTERNAL_TOOLCHAINS_DIR'] as const;
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
 const SDK = 'macosx';
+const SELECTED_DEVELOPER_FOLDER = '/var/db/xcode_select_link';
 const PLATFORMS = Option.toArray(NxWorkspace.platform(SDK));
 const TIME_LIMIT = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_SWIFT_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
 
@@ -95,7 +96,7 @@ const inspectToolchain = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const selection = yield* Config.all(Record.map(Struct.Record(TOOLCHAIN_ENVIRONMENT, Config.NonEmptyString), (read, name) => Config.option(read(name))));
     const read = (argv: Array.NonEmptyReadonlyArray<string>) => Effect.map(runDeveloperTool(argv), ({ stdout }) => stdout.trim());
-    const developer = Effect.firstSuccessOf([Effect.fromOption(selection.DEVELOPER_DIR), fs.readLink('/var/db/xcode_select_link'), read(['xcode-select', '--print-path'])]).pipe(Effect.tap(fs.access));
+    const developer = Effect.firstSuccessOf([Effect.fromOption(selection.DEVELOPER_DIR), fs.readLink(SELECTED_DEVELOPER_FOLDER), read(['xcode-select', '--print-path'])]).pipe(Effect.tap(fs.access));
     const swift = Effect.promise(() => which('swift', { nothrow: true })).pipe(Effect.flatMap(Effect.fromNullishOr));
     const release = Effect.map(developer, (at) => join(at, '..', 'version.plist'));
     const { markers, frontend } = PLATFORMS.some((system) => system === platform) ? { markers: [release], frontend: ['xcrun', '--sdk', SDK, 'swift-frontend'] as const } : { markers: Array.empty<typeof release>(), frontend: ['swift-frontend'] as const };
@@ -164,7 +165,8 @@ const SwiftPackage = {
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(at)),
             );
         return {
-            installed,
+            available: installed.length > 0,
+            installed: [...(PLATFORMS.some((system) => system === platform) ? [SELECTED_DEVELOPER_FOLDER] : []), ...installed],
             executables,
             manifests: supported,
             warnings: [...refusals.values()].flat().map(Struct.get('message')),
