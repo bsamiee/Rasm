@@ -5,14 +5,15 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor private final class BoundOverlay {
-    var animated = true
-    private var presentation: Overlay.Presentation?
+@MainActor @Observable private final class BoundOverlay {
+    private(set) var endings = 0
+    @ObservationIgnored var animated = true
+    @ObservationIgnored private var presentation: Overlay.Presentation?
 
     isolated deinit { withdraw(animated: false) }
 
     func present<Card: View>(
-        _ overlay: Overlay, in controller: OverlayController, from origin: Overlay.Presentation?, end: @escaping @MainActor (Overlay.EndReason) -> Void, content: @escaping @MainActor () -> Card
+        _ overlay: Overlay, in controller: OverlayController, from origin: Overlay.Presentation?, end: @escaping @MainActor (Overlay.EndReason) -> Bool, content: @escaping @MainActor () -> Card
     ) {
         let previous = presentation.take()
         switch previous {
@@ -26,12 +27,12 @@ public import SwiftUI
                 switch self?.presentation {
                 case let shown? where shown.phase.endReason != nil:
                     self?.presentation = nil
-                    end(reason)
+                    self?.endings += end(reason) ? 1 : 0
                 case .some, nil: break
                 }
             }, content: content)
         switch next.phase.endReason {
-        case let reason?: end(reason)
+        case let reason?: _ = end(reason)
         case nil: presentation = next
         }
     }
@@ -46,6 +47,7 @@ private struct OverlayBinding<Item: Sendable, ID: Hashable, Card: View>: ViewMod
         let id: ID?
         let controller: ObjectIdentifier?
         let origin: UUID?
+        let endings: Int
     }
 
     private struct EveryPass: Equatable { static func == (_: Self, _: Self) -> Bool { false } }
@@ -63,7 +65,7 @@ private struct OverlayBinding<Item: Sendable, ID: Hashable, Card: View>: ViewMod
 
     func body(content source: Content) -> some View {
         let target = controller ?? enclosing
-        let intent = Intent(id: item.map(identify), controller: target.map(ObjectIdentifier.init), origin: target?.parent(origin))
+        let intent = Intent(id: item.map(identify), controller: target.map(ObjectIdentifier.init), origin: target?.parent(origin), endings: bound.endings)
         source.transaction(value: intent) { [bound] transaction in bound.animated = !transaction.disablesAnimations }.onChange(of: intent) { synchronize(target) }.onChange(of: EveryPass()) {
             item.map { shown in bound.update { content(shown) } }
         }.onAppear { synchronize(target) }.onDisappear { bound.withdraw(animated: false) }
@@ -76,12 +78,18 @@ private struct OverlayBinding<Item: Sendable, ID: Hashable, Card: View>: ViewMod
             bound.present(
                 overlay, in: target, from: origin,
                 end: { reason in
-                    item = reason == .ownerReleased || item.map(identify) != id ? item : nil
+                    let isCleared = reason != .ownerReleased && clear(id)
                     onEnd?(reason)
+                    return isCleared
                 }
             ) { content(shown) }
         case (nil, _), (_, nil): bound.withdraw(animated: bound.animated)
         }
+    }
+
+    private func clear(_ id: ID) -> Bool {
+        (item.map(identify) == id ? $item : nil)?.wrappedValue = nil
+        return item == nil
     }
 }
 
