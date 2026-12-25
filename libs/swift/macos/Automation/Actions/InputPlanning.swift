@@ -31,12 +31,16 @@ extension ActionStep {
         let resizable: Bool
         let responsive: Bool
 
-        func startsWindowSession(within margin: CGFloat) -> Bool {
+        var isOnBar: Bool {
             let band = parts.map { part in 2 * (part.midY - window.minY) }.reduce(titled, max)
-            return switch (resizable && !window.insetBy(dx: margin, dy: margin).contains(point), responsive) {
+            return point.y - window.minY < band || bars.contains { bar in bar.contains(point) }
+        }
+
+        func startsWindowSession(within margin: CGFloat) -> Bool {
+            switch (resizable && !window.insetBy(dx: margin, dy: margin).contains(point), responsive) {
             case (true, _): true
             case (false, true): false
-            case (false, false): point.y - window.minY < band || bars.contains { bar in bar.contains(point) }
+            case (false, false): isOnBar
             }
         }
     }
@@ -74,8 +78,9 @@ extension ActionStep.PressSurface {
                 ) { first, _ in first }
                 let parts = chrome.compactMap { element in shapes[element]?.frame }
                 let bars = children.compactMap { child in shapes[child]?.role == .toolbar ? shapes[child]?.frame : nil }
+                let surface = Self(point: point, window: frame, titled: titled, parts: parts, bars: bars, resizable: resizable, responsive: false)
                 let responsive: Bool =
-                    switch hit {
+                    switch surface.isOnBar ? hit : nil {
                     case nil: false
                     case let hit?:
                         try await accessibility.ask(hit) { hit throws(AutomationError) in

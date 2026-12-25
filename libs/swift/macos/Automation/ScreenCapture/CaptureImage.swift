@@ -13,7 +13,6 @@ extension Capture {
         public var fillColor: CGColor = CGColor(srgbRed: 1, green: 0.231, blue: 0.188, alpha: 1)
         public var textColor: CGColor = CGColor(gray: 1, alpha: 1)
         public var fontSize: CGFloat = 11
-        public var fallbackFontName: String = "SFMono-Semibold"
     }
 }
 
@@ -29,7 +28,7 @@ extension CGImage {
         let absent = AutomationError.absent
         let scale = (x: CGFloat(width) / area.width, y: CGFloat(height) / area.height)
         let point = max(1, 1 / min(scale.x, scale.y))
-        let font = CTFontCreateUIFontForLanguage(.smallSystem, style.fontSize * point, nil) ?? CTFontCreateWithName(style.fallbackFontName as CFString, style.fontSize * point, nil)
+        let font = CTFont(.smallSystem, size: style.fontSize * point)
         let attributes: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
         ]
