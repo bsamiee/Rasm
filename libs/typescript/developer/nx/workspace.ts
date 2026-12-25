@@ -61,7 +61,12 @@ const UNPLACED = Schema.decodeSync(Placement)({});
 const decodePackageManifest = Schema.decodeUnknownResult(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.optionalKey(Schema.String) }));
 const decodePlatform = Schema.decodeUnknownOption(Platform);
 const decodePlacement = Schema.decodeUnknownOption(Placement);
-const calling = () => Option.all({ system: decodePlatform(process.env['CALLER_PLATFORM']), commands: Option.fromUndefinedOr(process.env['BOATPARTY_HAND_BACK']) });
+const calling = () =>
+    Option.all({
+        system: decodePlatform(process.env['CALLER_PLATFORM']),
+        remote: Option.some(Array.getSomes((process.env['REMOTE_PLATFORMS'] ?? '').split(' ').map((name) => decodePlatform(name)))),
+        commands: Option.fromUndefinedOr(process.env['BOATPARTY_HAND_BACK']),
+    });
 
 Reflect.deleteProperty(process.env, 'BOATPARTY_ROUTE');
 
@@ -125,7 +130,7 @@ const NxWorkspace = {
     architecture: spelled({ arm64: /a(?:arch|rm)64/iv, x64: /(?:amd|x|x86[\-_])64/iv }),
     platforms: (os: readonly string[]) => NxWorkspace.Platform.literals.filter((system) => !os.includes(`!${system}`) && (os.includes(system) || os.every((entry) => entry.startsWith('!')))),
     caller: (root: string) =>
-        Option.map(calling(), ({ system, commands }) => {
+        Option.map(calling(), ({ system, remote, commands }) => {
             const handBack = (line: string) => FileSystem.FileSystem.use((fs) => fs.writeFileString(commands, `${line} || exit; `, { flag: 'a' }));
             const words = (stated: readonly string[]) =>
                 Result.map(
@@ -155,6 +160,7 @@ const NxWorkspace = {
                 );
             return {
                 platform: system,
+                remote,
                 handBack,
                 fetch: (file: string, destination: string) => hand([fetched(file, destination)]),
                 run: Effect.fnUntraced(function* ({ command, cwd = '.', env = {}, when }: { readonly command: Array.NonEmptyReadonlyArray<string>; readonly cwd?: string; readonly env?: Record.ReadonlyRecord<string, string>; readonly when?: Array.NonEmptyReadonlyArray<string> | undefined }) {
@@ -173,7 +179,8 @@ const NxWorkspace = {
     receiver: (root: string) => Option.filter(NxWorkspace.caller(root), (caller) => caller.platform === platform),
     runs: (metadata: unknown, configuration?: string) => {
         const { platforms, local, configurations } = Option.getOrElse(decodePlacement(metadata), () => UNPLACED);
-        const caller = Option.toArray(calling()).map(Struct.get('system'));
+        const called = Option.toArray(calling());
+        const caller = called.map(Struct.get('system'));
         const selected = Option.fromUndefinedOr(configuration).pipe(
             Option.flatMap((name) => Record.get(configurations, name)),
             Option.map(Struct.get('platforms')),
@@ -181,7 +188,7 @@ const NxWorkspace = {
         );
         const stated = Array.match(selected, { onEmpty: () => Platform.literals, onNonEmpty: Function.identity });
         const systems = local && caller.length > 0 ? Array.intersection(stated, caller) : stated;
-        const taking = Record.findFirst({ own: [platform], caller }, (held) => held.some((system) => systems.some((taken) => taken === system)));
+        const taking = Record.findFirst({ own: [platform], caller, remote: called.flatMap(Struct.get('remote')) }, (held) => held.some((system) => systems.some((taken) => taken === system)));
         return { local, systems, on: Option.match(taking, { onNone: () => 'none' as const, onSome: ([machine]) => machine }) };
     },
     read: (at: string) =>

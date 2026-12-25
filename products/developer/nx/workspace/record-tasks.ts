@@ -143,19 +143,29 @@ const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<R
 
 const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot }: Parameters<PostTasksExecution>[1]) {
     const { nodes, dependencies } = readCachedProjectGraph();
+    const named = new Set(argv.slice(2).flatMap((word) => word.split(/[,:=]/v)));
     const placed = Array.groupBy(
-        Record.values(taskResults).map(({ task: { id, target } }) => ({ id, project: target.project, ...NxWorkspace.runs(nodes[target.project]?.data.targets?.[target.target]?.metadata, target.configuration) })),
+        Record.values(taskResults).map(({ task: { id, target } }) => ({ id, ...Struct.pick(target, ['project', 'target']), ...NxWorkspace.runs(nodes[target.project]?.data.targets?.[target.target]?.metadata, target.configuration) })),
         Struct.get('on'),
     );
-    yield* Effect.forEach(placed.none ?? [], ({ id, systems }) => Console.log(`not run: ${id}, runs on ${systems.join(', ')}`), { discard: true });
-    const handed = Option.all({ caller: NxWorkspace.caller(workspaceRoot), rows: Option.liftPredicate(placed.caller ?? [], Array.isReadonlyArrayNonEmpty), call: Option.liftPredicate(argv.slice(2), Array.isArrayNonEmpty) });
-    yield* Option.match(handed, {
+    const { own = [], caller: returned = [], remote = [], none = [] } = placed;
+    const [kept, sent] = remote.some(({ project }) => named.has(project)) ? [none, remote] : [[...none, ...remote], []];
+    yield* Effect.forEach(kept, ({ id, systems }) => Console.log(`not run: ${id}, runs on ${systems.join(', ')}`), { discard: true });
+    const called = Option.all({ caller: NxWorkspace.caller(workspaceRoot), call: Option.liftPredicate(argv.slice(2), Array.isArrayNonEmpty) });
+    yield* Option.match(called, {
         onNone: () => Effect.void,
-        onSome: ({ caller, rows, call: [verb, ...words] }) => {
+        onSome: ({ caller, call: [verb, ...words] }) => {
             const edges = Record.values(dependencies).flatMap(Array.map(({ source, target }) => [source, target] as const));
-            const excluded = Array.difference(Record.keys(nodes), Reach(Record.keys(nodes), edges).reach(rows.map(Struct.get('project')), 'incoming'));
             const { ciInstall } = getPackageManagerCommand(detectPackageManager(workspaceRoot), workspaceRoot);
-            return Effect.fromResult(CommandLine.join(['nx', verb, ...(excluded.length > 0 ? [`--exclude=${excluded.join(',')}`] : []), ...words])).pipe(Effect.flatMap((rerun) => caller.handBack(`${ciInstall} && ${rerun}`)));
+            const handed = Array.groupBy([...returned.map((row) => ({ ...row, prefix: `${ciInstall} &&` })), ...sent.map((row) => ({ ...row, prefix: `run-on ${row.systems.find((system) => caller.remote.includes(system))}` }))], ({ prefix }): string => prefix);
+            return Effect.forEach(
+                Record.toEntries(handed),
+                ([prefix, rows]) => {
+                    const excluded = Array.difference(Record.keys(nodes), Reach(Record.keys(nodes), edges).reach(rows.map(Struct.get('project')), 'incoming'));
+                    return Effect.fromResult(CommandLine.join(['nx', verb, ...(excluded.length > 0 ? [`--exclude=${excluded.join(',')}`] : []), ...words])).pipe(Effect.flatMap((line) => caller.handBack(`${prefix} ${line}`)));
+                },
+                { discard: true },
+            ).pipe(Effect.andThen(Effect.when(caller.handBack('false'), Effect.succeed(remote.length > sent.length && ![...own, ...returned].some(({ target }) => named.has(target))))));
         },
     });
 });

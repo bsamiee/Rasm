@@ -97,14 +97,19 @@ Work only one system or machine can do reaches it inside the same call:
 
 | [INDEX] | [WORK]                                              | [BOUND_BY]                               | [REACHED_BY]                           |
 | :-----: | :-------------------------------------------------- | :--------------------------------------- | :------------------------------------- |
-|  [01]   | Swift, Metal and Xcode targets, benchmarks included | Apple toolchain and GPU of a Mac         | Handed back to a Mac caller            |
-|  [02]   | `test-host` of a host Linux lacks                   | Host application installed there         | Handed back to a caller of that system |
+|  [01]   | Swift, Metal and Xcode targets, benchmarks included | Apple toolchain and GPU of a Mac         | Mac caller, or `run-on` from Linux     |
+|  [02]   | `test-host` of a host Linux lacks                   | Host application installed there         | Caller of that system, or `run-on`     |
 |  [03]   | Effect of `install`                                 | Applications and services of one machine | Sandbox build, then `boatparty fetch`  |
 
 - Targets only some systems run stay in every system's graph, and other systems end each without running it
 - Sandbox runs hand targets of their caller's system back as the original call, run on that caller once file changes return
 - Runs fail only where every named target is one no system of that run takes, and each run lists targets it did not run
-- Apple results for a branch of a Linux agent host come from a Mac checkout of its pushed commits
+- Sandbox runs hand the call back as `run-on darwin nx …` where it names a project only a Mac runs and `REMOTE_PLATFORMS` of its caller holds `darwin`
+- `run-on` sends its checkout's files to the Mac over Git, runs the command in a checkout kept there, and brings tracked edits back
+- One build, suite or install of agents runs on a Mac at a time, and others print `build-lock: waiting for` its command until it ends
+- Stopping a `run-on` call ends its command on the Mac
+- Calls naming no such project (`nx affected -t check`) list Mac targets as not run, so a wide run from Linux loads no Mac
+- `run-on darwin <command>` runs any other program there (`xcodebuild`, `xcrun`)
 - Host suites of an application Linux runs (Blender) run in a sandbox, where drawing uses CPU and software Vulkan
 - Benchmarks of suites that run on Linux run in a sandbox as any linked `nx` call does
 - Instruction counts are exact in a sandbox, and wall times compare inside one sandbox alone, as sandboxes of one size differ in speed
@@ -277,7 +282,10 @@ Machines run linked names in sandboxes where their Forge host row states `sandbo
 - Nix daemon and Docker containers run in slice `batch` under the same list, apart from system services
 - One sccache server per machine runs as a user service, so one job limit bounds compiler processes of every shell
 - Host rows state Nix `cores` and `jobs`, and an agent host's product equals its allowed threads
-- Macs have no CPU sets, so sessions an agent host opens there over SSH run at utility priority through `taskpolicy`
+- Macs have no CPU sets, so SSH sessions of agent hosts and each command of a Claude Code agent run there at utility priority through `taskpolicy`
+- Build programs agents call on a Mac (`nx`, `swift`, `xcodebuild`, `dotnet`, `cargo`) share one lock through Forge's `build-lock`, in every checkout
+- `build-lock <command>` holds that lock for a program called by its path, such as Blender
+- Nx runs `run-on` starts there take as many slots as the Mac's host row states in `cores`, the bound of its Nix builds
 - Mac Nix daemons stay in launchd's `Standard` band, where builds run below interactive work
 - Programs under a reserve count its allowed threads as their machine's CPUs, and one sandbox bounds a command, so tools keep their own job counts
 - Reserves keep system services responsive and lower no load, as agents fill every allowed thread until their commands run in sandboxes
