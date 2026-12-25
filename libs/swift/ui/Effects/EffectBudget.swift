@@ -224,6 +224,8 @@ struct EffectPolicy: DynamicProperty {
 
     @MainActor var effectiveActivity: RenderActivity { monitor.activityOverride.map { activity.merged(with: $0) } ?? activity }
 
+    @MainActor var headroom: Float { Float(windowObserver?.screenHeadroom ?? 1) }
+
     @MainActor var budget: EffectBudget { budget() }
 
     @MainActor func budget(isVisible: Bool = true, preferredFrameRate: Int? = nil, capabilities: SurfaceCapabilities? = nil, requiresInteractiveMetal: Bool = false) -> EffectBudget {

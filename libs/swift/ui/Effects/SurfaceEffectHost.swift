@@ -92,6 +92,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     let ripple: (style: WarpEffect.Ripple.Style, origin: UnitPoint, onTap: Bool, limit: Int, movesOutline: Bool)?
 
     func body(content: Content) -> some View {
+        let colors = colors.withTime(colors.time, headroom: policy.headroom)
         let visible = appeared && policy.scenePhase != .background && policy.isWindowVisible
         let budget = policy.budget(isVisible: visible)
         let active = isEnabled && budget.permitsShaders

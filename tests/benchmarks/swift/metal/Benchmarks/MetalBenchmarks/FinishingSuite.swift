@@ -132,8 +132,8 @@ internal enum FinishingSuite {
                 let map = try FinishingGainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4, channels: channels)
                 return WorkloadDescriptor(label: "Finishing.gainMap", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                     try map.encode(
-                        standard: frame == 0 ? surfaces.naturalA : surfaces.naturalB, gain: frame == 0 ? surfaces.naturalB : surfaces.naturalA, displayHeadroom: 2, to: surfaces.output, context: .idle,
-                        into: &graph)
+                        standard: frame == 0 ? surfaces.naturalA : surfaces.naturalB, gain: frame == 0 ? surfaces.naturalB : surfaces.naturalA, to: surfaces.output,
+                        context: EffectContext(headroom: 2), into: &graph)
                 }
             }
 

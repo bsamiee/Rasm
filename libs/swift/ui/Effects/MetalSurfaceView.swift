@@ -34,6 +34,7 @@ private struct SurfaceHostState: Sendable {
     var drawnSize: CGSize = .zero
     var pixels = PixelContract.edr
     var upscales = false
+    var headroom: CGFloat = 1
     var displaySignature: SurfaceDisplaySignature?
     var demand = SurfaceDemand()
     var encoding: SurfaceAttempt?
@@ -178,7 +179,14 @@ private struct SurfaceHostState: Sendable {
 
     private var drawableContext: EffectContext {
         let width = hostState.drawnSize.width
-        return context.withTime(context.time, pixelLength: width > 0 ? bounds.width / width : nil)
+        return context.withTime(context.time, pixelLength: width > 0 ? bounds.width / width : nil, headroom: Float(headroom))
+    }
+
+    private var headroom: CGFloat {
+        switch hostState.displaySignature?.dynamicRange {
+        case .standard: 1
+        default: unsafe window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1
+        }
     }
 
     private var cadence: EffectPass.Cadence { content.cadence.resolved(in: budget) }
@@ -406,8 +414,11 @@ private struct SurfaceHostState: Sendable {
                 }()
             case nil: updateDrawableSize()
             }
+        let brightness = headroom
+        let brightened = hostState.headroom != brightness
+        hostState.headroom = brightness
         reconcilePreparation()
-        syncScheduling(invalidatingPresentation: invalidatingDemand || signatureChanged)
+        syncScheduling(invalidatingDemand: brightened, invalidatingPresentation: invalidatingDemand || signatureChanged)
     }
 
     private func mountDrawableLayer() {

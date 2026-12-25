@@ -76,17 +76,17 @@ public struct FinishingGainMap: Equatable, Sendable {
             minimum: lanes(minimumLogGain), maximum: lanes(maximumLogGain), gamma: lanes(gamma), standardOffset: lanes(standardOffset), alternateOffset: lanes(hdrOffset), weight: weight)
     }
 
-    fileprivate func draw(displayHeadroom: Float, image: Image?) -> EffectDraw {
+    fileprivate func draw(image: Image?, context: EffectContext) -> EffectDraw {
         let function: FinishingFunction =
             switch channels {
             case .rgb: .gainMap
             case .luminance: .luminanceGainMap
             }
-        return EffectDraw(function, record(weight: weight(at: displayHeadroom)), images: [image])
+        return EffectDraw(function, record(weight: weight(at: context.headroom)), images: [image])
     }
 
-    func weight(at displayHeadroom: Float) -> Float {
-        let display = displayHeadroom.isNaN ? headroom.lowerBound : simd_clamp(displayHeadroom, headroom.lowerBound, headroom.upperBound)
+    private func weight(at displayed: Float) -> Float {
+        let display = simd_clamp(displayed, headroom.lowerBound, headroom.upperBound)
         let low = log2(Double(headroom.lowerBound))
         let high = log2(Double(headroom.upperBound))
         return Float(simd_clamp((log2(Double(display)) - low) / (high - low), 0, 1))
@@ -102,8 +102,8 @@ public struct FinishingGainMap: Equatable, Sendable {
         try EffectLibrary.encode([EffectLibrary.pass(kernel, textures: [gain, standard, hdr], buffers: [.value(record(weight: 0))])], into: &graph)
     }
 
-    public func encode(standard: any MTLTexture, gain: any MTLTexture, displayHeadroom: Float, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph) throws(RenderingError) {
-        try draw(displayHeadroom: displayHeadroom, image: nil).encode(source: standard, destination: output, context: context, into: &graph, image: gain)
+    public func encode(standard: any MTLTexture, gain: any MTLTexture, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph) throws(RenderingError) {
+        try draw(image: nil, context: context).encode(source: standard, destination: output, context: context, into: &graph, image: gain)
     }
 }
 
@@ -230,7 +230,7 @@ public enum FinishingRelief<Map: Sendable>: Sendable {
 extension FinishingRelief: Equatable where Map: Equatable {}
 
 public enum FinishingEffect: DrawnEffect {
-    case gainMap(Image, FinishingGainMap, displayHeadroom: Float)
+    case gainMap(Image, FinishingGainMap)
     case lightLeak(FinishingLightLeak)
     case deband(FinishingDeband)
     case edgeAntialias(FinishingAntialiasing, protection: Image? = nil)
@@ -253,7 +253,7 @@ public enum FinishingEffect: DrawnEffect {
 
     public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         switch self {
-        case .gainMap(let image, let map, let displayHeadroom): map.draw(displayHeadroom: displayHeadroom, image: image)
+        case .gainMap(let image, let map): map.draw(image: image, context: context)
         case .lightLeak(let leak): leak.draw(context: context)
         case .deband(let settings): settings.draw(in: size)
         case .edgeAntialias(let settings, let protection):

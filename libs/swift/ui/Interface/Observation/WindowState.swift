@@ -21,6 +21,7 @@ public import SwiftUI
     public var isLiveResizing: Bool = false
     public var isOccluded: Bool = true
     public var isActiveApplication: Bool = false
+    public var screenHeadroom: CGFloat = 1
 
     @MainActor public init(window: NSWindow, application: NSApplication = .shared) {
         let resolvedScreen = window.screen ?? NSScreen.main
@@ -38,6 +39,7 @@ public import SwiftUI
         self.isLiveResizing = window.inLiveResize
         self.isOccluded = !window.isVisible || !window.occlusionState.contains(.visible)
         self.isActiveApplication = application.isActive
+        self.screenHeadroom = resolvedScreen?.maximumExtendedDynamicRangeColorComponentValue ?? 1
     }
 
     public var chromeHeight: CGFloat { max(0, frame.height - contentLayoutRect.height) }

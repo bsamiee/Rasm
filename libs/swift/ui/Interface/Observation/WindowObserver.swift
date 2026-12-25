@@ -65,6 +65,7 @@ public enum WindowEvent: Equatable, Sendable {
     public private(set) var isLiveResizing: Bool
     public private(set) var isOccluded: Bool
     public private(set) var isActiveApplication: Bool
+    public private(set) var screenHeadroom: CGFloat
 
     @ObservationIgnored public private(set) var currentState: WindowState
     @ObservationIgnored private var observations: [NotificationCenter.ObservationToken] = []
@@ -87,6 +88,7 @@ public enum WindowEvent: Equatable, Sendable {
         self.isLiveResizing = state.isLiveResizing
         self.isOccluded = state.isOccluded
         self.isActiveApplication = state.isActiveApplication
+        self.screenHeadroom = state.screenHeadroom
         self.currentState = state
     }
 
@@ -94,7 +96,7 @@ public enum WindowEvent: Equatable, Sendable {
         WindowState(
             windowNumber: windowNumber, frame: frame, contentLayoutRect: contentLayoutRect, screenFrame: screenFrame, screenVisibleFrame: screenVisibleFrame, backingScaleFactor: backingScaleFactor,
             isKey: isKey, isMain: isMain, isVisible: isVisible, isMiniaturized: isMiniaturized, isFullScreen: isFullScreen, isLiveResizing: isLiveResizing, isOccluded: isOccluded,
-            isActiveApplication: isActiveApplication)
+            isActiveApplication: isActiveApplication, screenHeadroom: screenHeadroom)
     }
 
     public var visibility: WindowVisibility { WindowVisibility(windowNumber: windowNumber, isVisible: isVisible, isOccluded: isOccluded, isMiniaturized: isMiniaturized) }
@@ -200,6 +202,7 @@ public enum WindowEvent: Equatable, Sendable {
         assign(\.isLiveResizing, to: updated.isLiveResizing)
         assign(\.isOccluded, to: updated.isOccluded)
         assign(\.isActiveApplication, to: updated.isActiveApplication)
+        assign(\.screenHeadroom, to: updated.screenHeadroom)
     }
 
     private func assign<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<WindowObserver, Value>, to value: Value) {

@@ -158,6 +158,12 @@ struct EffectsOracleTests {
 
     // --- [LUMINANCE]
 
+    @Test(arguments: [(1, 0), (2, 0.5), (4, 1), (16, 1)] as [(Float, Float)]) func aGainMapFollowsWhatTheDisplayCanShowNow(_ headroom: Float, _ weight: Float) throws {
+        let map = try FinishingGainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4)
+        let drawn = FinishingEffect.gainMap(Image(systemName: "sun.max"), map).draw(in: CGSize(width: 100, height: 100), context: EffectContext(headroom: headroom), budget: .full)
+        expectNoDifference(unsafe drawn.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: GainMapRecord.self).weight }, weight)
+    }
+
     @Test func lumaHysteresisDeadband() {
         var hysteresis = LumaHysteresis(initial: .dark)
         #expect(hysteresis.update(luminance: 0.55) == .dark)
