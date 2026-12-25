@@ -178,10 +178,7 @@ struct CommandInventory: Sendable {
         func index(of commands: IdentifiedArrayOf<Command>, locale: Locale) -> SearchIndex<Command> {
             storage.withLock { cache in
                 cache.value(forKey: locale) {
-                    SearchIndex(commands, locale: locale) { command in
-                        let display = command.presentation
-                        return SearchableCandidate(title: display.title.resolved(in: locale), keywords: display.keywords, subtitle: display.subtitle?.resolved(in: locale))
-                    }
+                    SearchIndex(commands, locale: locale) { command in command.candidate(in: locale) }
                 }
             }
         }

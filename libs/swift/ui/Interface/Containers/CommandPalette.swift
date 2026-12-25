@@ -10,6 +10,7 @@ public import SwiftUI
 
 @MemberwiseInit(.public) public struct CommandPaletteConfiguration: Sendable {
     public var shortcuts: [CommandShortcut] = []
+    public var referenceShortcuts: [CommandShortcut] = [.key("/")]
     public var placeholder: LocalizedStringResource? = nil
     public var maxWidth: CGFloat? = nil
     public var maxHeight: CGFloat? = nil
@@ -84,6 +85,10 @@ private struct WindowCommandPalette: ViewModifier {
                 case (nil, _), (_, nil): break
                 }
             }
+        }.commands(LocalizedStringResource("Help", bundle: .module), placement: .after(.help)) {
+            Command(
+                .shortcuts, LocalizedStringResource("Keyboard Shortcuts", bundle: .module), systemImage: "keyboard", shortcuts: configuration.referenceShortcuts, isEnabled: isAttached, recordsRecent: false
+            ) { [weak overlays] in _ = await overlays?.present(palette) { (_: Overlay.Reply<Never>) in ShortcutReference() } }
         }.environment(\.commandCenter, center).onChange(of: windowObserver.map(ObjectIdentifier.init), initial: true) { dispatch.attach(to: windowObserver?.window, center: center) }.onChange(
             of: installation, initial: true
         ) { [overlays] in
@@ -169,8 +174,7 @@ private struct CommandPaletteResults: View {
 
     private func commandRow(_ command: Command, matcher: SearchMatcher, isSelected: Bool, isHighlighted: Bool) -> some View {
         let presentation = command.presentation
-        let candidate = SearchableCandidate(title: presentation.title.resolved(in: locale), keywords: presentation.keywords, subtitle: presentation.subtitle?.resolved(in: locale))
-        let (title, subtitle) = matcher.emphasized(candidate)
+        let (title, subtitle) = matcher.emphasized(command.candidate(in: locale))
         return CollectionRow(title, subtitle: subtitle, isSelected: isSelected, isHighlighted: isHighlighted) {
             presentation.systemImage.map { symbol in
                 Image(systemName: symbol).foregroundStyle(isSelected ? theme.colors.accent : theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
