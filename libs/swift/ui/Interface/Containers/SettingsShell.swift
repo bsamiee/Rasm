@@ -194,17 +194,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
 
         return VStack(alignment: .leading, spacing: theme.spacing.sm) {
             isSearchable
-                ? FieldControl(
-                    .search,
-                    mode: .search(
-                        $query,
-                        onSubmit: {
-                            switch highlightedID ?? fallback {
-                            case let destination?: visit(destination, from: activeID)
-                            case nil: break
-                            }
-                        }), chrome: .glass
-                ).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                ? SearchField(text: $query).onSubmit { (highlightedID ?? fallback).map { visit($0, from: activeID) } }.onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
                     let offset: Int? =
                         switch (press.key, press.modifiers.isEmpty) {
                         case (.upArrow, true): -1
@@ -221,13 +211,6 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
                 results, selection: .activation(selected: Set(current.map { [$0] } ?? [])), selectionKey: \.id, visibility: .filtered(visible), highlightedID: $highlighted,
                 sectionsByItem: resultSections, onActivate: { result in visit(result.id, from: activeID) }
             ) { result, isSelected, isHighlighted in resultRow(result, selected: isSelected, highlighted: isHighlighted) }
-        }.onKeyPress(.escape) {
-            switch query {
-            case "": return .ignored
-            default:
-                query = ""
-                return .handled
-            }
         }.onChange(of: ids) { highlighted = highlighted.flatMap { ids.contains($0) ? $0 : nil } ?? fallback }.onChange(of: query) { highlighted = fallback }.onChange(of: current, initial: true) {
             highlighted = matcher.isEmpty ? fallback : highlighted.flatMap { ids.contains($0) ? $0 : nil } ?? fallback
         }

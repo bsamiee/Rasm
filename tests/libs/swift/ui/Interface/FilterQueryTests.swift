@@ -1,0 +1,83 @@
+internal import CustomDump
+internal import Fixtures
+internal import Foundation
+internal import Testing
+
+@testable internal import Interface
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private enum Field: String, CaseIterable, Codable, Sendable { case title, score, ratio, due, status, tags, done }
+
+private struct Record: Sendable {
+    static let fields: [FilterField<Self, Field>] = [
+        FilterField("Title", id: .title, value: \.title), FilterField("Score", id: .score, value: \.score), FilterField("Ratio", id: .ratio, value: \.ratio),
+        FilterField("Due", id: .due, value: \.due), FilterField("Status", id: .status, value: \.status, kind: .choice([])), FilterField("Tags", id: .tags, value: \.tags),
+        FilterField("Done", id: .done, value: \.done)
+    ]
+
+    let title: String
+    let score: Int
+    let ratio: Double
+    let due: Date?
+    let status: String
+    let tags: Set<String>
+    let done: Bool
+}
+
+private let calendar: Calendar = {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    return calendar
+}()
+
+private func day(_ offset: Double, hour: Double = 0) -> Date { calendar.startOfDay(for: .testEpoch).addingTimeInterval(offset * 86_400 + hour * 3_600) }
+
+private let records = [
+    Record(title: "Café Launch", score: 5, ratio: 0.5, due: day(0, hour: 9), status: "open", tags: ["swift", "ui"], done: false),
+    Record(title: "Legacy Audit", score: 4, ratio: 0.25, due: nil, status: "closed", tags: [], done: true)
+]
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+struct FilterQueryTests {
+    @Test(arguments: [
+        (Field.title, FilterCondition.text(.init(.contains, "cafe")), [true, false]), (.title, .text(.init(.doesNotContain, "cafe")), [false, true]),
+        (.title, .text(.init(.equals, "CAFE launch")), [true, false]), (.title, .text(.init(.equals, "cafe")), [false, false]), (.title, .text(.init(.startsWith, "CAFE")), [true, false]),
+        (.title, .text(.init(.endsWith, "audit")), [false, true]), (.title, .text(.init(.isEmpty)), [false, false]), (.title, .text(.init(.contains, "")), [true, true]),
+        (.score, .number(.init(.equal, 5)), [true, false]), (.score, .number(.init(.equal, 4.5)), [false, false]), (.score, .number(.init(.notEqual, 4.5)), [true, true]),
+        (.score, .number(.init(.less, 4.5)), [false, true]), (.score, .number(.init(.atMost, 4)), [false, true]), (.score, .number(.init(.greater, 4)), [true, false]),
+        (.score, .number(.init(.atLeast, 5)), [true, false]), (.score, .number(.init(between: 4.2...5)), [true, false]), (.ratio, .number(.init(between: 0.25...0.3)), [false, true]),
+        (.due, .date(.init(.equal, day(0, hour: 23))), [true, false]), (.due, .date(.init(.notEqual, day(0))), [false, true]), (.due, .date(.init(.less, day(0, hour: 23))), [false, false]),
+        (.due, .date(.init(.less, day(1))), [true, false]), (.due, .date(.init(.greater, day(0))), [false, false]), (.due, .date(.init(.atMost, day(0))), [true, false]),
+        (.due, .date(.init(between: day(-1)...day(0))), [true, false]), (.due, .date(.init(between: day(-2)...day(-1))), [false, false]), (.status, .choice(.init(["open"])), [true, false]),
+        (.status, .choice(.init(["open"], excludes: true)), [false, true]), (.status, .choice(.init()), [true, true]), (.tags, .choice(.init(["ui"])), [true, false]),
+        (.tags, .choice(.init(["ui"], excludes: true)), [false, true]), (.done, .flag(true), [false, true]), (.done, .number(.init(.equal, 1)), [false, false])
+    ]) private func conditionsAdmitAndRefuseByTheirRelation(field: Field, condition: FilterCondition, admitted: [Bool]) throws {
+        let predicate = FilterQuery<Field>(criteria: [.init(fieldID: field, condition: condition)]).predicate(over: Record.fields, calendar: calendar)
+        expectNoDifference(try records.map(predicate.evaluate), admitted)
+    }
+
+    @Test func criteriaCombineByAllOrAnyAndSkipThoseTurnedOff() throws {
+        let (done, high) = (FilterQuery<Field>.Criterion(fieldID: .done, condition: .flag(true)), FilterQuery<Field>.Criterion(fieldID: .score, condition: .number(.init(.greater, 4))))
+        let off = FilterQuery<Field>.Criterion(fieldID: .score, condition: .number(.init(.less, 0)), isEnabled: false)
+        let queries = [FilterQuery(criteria: [done, high]), FilterQuery(conjunction: .any, criteria: [done, high]), FilterQuery(criteria: [high, off]), FilterQuery(conjunction: .any, criteria: [off])]
+        let titles = try queries.map { query in try query.filtered(records, over: Record.fields, searching: \.title, calendar: calendar).map(\.title) }
+        expectNoDifference(titles, [[], ["Café Launch", "Legacy Audit"], ["Café Launch"], ["Café Launch", "Legacy Audit"]])
+    }
+
+    @Test func aStoredQueryFiltersTheSameRecords() throws {
+        let query = FilterQuery<Field>(searchText: "cflnch", criteria: [.init(fieldID: .due, condition: .date(.init(between: day(0)...day(1))))])
+        let stored = try JSONDecoder().decode(FilterQuery<Field>.self, from: JSONEncoder().encode(query))
+        expectNoDifference(stored, query)
+        expectNoDifference(try stored.filtered(records, over: Record.fields, searching: \.title, calendar: calendar).map(\.title), ["Café Launch"])
+    }
+
+    @Test(arguments: [(FilterCondition.Comparison(between: 2.0...4.0), 5.0, 1.0, 5.0...5.0, 1.0...4.0), (FilterCondition.Comparison(.less, 2.0), 5.0, 1.0, 5.0...5.0, 1.0...2.0)])
+    func movingOneEndCarriesTheOther(start: FilterCondition.Comparison<Double>, lower: Double, upper: Double, raised: ClosedRange<Double>, lowered: ClosedRange<Double>) {
+        var (up, down) = (start, start)
+        up.value = lower
+        down.value = upper
+        expectNoDifference([up.range, down.range], [raised, start.relation == .between ? lowered : upper...upper])
+    }
+}

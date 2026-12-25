@@ -271,11 +271,8 @@ public struct ShortcutRecorder: View {
             }.buttonStyle(.plain).focused($isFocused).focusEffectDisabled().accessibilityLabel(Text(title)).accessibilityValue(display).accessibilityHint(
                 recording ? Text("Press a shortcut or Escape to cancel", bundle: .module) : Text("Activate to record a shortcut", bundle: .module))
 
-            switch (recording, label) {
-            case (false, _?): FieldClearButton(label: LocalizedStringResource("Clear shortcut", bundle: .module)) { session.clear(destination) }
-            default: EmptyView()
-            }
-        }.modifier(FieldChromeModifier(validation: session.validation.fieldValidation, isFocused: isFocused || recording, alwaysShowsFocus: recording, pointerStyle: nil)).task {
+            FieldClearButton(LocalizedStringResource("Clear shortcut", bundle: .module), isVisible: !recording && label != nil) { session.clear(destination) }
+        }.fieldFrame(isActive: recording, pointerStyle: nil).fieldValidation(session.validation.fieldValidation).task {
             await KeyboardLayout.inputSourceChanges().forEach { _ in layoutGeneration &+= 1 }
         }.observeWindow(onEvent: { event, _ in
             switch event {

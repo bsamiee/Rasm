@@ -1,5 +1,3 @@
-internal import AppKit
-internal import Color
 public import Foundation
 public import SwiftUI
 
@@ -105,13 +103,9 @@ struct CommandPaletteView: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
-    @Environment(\.fontResolutionContext) private var fontContext
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
     @State private var query = ""
     @State private var highlightedID: CommandID?
-    @State private var searchFocused = false
-    @State private var isComposing = false
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         let matches = center.inventory.results(query: query, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { command in command.id != .palette }
@@ -121,7 +115,7 @@ struct CommandPaletteView: View {
         let fittedHeight = configuration.maxHeight ?? theme.panels.commandPaletteSize.height
 
         PanelSections {
-            searchField(eligibleIDs: order, eligible: eligible)
+            searchField(eligible: order, active: activeID)
         } results: {
             switch matches.first {
             case nil: ContentUnavailableView.search(text: query)
@@ -131,9 +125,8 @@ struct CommandPaletteView: View {
                     highlightedID: $highlightedID, onActivate: { command in onSelect(command.id) }
                 ) { command, isSelected, isHighlighted in commandRow(command, isSelected: isSelected, isHighlighted: isHighlighted) }.surface(.panel, in: theme.surfaceShape(.panel))
             }
-        }.onExitCommand { (isComposing ? nil : dismissOrClear)?() }.onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) {
-            highlightedID = activeHighlight(in: order, eligible: eligible)
-        }.padding(.top, theme.spacing.xxl)
+        }.onExitCommand(perform: onDismiss).onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) { highlightedID = activeHighlight(in: order, eligible: eligible) }
+            .padding(.top, theme.spacing.xxl)
     }
 
     private func commandRow(_ command: Command, isSelected: Bool, isHighlighted: Bool) -> some View {
@@ -153,56 +146,14 @@ struct CommandPaletteView: View {
 
     private func activeHighlight(in order: [CommandID], eligible: Set<CommandID>) -> CommandID? { highlightedID.flatMap { eligible.contains($0) ? $0 : nil } ?? order.first }
 
-    private func searchField(eligibleIDs: [CommandID], eligible: Set<CommandID>) -> some View {
-        let placeholder = configuration.placeholder ?? .search
-        let font = theme.typography.title3.resolve(in: fontContext).ctFont as NSFont
-        let ink = NSColor(cgColor: theme.colors.resolved(for: colorScheme, contrast: contrast)[.primary].cgColor) ?? .labelColor
-        return HStack(spacing: theme.spacing.sm) {
-            Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
-            NativeSingleLineField(
-                text: $query, accessibilityLabel: placeholder.resolved(in: locale), accessibilitySubrole: .searchField, font: font, textColor: ink, initiallyFocused: true, isFocused: $searchFocused,
-                isComposing: $isComposing,
-                commands: NativeFieldCommands(
-                    onSubmit: { _ in
-                        switch activeHighlight(in: eligibleIDs, eligible: eligible) {
-                        case let active?:
-                            onSelect(active)
-                            return true
-                        case nil: return false
-                        }
-                    },
-                    onCancel: {
-                        dismissOrClear()
-                        return true
-                    },
-                    onMove: { steps, modifiers in
-                        let direction: RovingDelta = steps < 0 ? .up : .down
-                        switch modifiers.isEmpty ? direction.listTarget(in: eligibleIDs, current: highlightedID) : nil {
-                        case let id?:
-                            highlightedID = id
-                            return true
-                        case nil: return false
-                        }
-                    })
-            ).overlay(alignment: .leading) {
-                (query.isEmpty && !isComposing ? Text(placeholder) : nil).map { prompt in
-                    prompt.font(theme.typography.title3).foregroundStyle(theme.colors.secondary).allowsHitTesting(false).accessibilityHidden(true)
-                }
-            }
-
-            query.isEmpty
-                ? nil
-                : FieldClearButton(label: LocalizedStringResource("Clear search", bundle: .module)) {
-                    query = ""
-                    searchFocused = true
-                }
-        }.modifier(FieldChromeModifier(chrome: .glass, isFocused: searchFocused))
-    }
-
-    private func dismissOrClear() {
-        switch query {
-        case "": onDismiss()
-        default: query = ""
+    private func searchField(eligible: [CommandID], active: CommandID?) -> some View {
+        SearchField(configuration.placeholder, text: $query).font(theme.typography.title3).focused($searchFocused).onAppear { searchFocused = true }.onSubmit { active.map(onSelect) }.onKeyPress(
+            keys: [.upArrow, .downArrow], phases: [.down, .repeat]
+        ) { press in
+            let direction: RovingDelta = press.key == .upArrow ? .up : .down
+            let next = press.modifiers.isEmpty ? direction.listTarget(in: eligible, current: highlightedID) : nil
+            highlightedID = next ?? highlightedID
+            return next == nil ? .ignored : .handled
         }
     }
 }

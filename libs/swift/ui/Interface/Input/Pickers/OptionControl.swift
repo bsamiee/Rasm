@@ -167,10 +167,9 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
     @State private var dropdown = Dropdown.closed
     @State private var expanded: Set<ID> = []
     @State private var highlightedID: ID?
-    @State private var comboFocused = false
-    @State private var isSearchComposing = false
+    @FocusState private var comboFocused: Bool
+    @FocusState private var searchFocused: Bool
     @FocusState private var triggerFocused: Bool
-    @FocusState private var chevronFocused: Bool
     @FocusState private var listActionFocus: ListActionFocus?
 
     public init(
@@ -335,48 +334,22 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
             })
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             tokenStrip
-            FieldControl(title, mode: .plain(text, prompt: Text(emptyPrompt)), focus: $comboFocused) {
-                Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
-            } trailing: {
-                (draft?.isEmpty == false ? LocalizedStringResource("Clear search", bundle: .module) : nil).map { title in
-                    FieldClearButton(label: title) {
-                        text.wrappedValue = ""
-                        comboFocused = true
-                    }
-                }
-                Button {
+            HStack(spacing: theme.spacing.xs) {
+                TextField(text: text, prompt: Text(emptyPrompt)) { Text(title) }.textFieldStyle(.plain).focused($comboFocused).onSubmit {
                     switch dropdown {
-                    case .open: dropdown = .returningFocus
-                    case .closed, .returningFocus:
-                        comboFocused = true
-                        dropdown = .open
+                    case .open: activateHighlighted(query: draft ?? "", dismiss: true)
+                    case .closed, .returningFocus: dropdown = .open
                     }
-                } label: {
-                    Image(systemName: "chevron.down").font(theme.typography.caption2).foregroundStyle(theme.colors.secondary)
-                }.buttonStyle(.plain).focused($chevronFocused).focusEffectDisabled().focusVisibleRing(isFocused: chevronFocused).accessibilityLabel(Text(title))
-            }.fieldComposing($isSearchComposing).fieldCommands(
-                NativeFieldCommands(
-                    onSubmit: { _ in
-                        switch (isEnabled, dropdown) {
-                        case (true, .open):
-                            activateHighlighted(query: draft ?? "", dismiss: true)
-                            return true
-                        case (true, .closed), (true, .returningFocus):
-                            dropdown = .open
-                            return true
-                        case (false, _): return false
-                        }
-                    },
-                    onCancel: {
-                        switch dropdown {
-                        case .open:
-                            dropdown = .returningFocus
-                            return true
-                        case .closed, .returningFocus: return false
-                        }
-                    }, onMove: { steps, modifiers in stepHighlight(offset: steps, modifiers: modifiers, query: draft ?? "", opens: true) },
-                    onDeleteWhenEmpty: { text.wrappedValue.isEmpty && removeLastToken() })
-            ).popover(isPresented: dropdownPresentation, arrowEdge: .bottom) {
+                }.onExitCommand(perform: dropdown == .open ? { dropdown = .returningFocus } : nil).onKeyPress(keys: [.upArrow, .downArrow, .delete], phases: [.down, .repeat]) { press in
+                    listKey(press, query: draft ?? "", opens: true)
+                }
+                FieldClearButton(LocalizedStringResource("Clear search", bundle: .module), isVisible: draft?.isEmpty == false) {
+                    text.wrappedValue = ""
+                    comboFocused = true
+                }
+                IconButton(title, systemImage: "chevron.down") { (dropdown, comboFocused) = (dropdown == .open ? .returningFocus : .open, true) }.imageScale(.small).foregroundStyle(.theme(.secondary))
+                    .padding(.vertical, -theme.controls.fieldVerticalInset)
+            }.fieldFrame().popover(isPresented: dropdownPresentation, arrowEdge: .bottom) {
                 list(searchable: false, maxHeight: maxHeight, dismiss: true, showsTokens: false).frame(minWidth: theme.panels.popoverMinWidth, idealWidth: theme.panels.popoverIdealWidth).padding(
                     theme.spacing.xs)
             }
@@ -392,19 +365,9 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
         let clearLabel = selection.allowsEmpty && !selected.isEmpty ? LocalizedStringResource("Clear Selection", bundle: .module) : nil
         let search =
             searchable
-            ? FieldControl(.search, mode: .search(query, onSubmit: { activateHighlighted(query: query.wrappedValue, dismiss: dismiss) }), chrome: .inset, initiallyFocused: dismiss).fieldComposing(
-                $isSearchComposing
-            ).fieldCommands(
-                NativeFieldCommands(
-                    onCancel: {
-                        switch dismiss && dropdown == .open {
-                        case true:
-                            dropdown = .returningFocus
-                            return true
-                        case false: return false
-                        }
-                    }, onMove: { steps, modifiers in stepHighlight(offset: steps, modifiers: modifiers, query: query.wrappedValue, opens: false) },
-                    onDeleteWhenEmpty: { query.wrappedValue.isEmpty && removeLastToken() })) : nil
+            ? SearchField(text: query).environment(\.fieldChrome, .inset).focused($searchFocused).onAppear { searchFocused = dismiss }.onSubmit {
+                activateHighlighted(query: query.wrappedValue, dismiss: dismiss)
+            }.onKeyPress(keys: [.upArrow, .downArrow, .delete], phases: [.down, .repeat]) { press in listKey(press, query: query.wrappedValue, opens: false) } : nil
 
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             search
@@ -446,10 +409,10 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
 
     private func dismissWithEscape() -> KeyPress.Result {
         switch dropdown {
-        case .open where !isSearchComposing:
+        case .open:
             dropdown = .returningFocus
             return .handled
-        case .open, .closed, .returningFocus: return .ignored
+        case .closed, .returningFocus: return .ignored
         }
     }
 
@@ -488,9 +451,18 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
         return candidates.compactMap { canActivate($0) ? $0.id : nil }
     }
 
-    private func stepHighlight(offset: Int, modifiers: NSEvent.ModifierFlags, query: String, opens: Bool) -> Bool {
-        let eligible = isEnabled && modifiers.isDisjoint(with: [.command, .control, .option, .shift]) && !isSearchComposing ? eligibleIDs(query: query) : []
-        return RovingFocus.step(in: eligible, current: highlightedID, offset: offset).map { next in
+    private func listKey(_ press: KeyPress, query: String, opens: Bool) -> KeyPress.Result {
+        let handled =
+            switch press.key {
+            case .delete: query.isEmpty && removeLastToken()
+            case .upArrow, .downArrow: press.modifiers.isEmpty && stepHighlight(offset: press.key == .upArrow ? -1 : 1, query: query, opens: opens)
+            default: false
+            }
+        return handled ? .handled : .ignored
+    }
+
+    private func stepHighlight(offset: Int, query: String, opens: Bool) -> Bool {
+        RovingFocus.step(in: isEnabled ? eligibleIDs(query: query) : [], current: highlightedID, offset: offset).map { next in
             highlightedID = next
             dropdown = opens ? .open : dropdown
             return true

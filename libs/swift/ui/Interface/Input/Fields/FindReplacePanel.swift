@@ -281,8 +281,7 @@ public struct FindReplacePanel: View {
     @Environment(\.findReplacePanelMetrics) private var metrics
     @Environment(\.locale) private var locale
     @State private var isReplaceExpanded = true
-    @State private var isFindComposing = false
-    @State private var isReplaceComposing = false
+    @FocusState private var isFindFocused: Bool
     @FocusState private var focusedOption: FindOption?
     @FocusState private var isDismissFocused: Bool
 
@@ -304,13 +303,7 @@ public struct FindReplacePanel: View {
             case .editable, .session:
                 DisclosureGroup(isExpanded: $isReplaceExpanded) {
                     HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
-                        FieldControl(LocalizedStringResource("Replace", bundle: .module), mode: .plain($query.replacement, prompt: Text("Replace", bundle: .module)), chrome: .inset).fieldComposing(
-                            $isReplaceComposing
-                        ).fieldCommands(
-                            NativeFieldCommands(onCancel: {
-                                onDismiss()
-                                return true
-                            }))
+                        TextField(LocalizedStringResource("Replace", bundle: .module), text: $query.replacement).textFieldStyle(.framed)
                         Button(LocalizedStringResource("Replace", bundle: .module)) { replace(.active, matching: input, version: version) }.disabled(!canReplace)
                         Button(LocalizedStringResource("Replace All", bundle: .module)) { replace(.all, matching: input, version: version) }.disabled(!canReplaceAll)
                     }
@@ -319,9 +312,7 @@ public struct FindReplacePanel: View {
                 }.disclosureGroupStyle(.automatic)
             case .readOnly: findRow(result)
             }
-        }.padding(metrics.contentPadding ?? theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.panel)).onExitCommand { (isFindComposing || isReplaceComposing ? nil : onDismiss)?() }.task(
-            id: input
-        ) {
+        }.padding(metrics.contentPadding ?? theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.panel)).environment(\.fieldChrome, .inset).onExitCommand(perform: onDismiss).task(id: input) {
             let result = await query.search(input)
             switch (searchInput == input, Task.isCancelled) {
             case (true, false): query.publish(result)
@@ -375,21 +366,12 @@ public struct FindReplacePanel: View {
             }
         let announcement = summaryAnnouncement(for: result) ?? ""
         return HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
-            FieldControl(
-                LocalizedStringResource("Find", bundle: .module), mode: .search($query.pattern, prompt: Text("Find", bundle: .module)), validation: validation, chrome: .inset, initiallyFocused: true
-            ).fieldComposing($isFindComposing).fieldCommands(
-                NativeFieldCommands(
-                    onSubmit: { isShifted in
-                        switch result {
-                        case .some: query.step(by: isShifted ? -1 : 1)
-                        case nil: break
-                        }
-                        return true
-                    },
-                    onCancel: {
-                        onDismiss()
-                        return true
-                    }))
+            SearchField(LocalizedStringResource("Find", bundle: .module), text: $query.pattern, clearsOnEscape: false).fieldValidation(validation).focused($isFindFocused).onAppear {
+                isFindFocused = true
+            }.onKeyPress(.return, phases: [.down, .repeat]) { press in
+                query.step(by: press.modifiers.contains(.shift) ? -1 : 1)
+                return .handled
+            }
             summary.font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors[validation.traits.role ?? .secondary]).frame(minWidth: metrics.summaryMinWidth, alignment: .trailing)
                 .accessibilityLabel(Text("Match count", bundle: .module)).accessibilityValue(Text(verbatim: announcement))
             optionToggle(.caseSensitive, LocalizedStringResource("Match case", bundle: .module), systemImage: "textformat")

@@ -94,7 +94,7 @@ public struct StarRating: View {
             ).pointerStyle(isInteractive ? .link : nil).focusVisibleRing(isFocused: isFocused).focusable(isInteractive).focused($isFocused).focusEffectDisabled().onKeyPress(
                 keys: [.leftArrow, .rightArrow, .downArrow, .delete, .home, .end], phases: [.down, .repeat], action: handleKeyPress)
             readout?.font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
-            (canClear ? clearLabel : nil).map { label in FieldClearButton(label: label) { write(0) } }
+            FieldClearButton(clearLabel, isVisible: canClear) { write(0) }
         }.onChange(of: isInteractive) { _, interactive in (interactive ? nil : cancelDrag)?() }.onChange(of: scale) { _, _ in cancelDrag() }.onChange(of: layoutDirection) { _, _ in cancelDrag() }
             .onDisappear(perform: cancelDrag).sensoryFeedback(.levelChange, trigger: feedback) { _, _ in motionPolicy.permitsCrossfade }.accessibilityElement(children: .ignore).accessibilityLabel(
                 Text(title)

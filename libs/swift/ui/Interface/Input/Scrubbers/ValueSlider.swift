@@ -89,8 +89,7 @@ public struct ValueSlider: View {
     @Environment(\.theme) private var theme
     @Environment(\.valueSliderMetrics) private var metrics
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.formFieldEvents) private var fieldEvents
-    @State private var fieldFocused = false
+    @FocusState private var fieldFocused: Bool
     @State private var editing: Set<EditingSource> = []
 
     public init(
@@ -141,7 +140,6 @@ public struct ValueSlider: View {
     }
 
     private func singleBody(binding: Binding<Double>, enabledBounds: ClosedRange<Double>?) -> some View {
-        let direct = binding.trackingEdits(fieldEvents)
         let admitted = scale.restricted(to: enabledBounds)
         let input = admitted ?? scale
         let canEdit = isEnabled && admitted != nil
@@ -149,20 +147,19 @@ public struct ValueSlider: View {
 
         return VStack(alignment: .leading, spacing: spacing) {
             HStack(spacing: spacing) {
-                Text(title).font(theme.typography.callout).foregroundStyle(canEdit ? theme.colors.primary : theme.colors.disabled).valueScrubbing(direct, scale: input, axis: trackAxis) { editing in
+                Text(title).font(theme.typography.callout).foregroundStyle(canEdit ? theme.colors.primary : theme.colors.disabled).valueScrubbing(binding, scale: input, axis: trackAxis) { editing in
                     editingChanged(editing, from: .scrub)
                 }.accessibilityHidden(true)
 
                 Spacer(minLength: spacing)
 
-                FieldControl(
-                    title, mode: .numeric(binding, scale: input, format: format, unit: unit, scrubbing: nil, onEditingChanged: { editingChanged($0, from: .field) }), chrome: .inset,
-                    focus: $fieldFocused)
+                NumberField(title, value: binding, scale: input, format: format, unit: unit, scrubbing: nil) { editingChanged($0, from: .field) }.environment(\.fieldChrome, .inset).focused(
+                    $fieldFocused)
             }
 
             scale.boundedRange.map { _ in
                 TrackSlider(
-                    mode: .single(direct, enabledBounds: enabledBounds), scale: scale, track: Capsule().fill(theme.colors.border), format: format, unit: unit, title: Text(title), axis: trackAxis,
+                    mode: .single(binding, enabledBounds: enabledBounds), scale: scale, track: Capsule().fill(theme.colors.border), format: format, unit: unit, title: Text(title), axis: trackAxis,
                     reversed: reversesTrack, commitPolicy: commitPolicy, hapticPolicy: hapticPolicy, showsTicks: true, showsFill: true, onEditingChanged: { editingChanged($0, from: .track) })
             }
         }.disabled(!canEdit).onChange(of: canEdit) { _, editable in (editable ? nil : editingChanged)?(false, .track) }.accessibilityElement(children: .contain).accessibilityLabel(Text(title))
@@ -182,8 +179,8 @@ public struct ValueSlider: View {
             switch scale.boundedRange {
             case .some:
                 TrackSlider(
-                    mode: .range(binding.trackingEdits(fieldEvents), minimumSpan: minimumSpan), scale: scale, track: Capsule().fill(theme.colors.border), format: format, unit: unit, axis: trackAxis,
-                    reversed: reversesTrack, commitPolicy: commitPolicy, hapticPolicy: hapticPolicy, showsTicks: true, showsFill: true, onEditingChanged: { editingChanged($0, from: .track) })
+                    mode: .range(binding, minimumSpan: minimumSpan), scale: scale, track: Capsule().fill(theme.colors.border), format: format, unit: unit, axis: trackAxis, reversed: reversesTrack,
+                    commitPolicy: commitPolicy, hapticPolicy: hapticPolicy, showsTicks: true, showsFill: true, onEditingChanged: { editingChanged($0, from: .track) })
             case nil:
                 ForEach(RangeBoundHandle.allCases, id: \.self) { handle in
                     let limits = RangeSliderMath.limits(binding.wrappedValue, moving: handle, scale: scale, minimumSpan: minimumSpan)
@@ -198,9 +195,8 @@ public struct ValueSlider: View {
                             case nil: ()
                             }
                         })
-                    FieldControl(
-                        handle.title, mode: .numeric(endpoint, scale: input ?? scale, format: format, unit: unit, onEditingChanged: { editingChanged($0, from: .endpoint(handle)) }), chrome: .inset
-                    ).disabled(input == nil)
+                    NumberField(handle.title, value: endpoint, scale: input ?? scale, format: format, unit: unit) { editingChanged($0, from: .endpoint(handle)) }.environment(\.fieldChrome, .inset)
+                        .disabled(input == nil)
                 }
             }
         }.accessibilityElement(children: .contain).accessibilityLabel(Text(title))
@@ -209,7 +205,7 @@ public struct ValueSlider: View {
     private func editingChanged(_ began: Bool, from source: EditingSource) {
         let wasEditing = !editing.isEmpty
         editing = began ? editing.union([source]) : editing.subtracting([source])
-        (began && source != .field && fieldFocused ? $fieldFocused : nil)?.wrappedValue = false
+        fieldFocused = fieldFocused && (!began || source == .field)
         (wasEditing == editing.isEmpty ? onEditingChanged : nil)?(!editing.isEmpty)
     }
 }

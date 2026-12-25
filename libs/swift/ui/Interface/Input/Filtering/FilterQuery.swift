@@ -1,289 +1,266 @@
 public import CasePaths
 public import Foundation
+public import IdentifiedCollections
+internal import MemberwiseInit
 internal import Search
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [OPERATORS]
-
-public enum TextFilterOperator: String, CaseIterable, Codable, Hashable, Sendable {
-    case contains
-    case doesNotContain
-    case equals
-    case startsWith
-    case endsWith
-    case isEmpty
-
-    public var label: LocalizedStringResource {
-        switch self {
-        case .contains: LocalizedStringResource("contains", bundle: .module)
-        case .doesNotContain: LocalizedStringResource("does not contain", bundle: .module)
-        case .equals: LocalizedStringResource("is", bundle: .module)
-        case .startsWith: LocalizedStringResource("starts with", bundle: .module)
-        case .endsWith: LocalizedStringResource("ends with", bundle: .module)
-        case .isEmpty: LocalizedStringResource("is empty", bundle: .module)
-        }
-    }
-}
-
-public enum NumericFilterOperator: String, CaseIterable, Codable, Hashable, Sendable {
-    case equal
-    case notEqual
-    case lessThan
-    case lessThanOrEqual
-    case greaterThan
-    case greaterThanOrEqual
-
-    public var label: LocalizedStringResource {
-        switch self {
-        case .equal: LocalizedStringResource("is", bundle: .module)
-        case .notEqual: LocalizedStringResource("is not", bundle: .module)
-        case .lessThan: LocalizedStringResource("is less than", bundle: .module)
-        case .lessThanOrEqual: LocalizedStringResource("is at most", bundle: .module)
-        case .greaterThan: LocalizedStringResource("is greater than", bundle: .module)
-        case .greaterThanOrEqual: LocalizedStringResource("is at least", bundle: .module)
-        }
-    }
-}
-
-public enum DateFilterOperator: String, CaseIterable, Codable, Hashable, Sendable {
-    case onDay
-    case before
-    case after
-
-    public var label: LocalizedStringResource {
-        switch self {
-        case .onDay: LocalizedStringResource("is on", bundle: .module)
-        case .before: LocalizedStringResource("is before", bundle: .module)
-        case .after: LocalizedStringResource("is after", bundle: .module)
-        }
-    }
-}
-
-public enum ChoiceFilterOperator: String, CaseIterable, Codable, Hashable, Sendable {
-    case isAnyOf
-    case isNoneOf
-
-    public var label: LocalizedStringResource {
-        switch self {
-        case .isAnyOf: LocalizedStringResource("is", bundle: .module)
-        case .isNoneOf: LocalizedStringResource("is not", bundle: .module)
-        }
-    }
-}
-
 // --- [CONDITIONS]
 
-@CasePathable public enum FilterValue: Equatable, Hashable, Sendable {
-    case text(String)
-    case number(Double)
-    case date(Date)
-    case choice(String)
-    case choices(Set<String>)
-    case flag(Bool)
-}
+@CasePathable @dynamicMemberLookup public enum FilterCondition: Codable, Hashable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case text
+        case number(in: ClosedRange<Double>? = nil)
+        case date(in: ClosedRange<Date>? = nil)
+        case choice([OptionItem<String>])
+        case flag
 
-@CasePathable public enum FilterCondition: Codable, Equatable, Hashable, Sendable {
-    case text(TextFilterOperator, String)
-    case number(NumericFilterOperator, Double)
-    case numberRange(ClosedRange<Double>)
-    case date(DateFilterOperator, Date)
-    case dateRange(ClosedRange<Date>)
-    case choice(ChoiceFilterOperator, Set<String>)
+        func condition(on day: Date) -> FilterCondition {
+            switch self {
+            case .text: .text(Text())
+            case .number(let bounds): .number(Comparison(.atLeast, bounds?.lowerBound ?? 0))
+            case .date(let bounds): .date(bounds.map { Comparison(.atLeast, $0.lowerBound) } ?? Comparison(.atMost, day))
+            case .choice: .choice(Choice())
+            case .flag: .flag(true)
+            }
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Text: Codable, Hashable, Sendable {
+        public enum Relation: String, CaseIterable, Codable, Sendable { case contains, doesNotContain, equals, startsWith, endsWith, isEmpty }
+
+        @Init(label: "_") public var relation: Relation = .contains
+        @Init(label: "_") public var text: String = ""
+    }
+
+    public struct Comparison<Value: Comparable & Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
+        public var relation: FilterRelation
+        public private(set) var range: ClosedRange<Value>
+
+        public init(_ relation: FilterRelation, _ value: Value) { (self.relation, range) = (relation, value...value) }
+
+        public init(between range: ClosedRange<Value>) { (relation, self.range) = (.between, range) }
+
+        public var value: Value {
+            get { range.lowerBound }
+            set { range = newValue...(relation == .between ? max(newValue, range.upperBound) : newValue) }
+        }
+
+        public var upperValue: Value {
+            get { range.upperBound }
+            set { range = min(newValue, range.lowerBound)...newValue }
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Choice: Codable, Hashable, Sendable {
+        @Init(label: "_") public var options: Set<String> = []
+        public var excludes: Bool = false
+    }
+
+    case text(Text)
+    case number(Comparison<Double>)
+    case date(Comparison<Date>)
+    case choice(Choice)
     case flag(Bool)
 
-    public var operatorLabel: LocalizedStringResource {
+    var acceptsMissingValue: Bool {
         switch self {
-        case .text(let op, _): op.label
-        case .number(let op, _): op.label
-        case .numberRange: LocalizedStringResource("is between", bundle: .module)
-        case .date(let op, _): op.label
-        case .dateRange: LocalizedStringResource("is between", bundle: .module)
-        case .choice(let op, _): op.label
-        case .flag: LocalizedStringResource("is", bundle: .module)
-        }
-    }
-
-    func valueSummary(choiceTitles: [String: String], locale: Locale, calendar: Calendar) -> String {
-        let number = FloatingPointFormatStyle<Double>.number.locale(locale).precision(.fractionLength(0...2))
-        let dateStyle = Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
-        let list = ListFormatStyle<StringStyle, [String]>.list(type: .and).locale(locale)
-        return switch self {
-        case .text(.isEmpty, _): ""
-        case .text(_, let needle): needle
-        case .number(_, let value): value.formatted(number)
-        case .numberRange(let range): [range.lowerBound, range.upperBound].map(number.format).formatted(list)
-        case .date(_, let date): date.formatted(dateStyle)
-        case .dateRange(let range):
-            Date.IntervalFormatStyle(date: .abbreviated, time: .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone).format(range.lowerBound..<range.upperBound)
-        case .choice(_, let selected): selected.sorted().map { id in choiceTitles[id] ?? id }.formatted(list)
-        case .flag(let expected): String(localized: expected ? "True" : "False", bundle: .module, locale: locale)
+        case .text(let text): text.relation == .isEmpty || text.relation == .doesNotContain
+        case .number(let number): number.relation == .notEqual
+        case .date(let date): date.relation == .notEqual
+        case .choice(let choice): choice.excludes
+        case .flag: false
         }
     }
 }
 
-extension FilterCondition {
-    public func matches(_ value: FilterValue, calendar: Calendar = .current, locale: Locale = .current) -> Bool {
-        switch (value, self) {
-        case (.text(let candidate), .text(let op, let needle)): return matchesText(candidate, operator: op, needle: needle, locale: locale)
+public enum FilterRelation: String, CaseIterable, Codable, Sendable {
+    case equal, notEqual, less, atMost, greater, atLeast, between
 
-        case (.number(let candidate), .number(let op, let target)):
-            return switch op {
-            case .equal: candidate == target
-            case .notEqual: candidate != target
-            case .lessThan: candidate < target
-            case .lessThanOrEqual: candidate <= target
-            case .greaterThan: candidate > target
-            case .greaterThanOrEqual: candidate >= target
-            }
-
-        case (.number(let candidate), .numberRange(let range)): return range.contains(candidate)
-
-        case (.date(let candidate), .date(let op, let target)):
-            let day = calendar.startOfDay(for: candidate)
-            let targetDay = calendar.startOfDay(for: target)
-            return switch op {
-            case .onDay: day == targetDay
-            case .before: day < targetDay
-            case .after: day > targetDay
-            }
-
-        case (.date(let candidate), .dateRange(let range)):
-            let day = calendar.startOfDay(for: candidate)
-            let lower = calendar.startOfDay(for: range.lowerBound)
-            let upper = calendar.startOfDay(for: range.upperBound)
-            return day >= lower && day <= upper
-
-        case (.choice(let candidate), .choice(let op, let allowed)):
-            return switch op {
-            case .isAnyOf: allowed.contains(candidate)
-            case .isNoneOf: !allowed.contains(candidate)
-            }
-
-        case (.choices(let candidates), .choice(let op, let allowed)):
-            return switch op {
-            case .isAnyOf: !candidates.isDisjoint(with: allowed)
-            case .isNoneOf: candidates.isDisjoint(with: allowed)
-            }
-
-        case (.flag(let candidate), .flag(let expected)): return candidate == expected
-
-        default: return false
+    private var admitted: (below: Bool, within: Bool, above: Bool) {
+        switch self {
+        case .equal, .between: (false, true, false)
+        case .notEqual: (true, false, true)
+        case .less: (true, false, false)
+        case .atMost: (true, true, false)
+        case .greater: (false, false, true)
+        case .atLeast: (false, true, true)
         }
     }
 
-    private func matchesText(_ candidate: String, operator op: TextFilterOperator, needle: String, locale: Locale) -> Bool {
-        let foldOptions: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        return switch op {
-        case .isEmpty: candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .contains: needle.isEmpty || candidate.range(of: needle, options: foldOptions, locale: locale) != nil
-        case .doesNotContain: needle.isEmpty || candidate.range(of: needle, options: foldOptions, locale: locale) == nil
-        case .equals: candidate.compare(needle, options: foldOptions, locale: locale) == .orderedSame
-        case .startsWith: needle.isEmpty || candidate.range(of: needle, options: foldOptions.union(.anchored), locale: locale) != nil
-        case .endsWith: needle.isEmpty || candidate.range(of: needle, options: foldOptions.union([.anchored, .backwards]), locale: locale) != nil
-        }
+    public func predicate<Value: Comparable & Codable & Sendable>(from first: Value, through last: Value) -> Predicate<Value> {
+        let (below, within, above) = admitted
+        return #Predicate<Value> { (below && $0 < first) || (within && first <= $0 && $0 <= last) || (above && last < $0) }
+    }
+}
+
+private struct AnchoredMatch: StandardPredicateExpression {
+    let subject: PredicateExpressions.Variable<String>
+    let text: String
+    let relation: FilterCondition.Text.Relation
+
+    func evaluate(_ bindings: PredicateBindings) throws(any Error) -> Bool {
+        let value = try subject.evaluate(bindings)
+        let direction: String.CompareOptions = relation == .endsWith ? .backwards : []
+        let match = value.range(of: text, options: direction.union([.anchored, .caseInsensitive, .diacriticInsensitive]), locale: .current)
+        return match.map { relation != .equals || $0 == value.startIndex..<value.endIndex } ?? false
     }
 }
 
 // --- [FIELDS]
 
-@CasePathable public enum FilterFieldKind: Equatable, Sendable {
-    case text
-    case number(ClosedRange<Double>? = nil)
-    case date(ClosedRange<Date>? = nil)
-    case choice([OptionItem<String>])
-    case flag
-
-    func defaultCondition(referenceDate: Date) -> FilterCondition {
-        switch self {
-        case .text: .text(.contains, "")
-        case .number(let bounds): .number(.equal, bounds?.lowerBound ?? 0)
-        case .date(let bounds): .date(.onDay, bounds?.lowerBound ?? referenceDate)
-        case .choice(let options): .choice(.isAnyOf, options.first { option in !option.isDisabled }.map { option in [option.id] } ?? [])
-        case .flag: .flag(true)
-        }
-    }
+public protocol FilterValue: Codable, Sendable {
+    static var filterKind: FilterCondition.Kind { get }
+    static func predicate(for condition: FilterCondition, in calendar: Calendar) -> Predicate<Self>?
 }
 
-public struct FilterFieldDescriptor<FieldID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
-    public let id: FieldID
+public struct FilterField<Record, ID: Hashable & Sendable>: Identifiable, Sendable {
+    public let id: ID
     public let title: LocalizedStringResource
+    public let kind: FilterCondition.Kind
     public let systemImage: String?
-    public let kind: FilterFieldKind
+    let predicate: @Sendable (FilterCondition, Calendar) -> Predicate<Record>
 
-    public init(id: FieldID, title: LocalizedStringResource, kind: FilterFieldKind, systemImage: String? = nil) {
-        self.id = id
-        self.title = title
-        self.kind = kind
-        self.systemImage = systemImage
+    public init<Value: FilterValue>(_ title: LocalizedStringResource, id: ID, value: any KeyPath<Record, Value> & Sendable, kind: FilterCondition.Kind = Value.filterKind, systemImage: String? = nil) {
+        (self.id, self.title, self.kind, self.systemImage) = (id, title, kind, systemImage)
+        predicate = { condition, calendar in
+            Value.predicate(for: condition, in: calendar).map { test in
+                Predicate { record in PredicateExpressions.PredicateEvaluate(predicate: PredicateExpressions.Value(test), input: PredicateExpressions.build_KeyPath(root: record, keyPath: value)) }
+            } ?? .false
+        }
     }
 }
 
 // --- [QUERIES]
 
-public enum FilterConjunction: String, CaseIterable, Codable, Hashable, Sendable {
-    case all
-    case any
+public struct FilterQuery<FieldID: Hashable & Sendable>: Hashable, Sendable {
+    public enum Conjunction: String, CaseIterable, Codable, Sendable { case all, any }
 
-    public var label: LocalizedStringResource {
-        switch self {
-        case .all: LocalizedStringResource("Match All", bundle: .module)
-        case .any: LocalizedStringResource("Match Any", bundle: .module)
+    @MemberwiseInit(.public) public struct Criterion: Identifiable, Hashable, Sendable {
+        @Init(default: UUID()) public let id: UUID
+        public let fieldID: FieldID
+        public var condition: FilterCondition
+        public var isEnabled: Bool = true
+    }
+
+    public var searchText: String
+    public var conjunction: Conjunction
+    public var criteria: IdentifiedArrayOf<Criterion>
+
+    public init(searchText: String = "", conjunction: Conjunction = .all, criteria: [Criterion] = []) {
+        (self.searchText, self.conjunction, self.criteria) = (searchText, conjunction, IdentifiedArray(criteria, uniquingIDsWith: { first, _ in first }))
+    }
+
+    public var isEmpty: Bool { searchText.allSatisfy(\.isWhitespace) && criteria.isEmpty }
+
+    public mutating func clear() { self = Self(conjunction: conjunction) }
+
+    public func predicate<Record>(over fields: some Sequence<FilterField<Record, FieldID>>, calendar: Calendar = .current) -> Predicate<Record> {
+        let active = criteria.filter(\.isEnabled)
+        let clauses = active.map { criterion in fields.first { $0.id == criterion.fieldID }?.predicate(criterion.condition, calendar) ?? .false }
+        return switch conjunction {
+        case .any where !clauses.isEmpty: Predicate(any: clauses)
+        case .any, .all: Predicate(all: clauses)
+        }
+    }
+
+    public func filtered<Record>(
+        _ records: some Sequence<Record>, over fields: some Sequence<FilterField<Record, FieldID>>, searching text: (Record) -> String, calendar: Calendar = .current, locale: Locale = .current
+    ) throws(any Error) -> [Record] {
+        let (matcher, predicate) = (SearchMatcher(searchText, locale: locale), predicate(over: fields, calendar: calendar))
+        return try records.filter { record in try predicate.evaluate(record) && matcher.score(title: text(record)) != nil }
+    }
+}
+
+extension FilterQuery.Criterion: Codable where FieldID: Codable {}
+extension FilterQuery: Codable where FieldID: Codable {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension String: FilterValue {
+    public static var filterKind: FilterCondition.Kind { .text }
+
+    public static func predicate(for condition: FilterCondition, in _: Calendar) -> Predicate<Self>? { condition.text.map(\.predicate) ?? condition.choice.map(\.predicate) }
+}
+
+extension Bool: FilterValue {
+    public static var filterKind: FilterCondition.Kind { .flag }
+
+    public static func predicate(for condition: FilterCondition, in _: Calendar) -> Predicate<Self>? { condition.flag.map { expected in #Predicate<Bool> { $0 == expected } } }
+}
+
+extension Date: FilterValue {
+    public static var filterKind: FilterCondition.Kind { .date() }
+
+    public static func predicate(for condition: FilterCondition, in calendar: Calendar) -> Predicate<Self>? {
+        condition.date.map { comparison in
+            let days = [comparison.value, comparison.upperValue].map { calendar.dateInterval(of: .day, for: $0) ?? DateInterval(start: $0, duration: 0) }
+            return comparison.relation.predicate(from: days[0].start, through: Date(timeIntervalSinceReferenceDate: days[1].end.timeIntervalSinceReferenceDate.nextDown))
         }
     }
 }
 
-public struct FilterCriterion<FieldID: Hashable & Sendable>: Identifiable, Equatable, Hashable, Sendable {
-    public let id: UUID
-    public var fieldID: FieldID
-    public var condition: FilterCondition
-    public var isEnabled: Bool
+extension FilterValue where Self: BinaryFloatingPoint {
+    public static var filterKind: FilterCondition.Kind { .number() }
 
-    public init(fieldID: FieldID, condition: FilterCondition, isEnabled: Bool = true, id: UUID = UUID()) {
-        self.id = id
-        self.fieldID = fieldID
-        self.condition = condition
-        self.isEnabled = isEnabled
+    public static func predicate(for condition: FilterCondition, in _: Calendar) -> Predicate<Self>? {
+        condition.number.map { $0.relation.predicate(from: Self($0.value), through: Self($0.upperValue)) }
     }
 }
 
-extension FilterCriterion: Codable where FieldID: Codable {}
+extension FilterValue where Self: FixedWidthInteger {
+    public static var filterKind: FilterCondition.Kind { .number() }
 
-public struct FilterQuery<FieldID: Hashable & Sendable>: Equatable, Hashable, Sendable {
-    public var searchText: String
-    public var conjunction: FilterConjunction
-    public var criteria: [FilterCriterion<FieldID>]
-
-    public init(searchText: String = "", conjunction: FilterConjunction = .all, criteria: [FilterCriterion<FieldID>] = []) {
-        self.searchText = searchText
-        self.conjunction = conjunction
-        self.criteria = criteria
-    }
-
-    public var isEmpty: Bool { searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && criteria.isEmpty }
-
-    public var activeCriteria: [FilterCriterion<FieldID>] { criteria.filter(\.isEnabled) }
-
-    public mutating func add(_ criterion: FilterCriterion<FieldID>) { criteria.append(criterion) }
-
-    public mutating func remove(id: FilterCriterion<FieldID>.ID) { criteria.removeAll { criterion in criterion.id == id } }
-
-    public mutating func clear() {
-        searchText = ""
-        criteria.removeAll()
+    public static func predicate(for condition: FilterCondition, in _: Calendar) -> Predicate<Self>? {
+        func whole(_ value: Double) -> Self { Self(exactly: value) ?? (value < 0 ? .min : .max) }
+        return condition.number.map { $0.relation.predicate(from: whole($0.value.rounded(.up)), through: whole($0.upperValue.rounded(.down))) }
     }
 }
 
-extension FilterQuery: Codable where FieldID: Codable {}
+extension Double: FilterValue {}
+extension Int: FilterValue {}
 
-extension FilterQuery {
-    public func matches<Record>(
-        _ record: Record, value: (Record, FieldID) -> FilterValue?, searchableText: (Record) -> String = { _ in "" }, calendar: Calendar = .current, locale: Locale = .current
-    ) -> Bool {
-        let matcher = SearchMatcher(searchText, locale: locale)
-        let active = criteria.lazy.filter(\.isEnabled)
-        func matchesCriterion(_ criterion: FilterCriterion<FieldID>) -> Bool { value(record, criterion.fieldID).map { criterion.condition.matches($0, calendar: calendar, locale: locale) } ?? false }
-        let matchesSearch = matcher.isEmpty || matcher.score(title: searchableText(record)) != nil
-        return matchesSearch && (conjunction == .all ? active.allSatisfy(matchesCriterion) : active.isEmpty || active.contains(where: matchesCriterion))
+extension Set: FilterValue where Element == String {
+    public static var filterKind: FilterCondition.Kind { .choice([]) }
+
+    public static func predicate(for condition: FilterCondition, in _: Calendar) -> Predicate<Self>? {
+        condition.choice.map { choice in
+            let (options, included) = (choice.options, !choice.excludes)
+            return #Predicate<Set<String>> { options.isEmpty || $0.contains { options.contains($0) } == included }
+        }
+    }
+}
+
+extension Optional: FilterValue where Wrapped: FilterValue {
+    public static var filterKind: FilterCondition.Kind { Wrapped.filterKind }
+
+    public static func predicate(for condition: FilterCondition, in calendar: Calendar) -> Predicate<Self>? {
+        Wrapped.predicate(for: condition, in: calendar).map { test in
+            Predicate { value in
+                PredicateExpressions.build_NilCoalesce(
+                    lhs: PredicateExpressions.build_flatMap(value) { PredicateExpressions.PredicateEvaluate(predicate: PredicateExpressions.Value(test), input: $0) },
+                    rhs: PredicateExpressions.build_Arg(condition.acceptsMissingValue))
+            }
+        }
+    }
+}
+
+extension FilterCondition.Text {
+    fileprivate var predicate: Predicate<String> {
+        let (text, ink, isContained) = (text, /\S/, relation == .contains)
+        switch relation {
+        case .isEmpty: return #Predicate<String> { !$0.contains(ink) }
+        case _ where text.isEmpty: return .true
+        case .contains, .doesNotContain: return #Predicate<String> { $0.localizedStandardContains(text) == isContained }
+        case .equals, .startsWith, .endsWith: return Predicate { AnchoredMatch(subject: $0, text: text, relation: relation) }
+        }
+    }
+}
+
+extension FilterCondition.Choice {
+    fileprivate var predicate: Predicate<String> {
+        let (options, included) = (options, !excludes)
+        return #Predicate<String> { options.isEmpty || options.contains($0) == included }
     }
 }

@@ -141,8 +141,7 @@ public struct ColorEditor: View {
     @State private var retainedHue: Double = 240.0
     @State private var hexDraft: (entered: String, expected: PerceptualColor)?
     @State private var hexValidation: FieldValidation = .valid
-    @State private var isHexFocused = false
-    @State private var isHexComposing = false
+    @FocusState private var isHexFocused: Bool
     @State private var sampling: (id: UUID, expected: PerceptualColor)?
     @State private var planeOrigin: PerceptualColor?
     @State private var hueSession: (color: PerceptualColor, hue: Double)?
@@ -418,35 +417,28 @@ public struct ColorEditor: View {
                     hexDraft = (entered, hexDraft?.expected ?? color)
                     hexValidation = .valid
                 })
-            FieldControl(LocalizedStringResource("Hex Color", bundle: .module), mode: .plain(entry, prompt: Text(verbatim: "#RRGGBB")), validation: hexValidation, chrome: .inset, focus: $isHexFocused)
-                .fieldComposing($isHexComposing).fieldCommands(
-                    NativeFieldCommands(
-                        onSubmit: { _ in
-                            commitHexDraft()
-                            return true
-                        },
-                        onCancel: {
-                            switch hexDraft {
-                            case .some:
-                                hexDraft = nil
-                                hexValidation = .valid
-                                return true
-                            case nil: return false
-                            }
-                        })
-                ).onChange(of: isHexFocused) { previous, current in
-                    switch (previous, current, hexDraft) {
-                    case (true, false, .some): commitHexDraft()
-                    default: ()
-                    }
-                }.onChange(of: color) { _, current in
-                    switch hexDraft {
-                    case let draft? where draft.expected != current:
+            TextField(LocalizedStringResource("Hex Color", bundle: .module), text: entry, prompt: Text(verbatim: "#RRGGBB")).textFieldStyle(.framed).fieldValidation(hexValidation).environment(
+                \.fieldChrome, .inset
+            ).focused($isHexFocused).onSubmit(commitHexDraft).onExitCommand(
+                perform: hexDraft == nil
+                    ? nil
+                    : {
                         hexDraft = nil
                         hexValidation = .valid
-                    default: ()
                     }
+            ).onChange(of: isHexFocused) { previous, current in
+                switch (previous, current, hexDraft) {
+                case (true, false, .some): commitHexDraft()
+                default: ()
                 }
+            }.onChange(of: color) { _, current in
+                switch hexDraft {
+                case let draft? where draft.expected != current:
+                    hexDraft = nil
+                    hexValidation = .valid
+                default: ()
+                }
+            }
 
             Picker(selection: $selectedGamut) {
                 ForEach(gamuts, id: \.self) { gamut in Text(gamut.title).tag(gamut) }
@@ -457,7 +449,7 @@ public struct ColorEditor: View {
     }
 
     private func commitHexDraft() {
-        switch (isEnabled && !isHexComposing, hexDraft) {
+        switch (isEnabled, hexDraft) {
         case (true, let draft?) where draft.expected != color || PerceptualColor(hex: draft.entered)?.formatted(.hex) == color.formatted(.hex):
             hexDraft = nil
             hexValidation = .valid

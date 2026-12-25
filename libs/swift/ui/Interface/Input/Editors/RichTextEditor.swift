@@ -193,7 +193,7 @@ public struct RichTextEditor: View {
                 case .hidden: hiddenShortcutBridge
                 case .automatic, .visible: EmptyView()
                 }
-            }.modifier(FieldChromeModifier(isFocused: isEditorFocused)).accessibilityLabel(Text(title))
+            }.fieldFrame().accessibilityLabel(Text(title))
         }.windowFocusScope()
     }
 

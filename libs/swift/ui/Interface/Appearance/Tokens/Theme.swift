@@ -25,6 +25,8 @@ public import SwiftUI
     public var progress: ProgressMetrics = .init()
     public var steps: StepProgressMetrics = .init()
     public var glyphSize: CGFloat? = nil
+    public var field: FieldMetrics = .init()
+    public var filterBar: FilterBarMetrics = .init()
 
     public mutating func apply(_ density: Density) { (spacing, radii) = density.metrics }
 
