@@ -57,8 +57,8 @@ class NumericScale extends Schema.Class<NumericScale, { readonly NumericScale: u
         const { below, above } = this.#around(target);
         const low = this.#stop(below);
         const high = this.#stop(above);
-        const risen = target - low - (high - target);
-        const stop = risen > 0 || (Number.round(risen, 9) === 0 && direction > 0) ? high : low;
+        const risen = Number.round((target - low - (high - target)) / this.increment, 6);
+        const stop = risen > 0 || (risen === 0 && direction > 0) ? high : low;
         return this.step === undefined ? target : stop;
     }
 

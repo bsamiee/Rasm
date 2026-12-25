@@ -40,6 +40,7 @@ const scale = NumericScale.make({ minimum: 0, maximum: 100, step: 0.5 });
 
 const ScrubCases = Case.make(OffsetField, {
     offset: { props: { value: 10, scale } },
+    coarse: { props: { value: 10, scale, coarse: 20 } },
     wheel: { props: { value: 10, scale, wheel: true } },
     lowest: { props: { value: 0, scale, wheel: true } },
     shared: { props: { value: 10, scale, others: 70 } },

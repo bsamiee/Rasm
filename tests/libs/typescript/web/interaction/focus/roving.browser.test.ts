@@ -1,6 +1,6 @@
 import { assert, expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Effect } from 'effect';
+import { Array, Effect } from 'effect';
 import { page, userEvent } from 'vitest/browser';
 import { RegisterCases, RovingCases } from '#/focus/roving.cases';
 
@@ -74,6 +74,52 @@ it.live(
         yield* focused(cell('Section'));
         yield* keys('{ArrowUp}');
         yield* focused(cell('Roof'));
+    }),
+);
+
+it.live(
+    'reaches every row in turn from the end of the one before, whatever their lengths, and goes round',
+    Effect.fnUntraced(function* () {
+        const { keys, heard } = yield* enter(RovingCases.levels);
+        const focused = yield* heard('focusin');
+        const rows = () => Array.dedupeAdjacent(focused().map(({ target }) => (target instanceof HTMLElement ? target.ariaLabel?.split('.')[0] : undefined)));
+        yield* keys('{ArrowDown}{End}'.repeat(11));
+        assert.deepStrictEqual(rows(), ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'Cover']);
+        yield* keys('{ArrowUp}{End}'.repeat(10));
+        assert.deepStrictEqual(rows().slice(11), ['9', '8', '7', '6', '5', '4', '3', '2', '1', '0']);
+    }),
+);
+
+it.live(
+    'pages by what the window shows of a list longer than it',
+    Effect.fnUntraced(function* () {
+        const { keys, focused } = yield* openCase(RovingCases.long);
+        yield* keys('{Tab}{Tab}{PageDown}');
+        const reached = document.activeElement?.getBoundingClientRect().top ?? 0;
+        yield* focused(cell('A37'));
+        assert.isBelow(reached, innerHeight);
+    }),
+);
+
+it.live(
+    'goes to a row by a letter of two code units',
+    Effect.fnUntraced(function* () {
+        const { focused } = yield* enter(RovingCases.script);
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: '𞤢', bubbles: true }));
+        yield* focused(cell('𞤀𞤣𞤤𞤢𞤥'));
+    }),
+);
+
+it.live.each([
+    { keys: '{ArrowUp}', reaches: 'A10', by: 'round the top' },
+    { keys: '{ArrowUp}{ArrowDown}', reaches: 'A1', by: 'round the top and back' },
+    { keys: '{PageDown}', reaches: 'A10', by: 'a page past the short last row' },
+    { keys: '{ArrowRight}{ArrowRight}{ArrowUp}{ArrowUp}', reaches: 'A7', by: 'the short last row' },
+])('reaches $reaches in a drawn grid of three columns by $by', ({ keys: pressed, reaches }) =>
+    Effect.gen(function* () {
+        const { keys, focused } = yield* openCase(RegisterCases.columns);
+        yield* keys(`{Tab}${pressed}`);
+        yield* focused(page.getByRole('option', { name: reaches, exact: true }));
     }),
 );
 

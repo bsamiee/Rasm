@@ -1,8 +1,8 @@
-import { Array, Number, Option, Order } from 'effect';
+import { Array, Number, Option, Order, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const axes = { inline: { start: 'left', end: 'right', low: 'top', high: 'bottom', sameRow: true }, block: { start: 'top', end: 'bottom', low: 'left', high: 'right', sameRow: false } } as const;
+const sides = { inline: ['left', 'right'], block: ['top', 'bottom'] } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,58 +20,89 @@ interface Search {
     readonly rtl: boolean;
 }
 
+interface Extent {
+    readonly near: number;
+    readonly far: number;
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const overlap = (one: Rect, other: Rect, low: 'left' | 'top', high: 'right' | 'bottom'): number => {
-    const smaller = Number.min(one[high] - one[low], other[high] - other[low]);
-    return smaller > 0 ? Number.max(0, Number.min(one[high], other[high]) - Number.max(one[low], other[low])) / smaller : 0;
+const extentOf = (rect: Rect, axis: keyof typeof sides, sign: 1 | -1 = 1): Extent => {
+    const [start, end] = sides[axis];
+    return sign > 0 ? { near: rect[start], far: rect[end] } : { near: -rect[end], far: -rect[start] };
 };
 
-const sameRow = (one: Rect, other: Rect): boolean => overlap(one, other, 'top', 'bottom') >= 0.5;
+const half = (one: Extent, other: Extent): number => Number.min(one.far - one.near, other.far - other.near) / 2;
 
-const nearest = (rects: readonly Rect[], distance: (rect: Rect) => number): Option.Option<number> => {
-    const reached = rects.map((rect, index) => ({ index, away: distance(rect) })).filter(({ away }) => away < Infinity);
-    const closest = Order.mapInput(Number.Order, ({ away }: (typeof reached)[number]) => away);
-    return Array.match(reached, { onEmpty: Option.none, onNonEmpty: (found) => Option.some(Array.min(found, closest).index) });
+const follows = (one: Extent, other: Extent): boolean => one.near - other.far >= -half(one, other);
+
+const apart = (one: Extent, other: Extent): number => Number.max(one.near, other.near) - Number.min(one.far, other.far);
+
+const sameRow = (one: Rect, other: Rect): boolean => {
+    const here = extentOf(one, 'block');
+    const there = extentOf(other, 'block');
+    return apart(here, there) < -half(here, there);
 };
+
+const least = <A>(places: readonly A[], ...measures: readonly ((place: A) => number)[]): Option.Option<A> => Option.map(Option.liftPredicate(places, Array.isReadonlyArrayNonEmpty), Array.min(Order.combineAll(measures.map((measure) => Order.mapInput(Number.Order, measure)))));
 
 const listEnd =
     (end: 'start' | 'end') =>
     ({ rects }: Search): Option.Option<number> =>
         Option.liftPredicate(end === 'start' ? 0 : rects.length - 1, (index) => index in rects);
 
+const toward =
+    (axis: keyof typeof sides, sign: 1 | -1, around = false) =>
+    ({ rects, origin }: Search): Option.Option<number> => {
+        const across = axis === 'block' ? 'inline' : 'block';
+        const from = extentOf(origin, axis, sign);
+        const ahead = rects.flatMap((rect, index) => {
+            const along = extentOf(rect, axis, sign);
+            return (around || follows(along, from)) && (axis === 'block' || sameRow(rect, origin)) ? [{ index, along, aside: apart(extentOf(rect, across), extentOf(origin, across)) }] : [];
+        });
+        return least(ahead, ({ along }) => along.far).pipe(
+            Option.flatMap((first) =>
+                least(
+                    ahead.filter((place) => place === first || !follows(place.along, first.along)),
+                    ({ aside }) => aside,
+                    ({ along }) => along.near,
+                ),
+            ),
+            Option.map(({ index }) => index),
+        );
+    };
+
 const Rects = {
     sameRow,
     crosses: (one: Rect, other: Rect): boolean => Math.round(one.left) < other.right && Math.round(one.right) > other.left && Math.round(one.top) < other.bottom && Math.round(one.bottom) > other.top,
-    toward:
-        (axis: keyof typeof axes, sign: 1 | -1, laps = 0) =>
-        ({ rects, origin, box }: Search): Option.Option<number> => {
-            const { start, end, low, high, sameRow: inRow } = axes[axis];
-            const size = origin[high] - origin[low];
-            const edge = (sign > 0 ? origin[end] : origin[start]) - sign * laps * (box[end] - box[start] + size);
-            return nearest(rects, (rect) => {
-                const gap = sign * ((sign > 0 ? rect[start] : rect[end]) - edge);
-                const apart = Number.max(0, Number.max(rect[low] - origin[high], origin[low] - rect[high]));
-                const beside = overlap(rect, origin, low, high);
-                const behind = gap < Number.min(origin[end] - origin[start], rect[end] - rect[start]) / -2;
-                return behind || (inRow && beside < 0.5) ? Infinity : Math.hypot(Number.max(0, gap), apart) + apart * 2 - beside * 5;
-            });
-        },
+    meet: Struct.makeReducer<Rect>({ left: Number.ReducerMax, top: Number.ReducerMax, right: Number.ReducerMin, bottom: Number.ReducerMin }).combineAll,
+    toward,
     listEnd,
     rowEnd: (end: 'start' | 'end') => (search: Search) => {
         const { rects, origin, rtl } = search;
-        const row = rects.filter((rect) => sameRow(rect, origin));
-        const outward = (rect: Rect) => ((end === 'start') === rtl ? -rect.right : rect.left);
-        return row.length < 2 ? listEnd(end)(search) : nearest(rects, (rect) => (sameRow(rect, origin) ? outward(rect) : Infinity));
+        const isColumn = !Array.zip(rects, rects.slice(1)).some(([one, next]) => sameRow(one, next));
+        const row = rects.flatMap((rect, index) => (sameRow(rect, origin) ? [{ index, outward: (end === 'start') === rtl ? -rect.right : rect.left }] : []));
+        return isColumn
+            ? listEnd(end)(search)
+            : Option.map(
+                  least(row, ({ outward }) => outward),
+                  ({ index }) => index,
+              );
     },
-    page:
-        (sign: 1 | -1) =>
-        ({ rects, origin, box }: Search): Option.Option<number> =>
-            nearest(rects, (rect) => {
-                const height = box.bottom - box.top;
-                const gap = sign * (rect.top - origin.top);
-                return gap <= 0 || gap > height ? Infinity : height - gap + Math.abs(rect.left - origin.left) * 2;
-            }),
+    page: (sign: 1 | -1) => (search: Search) => {
+        const { rects, origin, box } = search;
+        const within = rects.map((rect, index) => ({ index, rect, aside: apart(extentOf(rect, 'inline'), extentOf(origin, 'inline')), along: sign * (rect.top - origin.top) })).filter(({ rect, along }) => along > 0 && along <= box.bottom - box.top && !sameRow(rect, origin));
+        return least(within, ({ along }) => -along).pipe(
+            Option.flatMap((last) =>
+                least(
+                    within.filter(({ rect }) => sameRow(rect, last.rect)),
+                    ({ aside }) => aside,
+                ),
+            ),
+            Option.map(({ index }) => index),
+            Option.orElse(() => toward('block', sign)(search)),
+        );
+    },
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

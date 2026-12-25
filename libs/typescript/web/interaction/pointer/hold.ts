@@ -1,5 +1,6 @@
 import { Data, Duration, Effect, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
+import { Move } from '#/pointer/move';
 import { track } from '#/track';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -8,15 +9,13 @@ const Args = Schema.Struct({ delay: Schema.optional(Schema.Duration), every: Sch
 
 const Event = UiSchema.TaggedEnum({ Started: { pointerType: Schema.String }, Held: { count: Schema.Int }, Ended: {}, Cancelled: {} });
 
-type Press = Data.TaggedEnum<{ readonly Idle: object; readonly Down: { readonly down: PointerEvent; readonly count: number }; readonly Released: { readonly held: boolean; readonly at: number } }>;
+type Press = Data.TaggedEnum<{ readonly Idle: object; readonly Down: { readonly down: PointerEvent; readonly count: number }; readonly Released: { readonly last: PointerEvent } }>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Press = Data.taggedEnum<Press>();
 
 const idle = Press.Idle();
-
-const clickDelay = 50;
 
 const quiet = ['user-select', '-webkit-user-select', '-webkit-touch-callout'];
 
@@ -41,10 +40,11 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
                 [
                     node.ownerDocument,
                     {
+                        pointerdown: (press) => (Press.$is('Released')(press) ? { state: idle } : undefined),
                         pointercancel: cancel,
                         pointermove: (press, event, { slop = 8 }) => (owns(press, event) && press.count === 0 && Math.hypot(event.clientX - press.down.clientX, event.clientY - press.down.clientY) > slop ? cancel(press, event) : undefined),
-                        pointerup: (press, event) => (owns(press, event) ? { state: Press.Released({ held: press.count > 0, at: event.timeStamp }), emit: [Event.Ended()] } : undefined),
-                        click: (press, { timeStamp }) => (Press.$is('Released')(press) ? { state: idle, take: press.held && timeStamp - press.at < clickDelay } : undefined),
+                        pointerup: (press, event) => (owns(press, event) ? { state: press.count > 0 ? Press.Released({ last: event }) : idle, emit: [Event.Ended()] } : undefined),
+                        click: (press, event) => (Press.$is('Released')(press) && Move.followsRelease(press.last, event) ? { state: press, take: true } : undefined),
                         contextmenu: (press) => (Press.$is('Down')(press) ? { state: press, take: true } : undefined),
                     },
                     { capture: true },

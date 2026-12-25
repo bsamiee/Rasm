@@ -85,6 +85,15 @@ it.live(
 );
 
 it.live(
+    'pages by the coarse pace of its field, as Shift does',
+    Effect.fnUntraced(function* () {
+        const { keys, reads } = yield* openCase(ScrubCases.coarse);
+        yield* keys('{Tab}{PageUp}{Shift>}{ArrowUp}{/Shift}{PageDown}');
+        yield* reads('Reports', '10 to 20 | 20 to 30 | 30 to 20');
+    }),
+);
+
+it.live(
     'grows to the left in right-to-left text',
     Effect.fnUntraced(function* () {
         const { keys, point, reads, within } = yield* openCase(ScrubCases.mirrored);

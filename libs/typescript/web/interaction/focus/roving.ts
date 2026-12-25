@@ -2,6 +2,7 @@ import { Array, Number, Option, Record, Schema, type Stream, Struct, UndefinedOr
 import { Mount, UiSchema } from 'effect/ui';
 import { Typeahead } from 'effect/ui/kit';
 import { Rects } from '#/rects';
+import { scrollers } from '#/scroll/scrollers';
 import { track } from '#/track';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -20,10 +21,10 @@ const keepsArrows = [
 ].join(', ');
 
 const steps: Record.ReadonlyRecord<string, readonly ReturnType<typeof Rects.listEnd>[]> = {
-    ArrowLeft: [Rects.toward('inline', -1), Rects.toward('inline', -1, 1)],
-    ArrowRight: [Rects.toward('inline', 1), Rects.toward('inline', 1, 1)],
-    ArrowUp: [Rects.toward('block', -1), Rects.toward('block', -1, 1)],
-    ArrowDown: [Rects.toward('block', 1), Rects.toward('block', 1, 1)],
+    ArrowLeft: [Rects.toward('inline', -1), Rects.toward('inline', -1, true)],
+    ArrowRight: [Rects.toward('inline', 1), Rects.toward('inline', 1, true)],
+    ArrowUp: [Rects.toward('block', -1), Rects.toward('block', -1, true)],
+    ArrowDown: [Rects.toward('block', 1), Rects.toward('block', 1, true)],
     PageUp: [Rects.page(-1)],
     PageDown: [Rects.page(1)],
     Home: [Rects.rowEnd('start')],
@@ -101,13 +102,17 @@ const place = (node: HTMLElement, current: string | undefined): void => {
         .forEach(({ element, stop }) => element.setAttribute('tabindex', stop));
 };
 
+const view = (node: HTMLElement) => Rects.meet([node.getBoundingClientRect(), ...scrollers(node).map(({ frame }) => frame())]);
+
 // --- [KEYS]
+
+const printable = /^(?:\P{C}|\P{ASCII}+)$/v;
 
 const move = (node: HTMLElement, row: HTMLElement, { key, ctrlKey }: KeyboardEvent, wrap: boolean): Option.Option<HTMLElement> =>
     Option.orElse(ctrlKey ? Record.get(steps, `Control+${key}`) : Option.none(), () => Record.get(steps, key)).pipe(
         Option.flatMap(([step, lap]) => {
             const rows = rowsOf(node);
-            const from = { rects: rows.map((element) => element.getBoundingClientRect()), origin: row.getBoundingClientRect(), box: node.getBoundingClientRect(), rtl: node.matches(':dir(rtl)') };
+            const from = { rects: rows.map((element) => element.getBoundingClientRect()), origin: row.getBoundingClientRect(), box: view(node), rtl: node.matches(':dir(rtl)') };
             const reached = Option.orElse(step?.(from) ?? Option.none(), () => (wrap ? (lap?.(from) ?? Option.none()) : Option.none()));
             return Option.flatMap(reached, (index) => Array.get(rows, index));
         }),
@@ -123,19 +128,23 @@ const type = (node: HTMLElement, row: HTMLElement, key: string, typed: Typeahead
 
 const stride = (node: HTMLElement, state: Held, event: KeyboardEvent, { order, wrap = false }: typeof Args.Type, from: string) => {
     const { ids = [], lanes = 1 } = order ?? {};
-    const last = ids.length - 1;
     const { key, ctrlKey } = event;
+    const keys = { shift: event.shiftKey, keep: event.altKey || ctrlKey };
     const drawn = rowsOf(node);
     const at = ids.indexOf(from);
-    const height = drawn[0]?.getBoundingClientRect().height ?? node.clientHeight;
-    const paged = Number.max(1, Math.floor(node.clientHeight / height)) * lanes;
-    const ends = ctrlKey || lanes === 1 ? { Home: 0, End: last } : {};
-    const strides: Record.ReadonlyRecord<string, number> = { ArrowUp: at - lanes, ArrowDown: at + lanes, PageUp: Number.max(at % lanes, at - paged), PageDown: Number.min(ids.length - lanes + (at % lanes), at + paged), ...ends };
-    const keys = { shift: event.shiftKey, keep: event.altKey || ctrlKey };
-    const stays = Math.floor(at / lanes) < Math.floor(last / lanes) && key === 'ArrowDown' ? last : at;
-    const within = (index: number) => (Number.between(index, { minimum: 0, maximum: last }) ? index : stays);
+    const last = ids.length - 1;
+    const lines = Math.ceil(ids.length / lanes);
+    const line = Math.floor(at / lanes);
+    const onto = (to: number) => Number.min(last, Number.clamp(to, { minimum: 0, maximum: lines - 1 }) * lanes + (at % lanes));
+    const step = (by: 1 | -1) => () => onto(wrap ? (line + by + lines) % lines : line + by);
+    const page = (sign: 1 | -1) => () => {
+        const shown = view(node);
+        const seen = drawn.map((row) => row.getBoundingClientRect()).filter(({ top, bottom }) => Number.between((top + bottom) / 2, { minimum: shown.top, maximum: shown.bottom }));
+        return onto(line + sign * Number.max(1, Math.floor(seen.length / lanes)));
+    };
+    const strides: Record.ReadonlyRecord<string, () => number> = { ArrowUp: step(-1), ArrowDown: step(1), PageUp: page(-1), PageDown: page(1), ...((ctrlKey || lanes === 1) && { Home: () => 0, End: () => last }) };
     return (at === -1 ? Option.none() : Record.get(strides, key)).pipe(
-        Option.flatMap((index) => Array.get(ids, wrap ? (index + ids.length) % ids.length : within(index))),
+        Option.flatMap((target) => Array.get(ids, target())),
         Option.map((id) =>
             Option.match(
                 Array.findFirst(drawn, (row) => row.getAttribute(item) === id),
@@ -168,7 +177,7 @@ const press = (node: HTMLElement, state: Held, event: KeyboardEvent, args: typeo
                   ' ': () => Option.some(reports(Event.Toggled({ id, shift: shiftKey }))),
               }
             : { Escape: leaves, F2: leaves };
-        const typing = typeahead && holds && !altKey && !ctrlKey && (key === ' ' ? Typeahead.isTyping(state.typed) : key.length === 1);
+        const typing = typeahead && holds && !altKey && !ctrlKey && (key === ' ' ? Typeahead.isTyping(state.typed) : printable.test(key));
         const goesOn = () => Option.orElse(stride(node, state, event, args, state.sought ?? id), () => Option.map(move(node, row, event, wrap), goes));
         const acts = () =>
             (holds && focused.matches('button, summary, a[href], input') && key !== 'F2' ? Option.none() : Record.get(own, key)).pipe(
@@ -218,6 +227,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
             draw: ({ to, stop }, before, { current }) => {
                 const target = to === before.to ? undefined : to;
                 node.setAttribute(area, '');
+                node.setAttribute('tabindex', node.getAttribute('tabindex') ?? '-1');
                 target?.focus({ preventScroll: true });
                 target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
                 place(node, stop ?? current);

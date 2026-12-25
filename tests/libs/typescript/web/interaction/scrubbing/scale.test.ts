@@ -30,6 +30,15 @@ describe('step', () => {
         assert.strictEqual(opacity.advance(value, steps), next);
     });
 
+    it.each([
+        { value: 1.2e-10, direction: 1, stop: 1e-10 },
+        { value: 1.5e-10, direction: 1, stop: 2e-10 },
+        { value: 1.5e-10, direction: -1, stop: 1e-10 },
+        { value: 1.8e-10, direction: -1, stop: 2e-10 },
+    ])('of a tenth of a billionth rests from $value towards $direction at $stop', ({ value, direction, stop }) => {
+        assert.strictEqual(NumericScale.make({ minimum: 0, maximum: 1e-9, step: 1e-10 }).nearest(value, direction), stop);
+    });
+
     it('keeps digits as small as its step', () => {
         assert.strictEqual(fine.advance(2e-7, 1), 3e-7);
     });

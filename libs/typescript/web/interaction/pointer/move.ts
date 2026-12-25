@@ -5,8 +5,6 @@ import { track } from '#/track';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const clickDelay = 50;
-
 const slop = 8;
 
 const touchActions = { inline: 'pan-y', block: 'pan-x', both: 'none' };
@@ -68,9 +66,11 @@ const stop = (press: Press, reason: 'interrupted' | 'blur' | 'disabled') => ({ s
 
 const refuse = (press: Press) => ('down' in press ? { state: press, take: true } : undefined);
 
-const follows = (press: Press, { timeStamp }: globalThis.Event) => Press.$is('Released')(press) && timeStamp - press.last.timeStamp < clickDelay;
+const followsRelease = ({ button }: PointerEvent, event: MouseEvent): boolean => event.button === button && (event.type === 'contextmenu' || event.detail > 0);
 
-const click = (press: Press, event: globalThis.Event) => (Press.$is('Released')(press) ? { state: Press.Idle({ last: press.last, over: false }), take: follows(press, event) } : undefined);
+const follow = (press: Press, event: MouseEvent) => (Press.$is('Released')(press) && followsRelease(press.last, event) ? { state: press, take: true } : undefined);
+
+const settle = (press: Press) => (Press.$is('Released')(press) ? { state: Press.Idle({ last: press.last, over: false }) } : undefined);
 
 const interrupt = (press: Press, event: PointerEvent) => (owns(press, event) ? stop(press, 'interrupted') : undefined);
 
@@ -112,16 +112,16 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
                 [
                     node.ownerDocument,
                     {
-                        pointerdown: interrupt,
+                        pointerdown: (press, event) => settle(press) ?? interrupt(press, event),
                         pointercancel: interrupt,
                         pointermove: (press, event, now) => (owns(press, event) ? drag(node, press, event, now) : hovers(node, press, event, now)),
                         pointerup: (press, event) => (owns(press, event) ? { state: Press.$is('Down')(press) ? idle : Press.Released({ last: event }), emit: Press.$is('Moving')(press) ? [Event.Ended(dragged(node, press.down, event))] : [] } : undefined),
                         keydown: (press, { key }) => (Press.$is('Moving')(press) && key === 'Escape' ? { state: Press.Escaped(press), emit: [Event.Cancelled({ reason: 'escape' })], take: true } : undefined),
                         dragstart: refuse,
                         selectstart: refuse,
-                        contextmenu: (press, event, now) => (('down' in press && (press.down.button === 2 || waits(press.down, now))) || follows(press, event) ? { state: press, take: true } : undefined),
-                        click,
-                        auxclick: click,
+                        contextmenu: (press, event, now) => ('down' in press && (press.down.button === 2 || waits(press.down, now)) ? { state: press, take: true } : follow(press, event)),
+                        click: follow,
+                        auxclick: follow,
                     },
                     { capture: true },
                 ],
@@ -144,7 +144,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
         changes,
     ).pipe(Stream.ensuring(Effect.sync(() => node.style.removeProperty('touch-action'))));
 
-const Move = Object.assign(Mount.makeStream('Move', { args: Args }, stream), { Args, Event, stream });
+const Move = Object.assign(Mount.makeStream('Move', { args: Args }, stream), { Args, Event, stream, followsRelease });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

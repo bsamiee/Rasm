@@ -150,6 +150,33 @@ it.live(
 );
 
 it.live(
+    'opens no menu over a drag where the system asks for it at the release, and leaves the next press its menu',
+    Effect.fnUntraced(function* () {
+        const { at, point, reads } = yield* open(MoveCases.right);
+        const asks = () => board.element().dispatchEvent(new PointerEvent('contextmenu', { button: 2, bubbles: true, cancelable: true }));
+        yield* point({ ...at(100, 50), keys: '[MouseRight>]' }, at(130, 60), { keys: '[/MouseRight]' });
+        yield* reads('Reports', 'from 100,50 | by 30,10 | to 30,10');
+        assert.isFalse(asks());
+        yield* point({ coords: { x: 700, y: 600 }, keys: '[MouseLeft]' });
+
+        assert.isTrue(asks());
+    }),
+);
+
+it.live(
+    'leaves a click made by key after a drag to the page',
+    Effect.fnUntraced(function* () {
+        const { at, clicked, keys, point } = yield* open(MoveCases.press);
+        yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(140, 50), { keys: '[/MouseLeft]' });
+        yield* clicked(0);
+        page.getByRole('button', { name: 'Rotate sheet' }).element().focus();
+        yield* keys('{Enter}');
+
+        yield* clicked(1);
+    }),
+);
+
+it.live(
     'reports nothing and lets the page scroll by touch while disabled',
     Effect.fnUntraced(function* () {
         const { at, clicked, point, reads } = yield* open(MoveCases.disabled);

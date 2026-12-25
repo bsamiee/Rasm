@@ -9,7 +9,7 @@ import { withLatest } from '#/with-latest';
 
 const settle = Duration.millis(100);
 
-const arrows: Record.ReadonlyRecord<string, readonly [steps: number, along?: 'text']> = { ArrowRight: [1, 'text'], ArrowLeft: [-1, 'text'], ArrowUp: [1], ArrowDown: [-1], PageUp: [10], PageDown: [-10] };
+const strides: Record.ReadonlyRecord<string, readonly [sign: 1 | -1, by: 'step' | 'text' | 'page']> = { ArrowRight: [1, 'text'], ArrowLeft: [-1, 'text'], ArrowUp: [1, 'step'], ArrowDown: [-1, 'step'], PageUp: [1, 'page'], PageDown: [-1, 'page'] };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -63,10 +63,10 @@ const drag = (edit: Edit, along: number, rate: number, { value, scale }: typeof 
 
 const press = (node: Element, turn: Turn, { key, shiftKey, altKey }: KeyboardEvent, args: typeof Args.Type) => {
     const { scale, value } = args;
-    const sign = node.matches(':dir(rtl)') ? -1 : 1;
+    const units = { step: 1, text: node.matches(':dir(rtl)') ? -1 : 1, page: rateOf(args, { shift: true, alt: false }) };
     const from = latest(turn.sent, value);
-    return Record.get(arrows, key).pipe(
-        Option.map(([steps, along]) => scale.advance(from, steps * (along === undefined ? 1 : sign) * rateOf(args, { shift: shiftKey, alt: altKey }))),
+    return Record.get(strides, key).pipe(
+        Option.map(([sign, by]) => scale.advance(from, sign * units[by] * rateOf(args, { shift: shiftKey, alt: altKey }))),
         Option.orElse(() => Option.flatMap(Record.get<string, number | undefined>({ Home: scale.minimum, End: scale.maximum }, key), Option.fromUndefinedOr)),
         Option.map((next) => ({ state: { ...turn, sent: pending(turn.sent, value, next) }, emit: next === from ? [] : [Event.Changed({ value: next }), Event.Committed({ value: next, from })], take: true, after: settle })),
         Option.getOrUndefined,
