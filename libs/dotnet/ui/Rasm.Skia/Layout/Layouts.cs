@@ -115,7 +115,7 @@ internal static partial class Layouts {
 
         LayoutPass descendants = node is View.Plotted && pass.Mirrors ? pass with { Mirrors = false } : pass;
         return (reusable.Filter(kept => ActionallySame(kept.View, node) && kept.View.Equals(node))
-            || reusable.Filter(kept => VisuallySame(kept.View, node)).Bind(Rebind)).IfNone(Build);
+            || reusable.Filter(kept => VisuallySame(kept.View, node)).Bind(Rebind)).IfNone(() => Build([]));
 
         SKSize Provisional() {
             SKSize available = prior.Filter(kept => !changed && ReferenceEquals(kept.View, node)).Map(static kept => kept.Offer)
@@ -134,14 +134,17 @@ internal static partial class Layouts {
                 View.List or View.Overflowing or View.Component => None,
                 View.Flex or View.Grid or View.Scroll or View.Layers or View.Fitted or View.Opening or View.Plotted => FixedMembers(node).Strict() switch {
                     var segments when segments.Count != kept.Members.Count => None,
-                    var segments => Some(segments.Zip(kept.Members)
-                            .Map(pair => Built(descendants, kept.Inner, path.Add(pair.First.Segment), pair.First.View, Some(pair.Second))).Strict())
-                        .Filter(members => members.Zip(kept.Members).ForAll(static pair => pair.First.SameStructure(pair.Second)))
-                        .Map(members => (kept.WithMembers(members) with { View = node }).Cornered()),
+                    var segments => segments.Zip(kept.Members).Map(pair => (pair.First.View, At: path.Add(pair.First.Segment), Member: pair.Second))
+                        .Map(held => Built(descendants, kept.Inner, held.At, held.View, pass.Prior.Find(held.At) || Some(held.Member).Filter(member => member.Path == held.At)))
+                        .Strict() switch {
+                            var members when members.Zip(kept.Members).ForAll(static pair => pair.First.SameStructure(pair.Second))
+                                => (kept.WithMembers(members) with { View = node }).Cornered(),
+                            var members => Build(members),
+                        },
                 },
             };
 
-        LayoutNode Build() {
+        LayoutNode Build(Seq<LayoutNode> rebound) {
             Cascade inner = cascade.Entered(node with { Style = node.Style with { States = node.Style.States.Union(live) } });
             LayoutNode shell = node.Written.Match(
                 Some: text => {
@@ -188,7 +191,8 @@ internal static partial class Layouts {
                 View.Flex or View.Grid or View.Scroll or View.Layers or View.Fitted or View.Opening or View.Plotted
                     or View.Mark or View.Text or View.Glyph or View.Image or View.Native => FixedMembers(node),
             }).Map(member => (Member: member, At: path.Add(member.Segment)))
-                .Map(held => (Layout: Built(nearby, inner, held.At, held.Member.View, pass.Prior.Find(held.At) || earlier.Find(held.At)), held.Member.Ordinal))
+                .Map((held, index) => (Layout: rebound.At(index)
+                    .IfNone(() => Built(nearby, inner, held.At, held.Member.View, pass.Prior.Find(held.At) || earlier.Find(held.At))), held.Member.Ordinal))
                 .Strict();
             Seq<LayoutNode> members = built.Map(static member => member.Layout).Strict();
             LayoutNode layout = shell with {
