@@ -5,9 +5,8 @@ import { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
-import { Array, Deferred, Effect, Fiber, Layer, Option, Ref, Schema, Stream, Struct } from 'effect';
+import { Array, Deferred, Duration, Effect, Fiber, Layer, Option, Ref, Schema, Stream, Struct } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
-import { TestClock } from 'effect/testing';
 import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -172,18 +171,17 @@ it.effect.each([
     }),
 );
 
-it.effect('reports a quit unanswered within the wait given as failed, the application still running', () =>
+it.effect.each([
+    { given: { wait: 120_000 }, handed: { within: Duration.minutes(2) } },
+    { given: {}, handed: {} },
+])('hands the server the wait of a close and reports an application left running, given $given', ({ given, handed }) =>
     Effect.gen(function* () {
-        const asked = yield* Deferred.make<void>();
-        const { call } = yield* open({ client: { quit: () => asked.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Effect.never)) } });
+        const asked = yield* Ref.make<readonly unknown[]>([]);
+        const { call } = yield* open({ client: { quit: (request) => Ref.update(asked, Array.append<unknown>(request)).pipe(Effect.as({ state: instance.state })) } });
         yield* call('applications', { action: 'open', application: instance.instance });
-        const closing = yield* Effect.forkChild(call('applications', { action: 'close', wait: 5000 }));
-        yield* Deferred.await(asked);
-        yield* TestClock.adjust('4999 millis');
-        assertUndefined(closing.pollUnsafe());
-        yield* TestClock.adjust('1 millis');
-        const { quit } = yield* Fiber.join(closing).pipe(Effect.flatMap(({ value }) => decodeQuit(value)));
-        assert.deepStrictEqual(quit, [{ instance: { state: { _tag: 'running' } }, outcome: { $error: { name: 'TimeoutError', message: 'quit unanswered in 5s' } } }]);
+        const { value } = yield* call('applications', { action: 'close', ...given });
+        assert.deepStrictEqual(yield* Ref.get(asked), [{ instance: instance.instance, mode: 'asking', ...handed }]);
+        assert.deepStrictEqual((yield* decodeQuit(value)).quit, [{ instance: { state: { _tag: 'running' } }, outcome: {} }]);
     }),
 );
 
