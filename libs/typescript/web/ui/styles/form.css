@@ -1,9 +1,9 @@
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
-    :is([data-field], [data-error-summary], [data-error-summary-list]) { display: grid; gap: var(--space-3xs); }
-
     [data-field] {
+        display: grid;
+        gap: var(--space-3xs);
         min-inline-size: 0;
 
         &[data-invalid] { padding-inline-start: var(--space-xs); border-inline-start: calc(var(--focus-ring) * 2) solid var(--color-danger-border); }
@@ -13,13 +13,9 @@
 
     [data-field-description] { color: var(--color-muted); }
 
-    :is([data-field-error], [data-error-summary-action]) { color: var(--color-danger-text); }
+    [data-field-error] { color: var(--color-danger-text); }
 
     [data-field-control] { inline-size: 100%; padding-block: var(--space-2xs); padding-inline: var(--space-xs); background: var(--color-canvas); border: 1px solid var(--color-neutral-border); border-radius: var(--radius-control); }
 
-    :is([data-field-control][data-invalid], [data-error-summary]) { background: var(--color-danger-tint); border: 1px solid var(--color-danger-border); border-radius: var(--radius-control); }
-
-    [data-error-summary] { padding: var(--space-xs); }
-
-    [data-error-summary-action] { text-align: start; text-decoration: underline; }
+    [data-field-control][data-invalid] { background: var(--color-danger-tint); border: 1px solid var(--color-danger-border); border-radius: var(--radius-control); }
 }

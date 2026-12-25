@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
+import { InputErrorSummary } from '@rasm/web-ui/input/error-summary';
 import { Effect, Option, Result, Schema } from 'effect';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { TestHost } from 'effect/ui/testing';
@@ -12,18 +12,18 @@ const { issue } = Schema.decodeResult(form, { errors: 'all' })({ contact: { emai
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('preserves nested object and array locations rather than addressing errors by flattened names', () => {
-    assert.deepStrictEqual(ErrorSummary.lines(issue), [
+    assert.deepStrictEqual(InputErrorSummary.lines(issue), [
         { path: ['contact', 'email'], message: 'Expected email contains @' },
         { path: ['guests', 1, 'age'], message: 'Expected adult age' },
     ]);
-    assert.deepStrictEqual(ErrorSummary.at(issue, ['guests', 1, 'age']), ['Expected adult age']);
-    assert.deepStrictEqual(ErrorSummary.at(issue, ['guests', '1', 'age']), []);
+    assert.deepStrictEqual(InputErrorSummary.at(issue, ['guests', 1, 'age']), ['Expected adult age']);
+    assert.deepStrictEqual(InputErrorSummary.at(issue, ['guests', '1', 'age']), []);
 });
 
 it.effect(
     'focuses a displayed validation summary and emits the exact selected error path',
     Effect.fnUntraced(function* () {
-        const play = yield* HtmlPlay.make(ErrorSummary, { issue: Option.some(issue), heading: 'Correct your reservation' });
+        const play = yield* HtmlPlay.make(InputErrorSummary, { issue: Option.some(issue), heading: 'Correct your reservation' });
         const alert = HtmlLocator.role('alert');
         yield* play.expect(alert).toBeFocused();
         yield* play.expect(HtmlLocator.role('heading', { name: 'Correct your reservation' })).toExist();

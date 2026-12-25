@@ -2,19 +2,20 @@ import { translate } from '@rasm/intl/translate';
 import { Array, Equal, Function, Option, Predicate, Schema, SchemaIssue, Struct } from 'effect';
 import { Component, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
-import { Button } from 'effect/ui/kit';
-import { FormField } from '#/form/field';
+import { decorate } from '#/decorate';
 import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const Root = Html.ref('ErrorSummary', 'div');
+const Root = Html.ref('InputErrorSummary', 'div');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ErrorSummaryMessage = UiSchema.TaggedEnum({ Shown: {}, Selected: { path: FormField.Path } });
+const Path = Schema.Array(Schema.PropertyKey);
 
-const ErrorSummaryEvents = UiSchema.TaggedEnum({ Selected: { path: FormField.Path } });
+const Message = UiSchema.TaggedEnum({ Shown: {}, Selected: { path: Path } });
+
+const Events = UiSchema.TaggedEnum({ Selected: { path: Path } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,34 +31,32 @@ const lines = Function.memoize((issue: SchemaIssue.Issue): readonly { readonly p
     Array.dedupe(formatter(issue).issues.map(({ path = [], message }) => ({ path: path.map((segment) => (Predicate.hasProperty(segment, 'key') ? segment.key : segment)), message }))),
 );
 
-const ErrorSummary = Object.assign(
+const InputErrorSummary = Object.assign(
     Html.component({
-        name: 'ErrorSummary',
+        name: 'InputErrorSummary',
         props: Schema.Struct({ issue: Schema.Option(Schema.declare(SchemaIssue.isIssue, { expected: 'SchemaIssue' })), heading: Schema.optional(Schema.String) }),
         model: Schema.Null,
-        message: ErrorSummaryMessage,
-        events: ErrorSummaryEvents,
+        message: Message,
+        events: Events,
         reads: { locale: { provider: LocaleProvider, optional: true } },
     }).make({
         init: ($) => Option.match($.props.issue, { onNone: () => null, onSome: () => $.set(null).run(HtmlCommand.focus(Root, () => Component.noop)) }),
-        update: { Shown: ($) => $.run(HtmlCommand.focus(Root, () => Component.noop)), Selected: ($, { path }) => $.emit(ErrorSummaryEvents.Selected({ path })) },
-        onPropsChange: (props, previous) => (Option.isSome(props.issue) && !Equal.equals(props.issue, previous.issue) ? ErrorSummaryMessage.Shown() : undefined),
+        update: { Shown: ($) => $.run(HtmlCommand.focus(Root, () => Component.noop)), Selected: ($, { path }) => $.emit(Events.Selected({ path })) },
+        onPropsChange: (props, previous) => (Option.isSome(props.issue) && !Equal.equals(props.issue, previous.issue) ? Message.Shown() : undefined),
         view: (h) => {
             const messages = texts(h.reads.locale);
-            return h.div
+            return decorate(h.div, 'card', { tone: 'danger', variant: 'soft' })
                 .ref(Root)
-                .attrs({ 'data-error-summary': '', role: 'alert', tabindex: '-1', hidden: Option.match(h.props.issue, { onNone: () => '', onSome: () => undefined }) })
+                .attrs({ role: 'alert', tabindex: '-1', hidden: Option.match(h.props.issue, { onNone: () => '', onSome: () => undefined }) })
                 .children(
                     Option.map(h.props.issue, (issue) => [
-                        h.h2.attr('data-error-summary-heading', '').children(h.props.heading ?? messages.problem),
-                        h.ul.attr('data-error-summary-list', '').children(
+                        h.h2(h.props.heading ?? messages.problem),
+                        decorate(h.ul, 'stack', { gap: '2xs' }).children(
                             lines(issue).map(({ path, message }, index) => {
                                 const segments = path.map((segment) => globalThis.String(segment));
                                 const text = Array.isReadonlyArrayNonEmpty(segments) ? messages.issue({ path: segments.join(messages.pathSeparator), message }) : message;
                                 return h.li.key(`${segments.join('.')}:${index}`).children(
-                                    Button(h, { onPress: ErrorSummaryMessage.Selected({ path }) })
-                                        .attr('data-error-summary-action', '')
-                                        .children(text),
+                                    decorate(h.button.attr('type', 'button').on('click', Message.Selected({ path })), 'button', { variant: 'ghost', tone: 'danger' }).children(text),
                                 );
                             }),
                         ),
@@ -76,4 +75,4 @@ const ErrorSummary = Object.assign(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ErrorSummary };
+export { InputErrorSummary };

@@ -1,5 +1,5 @@
 import { Session } from '@rasm/web-hosting/auth/session';
-import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
+import { InputErrorSummary } from '@rasm/web-ui/input/error-summary';
 import { InputText } from '@rasm/web-ui/input/text';
 import type { Localized } from '@rasm/web-ui/localization';
 import { Option, Record, type SchemaIssue } from 'effect';
@@ -38,7 +38,7 @@ const Profile = <Msg>(
     return [
         ...Record.collect(profileFields, (name, row) => {
             const path = [name];
-            return InputText(h, { key: `profile-${name}`, ...row, name, path, value: portfolio[name] ?? '', errors: Option.match(issue, { onNone: () => [], onSome: (current) => ErrorSummary.at(current, path) }), onUpdate: (value) => onField(name, value) });
+            return InputText(h, { key: `profile-${name}`, ...row, name, path, value: portfolio[name] ?? '', errors: Option.match(issue, { onNone: () => [], onSome: (current) => InputErrorSummary.at(current, path) }), onUpdate: (value) => onField(name, value) });
         }),
         h.h3.ref(heroHeadingRef).attr('tabindex', '-1').children('Hero'),
         portfolio.hero === undefined
