@@ -1,14 +1,14 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Raster } from '@rasm/pdf/content/raster';
 import { TextLayout } from '@rasm/pdf/content/text-layout';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Box } from '@rasm/vector/primitives/box';
 import { Quad } from '@rasm/vector/primitives/quad';
 import { Array, Effect, Option, Schema, Stream } from 'effect';
 import { pageTexts } from '#/page-texts';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -20,7 +20,7 @@ const line = (...words: Array.NonEmptyReadonlyArray<string>) => Recognition.Line
 const placed = (resolution: number, ...words: Array.NonEmptyReadonlyArray<{ readonly text: string; readonly box: Box }>) =>
     recognitionOf(resolution, [Recognition.Block.cases.Paragraph.make({ lines: [Recognition.Line.make({ confidence: 1, words: Array.map(words, ({ text, box }) => Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(box) })) })] })]);
 
-const layout = (document: Document) => Effect.flatMap(document.page(0), (page) => TextLayout.of(page));
+const layout = (document: PdfDocument) => Effect.flatMap(document.page(0), (page) => TextLayout.of(page));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -66,8 +66,8 @@ describe('searchable text layer', () => {
             const read = placed(144, { text: 'Scanned', box: Box.make({ x: 60, y: 260, width: 200, height: 40 }) }, { text: 'page', box: Box.make({ x: 300, y: 260, width: 120, height: 40 }) });
             const recognition = recognitionOf(144, read.blocks, { x: 20, y: 40 });
             const words = yield* Effect.flatMap(document.page(0), (page) => recognition.write(page));
-            const saved = yield* Effect.flatMap(document.save(), (bytes) => Document.open(bytes));
-            yield* qpdf(document);
+            const saved = yield* Effect.flatMap(document.save(), (bytes) => PdfDocument.open(bytes));
+            yield* readWithQpdf(document);
             const written = yield* layout(saved);
             const { data } = yield* Effect.flatMap(saved.page(0), (page) => Raster.render(page, { resolution: 72 }));
             assert.deepStrictEqual([words, written.text], [2, 'Scanned page\n\n']);
@@ -84,7 +84,7 @@ describe('searchable text layer', () => {
             const write = (index: number, recognition: Recognition) => Effect.flatMap(document.page(index), (page) => recognition.write(page));
             yield* write(0, placed(72, { text: glyphs, box: Box.make({ x: 20, y: 40, width: 560, height: 14 }) }));
             yield* write(1, placed(72, { text: '\u{100}\u{1F601}', box: Box.make({ x: 20, y: 80, width: 120, height: 14 }) }));
-            const read = yield* qpdf(document);
+            const read = yield* readWithQpdf(document);
             const fonts = [0, 1].map((page) => [0, 1, 2].map((font) => read('pages', page, 'object', '/Resources', '/Font', `/Font${font}`, '/LastChar')));
             assert.deepStrictEqual(fonts, [
                 [255, 4, undefined],
@@ -106,8 +106,8 @@ describe('searchable text layer', () => {
     );
 
     it.effect.each([
-        { name: 'pages without text', selected: {}, expected: [{ page: 1, words: 1 }] },
-        { name: 'the pages asked for', selected: { pages: [0] }, expected: [{ page: 0, words: 1 }] },
+        { name: 'pages without text', selected: {}, expected: [{ page: 1, wordCount: 1 }] },
+        { name: 'the pages asked for', selected: { pages: [0] }, expected: [{ page: 0, wordCount: 1 }] },
     ])(
         'recognizes $name',
         Effect.fnUntraced(function* ({ selected, expected }) {

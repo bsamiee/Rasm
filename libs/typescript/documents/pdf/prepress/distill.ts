@@ -1,6 +1,6 @@
 import { Array, Effect, Option, Record, Schema, String, Struct } from 'effect';
 import type { Standard } from '#/conformance/standard';
-import { Document } from '#/document';
+import { PdfDocument } from '#/document';
 import { Ghostscript } from '#/engines/ghostscript';
 import { PdfError } from '#/errors';
 import { Metadata } from '#/interchange/metadata';
@@ -73,9 +73,9 @@ const parameters = ({ preset, version, colorConversion, processColorModel, viola
     });
 
 const distill = Object.assign(
-    Effect.fn('distill')(function* (source: Document | { readonly postScript: Uint8Array }, options: typeof Options.Type = {}) {
+    Effect.fn('distill')(function* (source: PdfDocument | { readonly postScript: Uint8Array }, options: typeof Options.Type = {}) {
         const decoded = yield* decodeOptions(options).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'distilling options')));
-        const input = yield* source instanceof Document
+        const input = yield* source instanceof PdfDocument
             ? source.use('structure tags', (pdf) => !pdf.getTrailer().get('Root', 'StructTreeRoot').isNull() || pdf.getTrailer().get('Root', 'MarkInfo', 'Marked').asBoolean()).pipe(Effect.flatMap((tagged) => (tagged ? PdfError.of({ _tag: 'Unsupported', engine: 'ghostscript' }, 'tagged document') : source.decrypted)))
             : Effect.succeed(source.postScript);
         const { output } = decoded;
@@ -83,8 +83,8 @@ const distill = Object.assign(
         const definition = output === undefined || output instanceof Uint8Array ? {} : TARGETS[output.standard].definition;
         const profile = output instanceof Uint8Array ? output : output?.profile;
         const { files } = yield* Ghostscript.run({ device: 'pdfwrite', input, output: 'distilled.pdf', parameters: { ...parameters(decoded), ...definition, ...(profile !== undefined && { OutputICCProfile: { file: profile } }) } });
-        const written = yield* Effect.fromOption(Array.head(Record.values(files)), () => PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, 'distilled document'));
-        const document = yield* Document.open(written);
+        const written = yield* Effect.fromOption(Array.head(Record.values(files)), () => PdfError.of({ _tag: 'Failed', engine: 'ghostscript' }, 'distilled document'));
+        const document = yield* PdfDocument.open(written);
         yield* Effect.forEach(
             intent,
             Effect.fnUntraced(function* ({ standard, profile: bytes, identifier, condition, registry, info }) {

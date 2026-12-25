@@ -58,7 +58,7 @@ const PdfObject = {
     names: (array: PDFObject): readonly string[] => elements(array).map((item) => item.asName()),
     present,
     text: (value: PDFObject): Option.Option<string> => Option.liftPredicate(value, (held) => held.isString()).pipe(Option.map((held) => held.asString())),
-    named: (value: PDFObject): Option.Option<string> => Option.liftPredicate(value, (held) => held.isName()).pipe(Option.map((held) => held.asName())),
+    name: (value: PDFObject): Option.Option<string> => Option.liftPredicate(value, (held) => held.isName()).pipe(Option.map((held) => held.asName())),
     isSame: (left: PDFObject, right: PDFObject): boolean => left.isIndirect() && right.isIndirect() && left.asIndirect() === right.asIndirect(),
     dictionary: (owner: PDFObject, key: string): PDFObject =>
         Option.getOrElse(

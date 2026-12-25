@@ -9,7 +9,7 @@ import { Quad } from '@rasm/vector/primitives/quad';
 import { Array, Effect, Equivalence, Filter, Function, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { inReadingOrder } from '#/content/reading-order';
-import type { Document } from '#/document';
+import type { PdfDocument } from '#/document';
 import { Mupdf } from '#/engines/mupdf';
 import { PdfError } from '#/errors';
 import { Role } from '#/interchange/role';
@@ -42,11 +42,11 @@ const Justification = Schema.Literals(['Unknown', 'Left', 'Center', 'Right', 'Fu
 
 const Run = Schema.Struct({ text: Schema.String, direction: TextDirection, font: Schema.Struct({ name: Schema.String, size: Schema.Finite }), color: Color, bounds: Box, characters: Schema.NonEmptyArray(Character) });
 
-const Line = Schema.Struct({ text: Schema.String, bounds: Box, writing: Writing, baseline: Point, joined: Schema.Boolean, runs: Schema.Array(Run) });
+const Line = Schema.Struct({ text: Schema.String, bounds: Box, writingMode: Writing, baseline: Point, joined: Schema.Boolean, runs: Schema.Array(Run) });
 
 const Structure = Schema.Array(Schema.Struct({ index: Schema.Int, bounds: Box, role: Schema.Option(Schema.Struct({ name: Schema.String, type: Role })) }));
 
-const Boundary = Schema.Struct({ position: Schema.Finite, uncertainty: Schema.Finite });
+const GridPosition = Schema.Struct({ position: Schema.Finite, uncertainty: Schema.Finite });
 
 const Extent = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
@@ -56,7 +56,7 @@ const Block = Schema.TaggedUnion({
     Text: { bounds: Box, justification: Justification, lines: Schema.Array(Line), structure: Structure },
     Image: { bounds: Box, structure: Structure },
     Vector: { bounds: Box, stroked: Schema.Boolean, rectangle: Schema.Boolean, continues: Schema.Boolean, highlight: Schema.Boolean, strikeout: Schema.Boolean, underline: Schema.Boolean, color: Color, structure: Structure },
-    Table: { bounds: Box, columns: Schema.NonEmptyArray(Boundary), rows: Schema.NonEmptyArray(Boundary), cells: Schema.Array(Cell), structure: Structure },
+    Table: { bounds: Box, columns: Schema.NonEmptyArray(GridPosition), rows: Schema.NonEmptyArray(GridPosition), cells: Schema.Array(Cell), structure: Structure },
 });
 
 const Extraction = Schema.Struct({
@@ -125,12 +125,12 @@ class TextLayout extends Schema.Class<TextLayout, { readonly brand: unique symbo
         });
     });
 
-    static readonly search = (document: Document, query: string | RegExp, { pages, ...options }: typeof SearchOptions.Type = {}): Stream.Stream<{ readonly page: number; readonly quads: Array.NonEmptyReadonlyArray<Quad> }, PdfError> => {
+    static readonly search = (document: PdfDocument, query: string | RegExp, { pages, ...options }: typeof SearchOptions.Type = {}): Stream.Stream<{ readonly page: number; readonly quads: Array.NonEmptyReadonlyArray<Quad> }, PdfError> => {
         const find = finder(query, options);
         return document.pages((page) => Effect.map(TextLayout.of(page, options), ({ blocks }) => find(blocks).map((quads) => ({ page: page.index, quads }))), pages).pipe(Stream.flattenIterable);
     };
 
-    static readonly write = Effect.fn('TextLayout.write')((document: Document, format: 'html' | 'xhtml' | 'text' | 'csv', { pages = document.indices, ...extraction }: typeof Extraction.Type & { readonly pages?: readonly number[] } = {}) =>
+    static readonly write = Effect.fn('TextLayout.write')((document: PdfDocument, format: 'html' | 'xhtml' | 'text' | 'csv', { pages = document.indices, ...extraction }: typeof Extraction.Type & { readonly pages?: readonly number[] } = {}) =>
         document.use(`${format} writer`, (pdf, library, own) =>
             Mupdf.write(
                 format,
@@ -327,7 +327,7 @@ const lineOf = ({ bbox, wmode, dir, flags, children }: typeof EngineLine.Type, d
     return {
         text: logical.map(Struct.get('c')).join(''),
         bounds: bbox,
-        writing: wmode,
+        writingMode: wmode,
         baseline: dir,
         joined: (flags & JOINED) !== 0,
         runs: groups.map((group) => {
@@ -349,7 +349,7 @@ const entry = ({ idx, bbox, raw, std }: EngineStruct): (typeof Structure.Type)[n
 
 const structured = (role: Role) => Filter.fromPredicate((node: EngineNode): node is EngineStruct => node._tag === 'struct' && Option.contains(node.std, role));
 
-const nearest = (boundaries: Array.NonEmptyReadonlyArray<typeof Boundary.Type>, position: number): number =>
+const nearest = (boundaries: Array.NonEmptyReadonlyArray<typeof GridPosition.Type>, position: number): number =>
     Array.min(
         Array.map(boundaries, (boundary, index) => ({ index, distance: Math.abs(boundary.position - position) })),
         Order.mapInput(Order.Number, Struct.get('distance')),

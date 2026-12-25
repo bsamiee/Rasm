@@ -1,8 +1,8 @@
 import { Array, ByteSize, DateTime, Effect, Option, Record, Schema, Struct } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { MIMEType } from 'whatwg-mimetype';
-import type { Document } from '#/document';
-import { PdfObject } from '#/engines/pdf-object';
+import type { PdfDocument } from '#/document';
+import { PdfObject } from '#/engines/object';
 import { PdfError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -13,17 +13,17 @@ const VIEWS = { Details: 'D', Tile: 'T', Hidden: 'H' } as const;
 
 const Relationship = Schema.Literals(['Source', 'Data', 'Alternative', 'Supplement', 'EncryptedPayload', 'FormData', 'Schema', 'Unspecified']);
 
-const Described = { name: Schema.String, media: Schema.instanceOf(MIMEType), created: Schema.optionalKey(Schema.DateTimeUtc), modified: Schema.optionalKey(Schema.DateTimeUtc), description: Schema.optionalKey(Schema.String), relationship: Schema.optionalKey(Relationship) };
+const Described = { name: Schema.String, mime: Schema.instanceOf(MIMEType), created: Schema.optionalKey(Schema.DateTimeUtc), modified: Schema.optionalKey(Schema.DateTimeUtc), description: Schema.optionalKey(Schema.String), relationship: Schema.optionalKey(Relationship) };
 
 const Source = Schema.Struct({ ...Described, bytes: Schema.Uint8Array, checksum: Schema.optionalKey(Schema.Boolean) });
 
 const Portfolio = Schema.Struct({ view: Schema.Literals(Struct.keys(VIEWS)), initial: Schema.optionalKey(Schema.String) });
 
-class Attachment extends Schema.Class<Attachment, { readonly brand: unique symbol }>('Attachment')({ ...Described, media: Schema.Option(Described.media), size: Schema.ByteSize }) {
+class Attachment extends Schema.Class<Attachment, { readonly brand: unique symbol }>('Attachment')({ ...Described, mime: Schema.Option(Described.mime), size: Schema.ByteSize }) {
     static readonly Source = Source;
     static readonly Portfolio = Portfolio;
 
-    static readonly list = Effect.fn('Attachment.list')((document: Document) =>
+    static readonly list = Effect.fn('Attachment.list')((document: PdfDocument) =>
         document.use('attachments', (pdf, _, own) =>
             Record.toEntries(pdf.getEmbeddedFiles()).flatMap(([name, specification]) =>
                 ['UF', 'F']
@@ -35,7 +35,7 @@ class Attachment extends Schema.Class<Attachment, { readonly brand: unique symbo
                         const size = stream.get('Params', 'Size');
                         return Attachment.make({
                             name,
-                            media: Option.fromNullOr(MIMEType.parse(mimetype)),
+                            mime: Option.fromNullOr(MIMEType.parse(mimetype)),
                             size: ByteSize.bytes(size.isNumber() ? size.asNumber() : own(stream.readStream()).getLength()),
                             ...(!stream.get('Params', 'CreationDate').isNull() && { created: DateTime.fromDateUnsafe(creationDate) }),
                             ...(!stream.get('Params', 'ModDate').isNull() && { modified: DateTime.fromDateUnsafe(modificationDate) }),
@@ -47,16 +47,16 @@ class Attachment extends Schema.Class<Attachment, { readonly brand: unique symbo
         ),
     );
 
-    static readonly read = Effect.fn('Attachment.read')((document: Document, name: string) =>
+    static readonly read = Effect.fn('Attachment.read')((document: PdfDocument, name: string) =>
         document
             .use(`attachment ${name}`, (pdf, _, own) => Option.flatMapNullishOr(Record.get(pdf.getEmbeddedFiles(), name), (specification) => pdf.getEmbeddedFileContents(specification)).pipe(Option.map((contents) => own(contents).asUint8Array().slice())))
             .pipe(Effect.flatMap(Effect.fromOption(() => PdfError.of({ _tag: 'Missing' }, `attachment ${name}`)))),
     );
 
-    static readonly add = Effect.fn('Attachment.add')((document: Document, { name, media, bytes, created = UNDATED, modified = UNDATED, description, relationship, checksum }: typeof Source.Type) =>
+    static readonly add = Effect.fn('Attachment.add')((document: PdfDocument, { name, mime, bytes, created = UNDATED, modified = UNDATED, description, relationship, checksum }: typeof Source.Type) =>
         document.use(`attachment ${name}`, (pdf) => {
             withdraw(pdf, name);
-            const specification = pdf.addEmbeddedFile(name, media.essence, bytes, DateTime.toDateUtc(created), DateTime.toDateUtc(modified), checksum);
+            const specification = pdf.addEmbeddedFile(name, mime.essence, bytes, DateTime.toDateUtc(created), DateTime.toDateUtc(modified), checksum);
             Array.fromNullishOr(description).forEach((text) => {
                 specification.put('Desc', pdf.newString(text));
             });
@@ -68,7 +68,7 @@ class Attachment extends Schema.Class<Attachment, { readonly brand: unique symbo
         }),
     );
 
-    static readonly remove = Effect.fn('Attachment.remove')((document: Document, name: string) =>
+    static readonly remove = Effect.fn('Attachment.remove')((document: PdfDocument, name: string) =>
         document
             .use(`attachment ${name}`, (pdf) => {
                 const [removed] = withdraw(pdf, name);
@@ -78,7 +78,7 @@ class Attachment extends Schema.Class<Attachment, { readonly brand: unique symbo
             .pipe(Effect.flatMap(Effect.fromOption(() => PdfError.of({ _tag: 'Missing' }, `attachment ${name}`))), Effect.asVoid),
     );
 
-    static readonly portfolio = Effect.fn('Attachment.portfolio')((document: Document) =>
+    static readonly portfolio = Effect.fn('Attachment.portfolio')((document: PdfDocument) =>
         document.use('portfolio', (pdf) =>
             Option.map(
                 Option.liftPredicate(pdf.getTrailer().get('Root', 'Collection'), (collection) => collection.isDictionary()),
@@ -87,7 +87,7 @@ class Attachment extends Schema.Class<Attachment, { readonly brand: unique symbo
         ),
     );
 
-    static readonly setPortfolio = Effect.fn('Attachment.setPortfolio')((document: Document, portfolio: Option.Option<typeof Portfolio.Type>) =>
+    static readonly setPortfolio = Effect.fn('Attachment.setPortfolio')((document: PdfDocument, portfolio: Option.Option<typeof Portfolio.Type>) =>
         document
             .use('portfolio', (pdf) => {
                 const catalog = pdf.getTrailer().get('Root');

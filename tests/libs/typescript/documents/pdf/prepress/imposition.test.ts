@@ -3,13 +3,13 @@ import { assertInstanceOf } from '@effect/vitest/utils';
 import { rgb } from '@libpdf/core';
 import { Raster } from '@rasm/pdf/content/raster';
 import { TextLayout } from '@rasm/pdf/content/text-layout';
-import type { Document } from '@rasm/pdf/document';
+import type { PdfDocument } from '@rasm/pdf/document';
 import type { PdfError } from '@rasm/pdf/errors';
 import { Imposition } from '@rasm/pdf/prepress/imposition';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Array, Effect, Number, Option, Record, Result, Schema, Stream } from 'effect';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -24,7 +24,7 @@ const LABELS = ['P1', 'P2', 'P3', 'P4', 'P5'] as const;
 
 const outcome = Result.match({ onFailure: ({ reason }: PdfError) => reason._tag, onSuccess: () => 'Accepted' });
 
-const corners = (document: Document) =>
+const corners = (document: PdfDocument) =>
     Stream.runCollect(
         document.pages((page) =>
             Effect.map(TextLayout.of(page), (layout) =>
@@ -85,7 +85,7 @@ describe('sheet imposition', () => {
             planned.order.flat().map((cell) => cell.turns),
             turns,
         );
-        assert.deepStrictEqual([planned.signatures, planned.perSignature, planned.blanks], [order.length, 2 * columns * rows, order.length * 2 * columns * rows - pages]);
+        assert.deepStrictEqual([planned.signatures, planned.pagesPerSignature, planned.blanks], [order.length, 2 * columns * rows, order.length * 2 * columns * rows - pages]);
     });
 
     it.for([
@@ -123,7 +123,7 @@ describe('sheet imposition', () => {
             const source = yield* samplePdf(...LABELS.map((label) => ({ width: 200, height: 300, lines: [label] })));
             const [{ P1: [origin] = [] } = {}] = yield* corners(source);
             const imposed = yield* Imposition.make({ sheet: { width: 400, height: 600 }, spacing: { bleed: 0, gutter: 0, margin: 0 }, scheme }).impose(source);
-            const read = yield* qpdf(imposed);
+            const read = yield* readWithQpdf(imposed);
             const placed = (yield* corners(imposed)).map(Record.map((found) => found.map(({ x, y }) => [Math.round(x - (origin?.x ?? 0)), Math.round(y - (origin?.y ?? 0))])));
             assert.deepStrictEqual<unknown>([placed, read('pages', 0, 'object', '/MediaBox')], [sheets, [0, 0, 400, 600]]);
         }),

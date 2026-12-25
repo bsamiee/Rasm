@@ -1,24 +1,24 @@
 import { assert, describe, it } from '@effect/vitest';
 import { OptionalContent } from '@rasm/pdf/content/optional-content';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { Annotation } from '@rasm/pdf/interactive/annotation';
 import { Box } from '@rasm/vector/primitives/box';
 import { Effect, Option, Struct } from 'effect';
 import { pageTexts } from '#/page-texts';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const visibility = Effect.fnUntraced(function* (document: Document) {
-    const saved = yield* Document.open(yield* document.save());
+const visibility = Effect.fnUntraced(function* (document: PdfDocument) {
+    const saved = yield* PdfDocument.open(yield* document.save());
     const { groups } = yield* OptionalContent.read(saved);
     return Object.fromEntries(groups.map(({ name, visible }) => [name, visible]));
 });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const layered = Effect.gen(function* () {
+const writeLayers = Effect.gen(function* () {
     const document = yield* samplePdf({});
     const watermark = yield* OptionalContent.create(document, { name: 'Watermark' });
     const guides = yield* OptionalContent.create(document, { name: 'Guides', visible: false, intents: ['Design', 'View'] });
@@ -31,8 +31,8 @@ describe('optional content', () => {
     it.effect(
         'writes new groups with their intents and first visibility',
         Effect.fnUntraced(function* () {
-            const { document } = yield* layered;
-            const read = yield* qpdf(document);
+            const { document } = yield* writeLayers;
+            const read = yield* readWithQpdf(document);
             assert.deepStrictEqual(
                 [0, 1].map((index) => read('trailer', '/Root', '/OCProperties', '/OCGs', index)),
                 [
@@ -47,7 +47,7 @@ describe('optional content', () => {
     it.effect(
         'saves the visibility set on a group',
         Effect.fnUntraced(function* () {
-            const document = yield* Document.open(yield* (yield* layered).document.save());
+            const document = yield* PdfDocument.open(yield* (yield* writeLayers).document.save());
             const { groups } = yield* OptionalContent.read(document);
             yield* Effect.forEach(groups, (group) => OptionalContent.show(document, group, !group.visible));
             assert.deepStrictEqual(yield* visibility(document), { Watermark: false, Guides: true });
@@ -64,7 +64,7 @@ describe('optional content', () => {
                     .get('Root')
                     .put('OCProperties', { OCGs: [draft, final], D: { OFF: [final] }, Configs: [{ OFF: [draft] }] });
             });
-            const opened = yield* Document.open(yield* document.save());
+            const opened = yield* PdfDocument.open(yield* document.save());
             const shown = yield* Effect.forEach([1, 0], (configuration) =>
                 OptionalContent.select(opened, configuration).pipe(
                     Effect.andThen(OptionalContent.read(opened)),
@@ -112,11 +112,11 @@ describe('optional content', () => {
     it.effect(
         'flattens a document into one without groups that shows what they hid',
         Effect.fnUntraced(function* () {
-            const { document, guides } = yield* layered;
-            yield* Annotation.stamp(document, [0], { content: Annotation.Content.cases.Text.make({ text: 'Guide', font: 'Helvetica', size: 24 }), placement: Box.make({ x: 72, y: 72, width: 200, height: 60 }), group: guides.object });
+            const { document, guides } = yield* writeLayers;
+            yield* Annotation.stamp(document, [0], { content: Annotation.StampContent.cases.Text.make({ text: 'Guide', font: 'Helvetica', size: 24 }), placement: Box.make({ x: 72, y: 72, width: 200, height: 60 }), group: guides.object });
             const hidden = yield* pageTexts(document);
             yield* OptionalContent.flatten(document);
-            assert.deepStrictEqual([hidden, yield* pageTexts(document), (yield* qpdf(document))('trailer', '/Root', '/OCProperties')], [[''], ['Guide'], undefined]);
+            assert.deepStrictEqual([hidden, yield* pageTexts(document), (yield* readWithQpdf(document))('trailer', '/Root', '/OCProperties')], [[''], ['Guide'], undefined]);
         }),
     );
 
@@ -143,7 +143,7 @@ describe('optional content', () => {
                     .get('Root')
                     .put('OCProperties', { OCGs: [english, french, legal], D: { Name: text('Default'), Creator: text('Publisher'), Order: [text('Heading'), languages, legal], Locked: [legal], RBGroups: [[english, french]] } });
             });
-            const { configurations, groups } = yield* Effect.flatMap(document.save(), (bytes) => Document.open(bytes)).pipe(Effect.flatMap(OptionalContent.read));
+            const { configurations, groups } = yield* Effect.flatMap(document.save(), (bytes) => PdfDocument.open(bytes)).pipe(Effect.flatMap(OptionalContent.read));
             const [english, french, legal] = groups;
             assert.deepStrictEqual(
                 groups.map(({ name, locked, radio }) => [name, locked, Option.getOrUndefined(radio)]),
@@ -160,7 +160,7 @@ describe('optional content', () => {
                     order: [
                         { _tag: 'Label', text: 'Heading' },
                         {
-                            _tag: 'Nested',
+                            _tag: 'Order',
                             label: Option.some('Languages'),
                             entries: [
                                 { _tag: 'Group', group: english },

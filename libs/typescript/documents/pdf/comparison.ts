@@ -4,7 +4,7 @@ import { Array, Data, Effect, Equivalence, Filter, Graph, type JsonPatch, Option
 import { PageInventory } from '#/content/page-inventory';
 import { Raster } from '#/content/raster';
 import { TextLayout } from '#/content/text-layout';
-import type { Document } from '#/document';
+import type { PdfDocument } from '#/document';
 import { PdfError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -17,7 +17,7 @@ const Change = Schema.TaggedUnion({ Inserted: { after: Passages }, Deleted: { be
 
 const Pages = { before: Schema.Natural, after: Schema.Natural };
 
-const PageDifference = Schema.TaggedUnion({ Compared: { ...Pages, mismatched: Schema.Natural, difference: Raster, regions: Schema.Array(Box) }, Resized: { ...Pages, sizes: Schema.Struct({ before: Box, after: Box }) } });
+const PageDifference = Schema.TaggedUnion({ Compared: { ...Pages, mismatchedPixels: Schema.Natural, difference: Raster, regions: Schema.Array(Box) }, Resized: { ...Pages, sizes: Schema.Struct({ before: Box, after: Box }) } });
 
 const PixelOptions = Schema.Struct({
     ...Struct.omit(Raster.Options.fields, ['transparent']),
@@ -27,20 +27,20 @@ const PixelOptions = Schema.Struct({
     pages: Schema.Tuple([Schema.Natural, Schema.Natural]).pipe(Schema.Array, Schema.optionalKey),
 });
 
-class Comparison extends Data.Class<{ readonly before: Document; readonly after: Document }> {
+class Comparison extends Data.Class<{ readonly before: PdfDocument; readonly after: PdfDocument }> {
     static readonly Change = Change;
     static readonly PageDifference = PageDifference;
     static readonly PixelOptions = PixelOptions;
 
     text({ maxEdits, ...options }: typeof TextLayout.SearchOptions.Type & { readonly maxEdits?: number } = {}): Effect.Effect<readonly (typeof Change.Type)[], PdfError> {
         const fold = TextLayout.fold(options);
-        const located = (document: Document): Effect.Effect<readonly Located[], PdfError> => Stream.runCollect(document.pages((page) => Effect.map(TextLayout.of(page, options), ({ words }) => words.map((word) => ({ page: page.index, word, key: fold(word.text) }))), options.pages)).pipe(Effect.map(Array.flatten));
+        const located = (document: PdfDocument): Effect.Effect<readonly Located[], PdfError> => Stream.runCollect(document.pages((page) => Effect.map(TextLayout.of(page, options), ({ words }) => words.map((word) => ({ page: page.index, word, key: fold(word.text) }))), options.pages)).pipe(Effect.map(Array.flatten));
         return Effect.map(Effect.all([located(this.before), located(this.after)]), ([before, after]) => {
             const edits = TextDiff.diffWith(Equivalence.mapInput(Equivalence.String, ({ key }: Located) => key))(before, after, { maxEdits });
             const runs = Array.isReadonlyArrayNonEmpty(edits) ? Array.groupWith(edits, (next, head) => next._tag !== 'Equal' && head._tag !== 'Equal') : [];
             return runs.flatMap((run) => {
-                const deleted = passages(Array.filterMap(run, Filter.tagged('Delete')).flatMap(Struct.get('items')));
-                const inserted = passages(Array.filterMap(run, Filter.tagged('Insert')).flatMap(Struct.get('items')));
+                const deleted = groupByPage(Array.filterMap(run, Filter.tagged('Delete')).flatMap(Struct.get('items')));
+                const inserted = groupByPage(Array.filterMap(run, Filter.tagged('Insert')).flatMap(Struct.get('items')));
                 return [
                     ...deleted.pipe(
                         Option.zipWith(inserted, (removed, added) => Change.cases.Replaced.make({ before: removed, after: added })),
@@ -60,21 +60,21 @@ class Comparison extends Data.Class<{ readonly before: Document; readonly after:
                 const { default: pixelmatch } = yield* Effect.tryPromise({ try: () => import('pixelmatch'), catch: PdfError.from({ _tag: 'Unavailable' }, 'pixelmatch') });
                 const points = Length.of(1 / raster.resolution, 'in').to('pt');
                 const placed = ({ x, y }: Raster, { minX, minY, maxX, maxY }: Pick<Box, 'minX' | 'minY' | 'maxX' | 'maxY'>): Box => Box.fromBounds({ minX: (x + minX) * points, minY: (y + minY) * points, maxX: (x + maxX) * points, maxY: (y + maxY) * points });
-                const drawn = (document: Document, index: number) => Effect.scoped(Effect.flatMap(document.page(index), (page) => Raster.render(page, { ...raster, transparent: true })));
+                const drawn = (document: PdfDocument, index: number) => Effect.scoped(Effect.flatMap(document.page(index), (page) => Raster.render(page, { ...raster, transparent: true })));
                 return Stream.fromIterable(pages).pipe(
                     Stream.mapEffect(([before, after]) =>
-                        Effect.flatMap(Effect.all([drawn(this.before, before), drawn(this.after, after)]), ([one, two]): Effect.Effect<typeof PageDifference.Type, PdfError> => {
-                            const { width, height } = one;
-                            return width === two.width && height === two.height
+                        Effect.flatMap(Effect.all([drawn(this.before, before), drawn(this.after, after)]), ([beforePage, afterPage]): Effect.Effect<typeof PageDifference.Type, PdfError> => {
+                            const { width, height } = beforePage;
+                            return width === afterPage.width && height === afterPage.height
                                 ? Effect.try({
                                       try: () => {
-                                          const data = new Uint8ClampedArray(one.data.length);
-                                          const mismatched = pixelmatch(one.data, two.data, data, width, height, { threshold, includeAA: antialiasing, diffMask: true, ignoreMask: masked(one, ignored, points) });
-                                          return PageDifference.cases.Compared.make({ before, after, mismatched, difference: Raster.make({ ...one, data }), regions: regions(data, width).map((region) => placed(one, region)) });
+                                          const data = new Uint8ClampedArray(beforePage.data.length);
+                                          const mismatchedPixels = pixelmatch(beforePage.data, afterPage.data, data, width, height, { threshold, includeAA: antialiasing, diffMask: true, ignoreMask: masked(beforePage, ignored, points) });
+                                          return PageDifference.cases.Compared.make({ before, after, mismatchedPixels, difference: Raster.make({ ...beforePage, data }), regions: regions(data, width).map((region) => placed(beforePage, region)) });
                                       },
-                                      catch: PdfError.from({ _tag: 'Engine', engine: 'pixelmatch' }, `pages ${before + 1} and ${after + 1}`),
+                                      catch: PdfError.from({ _tag: 'Failed', engine: 'pixelmatch' }, `pages ${before + 1} and ${after + 1}`),
                                   })
-                                : Effect.succeed(PageDifference.cases.Resized.make({ before, after, sizes: { before: placed(one, { minX: 0, minY: 0, maxX: width, maxY: height }), after: placed(two, { minX: 0, minY: 0, maxX: two.width, maxY: two.height }) } }));
+                                : Effect.succeed(PageDifference.cases.Resized.make({ before, after, sizes: { before: placed(beforePage, { minX: 0, minY: 0, maxX: width, maxY: height }), after: placed(afterPage, { minX: 0, minY: 0, maxX: afterPage.width, maxY: afterPage.height }) } }));
                         }),
                     ),
                 );
@@ -82,10 +82,10 @@ class Comparison extends Data.Class<{ readonly before: Document; readonly after:
         );
     }
 
-    get structure(): Effect.Effect<{ readonly pages: { readonly before: number; readonly after: number }; readonly differences: readonly { readonly page: number; readonly patch: JsonPatch.JsonPatch }[] }, PdfError> {
-        const inventories = (document: Document) => Stream.runCollect(document.pages(PageInventory.of));
+    get inventories(): Effect.Effect<{ readonly pageCounts: { readonly before: number; readonly after: number }; readonly differences: readonly { readonly page: number; readonly patch: JsonPatch.JsonPatch }[] }, PdfError> {
+        const inventories = (document: PdfDocument) => Stream.runCollect(document.pages(PageInventory.of));
         return Effect.map(Effect.all([inventories(this.before), inventories(this.after)]), ([before, after]) => ({
-            pages: { before: before.length, after: after.length },
+            pageCounts: { before: before.length, after: after.length },
             differences: Array.zipWith(before, after, inventoryDiffer.diff)
                 .map((patch, page) => ({ page, patch }))
                 .filter(({ patch }) => patch.length > 0),
@@ -98,7 +98,7 @@ class Comparison extends Data.Class<{ readonly before: Document; readonly after:
 const decodePixelOptions = Schema.decodeEffect(Schema.toType(PixelOptions));
 const inventoryDiffer = Schema.toDifferJsonPatch(PageInventory);
 
-const passages = (located: readonly Located[]): Option.Option<typeof Passages.Type> =>
+const groupByPage = (located: readonly Located[]): Option.Option<typeof Passages.Type> =>
     Option.map(Option.liftPredicate(located, Array.isReadonlyArrayNonEmpty), (held) =>
         Array.map(
             Array.groupWith(held, (next, head) => next.page === head.page),
@@ -121,14 +121,14 @@ const masked = ({ x, y, width, height }: Raster, ignored: readonly Box[], points
 };
 
 const regions = (data: Uint8ClampedArray<ArrayBuffer>, width: number): readonly Box[] => {
-    const drawn = new Uint32Array(data.buffer);
-    const opening = drawn.findIndex((pixel) => pixel !== 0);
-    const mark = drawn[opening] ?? 0;
-    const runs = Array.unfold(opening, (at) => {
+    const maskPixels = new Uint32Array(data.buffer);
+    const firstPixel = maskPixels.findIndex((pixel) => pixel !== 0);
+    const mark = maskPixels[firstPixel] ?? 0;
+    const runs = Array.unfold(firstPixel, (at) => {
         const y = Math.floor(at / width);
-        const stop = drawn.indexOf(0, at);
-        const end = Math.min(stop === -1 ? drawn.length : stop, (y + 1) * width);
-        return at === -1 ? Option.none() : Option.some([{ y, start: at - y * width, end: end - y * width }, drawn.indexOf(mark, end)] as const);
+        const stop = maskPixels.indexOf(0, at);
+        const end = Math.min(stop === -1 ? maskPixels.length : stop, (y + 1) * width);
+        return at === -1 ? Option.none() : Option.some([{ y, start: at - y * width, end: end - y * width }, maskPixels.indexOf(mark, end)] as const);
     });
     const rows = Map.groupBy(
         runs.map((run, index) => ({ ...run, index })),

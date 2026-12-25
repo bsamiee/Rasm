@@ -15,7 +15,7 @@ const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) 
     const { mime } = Asset.cases.image.fields.renditions.schema.value.fields;
     const { asset, encoded, original } = yield* isPdf(file.type)
         ? Effect.tryPromise({ try: () => import('@rasm/pdf/viewer/pdfjs'), catch: WebMediaError.from({ _tag: 'Unavailable' }, file.name) }).pipe(
-              Effect.flatMap(({ Pdfjs }) => Pdfjs.pages(file, { concurrency: 8 })),
+              Effect.flatMap(({ Pdfjs }) => Pdfjs.readPages(file, { concurrency: 8 })),
               Effect.map((pages) => ({ asset: { kind: 'pdf', mime: file.type, pages }, encoded: [], original: file })),
           )
         : IngestWorker.use(({ ingest }) => ingest(file, { ladder: Ladder.make({ widths: { _tag: 'Bytes', minimumWidth: 256, minimumStep: ByteSize.kilobytes(20), maximumCount: 5 }, formats: [{ mime: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) }] }), concurrency: 8 })).pipe(

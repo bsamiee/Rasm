@@ -1,5 +1,5 @@
 import { PdfError } from '@rasm/pdf/errors';
-import { Reader } from '@rasm/pdf/viewer/reader';
+import { PdfReader } from '@rasm/pdf/viewer/reader';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Duration, Match, Predicate, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
@@ -17,7 +17,7 @@ const PdfSheetProps = Schema.Struct({ asset: Asset.cases.pdf, page: Asset.Sheet,
 
 const PdfSheetModel = Schema.Struct({ state: SheetState, attempt: Schema.Int, start: Schema.Int, page: Schema.Int });
 
-const PdfSheetMessage = UiSchema.TaggedEnum({ Received: { event: Reader.Emitted }, ClickedRetry: {} });
+const PdfSheetMessage = UiSchema.TaggedEnum({ Received: { event: PdfReader.Events }, ClickedRetry: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -45,9 +45,9 @@ const PdfSheet = Html.component({ name: 'PdfSheet', props: PdfSheetProps, model:
     },
     view: (h, model) => {
         const { asset, expanded } = h.props;
-        const reader = Reader(h, {
+        const reader = PdfReader(h, {
             key: `reader-${model.attempt}`,
-            props: { source: { url: Asset.href(asset) }, page: model.start, mode: expanded ? Reader.Mode.cases.Full.make({ gestures: { drawingDelay: Duration.millis(400) } }) : Reader.Mode.cases.Preview.make({}) },
+            props: { source: { url: Asset.href(asset) }, page: model.start, mode: expanded ? PdfReader.Mode.cases.Full.make({ gestures: { drawingDelay: Duration.millis(400) } }) : PdfReader.Mode.cases.Preview.make({}) },
             onEmit: (event) => PdfSheetMessage.Received({ event }),
             slots: {
                 actions: expanded

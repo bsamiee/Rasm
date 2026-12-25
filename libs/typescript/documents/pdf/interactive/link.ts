@@ -1,7 +1,7 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Effect, Option, Schema } from 'effect';
 import type { PDFDocument, PDFPage } from 'mupdf';
-import { PdfObject } from '#/engines/pdf-object';
+import { PdfObject } from '#/engines/object';
 import { Destination } from '#/interactive/destination';
 import type { Page } from '#/page';
 
@@ -25,14 +25,14 @@ class Link extends Schema.Class<Link, { readonly brand: unique symbol }>('Link')
 
     static readonly remove = Effect.fn('Link.remove')((page: Page, predicate: (link: Link) => boolean) =>
         page.use((loaded, pdf, _, own) => {
-            const doomed = loaded.getLinks().filter((handle) => predicate(described(pdf, own(handle))));
+            const matching = loaded.getLinks().filter((handle) => predicate(described(pdf, own(handle))));
             const annotations = loaded.getObject().get('Annots');
-            doomed.forEach((handle) => {
+            matching.forEach((handle) => {
                 handle.setURI(REMOVED);
                 loaded.deleteLink(handle);
             });
             PdfObject.put(loaded.getObject(), { Annots: PdfObject.elements(annotations).filter((annotation) => !Option.contains(PdfObject.text(annotation.get('A', 'URI')), REMOVED)) });
-            return doomed.length;
+            return matching.length;
         }),
     );
 }

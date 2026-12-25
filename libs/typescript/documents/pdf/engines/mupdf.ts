@@ -5,7 +5,7 @@ import { PdfError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
+const FAILED = { _tag: 'Failed', engine: 'mupdf' } as const satisfies PdfError['reason'];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,7 +47,7 @@ class Mupdf {
         this.library = library;
     }
 
-    attempt<A>(subject: string, run: (library: Mupdf['library'], own: Own) => A, reason: PdfError['reason'] | ((cause: unknown) => PdfError['reason']) = ENGINE): Effect.Effect<A, PdfError> {
+    attempt<A>(subject: string, run: (library: Mupdf['library'], own: Own) => A, reason: PdfError['reason'] | ((cause: unknown) => PdfError['reason']) = FAILED): Effect.Effect<A, PdfError> {
         return Effect.suspend(() => {
             const held = new Set<Handle>();
             const printed = new Set<string>();
@@ -69,7 +69,7 @@ class Mupdf {
                         this.library.setLog(null);
                     }),
                 ),
-                Effect.tap(() => Effect.forEach(printed, (message) => Effect.annotateLogs(Effect.logWarning(message), { engine: ENGINE.engine, subject }), { discard: true })),
+                Effect.tap(() => Effect.forEach(printed, (message) => Effect.annotateLogs(Effect.logWarning(message), { engine: FAILED.engine, subject }), { discard: true })),
             );
         });
     }

@@ -4,7 +4,7 @@ import { PdfError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const FAILED = { _tag: 'Engine', engine: 'ghostscript' } as const satisfies PdfError['reason'];
+const FAILED = { _tag: 'Failed', engine: 'ghostscript' } as const satisfies PdfError['reason'];
 const ROOT = { input: '/input', output: '/output' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -36,7 +36,7 @@ const Ghostscript = {
         const chunks: Record<'stdout' | 'stderr', Uint8Array<ArrayBuffer>[]> = { stdout: [], stderr: [] };
         const module = MutableRef.make(Option.none<MainModule>());
         const { main } = yield* Effect.tryPromise({ try: () => import('@u1f992/gs-wasm'), catch: PdfError.from({ _tag: 'Unavailable' }, '@u1f992/gs-wasm') });
-        const supplied = Record.filterMap(parameters, (value) => (Predicate.hasProperty(value, 'file') ? Result.succeed(value.file) : Result.failVoid));
+        const parameterFiles = Record.filterMap(parameters, (value) => (Predicate.hasProperty(value, 'file') ? Result.succeed(value.file) : Result.failVoid));
         const printed = () => Record.map(chunks, (parts) => new TextDecoder().decode(Bytes.concat(parts)));
         const switches = Record.collect(parameters, (key, value: Parameter) =>
             Match.value(value).pipe(
@@ -55,7 +55,7 @@ const Ghostscript = {
                     MutableRef.set(module, Option.some(gs));
                     gs.FS.mkdirTree(ROOT.output);
                     gs.FS.writeFile(ROOT.input, input);
-                    Record.toEntries(supplied).forEach(([key, bytes]) => {
+                    Record.toEntries(parameterFiles).forEach(([key, bytes]) => {
                         gs.FS.writeFile(`/${key}`, bytes);
                     });
                     const collect = (stream: keyof typeof chunks) => (chunk: Uint8Array) => {

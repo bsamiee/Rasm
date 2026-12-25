@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { PrinterMarks } from '@rasm/pdf/prepress/printer-marks';
 import { Box } from '@rasm/vector/primitives/box';
 import { Effect, Result } from 'effect';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -21,7 +21,7 @@ describe("printer's marks", () => {
                 pdf.findPage(0).put('MediaBox', [10, 20, 260, 200]);
             });
             yield* new PrinterMarks({ bleed: 9, crop: true, registration: true }).add(document);
-            const read = yield* qpdf(document);
+            const read = yield* readWithQpdf(document);
             const registration = ['pages', 0, 'object', '/Resources', '/ColorSpace', '/ColorSpace0'] as const;
             const marks = yield* document.use('marks', (pdf) => {
                 const contents = pdf.findPage(0).get('Contents');
@@ -50,7 +50,7 @@ describe("printer's marks", () => {
                 pdf.findPage(0).put('TrimBox', [12, 12, 238, 168]);
             });
             yield* new PrinterMarks({ bleed: 9, crop: true }).add(document);
-            assert.deepStrictEqual((yield* qpdf(document))('pages', 0, 'object', '/TrimBox'), [12, 12, 238, 168]);
+            assert.deepStrictEqual((yield* readWithQpdf(document))('pages', 0, 'object', '/TrimBox'), [12, 12, 238, 168]);
         }),
     );
 
@@ -59,7 +59,7 @@ describe("printer's marks", () => {
         Effect.fnUntraced(function* () {
             const document = yield* samplePdf({}, {});
             yield* new PrinterMarks({ bleed: 9, crop: true }).add(document, [1]);
-            const read = yield* qpdf(document);
+            const read = yield* readWithQpdf(document);
             assert.deepStrictEqual([read('pages', 0, 'object', '/TrimBox'), read('pages', 1, 'object', '/TrimBox')], [undefined, [9, 9, 603, 783]]);
         }),
     );
@@ -74,7 +74,7 @@ describe("printer's marks", () => {
                     .put('OutputIntents', [{ Type: 'OutputIntent', S: 'GTS_PDFA1', DestOutputProfile: pdf.addStream(new Uint8Array([0]), { N: 3 }) }]);
             });
             yield* new PrinterMarks({ bleed: 9, crop: true, registration: true }).add(document);
-            assert.isUndefined((yield* qpdf(document))('pages', 0, 'object', '/Resources', '/ColorSpace', '/ColorSpace0'));
+            assert.isUndefined((yield* readWithQpdf(document))('pages', 0, 'object', '/Resources', '/ColorSpace', '/ColorSpace0'));
         }),
     );
 

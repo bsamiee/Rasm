@@ -4,9 +4,9 @@ import { Quad } from '@rasm/vector/primitives/quad';
 import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, DateTime, Effect, Number, Option, pipe, Predicate, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import type { AnnotColor, ColorSpace, Device, PDFAnnotation, PDFAnnotationBorderEffect, PDFAnnotationBorderStyle, PDFAnnotationIntent, PDFAnnotationLineEndingStyle, PDFAnnotationType, PDFPage } from 'mupdf';
-import { Document } from '#/document';
+import { PdfDocument } from '#/document';
 import { Mupdf } from '#/engines/mupdf';
-import { PdfObject } from '#/engines/pdf-object';
+import { PdfObject } from '#/engines/object';
 import { PdfError } from '#/errors';
 import type { Page } from '#/page';
 
@@ -69,13 +69,13 @@ const Ending = Schema.Literals(Struct.keys(ENDINGS));
 
 const CalloutLine = Schema.Union([Schema.Tuple([Point, Point]), Schema.Tuple([Point, Point, Point])]);
 
-const Content = Schema.TaggedUnion({
+const StampContent = Schema.TaggedUnion({
     Image: { bytes: Schema.Uint8Array },
     Text: { text: Schema.NonEmptyString, font: Schema.NonEmptyString, size: Schema.Finite.check(Schema.isGreaterThan(0)), program: Schema.optionalKey(Schema.Uint8Array), color: Schema.optionalKey(Color) },
-    Page: { document: Schema.declare((value): value is Document => value instanceof Document), index: Schema.Natural },
+    Page: { document: Schema.declare((value): value is PdfDocument => value instanceof PdfDocument), index: Schema.Natural },
 });
 
-const Stamp = Schema.Struct({ content: Content, placement: Box.NonEmpty, opacity: Schema.optionalKey(Unit), angle: Schema.optionalKey(Schema.Finite), behind: Schema.optionalKey(Schema.Boolean), group: Schema.optionalKey(Schema.Int) });
+const Stamp = Schema.Struct({ content: StampContent, placement: Box.NonEmpty, opacity: Schema.optionalKey(Unit), angle: Schema.optionalKey(Schema.Finite), behind: Schema.optionalKey(Schema.Boolean), group: Schema.optionalKey(Schema.Int) });
 
 const isColor = Schema.is(Color);
 const isCalloutLine = Schema.is(CalloutLine);
@@ -84,7 +84,7 @@ const text = (value: string | null): Option.Option<string> => Option.filter(Opti
 
 const color = (value: AnnotColor): Option.Option<typeof Color.Type> => Option.liftPredicate(value, isColor);
 
-const dated = (annotation: PDFAnnotation, key: 'CreationDate' | 'M', date: () => Date): Option.Option<DateTime.Utc> => (annotation.getObject().get(key).isNull() ? Option.none() : Option.some(DateTime.fromDateUnsafe(date())));
+const readDate = (annotation: PDFAnnotation, key: 'CreationDate' | 'M', date: () => Date): Option.Option<DateTime.Utc> => (annotation.getObject().get(key).isNull() ? Option.none() : Option.some(DateTime.fromDateUnsafe(date())));
 
 const field = <S extends Schema.Top>(schema: S, access: Access<S['Type']>) => ({ schema, ...access });
 
@@ -101,13 +101,13 @@ const FIELDS = {
     author: field(Schema.String, { read: (annotation) => text(annotation.getAuthor()), write: (annotation, value) => annotation.setAuthor(value) }),
     subject: field(Schema.String, { read: (annotation) => text(annotation.getSubject()), write: (annotation, value) => annotation.setSubject(value) }),
     language: field(Schema.String, { read: (annotation) => text(annotation.getLanguage()), write: (annotation, value) => annotation.setLanguage(value) }),
-    created: field(Schema.DateTimeUtc, { read: (annotation) => dated(annotation, 'CreationDate', () => annotation.getCreationDate()), write: (annotation, value) => annotation.setCreationDate(DateTime.toDateUtc(value)) }),
+    created: field(Schema.DateTimeUtc, { read: (annotation) => readDate(annotation, 'CreationDate', () => annotation.getCreationDate()), write: (annotation, value) => annotation.setCreationDate(DateTime.toDateUtc(value)) }),
     flags: field(Schema.ReadonlySet(Schema.Literals(Struct.keys(FLAGS))), {
         read: (annotation, { PDFAnnotation: statics }) => Option.some(new Set(Struct.keys(FLAGS).filter((flag) => (annotation.getFlags() & FLAGS[flag](statics)) !== 0))),
         write: (annotation, value, { PDFAnnotation: statics }) => annotation.setFlags(Number.sumAll(value.values().map((flag) => FLAGS[flag](statics)))),
     }),
     color: field(Color, { read: (annotation) => color(annotation.getColor()), write: (annotation, value) => annotation.setColor([...value]) }),
-    interior: field(Color, { read: (annotation) => color(annotation.getInteriorColor()), write: (annotation, value) => annotation.setInteriorColor([...value]) }),
+    interiorColor: field(Color, { read: (annotation) => color(annotation.getInteriorColor()), write: (annotation, value) => annotation.setInteriorColor([...value]) }),
     opacity: field(Unit, { read: (annotation) => Option.some(annotation.getOpacity()), write: (annotation, value) => annotation.setOpacity(value) }),
     popup: field(Box, { read: (annotation) => (annotation.getObject().get('Popup').isNull() ? Option.none() : Option.some(Box.fromTuple(annotation.getPopup()))), write: (annotation, value) => annotation.setPopup(value.toTuple()) }),
     open: field(Schema.Boolean, { read: (annotation) => Option.some(annotation.getIsOpen()), write: (annotation, value) => annotation.setIsOpen(value) }),
@@ -130,14 +130,14 @@ const FIELDS = {
             annotation.setBorderDashPattern([...dashes]);
         },
     }),
-    effect: field(Schema.Struct({ style: Schema.Literals(Struct.keys(EFFECTS)), intensity: Box.Extent }), {
+    borderEffect: field(Schema.Struct({ style: Schema.Literals(Struct.keys(EFFECTS)), intensity: Box.Extent }), {
         read: (annotation) => Option.some({ style: annotation.getBorderEffect(), intensity: annotation.getBorderEffectIntensity() }),
         write: (annotation, { style, intensity }) => {
             annotation.setBorderEffect(style);
             annotation.setBorderEffectIntensity(intensity);
         },
     }),
-    appearance: field(Schema.Struct({ font: Schema.NonEmptyString, size: Box.Extent, color: Schema.optionalKey(Color) }), {
+    defaultAppearance: field(Schema.Struct({ font: Schema.NonEmptyString, size: Box.Extent, color: Schema.optionalKey(Color) }), {
         read: (annotation) => {
             const { font, size, color: spelled } = annotation.getDefaultAppearance();
             return Option.some({
@@ -185,7 +185,7 @@ const FIELDS = {
             annotation.setLineLeaderOffset(offset);
         },
     }),
-    modified: field(Schema.DateTimeUtc, { read: (annotation) => dated(annotation, 'M', () => annotation.getModificationDate()), write: (annotation, value) => annotation.setModificationDate(DateTime.toDateUtc(value)) }),
+    modified: field(Schema.DateTimeUtc, { read: (annotation) => readDate(annotation, 'M', () => annotation.getModificationDate()), write: (annotation, value) => annotation.setModificationDate(DateTime.toDateUtc(value)) }),
 } as const;
 
 type Values = { readonly [K in keyof typeof FIELDS]: (typeof FIELDS)[K]['schema']['Type'] };
@@ -200,20 +200,20 @@ const intents = <const S extends PDFAnnotationType>(subtype: S) => Schema.option
 
 const COMMON = ['contents', 'name', 'flags', 'color', 'opacity', 'language', 'modified'] as const;
 const MARKUP = [...COMMON, 'author', 'subject', 'created', 'popup', 'richContents'] as const;
-const SHAPE = fields([...MARKUP, 'rect', 'interior', 'border', 'effect']);
+const SHAPE = fields([...MARKUP, 'rect', 'interiorColor', 'border', 'borderEffect']);
 const TEXT_MARKUP = fields([...MARKUP, 'quads']);
-const ATTACHED = fields([...MARKUP, 'rect', 'icon']);
+const ICON_FIELDS = fields([...MARKUP, 'rect', 'icon']);
 const MEDIA = fields([...COMMON, 'rect']);
-const BARE = fields(COMMON);
+const COMMON_FIELDS = fields(COMMON);
 
 const CASES = {
     Text: fields([...MARKUP, 'rect', 'icon', 'open']),
-    FreeText: { ...fields([...MARKUP, 'rect', 'border', 'effect', 'callout', 'appearance', 'justification', 'richDefaults']), intent: intents('FreeText') },
-    Line: { ...fields([...MARKUP, 'line', 'interior', 'endings', 'border', 'caption', 'captionOffset', 'leader']), intent: intents('Line') },
+    FreeText: { ...fields([...MARKUP, 'rect', 'border', 'borderEffect', 'callout', 'defaultAppearance', 'justification', 'richDefaults']), intent: intents('FreeText') },
+    Line: { ...fields([...MARKUP, 'line', 'interiorColor', 'endings', 'border', 'caption', 'captionOffset', 'leader']), intent: intents('Line') },
     Square: SHAPE,
     Circle: SHAPE,
-    Polygon: { ...fields([...MARKUP, 'vertices', 'interior', 'border', 'effect']), intent: intents('Polygon') },
-    PolyLine: { ...fields([...MARKUP, 'vertices', 'interior', 'endings', 'border']), intent: intents('PolyLine') },
+    Polygon: { ...fields([...MARKUP, 'vertices', 'interiorColor', 'border', 'borderEffect']), intent: intents('Polygon') },
+    PolyLine: { ...fields([...MARKUP, 'vertices', 'interiorColor', 'endings', 'border']), intent: intents('PolyLine') },
     Highlight: TEXT_MARKUP,
     Underline: TEXT_MARKUP,
     Squiggly: TEXT_MARKUP,
@@ -222,16 +222,16 @@ const CASES = {
     Stamp: { ...fields([...MARKUP, 'rect', 'icon']), intent: intents('Stamp') },
     Caret: fields([...MARKUP, 'rect']),
     Ink: fields([...MARKUP, 'ink', 'border']),
-    FileAttachment: ATTACHED,
-    Sound: ATTACHED,
+    FileAttachment: ICON_FIELDS,
+    Sound: ICON_FIELDS,
     Movie: MEDIA,
     RichMedia: MEDIA,
     '3D': MEDIA,
-    Screen: BARE,
-    PrinterMark: BARE,
-    TrapNet: BARE,
-    Watermark: BARE,
-    Projection: BARE,
+    Screen: COMMON_FIELDS,
+    PrinterMark: COMMON_FIELDS,
+    TrapNet: COMMON_FIELDS,
+    Watermark: COMMON_FIELDS,
+    Projection: COMMON_FIELDS,
 } satisfies Record<Exclude<PDFAnnotationType, 'Widget' | 'Link' | 'Popup'>, Schema.Struct.Fields>;
 
 const SHAPES: Partial<Record<PDFAnnotationType, Schema.Struct.Fields>> = CASES;
@@ -239,7 +239,7 @@ const SHAPES: Partial<Record<PDFAnnotationType, Schema.Struct.Fields>> = CASES;
 type AnnotationValue = Schema.TaggedUnion<{ readonly [K in keyof typeof CASES]: Schema.TaggedStruct<K, (typeof CASES)[K]> }>['Type'];
 
 const Annotation = Object.assign(Schema.TaggedUnion(CASES), {
-    Content,
+    StampContent,
     Stamp,
     list: Effect.fn('Annotation.list')((page: Page) => Effect.map(held(page), Array.map(Struct.get('annotation')))),
     add: Effect.fn('Annotation.add')(function* (page: Page, annotation: AnnotationValue, { group }: { readonly group?: number } = {}) {
@@ -254,9 +254,9 @@ const Annotation = Object.assign(Schema.TaggedUnion(CASES), {
         });
     }),
     remove: Effect.fn('Annotation.remove')(function* (page: Page, predicate: (annotation: AnnotationValue) => boolean) {
-        const doomed = (yield* held(page)).filter(({ annotation }) => predicate(annotation));
-        yield* page.use((loaded) => doomed.forEach(({ handle }) => loaded.deleteAnnotation(handle)));
-        return doomed.length;
+        const matching = (yield* held(page)).filter(({ annotation }) => predicate(annotation));
+        yield* page.use((loaded) => matching.forEach(({ handle }) => loaded.deleteAnnotation(handle)));
+        return matching.length;
     }),
     redact: Effect.fn('Annotation.redact')(
         (page: Page, { areas, blackBoxes, images, lineArt, text: glyphs }: { readonly areas?: Array.NonEmptyReadonlyArray<Box | Quad>; readonly blackBoxes?: boolean; readonly images?: keyof typeof IMAGES; readonly lineArt?: keyof typeof LINE_ART; readonly text?: keyof typeof TEXT } = {}) =>
@@ -274,9 +274,9 @@ const Annotation = Object.assign(Schema.TaggedUnion(CASES), {
                 });
             }),
     ),
-    stamp: Effect.fn('Annotation.stamp')(function* (document: Document, pages: readonly number[], stamp: typeof Stamp.Type) {
+    stamp: Effect.fn('Annotation.stamp')(function* (document: PdfDocument, pages: readonly number[], stamp: typeof Stamp.Type) {
         const { content, placement, opacity = 1, angle = 0, behind = false, group } = yield* decodeStamp(stamp).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'stamp')));
-        const source = yield* Content.match(content, {
+        const source = yield* StampContent.match(content, {
             Image: ({ bytes }) =>
                 sheet(document, placement, { _tag: 'Malformed' }, (device, library, own) => {
                     const image = own(new library.Image(bytes));
@@ -312,7 +312,7 @@ const Annotation = Object.assign(Schema.TaggedUnion(CASES), {
             )
             .pipe(Stream.runDrain);
     }, Effect.scoped),
-    flatten: Effect.fn('Annotation.flatten')((document: Document, { annotations = true, widgets = true }: { readonly annotations?: boolean; readonly widgets?: boolean } = {}) => document.use('annotation flattening', (pdf) => pdf.bake(annotations, widgets))),
+    flatten: Effect.fn('Annotation.flatten')((document: PdfDocument, { annotations = true, widgets = true }: { readonly annotations?: boolean; readonly widgets?: boolean } = {}) => document.use('annotation flattening', (pdf) => pdf.bake(annotations, widgets))),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -332,7 +332,7 @@ const held = Effect.fnUntraced(function* (page: Page) {
     return yield* Effect.forEach(read, ({ handle, value }) => Effect.mapBoth(decodeAnnotation(value), { onFailure: PdfError.from({ _tag: 'Malformed' }, `page ${page.index + 1} ${value._tag} annotation`), onSuccess: (annotation) => ({ handle, annotation }) }));
 });
 
-const sheet = (document: Document, { width, height }: Box, reason: PdfError['reason'], draw: (device: Device, library: Library, own: Parameters<Parameters<Page['use']>[0]>[3]) => void) =>
+const sheet = (document: PdfDocument, { width, height }: Box, reason: PdfError['reason'], draw: (device: Device, library: Library, own: Parameters<Parameters<Page['use']>[0]>[3]) => void) =>
     document
         .use(
             'stamp',
@@ -343,7 +343,7 @@ const sheet = (document: Document, { width, height }: Box, reason: PdfError['rea
             reason,
         )
         .pipe(
-            Effect.flatMap((bytes) => Document.open(bytes)),
+            Effect.flatMap((bytes) => PdfDocument.open(bytes)),
             Effect.map((made) => ({ document: made, index: 0 })),
         );
 

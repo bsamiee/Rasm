@@ -48,7 +48,7 @@ const Action = Schema.TaggedUnion({
     GoToPage: { page: Schema.Int },
     Rotate: {},
     SetPan: { pan: Schema.Boolean },
-    Edit: { editor: Editor },
+    SetEditor: { editor: Editor },
     Find: { query: Schema.String, kind: Schema.Literals(Struct.keys(FIND_TYPES)), previous: Schema.optional(Schema.Boolean) },
     CloseFind: {},
 });
@@ -93,7 +93,7 @@ const open = Effect.fn('Pdfjs.open')(function* (source: DocumentInitParameters, 
 const Pdfjs = {
     document: Atom.family((source: DocumentInitParameters & { readonly url: string | URL }) => Atom.make(open(source, `${source.url}`))),
     open,
-    pages: Effect.fn('Pdfjs.pages')(function* (file: File, { concurrency }: { readonly concurrency: Types.Concurrency }) {
+    readPages: Effect.fn('Pdfjs.readPages')(function* (file: File, { concurrency }: { readonly concurrency: Types.Concurrency }) {
         const malformed = PdfError.from({ _tag: 'Malformed' }, file.name);
         const fetches = yield* FiberSet.make<void, PdfError>();
         const fetchRange = yield* FiberSet.runtime(fetches)();
@@ -213,7 +213,7 @@ const Pdfjs = {
                             Deferred.doneUnsafe(ready, Exit.void);
                             return Option.toArray(decodeSnapshot(viewer)).map((snapshot) => Event.cases.Ready.make({ pageLabels, snapshot }));
                         },
-                        catch: PdfError.from({ _tag: 'Engine', engine: 'pdfjs' }, 'PDF viewer view'),
+                        catch: PdfError.from({ _tag: 'Failed', engine: 'pdfjs' }, 'PDF viewer view'),
                     }).pipe(Result.getOrElse(({ reason, message }) => [Event.cases.Failed.make({ reason, message })])),
                 ),
             { signal },
@@ -249,7 +249,7 @@ const Pdfjs = {
                     GoToPage: ({ page }) => Effect.sync(() => Object.assign(viewer, { currentPageNumber: page })),
                     Rotate: () => Effect.sync(() => Object.assign(viewer, { pagesRotation: viewer.pagesRotation + 90 })),
                     SetPan: (action) => SubscriptionRef.set(panning, action.pan),
-                    Edit: ({ editor }) =>
+                    SetEditor: ({ editor }) =>
                         encodeEditor(editor).pipe(
                             Effect.orDie,
                             Effect.flatMap((mode) => Effect.sync(() => Object.assign(viewer, { annotationEditorMode: { mode } }))),
@@ -259,7 +259,7 @@ const Pdfjs = {
                 }),
                 Effect.asVoid,
             ),
-            save: Effect.tryPromise({ try: () => document.saveDocument(), catch: PdfError.from({ _tag: 'Engine', engine: 'pdfjs' }, url) }),
+            save: Effect.tryPromise({ try: () => document.saveDocument(), catch: PdfError.from({ _tag: 'Failed', engine: 'pdfjs' }, url) }),
         };
     }),
     Action,

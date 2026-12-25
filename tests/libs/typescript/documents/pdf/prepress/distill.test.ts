@@ -4,7 +4,7 @@ import { PageInventory } from '@rasm/pdf/content/page-inventory';
 import { distill } from '@rasm/pdf/prepress/distill';
 import { Effect, Record } from 'effect';
 import { pageTexts } from '#/page-texts';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -19,7 +19,7 @@ describe('distilling', () => {
                 distilled,
                 Effect.fnUntraced(function* (document) {
                     const bytes = yield* document.bytes;
-                    yield* qpdf(bytes);
+                    yield* readWithQpdf(bytes);
                     return [new TextDecoder('latin1').decode(bytes.subarray(0, 8)), ...(yield* pageTexts(document))];
                 }),
             );

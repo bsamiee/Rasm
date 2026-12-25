@@ -1,12 +1,12 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertDefined, assertSome } from '@effect/vitest/utils';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { Destination } from '@rasm/pdf/interactive/destination';
 import { Link } from '@rasm/pdf/interactive/link';
 import { OutlineItem } from '@rasm/pdf/interactive/outline-item';
 import { Box } from '@rasm/vector/primitives/box';
 import { Effect, Option, Schema } from 'effect';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -40,11 +40,11 @@ describe('links', () => {
             yield* Effect.flatMap(document.page(0), (page) => Link.add(page, { bounds: area, destination: at(1, view) }));
             yield* OutlineItem.write(document, [OutlineItem.make({ title: 'Place', destination: at(1, view), open: false, children: [] })]);
             const bytes = yield* document.save();
-            const read = yield* qpdf(bytes);
+            const read = yield* readWithQpdf(bytes);
             const path = ['pages', 0, 'object', '/Annots', 0, '/A', '/D'] as const;
             const linkDestination = operands(read(...path));
             assert.deepStrictEqual([linkDestination.slice(1), read('outlines', 0, 'dest'), read(...path, 0)], [destination, linkDestination, read('pages', 1, 'object')]);
-            const [link] = yield* Effect.flatMap(Document.open(bytes), (saved) => saved.page(0)).pipe(Effect.flatMap(Link.list));
+            const [link] = yield* Effect.flatMap(PdfDocument.open(bytes), (saved) => saved.page(0)).pipe(Effect.flatMap(Link.list));
             assertDefined(link);
             assert.deepStrictEqual(link.bounds, area);
             assertSome(link.destination, at(1, view));
@@ -59,7 +59,7 @@ describe('links', () => {
             yield* Effect.forEach(addresses, (destination) => Link.add(page, { bounds: area, destination }));
             const removed = yield* Link.remove(page, ({ destination }) => Option.exists(destination, (held) => Destination.guards.External(held) && held.uri.pathname === '/old'));
             const { reason } = yield* Effect.flip(Link.add(page, { bounds: area, destination: at(1, whole) }));
-            const read = yield* qpdf(page.document);
+            const read = yield* readWithQpdf(page.document);
             assert.deepStrictEqual([removed, reason, [0, 1].map((index) => read('pages', 0, 'object', '/Annots', index, '/A', '/URI'))], [1, { _tag: 'Missing' }, ['u:https://example.org/kept', undefined]]);
         }),
     );

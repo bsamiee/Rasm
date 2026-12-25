@@ -8,7 +8,7 @@ import { Recognizer } from '#/ocr/recognizer';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ENGINE = { _tag: 'Engine', engine: 'paddle' } as const satisfies PdfError['reason'];
+const FAILED = { _tag: 'Failed', engine: 'paddle' } as const satisfies PdfError['reason'];
 const FURNITURE: ReadonlySet<LayoutLabel | 'unassigned'> = new Set(['header', 'header_image', 'footer', 'footer_image', 'number'] satisfies readonly LayoutLabel[]);
 const SCRIPTS = new Intl.DisplayNames('en', { type: 'script' });
 const VERSION = /^v(?<version>\d+)-/v;
@@ -91,8 +91,8 @@ const PaddleEngine = {
                     );
                     const services = yield* RcMap.make({
                         lookup: (scripts: readonly DocumentScript[]) =>
-                            Effect.acquireRelease(Effect.try({ try: () => new paddle.PaddleOcrService({ ...settings, document: { ...settings.document, enabled: true, scripts: [...scripts] } }), catch: PdfError.from(ENGINE, 'paddle service') }), (service) => Effect.promise(() => service.destroy())).pipe(
-                                Effect.tap((service) => Effect.tryPromise({ try: () => service.initialize(), catch: PdfError.from(ENGINE, 'paddle models') })),
+                            Effect.acquireRelease(Effect.try({ try: () => new paddle.PaddleOcrService({ ...settings, document: { ...settings.document, enabled: true, scripts: [...scripts] } }), catch: PdfError.from(FAILED, 'paddle service') }), (service) => Effect.promise(() => service.destroy())).pipe(
+                                Effect.tap((service) => Effect.tryPromise({ try: () => service.initialize(), catch: PdfError.from(FAILED, 'paddle models') })),
                             ),
                         idleTimeToLive: Duration.infinity,
                     });
@@ -114,7 +114,7 @@ const PaddleEngine = {
                                     Order.String,
                                 ),
                             );
-                            const { blocks, rotation, skew } = yield* Effect.tryPromise({ try: () => service.recognizeDocumentPage(Struct.pick(raster, ['data', 'width', 'height'])), catch: PdfError.from(ENGINE, 'page recognition') });
+                            const { blocks, rotation, skew } = yield* Effect.tryPromise({ try: () => service.recognizeDocumentPage(Struct.pick(raster, ['data', 'width', 'height'])), catch: PdfError.from(FAILED, 'page recognition') });
                             const decode = decodeLines(new Intl.Segmenter(languages, { granularity: 'word' }), rotation, skew);
                             return yield* decodeRecognition({
                                 ...Struct.omit(raster, ['data']),
@@ -132,7 +132,7 @@ const PaddleEngine = {
                                         }),
                                     ),
                                 ),
-                            }).pipe(Effect.mapError(PdfError.from(ENGINE, 'page recognition')));
+                            }).pipe(Effect.mapError(PdfError.from(FAILED, 'page recognition')));
                         }, Effect.scoped),
                     };
                 }),

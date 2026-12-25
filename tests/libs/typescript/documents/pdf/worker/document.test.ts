@@ -2,21 +2,21 @@ import { layer as nodeFileSystemLayer } from '@effect/platform-node/NodeFileSyst
 import { layer as nodeWorkerLayer } from '@effect/platform-node/NodeWorker';
 import { assert, layer } from '@effect/vitest';
 import { Raster } from '@rasm/pdf/content/raster';
-import type { Document } from '@rasm/pdf/document';
-import { DocumentWorker } from '@rasm/pdf/worker/document-worker';
-import { Runner } from '@rasm/pdf/worker/runner.node';
+import type { PdfDocument } from '@rasm/pdf/document';
+import { DocumentWorker } from '@rasm/pdf/worker/document';
+import { NodeRunner } from '@rasm/pdf/worker/runner.node';
 import { Effect, FileSystem, Layer, Stream } from 'effect';
 import { Image } from 'mupdf';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const written = Effect.flatMap((document: Document) => document.save());
+const written = Effect.flatMap((document: PdfDocument) => document.save());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.effect(DocumentWorker, DocumentWorker.make({ size: 1 })).pipe(Layer.provide(nodeWorkerLayer(Runner.spawn)), Layer.merge(nodeFileSystemLayer)), { excludeTestServices: true })('DocumentWorker', (it) => {
+layer(Layer.effect(DocumentWorker, DocumentWorker.make({ size: 1 })).pipe(Layer.provide(nodeWorkerLayer(NodeRunner.spawn)), Layer.merge(nodeFileSystemLayer)), { excludeTestServices: true })('DocumentWorker', (it) => {
     it.effect(
         'reads, draws, searches, and saves a document it holds',
         Effect.fnUntraced(function* () {
@@ -25,7 +25,7 @@ layer(Layer.effect(DocumentWorker, DocumentWorker.make({ size: 1 })).pipe(Layer.
             const [layout, { boundaries }, bitmap, png, matches, saved] = yield* Effect.all([handle.extract(1), handle.inspect(1), handle.render(1, { resolution: 144 }), handle.encode(1, { resolution: 72 }, Raster.Format.cases.Png.make({})), Stream.runCollect(handle.search('payload')), handle.save()]);
             assert.deepStrictEqual([handle.pages, layout.text.trim(), boundaries.MediaBox.width, bitmap.width, bitmap.height], [2, 'Worker payload', 288, 576, 144]);
             const image = new Image(png);
-            const read = yield* qpdf(saved);
+            const read = yield* readWithQpdf(saved);
             assert.deepStrictEqual([image.getWidth(), image.getHeight(), matches.map(({ page }) => page), read('pages', 1, 'object', '/MediaBox'), read('pages', 2)], [288, 72, [1], [0, 0, 288, 72], undefined]);
         }),
     );

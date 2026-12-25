@@ -1,5 +1,5 @@
 import { DevToolsVite } from '@effect/ui-devtools/node';
-import { pdfViewerAssets } from '@rasm/pdf/viewer/vite.node';
+import { pdfVite } from '@rasm/pdf/viewer/vite.node';
 import { buildDefaults } from '@rasm/vite/build-defaults';
 import { nxTask } from '@rasm/vite/nx-task';
 import { workspace } from '@rasm/vite/workspace';
@@ -44,7 +44,7 @@ export default defineConfig({
         workspace(),
         uiVite(theme),
         devTools,
-        pdfViewerAssets,
+        pdfVite,
         ingestVite,
         nxTask({ readySignal: true }),
         siteIcons({ fill: colors['accent-text'], background: colors.canvas, icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),

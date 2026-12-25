@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { TextLayout } from '@rasm/pdf/content/text-layout';
 import { Box } from '@rasm/vector/primitives/box';
 import { Effect } from 'effect';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -18,9 +18,9 @@ describe('pages', () => {
             });
             const page = yield* document.page(0);
             const { MediaBox, CropBox, TrimBox } = page.boundaries;
-            assert.deepStrictEqual([MediaBox, CropBox, TrimBox, page.declared], [Box.make({ x: -18, y: -20, width: 612, height: 792 }), Box.make({ x: 0, y: 0, width: 570, height: 700 }), Box.make({ x: 18, y: 20, width: 520, height: 650 }), new Set(['MediaBox', 'CropBox', 'TrimBox'])]);
+            assert.deepStrictEqual([MediaBox, CropBox, TrimBox, page.declaredBoundaries], [Box.make({ x: -18, y: -20, width: 612, height: 792 }), Box.make({ x: 0, y: 0, width: 570, height: 700 }), Box.make({ x: 18, y: 20, width: 520, height: 650 }), new Set(['MediaBox', 'CropBox', 'TrimBox'])]);
             yield* Effect.flatMap(document.page(1), (plain) => plain.setBoundaries({ CropBox: Box.make({ x: 18, y: 20, width: 570, height: 700 }), TrimBox: Box.make({ x: 36, y: 40, width: 520, height: 650 }) }));
-            const read = yield* qpdf(document);
+            const read = yield* readWithQpdf(document);
             assert.deepStrictEqual(
                 ['/CropBox', '/TrimBox', '/BleedBox'].map((box) => read('pages', 1, 'object', box)),
                 [[18, 72, 588, 772], [36, 102, 556, 752], undefined],
@@ -37,7 +37,7 @@ describe('pages', () => {
             const places = [page.index, yield* Effect.map(document.page(0), ({ boundaries }) => boundaries.MediaBox.width)];
             yield* document.bytes;
             yield* page.rotate(90);
-            const read = yield* qpdf(document);
+            const read = yield* readWithQpdf(document);
             assert.deepStrictEqual([places, page.index, [0, 1, 2].map((index) => read('pages', index, 'object', '/Rotate') ?? 0)], [[1, 100], 1, [0, 90, 0]]);
         }),
     );
@@ -67,7 +67,7 @@ describe('pages', () => {
             });
             const inherited = yield* Effect.map(document.page(0), ({ rotation }) => rotation);
             yield* Effect.flatMap(document.page(0), (page) => page.rotate(270));
-            assert.deepStrictEqual([inherited, (yield* qpdf(document))('pages', 0, 'object', '/Rotate')], [180, 90]);
+            assert.deepStrictEqual([inherited, (yield* readWithQpdf(document))('pages', 0, 'object', '/Rotate')], [180, 90]);
         }),
     );
 });

@@ -1,5 +1,5 @@
 import { assert } from '@effect/vitest';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { Qpdf } from '@rasm/pdf/engines/qpdf';
 import { Effect, Option, Predicate, Record, Schema } from 'effect';
 
@@ -9,8 +9,8 @@ const decodeReport = Schema.decodeEffect(
     Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ qpdf: Schema.Tuple([Schema.Unknown, Schema.Record(Schema.String, Schema.Union([Schema.Struct({ value: Schema.Unknown }), Schema.Struct({ stream: Schema.Struct({ dict: Schema.Unknown }) })]))]) }), [Schema.Record(Schema.String, Schema.Unknown)])),
 );
 
-const qpdf = Effect.fnUntraced(function* (source: Document | Uint8Array, password = '') {
-    const bytes = source instanceof Document ? yield* source.save() : source;
+const readWithQpdf = Effect.fnUntraced(function* (source: PdfDocument | Uint8Array, password = '') {
+    const bytes = source instanceof PdfDocument ? yield* source.save() : source;
     const run = Effect.fnUntraced(function* (mode: '--check' | '--json=2') {
         const { exitCode, stdout, stderr } = yield* Qpdf.run(bytes, [`--password=${password}`, mode]);
         assert.strictEqual(exitCode, 0, `${stdout}\n${stderr}`);
@@ -37,4 +37,4 @@ const qpdf = Effect.fnUntraced(function* (source: Document | Uint8Array, passwor
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { qpdf };
+export { readWithQpdf };

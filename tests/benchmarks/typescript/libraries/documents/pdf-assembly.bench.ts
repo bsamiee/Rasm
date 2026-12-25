@@ -1,6 +1,6 @@
 import { Workload } from '@rasm/bench/workload';
 import { ConformanceReport } from '@rasm/pdf/conformance/report';
-import { Document } from '@rasm/pdf/document';
+import { PdfDocument } from '@rasm/pdf/document';
 import { Imposition } from '@rasm/pdf/prepress/imposition';
 import { Array, Effect, Order, Struct } from 'effect';
 import { PDFDocument } from 'mupdf';
@@ -31,7 +31,7 @@ describe('@rasm/pdf', () => {
             const inputs = yield* Effect.forEach(
                 [4, 40],
                 Effect.fnUntraced(function* (pages: number) {
-                    const document = yield* Effect.flatMap(samplePdf(pages), ({ bytes }) => Document.open(bytes));
+                    const document = yield* Effect.flatMap(samplePdf(pages), ({ bytes }) => PdfDocument.open(bytes));
                     const { document: archived } = yield* ConformanceReport.convert(document, '2b');
                     return [pages, { pages, document, archived }] as const;
                 }),
@@ -54,7 +54,7 @@ describe('@rasm/pdf', () => {
                     }),
                     workload('Document.assemble linearized pages', {
                         work: ({ document }) =>
-                            Document.assemble([{ document }, { document }]).pipe(
+                            PdfDocument.assemble([{ document }, { document }]).pipe(
                                 Effect.flatMap((assembled) => assembled.save({ linearize: true })),
                                 Effect.scoped,
                                 run,

@@ -67,7 +67,7 @@
         "./viewer/reader": "./viewer/reader.ts",
         "./viewer/reader.css": "./viewer/reader.css",
         "./viewer/vite.node": "./viewer/vite.node.ts",
-        "./worker/document-worker": "./worker/document-worker.ts",
+        "./worker/document": "./worker/document.ts",
         "./worker/runner.node": "./worker/runner.node.ts",
         "./worker/runner.worker": "./worker/runner.worker.ts",
         "./package.json": "./package.json"

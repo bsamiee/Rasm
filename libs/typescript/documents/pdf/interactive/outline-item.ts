@@ -1,7 +1,7 @@
 import { Array, Effect, Option, Record, Schema, UndefinedOr } from 'effect';
 import type { OutlineIterator, PDFDocument, PDFObject } from 'mupdf';
-import type { Document } from '#/document';
-import { PdfObject } from '#/engines/pdf-object';
+import type { PdfDocument } from '#/document';
+import { PdfObject } from '#/engines/object';
 import { Destination } from '#/interactive/destination';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,9 +11,9 @@ const fields = { title: Schema.optionalKey(Schema.String), destination: Schema.o
 type Encoded = Schema.Struct.Encoded<typeof fields> & { readonly children: readonly Encoded[] };
 
 class OutlineItem extends Schema.Opaque<OutlineItem>()(Schema.Struct({ ...fields, children: Schema.Array(Schema.suspend((): Schema.Codec<OutlineItem, Encoded> => OutlineItem)) })) {
-    static readonly read = Effect.fn('OutlineItem.read')((document: Document) => document.use('outline', (pdf) => outlined(pdf, pdf.loadOutline() ?? [])));
+    static readonly read = Effect.fn('OutlineItem.read')((document: PdfDocument) => document.use('outline', (pdf) => outlined(pdf, pdf.loadOutline() ?? [])));
 
-    static readonly write = Effect.fn('OutlineItem.write')(function* (document: Document, items: readonly OutlineItem[]) {
+    static readonly write = Effect.fn('OutlineItem.write')(function* (document: PdfDocument, items: readonly OutlineItem[]) {
         yield* Destination.reach(document, destinations(items));
         yield* document.use('outline', (pdf, _, own) => {
             const iterator = own(pdf.outlineIterator());

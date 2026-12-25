@@ -1,17 +1,17 @@
 import { runMain } from '@effect/platform-browser/BrowserRuntime';
 import { layer } from '@effect/platform-browser/BrowserWorkerRunner';
 import { Effect } from 'effect';
-import { Document } from '#/document';
+import { PdfDocument } from '#/document';
 import { Paddle } from '#/ocr/paddle';
-import { DocumentWorker } from '#/worker/document-worker';
+import { DocumentWorker } from '#/worker/document';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 runMain(
     DocumentWorker.serve({
         runner: layer,
-        blob: (blob, options) =>
-            Document.open(
+        openBlob: (blob, options) =>
+            PdfDocument.open(
                 {
                     size: blob.size,
                     read: (memory, offset, length, position) => {
@@ -22,6 +22,6 @@ runMain(
                 },
                 options,
             ),
-        paddle: Paddle.layer,
+        paddleLayer: Paddle.layer,
     }).pipe(Effect.ensuring(Effect.sync(() => globalThis.close()))),
 );

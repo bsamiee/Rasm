@@ -4,14 +4,14 @@ import { ConformanceEngine } from '#/conformance/engine';
 import { Finding } from '#/conformance/finding';
 import type { ValidationErrorKind, ValidationOptions } from '#/conformance/page-validation';
 import { Standard } from '#/conformance/standard';
-import { Document } from '#/document';
+import { PdfDocument } from '#/document';
 import { PdfError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ENGINE = 'page-validation';
 const STRUCTURAL = { x4: ({ validatePdfX }) => validatePdfX, ua1: ({ validatePdfUA }) => validatePdfUA } as const satisfies Partial<Record<Standard, (checks: { readonly validatePdfX: typeof validatePdfX; readonly validatePdfUA: typeof validatePdfUA }) => (bytes: Uint8Array) => PdfXValidationResult>>;
-const FAILURES = { input_io: { _tag: 'Engine', engine: ENGINE }, parser: { _tag: 'Malformed' }, safety_limit: { _tag: 'Unsupported', engine: ENGINE }, profile: { _tag: 'Unsupported', engine: ENGINE }, unknown: { _tag: 'Engine', engine: ENGINE } } as const satisfies Record<ValidationErrorKind, PdfError['reason']>;
+const FAILURES = { input_io: { _tag: 'Failed', engine: ENGINE }, parser: { _tag: 'Malformed' }, safety_limit: { _tag: 'Unsupported', engine: ENGINE }, profile: { _tag: 'Unsupported', engine: ENGINE }, unknown: { _tag: 'Failed', engine: ENGINE } } as const satisfies Record<ValidationErrorKind, PdfError['reason']>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,13 +37,13 @@ const Profile = Schema.StructWithRest(
 class ConformanceReport extends Schema.Class<ConformanceReport, { readonly brand: unique symbol }>('ConformanceReport')({ compliant: Schema.Boolean, findings: Schema.Array(Finding) }) {
     static readonly Profile = Schema.fromJsonString(Profile);
 
-    static readonly convert = Effect.fn('ConformanceReport.convert')(function* (document: Document, standard: Standard, options: Omit<Parameters<typeof ConformanceEngine.run>[1]['options'], 'password'> = {}) {
+    static readonly convert = Effect.fn('ConformanceReport.convert')(function* (document: PdfDocument, standard: Standard, options: Omit<Parameters<typeof ConformanceEngine.run>[1]['options'], 'password'> = {}) {
         const { pdf, findings } = yield* ConformanceEngine.run(yield* document.bytes, { level: Option.some(standard), options: { ...options, ...unlocked(document) }, check: false });
-        const converted = yield* Effect.fromOption(Option.fromUndefinedOr(pdf), () => PdfError.of({ _tag: 'Engine', engine: 'kura' }, Standard.designation(standard)));
-        return { document: yield* Document.open(converted), findings };
+        const converted = yield* Effect.fromOption(Option.fromUndefinedOr(pdf), () => PdfError.of({ _tag: 'Failed', engine: 'kura' }, Standard.designation(standard)));
+        return { document: yield* PdfDocument.open(converted), findings };
     });
 
-    static readonly validate = Effect.fn('ConformanceReport.validate')(function* (document: Document, standard: Standard, { limits }: Pick<ValidationOptions, 'limits'> = {}) {
+    static readonly validate = Effect.fn('ConformanceReport.validate')(function* (document: PdfDocument, standard: Standard, { limits }: Pick<ValidationOptions, 'limits'> = {}) {
         const subject = Standard.designation(standard);
         const [bytes, decrypted] = yield* Effect.all([document.bytes, document.decrypted]);
         const engine = yield* Effect.tryPromise({ try: () => import('#/conformance/page-validation'), catch: PdfError.from({ _tag: 'Unavailable' }, ENGINE) });
@@ -63,7 +63,7 @@ class ConformanceReport extends Schema.Class<ConformanceReport, { readonly brand
         const inspected = Effect.forEach(
             Struct.keys(STRUCTURAL).filter((covered) => covered === standard),
             (covered) =>
-                Effect.map(Effect.tryPromise({ try: () => import('pdfnative').then((checks) => STRUCTURAL[covered](checks)(decrypted)), catch: PdfError.from({ _tag: 'Engine', engine: 'pdfnative' }, subject) }), ({ valid, errors, warnings }) => ({
+                Effect.map(Effect.tryPromise({ try: () => import('pdfnative').then((checks) => STRUCTURAL[covered](checks)(decrypted)), catch: PdfError.from({ _tag: 'Failed', engine: 'pdfnative' }, subject) }), ({ valid, errors, warnings }) => ({
                     compliant: valid,
                     findings: Record.collect({ Error: errors, Warn: warnings }, (severity, messages) => messages.map((detail) => Finding.make({ code: standard, detail, severity, pages: [], fixed: false, clause: Option.none(), source: 'pdfnative' }))).flat(),
                 })),
@@ -72,7 +72,7 @@ class ConformanceReport extends Schema.Class<ConformanceReport, { readonly brand
         return ConformanceReport.make({ compliant: verdicts.every(({ compliant }) => compliant), findings: verdicts.flatMap(({ findings }) => findings) });
     });
 
-    static readonly preflight = Effect.fn('ConformanceReport.preflight')(function* (document: Document, profile: typeof Profile.Type, { pages, variables }: { readonly variables?: Readonly<Record<string, string>>; readonly pages?: readonly number[] } = {}) {
+    static readonly preflight = Effect.fn('ConformanceReport.preflight')(function* (document: PdfDocument, profile: typeof Profile.Type, { pages, variables }: { readonly variables?: Readonly<Record<string, string>>; readonly pages?: readonly number[] } = {}) {
         const text = yield* encodeProfile(profile).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'preflight profile')));
         const { findings } = yield* ConformanceEngine.run(yield* document.bytes, { level: Option.none(), options: unlocked(document), check: true, profile: text, ...(variables !== undefined && { vars: variables }) });
         const kept = pages === undefined ? findings : findings.filter((finding) => finding.pages.length === 0 || finding.pages.some((page) => pages.includes(page)));
@@ -89,7 +89,7 @@ class ConformanceReport extends Schema.Class<ConformanceReport, { readonly brand
 const decodeRule = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([Schema.NonEmptyString, ':', Schema.NonEmptyString, ':', Schema.Int]));
 const encodeProfile = Schema.encodeEffect(ConformanceReport.Profile);
 
-const unlocked = ({ password }: Document) => (password === undefined ? {} : { password });
+const unlocked = ({ password }: PdfDocument) => (password === undefined ? {} : { password });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -5,7 +5,7 @@ import { Metadata } from '@rasm/pdf/interchange/metadata';
 import { DateTime, Effect, Logger, Queue } from 'effect';
 import { TestClock } from 'effect/testing';
 import { pageTexts } from '#/page-texts';
-import { qpdf } from '#/qpdf';
+import { readWithQpdf } from '#/read-with-qpdf';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ describe('typesetting', () => {
             const roots = yield* Effect.forEach([{}, { tagged: false }] as const, (options) =>
                 typeset({ main: '= Heading' }, options).pipe(
                     Effect.flatMap((document) => document.bytes),
-                    Effect.flatMap((bytes) => qpdf(bytes)),
+                    Effect.flatMap((bytes) => readWithQpdf(bytes)),
                     Effect.map((read) => read('trailer', '/Root', '/StructTreeRoot', '/Type')),
                 ),
             );
