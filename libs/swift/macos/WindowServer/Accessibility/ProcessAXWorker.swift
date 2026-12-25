@@ -61,6 +61,7 @@ package final class ProcessAXWorker: Sendable {
         var waiting: [Turn] = []
         var observers: [UUID: Observation] = [:]
         var facts: BoundedCache<AXUIElement, AXUIElement.Facts>
+        var tabs: TabGroups
 
         mutating func enter(_ turn: Turn, limit: Int) -> Turn? {
             waiting.insert(turn, at: waiting.firstIndex { queued in turn.priority > queued.priority } ?? waiting.endIndex)
@@ -136,7 +137,7 @@ package final class ProcessAXWorker: Sendable {
                 }
             }
         windows = AXWindowIdentityCache(pid: pid, policy: policy)
-        state = Mutex(State(live: Live(facts: BoundedCache(capacity: policy.factsCapacity))))
+        state = Mutex(State(live: Live(facts: BoundedCache(capacity: policy.factsCapacity), tabs: TabGroups(capacity: policy.windowCacheCapacity))))
     }
 
     deinit { shutdown() }
@@ -379,6 +380,10 @@ package final class ProcessAXWorker: Sendable {
             throw error
         }
     }
+
+    func tabBars(of listed: Set<CGWindowID>) -> [CGWindowID: TabGroups.Bar] { state.withLock { held in held.live?.tabs.bars(of: listed) } ?? [:] }
+
+    func settleTabs(_ read: [CGWindowID: TabGroups.Bar], of listed: Set<CGWindowID>) -> [Set<CGWindowID>] { state.withLock { held in held.live?.tabs.settle(read, of: listed) } ?? [] }
 
     // --- [NOTIFICATIONS]
 

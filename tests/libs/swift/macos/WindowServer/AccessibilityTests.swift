@@ -330,6 +330,38 @@ struct AccessibilityTests {
         expectNoDifference(Result { () throws(WindowServerError) in try read.isProtected() }, expected)
     }
 
+    // --- [TABS]
+
+    private static let (firstBar, secondBar) = (AXElementHandle(AXUIElementCreateApplication(11)), AXElementHandle(AXUIElementCreateApplication(12)))
+
+    @Test func tabsShownInTurnUnderOneBarAreOneGroupUntilOneIsTornOff() {
+        var tabs = TabGroups(capacity: 8)
+        let shown = [1, 2, 3].map { (id: CGWindowID) in tabs.settle([id: .shown(Self.firstBar)], of: [id]) }
+        expectNoDifference(shown, [[[1]], [[1, 2]], [[1, 2, 3]]])
+        expectNoDifference(tabs.settle([1: .shown(Self.firstBar), 3: .absent], of: [1, 3]), [[1, 2]])
+        expectNoDifference(Set(tabs.settle([1: .shown(Self.firstBar), 2: .shown(Self.secondBar)], of: [1, 2])), [[1], [2]])
+    }
+
+    @Test func windowsOfAnAppAreAskedForTheirTabsAgainOnlyOnceItListsOthers() {
+        var tabs = TabGroups(capacity: 8)
+        _ = tabs.settle([1: .shown(Self.firstBar)], of: [1, 2])
+        expectNoDifference(tabs.bars(of: [1, 2]), [1: .shown(Self.firstBar)])
+        expectNoDifference(tabs.bars(of: [1, 3]), [:])
+    }
+
+    @Test(
+        arguments: [
+            ([[1]], [], ["a": [1, 2]], [[1, 2]]), ([[1], [2]], [], ["a": [1, 2]], [[1], [2]]), ([[1], [2]], [], ["a": [1, 2, 3]], [[1], [2], [3]]), ([], [1], ["a": [1, 2, 3]], [[2, 3]]),
+            ([[1, 3]], [], ["a": [1], "b": [2, 3]], [[1, 2, 3]]), ([[1, 3], [2]], [], ["a": [1], "b": [2, 3]], [[1, 3], [2]]), ([[1, 9]], [], [:], [[1]])
+        ] as [([Set<CGWindowID>], Set<CGWindowID>, [String: Set<CGWindowID>], Set<Set<CGWindowID>>)]) func aBarAWindowShowsWinsOverTheGroupItWasLastSeenIn(
+            shown: [Set<CGWindowID>], separate: Set<CGWindowID>, prior: [String: Set<CGWindowID>], expected: Set<Set<CGWindowID>>
+        )
+    {
+        let retained = Dictionary(uniqueKeysWithValues: prior.flatMap { key, windows in windows.map { window in (window, key) } })
+        let keys = TabGroups.keys(of: shown, apart: separate, in: [1, 2, 3], retaining: retained)
+        expectNoDifference(Set(Dictionary(grouping: keys.keys) { window in keys[window] }.values.map(Set.init)), expected)
+    }
+
     // --- [FRAMES]
 
     struct WriteCase: Sendable {
