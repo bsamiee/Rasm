@@ -6,10 +6,12 @@ internal import Encoding
 internal import Fixtures
 internal import Foundation
 internal import IdentifiedCollections
+internal import InMemoryTracing
 internal import Observation
 internal import Synchronization
 internal import TestSupport
 internal import Testing
+internal import Tracing
 
 @testable import Relay
 
@@ -71,7 +73,7 @@ private actor InMemoryClient: ProviderClient {
     func authenticate(id: UUID, as _: AccountIdentity?) throws(AccountError) {
         switch signsInAs {
         case let identity?: logins[.saved(id)] = SignedIn(identity: identity)
-        case nil: throw .cancelled
+        case nil: throw .keyringStorage
         }
     }
 
@@ -89,8 +91,8 @@ private actor InMemoryClient: ProviderClient {
 
     static func store(
         _ emails: [String], active: String? = nil, usage: AccountUsage = AccountUsage(observedAt: .testEpoch), signsInAs: String? = nil, refusesWrites: Bool = false, concurrentReads: Int = 2,
-        clock: any Clock<Duration> = SuspendingClock(), folder: URL, readUsage: @escaping @Sendable (UUID) async throws -> AccountUsage = { _ in AccountUsage(observedAt: .testEpoch) },
-        _ body: (Running) async throws -> Void
+        tracer: any Tracer = NoOpTracer(), clock: any Clock<Duration> = SuspendingClock(), folder: URL,
+        readUsage: @escaping @Sendable (UUID) async throws -> AccountUsage = { _ in AccountUsage(observedAt: .testEpoch) }, _ body: (Running) async throws -> Void
     ) async throws {
         let models = try emails.map { email in AccountModel(Account(id: UUID(), provider: .claude, identity: try identity(email)), usage: usage) }
         let records = try JSONEncoder().encode(["records": models])
@@ -99,7 +101,7 @@ private actor InMemoryClient: ProviderClient {
             try models.map { model in (LoginStore.saved(model.id), SignedIn(identity: model.account.identity)) }
             + (active.map { email in [(.active, SignedIn(identity: try identity(email), renewed: .testEpoch))] } ?? [])
         let client = InMemoryClient(Dictionary(uniqueKeysWithValues: logins), signsInAs: try signsInAs.map(identity), refusesWrites: refusesWrites, readUsage: readUsage)
-        let store = AccountStore(state: folder, concurrentReads: concurrentReads, now: { .testEpoch })
+        let store = AccountStore(state: folder, concurrentReads: concurrentReads, tracer: tracer, now: { .testEpoch })
         let conditions = AsyncStream<RefreshSchedule.Conditions>.makeStream()
         let work = Task { await store.run(clients: { [client] }, conditions: conditions.stream, clock: clock) }
         await until { store.phase.is(\.ready) }
@@ -238,6 +240,32 @@ private actor InMemoryClient: ProviderClient {
             expectNoDifference(saved?.identity.email, "bo")
             expectNoDifference(running.store.accounts.count, 2)
         }
+    }
+
+    // --- [TRACES]
+
+    @Test func failedOperationsEndTheirSpansWithTheirErrors() async throws {
+        let tracer = InMemoryTracer()
+        try await Running.store(["ada", "bo"], active: "ada", signsInAs: "cy", refusesWrites: true, tracer: tracer, folder: TemporaryFolder.current.url) { running in
+            let bo = try running.account("bo")
+            running.store.activate(bo)
+            await running.settled(bo)
+            running.store.checkUsage(bo)
+            await running.settled(bo)
+            running.store.signIn(bo)
+            await Running.until { running.store.signIn?.phase.is(\.refused) == true }
+            await running.settled(bo)
+        }
+        try await Running.store([], tracer: tracer, folder: TemporaryFolder.current.url) { running in
+            running.store.addAccount(.claude)
+            let signIn = try #require(running.store.signIn)
+            await signIn.task.value
+        }
+        let spans = Dictionary(grouping: tracer.finishedSpans, by: \.operationName)
+        func failures(_ operation: AccountOperation) -> [Bool] { (spans[operation.rawValue] ?? []).map { span in span.status?.code == .error && !span.errors.isEmpty } }
+        expectNoDifference(failures(.activate), [true])
+        expectNoDifference(failures(.signIn), [true, true])
+        expectNoDifference(Set(failures(.refresh)), [false])
     }
 
     // --- [REMOVAL]

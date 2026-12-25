@@ -9,6 +9,7 @@ internal import Files
 internal import Foundation
 internal import Hosting
 internal import IdentifiedCollections
+internal import Instrumentation
 internal import Interface
 internal import Logging
 internal import Observation
@@ -19,6 +20,8 @@ internal import Tracing
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @Observable final class AccountStore {
+    @TaskLocal private static var span: (any Span)?
+
     private struct Records: Codable {
         let records: IdentifiedArrayOf<AccountModel>
         let directory: URL?
@@ -47,11 +50,12 @@ internal import Tracing
     private let writes = AsyncLock()
     private let saves = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let locations: FileLocations
+    private let tracer: any Tracer
     private let now: () -> Date
     private let logger = Logger(label: String(reflecting: AccountStore.self))
 
-    init(state: URL, concurrentReads: Int = 2, now: @escaping () -> Date = { .now }) {
-        (locations, readers, self.now, signInsCheckedAt) = (FileLocations(state: state), AsyncLock(width: concurrentReads), now, now())
+    init(state: URL, concurrentReads: Int = 2, tracer: any Tracer = InstrumentationSystem.tracer, now: @escaping () -> Date = { .now }) {
+        (locations, readers, self.tracer, self.now, signInsCheckedAt) = (FileLocations(state: state), AsyncLock(width: concurrentReads), tracer, now, now())
         let file = locations.accountsFile
         do throws(AccountError) {
             let data = try file.contents()
@@ -221,9 +225,9 @@ internal import Tracing
             case .ready where !Task.isCancelled && accounts[id: id] === model:
                 let fields: Logger.Metadata = ["operation": "\(operation.rawValue, privacy: .public)"]
                 logger.log(level: operation.traits.level, "account operation started", metadata: model?.account.metadata(fields) ?? provider.metadata(id, fields))
-                due = await withSpan(operation.rawValue) { span in
+                due = await tracer.withSpan(operation.rawValue) { span in
                     span.attributes["account.id"] = id.uuidString
-                    return await work(token)
+                    return await Self.$span.withValue(span) { await work(token) }
                 }
             default: due = []
             }
@@ -382,6 +386,7 @@ internal import Tracing
             signIn = signIn?.ended(.refused(error))
         case (.failure(let error), nil):
             signIn = signIn?.ended(.refused(error))
+            trace(error)
             logger.error("sign-in failed for new account", error: error, metadata: ["provider": "\(provider, privacy: .public)"])
         }
         return []
@@ -676,8 +681,14 @@ internal import Tracing
         case nil where !failure.isConfirmed: logger.info("usage read failed once", error: error, metadata: model.account.metadata(fields))
         case nil: ()
         }
+        trace(error)
         model.confirmUsage(!(error.signIn != nil || operation == .refresh && failure.isConfirmed))
         model.failure = operation == .refresh && model.failure?.operation == .activate ? model.failure : failure
+    }
+
+    private func trace(_ error: AccountError) {
+        Self.span?.recordError(error)
+        Self.span?.setStatus(SpanStatus(code: .error))
     }
 
     private func clearFailure(for model: AccountModel) {
