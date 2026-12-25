@@ -176,6 +176,18 @@ struct ImagingUnitTests {
         #expect(brightSwatch.cgColor != nil)
     }
 
+    @Test(.temporaryFolder) func keepsAColorOutsideSRGBWhereNobodyAskedForAConversion() async throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        let red = try #require(CIColor(red: 1, green: 0, blue: 0, colorSpace: space))
+        let revision = try RasterRevision(CIImage(color: red).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8)))
+        let url = try TemporaryFolder.current.url.appending(path: "red.png")
+        try await ImageStreamExporter.export(revision, to: url, colorSpace: space)
+        let exported = try await ImageThumbnail.file(url).decode(maximumPixelDimension: 8)
+        let encoded = try await ImageThumbnail.data(exported.encodedData()).decode(maximumPixelDimension: 8)
+        expectNoDifference([exported, encoded].map { image in image.colorSpace?.name as String? }, [CGColorSpace.displayP3 as String, CGColorSpace.displayP3 as String])
+        expectNoDifference(try [exported, encoded].map { image in try Raster(image, in: CGColorSpace.displayP3)[4, 4] }, [SIMD4(255, 0, 0, 255), SIMD4(255, 0, 0, 255)])
+    }
+
     @Test(.temporaryFolder) func streamsBoundedMultiStripMmapExportForRGBA8AndRGBA16FloatAndCleansUpOnFailure() async throws {
         let width = 64
         let height = 513

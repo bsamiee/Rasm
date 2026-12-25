@@ -64,7 +64,7 @@ public enum ImageStreamExporter: Sendable {
     public static func export(
         _ revision: RasterRevision, to destinationURL: URL, as type: UTType? = nil, region: CGRect? = nil, layout: StreamingPixelLayout? = nil, colorSpace: CGColorSpace? = nil,
         context: CIContext? = nil, compressionQuality: Double = 0.92, maximumStripBytes: Int = 4_194_304, range: ImageEncodingRange = .preserve, metadata: Metadata = .preserve,
-        optimizeColorForSharing: Bool = true, embedThumbnail: Bool = false, auxiliaryData: [AuxiliaryImageKind: CFDictionary] = [:], within disk: PixelBudget? = nil
+        optimizeColorForSharing: Bool = false, embedThumbnail: Bool = false, auxiliaryData: [AuxiliaryImageKind: CFDictionary] = [:], within disk: PixelBudget? = nil
     ) async throws(RenderingError) {
         try RenderingError.checkCancellation()
         try requireDestination(destinationURL, as: type ?? UTType(filenameExtension: destinationURL.pathExtension) ?? .png, count: 1)
@@ -183,7 +183,7 @@ func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFD
 
 extension CGImage {
     public func encodedData(
-        as type: UTType = .png, compressionQuality: Double = 0.92, range: ImageEncodingRange = .preserve, metadata: CGImageMetadata? = nil, optimizeColorForSharing: Bool = true,
+        as type: UTType = .png, compressionQuality: Double = 0.92, range: ImageEncodingRange = .preserve, metadata: CGImageMetadata? = nil, optimizeColorForSharing: Bool = false,
         embedThumbnail: Bool = false, auxiliaryData: [AuxiliaryImageKind: CFDictionary] = [:]
     ) throws(RenderingError) -> Data {
         let encoded = NSMutableData()
