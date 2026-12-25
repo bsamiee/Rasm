@@ -6408,6 +6408,9 @@ importers:
       '@rasm/web-media':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/web/media
+      '@rasm/web-motion':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/web/motion
       '@rasm/web-ui':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/web/ui
@@ -6417,6 +6420,9 @@ importers:
       '@uswriting/exiftool':
         specifier: 'catalog:'
         version: 1.0.9
+      '@vitest/browser-playwright':
+        specifier: 'catalog:'
+        version: 5.2.0-beta.3(playwright@1.67.0-alpha-2026-12-24)(vite@8.4.6)(vitest@5.2.0-beta.3)
       axe-core:
         specifier: 'catalog:'
         version: 4.14.1(patch_hash=f7e0be3a6ebc8ca75576ebb078625937a5a364fe00be8d3e65a71e836d6ce49c)
