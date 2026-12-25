@@ -14,8 +14,8 @@ enum DragNotice: Sendable {
     case refused
 
     static let notifications: [NSAccessibility.Notification: Self] = [
-        .draggingSourceDragBegan: .began, .draggingSourceDragEnded: .ended, .draggingDestinationDropAllowed: .allowed, .draggingDestinationDropNotAllowed: .disallowed,
-        .draggingDestinationDragAccepted: .accepted, .draggingDestinationDragNotAccepted: .refused
+        .NSAccessibilityDraggingSourceDragBegan: .began, .NSAccessibilityDraggingSourceDragEnded: .ended, .NSAccessibilityDraggingDestinationDropAllowed: .allowed,
+        .NSAccessibilityDraggingDestinationDropNotAllowed: .disallowed, .NSAccessibilityDraggingDestinationDragAccepted: .accepted, .NSAccessibilityDraggingDestinationDragNotAccepted: .refused
     ]
 }
 
