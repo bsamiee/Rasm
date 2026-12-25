@@ -14,15 +14,12 @@ extension DesktopState {
 
     // --- [SNAPPING]
 
-    func zoneSelection(_ command: WindowCommand, on display: Display) -> (indices: [Int], frame: CGRect)? {
+    func zoneSelection(_ placement: WindowCommand.Placement, on display: Display) -> (indices: [Int], frame: CGRect)? {
         zoneFrame(on: display) { layout in
-            switch command {
+            switch placement {
             case .zone(let index): [index]
             case .zoneSpan(let start, let end): layout.combinedZoneRange(from: start, to: end, in: display.usableBounds)
-            case .place, .custom, .cycle, .snapEdge, .tileFocus, .tileSwap, .tileMove, .tilePromote, .tileToggleFloat, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll, .stripMove,
-                .stripResize, .stripCenter, .stripToggleTabbed, .stripConsume, .stripExpel, .switcherMove, .switcherAction, .switcherOpen, .editZones, .zones, .workspace, .display, .space, .system,
-                .stash, .unstash, .undo, .initial, .paired:
-                nil
+            case .frame, .grid, .undo, .initial: nil
             }
         }
     }

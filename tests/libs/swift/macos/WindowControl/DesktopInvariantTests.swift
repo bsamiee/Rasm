@@ -70,18 +70,17 @@ private func event(_ code: Int, _ value: Int) -> DesktopEvent {
     let id = value % 4 + 1
     let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
     return switch code {
-    case 0: .execute(command: .snapEdge(edge: DisplayDirection.allCases[value % 4]))
-    case 1: .execute(command: .workspace(action: .setLayoutMode(mode: modes[value % modes.count])))
-    case 2: .execute(command: .workspace(action: .switchTo(slot: .init(rawValue: value % 3 + 1))))
-    case 3:
-        .execute(command: .workspace(action: .moveWindow(workspace: LogicalWorkspaceKey(surface: surface, slot: .init(rawValue: value % 3 + 1)))), target: .window(id: .init(rawValue: CGWindowID(id))))
-    case 4: .execute(command: .switcherOpen(slot: value % 3 + 1))
+    case 0: .execute(command: .place(.half(DisplayDirection.allCases[value % 4])))
+    case 1: .execute(command: .workspace(.setLayoutMode(mode: modes[value % modes.count])))
+    case 2: .execute(command: .workspace(.switchTo(slot: .init(rawValue: value % 3 + 1))))
+    case 3: .execute(command: .workspace(.moveWindow(workspace: LogicalWorkspaceKey(surface: surface, slot: .init(rawValue: value % 3 + 1)))), target: .window(id: .init(rawValue: CGWindowID(id))))
+    case 4: .execute(command: .switcher(.open(slot: value % 3 + 1)))
     case 5: .switcherInteraction(session: UInt64(value % 4), action: value.isMultiple(of: 2) ? .cancel : .commit)
     case 6, 7: trigger(phases[value % 5], at: value % 80)
     case 8, 9: drag(phases[value % 5], id, at: value % 90, kind: value.isMultiple(of: 3) ? .resize(edges: [.right]) : .move)
-    case 10: .execute(command: .editZones)
+    case 10: .execute(command: .zones(.edit()))
     case 11: .interactionCancelled
-    case 12: .execute(command: .workspace(action: .editCapture(name: "Desk", id: .init(DesktopFixtures.primaryUUID))))
+    case 12: .execute(command: .workspace(.editCapture(name: "Desk", id: .init(DesktopFixtures.primaryUUID))))
     case 13: .shutdown
     case 14: swipe(phases[value % 5], at: value)
     case 15, 16: .windowServer(.missionControlChanged(active: value.isMultiple(of: 2)))
@@ -92,7 +91,7 @@ private func event(_ code: Int, _ value: Int) -> DesktopEvent {
     case 21: .execute(command: value.isMultiple(of: 2) ? .stash(edge: .left) : .unstash(edge: .left))
     case 22: .windowServer(.application(pid_t(100 + id), isResponsive: !value.isMultiple(of: 2)))
     case 23: .windowServer(.activeSpaceChanged)
-    case 24: .execute(command: .tileFocus(direction: DisplayDirection.allCases[value % 4]))
+    case 24: .execute(command: .tile(.focus(direction: DisplayDirection.allCases[value % 4])))
     default: .windowServer(.secureInputChanged(enabled: value.isMultiple(of: 2)))
     }
 }

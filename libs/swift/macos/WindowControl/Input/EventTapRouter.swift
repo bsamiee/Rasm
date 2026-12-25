@@ -549,7 +549,7 @@ struct TapRouterState: Sendable {
         let forward = SystemShortcut(keyCode: sample.keyCode, modifiers: modifiers.subtracting([.shift]))
         let open: BindingLink<SystemShortcut>? = (exact ?? (modifiers.contains(.shift) ? bindings.link(matching: forward) : nil)).flatMap { link in
             switch link.command {
-            case .switcherOpen where !link.trigger.modifiers.isEmpty: link
+            case .switcher(.open) where !link.trigger.modifiers.isEmpty: link
             default: nil
             }
         }
@@ -576,8 +576,8 @@ struct TapRouterState: Sendable {
         let actions = context.legends[sample.keyCode].map { key in SystemWindowCommand.allCases.filter { action in action.switcherShortcut.key == key } } ?? []
         let action = actions.first { command in command.switcherShortcut.modifiers == flags } ?? actions.first { command in command.switcherShortcut.modifiers.union(hold.modifiers) == flags }
         return switch (binding, sample.keyCode) {
-        case (.switcherMove(let step), _): .move(hold: hold, direction: step)
-        case (.switcherAction(let command), _): sample.isAutoRepeat ? nil : .perform(hold: hold, command: command)
+        case (.switcher(.move(let step)), _): .move(hold: hold, direction: step)
+        case (.switcher(.perform(let command)), _): sample.isAutoRepeat ? nil : .perform(hold: hold, command: command)
         case (nil, Key.Special.tab.codes.key): .move(hold: hold, direction: direction)
         case (nil, Key.Special.left.codes.key): .move(hold: hold, direction: .left)
         case (nil, Key.Special.right.codes.key): .move(hold: hold, direction: .right)

@@ -8,7 +8,6 @@ internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Pointer
 internal import System
-internal import Pointer
 internal import Tagged
 internal import TestSupport
 internal import Testing
@@ -27,13 +26,13 @@ struct TilingZoneStashWorkspaceTests {
         policy.cursorFollowFocus = true
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2)], policy: policy)
 
-        let modeEffects = state.reduce(.execute(command: .workspace(action: .setLayoutMode(on: .space(id: 10), mode: .bsp))))
+        let modeEffects = state.reduce(.execute(command: .workspace(.setLayoutMode(on: .space(id: 10), mode: .bsp))))
         let workspace = try #require(state.workspaceKey(for: 10))
         expectNoDifference(modeEffects.written, state.projection(for: workspace)?.frames)
         expectNoDifference(state.projection(for: workspace)?.frames[1]?.width, 960)
         expectNoDifference(state.projection(for: workspace)?.frames[2]?.width, 960)
 
-        let focusEffects = state.reduce(.execute(command: .tileFocus(direction: .right)))
+        let focusEffects = state.reduce(.execute(command: .tile(.focus(direction: .right))))
         expectNoDifference(state.focusedWindowID, 2)
         expectNoDifference(
             focusEffects.compactMap { effect in effect[case: \.warpCursor] }, [state.windows[2]?.frame].compactMap { frame in frame.map { frame in CGPoint(x: frame.midX, y: frame.midY) } })
@@ -44,16 +43,16 @@ struct TilingZoneStashWorkspaceTests {
         let windows = [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2), DesktopFixtures.makeWindow(id: 3)]
         var state = DesktopFixtures.makeState(windows: windows, focusedWindowID: windows.last?.id)
 
-        _ = state.reduce(.execute(command: .workspace(action: .setLayoutMode(on: .space(id: 10), mode: .strip))))
+        _ = state.reduce(.execute(command: .workspace(.setLayoutMode(on: .space(id: 10), mode: .strip))))
         expectNoDifference(state.overlays.navigation[DesktopFixtures.primaryUUID]?.workspace, state.workspaceKey(for: 10))
 
         expectNoDifference(state.workspaceKey(for: 10).flatMap { key in state.layoutWorkspaces[key] }?.strip.activeMember, windows.last?.id)
-        _ = state.reduce(.execute(command: .stripConsume(direction: .left)))
+        _ = state.reduce(.execute(command: .strip(.consume(direction: .left))))
         expectNoDifference(state.focusedWindowID, 2)
-        let upEffects = state.reduce(.execute(command: .tileFocus(direction: .up)))
+        let upEffects = state.reduce(.execute(command: .tile(.focus(direction: .up))))
         #expect(upEffects.contains { effect in effect[case: \.focusWindow]?.windowID == windows.last?.id })
 
-        _ = state.reduce(.execute(command: .stripCenter))
+        _ = state.reduce(.execute(command: .strip(.centerColumn)))
         let centered = try #require(state.workspaceKey(for: 10))
         let motion = try #require(state.layoutWorkspaces[centered]?.stripMotion)
         expectNoDifference(state.timers, [.stripMotion(centered, revision: motion.revision)])
@@ -61,14 +60,14 @@ struct TilingZoneStashWorkspaceTests {
         _ = ended.reduce(.shutdown)
         expectNoDifference(ended.timers, [])
 
-        _ = state.reduce(.execute(command: .stripToggleTabbed))
+        _ = state.reduce(.execute(command: .strip(.toggleTabbed)))
         let strip = state.workspaceKey(for: 10).flatMap { key in state.layoutWorkspaces[key] }?.strip
         expectNoDifference(strip.map { strip in strip.columns[strip.viewport.activeColumnIndex].style }, .tabbed)
     }
 
     @Test func centerDropStacksAndEdgesSplitTheTarget() throws {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2)])
-        _ = state.reduce(.execute(command: .workspace(action: .setLayoutMode(on: .space(id: 10), mode: .bsp))))
+        _ = state.reduce(.execute(command: .workspace(.setLayoutMode(on: .space(id: 10), mode: .bsp))))
 
         let firstBounds = try #require(state.windows[1]?.frame)
         let target = WindowRecord(id: 1, ownerPID: 100, bounds: firstBounds)
@@ -90,7 +89,7 @@ struct TilingZoneStashWorkspaceTests {
 
     @Test func aDropIsPlannedAgainOnceTheLayoutChangedUnderAStillPointer() throws {
         var state = DesktopFixtures.makeState(windows: (1...3).map { id in DesktopFixtures.makeWindow(id: id) })
-        _ = state.reduce(.execute(command: .workspace(action: .setLayoutMode(on: .space(id: 10), mode: .bsp))))
+        _ = state.reduce(.execute(command: .workspace(.setLayoutMode(on: .space(id: 10), mode: .bsp))))
         let bounds = try #require(state.windows[1]?.frame)
         let guide = DragDropTarget(WindowRecord(id: 1, ownerPID: 100, bounds: bounds), at: CGPoint(x: bounds.minX, y: bounds.midY), using: .default)
         let hover = { (phase: GesturePhase) in DesktopEvent.input(.dragHover(DesktopFixtures.hover(2, at: CGPoint(x: bounds.minX, y: bounds.midY), phase: phase, dropTarget: guide))) }
@@ -131,18 +130,18 @@ struct TilingZoneStashWorkspaceTests {
         expectNoDifference(state.windowMembership[12]?.slot, 2)
         expectNoDifference(termEffects.compactMap { effect in effect[case: \.parkWindow]?.windowID }, [12])
 
-        let showScratchEffects = state.reduce(.execute(command: .workspace(action: .toggleScratchpad(name: "term"))))
+        let showScratchEffects = state.reduce(.execute(command: .workspace(.toggleScratchpad(name: "term"))))
         expectNoDifference(showScratchEffects.compactMap { effect in effect[case: \.unparkWindow]?.windowID }, [12])
         expectNoDifference(state.focusedWindowID, 12)
 
-        let hideScratchEffects = state.reduce(.execute(command: .workspace(action: .toggleScratchpad(name: "term"))))
+        let hideScratchEffects = state.reduce(.execute(command: .workspace(.toggleScratchpad(name: "term"))))
         expectNoDifference(hideScratchEffects.compactMap { effect in effect[case: \.parkWindow]?.windowID }, [12])
         expectNoDifference(state.windows[12]?.isHidden, true)
     }
 
     @Test func missionControlHidesOverlaysAndRestoresFocusBorderWhenEnded() {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1)])
-        _ = state.reduce(.execute(command: .switcherOpen(slot: 1)))
+        _ = state.reduce(.execute(command: .switcher(.open(slot: 1))))
         #expect(state.interactionMode.is(\.switcher))
 
         _ = state.reduce(.windowServer(.missionControlChanged(active: true)))
@@ -162,7 +161,7 @@ struct TilingZoneStashWorkspaceTests {
         state.windowMembership = [1: source, 2: source, 3: destination]
         state.layoutParkedWindows = [3]
 
-        let effects = state.reduce(.execute(command: .workspace(action: .switchTo(slot: 2))))
+        let effects = state.reduce(.execute(command: .workspace(.switchTo(slot: 2))))
         expectNoDifference(state.activeWorkspace?.slot, 2)
         #expect(effects.contains(.parkWindow(windowID: 1, displayBounds: DesktopFixtures.primaryDisplay.bounds)))
         #expect(!effects.contains(.parkWindow(windowID: 2, displayBounds: DesktopFixtures.primaryDisplay.bounds)))
@@ -173,7 +172,7 @@ struct TilingZoneStashWorkspaceTests {
         let bounds = DesktopFixtures.primaryDisplay.usableBounds
         var state = DesktopFixtures.makeState()
         _ = state.reduce(.windowsObserved([1, 2].map { id in DesktopFixtures.makeWindow(id: id) }))
-        _ = state.reduce(.execute(command: .workspace(action: .setLayoutMode(mode: .bsp))))
+        _ = state.reduce(.execute(command: .workspace(.setLayoutMode(mode: .bsp))))
         let halves = state.windows.mapValues(\.frame)
 
         _ = state.reduce(.execute(command: .stash(edge: .left), target: .window(id: 1)))
@@ -259,20 +258,20 @@ struct TilingZoneStashWorkspaceTests {
         var state = DesktopFixtures.makeState(
             windows: [DesktopFixtures.makeWindow(id: 1, bundleID: "com.example.Browser"), DesktopFixtures.makeWindow(id: 2, bundleID: "com.example.Docs")], policy: policy)
 
-        let assignEffects = state.reduce(.execute(command: .zones(action: .assign(layout: columnsLayout, surface: surface))))
+        let assignEffects = state.reduce(.execute(command: .zones(.assign(layout: columnsLayout, surface: surface))))
         expectNoDifference(assignEffects.toasts, ["Three Columns"])
 
-        let quickEffects = state.reduce(.execute(command: .zones(action: .quickSwitch(hotkey: 3, displayID: 1))))
+        let quickEffects = state.reduce(.execute(command: .zones(.quickSwitch(hotkey: 3, displayID: 1))))
         expectNoDifference(quickEffects.toasts, ["Three Columns"])
 
-        _ = state.reduce(.execute(command: .zone(index: 0), target: .window(id: 1)))
-        _ = state.reduce(.execute(command: .zone(index: 0), target: .window(id: 2)))
+        _ = state.reduce(.execute(command: .place(.zone(index: 0)), target: .window(id: 1)))
+        _ = state.reduce(.execute(command: .place(.zone(index: 0)), target: .window(id: 2)))
 
-        let tabEffects = state.reduce(.execute(command: .zones(action: .cycleTab(surface: surface, zoneIndex: 0, reverse: false))))
+        let tabEffects = state.reduce(.execute(command: .zones(.cycleTab(surface: surface, zoneIndex: 0, reverse: false))))
         expectNoDifference(state.focusedWindowID, 1)
         expectNoDifference(tabEffects.focused, [1])
 
-        _ = state.reduce(.execute(command: .zone(index: 1), target: .window(id: 2)))
+        _ = state.reduce(.execute(command: .place(.zone(index: 1)), target: .window(id: 2)))
         expectNoDifference(state.zoneTabs[ZoneSlotKey(surface: surface, zoneIndex: 0)]?.windowIDs, [1])
         expectNoDifference(state.zoneTabs[ZoneSlotKey(surface: surface, zoneIndex: 1)]?.windowIDs, [2])
 
@@ -298,11 +297,11 @@ struct TilingZoneStashWorkspaceTests {
         let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
         var state = DesktopFixtures.makeState()
 
-        _ = state.reduce(.execute(command: .zones(action: .edit(surface: surface))))
+        _ = state.reduce(.execute(command: .zones(.edit(surface: surface))))
         expectNoDifference(state.overlays.panel?.zoneEditor?.surface, surface)
 
         let edited = ZoneLayout(name: "Priority Focus", kind: .priorityGrid(count: 3), spacing: 12, quickHotkey: 1)
-        _ = state.reduce(.execute(command: .zones(action: .assign(layout: edited, surface: surface))))
+        _ = state.reduce(.execute(command: .zones(.assign(layout: edited, surface: surface))))
 
         expectNoDifference(state.interactionMode, .idle)
         expectNoDifference(state.zones.layout(for: surface)?.id, edited.id)
@@ -317,9 +316,9 @@ struct TilingZoneStashWorkspaceTests {
         let layoutID = WorkspaceLayoutSnapshot.ID(UUID())
         let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
         let layout = ZoneLayout(name: "Four Columns", kind: .columns(count: 4), spacing: 0)
-        _ = state.reduce(.execute(command: .zones(action: .assign(layout: layout, surface: surface))))
+        _ = state.reduce(.execute(command: .zones(.assign(layout: layout, surface: surface))))
 
-        let captureEffects = state.reduce(.execute(command: .workspace(action: .capture(name: "Coding", id: layoutID))))
+        let captureEffects = state.reduce(.execute(command: .workspace(.capture(name: "Coding", id: layoutID))))
         expectNoDifference(state.workspaceLayouts[layoutID]?.apps.count, 1)
         expectNoDifference(state.workspaceLayouts[layoutID]?.apps.first?.zoneIndices, [0, 1])
         expectNoDifference(captureEffects.compactMap { effect in effect[case: \.persistWorkspaceLayout] }, [state.workspaceLayouts[layoutID]].compactMap(\.self))
@@ -334,9 +333,9 @@ struct TilingZoneStashWorkspaceTests {
                     bundleID: "com.example.Docs", displayUUID: DesktopFixtures.secondaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 1, height: 1), zoneIndices: [],
                     launchTarget: .url(url: documentation))
             ])
-        _ = state.reduce(.execute(command: .workspace(action: .save(layout: expanded))))
+        _ = state.reduce(.execute(command: .workspace(.save(layout: expanded))))
 
-        let applyEffects = state.reduce(.execute(command: .workspace(action: .apply(id: layoutID))))
+        let applyEffects = state.reduce(.execute(command: .workspace(.apply(id: layoutID))))
         expectNoDifference(state.windows[50]?.frame, CGRect(x: 960, y: 40, width: 960, height: 1_040))
         #expect(applyEffects.contains(.launchTarget(target: .url(url: documentation), bundleID: "com.example.Docs")))
     }

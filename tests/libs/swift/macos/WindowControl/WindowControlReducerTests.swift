@@ -24,20 +24,20 @@ struct WindowControlReducerTests {
         let initialFrame = CGRect(x: 200, y: 180, width: 700, height: 500)
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, frame: initialFrame)])
 
-        let snapEffects = state.reduce(.execute(command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))), target: .focused))
+        let snapEffects = state.reduce(.execute(command: .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2)))), target: .focused))
         let expectedLeft = CGRect(x: 0, y: 40, width: 960, height: 1_040)
         expectNoDifference(state.windows[1]?.frame, expectedLeft)
         let placement = WindowPlacement(.region(rect: WindowPlacement.gridRegion(columns: 2)), in: DesktopFixtures.primaryDisplay.usableBounds)
         #expect(snapEffects.contains(.writeFrames([FrameWriteRequest(windowID: 1, pid: 100, targetFrame: expectedLeft, placement: placement)])))
         expectNoDifference(state.overlays.border?.frame, expectedLeft)
 
-        let undoEffects = state.reduce(.execute(command: .undo))
+        let undoEffects = state.reduce(.execute(command: .place(.undo)))
         expectNoDifference(state.windows[1]?.frame, initialFrame)
         #expect(undoEffects.contains(.writeFrames([FrameWriteRequest(windowID: 1, pid: 100, targetFrame: initialFrame)])))
         expectNoDifference(state.overlays.border?.frame, initialFrame)
 
-        _ = state.reduce(.execute(command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1)))))
-        _ = state.reduce(.execute(command: .initial))
+        _ = state.reduce(.execute(command: .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1))))))
+        _ = state.reduce(.execute(command: .place(.initial)))
         expectNoDifference(state.windows[1]?.frame, initialFrame)
     }
 
@@ -47,8 +47,8 @@ struct WindowControlReducerTests {
         let cycle: WindowCommand = .cycle(
             id: "halves",
             steps: [
-                .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))), .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1))),
-                .place(action: .region(rect: WindowPlacement.gridRegion()))
+                .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2)))), .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1)))),
+                .place(.frame(by: .region(rect: WindowPlacement.gridRegion())))
             ], reverseOnShift: true)
         let shortcut = SystemShortcut(keyCode: 4, modifiers: [.command, .option])
         state.bindings = BindingStore(bindings: [BindingLink(trigger: shortcut, command: cycle, sequenceOriginID: originID)])
@@ -70,7 +70,7 @@ struct WindowControlReducerTests {
 
     @Test func runsAChordPressedWithCapsLockOn() {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 7)])
-        let left = BindingLink(trigger: SystemShortcut(keyCode: 4, modifiers: [.command]), command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))))
+        let left = BindingLink(trigger: SystemShortcut(keyCode: 4, modifiers: [.command]), command: .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2)))))
         state.bindings = BindingStore(bindings: [left])
         _ = state.reduce(.input(.keyChord(SystemShortcut(keyCode: 4, modifiers: [.command], capsLock: true))))
         expectNoDifference(state.windows[7]?.frame, CGRect(x: 0, y: 40, width: 960, height: 1_040))
@@ -79,7 +79,7 @@ struct WindowControlReducerTests {
     @Test func pairedCommandSelectsOppositeWhenShiftHeld() {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 3)])
         let paired: WindowCommand = .paired(
-            primary: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))), opposite: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1))))
+            primary: .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2)))), opposite: .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1)))))
 
         _ = state.reduce(.execute(command: paired, shiftHeld: true))
         expectNoDifference(state.windows[3]?.frame, CGRect(x: 960, y: 40, width: 960, height: 1_040))
@@ -90,7 +90,7 @@ struct WindowControlReducerTests {
         let target = DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 100, y: 100, width: 400, height: 300))
         var state = DesktopFixtures.makeState(windows: [obstacle, target], focusedWindowID: 2)
 
-        _ = state.reduce(.execute(command: .place(action: .fill(avoiding: [])), target: .focused))
+        _ = state.reduce(.execute(command: .place(.frame(by: .fill(avoiding: []))), target: .focused))
         expectNoDifference(state.windows[2]?.frame, CGRect(x: 960, y: 40, width: 960, height: 1_040))
     }
 
@@ -98,13 +98,13 @@ struct WindowControlReducerTests {
         let hidden = DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040))
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), hidden])
         let other = try #require(state.workspaceKey(for: 10, slot: 2))
-        _ = state.reduce(.execute(command: .workspace(action: .moveWindow(workspace: other)), target: .window(id: hidden.id)))
+        _ = state.reduce(.execute(command: .workspace(.moveWindow(workspace: other)), target: .window(id: hidden.id)))
         let minimizing = state.reduce(.execute(command: .system(command: .minimizeOthers)))
         #expect(minimizing.isEmpty)
 
-        _ = state.reduce(.execute(command: .place(action: .fill(avoiding: []))))
+        _ = state.reduce(.execute(command: .place(.frame(by: .fill(avoiding: [])))))
         expectNoDifference(state.windows[1]?.frame, DesktopFixtures.primaryDisplay.usableBounds)
-        _ = state.reduce(.execute(command: .tileAll(columns: 1)))
+        _ = state.reduce(.execute(command: .arrange(.tile(columns: 1))))
         expectNoDifference(state.windows[1]?.frame, DesktopFixtures.primaryDisplay.usableBounds)
         expectNoDifference(state.windows[2]?.frame, hidden.frame)
     }
@@ -124,7 +124,7 @@ struct WindowControlReducerTests {
         let leftHalf = CGRect(x: 0, y: 40, width: 960, height: 1_040)
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 5, frame: leftHalf)])
 
-        _ = state.reduce(.execute(command: .display(selector: .next)))
+        _ = state.reduce(.execute(command: .display(.next)))
         expectNoDifference(state.windows[5]?.displayID, 2)
         expectNoDifference(state.windows[5]?.spaceID, 20)
         expectNoDifference(state.windows[5]?.frame, CGRect(x: 1_920, y: 40, width: 720, height: 860))
@@ -175,8 +175,8 @@ struct WindowControlReducerTests {
         let cycleCommand: WindowCommand = .cycle(
             id: "right-widths",
             steps: [
-                .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1))), .place(action: .region(rect: WindowPlacement.gridRegion(columns: 3, column: 2))),
-                .place(action: .region(rect: WindowPlacement.gridRegion(columns: 3, column: 1, columnSpan: 2)))
+                .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1)))), .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 3, column: 2)))),
+                .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 3, column: 1, columnSpan: 2))))
             ], reverseOnShift: true)
         var slotCommands = DesktopPolicy.standard.radialSlotCommands
         slotCommands[2] = cycleCommand
@@ -236,20 +236,20 @@ struct WindowControlReducerTests {
         let second = DesktopFixtures.makeWindow(id: 2, pid: 102, bundleID: "com.example.Beta", appName: "Beta", title: "Terminal", mruRank: 2)
         var state = DesktopFixtures.makeState(windows: [first, second], focusedWindowID: 1)
 
-        _ = state.reduce(.execute(command: .switcherOpen(slot: 1)))
+        _ = state.reduce(.execute(command: .switcher(.open(slot: 1))))
         let opened = try #require(state.overlays.panel?.switcher)
 
-        _ = state.reduce(.execute(command: .switcherOpen(slot: 2)))
+        _ = state.reduce(.execute(command: .switcher(.open(slot: 2))))
         expectNoDifference(state.overlays.panel?.switcher?.id, opened.id)
         expectNoDifference(state.overlays.panel?.switcher?.items.map(\.id), [.window(1)])
 
-        _ = state.reduce(.execute(command: .switcherOpen(slot: 1)))
+        _ = state.reduce(.execute(command: .switcher(.open(slot: 1))))
         let session = try #require(state.interactionMode[case: \.switcher]?.id)
         _ = state.reduce(.switcherInteraction(session: session, action: .query("Term")))
         let current = try #require(state.interactionMode[case: \.switcher])
         expectNoDifference(current.items.map(\.id), [.window(2)])
 
-        let inlineEffects = state.reduce(.execute(command: .switcherAction(action: .minimize)))
+        let inlineEffects = state.reduce(.execute(command: .switcher(.perform(command: .minimize))))
         expectNoDifference(inlineEffects, [.performSystemCommand(windowID: 2, pid: 102, command: .minimize)])
 
         _ = state.reduce(.windowObserved(second.with { window in window.isMinimized = true }))

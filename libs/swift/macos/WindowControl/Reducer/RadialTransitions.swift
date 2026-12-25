@@ -120,10 +120,7 @@ extension DesktopState {
     private static func radialCycle(_ command: WindowCommand) -> (id: String, steps: [WindowCommand])? {
         switch command {
         case .cycle(let id, let steps, _) where !steps.isEmpty: (id, steps)
-        case .cycle, .place, .custom, .snapEdge, .zone, .zoneSpan, .tileFocus, .tileSwap, .tileMove, .tilePromote, .tileToggleFloat, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll,
-            .stripMove, .stripResize, .stripCenter, .stripToggleTabbed, .stripConsume, .stripExpel, .switcherMove, .switcherAction, .switcherOpen, .editZones, .zones, .workspace, .display, .space,
-            .system, .stash, .unstash, .undo, .initial, .paired:
-            nil
+        default: nil
         }
     }
 }

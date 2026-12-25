@@ -750,7 +750,7 @@ public actor WindowController: Service {
     }
 
     public func applyWorkspaceLayout(_ id: WorkspaceLayoutSnapshot.ID, onProgress: @Sendable (WorkspacePlacementProgress) -> Void = { _ in }) async throws(WindowControlError) {
-        _ = try await execute(.workspace(action: .apply(id: id)))
+        _ = try await execute(.workspace(.apply(id: id)))
         switch state.pendingWorkspacePlacement?.layout.id {
         case id:
             _ = await workspacePlacements().first { placement in
@@ -771,7 +771,6 @@ public actor WindowController: Service {
         case .workspace(.setLayoutMode(let destination, _)): try validate(destination)
         case .workspace(.moveWindow) where window.flatMap(state.workspaceMembershipSource(for:)) == nil: throw WindowControlError.windowNotFound
         case .workspace(.moveWindow(let destination)): try validate(.logical(key: destination))
-        case .workspace(.switchTo(let slot, _)) where slot < 1: throw WindowControlError.invalidQueryParameter(parameter: .slot, value: String(slot.rawValue))
         case .workspace(.switchTo(let slot, let surface)):
             switch surface ?? state.activeDisplay.map(state.surfaceKey(for:)) {
             case let destination?: try validate(.logical(key: LogicalWorkspaceKey(surface: destination, slot: slot)))
@@ -987,7 +986,7 @@ public actor WindowController: Service {
         }
         next.endHiddenMotions()
         switch next.command(boundTo: event) {
-        case let command? where effects == nil && failures.isEmpty && actions.contains(where: { effect in effect.is(\.writeFrames) }): await hud.announce(command.title)
+        case let command? where effects == nil && failures.isEmpty && actions.contains(where: { effect in effect.is(\.writeFrames) }): await hud.announce(String(localized: command.title))
         case .some, nil: ()
         }
         let previous = exchange(&state, with: next)

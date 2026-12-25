@@ -125,7 +125,7 @@ struct WindowHUDSurfacesTests {
         policy.switcherProfiles = profiles
         var state = DesktopFixtures.makeState(windows: windows, focusedWindowID: 2, policy: policy)
 
-        _ = state.reduce(.execute(command: .switcherOpen(slot: 1)))
+        _ = state.reduce(.execute(command: .switcher(.open(slot: 1))))
         expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [.window(2), .window(3), .window(1)])
 
         let session = try #require(state.interactionMode[case: \.switcher]?.id)
@@ -133,13 +133,13 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [.window(2)])
 
         _ = state.reduce(.switcherInteraction(session: session, action: .query("")))
-        _ = state.reduce(.execute(command: .switcherMove(direction: .next)))
+        _ = state.reduce(.execute(command: .switcher(.move(direction: .next))))
         expectNoDifference(try #require(state.interactionMode[case: \.switcher]).selectedCandidate?.id, .window(3))
 
-        let effects = state.reduce(.execute(command: .switcherAction(action: .minimize)))
+        let effects = state.reduce(.execute(command: .switcher(.perform(command: .minimize))))
         expectNoDifference(effects, [.performSystemCommand(windowID: 3, pid: 103, command: .minimize)])
 
-        _ = state.reduce(.execute(command: .switcherOpen(slot: 2)))
+        _ = state.reduce(.execute(command: .switcher(.open(slot: 2))))
         expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [.window(2), .window(1)])
     }
 

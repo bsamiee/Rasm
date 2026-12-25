@@ -54,7 +54,7 @@ extension DesktopState {
         return switch event {
         case .begin(let hold, let link, let direction) where bindings.link(for: link.trigger) == link:
             switch link.command {
-            case .switcherOpen(let slot):
+            case .switcher(.open(let slot)):
                 switcherProfile(slot).map { profile in
                     pendingActivation = nil
                     let teardown = current == nil ? exitInteractionMode() : []
@@ -65,7 +65,7 @@ extension DesktopState {
             }
         case .cycle(let hold, let link, let direction) where bindings.link(for: link.trigger) == link && current?.input.hold == hold:
             switch link.command {
-            case .switcherOpen(let slot):
+            case .switcher(.open(let slot)):
                 current.map { state in
                     let profile = switcherProfile(slot) ?? state.profile
                     let next = profile == state.profile ? state : SwitcherState(profile, query: state.query, input: state.input, displayID: state.displayID, in: self, previous: state)

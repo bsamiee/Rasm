@@ -14,47 +14,6 @@ public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum QueryParameter: String, CaseIterable, Codable, Hashable, Sendable {
-    case action
-    case anchor
-    case axis
-    case column
-    case columnSpan = "columnspan"
-    case columns
-    case command
-    case delta
-    case direction
-    case display
-    case dx
-    case dy
-    case edge
-    case end
-    case factor
-    case height
-    case id
-    case index
-    case kind
-    case minHeight = "minheight"
-    case minWidth = "minwidth"
-    case mode
-    case modifiers
-    case name
-    case offset
-    case pin
-    case points
-    case ratio
-    case row
-    case rowSpan = "rowspan"
-    case rows
-    case selector
-    case slot
-    case space
-    case start
-    case style
-    case target
-    case width
-}
-
 @CasePathable @DomainError public enum WindowControlError: AggregateError, CancellableError, ClassifyingError, Equatable {
     case windowServer(WindowServerError)
     case desktop(DesktopError)
@@ -68,10 +27,8 @@ public enum QueryParameter: String, CaseIterable, Codable, Hashable, Sendable {
     case foundation(NSError)
     case unsupportedScheme(expected: String, actual: String?)
     case invalidURL(String)
-    case unknownCommand(String)
     case unknownTarget(String)
-    case invalidQueryParameter(parameter: QueryParameter, value: String)
-    case missingQueryParameter(QueryParameter)
+    case malformedRequest(DecodingError)
     case layoutNotFound(String)
     case reservedShortcut(SystemShortcut)
     case duplicateBinding(SystemShortcut)

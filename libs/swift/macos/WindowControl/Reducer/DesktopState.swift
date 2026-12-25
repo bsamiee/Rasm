@@ -213,7 +213,7 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     public var hideOnNoSelection = false
     public var gestureBindings: [GestureBinding: GestureBinding.Action] = Dictionary(
         uniqueKeysWithValues: product(3...5, DisplayDirection.allCases).map { (count: Int, direction: DisplayDirection) -> (GestureBinding, GestureBinding.Action) in
-            (.swipe(direction: direction, fingerCount: count), count == 3 ? .stripViewport(fallback: .tileFocus(direction: direction)) : .execute(.tileFocus(direction: direction)))
+            (.swipe(direction: direction, fingerCount: count), count == 3 ? .stripViewport(fallback: .tile(.focus(direction: direction))) : .execute(.tile(.focus(direction: direction))))
         })
     public var stripDynamics = StripDynamicsPolicy()
     public var stripLayout = StripLayoutPolicy()

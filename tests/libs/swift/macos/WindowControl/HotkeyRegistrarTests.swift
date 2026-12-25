@@ -61,7 +61,7 @@ private func input() -> WindowSettings.Input {
 private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChord> { BindingStore(bindings: links) }
 
 private func taking(_ codes: CGKeyCode...) -> BindingStore<KeyChord> {
-    BindingStore(bindings: codes.map { code in BindingLink(trigger: KeyChord(.code(code), [.control]), command: .tilePromote, allowsReservedShortcut: true) })
+    BindingStore(bindings: codes.map { code in BindingLink(trigger: KeyChord(.code(code), [.control]), command: .tile(.promote), allowsReservedShortcut: true) })
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -70,9 +70,9 @@ private func taking(_ codes: CGKeyCode...) -> BindingStore<KeyChord> {
     @Test func rejectsReservedAndDuplicateShortcutsAndReconcilesConfigChanges() throws {
         let double = TestHotKeyState()
         let (reserved, left, duplicate, right) = (
-            BindingLink(trigger: KeyChord(.special(.tab), [.command]), command: .tilePromote), BindingLink(trigger: KeyChord(.special(.space), [.control, .option]), command: .tilePromote),
-            BindingLink(trigger: KeyChord(.code(Key.Special.space.codes.key), [.control, .option]), command: .tileBalance),
-            BindingLink(trigger: KeyChord(.special(.right), [.control, .option]), command: .tileFlatten)
+            BindingLink(trigger: KeyChord(.special(.tab), [.command]), command: .tile(.promote)), BindingLink(trigger: KeyChord(.special(.space), [.control, .option]), command: .tile(.promote)),
+            BindingLink(trigger: KeyChord(.code(Key.Special.space.codes.key), [.control, .option]), command: .tile(.balance)),
+            BindingLink(trigger: KeyChord(.special(.right), [.control, .option]), command: .tile(.flatten))
         )
         let (reservedShortcut, leftShortcut, rightShortcut) = try (reserved.trigger.shortcut(), left.trigger.shortcut(), right.trigger.shortcut())
         double.reserved = [reservedShortcut]
@@ -92,7 +92,7 @@ private func taking(_ codes: CGKeyCode...) -> BindingStore<KeyChord> {
 
     @Test(.timeLimit(.minutes(1))) func deliversPressAndReleaseOfEachRegisteredBinding() async throws {
         let double = TestHotKeyState()
-        let link = BindingLink(trigger: KeyChord(.code(18), [.control]), command: .tilePromote)
+        let link = BindingLink(trigger: KeyChord(.code(18), [.control]), command: .tile(.promote))
         let events = Broadcast<InputEvent>()
         let registrar = HotkeyRegistrar(broadcast: events, client: double.makeClient())
         let binding = try #require(try registrar.configure(bindings: bindings(link), input: input()).bindings.first)
@@ -156,7 +156,7 @@ private func taking(_ codes: CGKeyCode...) -> BindingStore<KeyChord> {
     @Test func readsTheReservedShortcutsOncePerChange() throws {
         let double = TestHotKeyState()
         let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
-        let links = [123, 124, 126].map { code in BindingLink(trigger: KeyChord(.code(code), [.control]), command: .tilePromote) }
+        let links = [123, 124, 126].map { code in BindingLink(trigger: KeyChord(.code(code), [.control]), command: .tile(.promote)) }
         _ = try registrar.configure(bindings: BindingStore(bindings: Array(links.prefix(2))), input: input())
         expectNoDifference(double.reservedQueryCount, 1)
         _ = try registrar.configure(bindings: BindingStore(bindings: links), input: input())
@@ -167,7 +167,7 @@ private func taking(_ codes: CGKeyCode...) -> BindingStore<KeyChord> {
         let double = TestHotKeyState()
         let events = Broadcast<InputEvent>()
         let registrar = HotkeyRegistrar(broadcast: events, client: double.makeClient())
-        let link = BindingLink(trigger: KeyChord(.code(124), [.control]), command: .tileBalance)
+        let link = BindingLink(trigger: KeyChord(.code(124), [.control]), command: .tile(.balance))
         let shortcut = try #require(try registrar.configure(bindings: bindings(link), input: input()).bindings.first).trigger
         let stream = events.stream()
         double.trigger(shortcut, phase: .pressed)
@@ -186,7 +186,7 @@ private func taking(_ codes: CGKeyCode...) -> BindingStore<KeyChord> {
         double.symbolic = [1: SystemShortcut(keyCode: tab, modifiers: [.control]), 27: SystemShortcut(keyCode: tab, modifiers: [.command])]
         double.enabledSymbolic = [1, 27]
         let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
-        let link = BindingLink(trigger: KeyChord(.special(.tab), [.command]), command: .switcherOpen(slot: 1), allowsReservedShortcut: true)
+        let link = BindingLink(trigger: KeyChord(.special(.tab), [.command]), command: .switcher(.open(slot: 1)), allowsReservedShortcut: true)
         _ = try registrar.configure(bindings: bindings(link), input: input())
         expectNoDifference(double.enabledSymbolic, [1])
         _ = try registrar.configure(bindings: bindings(), input: input())

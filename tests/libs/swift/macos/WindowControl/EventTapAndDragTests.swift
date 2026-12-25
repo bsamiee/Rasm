@@ -351,7 +351,7 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         let events = Broadcast<InputEvent>()
         let router = double.makeRouter(EventTapPolicy(triggerModifier: nil, triggerButton: nil, drag: nil), broadcast: events)
         try router.start()
-        let open = BindingLink(trigger: SystemShortcut(keyCode: Key.Special.tab.codes.key, modifiers: [.command]), command: .switcherOpen(slot: 1))
+        let open = BindingLink(trigger: SystemShortcut(keyCode: Key.Special.tab.codes.key, modifiers: [.command]), command: .switcher(.open(slot: 1)))
         let letterOnFrenchLayout: CGKeyCode = 6
         router.update { context in
             context.desktop.bindings = BindingStore(bindings: [open])
@@ -379,7 +379,7 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         let events = Broadcast<InputEvent>()
         let router = double.makeRouter(EventTapPolicy(triggerModifier: nil, triggerButton: nil, drag: nil), broadcast: events)
         try router.start()
-        let open = BindingLink(trigger: SystemShortcut(keyCode: Key.Special.tab.codes.key, modifiers: [.command]), command: .switcherOpen(slot: 1))
+        let open = BindingLink(trigger: SystemShortcut(keyCode: Key.Special.tab.codes.key, modifiers: [.command]), command: .switcher(.open(slot: 1)))
         #expect(!router.pressSecured(open.trigger))
         router.update { context in
             context.desktop.bindings = BindingStore(bindings: [open])

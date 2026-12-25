@@ -105,64 +105,69 @@ extension DesktopState {
 
     // --- [COMMANDS]
 
-    mutating func tile(_ command: WindowCommand, on target: WindowTarget) -> [DesktopEffect] {
-        let window = resolveWindow(for: target).flatMap { window in isProjectedVisible(window) && !window.isFullscreen ? window : nil }
-        let key = window.flatMap { window in workspaceKey(for: window) } ?? workspaceKey(for: activeSpaceID)
-        return key.map { key in tile(command, window: window, in: key) } ?? []
+    mutating func tile(_ command: WindowCommand.Tile, on target: WindowTarget) -> [DesktopEffect] {
+        shownWorkspace(of: target).map { key, shown, id in tile(command, member: id, in: key, over: shown) } ?? []
     }
 
-    private mutating func tile(_ command: WindowCommand, window: WindowSnapshot?, in key: LogicalWorkspaceKey) -> [DesktopEffect] {
-        switch projection(for: key) {
-        case let shown? where isWorkspaceVisible(key):
-            let id = window?.id
-            let mode = layoutMode(for: key)
-            switch (command, id, mode) {
-            case (.tileFocus(let direction), let id?, _): return layoutNeighbor(of: id, direction: direction, in: shown).map { neighbor in selectLayoutMember(neighbor) } ?? []
-            case (.tileMove(let direction), let id?, .strip):
-                return shown.strip?.neighbor(of: id, toward: direction).map { neighbor in editStrip(in: key, over: shown) { strip in strip.moving(id, past: neighbor) } } ?? []
-            case (.tileSwap(let direction), let id?, .strip):
-                return shown.strip?.neighbor(of: id, toward: direction).map { neighbor in editStrip(in: key, over: shown) { strip in strip.swapping(id, with: neighbor) } } ?? []
-            case (.tileMove(let direction), let id?, _), (.tileSwap(let direction), let id?, _):
-                let drop: DropZone = command == .tileMove(direction: direction) ? .split(edge: direction) : .centerSwap
-                return shown.tree?.neighbor(of: id, toward: direction, includingTabs: false).map { neighbor in
-                    editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.dropping(drop, dragging: id, onto: neighbor) }
-                } ?? []
-            case (.tilePromote, let id?, .strip): return shown.frames[id] == nil ? [] : editStrip(in: key, over: shown) { strip in strip.focusing(id).movingActiveColumn(by: -strip.columns.count) }
-            case (.tilePromote, let id?, _): return editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.promoting(id) }
-            case (.tileToggleFloat, let id?, _): return editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.togglingFloating(id) }
-            case (.tileBalance, _, _): return editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.balancing() }
-            case (.tileFlatten, _, _): return editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.flattening() }
-            case (.tileLayout(let style), let member, _): return editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.settingContainerStyle(style, containing: member) }
-            case (.stripMove(let offset), _, .strip):
-                return shown.strip.flatMap { strip in
-                    strip.columns.indices.last.map { limit in
-                        let index = min(max(0, strip.viewport.activeColumnIndex + min(max(-limit, offset), limit)), limit)
-                        return strip.columns[index].id
-                    }
-                }.map { destination in
-                    editStrip(in: key, over: shown) { strip in strip.columns.index(id: destination).map { index in strip.movingActiveColumn(by: index - strip.viewport.activeColumnIndex) } ?? strip }
-                } ?? []
-            case (.stripResize(let size), _, .strip): return editStrip(in: key, over: shown) { strip in strip.resizingActiveColumn(to: size) }
-            case (.stripCenter, _, .strip): return moveStrip(in: key, over: shown, to: shown.strip?.focusingColumn(alignment: .center), focusing: false)
-            case (.stripToggleTabbed, _, .strip): return editStrip(in: key, over: shown) { strip in strip.togglingActiveColumnTabbed() }
-            case (.stripConsume(let direction), _, .strip):
-                return shown.strip?.neighbor(toward: direction).map { neighbor in editStrip(in: key, over: shown) { strip in strip.consuming(neighbor) } } ?? []
-            case (.stripExpel, _, .strip):
-                return shown.strip?.activeMember.flatMap { member in layoutWorkspaces[key].map { workspace in (member, workspace) } }.map { member, current in
-                    var next = current
-                    let columnID = next.allocateColumnID()
-                    let selected = fitted(current.strip, to: shown.bounds).focusing(member)
-                    next.strip = selected.expellingActiveMember(columnID: columnID)
-                    return next.strip == selected ? [] : editLayout(in: key, focusing: member) { workspace in workspace = next }
-                } ?? []
-            case (.tileFocus, nil, _), (.tileMove, nil, _), (.tileSwap, nil, _), (.tilePromote, nil, _), (.tileToggleFloat, nil, _), (.stripMove, _, _), (.stripResize, _, _), (.stripCenter, _, _),
-                (.stripToggleTabbed, _, _), (.stripConsume, _, _), (.stripExpel, _, _), (.place, _, _), (.custom, _, _), (.cycle, _, _), (.snapEdge, _, _), (.zone, _, _), (.zoneSpan, _, _),
-                (.switcherMove, _, _), (.switcherAction, _, _), (.switcherOpen, _, _), (.editZones, _, _), (.zones, _, _), (.workspace, _, _), (.display, _, _), (.space, _, _), (.system, _, _),
-                (.stash, _, _), (.unstash, _, _), (.undo, _, _), (.initial, _, _), (.paired, _, _), (.tileAll, _, _), (.cascadeAll, _, _):
-                return []
-            }
-        case .some, nil: return []
+    private func shownWorkspace(of target: WindowTarget) -> (key: LogicalWorkspaceKey, shown: WorkspaceProjection, member: WindowSnapshot.ID?)? {
+        let window = resolveWindow(for: target).flatMap { window in isProjectedVisible(window) && !window.isFullscreen ? window : nil }
+        let key = window.flatMap { window in workspaceKey(for: window) } ?? workspaceKey(for: activeSpaceID)
+        return key.flatMap { key in isWorkspaceVisible(key) ? projection(for: key).map { shown in (key, shown, window?.id) } : nil }
+    }
+
+    private mutating func tile(_ command: WindowCommand.Tile, member: WindowSnapshot.ID?, in key: LogicalWorkspaceKey, over shown: WorkspaceProjection) -> [DesktopEffect] {
+        switch (command, member, layoutMode(for: key)) {
+        case (.focus(let direction), let id?, _): layoutNeighbor(of: id, direction: direction, in: shown).map { neighbor in selectLayoutMember(neighbor) } ?? []
+        case (.move(let direction), let id?, .strip):
+            shown.strip?.neighbor(of: id, toward: direction).map { neighbor in editStrip(in: key, over: shown) { strip in strip.moving(id, past: neighbor) } } ?? []
+        case (.swap(let direction), let id?, .strip):
+            shown.strip?.neighbor(of: id, toward: direction).map { neighbor in editStrip(in: key, over: shown) { strip in strip.swapping(id, with: neighbor) } } ?? []
+        case (.move(let direction), let id?, _): drop(id, at: .split(edge: direction), ofNeighborToward: direction, in: key, over: shown)
+        case (.swap(let direction), let id?, _): drop(id, at: .centerSwap, ofNeighborToward: direction, in: key, over: shown)
+        case (.promote, let id?, .strip): shown.frames[id] == nil ? [] : editStrip(in: key, over: shown) { strip in strip.focusing(id).movingActiveColumn(by: -strip.columns.count) }
+        case (.promote, let id?, _): editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.promoting(id) }
+        case (.toggleFloating, let id?, _): editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.togglingFloating(id) }
+        case (.balance, _, _): editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.balancing() }
+        case (.flatten, _, _): editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.flattening() }
+        case (.container(let style), _, _): editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.settingContainerStyle(style, containing: member) }
+        case (.focus, nil, _), (.move, nil, _), (.swap, nil, _), (.promote, nil, _), (.toggleFloating, nil, _): []
         }
+    }
+
+    private mutating func drop(
+        _ id: WindowSnapshot.ID, at zone: DropZone, ofNeighborToward direction: DisplayDirection, in key: LogicalWorkspaceKey, over shown: WorkspaceProjection
+    ) -> [DesktopEffect] {
+        shown.tree?.neighbor(of: id, toward: direction, includingTabs: false).map { neighbor in
+            editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.dropping(zone, dragging: id, onto: neighbor) }
+        } ?? []
+    }
+
+    mutating func editStrip(_ command: WindowCommand.Strip, on target: WindowTarget) -> [DesktopEffect] {
+        shownWorkspace(of: target).flatMap { key, shown, _ in
+            shown.strip.map { strip -> [DesktopEffect] in
+                switch command {
+                case .moveColumn(let offset):
+                    let limit = strip.columns.count - 1
+                    let destination = strip.columns.isEmpty ? nil : strip.columns[min(max(0, strip.viewport.activeColumnIndex + min(max(-limit, offset), limit)), limit)].id
+                    return destination.map { destination in
+                        editStrip(in: key, over: shown) { strip in strip.columns.index(id: destination).map { index in strip.movingActiveColumn(by: index - strip.viewport.activeColumnIndex) } ?? strip
+                        }
+                    } ?? []
+                case .resizeColumn(let size): return editStrip(in: key, over: shown) { strip in strip.resizingActiveColumn(to: size) }
+                case .centerColumn: return moveStrip(in: key, over: shown, to: strip.focusingColumn(alignment: .center), focusing: false)
+                case .toggleTabbed: return editStrip(in: key, over: shown) { strip in strip.togglingActiveColumnTabbed() }
+                case .consume(let direction): return strip.neighbor(toward: direction).map { neighbor in editStrip(in: key, over: shown) { strip in strip.consuming(neighbor) } } ?? []
+                case .expel:
+                    return strip.activeMember.flatMap { member in layoutWorkspaces[key].map { workspace in (member, workspace) } }.map { member, current in
+                        var next = current
+                        let columnID = next.allocateColumnID()
+                        let selected = fitted(current.strip, to: shown.bounds).focusing(member)
+                        next.strip = selected.expellingActiveMember(columnID: columnID)
+                        return next.strip == selected ? [] : editLayout(in: key, focusing: member) { workspace in workspace = next }
+                    } ?? []
+                }
+            }
+        } ?? []
     }
 
     private func layoutNeighbor(of id: WindowSnapshot.ID, direction: DisplayDirection, in shown: WorkspaceProjection) -> WindowSnapshot.ID? {
@@ -693,7 +698,7 @@ extension DesktopState {
                     case (_, _): return []
                     }
                 } ?? []
-            let commands: [WindowCommand] = [outcome.displayIndex.map { index in .display(selector: .index(slot: index)) }, outcome.zoneIndex.map { index in .zone(index: index) }, outcome.command]
+            let commands: [WindowCommand] = [outcome.displayIndex.map { index in .display(.index(slot: index)) }, outcome.zoneIndex.map { index in .place(.zone(index: index)) }, outcome.command]
                 .compactMap(\.self)
             return (opacity.map { alpha in [DesktopEffect.setWindowAlpha(windowID: window.id, alpha: alpha)] } ?? []) + scratchPark
                 + commands.flatMap { command in execute(command, on: .window(id: window.id)) }

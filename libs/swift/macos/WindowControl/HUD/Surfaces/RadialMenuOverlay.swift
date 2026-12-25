@@ -130,7 +130,7 @@ internal import SwiftUI
     private func describe(_ selection: WindowCommand?, in slot: Int?) -> (selection: WindowCommand?, slot: Int?, title: String, icon: RadialIcon) {
         let authored = selection.flatMap { _ in slot.map { slot in configuration.slots[slot] } ?? configuration.center }
         let icon = authored.flatMap { authored in NSImage(systemSymbolName: authored.systemImage, accessibilityDescription: nil).map { _ in RadialIcon.symbol(authored.systemImage) } }
-        let title = authored?.title ?? selection.map { command in command.title } ?? String(localized: "No Window Action", bundle: .module)
+        let title = authored?.title ?? selection.map { command in String(localized: command.title) } ?? String(localized: "No Window Action", bundle: .module)
         return (selection, slot, title, icon ?? RadialIcon(selection))
     }
 
@@ -162,37 +162,11 @@ enum RadialIcon: Equatable {
     init(_ command: WindowCommand?) {
         self =
             switch command {
-            case .place(.region(let rect)): .region(rect)
+            case .place(.frame(.region(let rect), _)): .region(rect)
+            case .place(.grid(let cell)): .region(cell.region)
             case .paired(let primary, _): Self(primary)
-            case .place(.maximizeAxis(.horizontal)): .symbol("arrow.left.and.right")
-            case .place(.maximizeAxis(.vertical)): .symbol("arrow.up.and.down")
-            case .place(.move), .tileMove, .stripMove: .symbol("arrow.up.and.down.and.arrow.left.and.right")
-            case .undo, .initial: .symbol("arrow.uturn.backward")
-            case .zone, .zoneSpan, .zones, .editZones, .tileAll, .tileLayout: .symbol("square.grid.2x2")
-            case .switcherOpen, .switcherMove, .switcherAction: .symbol("macwindow.on.rectangle")
-            case .stash: .symbol("tray.and.arrow.down")
-            case .unstash: .symbol("tray.and.arrow.up")
-            case .system(.close), .system(.quit): .symbol("xmark")
-            case .system(.minimize), .system(.minimizeOthers), .system(.hide): .symbol("minus")
-            case .system(.fullscreen): .symbol("arrow.up.left.and.arrow.down.right")
-            case .display: .symbol("display")
-            case .space: .symbol("rectangle.3.group")
-            case .workspace: .symbol("square.3.layers.3d")
-            case .cycle: .symbol("arrow.triangle.2.circlepath")
-            case .snapEdge: .symbol("rectangle.lefthalf.inset.filled")
-            case .tileFocus: .symbol("scope")
-            case .tileSwap: .symbol("arrow.left.arrow.right")
-            case .tilePromote: .symbol("arrow.up.to.line")
-            case .tileToggleFloat: .symbol("square.on.square")
-            case .tileBalance: .symbol("equal.square")
-            case .tileFlatten: .symbol("rectangle.compress.vertical")
-            case .cascadeAll: .symbol("square.stack")
-            case .stripResize: .symbol("arrow.left.and.right.square")
-            case .stripCenter: .symbol("align.horizontal.center")
-            case .stripToggleTabbed: .symbol("rectangle.stack")
-            case .stripConsume: .symbol("square.and.arrow.down")
-            case .stripExpel: .symbol("square.and.arrow.up")
-            case .place, .custom, nil: .symbol("macwindow")
+            case let command?: .symbol(command.symbol)
+            case nil: .symbol("macwindow")
             }
     }
 }
@@ -282,72 +256,6 @@ struct RadialMenuOverlayView: View {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension WindowCommand {
-    private static let catalogTitles = Dictionary(WindowCommandEntity.catalog.map { entity in (entity.command, entity.title) }) { first, _ in first }
-
-    var title: String { Self.catalogTitles[self] ?? radialTitle }
-
-    private var radialTitle: String {
-        switch self {
-        case .custom(let name, _): name
-        case .cycle: String(localized: "Cycle Window Placement", bundle: .module)
-        case .paired(let primary, _): primary.radialTitle
-        case .place(.region), .place(.aligned), .place(.custom), .place(.proportional): String(localized: "Place Window", bundle: .module)
-        case .place(.reasonableSize): String(localized: "Use Reasonable Size", bundle: .module)
-        case .place(.maximizeAxis(.horizontal)): String(localized: "Maximize Width", bundle: .module)
-        case .place(.maximizeAxis(.vertical)): String(localized: "Maximize Height", bundle: .module)
-        case .place(.move): String(localized: "Move Window", bundle: .module)
-        case .place(.resize), .place(.adjustSize), .place(.scale): String(localized: "Resize Window", bundle: .module)
-        case .place(.fill): String(localized: "Fill Empty Space", bundle: .module)
-        case .snapEdge: String(localized: "Snap to Edge", bundle: .module)
-        case .zone(let index): String(localized: "Place in Zone \(index == .max ? index : index + 1)", bundle: .module)
-        case .zoneSpan: String(localized: "Span Zones", bundle: .module)
-        case .tileFocus: String(localized: "Focus Tile", bundle: .module)
-        case .tileSwap: String(localized: "Swap Tiles", bundle: .module)
-        case .tileMove: String(localized: "Move Tile", bundle: .module)
-        case .tilePromote: String(localized: "Promote Tile", bundle: .module)
-        case .tileToggleFloat: String(localized: "Toggle Floating", bundle: .module)
-        case .tileBalance: String(localized: "Balance Tiles", bundle: .module)
-        case .tileFlatten: String(localized: "Flatten Tiles", bundle: .module)
-        case .tileLayout: String(localized: "Change Tiling Layout", bundle: .module)
-        case .tileAll: String(localized: "Tile All Windows", bundle: .module)
-        case .cascadeAll: String(localized: "Cascade All Windows", bundle: .module)
-        case .stripMove: String(localized: "Move Strip Column", bundle: .module)
-        case .stripResize: String(localized: "Resize Strip Column", bundle: .module)
-        case .stripCenter: String(localized: "Center Strip Column", bundle: .module)
-        case .stripToggleTabbed: String(localized: "Toggle Tabbed Strip", bundle: .module)
-        case .stripConsume: String(localized: "Consume into Strip Column", bundle: .module)
-        case .stripExpel: String(localized: "Expel from Strip Column", bundle: .module)
-        case .switcherOpen: String(localized: "Open Window Switcher", bundle: .module)
-        case .switcherMove: String(localized: "Move Switcher Selection", bundle: .module)
-        case .system(.close), .switcherAction(.close): String(localized: "Close Window", bundle: .module)
-        case .system(.minimize), .switcherAction(.minimize): String(localized: "Minimize Window", bundle: .module)
-        case .system(.minimizeOthers), .switcherAction(.minimizeOthers): String(localized: "Minimize Other Windows", bundle: .module)
-        case .system(.fullscreen), .switcherAction(.fullscreen): String(localized: "Toggle Full Screen", bundle: .module)
-        case .system(.hide), .switcherAction(.hide): String(localized: "Hide Application", bundle: .module)
-        case .system(.quit), .switcherAction(.quit): String(localized: "Quit Application", bundle: .module)
-        case .editZones, .zones(.edit): String(localized: "Edit Zones", bundle: .module)
-        case .zones(.assign), .zones(.quickSwitch): String(localized: "Switch Zone Layout", bundle: .module)
-        case .zones(.cycleTab): String(localized: "Cycle Zone Tab", bundle: .module)
-        case .workspace(.capture), .workspace(.editCapture): String(localized: "Capture Workspace", bundle: .module)
-        case .workspace(.apply), .workspace(.applyNamed), .workspace(.switchTo): String(localized: "Switch Workspace", bundle: .module)
-        case .workspace(.save): String(localized: "Save Workspace", bundle: .module)
-        case .workspace(.delete): String(localized: "Delete Workspace", bundle: .module)
-        case .workspace(.undoLayout): String(localized: "Undo Workspace Layout", bundle: .module)
-        case .workspace(.redoLayout): String(localized: "Redo Workspace Layout", bundle: .module)
-        case .workspace(.toggleScratchpad): String(localized: "Toggle Scratchpad", bundle: .module)
-        case .workspace(.setLayoutMode): String(localized: "Change Layout Mode", bundle: .module)
-        case .workspace(.moveWindow): String(localized: "Move Window to Workspace", bundle: .module)
-        case .display: String(localized: "Move to Display", bundle: .module)
-        case .space: String(localized: "Switch Space", bundle: .module)
-        case .stash: String(localized: "Stash Window", bundle: .module)
-        case .unstash: String(localized: "Unstash Window", bundle: .module)
-        case .undo: String(localized: "Undo Window Move", bundle: .module)
-        case .initial: String(localized: "Restore Initial Frame", bundle: .module)
-        }
-    }
-}
 
 extension RadialState {
     func uniforms(metrics: RadialMetrics, selected: Bool, configuration: RadialMenuConfiguration, viewport: HUDOverlayViewport, context: EffectContext, entry: Float?) -> RadialMenuUniforms {

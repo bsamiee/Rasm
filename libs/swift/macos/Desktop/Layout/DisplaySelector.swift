@@ -32,7 +32,7 @@ public enum DisplayDirection: String, Hashable, Codable, Sendable, CaseIterable 
     }
 }
 
-@TaggedCodable public enum DisplaySelector: Hashable, Sendable {
+@TaggedCodable(tag: "action") public enum DisplaySelector: Hashable, Sendable {
     case next
     case previous
     case direction(direction: DisplayDirection)

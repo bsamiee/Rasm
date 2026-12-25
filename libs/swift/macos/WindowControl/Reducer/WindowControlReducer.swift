@@ -101,7 +101,7 @@ extension DesktopState {
         case (.hotKey(let id, let shortcut, .pressed), _):
             bindings.link(for: shortcut).flatMap { link in link.id == id ? link : nil }.map { link in
                 switch link.command {
-                case .switcherMove where interactionMode[case: \.switcher]?.input.hold != nil, .switcherAction where interactionMode[case: \.switcher]?.input.hold != nil: []
+                case .switcher(.move) where interactionMode[case: \.switcher]?.input.hold != nil, .switcher(.perform) where interactionMode[case: \.switcher]?.input.hold != nil: []
                 default: executeKey(link)
                 }
             } ?? []

@@ -30,9 +30,7 @@ extension DesktopState {
 
     mutating func execute(_ command: WindowCommand, on target: WindowTarget, shiftHeld: Bool = false, sequenceOrigin: UUID? = nil, cycling: CycleTransition = .advance) -> [DesktopEffect] {
         switch command {
-        case .place, .custom, .snapEdge, .initial:
-            locate(target).flatMap { window, display in placement(of: command, for: window, on: display).map { placed in place(window.id, at: placed, on: display) } } ?? []
-        case .zone, .zoneSpan: locate(target).flatMap { window, display in zoneSelection(command, on: display).map { zoned in snap(window, into: zoned, on: display) } } ?? []
+        case .place(let placement): carryOut(placement, on: target)
         case .cycle(let id, let steps, let reverseOnShift):
             resolveWindow(for: target).map { (window: WindowSnapshot) -> [DesktopEffect] in
                 let transition = cycling == .retainCurrent ? cycling : reverseOnShift && shiftHeld ? .reverse : cycling
@@ -40,16 +38,15 @@ extension DesktopState {
                 cycles[window.id] = stepped.progress
                 return stepped.step.map { step in execute(step, on: .window(id: window.id), shiftHeld: shiftHeld && !reverseOnShift, cycling: cycling == .retainCurrent ? cycling : .advance) } ?? []
             } ?? []
-        case .tileFocus, .tileSwap, .tileMove, .tilePromote, .tileToggleFloat, .tileBalance, .tileFlatten, .tileLayout, .stripMove, .stripResize, .stripCenter, .stripToggleTabbed, .stripConsume,
-            .stripExpel:
-            tile(command, on: target)
-        case .tileAll(let columns): arrangeWindows(.tile(columns: columns), around: target)
-        case .cascadeAll: arrangeWindows(.cascade(policy.cascade), around: target)
-        case .switcherMove(let direction): stepSwitcher(direction)
-        case .switcherAction(let action): performSwitcherAction(action)
-        case .switcherOpen(let slot): openSwitcher(slot: slot)
-        case .editZones: activeDisplay.map { display in beginZoneEditing(surfaceKey(for: display)) } ?? []
-        case .zones(.edit(let surface)): beginZoneEditing(surface)
+        case .tile(let command): tile(command, on: target)
+        case .strip(let command): editStrip(command, on: target)
+        case .arrange(.tile(let columns)): arrangeWindows(.tile(columns: columns), around: target)
+        case .arrange(.cascade): arrangeWindows(.cascade(policy.cascade), around: target)
+        case .arrange(.reverse): arrangeWindows(.reverse, around: target)
+        case .switcher(.move(let direction)): stepSwitcher(direction)
+        case .switcher(.perform(let command)): performSwitcherAction(command)
+        case .switcher(.open(let slot)): openSwitcher(slot: slot)
+        case .zones(.edit(let surface)): (surface ?? activeDisplay.map(surfaceKey(for:))).map { surface in beginZoneEditing(surface) } ?? []
         case .zones(.assign(let layout, let surface)): assignZoneLayout(layout, to: surface)
         case .zones(.quickSwitch(let hotkey, let displayID)): switchZoneLayout(hotkey: hotkey, on: displayID)
         case .zones(.cycleTab(let surface, let zoneIndex, let reverse)): cycleZoneTab(on: surface, zone: zoneIndex, order: reverse ? .reverse : .forward)
@@ -85,12 +82,20 @@ extension DesktopState {
         case .system(let system): resolveWindow(for: target).map { window in [.performSystemCommand(windowID: window.id, pid: window.pid, command: system)] } ?? []
         case .stash(let edge): stashWindow(target, at: edge)
         case .unstash(let edge): unstashWindows(at: edge)
+        case .paired(let primary, let opposite): execute(shiftHeld ? opposite : primary, on: target, sequenceOrigin: sequenceOrigin, cycling: cycling)
+        }
+    }
+
+    private mutating func carryOut(_ placement: WindowCommand.Placement, on target: WindowTarget) -> [DesktopEffect] {
+        switch placement {
+        case .frame, .grid, .initial:
+            locate(target).flatMap { window, display in self.placement(of: placement, for: window, on: display).map { placed in place(window.id, at: placed, on: display) } } ?? []
+        case .zone, .zoneSpan: locate(target).flatMap { window, display in zoneSelection(placement, on: display).map { zoned in snap(window, into: zoned, on: display) } } ?? []
         case .undo:
             resolveWindow(for: target).map { (window: WindowSnapshot) -> [DesktopEffect] in
                 let frame = histories[window.id]?.undo()
                 return commitFrames(frame.map { frame in [window.id: frame] } ?? [:], history: .skip)
             } ?? []
-        case .paired(let primary, let opposite): execute(shiftHeld ? opposite : primary, on: target, sequenceOrigin: sequenceOrigin, cycling: cycling)
         }
     }
 
@@ -115,25 +120,28 @@ extension DesktopState {
 
     func frame(of command: WindowCommand, for window: WindowSnapshot, on display: Display) -> CGRect? {
         switch command {
-        case .place, .custom, .snapEdge, .initial: placement(of: command, for: window, on: display)?.frame
-        case .zone, .zoneSpan: zoneSelection(command, on: display)?.frame
+        case .place(let placement): frame(of: placement, for: window, on: display)
         case .cycle(let id, let steps, _):
             cycles[window.id, default: CycleProgress()].stepping(id, through: steps, transition: .retainCurrent).step.flatMap { step in frame(of: step, for: window, on: display) }
-        case .undo: histories[window.id]?.undoStack.last
         case .paired(let primary, _): frame(of: primary, for: window, on: display)
-        case .tileFocus, .tileSwap, .tileMove, .tilePromote, .tileToggleFloat, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll, .stripMove, .stripResize, .stripCenter,
-            .stripToggleTabbed, .stripConsume, .stripExpel, .switcherMove, .switcherAction, .switcherOpen, .editZones, .zones, .workspace, .display, .space, .system, .stash, .unstash:
-            nil
+        default: nil
         }
     }
 
-    private func placement(of command: WindowCommand, for window: WindowSnapshot, on display: Display) -> WindowPlacement? {
-        switch command {
-        case .place(let action): placement(of: action, for: window, on: display)
-        case .custom(_, let custom): placement(of: .custom(placement: custom), for: window, on: display)
-        case .snapEdge(let edge): placement(of: .region(rect: WindowPlacement.gridRegion().divided(atDistance: 0.5, from: edge.rectEdge).slice), for: window, on: display)
+    private func frame(of placement: WindowCommand.Placement, for window: WindowSnapshot, on display: Display) -> CGRect? {
+        switch placement {
+        case .frame, .grid, .initial: self.placement(of: placement, for: window, on: display)?.frame
+        case .zone, .zoneSpan: zoneSelection(placement, on: display)?.frame
+        case .undo: histories[window.id]?.undoStack.last
+        }
+    }
+
+    private func placement(of placement: WindowCommand.Placement, for window: WindowSnapshot, on display: Display) -> WindowPlacement? {
+        switch placement {
+        case .frame(let action, _): self.placement(of: action, for: window, on: display)
+        case .grid(let cell): self.placement(of: .region(rect: cell.region), for: window, on: display)
         case .initial: histories[window.id]?.initialFrame(in: display.usableBounds).map { frame in WindowPlacement(frame: frame, bounds: display.usableBounds) }
-        default: nil
+        case .zone, .zoneSpan, .undo: nil
         }
     }
 

@@ -27,20 +27,20 @@ private struct SocketReply<Result: Decodable>: Decodable {
     // --- [REQUESTS]
 
     private static let requests: [(String, WindowControlRequest)] = [
-        ("left-half", .execute(command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))), target: .focused)),
-        ("fill?target=cursor:120,340", .execute(command: .place(action: .fill(avoiding: [])), target: .underCursor(point: CGPoint(x: 120, y: 340)))),
-        ("move?dx=40&dy=-20&target=frontmost", .execute(command: .place(action: .move(delta: CGVector(dx: 40, dy: -20))), target: .frontmost)),
-        ("resize?edge=trailing&delta=80&pin=10", .execute(command: .place(action: .resize(edge: .right, delta: 80, pinThreshold: 10)), target: .focused)),
-        ("display?selector=2", .execute(command: .display(selector: .index(slot: 2)), target: .focused)), ("display?selector=12", .execute(command: .display(selector: .index(slot: 12)))),
-        ("space?selector=17", .execute(command: .space(selector: .index(slot: 17)))), ("tile-all?columns=3", .execute(command: .tileAll(columns: 3))),
-        ("strip-resize?mode=fill", .execute(command: .stripResize(size: .fillRemaining), target: .focused)),
-        ("execute/zone-span?start=0&end=2&target=window:42", .execute(command: .zoneSpan(start: 0, end: 2), target: .window(id: 42))),
-        ("command/stash?edge=left&target=app:com.example.Notes", .execute(command: .stash(edge: .left), target: .application(bundleID: "com.example.Notes"))),
-        ("query/windows", .query(kind: .windows)),
-        (
-            "grid?columns=3&rows=2&column=1&row=0&columnSpan=2&rowSpan=1",
-            .execute(command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 3, rows: 2, column: 1, row: 0, columnSpan: 2, rowSpan: 1))), target: .focused)
-        )
+        ("left-half", .execute(command: .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2)))))),
+        ("left-half?modifiers=Shift,control", .execute(command: .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2)))), modifiers: [.shift, .control])),
+        ("fill?target=cursor:120,340", .execute(command: .place(.frame(by: .fill(avoiding: []))), target: .underCursor(point: CGPoint(x: 120, y: 340)))),
+        ("place/frame/move?delta=[40,-20]&target=frontmost", .execute(command: .place(.frame(by: .move(delta: CGVector(dx: 40, dy: -20)))), target: .frontmost)),
+        (#"place/frame/resize?edges=["right"]&delta=[80,0]&pinThreshold=10"#, .execute(command: .place(.frame(by: .resize(edges: [.right], delta: CGVector(dx: 80, dy: 0), pinThreshold: 10))))),
+        ("place/grid?columns=3&rows=2&column=1&columnSpan=2", .execute(command: .place(.grid(GridCell(columns: 3, rows: 2, column: 1, columnSpan: 2))))),
+        ("display/index?slot=12", .execute(command: .display(.index(slot: 12)))), ("space/next", .execute(command: .space(.next))),
+        ("arrange/tile?columns=3", .execute(command: .arrange(.tile(columns: 3)))), ("tile/focus?direction=left", .execute(command: .tile(.focus(direction: .left)))),
+        (#"strip/resizeColumn?size={"_tag":"fillRemaining"}"#, .execute(command: .strip(.resizeColumn(size: .fillRemaining)))),
+        ("workspace/switchTo?slot=2", .execute(command: .workspace(.switchTo(slot: 2)))), ("workspace/applyNamed?name=Studio", .execute(command: .workspace(.applyNamed(name: "Studio")))),
+        ("system?command=close", .execute(command: .system(command: .close))),
+        ("execute/place/zoneSpan?start=0&end=2&target=window:42", .execute(command: .place(.zoneSpan(start: 0, end: 2)), target: .window(id: 42))),
+        ("command/stash?edge=left&target=app:com.example.Notes", .execute(command: .stash(edge: .left), target: .application(bundleID: "com.example.Notes"))), ("query", .query()),
+        ("query/windows", .query(kind: .windows))
     ]
 
     @Test(arguments: Self.requests) func aLinkNamesItsCommandTargetAndValues(path: String, expected: WindowControlRequest) throws {
@@ -59,26 +59,36 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(scheme?.expected, "custom-wm")
         expectNoDifference(scheme?.actual, "other")
 
-        let missingParam = #expect(throws: WindowControlError.self) { try router("custom-wm://zone") }
-        expectNoDifference(missingParam?[case: \.missingQueryParameter], .index)
+        let missingParam = #expect(throws: WindowControlError.self) { try router("custom-wm://place/zone") }
+        let missing: String? =
+            switch missingParam?[case: \.malformedRequest] {
+            case .keyNotFound(let key, _): key.stringValue
+            default: nil
+            }
+        expectNoDifference(missing, "index")
 
         let badTarget = #expect(throws: WindowControlError.self) { try router("custom-wm://maximize?target=window:abc") }
         expectNoDifference(badTarget?[case: \.unknownTarget], "window:abc")
 
         let unknownCmd = #expect(throws: WindowControlError.self) { try router("custom-wm://warp-drive") }
-        expectNoDifference(unknownCmd?[case: \.unknownCommand], "warp-drive")
+        let field: String? =
+            switch unknownCmd?[case: \.malformedRequest] {
+            case .dataCorrupted(let context): context.codingPath.last?.stringValue
+            default: nil
+            }
+        expectNoDifference(field, "_tag")
     }
 
     @Test func encodedPlacementPairRoutesThroughTheCommandURL() throws {
         let command = WindowCommand.paired(
-            primary: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))), opposite: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1))))
+            primary: .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2)))), opposite: .place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1)))))
         let payload = String(decoding: try JSONEncoder().encode(command), as: UTF8.self)
         let url = try #require(URL(string: "desktop://command")).appending(queryItems: [URLQueryItem(name: "command", value: payload)])
         expectNoDifference(try WindowControlRequest(url, scheme: "desktop"), .execute(command: command))
     }
 
     @Test(arguments: [
-        (#"{"execute":{"command":{"_tag":"tileBalance"}}}"#, WindowControlRequest.execute(command: .tileBalance)), (#"{"query":{"kind":"windows"}}"#, .query(kind: .windows)),
+        (#"{"execute":{"command":{"_tag":"tile","action":"balance"}}}"#, WindowControlRequest.execute(command: .tile(.balance))), (#"{"query":{"kind":"windows"}}"#, .query(kind: .windows)),
         (#"{"query":{}}"#, .query())
     ]) func decodesKeyedClientRequestsAndAppliesOmittedDefaults(payload: String, expected: WindowControlRequest) throws {
         let request = try JSONDecoder().decode(WindowControlRequest.self, from: Data(payload.utf8))
@@ -99,7 +109,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
     @Test func aPlacementReportsWhichWindowItMovedAndWhere() async throws {
         let (controller, effects, _) = makeController()
         let stream = effects.stream()
-        let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.gridRegion())))
+        let summary = try await controller.execute(.place(.frame(by: .region(rect: WindowPlacement.gridRegion()))))
         effects.finish()
         let (usableBounds, before) = (DesktopFixtures.primaryDisplay.usableBounds, DesktopFixtures.makeWindow(id: 77).frame)
         expectNoDifference([summary.focusedWindowID, summary.resolvedWindowID], [77, 77])
@@ -128,7 +138,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         let stored = Broadcast<WorkspaceLayoutSnapshot>()
         let (controller, effects, _) = makeController(layouts: LayoutPersistence(loadAll: { [] }, save: { layout in stored.yield(layout) }, delete: { _ in }))
         let (shown, saved) = (effects.stream(), stored.stream())
-        _ = try await controller.execute(.workspace(action: .capture(named: "Daily")))
+        _ = try await controller.execute(.workspace(.capture(named: "Daily")))
         effects.finish()
         stored.finish()
         let (toasts, names) = await (Array(shown).toasts, Array(saved).map(\.name))
@@ -138,7 +148,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
 
     @Test func aLayoutThatDoesNotExistIsRefusedByName() async {
         let (controller, _, _) = makeController()
-        let missing = await #expect(throws: WindowControlError.self) { try await controller.execute(.workspace(action: .applyNamed(name: "Nonexistent"))) }
+        let missing = await #expect(throws: WindowControlError.self) { try await controller.execute(.workspace(.applyNamed(name: "Nonexistent"))) }
         expectNoDifference(missing?[case: \.layoutNotFound], "Nonexistent")
     }
 
@@ -183,7 +193,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
     @Test func windowControllerExecutesAndSnapshotsDesktop() async throws {
         let controller = WindowController(initialState: DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 88)]), effects: { _ in })
 
-        let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))))
+        let summary = try await controller.execute(.place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2)))))
         expectNoDifference(summary.focusedWindowID, 88)
 
         let snapshot = await controller.snapshot
@@ -201,12 +211,12 @@ private struct SocketReply<Result: Decodable>: Decodable {
         } _: {
             try await LinePeer.connected(to: .unix(path: socketPath.string)) { peer in
                 let decoder = JSONDecoder()
-                try await peer.send(#"{"jsonrpc":"2.0","id":1,"method":"execute","params":{"command":{"_tag":"tileBalance"}}}"#)
+                try await peer.send(#"{"jsonrpc":"2.0","id":1,"method":"execute","params":{"command":{"_tag":"tile","action":"balance"}}}"#)
                 let executed = try decoder.decode(SocketReply<WindowControlReply>.self, from: Data(#require(await peer.next()).utf8))
                 expectNoDifference(executed.id, 1)
                 expectNoDifference(
                     executed.result,
-                    .executed(summary: CommandExecutionSummary(command: .tileBalance, target: .focused, modifiers: [], resolvedWindowID: nil, frames: [], spaceSwitch: nil, focusedWindowID: nil)))
+                    .executed(summary: CommandExecutionSummary(command: .tile(.balance), target: .focused, modifiers: [], resolvedWindowID: nil, frames: [], spaceSwitch: nil, focusedWindowID: nil)))
                 try await peer.send(#"{"jsonrpc":"2.0","id":2,"method":"query"}"#, #"{"jsonrpc":"2.0","id":3,"method":"query","params":{"kind":"windows"}}"#)
                 let replies = [try #require(await peer.next()), try #require(await peer.next())]
                 let ordered = try replies.map { line in try decoder.decode(SocketReply<WindowControlReply>.self, from: Data(line.utf8)) }.sorted { left, right in left.id < right.id }
@@ -248,24 +258,24 @@ private struct SocketReply<Result: Decodable>: Decodable {
     }
 
     @Test func oppositeCommandsReflectRegionsAndReverseDirectionalCommands() {
-        let topLeft = WindowCommand.place(action: .region(rect: CGRect(x: 0, y: 0, width: 0.5, height: 0.25)))
-        expectNoDifference(topLeft.opposite, .place(action: .region(rect: CGRect(x: 0.5, y: 0.75, width: 0.5, height: 0.25))))
+        let topLeft = WindowCommand.place(.frame(by: .region(rect: CGRect(x: 0, y: 0, width: 0.5, height: 0.25))))
+        expectNoDifference(topLeft.opposite, .place(.frame(by: .region(rect: CGRect(x: 0.5, y: 0.75, width: 0.5, height: 0.25)))))
         expectNoDifference(PlacementPreset.leftThird.command.opposite, PlacementPreset.rightThird.command)
         expectNoDifference(PlacementPreset.rightThird.command.opposite, PlacementPreset.leftThird.command)
-        expectNoDifference(WindowCommand.tileFocus(direction: .up).opposite, .tileFocus(direction: .down))
-        expectNoDifference(WindowCommand.stripMove(offset: 3).opposite, .stripMove(offset: -3))
-        expectNoDifference(WindowCommand.place(action: .scale(axes: [.horizontal], factor: 2, minimum: nil)).opposite, .place(action: .scale(axes: [.horizontal], factor: 0.5, minimum: nil)))
+        expectNoDifference(WindowCommand.tile(.focus(direction: .up)).opposite, .tile(.focus(direction: .down)))
+        expectNoDifference(WindowCommand.strip(.moveColumn(offset: 3)).opposite, .strip(.moveColumn(offset: -3)))
+        expectNoDifference(WindowCommand.place(.frame(by: .scale(axes: [.horizontal], factor: 2, minimum: nil))).opposite, .place(.frame(by: .scale(axes: [.horizontal], factor: 0.5, minimum: nil))))
         expectNoDifference(WindowCommand.system(command: .close).opposite, nil)
     }
 
     @Test func targetRequirementUsesSelectedPairBranchAndWindowScopedCycleProgress() {
-        let paired = WindowCommand.paired(primary: .space(selector: .next), opposite: .undo)
+        let paired = WindowCommand.paired(primary: .space(.next), opposite: .place(.undo))
         #expect(!paired.requiresTargetWindow())
         #expect(paired.requiresTargetWindow(shiftHeld: true))
-        let command = WindowCommand.cycle(id: "global-effects", steps: [.stripCenter, .space(selector: .next)], reverseOnShift: true)
+        let command = WindowCommand.cycle(id: "global-effects", steps: [.strip(.centerColumn), .space(.next)], reverseOnShift: true)
         #expect(command.requiresTargetWindow())
-        #expect(WindowCommand.paired(primary: command, opposite: .stripCenter).requiresTargetWindow())
-        #expect(!WindowCommand.paired(primary: command, opposite: .stripCenter).requiresTargetWindow(shiftHeld: true))
+        #expect(WindowCommand.paired(primary: command, opposite: .strip(.centerColumn)).requiresTargetWindow())
+        #expect(!WindowCommand.paired(primary: command, opposite: .strip(.centerColumn)).requiresTargetWindow(shiftHeld: true))
     }
 
     // --- [RULES]

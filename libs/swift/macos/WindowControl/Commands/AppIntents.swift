@@ -14,15 +14,13 @@ internal import Tagged
     public static let catalog: [Self] =
         PlacementPreset.catalog.map { entry in Self(id: entry.id, title: entry.title, command: entry.preset.command) } + [
             Self(id: "stash-left", title: "Stash Left", command: .stash(edge: .left)), Self(id: "stash-right", title: "Stash Right", command: .stash(edge: .right)),
-            Self(id: "unstash-left", title: "Unstash Left", command: .unstash(edge: .left)), Self(id: "unstash-right", title: "Unstash Right", command: .unstash(edge: .right)),
-            Self(id: "tile-promote", title: "Promote Tiled Window", command: .tilePromote), Self(id: "tile-toggle-float", title: "Toggle Float", command: .tileToggleFloat),
-            Self(id: "tile-balance", title: "Balance Tiled Windows", command: .tileBalance), Self(id: "tile-flatten", title: "Flatten Tiles", command: .tileFlatten),
-            Self(id: "tile-all", title: "Tile All Windows", command: .tileAll(columns: nil)), Self(id: "cascade-all", title: "Cascade All Windows", command: .cascadeAll),
-            Self(id: "strip-center", title: "Center Strip Column", command: .stripCenter), Self(id: "strip-toggle-tabbed", title: "Toggle Tabbed Strip", command: .stripToggleTabbed),
-            Self(id: "strip-expel", title: "Expel from Strip", command: .stripExpel), Self(id: "undo", title: "Undo Window Move", command: .undo),
-            Self(id: "initial", title: "Restore Initial Frame", command: .initial), Self(id: "edit-zones", title: "Edit Zones", command: .editZones),
-            Self(id: "switcher-open", title: "Open Window Switcher", command: .switcherOpen(slot: 1))
+            Self(id: "unstash-left", title: "Unstash Left", command: .unstash(edge: .left)), Self(id: "unstash-right", title: "Unstash Right", command: .unstash(edge: .right))
         ]
+        + [
+            ("tile-promote", .tile(.promote)), ("tile-toggle-float", .tile(.toggleFloating)), ("tile-balance", .tile(.balance)), ("tile-flatten", .tile(.flatten)), ("tile-all", .arrange(.tile())),
+            ("cascade-all", .arrange(.cascade)), ("reverse-all", .arrange(.reverse)), ("strip-center", .strip(.centerColumn)), ("strip-toggle-tabbed", .strip(.toggleTabbed)),
+            ("strip-expel", .strip(.expel)), ("undo", .place(.undo)), ("initial", .place(.initial)), ("edit-zones", .zones(.edit())), ("switcher-open", .switcher(.open()))
+        ].map { (id: String, command: WindowCommand) in Self(id: id, title: String(localized: command.title), command: command) }
 
     public let id: String
     public let title: String
@@ -176,7 +174,7 @@ public struct CaptureWorkspaceLayoutIntent: AppIntent {
 
     public func perform() async throws(WindowControlError) -> some IntentResult & ReturnsValue<WorkspaceLayoutEntity?> {
         let id = WorkspaceLayoutSnapshot.ID(UUID())
-        _ = try await controller.execute(.workspace(action: review ? .editCapture(name: layoutName, id: id) : .capture(name: layoutName, id: id)))
+        _ = try await controller.execute(.workspace(review ? .editCapture(name: layoutName, id: id) : .capture(name: layoutName, id: id)))
         return .result(value: await controller.snapshot.workspaceLayouts.first { layout in layout.id == id }.map { layout in WorkspaceLayoutEntity(layout) })
     }
 }
@@ -196,7 +194,7 @@ public struct SwitchWorkspaceIntent: AppIntent {
     public init(workspaceSlot: Int) { self.workspaceSlot = workspaceSlot }
 
     public func perform() async throws(WindowControlError) -> some IntentResult {
-        _ = try await controller.execute(.workspace(action: .switchTo(slot: .init(rawValue: workspaceSlot))))
+        _ = try await controller.execute(.workspace(.switchTo(slot: .init(rawValue: workspaceSlot))))
         return .result()
     }
 }
