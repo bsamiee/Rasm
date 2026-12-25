@@ -21,7 +21,7 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - Applies write Boat's account state: one environment per repository with sandboxes, the telemetry endpoint and runner access
 - Deploys typed on a machine with sandboxes run in their checkout's sandbox, which receives its caller's `DOPPLER_TOKEN` and `GOOGLE_CREDENTIALS`
 - On a Forge machine, run `google <account> nx <target> @rasm/infra`, as that wrapper sets `GOOGLE_CREDENTIALS` to one account's sign-in
-- Previews read no item, so a changed value first shows in an apply
+- Applies and previews list the vault's items once. Applies read a value when the version of its item changed, and the state keeps it until then
 - To rotate a secret, edit its item and deploy. To add one, also add its name to the repository definitions
 - `nx deploy <project>` selects production on the default branch, unpushed commits included, and preview elsewhere
 - Workflow runs of that branch detached at their own commit select production too

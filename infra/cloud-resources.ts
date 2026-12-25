@@ -3,8 +3,8 @@ import { getZeroTrustOrganizationOutput, R2Bucket, R2CustomDomain, Ruleset, Zero
 import { local } from '@pulumi/command';
 import doppler from '@pulumi/doppler';
 import github from '@pulumi/github';
-import { getVaultOutput, Item, type ItemArgs } from '@pulumi/onepassword';
-import { interpolate, jsonStringify, runtime, secret } from '@pulumi/pulumi';
+import { Item, type ItemArgs } from '@pulumi/onepassword';
+import { interpolate, jsonStringify, secret } from '@pulumi/pulumi';
 import { CertRequest, LocallySignedCert, PrivateKey, SelfSignedCert } from '@pulumi/tls';
 import { Xcconfig } from '@rasm/nx-swift/xcconfig';
 import { createR2BucketRules } from '@rasm/web-hosting/deploy/create-r2-bucket-rules.node';
@@ -72,8 +72,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
 
     // --- [REPOSITORIES]
 
-    const vault = getVaultOutput({ name: inventory.onePasswordVault }).uuid;
-    const { repository, fullName, provider, dopplerProject, configs, environments, sandbox, ...origin } = yield* createRepositories({ owner, name, project, description });
+    const { vault, repository, fullName, provider, dopplerProject, configs, environments, sandbox, ...origin } = yield* createRepositories({ owner, name, project, description });
 
     // --- [IDENTITIES]
 
@@ -82,7 +81,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
 
     // --- [SANDBOXES]
 
-    const createCommand = (resource: string, args: Pick<local.CommandArgs, 'create' | 'stdin'>) => new local.Command(resource, { ...args, environment: sandbox.credentials }, { ignoreChanges: runtime.isDryRun() ? ['environment', 'stdin'] : [] }).stdout;
+    const createCommand = (resource: string, args: Pick<local.CommandArgs, 'create' | 'stdin'>) => new local.Command(resource, { ...args, environment: sandbox.credentials }).stdout;
     const sandboxEnvironments = Record.map(sandbox.environments, (variables, environment) =>
         createCommand(`boat-${environment}`, {
             create: [
