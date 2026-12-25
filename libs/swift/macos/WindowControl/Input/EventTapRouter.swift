@@ -438,7 +438,8 @@ struct TapRouterState: Sendable {
         let systemGesture = dockSwipe.map { swipe in systemGestures.route(swipe, in: sample, at: now, holding: policy.systemGestureHoldDuration, admitting: !isBlocked && swipe.senderID != 0) }
         let (events, routing, replay): ([InputEvent], TapRouting, [Data]) =
             switch (sample.kind, systemGesture) {
-            case (.tapDisabledByTimeout, _), (.tapDisabledByUserInput, _): (suspend(at: pointer) + recordHold(policy.holdLimit * 2 / 5, at: now), .passThrough, retireSystemGestures())
+            case (.tapDisabledByTimeout, _), (.tapDisabledByUserInput, _):
+                (suspend(at: pointer) + (isCutOff ? [] : recordHold(policy.holdLimit * 2 / 5, at: now)), .passThrough, retireSystemGestures())
             case (_, (let routing, let replay)?): (isBlocked ? cancel(at: sample.location) : [], routing, replay)
             case _ where consumesKey: (cancel(at: sample.location), .swallow, [])
             case _ where isBlocked: (cancel(at: sample.location), unclaimed, [])
@@ -753,8 +754,8 @@ final class EventTapRouter: Sendable {
     }
 
     private func pointerTap(at location: CGEventTapLocation) throws(WindowControlError) -> EventTapClient.Tap {
-        try client.start(location, 1 << CGEventType.mouseMoved.rawValue, .listenOnly) { [pointerMoves, client] _, event in
-            pointerMoves.yield(.pointerMoved(location: event.location, timestamp: event.uptime(readAt: client.uptime())))
+        try client.start(location, 1 << CGEventType.mouseMoved.rawValue, .listenOnly) { [pointerMoves, client] kind, event in
+            (kind == .mouseMoved ? pointerMoves : nil)?.yield(.pointerMoved(location: event.location, timestamp: event.uptime(readAt: client.uptime())))
             return false
         }
     }

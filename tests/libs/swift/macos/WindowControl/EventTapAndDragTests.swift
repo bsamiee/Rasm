@@ -121,6 +121,25 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         #expect(!router.admitsHeldInput)
     }
 
+    @Test func countsNothingForTheNoticeOfItsOwnCutOff() async throws {
+        let double = TapDouble()
+        let events = Broadcast<InputEvent>()
+        let router = double.makeRouter(policy, broadcast: events)
+        try router.start()
+        var received = events.stream().makeAsyncIterator()
+        double.callbackDuration.withLock { duration in duration = .seconds(1) }
+        try double.deliver(keyboard(.keyDown, code: 0))
+        double.callbackDuration.withLock { duration in duration = .zero }
+        try double.deliver(notice(), as: .tapDisabledByUserInput)
+        double.wakes.resolve()
+        _ = await received.next()
+        let restored = await received.next()
+        expectNoDifference(restored, .eventTapRestored)
+        double.callbackDuration.withLock { duration in duration = .milliseconds(700) }
+        try double.deliver(keyboard(.keyDown, code: 0))
+        #expect(router.admitsHeldInput)
+    }
+
     @Test func turnsItsTapOffWhenTheSystemKeepsDisablingItSecondsApart() throws {
         let double = TapDouble()
         let router = double.makeRouter(policy)
@@ -244,6 +263,7 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         #expect(double.installed(.listenOnly)?.isEnabled == true)
         let moves = router.pointerMoves.stream(bufferingPolicy: .bufferingNewest(1))
         try [1.0, 2, 3].forEach { x in try double.deliver(mouse(.mouseMoved, at: CGPoint(x: x, y: 0)), to: .listenOnly) }
+        try double.deliver(notice(), as: .tapDisabledByUserInput, to: .listenOnly)
         let latest = await moves.first { _ in true }
         expectNoDifference(latest?[case: \.pointerMoved]?.location, CGPoint(x: 3, y: 0))
         router.followPointer(false)
