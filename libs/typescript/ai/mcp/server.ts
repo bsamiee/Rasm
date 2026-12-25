@@ -1,7 +1,6 @@
 import { ATTR_ERROR_TYPE, ATTR_RPC_METHOD, ATTR_RPC_STATUS_CODE, ATTR_RPC_SYSTEM_NAME, ERROR_TYPE_VALUE_OTHER, METRIC_RPC_SERVER_CALL_DURATION } from '@opentelemetry/semantic-conventions';
 import { RPC_SYSTEM_NAME_VALUE_JSONRPC } from '@opentelemetry/semantic-conventions/incubating';
 import { Column } from '@rasm/database/schema/column';
-import { Problem } from '@rasm/http/message/problem';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { Operation } from '@rasm/metrics/operation';
 import { Query } from '@rasm/search/query';
@@ -587,16 +586,7 @@ const routes = Function.flow(
             Effect.map((options) =>
                 Layer.merge(
                     McpServer.layerHttp({ ...options, path: '/', allowSessionTermination: true, allowedOrigins }),
-                    HttpRouter.middleware(
-                        (next) =>
-                            OriginPolicy.make({ hosts: [...hosts, ...names, bound] })
-                                .checkAuthority()
-                                .pipe(
-                                    Effect.andThen(next),
-                                    Effect.catchTag('HttpSecurityError', (error) => Effect.succeed(Problem.fromHttpSecurityError(error))),
-                                ),
-                        { global: true },
-                    ),
+                    HttpRouter.middleware((next) => Effect.andThen(OriginPolicy.make({ hosts: [...hosts, ...names, bound] }).checkAuthority(), next), { global: true }),
                 ),
             ),
         );

@@ -23,7 +23,7 @@ const limit = ByteSize.bytes(payload.byteLength - 1);
 const envelope = { ...attributes, specversion: '1.0', datacontenttype: 'application/json', data };
 const event = CloudEvent.make({ ...attributes, datacontenttype: 'application/json', data: Option.some(data) });
 
-const serve = (...routes: readonly HttpRouter.Route<HttpServerError.HttpServerError>[]) =>
+const serve = (...routes: readonly HttpRouter.Route<CloudEventError | HttpServerError.HttpServerError>[]) =>
     Effect.acquireRelease(
         Effect.sync(() => HttpRouter.toWebHandler(HttpRouter.addAll(routes), { disableLogger: true })),
         ({ dispose }) => Effect.promise(dispose),

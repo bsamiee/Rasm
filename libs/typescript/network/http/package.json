@@ -14,8 +14,8 @@
     "exports": {
         "./errors": "./errors.ts",
         "./event-source": "./event-source.ts",
+        "./message/body-bytes": "./message/body-bytes.ts",
         "./message/cache-control": "./message/cache-control.ts",
-        "./message/content": "./message/content.ts",
         "./message/problem": "./message/problem.ts",
         "./message/signature": "./message/signature.ts",
         "./policy/egress": "./policy/egress.ts",

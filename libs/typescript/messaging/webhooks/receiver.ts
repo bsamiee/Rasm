@@ -2,25 +2,22 @@ import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, MESSAGING_OP
 import { HttpBinding } from '@rasm/cloudevents/bindings/http';
 import { HttpSecurityError } from '@rasm/http/errors';
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { Problem } from '@rasm/http/message/problem';
 import { Egress } from '@rasm/http/policy/egress';
 import { Operation } from '@rasm/metrics/operation';
-import { Array, type Duration, Effect, Filter, Function, type Layer, Metric, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types, UndefinedOr } from 'effect';
+import { Array, type Duration, Effect, Function, type Layer, Metric, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types, UndefinedOr } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
-import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, type HttpStatus, Url } from 'effect/http';
+import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, Url } from 'effect/http';
 import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-const problemStatus = { UnsupportedMediaType: 'UnsupportedMediaType', DisallowedOrigin: 'Forbidden', DisallowedRate: 'Forbidden', DisallowedCallback: 'Forbidden', DisallowedMethod: 'Forbidden' } as const satisfies Record<WebhookError['reason']['_tag'], HttpStatus.Literal>;
 
 const privateCacheControl = Schema.encodeSync(CacheControl)({ private: true });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Verified = Effect.Success<ReturnType<Endpoint['protocol']['verify']>>;
-type MountRoute<Payload extends Schema.Top, EH, RH, E, R> = HttpRouter.Route<Exclude<Exclude<EH | E, WebhookError>, HttpSecurityError> | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError, Exclude<RH | R | Payload['DecodingServices'], HttpRouter.Provided>>;
+type MountRoute<Payload extends Schema.Top, EH, RH, E, R> = HttpRouter.Route<EH | E | WebhookError | HttpSecurityError | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError, Exclude<RH | R | Payload['DecodingServices'], HttpRouter.Provided>>;
 type VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify> = Endpoint['protocol'] & {
     loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
     verify(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, request: HttpServerRequest.HttpServerRequest, tolerance: Duration.Duration): Effect.Effect<Verified, EVerify>;
@@ -159,7 +156,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
 
     receive<A, EAccept, RAccept>(
         accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>,
-    ): Effect.Effect<HttpServerResponse.HttpServerResponse, Exclude<Exclude<EAccept | E, WebhookError>, HttpSecurityError> | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError, RAccept | R | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
+    ): Effect.Effect<HttpServerResponse.HttpServerResponse, EAccept | E | WebhookError | HttpSecurityError | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError, RAccept | R | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
         return Effect.gen({ self: this }, function* () {
             const [incoming, validation] = yield* Effect.all([HttpServerRequest.HttpServerRequest, HttpServerRequest.schemaHeaders(HttpBinding.ValidationRequest)]);
             const { abuseProtection, respondChallenge } = this.#config;
@@ -207,14 +204,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                       Effect.map(Option.map((headers) => HttpServerResponse.empty({ status: 204, headers }))),
                   );
             return yield* Option.match(challengeResponse, { onSome: Effect.succeed, onNone: () => this.#deliver(incoming, accept) });
-        }).pipe(
-            Problem.respond<EAccept | E | WebhookError | HttpSecurityError | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError, Exclude<Exclude<EAccept | E, WebhookError>, HttpSecurityError> | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError>((error) =>
-                Filter.instanceOf(WebhookError)(error).pipe(
-                    Result.map((webhook) => Problem.blank(problemStatus[webhook.reason._tag], { detail: webhook.message })),
-                    Result.orElse((remaining) => Filter.instanceOf(HttpSecurityError)(remaining).pipe(Result.map(Problem.fromHttpSecurityError))),
-                ),
-            ),
-        );
+        });
     }
 
     #deliver<A, EAccept, RAccept>(incoming: HttpServerRequest.HttpServerRequest, accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>) {
