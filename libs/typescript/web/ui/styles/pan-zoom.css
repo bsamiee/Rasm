@@ -1,0 +1,55 @@
+@property --pan-zoom-scale { inherits: true; initial-value: 1; syntax: '<number>'; }
+
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
+
+@layer components {
+    [data-pan-zoom-area] {
+        position: relative;
+        container-type: size;
+        overflow: clip;
+        overscroll-behavior: contain;
+
+        &[data-pannable] {
+            cursor: grab;
+            user-select: none;
+
+            &:active { cursor: grabbing; }
+        }
+    }
+
+    [data-pan-zoom-plane] {
+        position: absolute;
+        inset-block: 50% auto;
+        inset-inline: 50% auto;
+        inline-size: 0;
+        block-size: 0;
+        transform-origin: 0 0;
+
+        :focus-visible { outline-width: calc(var(--focus-ring) / var(--pan-zoom-scale)); outline-offset: calc(var(--focus-ring) / var(--pan-zoom-scale)); }
+
+        [popover] { --pan-zoom-scale: 1; }
+    }
+
+    [data-pan-zoom-item] { position: absolute; transform-origin: 0 0; }
+
+    [data-pan-zoom-handle] { touch-action: none; cursor: grab; }
+
+    [data-pan-zoom-guide] {
+        position: absolute;
+        pointer-events: none;
+        background: var(--color-accent-border);
+
+        @media (forced-colors: active) { forced-color-adjust: none; background: Highlight; }
+    }
+
+    [data-pan-zoom-overview] { display: block; touch-action: none; cursor: crosshair; }
+
+    [data-pan-zoom-view] {
+        fill: none;
+        stroke: var(--color-accent-border);
+        stroke-width: 2;
+        vector-effect: non-scaling-stroke;
+
+        @media (forced-colors: active) { stroke: Highlight; }
+    }
+}

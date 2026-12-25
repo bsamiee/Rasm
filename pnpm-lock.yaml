@@ -3237,6 +3237,9 @@ importers:
       '@rasm/search':
         specifier: workspace:*
         version: link:../../text/search
+      '@rasm/vector':
+        specifier: workspace:*
+        version: link:../../graphics/vector
       '@rasm/web-interaction':
         specifier: workspace:*
         version: link:../interaction
@@ -6851,6 +6854,9 @@ importers:
       '@rasm/typesetting':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/typography/typesetting
+      '@rasm/vector':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/graphics/vector
       '@rasm/web-interaction':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/web/interaction
