@@ -70,7 +70,7 @@ public struct Badge<Leading: View, Trailing: View>: View {
         let hasAccessories = Leading.self != EmptyView.self || Trailing.self != EmptyView.self || onRemove != nil
         let metrics = badgeMetrics.resolvedInsets(for: controlSize, spacing: spacing)
         let font = fonts.font(for: metrics.role)
-        let mark = max(pixelLength, VerticalTextMetrics.snappedToPixel(fonts.opticalCapHeight(for: metrics.role, in: fontContext) * badgeMetrics.statusDotCapHeightScale, pixelLength: pixelLength))
+        let mark = max(pixelLength, (fonts.opticalCapHeight(for: metrics.role, in: fontContext) * badgeMetrics.statusDotCapHeightScale).rounded(toPixel: pixelLength))
         let style: (fill: AdaptiveColor?, glass: SurfaceStyle.Tier?, ink: AdaptiveColor, border: AdaptiveColor, drawsBorder: Bool) =
             switch appearance {
             case .subtle: (colors[isSelected ? .selected : wash], nil, preferred, colors.borderSubtle, differentiateWithoutColor)

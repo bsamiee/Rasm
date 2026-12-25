@@ -25,9 +25,9 @@ public struct MarqueeState<ID: Hashable & Sendable>: Equatable, Sendable {
         return combine(hits: hitIDs)
     }
 
-    public func resolvedSelection(in index: SpatialIndex<ID>, filter: (SpatialEntry<ID>) -> Bool = { _ in true }) -> Set<ID> {
+    public func resolvedSelection(in index: SpatialIndex<ID>, filter: (SpatialIndex<ID>.Entry) -> Bool = { _ in true }) -> Set<ID> {
         let bounds = rect
-        let hits = index.entriesIntersecting(bounds).compactMap { entry in entry.bounds.intersects(bounds) && filter(entry) ? entry.id : nil }
+        let hits = index.entries(intersecting: bounds).compactMap { entry in entry.bounds.intersects(bounds) && filter(entry) ? entry.id : nil }
         let hitIDs = Set(hits)
         return combine(hits: hitIDs)
     }
@@ -44,7 +44,7 @@ public struct MarqueeState<ID: Hashable & Sendable>: Equatable, Sendable {
 private struct MarqueeSelectionModifier<ID: Hashable & Sendable, Space: CoordinateSpaceProtocol>: ViewModifier {
     enum Source {
         case frames(@MainActor () -> [(id: ID, frame: CGRect)])
-        case index(@MainActor () -> SpatialIndex<ID>, @MainActor (SpatialEntry<ID>) -> Bool)
+        case index(@MainActor () -> SpatialIndex<ID>, @MainActor (SpatialIndex<ID>.Entry) -> Bool)
     }
 
     @Binding var selection: Set<ID>
@@ -146,7 +146,7 @@ extension View {
     }
 
     public func marqueeSelection<ID: Hashable & Sendable>(
-        selection: Binding<Set<ID>>, spatialIndex: @escaping @MainActor () -> SpatialIndex<ID>, isSelectable: @escaping @MainActor (SpatialEntry<ID>) -> Bool = { _ in true },
+        selection: Binding<Set<ID>>, spatialIndex: @escaping @MainActor () -> SpatialIndex<ID>, isSelectable: @escaping @MainActor (SpatialIndex<ID>.Entry) -> Bool = { _ in true },
         coordinateSpace: some CoordinateSpaceProtocol = .local, minimumDistance: CGFloat = 3, isEnabled: Bool = true, shouldBegin: (@MainActor (CGPoint) -> Bool)? = nil
     ) -> some View {
         modifier(

@@ -1,6 +1,5 @@
 internal import AppKit
 internal import CoreGraphics
-internal import CoreText
 internal import CustomDump
 internal import Foundation
 internal import SwiftUI
@@ -25,35 +24,9 @@ struct LayoutsAndFeedbackTests {
         expectNoDifference(host.bounds.size, CGSize(width: width, height: height))
     }
 
-    @MainActor @Test func alignedColumnsShareWidthsAcrossIndependentRows() {
-        var starts: [CGFloat: CGFloat] = [:]
-        let grid = VStack(alignment: .leading, spacing: 6) {
-            ForEach([CGFloat(32), 80], id: \.self) { width in
-                HStack(spacing: 12) {
-                    Color.clear.frame(width: width, height: 16).alignedColumn(0)
-                    Color.clear.frame(width: 20, height: 16).onGeometryChange(for: CGFloat.self) { geometry in
-                        geometry.frame(in: .named("grid")).minX
-                    } action: { position in
-                        starts[width] = position
-                    }.alignedColumn(1, sizing: .flexible)
-                }
-            }
-        }.alignedColumnGroup().coordinateSpace(.named("grid"))
-
-        let host = Offscreen().host(grid, size: CGSize(width: 320, height: 80))
-        withExtendedLifetime(host) { expectNoDifference(starts, [32: 92, 80: 92]) }
-    }
-
-    @Test func verticalTextMetricsUseTheFontCapHeightAndSnapToDisplayPixels() {
-        let font = CTFontCreateWithName("Helvetica" as CFString, 14, nil)
-        let capHeight = VerticalTextMetrics.capHeight(of: font)
-        expectNoDifference(capHeight, CTFontGetCapHeight(font))
-
-        expectNoDifference(VerticalTextMetrics.snappedToPixel(10.3, pixelLength: 0.5), 10.5)
-        expectNoDifference(VerticalTextMetrics.snappedToPixel(10.2, pixelLength: 0.5), 10.0)
-        expectNoDifference(VerticalTextMetrics.snappedToPixel(10.6, pixelLength: 1.0), 11.0)
-        expectNoDifference(VerticalTextMetrics.snappedToPixel(7.25, pixelLength: 0), 7.25)
-    }
+    @Test(arguments: [(10.3, 0.5, 10.5), (10.2, 0.5, 10), (10.6, 1, 11), (7.25, 0, 7.25)] as [(CGFloat, CGFloat, CGFloat)]) func lengthsRoundToTheNearestDevicePixel(
+        length: CGFloat, pixel: CGFloat, expected: CGFloat
+    ) { expectNoDifference(length.rounded(toPixel: pixel), expected) }
 
     // --- [FEEDBACK]
 

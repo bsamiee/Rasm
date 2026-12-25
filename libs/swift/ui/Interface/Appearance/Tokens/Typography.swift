@@ -1,8 +1,8 @@
-private import AppKit
 private import Containers
 public import CoreFoundation
 private import CoreText
 internal import Encoding
+internal import MemberwiseInit
 public import SwiftUI
 private import Synchronization
 
@@ -13,7 +13,7 @@ private enum TypographyCodingKey: String, CodingKey {
     case scale
 }
 
-public struct Typography: Codable, Hashable, Sendable {
+@MemberwiseInit(.public, optionalsDefaultNil: true) public struct Typography: Codable, Hashable, Sendable {
     public enum Role: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
         case largeTitle
         case title
@@ -45,23 +45,7 @@ public struct Typography: Codable, Hashable, Sendable {
             }
         }
 
-        public var defaultPointSize: CGFloat {
-            let native: NSFont.TextStyle =
-                switch self {
-                case .largeTitle: .largeTitle
-                case .title: .title1
-                case .title2: .title2
-                case .title3: .title3
-                case .headline: .headline
-                case .subheadline: .subheadline
-                case .body, .reading, .code: .body
-                case .callout: .callout
-                case .footnote: .footnote
-                case .caption: .caption1
-                case .caption2: .caption2
-                }
-            return NSFont.preferredFont(forTextStyle: native, options: [:]).pointSize
-        }
+        public var defaultPointSize: CGFloat { Font.system(textStyle).resolve(in: EnvironmentValues().fontResolutionContext).pointSize }
 
         public var design: Font.Design? { self == .code ? .monospaced : nil }
     }
@@ -97,7 +81,7 @@ public struct Typography: Codable, Hashable, Sendable {
     }
 
     public struct Scale: RawRepresentable, Codable, Hashable, Sendable {
-        public static let range = 0.85...1.5
+        public static let range = 0.85...3
         public let rawValue: Double
 
         public init?(rawValue: Double) {
@@ -113,18 +97,11 @@ public struct Typography: Codable, Hashable, Sendable {
         let context: Font.Context
     }
 
-    private static let validatedFontCache = Mutex(BoundedCache<String, (matches: Bool, fixedPitch: Bool)>(capacity: 256))
     private static let measuredFontCache = Mutex(BoundedCache<Measured, (capHeight: CGFloat, lineHeight: CGFloat)>(capacity: 64))
-    private static let resolvedFontCache = Mutex(BoundedCache<Typography, [Role: Font]>(capacity: 32))
-    private static let rolePointSizes: [Role: CGFloat] = Dictionary(uniqueKeysWithValues: Role.allCases.map { role in (role, role.defaultPointSize) })
 
-    public var faces: [Role: Face]
+    public var faces: [Role: Face] = [:]
     public var scale: Scale?
-
-    public init(faces: [Role: Face] = [:], scale: Scale? = nil) {
-        self.faces = faces
-        self.scale = scale
-    }
+    public var stackingScale: Double = 1.4
 
     public init(from decoder: any Decoder) throws(any Error) {
         try decoder.rejectUnknownKeys(TypographyCodingKey.self)
@@ -138,7 +115,12 @@ public struct Typography: Codable, Hashable, Sendable {
         try fields.encodeIfPresent(scale, forKey: .scale)
     }
 
-    public func merging(over inherited: Self?) -> Self { inherited.map { parent in Self(faces: parent.faces.merging(faces) { _, child in child }, scale: scale ?? parent.scale) } ?? self }
+    public func merging(over inherited: Self?) -> Self {
+        var merged = inherited ?? self
+        merged.faces.merge(faces) { _, own in own }
+        merged.scale = scale ?? merged.scale
+        return merged
+    }
 
     // --- [FONTS]
 
@@ -153,50 +135,17 @@ public struct Typography: Codable, Hashable, Sendable {
     public var footnote: Font { font(for: .footnote) }
     public var caption: Font { font(for: .caption) }
     public var caption2: Font { font(for: .caption2) }
-    public var heading: Font { font(for: .headline) }
     public var code: Font { font(for: .code) }
 
-    public func reading(in inherited: Font?) -> Font? { faces[.reading] == nil && (scale?.rawValue ?? 1.0) == 1.0 ? inherited : font(for: .reading, inheriting: inherited) }
-
     public func font(for role: Role, inheriting inherited: Font? = nil) -> Font {
-        switch inherited {
-        case nil: resolvedRoleFonts()[role] ?? buildFont(for: role, inheriting: nil)
-        case let base?: buildFont(for: role, inheriting: base)
-        }
-    }
-
-    private func resolvedRoleFonts() -> [Role: Font] {
-        Self.resolvedFontCache.withLock { cache in cache.value(forKey: self) { Dictionary(uniqueKeysWithValues: Role.allCases.map { role in (role, buildFont(for: role, inheriting: nil)) }) } }
-    }
-
-    private func buildFont(for role: Role, inheriting inherited: Font?) -> Font {
-        let style = role.textStyle
-        let semantic = Font.system(style, design: role.design)
-        let choice = faces[role]
+        let system = Font.system(role.textStyle, design: role.design)
         let selected: Font =
-            switch choice {
-            case .custom(let name):
-                Self.validatedFont(named: name, for: role).map { validated in Font.custom(validated, size: Self.rolePointSizes[role] ?? role.defaultPointSize, relativeTo: style) } ?? semantic
-            case .system: semantic
-            case nil: inherited ?? semantic
+            switch faces[role] {
+            case .custom(let name) where InstalledFonts.shared.isFixedPitch(name).map({ $0 || role != .code }) == true: .custom(name, size: role.defaultPointSize, relativeTo: role.textStyle)
+            case .custom, .system: system
+            case nil: inherited ?? system
             }
-        return switch scale?.rawValue {
-        case nil, 1: selected
-        case let factor?: selected.scaled(by: CGFloat(factor))
-        }
-    }
-
-    private static func validatedFont(named postScriptName: String, for role: Role) -> String? {
-        let validation =
-            postScriptName.isEmpty
-            ? nil
-            : validatedFontCache.withLock { cache in
-                cache.value(forKey: postScriptName) {
-                    let candidate = CTFontCreateWithName(postScriptName as CFString, 0, nil)
-                    return (matches: CTFontCopyPostScriptName(candidate) as String == postScriptName, fixedPitch: CTFontGetSymbolicTraits(candidate).contains(.traitMonoSpace))
-                }
-            }
-        return validation.flatMap { result in result.matches && (role != .code || result.fixedPitch) ? postScriptName : nil }
+        return scale.map { selected.scaled(by: $0.rawValue) } ?? selected
     }
 
     // --- [METRICS]
@@ -212,7 +161,7 @@ public struct Typography: Codable, Hashable, Sendable {
         return measuredFontCache.withLock { cache in
             cache.value(forKey: key) {
                 let resolved = font.resolve(in: context).ctFont
-                return (capHeight: VerticalTextMetrics.capHeight(of: resolved), lineHeight: CTFontGetAscent(resolved) + CTFontGetDescent(resolved))
+                return (capHeight: CTFontGetCapHeight(resolved), lineHeight: CTFontGetAscent(resolved) + CTFontGetDescent(resolved))
             }
         }
     }
@@ -228,4 +177,8 @@ extension Decoder {
         case nil: ()
         }
     }
+}
+
+extension EnvironmentValues {
+    public var prefersStackedText: Bool { dynamicTypeSize.isAccessibilitySize || (configuredTheme.typography.scale?.rawValue ?? 1) >= configuredTheme.typography.stackingScale }
 }

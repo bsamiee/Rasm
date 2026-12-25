@@ -54,7 +54,7 @@ public struct CanvasAlignmentSnapping<ID: Hashable & Sendable>: Equatable, Senda
         let margin = max(searchMargin, worldTolerance * 4)
         let search = bounds.isFiniteNonEmpty && worldTolerance.isFinite && worldTolerance > 0 ? bounds.insetBy(dx: -margin, dy: -margin) : nil
         return search.map { searchRect in
-            let neighbors = index.entriesIntersecting(searchRect).filter { !excluded.contains($0.id) }
+            let neighbors = index.entries(intersecting: searchRect).filter { !excluded.contains($0.id) }
             func closest(_ positions: (CGRect) -> [CGFloat]) -> (delta: CGFloat, reference: CGFloat, rect: CGRect)? {
                 let moving = positions(bounds)
                 let matches: [(delta: CGFloat, reference: CGFloat, rect: CGRect)] = neighbors.flatMap { entry in
@@ -93,7 +93,7 @@ public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatab
 
         fileprivate func near(_ bounds: CGRect?) -> [(id: ID, point: CGPoint)] {
             switch bounds {
-            case let rect?: index.entriesIntersecting(rect).map { ($0.id, $0.bounds.origin) }
+            case let rect?: index.entries(intersecting: rect).map { ($0.id, $0.bounds.origin) }
             case nil: index.entries.map { ($0.id, $0.bounds.origin) }
             }
         }
@@ -188,9 +188,9 @@ public struct CanvasSpatialCollection<ID: Hashable & Sendable, Content: View>: V
     private let index: SpatialIndex<ID>
     private let viewportMargin: CGFloat
     private let pinned: Set<ID>
-    private let content: (SpatialEntry<ID>) -> Content
+    private let content: (SpatialIndex<ID>.Entry) -> Content
 
-    public init(viewport: CanvasViewport, index: SpatialIndex<ID>, viewportMargin: CGFloat = 96, pinned: Set<ID> = [], @ViewBuilder content: @escaping (SpatialEntry<ID>) -> Content) {
+    public init(viewport: CanvasViewport, index: SpatialIndex<ID>, viewportMargin: CGFloat = 96, pinned: Set<ID> = [], @ViewBuilder content: @escaping (SpatialIndex<ID>.Entry) -> Content) {
         self.viewport = viewport
         self.index = index
         self.viewportMargin = viewportMargin

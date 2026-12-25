@@ -308,7 +308,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     ) -> (portID: PortID, geometry: GraphPortGeometry)? {
         let worldPoint = viewportPoint.applying(viewport.viewportToWorld)
         let worldRadius = radii.upperBound / max(0.001, viewport.scale)
-        let neighbors = portIndex.within(radius: worldRadius, of: worldPoint, excluding: [sourcePortID])
+        let neighbors = portIndex.matches(within: worldRadius, of: worldPoint) { $0.id != sourcePortID }.map(\.entry)
         return ownerNodeID(for: sourcePortID).flatMap { owner in
             let entries = edgeStorage.values
             let incidents = Dictionary(
@@ -354,8 +354,8 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
             pushUndoSnapshot(recording: recordUndo)
             spec.frame = CGRect(origin: origin, size: spec.frame.size)
             nodeStorage[id] = spec
-            nodeIndex = nodeIndex.updating(id: id, bounds: spec.frame)
-            portGeometry(of: spec).forEach { place($0.key, $0.value) }
+            nodeIndex.update([(id: id, bounds: spec.frame)])
+            place(portGeometry(of: spec))
         default: ()
         }
     }
@@ -372,7 +372,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     mutating func applyMeasuredPorts(_ offsets: [PortID: GraphPortPlacement], in nodeID: NodeID) {
         nodeStorage[nodeID].map { spec in
             portMeasurements.merge(offsets.filter { portOwners[$0.key]?.nodeID == nodeID && $0.value.center.isFinite }) { _, measured in measured }
-            portGeometry(of: spec).forEach { place($0.key, $0.value) }
+            place(portGeometry(of: spec))
         }
     }
 
@@ -389,11 +389,10 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         portIndex = SpatialIndex(points: portPlacements.sorted { lhs, rhs in lhs.key < rhs.key }.map { ($0.key, $0.value.center) })
     }
 
-    private mutating func place(_ id: PortID, _ geometry: GraphPortGeometry) {
-        (portPlacements[id] == geometry ? nil : geometry).map { updated in
-            portPlacements[id] = updated
-            portIndex = portIndex.updating(id: id, bounds: CGRect(origin: updated.center, size: .zero))
-        }
+    private mutating func place(_ ports: [PortID: GraphPortGeometry]) {
+        let moved = ports.filter { id, geometry in portPlacements[id] != geometry }
+        portPlacements.merge(moved) { _, placed in placed }
+        portIndex.update(moved.map { id, geometry in (id: id, bounds: CGRect(origin: geometry.center, size: .zero)) })
     }
 
     public func alignmentSnap(moving nodeID: NodeID, proposedOrigin: CGPoint, in viewport: CanvasViewport, tolerance: CGFloat = 6) -> CanvasAlignmentSnapResult {
@@ -475,7 +474,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
                         let reach = GraphRouteRequest.clearance(clearance, default: edgeStyle.obstacleClearance)
                         let support = edgeStyle.routingMargin + reach * 1.5
                         let corridor = GraphRouteRequest.bounds(of: [from.center] + edge.relays + [to.center]).insetBy(dx: -support, dy: -support)
-                        let nearby = nodeIndex.entriesIntersecting(corridor).map(\.id)
+                        let nearby = nodeIndex.entries(intersecting: corridor).map(\.id)
                         return chain(nearby, previewOrigins.keys).uniqued().compactMap { id in
                             nodeStorage[id].flatMap { spec in
                                 let bounds = CGRect(origin: previewOrigins[id] ?? spec.frame.origin, size: spec.frame.size)

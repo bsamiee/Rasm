@@ -115,7 +115,7 @@ public struct NoticeBanner: View {
 
         let icon = notice.image?.accessibilityHidden(true) ?? traits.role.status.symbol.map { Image(systemName: $0).accessibilityHidden(true) }
         let title = reading(.heading) {
-            Text(notice.title).font(fonts.heading).foregroundStyle(colors.primary).accessibilityLabel(Text("\(Text(traits.label)): \(Text(notice.title))", bundle: .module)).accessibilityAddTraits(
+            Text(notice.title).font(fonts.headline).foregroundStyle(colors.primary).accessibilityLabel(Text("\(Text(traits.label)): \(Text(notice.title))", bundle: .module)).accessibilityAddTraits(
                 .isHeader)
         }
         let close = dismiss.map { dismiss in reading(.dismiss) { Button(.dismiss, systemImage: "xmark", action: dismiss).labelStyle(.iconOnly).buttonStyle(.borderless).help(Text(.dismiss)) } }
@@ -136,7 +136,7 @@ public struct NoticeBanner: View {
 
         VStack(alignment: .leading, spacing: spacing) {
             HStack(alignment: .top, spacing: spacing) {
-                icon?.font(fonts.heading).foregroundStyle(colors[traits.role])
+                icon?.font(fonts.headline).foregroundStyle(colors[traits.role])
                 title.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 close
             }

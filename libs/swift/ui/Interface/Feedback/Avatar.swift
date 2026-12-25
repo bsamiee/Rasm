@@ -117,7 +117,7 @@ public struct Avatar<Artwork: View>: View {
             descriptor.presence.map { presence in
                 let traits = presence.traits
                 let symbol = differentiateWithoutColor ? traits.symbol : nil
-                let dot = min(size, max(hairline, VerticalTextMetrics.snappedToPixel(size * metrics.presenceIndicatorScale, pixelLength: pixelLength)))
+                let dot = min(size, max(hairline, (size * metrics.presenceIndicatorScale).rounded(toPixel: pixelLength)))
                 return ZStack {
                     Circle().fill(theme.colors.surface)
                     switch symbol {
@@ -165,7 +165,7 @@ public struct AvatarStack<Person: Identifiable, Artwork: View>: View {
         let slots = limit + (limit < count ? 1 : 0)
         let size = sizing.diameter(diameter)
         let resolvedOverlap = overlap ?? metrics.stackOverlap
-        let depth = min(max(0, size - pixelLength), VerticalTextMetrics.snappedToPixel(size * resolvedOverlap, pixelLength: pixelLength))
+        let depth = min(max(0, size - pixelLength), (size * resolvedOverlap).rounded(toPixel: pixelLength))
         let step = size - depth
         let idealWidth = size + CGFloat(max(0, slots - 1)) * step
 

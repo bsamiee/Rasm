@@ -1,6 +1,5 @@
 internal import AppKit
 internal import Color
-private import CoreGraphics
 internal import Foundation
 internal import Observation
 internal import SwiftUI
@@ -72,13 +71,6 @@ final class SystemColorStore: Observable, Sendable {
 
 private struct SystemColorHost: ViewModifier { func body(content: Content) -> some View { content.environment(\.systemColors, SystemColorStore.shared.colors) } }
 
-private enum SystemColorSpace {
-    case linear(NSColorSpace)
-    case encoded(NSColorSpace)
-
-    static let preferred: Self = CGColorSpace(name: CGColorSpace.extendedLinearSRGB).flatMap(NSColorSpace.init(cgColorSpace:)).map(Self.linear) ?? .encoded(.extendedSRGB)
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NSAppearance {
@@ -98,21 +90,7 @@ extension NSAppearance {
 extension NSColor {
     func resolvedPerceptualColor(in appearance: NSAppearance) -> PerceptualColor? {
         var resolved: PerceptualColor?
-        appearance.performAsCurrentDrawingAppearance {
-            resolved =
-                switch SystemColorSpace.preferred {
-                case .linear(let space):
-                    usingColorSpace(space).map { converted in
-                        PerceptualColor(
-                            gamut: .sRGB, linear: SIMD3(Double(converted.redComponent), Double(converted.greenComponent), Double(converted.blueComponent)), alpha: Double(converted.alphaComponent))
-                    }
-                case .encoded(let space):
-                    usingColorSpace(space).map { converted in
-                        PerceptualColor(
-                            gamut: .sRGB, encoded: SIMD3(Double(converted.redComponent), Double(converted.greenComponent), Double(converted.blueComponent)), alpha: Double(converted.alphaComponent))
-                    }
-                }
-        }
+        appearance.performAsCurrentDrawingAppearance { resolved = PerceptualColor(cgColor: cgColor) }
         return resolved
     }
 }

@@ -46,11 +46,11 @@ public struct ReadableFormStyle: FormStyle {
 
 public struct AdaptiveLabeledContentStyle: LabeledContentStyle {
     @Environment(\.theme) private var theme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.prefersStackedText) private var prefersStackedText
 
     public func makeBody(configuration: Configuration) -> some View {
         let stacked = VStackLayout(alignment: .leading, spacing: theme.spacing.xs)
-        let layout = dynamicTypeSize.isAccessibilitySize ? LayoutThatFits(stacked) : LayoutThatFits(in: .horizontal, HStackLayout(alignment: .firstTextBaseline, spacing: theme.spacing.md), stacked)
+        let layout = prefersStackedText ? LayoutThatFits(stacked) : LayoutThatFits(in: .horizontal, HStackLayout(alignment: .firstTextBaseline, spacing: theme.spacing.md), stacked)
 
         layout {
             configuration.label.foregroundStyle(theme.colors.secondary)

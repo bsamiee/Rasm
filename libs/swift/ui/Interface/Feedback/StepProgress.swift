@@ -52,7 +52,7 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
     private let artwork: (Steps.Element) -> Image?
     private let content: (Steps.Element) -> StepContent
 
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.prefersStackedText) private var prefersStackedText
     @Environment(\.controlSize) private var controlSize
     @Environment(\.theme) private var theme
     @Environment(\.stepProgressMetrics) private var metrics
@@ -78,7 +78,7 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
 
     public var body: some View {
         Group {
-            switch (layout, dynamicTypeSize.isAccessibilitySize) {
+            switch (layout, prefersStackedText) {
             case (.vertical(let placement), false): timeline(timePlacement: placement)
             case (.vertical, true): timeline(timePlacement: .below)
             case (.horizontal, true): timeline(timePlacement: .below)

@@ -277,7 +277,7 @@ private struct Meter<Label: View, Value: View>: View {
     @Environment(\.progressMetrics) private var metrics
     @Environment(\.controlSize) private var controlSize
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.prefersStackedText) private var prefersStackedText
     @Environment(\.labelsVisibility) private var labelsVisibility
 
     private var tone: AdaptiveColor {
@@ -311,7 +311,7 @@ private struct Meter<Label: View, Value: View>: View {
         }
         switch (labelsVisibility, options.labels) {
         case (.hidden, _): track
-        case (_, .inline) where !dynamicTypeSize.isAccessibilitySize:
+        case (_, .inline) where !prefersStackedText:
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: theme.spacing.sm) {
                     labels.renderedLabel
@@ -336,7 +336,7 @@ private struct MeterFill: View {
     @Environment(\.pixelLength) private var pixelLength
 
     var body: some View {
-        let edge = max(fraction > 0 ? size.height : 0, VerticalTextMetrics.snappedToPixel(size.width * fraction, pixelLength: pixelLength))
+        let edge = max(fraction > 0 ? size.height : 0, (size.width * fraction).rounded(toPixel: pixelLength))
         let dash = currency == .previous ? metrics.previousDash : []
         HorizontalLine().stroke(tint, style: StrokeStyle(lineWidth: size.height, lineCap: form == .track && dash.isEmpty ? .round : .butt, dash: dash)).clipShape(form.outline).frame(
             width: fraction == 1 ? size.width : min(edge, size.width))
@@ -360,9 +360,9 @@ private struct ReadingLabels<Label: View, Value: View>: View {
     var valueTone = Palette.Role.secondary
 
     @Environment(\.theme) private var theme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.prefersStackedText) private var prefersStackedText
 
-    private var layoutAxis: Axis { dynamicTypeSize.isAccessibilitySize ? .vertical : axis }
+    private var layoutAxis: Axis { prefersStackedText ? .vertical : axis }
 
     var renderedLabel: some View { label?.font(theme.typography.font(for: role)).foregroundStyle(theme.colors.primary).firstTextMidlineGuide(role: role) }
 
@@ -414,7 +414,7 @@ private struct MeterTrack<Fill: View>: View {
     }
 
     var body: some View {
-        let height = max(pixelLength, VerticalTextMetrics.snappedToPixel((thickness ?? metrics.trackThickness ?? natural) * scale, pixelLength: pixelLength))
+        let height = max(pixelLength, ((thickness ?? metrics.trackThickness ?? natural) * scale).rounded(toPixel: pixelLength))
         GeometryReader { geometry in fill(geometry.size).frame(maxWidth: .infinity, alignment: .leading) }.background(alignment: .bottom) {
             Rectangle().fill(trackStyle).frame(height: form == .track ? nil : hairline)
         }.clipShape(form.outline).frame(idealWidth: metrics.idealTrackWidth ?? theme.spacing.xxl * 4).frame(height: height)

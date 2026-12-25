@@ -490,7 +490,7 @@ extension EnvironmentValues {
             case .extraLarge: (spacing.lg + spacing.xs, spacing.sm + spacing.xxs, typography.title3)
             case .regular, _: (spacing.md, spacing.xs + spacing.xxs, typography.body)
             }
-        let height = VerticalTextMetrics.snappedToPixel(Typography.lineHeight(of: font, in: fontResolutionContext), pixelLength: pixelLength)
+        let height = Typography.lineHeight(of: font, in: fontResolutionContext).rounded(toPixel: pixelLength)
         return ButtonMetrics(font: font, padding: CGSize(width: horizontal, height: vertical), minimumDimension: max(spacing.xl, height + 2 * vertical))
     }
 }

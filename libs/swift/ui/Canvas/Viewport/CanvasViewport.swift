@@ -195,9 +195,9 @@ public struct CanvasViewport: Equatable, Sendable {
         visibleEntries(in: index, bounds: bounds, viewportMargin: viewportMargin).map(\.id)
     }
 
-    public func visibleEntries<ID: Hashable & Sendable>(in index: SpatialIndex<ID>, bounds: CGRect? = nil, viewportMargin: CGFloat = 0) -> [SpatialEntry<ID>] {
+    public func visibleEntries<ID: Hashable & Sendable>(in index: SpatialIndex<ID>, bounds: CGRect? = nil, viewportMargin: CGFloat = 0) -> [SpatialIndex<ID>.Entry] {
         let worldBounds = visibleWorldBounds(in: bounds, margin: viewportMargin)
-        return worldBounds.isNull ? [] : index.entriesIntersecting(worldBounds)
+        return worldBounds.isNull ? [] : index.entries(intersecting: worldBounds)
     }
 
     public func isVisible(_ content: CGRect, in bounds: CGRect? = nil, margin: CGFloat = 0) -> Bool {

@@ -1,24 +1,8 @@
-private import AppKit
+internal import Algorithms
 internal import CasePathsCore
 internal import Color
-private import CoreText
 internal import Foundation
 public import SwiftUI
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-@MainActor private enum InstalledFontCatalog {
-    static let all: [String] = NSFontManager.shared.availableFonts.sorted(using: .localizedStandard)
-    static let fixedPitch: [String] = all.filter { name in CTFontGetSymbolicTraits(CTFontCreateWithName(name as CFString, 0, nil)).contains(.traitMonoSpace) }
-
-    static func fonts(for role: Typography.Role, including storedName: String?) -> [String] {
-        let base = role == .code ? fixedPitch : all
-        return switch storedName {
-        case let name? where !name.isEmpty && !base.contains(name): (base + [name]).sorted(using: .localizedStandard)
-        default: base
-        }
-    }
-}
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -174,7 +158,8 @@ public struct ThemeEditor<Preview: View>: View {
             case .custom(let name): name
             default: nil
             }
-        let fonts = InstalledFontCatalog.fonts(for: role, including: storedName)
+        let installed = InstalledFonts.shared.names(for: role)
+        let fonts = installed + [storedName].compacted().filter { name in !installed.contains(name) }
         return Group {
             Picker("Text Role", selection: $fontRole) { ForEach(Typography.Role.allCases, id: \.self) { Text($0.title).tag($0) } }
             inheritedPicker("Font Face", selection: selection, values: [.system] + fonts.map(Typography.Face.custom(postScriptName:))) { face in
