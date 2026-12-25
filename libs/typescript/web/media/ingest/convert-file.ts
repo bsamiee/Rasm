@@ -31,8 +31,8 @@ const convertFile = (file: File, { target, quality, frameRate, muted = false, me
                 Hls: ({ widths, segmentDuration }) => ({ opening: Effect.succeed(new HlsOutputFormat({ segmentFormat: new CmafOutputFormat(), ...(segmentDuration !== undefined && { targetDuration: Duration.toSeconds(segmentDuration) }) })), videos: widths.map((width) => ({ width })), type: undefined }),
             });
             const format = yield* opening;
-            const tuned = quality !== undefined && { quality: new Quality(quality) };
-            const written = new PathedTarget(
+            const qualityOptions = quality !== undefined && { quality: new Quality(quality) };
+            const outputTarget = new PathedTarget(
                 `${/^(?<stem>.+?)(?:\.[^.]*)?$/v.exec(file.name)?.groups?.['stem'] ?? file.name}${format.fileExtension}`,
                 ({ path, mimeType, isRoot }) => new BufferTarget({ onFinalize: (buffer) => Queue.offerUnsafe(queue, MediaConversion.Event.cases.Written.make({ file: new File([buffer], path, { type: type ?? mimeType }), isRoot })) }),
             );
@@ -41,20 +41,20 @@ const convertFile = (file: File, { target, quality, frameRate, muted = false, me
                     try: () =>
                         Conversion.init({
                             input,
-                            output: new Output({ format, target: written }),
+                            output: new Output({ format, target: outputTarget }),
                             tracks: 'primary',
-                            video: videos.map((sized) => ({ ...sized, ...tuned, ...(frameRate !== undefined && { frameRate }) })),
-                            audio: { discard: muted, ...tuned },
-                            trim: Record.getSomes(Record.map({ start, end }, (at) => Option.map(Option.fromUndefinedOr(at), Duration.toSeconds))),
+                            video: videos.map((size) => ({ ...size, ...qualityOptions, ...(frameRate !== undefined && { frameRate }) })),
+                            audio: { discard: muted, ...qualityOptions },
+                            trim: Record.getSomes(Record.map({ start, end }, (time) => Option.map(Option.fromUndefinedOr(time), Duration.toSeconds))),
                             ...(metadata === 'strip' && { tags: {} }),
                             showWarnings: false,
                         }),
                     catch: unreadable,
                 }),
-                (begun) => (begun.state === 'canceled' ? Effect.void : Effect.promise(() => begun.cancel())),
+                (started) => (started.state === 'canceled' ? Effect.void : Effect.promise(() => started.cancel())),
             );
-            const lost = Array.difference(conversion.discardedTracks.map(Struct.get('reason')), ['discarded_by_user', 'max_track_count_reached', 'max_track_count_of_type_reached']);
-            yield* conversion.isValid && lost.length === 0 ? Effect.void : WebMediaError.of({ _tag: 'Unsupported' }, file.name, lost);
+            const discardReasons = Array.difference(conversion.discardedTracks.map(Struct.get('reason')), ['discarded_by_user', 'max_track_count_reached', 'max_track_count_of_type_reached']);
+            yield* conversion.isValid && discardReasons.length === 0 ? Effect.void : WebMediaError.of({ _tag: 'Unsupported' }, file.name, discardReasons);
             conversion.onProgress = (progress) => Queue.offerUnsafe(queue, MediaConversion.Event.cases.Progressed.make({ progress }));
             yield* Effect.tryPromise({ try: () => conversion.execute(), catch: unreadable });
             yield* Queue.end(queue);
