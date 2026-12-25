@@ -327,8 +327,8 @@ extension MaterialEffect.Pattern {
         case .patina(let metal, let age, let patch, let margin, let bloom, let thickness, let roughness, let tarnish, let crust):
             return MaterialShader(.patina, colors: .stated(metal, tarnish, crust)) { finish, color, sourced in
                 PatinaRecord(
-                    finish: finish, metal: color(metal ?? .white), tarnish: color(tarnish), crust: color(crust), age: unit(age), patch: max(patch, least), margin: max(margin, 0),
-                    bloom: max(bloom, 0), thickness: max(thickness, 0), roughness: unit(roughness), sourced: sourced(metal))
+                    finish: finish, metal: color(metal ?? .white), tarnish: color(tarnish), crust: color(crust), age: unit(age), patch: max(patch, least), margin: max(margin, 0), bloom: max(bloom, 0),
+                    thickness: max(thickness, 0), roughness: unit(roughness), sourced: sourced(metal))
             }
         case .lit(let base, let relief):
             return MaterialShader(.lit, colors: Set([base].compactMap(\.self))) { finish, color, sourced in

@@ -236,7 +236,8 @@ public enum ColorGradeEffect: Sendable {
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let record = VignetteRecord(
-                center: SIMD2(Float(center.x), Float(center.y)), strength: held(strength, 0...1), roundness: held(roundness, 0.25...2), reach: Float(max(0, reach)), highlights: held(highlights, 0...1))
+                center: SIMD2(Float(center.x), Float(center.y)), strength: held(strength, 0...1), roundness: held(roundness, 0.25...2), reach: Float(max(0, reach)), highlights: held(highlights, 0...1)
+            )
             return EffectDraw(ColorFunction.vignette, record, colors: [context.resolveRGBA(color)])
         }
     }

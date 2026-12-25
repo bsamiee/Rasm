@@ -50,9 +50,10 @@ private let liquids: KeyValuePairs<String, any DrawnEffect> = [
 ]
 
 private let lights: KeyValuePairs<String, any DrawnEffect> = [
-    "bloom": LightingEffect.Bloom(), "halation": LightingEffect.Halation(), "lensFlare": LightingEffect.LensFlare(), "godRays": LightingEffect.GodRays(), "rimLight": LightingEffect.LayerStyles.rimLight(),
-    "layerStylesSDF": LightingEffect.LayerStyles(outerGlow: .init(radius: 6, opacity: 0.65), innerGlow: .init(radius: 6, opacity: 0.25)), "backlitIconTile": LightingEffect.BacklitIconTile(),
-    "ambientWash": LightingEffect.AmbientWash(), "radianceCascades": LightingEffect.RadianceCascades(), "indirectLighting": LightingEffect.IndirectLighting()
+    "bloom": LightingEffect.Bloom(), "halation": LightingEffect.Halation(), "lensFlare": LightingEffect.LensFlare(), "godRays": LightingEffect.GodRays(),
+    "rimLight": LightingEffect.LayerStyles.rimLight(), "layerStylesSDF": LightingEffect.LayerStyles(outerGlow: .init(radius: 6, opacity: 0.65), innerGlow: .init(radius: 6, opacity: 0.25)),
+    "backlitIconTile": LightingEffect.BacklitIconTile(), "ambientWash": LightingEffect.AmbientWash(), "radianceCascades": LightingEffect.RadianceCascades(),
+    "indirectLighting": LightingEffect.IndirectLighting()
 ]
 
 private let opticsCatalog: KeyValuePairs<String, any DrawnEffect> = [

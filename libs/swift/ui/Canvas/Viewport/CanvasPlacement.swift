@@ -409,7 +409,10 @@ final class CanvasProjection: Observable, Sendable {
             state.shown = advances ? order : state.shown
             return advances && state.presented != viewport
         }
-        moves ? follow { state in state.presented = viewport } : ()
+        switch moves {
+        case true: follow { state in state.presented = viewport }
+        case false: ()
+        }
     }
 
     @MainActor private func follow(_ change: (inout sending State) -> Void) {

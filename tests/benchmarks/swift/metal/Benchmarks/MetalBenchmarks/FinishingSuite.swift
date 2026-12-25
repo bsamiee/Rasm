@@ -79,8 +79,7 @@ internal enum FinishingSuite {
             registerEffect("FinishingRelight.encode", tags: ["lights": "\(count)"]) { surfaces throws(RenderingError) in
                 let lights = (0..<count).map { index in
                     let angle = Float(index) * 2 * .pi / Float(count)
-                    return FinishingEffect.Light(
-                        emitter: .directional(toward: SIMD3(cos(angle), sin(angle), 0.7)), radiance: SIMD3(0.9, 0.85, 0.8), angularRadius: 0.08, shadowDistance: 0.5, rim: 0.2)
+                    return FinishingEffect.Light(emitter: .directional(toward: SIMD3(cos(angle), sin(angle), 0.7)), radiance: SIMD3(0.9, 0.85, 0.8), angularRadius: 0.08, shadowDistance: 0.5, rim: 0.2)
                 }
                 return try FinishingEffect.Relight(
                     depth: depth(surfaces), camera: defaultViewportCamera(width: surfaces.width, height: surfaces.height), lights: lights, roughness: 0.4, priorIllumination: 0.35, shadowBias: 0.005)
@@ -93,9 +92,7 @@ internal enum FinishingSuite {
                 previous: defaultViewportCamera(width: surfaces.width, height: surfaces.height, shift: 0.05), shutterAngle: .degrees(180), maximumRadius: 24, taps: 16)
         }
 
-        [UInt16(4), 16].forEach { radius in
-            registerEffect("FinishingGuidedFilter.encode", tags: ["radius": "\(radius)"]) { _ in FinishingEffect.GuidedFilter(radius: radius, edgeTolerance: 0.08) }
-        }
+        [UInt16(4), 16].forEach { radius in registerEffect("FinishingGuidedFilter.encode", tags: ["radius": "\(radius)"]) { _ in FinishingEffect.GuidedFilter(radius: radius, edgeTolerance: 0.08) } }
 
         registerEffect("FinishingDetail.encode") { _ in FinishingEffect.Detail(gains: [1.3, 1.15, 0.95, 1.05], edgeThreshold: 0.12, shadows: 0.3, highlights: 0.3) }
 

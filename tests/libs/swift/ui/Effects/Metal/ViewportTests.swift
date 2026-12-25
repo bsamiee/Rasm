@@ -15,9 +15,7 @@ internal import simd
         let device = try GPU.current.device
         let camera = try #require(ViewportCamera(clipFromWorld: matrix_identity_float4x4))
         let (width, height) = (16, 4)
-        let positions = try device.texture(.rgba32, width, height) { x, y in
-            SIMD4<Float>((Float(x) + 0.5) / 8 - 1, 1 - (Float(y) + 0.5) / 2, x < 8 ? 0.7 : 0.8, 1)
-        }
+        let positions = try device.texture(.rgba32, width, height) { x, y in SIMD4<Float>((Float(x) + 0.5) / 8 - 1, 1 - (Float(y) + 0.5) / 2, x < 8 ? 0.7 : 0.8, 1) }
         let normals = try device.texture(.rgba32, width, height) { _, _ in SIMD4<Float>(0, 0, -1, 0) }
         let surface = ViewportSurfaces(worldPosition: positions, worldNormal: normals)
         func shadow(fadingOver depths: SIMD2<Float>) async throws -> Float {

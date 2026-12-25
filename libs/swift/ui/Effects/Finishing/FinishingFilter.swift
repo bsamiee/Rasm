@@ -24,8 +24,7 @@ extension FinishingEffect {
 
         fileprivate var range: DepthRangeParameters {
             let clear = clearValue.flatMap { value in value.isFinite ? simd_clamp(value, 0, 1) : nil } ?? (direction == .forward ? 1 : 0)
-            return DepthRangeParameters(
-                discontinuity: discontinuity.isFinite ? max(Float.ulpOfOne, discontinuity) : 0.01, clearValue: clear, direction: direction == .forward ? 1 : -1)
+            return DepthRangeParameters(discontinuity: discontinuity.isFinite ? max(Float.ulpOfOne, discontinuity) : 0.01, clearValue: clear, direction: direction == .forward ? 1 : -1)
         }
 
         fileprivate func kernel(_ name: String) throws(RenderingError) -> String {
@@ -56,8 +55,7 @@ extension FinishingEffect {
                 case .point(let position, let range): (SIMD4(position, range), position.isFinite && range.isFinite && range > 0)
                 }
             try RenderingError.require(isPlaced && radiance.isFinite && radiance.min() >= 0 && [angularRadius, shadowDistance, rim].allSatisfy(\.isFinite), .parameters)
-            return RelightSourceRecord(
-                location: location, radiance: radiance, angularRadius: simd_clamp(angularRadius, 0, 1), shadowDistance: max(0, shadowDistance), rim: simd_clamp(rim, 0, 1))
+            return RelightSourceRecord(location: location, radiance: radiance, angularRadius: simd_clamp(angularRadius, 0, 1), shadowDistance: max(0, shadowDistance), rim: simd_clamp(rim, 0, 1))
         }
     }
 
@@ -77,8 +75,7 @@ extension FinishingEffect {
             try destination.requireExtent(of: [source, depth.texture, normals, albedo].compactMap(\.self))
             try RenderingError.require([roughness, priorIllumination, shadowBias].allSatisfy(\.isFinite) && priorIllumination > 0 && shadowBias >= 0, .parameters)
             let sources = try lights.map { light throws(RenderingError) in try light.record() }
-            let record = RelightRecord(
-                depth: depth.range, shadowBias: shadowBias, roughness: simd_clamp(roughness, 0, 1), priorIllumination: priorIllumination, lights: UInt32(sources.count))
+            let record = RelightRecord(depth: depth.range, shadowBias: shadowBias, roughness: simd_clamp(roughness, 0, 1), priorIllumination: priorIllumination, lights: UInt32(sources.count))
             let pass = try EffectLibrary.pass(
                 depth.kernel("depth_relight"), textures: [destination, source, depth.texture, normals, albedo],
                 buffers: [.value(camera.uniforms), .value(record), .array(sources.isEmpty ? [RelightSourceRecord()] : sources)])

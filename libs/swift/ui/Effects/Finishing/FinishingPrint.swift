@@ -50,8 +50,7 @@ extension FinishingEffect {
             source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
         ) throws(RenderingError) {
             try destination.requireExtent(of: [source])
-            try RenderingError.require(
-                [sharpness, threshold, lineWidth, sharpnessScale].allSatisfy(\.isFinite) && sharpness > 0 && threshold >= 0 && lineWidth > 0 && sharpnessScale > 0, .parameters)
+            try RenderingError.require([sharpness, threshold, lineWidth, sharpnessScale].allSatisfy(\.isFinite) && sharpness > 0 && threshold >= 0 && lineWidth > 0 && sharpnessScale > 0, .parameters)
             let (width, height) = (destination.width, destination.height)
             let response = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
                 try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.ContourResponse")
@@ -60,8 +59,8 @@ extension FinishingEffect {
             let record = Pass.Argument.value(
                 InkContoursRecord(
                     ink: EffectDraw.stored(context.resolveRGBA(ink), in: context, for: destination.pixelFormat),
-                    paper: EffectDraw.stored(context.resolveRGBA(paper), in: context, for: destination.pixelFormat), width: simd_clamp(lineWidth, 0.25, Float(max(width, height))), threshold: threshold,
-                    softness: sharpnessScale / sharpness, coherence: structure.share))
+                    paper: EffectDraw.stored(context.resolveRGBA(paper), in: context, for: destination.pixelFormat), width: simd_clamp(lineWidth, 0.25, Float(max(width, height))),
+                    threshold: threshold, softness: sharpnessScale / sharpness, coherence: structure.share))
             let draw = [
                 EffectLibrary.pass("ink_response", textures: [response, source, tensor], buffers: [record]),
                 EffectLibrary.pass("ink_contours", textures: [destination, source, response], buffers: [record])

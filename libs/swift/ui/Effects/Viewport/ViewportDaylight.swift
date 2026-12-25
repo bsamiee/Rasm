@@ -25,8 +25,7 @@ extension RayOptions {
 
     fileprivate func reaching(_ scene: ViewportAcceleration, from sample: Int = 0) -> Self {
         let curves: UInt32 = scene.includesCurves ? 1 << UInt32(UInt8.bitWidth) : 0
-        return Self(
-            normalBias: normalBias, maximumDistance: maximumDistance, mask: (mask & UInt32(UInt8.max)) | curves, sequence: sequence &+ UInt32(truncatingIfNeeded: sample))
+        return Self(normalBias: normalBias, maximumDistance: maximumDistance, mask: (mask & UInt32(UInt8.max)) | curves, sequence: sequence &+ UInt32(truncatingIfNeeded: sample))
     }
 }
 
@@ -94,8 +93,7 @@ extension DaylightRampRecord: ViewportRecord { public static let function = "vie
     public static func map(
         _ accumulation: any MTLTexture, positions: any MTLTexture, statistic: DaylightStatistic, range: ClosedRange<Float>, palette: any MTLTexture, into target: any MTLTexture
     ) throws(RenderingError) -> Pass {
-        try DaylightRampRecord(range: SIMD2(range.lowerBound, range.upperBound), statistic: statistic).pass(
-            into: target, reading: [accumulation, positions], tables: [palette])
+        try DaylightRampRecord(range: SIMD2(range.lowerBound, range.upperBound), statistic: statistic).pass(into: target, reading: [accumulation, positions], tables: [palette])
     }
 
     // --- [ACCUMULATION]
@@ -145,8 +143,7 @@ extension DaylightRampRecord: ViewportRecord { public static let function = "vie
             }
         let reached = rays.reaching(scene, from: samples.lowerBound)
         return try SkyExposureRecord(up: try viewportDirection(up), rays: reached, contrast: contrast, count: UInt32(samples.count)).pass(
-            into: target, reading: surface.textures, masks: [previous].compactMap(\.self), constants: [0: .bool(previous != nil), 1: .bool(weighted)],
-            arguments: [scene.argument])
+            into: target, reading: surface.textures, masks: [previous].compactMap(\.self), constants: [0: .bool(previous != nil), 1: .bool(weighted)], arguments: [scene.argument])
     }
 
     private func checkAccumulation(_ rays: Int, _ target: any MTLTexture, previous: (any MTLTexture)?, format: MTLPixelFormat) throws(RenderingError) {

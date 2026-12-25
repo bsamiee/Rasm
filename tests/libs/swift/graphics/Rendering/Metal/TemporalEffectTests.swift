@@ -47,9 +47,7 @@ private struct Scene {
     }
 }
 
-extension MTLTexture {
-    fileprivate var reds: [Float] { get throws { try raster(.rgba16).values.map { Float($0.x) } } }
-}
+extension MTLTexture { fileprivate var reds: [Float] { get throws { try raster(.rgba16).values.map { Float($0.x) } } } }
 
 private func meanDifference(_ first: [Float], _ second: [Float]) -> Float { zip(first, second).reduce(0) { total, pair in total + abs(pair.0 - pair.1) } / Float(first.count) }
 
@@ -143,7 +141,9 @@ extension Trait where Self == Scoped<GPU> {
         let scene = try Scene(on: device)
         let interpolator = FrameInterpolator()
         let side = Scene.side
-        let squares = try [16, 24, 32].map { left in try device.texture(.rgba16, side, side) { x, y in (left..<(left + 16)).contains(x) && (24..<40).contains(y) ? SIMD4<Float16>(1, 1, 1, 1) : SIMD4<Float16>(0, 0, 0, 1) } }
+        let squares = try [16, 24, 32].map { left in
+            try device.texture(.rgba16, side, side) { x, y in (left..<(left + 16)).contains(x) && (24..<40).contains(y) ? SIMD4<Float16>(1, 1, 1, 1) : SIMD4<Float16>(0, 0, 0, 1) }
+        }
         let motion = try device.texture(.rg16, side, side) { _, _ in SIMD2(-8, 0) }
         let projection = simd_float4x4(rows: [SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, -1.001, -0.1), SIMD4(0, 0, -1, 0)])
         let shown = try await (1...2).async.reduce([Float]()) { _, index in

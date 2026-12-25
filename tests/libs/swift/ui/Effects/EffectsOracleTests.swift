@@ -92,8 +92,7 @@ struct EffectsOracleTests {
 
     @Test(
         arguments: [
-            BlurEffect.Gaussian(), BlurEffect.Backdrop(), OpticsEffect.VelocityMotionBlur(), LightingEffect.LayerStyles(stroke: .init(width: 4)), FinishingEffect.Deband(),
-            MediaEffect.BlockGlitch()
+            BlurEffect.Gaussian(), BlurEffect.Backdrop(), OpticsEffect.VelocityMotionBlur(), LightingEffect.LayerStyles(stroke: .init(width: 4)), FinishingEffect.Deband(), MediaEffect.BlockGlitch()
         ] as [any DrawnEffect]) func anEffectKeepsItsLengthsOnBattery(_ effect: any DrawnEffect)
     {
         let size = CGSize(width: 100, height: 100)

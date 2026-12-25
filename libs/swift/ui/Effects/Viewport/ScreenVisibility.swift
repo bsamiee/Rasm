@@ -12,10 +12,7 @@ extension AmbientOcclusion: CameraRecord {
 
     public func passes(_ surface: ViewportSurfaces, camera: ViewportCamera, through intermediate: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let record = seen(from: camera)
-        return [
-            try record.pass(into: intermediate, reading: surface.textures),
-            try record.pass("viewport_occlusion_filter", into: target, reading: [intermediate] + surface.textures)
-        ]
+        return [try record.pass(into: intermediate, reading: surface.textures), try record.pass("viewport_occlusion_filter", into: target, reading: [intermediate] + surface.textures)]
     }
 }
 
@@ -73,9 +70,7 @@ extension GroundReflection: CameraRecord {
 
     public func pass(
         _ surface: ViewportSurfaces, on ground: ViewportPlane, depth: any MTLTexture, color: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture
-    ) throws(RenderingError) -> Pass {
-        try seen(from: camera).with { $0.plane = ground.uniforms }.pass(into: target, reading: surface.textures + [depth], tables: [color])
-    }
+    ) throws(RenderingError) -> Pass { try seen(from: camera).with { $0.plane = ground.uniforms }.pass(into: target, reading: surface.textures + [depth], tables: [color]) }
 }
 
 // --- [HISTORY] -------------------------------------------------------------------------

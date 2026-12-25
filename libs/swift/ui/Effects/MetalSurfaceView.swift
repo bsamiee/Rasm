@@ -613,8 +613,8 @@ private struct SurfaceHostState: Sendable {
     private func syncRunner(invalidatingFrame: Bool, invalidatingPresentation: Bool) {
         let snapshot = SurfaceSnapshot(
             content: content, context: drawableContext, budget: budget, renderActivity: renderActivity, configuration: shownConfiguration, visibleExtent: canSubmit ? hostState.drawableSize : nil,
-            drawnExtent: hostState.drawnSize, prepared: prepared, nominalInterval: nominalFrameInterval,
-            willPresent: { [weak self, lead] isLatest in self?.show(lead, isLatest: isLatest) }, observePresentation: presentationObserver())
+            drawnExtent: hostState.drawnSize, prepared: prepared, nominalInterval: nominalFrameInterval, willPresent: { [weak self, lead] isLatest in self?.show(lead, isLatest: isLatest) },
+            observePresentation: presentationObserver())
         let playback = playback
         switch (runner, metalLayer, frameRing) {
         case (let active?, _, _):

@@ -147,8 +147,7 @@ public enum FinishingEffect: Sendable {
         public func encode(
             source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
         ) throws(RenderingError) {
-            try draw(isProtected: image != nil || protection != nil, context: context, budget: budget).encode(
-                source: source, destination: destination, context: context, into: &graph, image: image)
+            try draw(isProtected: image != nil || protection != nil, context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: image)
         }
     }
 
@@ -184,9 +183,7 @@ public enum FinishingEffect: Sendable {
 
         public func encode(
             source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            try draw(isBent: image != nil || map != nil, context: context).encode(source: source, destination: destination, context: context, into: &graph, image: image)
-        }
+        ) throws(RenderingError) { try draw(isBent: image != nil || map != nil, context: context).encode(source: source, destination: destination, context: context, into: &graph, image: image) }
     }
 }
 

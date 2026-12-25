@@ -88,11 +88,9 @@ enum PassProgram: CaseIterable {
         try await (0..<5).async.forEach { _ in
             let together = try program.prepared(on: device, using: library)
             let starts = stride(from: 0, to: together.passes.count, by: passesPerCommand)
-            let commands = try await starts.async.reduce(into: [GPUSubmission]()) { commands, start in
-                commands.append(try await send(Array(together.passes[start...].prefix(passesPerCommand))))
-            }
+            let commands = try await starts.async.reduce(into: [GPUSubmission]()) { commands, start in commands.append(try await send(Array(together.passes[start...].prefix(passesPerCommand)))) }
             try await commands.async.forEach { command in _ = try await command.completion() }
-            let wrongTexels = try zip(together.pictures, expected).map { picture, texels in try zip(picture.raster(.r32UInt).values, texels).count { $0 != $1 } }
+            let wrongTexels = try zip(together.pictures, expected).map { picture, texels in try zip(picture.raster(.r32UInt).values, texels).count { drawn, wanted in drawn != wanted } }
             #expect(wrongTexels == expected.map { _ in 0 })
         }
     }

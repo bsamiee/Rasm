@@ -18,10 +18,7 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
     private var commands = BarrierTracker()
     private(set) var accesses: BarrierTracker.Accesses
 
-    init(
-        encoder: any MTL4RenderCommandEncoder, residency: consuming RecordingResidency, queue: BarrierTracker, accesses: BarrierTracker.Accesses,
-        attachments: [StorageIdentity.Region]
-    ) {
+    init(encoder: any MTL4RenderCommandEncoder, residency: consuming RecordingResidency, queue: BarrierTracker, accesses: BarrierTracker.Accesses, attachments: [StorageIdentity.Region]) {
         self.encoder = encoder
         self.residency = residency
         self.queue = queue
