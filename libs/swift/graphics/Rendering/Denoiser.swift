@@ -230,7 +230,7 @@ private final class DenoiserHandle: Sendable {
 
     @unsafe private init(handle: UnsafeMutableRawPointer, interface: DenoiserInterface) {
         self.handleAddress = UInt(bitPattern: handle)
-        unsafe self.interface = interface
+        self.interface = interface
     }
 
     deinit {

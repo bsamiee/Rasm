@@ -45,8 +45,7 @@ final class PipelineCache<Key: Hashable & Sendable, Value: Sendable>: Sendable {
     private func entry(for key: Key, repeatingFailure: Bool, _ compile: @escaping @Sendable () async throws(RenderingError) -> Value) -> Entry {
         entries.withLock { cache in
             switch cache[key] {
-            case let entry? where !(repeatingFailure && entry.isFailed): return entry
-            case .some, nil:
+            case .failed? where repeatingFailure, nil:
                 let task = Task {
                     let outcome = await Result(catching: compile)
                     entries.withLock { $0[key] = Entry(outcome) }
@@ -54,16 +53,8 @@ final class PipelineCache<Key: Hashable & Sendable, Value: Sendable>: Sendable {
                 }
                 cache[key] = .compiling(task)
                 return .compiling(task)
+            case let entry?: return entry
             }
-        }
-    }
-}
-
-extension PipelineCache.Entry {
-    fileprivate var isFailed: Bool {
-        switch self {
-        case .failed: true
-        case .compiling, .ready: false
         }
     }
 }

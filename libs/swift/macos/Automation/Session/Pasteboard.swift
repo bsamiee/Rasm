@@ -1,5 +1,5 @@
-public import AppKit
 internal import Algorithms
+public import AppKit
 internal import CasePathsCore
 internal import Concurrency
 internal import Dispatch
@@ -153,9 +153,9 @@ extension Pasteboard {
         case .png?: data
         case .some, nil:
             try await AutomationError.catching { () async throws(any Error) -> Data in
-                let image = ImageThumbnail.data(data)
+                let image = ImageSource.data(data)
                 let size = try image.properties()
-                return try await image.decode(maximumPixelDimension: max(size.pixelWidth, size.pixelHeight)).encodedData()
+                return try await image.decode(maximumPixelDimension: max(size.pixelWidth, size.pixelHeight)).encoded()
             }
         }
     }

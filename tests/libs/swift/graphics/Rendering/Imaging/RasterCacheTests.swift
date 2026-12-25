@@ -44,7 +44,7 @@ struct RasterCacheTests {
                 expectNoDifference([crop.pixelWidth, crop.pixelHeight], [min(width, 600 - x), min(height, 300 - y)])
                 let sites = edges(of: crop.pixelWidth).flatMap { column in edges(of: crop.pixelHeight).map { row in SIMD2(column, row) } }
                 expectNoDifference(sites.filter { site in crop.stored(site.x, site.y) != level(x + site.x, y + site.y) }, [])
-            })
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test(arguments: [CGRect.null, CGRect(x: 600, y: 0, width: 8, height: 8), CGRect(x: -8, y: 0, width: 8, height: 8)]) func aRectangleBesideThePictureHoldsNothing(rectangle: CGRect) throws {

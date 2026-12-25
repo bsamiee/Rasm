@@ -18,11 +18,11 @@ private func withPasteboard<Value>(_ body: (NSPasteboard.Name) async throws -> V
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct PasteboardTests {
-    @Test(arguments: [Pasteboard.Content.text(value: "copied"), .styled(value: "copied", html: "<b>copied</b>"), .files(urls: [URL(filePath: "/bin/cat"), URL(filePath: "/bin/ls")])])
-    func whatIsCopiedIsReadBack(content: Pasteboard.Content) async throws {
+    @Test(arguments: [Automation::Pasteboard.Content.text(value: "copied"), .styled(value: "copied", html: "<b>copied</b>"), .files(urls: [URL(filePath: "/bin/cat"), URL(filePath: "/bin/ls")])])
+    func whatIsCopiedIsReadBack(content: Automation::Pasteboard.Content) async throws {
         let read = try await withPasteboard { name in
-            try await Pasteboard.write(content, to: name)
-            return try await Pasteboard(reading: true, from: name).content
+            try await Automation::Pasteboard.write(content, to: name)
+            return try await Automation::Pasteboard(reading: true, from: name).content
         }
         expectNoDifference(read, content)
     }
@@ -30,8 +30,8 @@ struct PasteboardTests {
     @Test func aPictureOfAnyFormatIsReadAsPNG() async throws {
         let gif = try #require(Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"))
         let read = try await withPasteboard { name in
-            try await Pasteboard.write(.image(data: gif), to: name)
-            return try await Pasteboard(reading: true, from: name).content
+            try await Automation::Pasteboard.write(.image(data: gif), to: name)
+            return try await Automation::Pasteboard(reading: true, from: name).content
         }
         let picture: Data? =
             switch read {
@@ -48,7 +48,7 @@ struct PasteboardTests {
             board.declareTypes([.rtf, .string], owner: nil)
             board.setData(Data(#"{\rtf1\ansi plain {\b heavy}}"#.utf8), forType: .rtf)
             board.setString("plain heavy", forType: .string)
-            return try await Pasteboard(reading: true, from: name).content
+            return try await Automation::Pasteboard(reading: true, from: name).content
         }
         let styled: (value: String, html: String)? =
             switch read {
@@ -60,13 +60,13 @@ struct PasteboardTests {
         #expect(html.contains("<b>heavy</b>"))
     }
 
-    @Test(arguments: [Pasteboard.Content.files(urls: []), .image(data: Data("no picture".utf8)), .concealed]) func contentThatCannotBeCopiedLeavesWhatWasCopied(
-        content: Pasteboard.Content
+    @Test(arguments: [Automation::Pasteboard.Content.files(urls: []), .image(data: Data("no picture".utf8)), .concealed]) func contentThatCannotBeCopiedLeavesWhatWasCopied(
+        content: Automation::Pasteboard.Content
     ) async throws {
         let read = try await withPasteboard { name in
-            try await Pasteboard.write(.text(value: "kept"), to: name)
-            await #expect(throws: AutomationError.self) { try await Pasteboard.write(content, to: name) }
-            return try await Pasteboard(reading: true, from: name).content
+            try await Automation::Pasteboard.write(.text(value: "kept"), to: name)
+            await #expect(throws: AutomationError.self) { try await Automation::Pasteboard.write(content, to: name) }
+            return try await Automation::Pasteboard(reading: true, from: name).content
         }
         expectNoDifference(read, .text(value: "kept"))
     }

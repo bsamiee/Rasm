@@ -144,7 +144,8 @@ struct CaptureTests {
     @Test func aPictureJoinedFromPartsKeepsWhatIsBrighterThanWhite() async throws {
         let space = CGColorSpace.extendedLinearSRGB
         let layout = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order16Little)
-        let bright = try #require(CGColorSpace(name: space).flatMap { space in CGColor(colorSpace: space, components: [2, 2, 2, 1]) })
+        let color = CGColorSpace(name: space).flatMap { space in unsafe CGColor(colorSpace: space, components: [2, 2, 2, 1]) }
+        let bright = try #require(color)
         let window = try CGImage.drawn(width: 40, height: 40, space: space, layout: layout, bitsPerComponent: 16, fill: bright)
         let child = try CGImage.drawn(width: 40, height: 40, fill: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
         let windows = [
@@ -163,7 +164,8 @@ struct CaptureTests {
             context.draw(joined, in: CGRect(x: 0, y: 0, width: joined.width, height: joined.height))
         }
         let bytes = try #require(shown.dataProvider?.data as Data?)
-        let red = { (x: Int) -> Float in bytes.withUnsafeBytes { pixels in unsafe pixels.loadUnaligned(fromByteOffset: 20 * shown.bytesPerRow + x * MemoryLayout<SIMD4<Float>>.stride, as: Float.self) }
+        let red = { (x: Int) -> Float in
+            unsafe bytes.withUnsafeBytes { pixels in unsafe pixels.loadUnaligned(fromByteOffset: 20 * shown.bytesPerRow + x * MemoryLayout<SIMD4<Float>>.stride, as: Float.self) }
         }
         let (inWindow, between, inChild) = (red(20), red(50), red(80))
         #expect(inWindow > 1.5)

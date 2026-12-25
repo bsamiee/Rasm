@@ -51,7 +51,7 @@ extension Playback.Adapter {
     public func seek(to seconds: TimeInterval, within timeout: Duration = .seconds(5)) async throws(ProcessError) {
         let (target, date) = (max(0, seconds), Date.now)
         seeks.yield((.seek(to: target), date))
-        do throws(ProcessError) { try await command(["seek", String(format: "%.0f", target * 1_000_000)]).output(within: timeout) } catch {
+        do throws(ProcessError) { try await command(["seek", unsafe String(format: "%.0f", target * 1_000_000)]).output(within: timeout) } catch {
             seeks.yield((.seekRefused(at: date), date))
             throw error
         }

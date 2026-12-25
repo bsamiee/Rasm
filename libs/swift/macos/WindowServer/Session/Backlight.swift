@@ -4,7 +4,7 @@ public import Desktop
 internal import Foundation
 internal import MacOSSPI
 internal import Synchronization
-internal import Tagged
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

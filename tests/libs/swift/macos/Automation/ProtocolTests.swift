@@ -143,11 +143,11 @@ struct ProtocolTests {
     }
 
     @Test(arguments: [
-        (#"{"_tag":"files","urls":["file:///Users/jane/a.png"]}"#, Pasteboard.Content.files(urls: [URL(filePath: "/Users/jane/a.png", directoryHint: .notDirectory)])),
+        (#"{"_tag":"files","urls":["file:///Users/jane/a.png"]}"#, Automation::Pasteboard.Content.files(urls: [URL(filePath: "/Users/jane/a.png", directoryHint: .notDirectory)])),
         (#"{"_tag":"image","data":"AQIDBA=="}"#, .image(data: Data([1, 2, 3, 4]))), (#"{"_tag":"styled","html":"<b>copied</b>","value":"copied"}"#, .styled(value: "copied", html: "<b>copied</b>"))
-    ]) func readsAndWritesContentOfTheClipboardAlike(text: String, content: Pasteboard.Content) throws {
+    ]) func readsAndWritesContentOfTheClipboardAlike(text: String, content: Automation::Pasteboard.Content) throws {
         let step = try read(ActionStep.self, #"{"_tag":"press","at":4,"to":\#(text)}"#)
-        let copied: Pasteboard.Content? =
+        let copied: Automation::Pasteboard.Content? =
             switch step.action {
             case .copy(let content): content
             default: nil
@@ -172,7 +172,7 @@ struct ProtocolTests {
     @Test func writesRoutesActivationsAndPasteboardContentWithCaseAsTag() throws {
         expectNoDifference(try written([InputRoute.window(number: 41), .focused(number: 7)]), #"[{"_tag":"window","number":41},{"_tag":"focused","number":7}]"#)
         expectNoDifference(try written([ApplicationSession.ActivationState.foreground, .background]), #"[{"_tag":"foreground"},{"_tag":"background"}]"#)
-        expectNoDifference(try written([Pasteboard.Content.text(value: "copied"), .withheld]), #"[{"_tag":"text","value":"copied"},{"_tag":"withheld"}]"#)
+        expectNoDifference(try written([Automation::Pasteboard.Content.text(value: "copied"), .withheld]), #"[{"_tag":"text","value":"copied"},{"_tag":"withheld"}]"#)
     }
 
     @Test(

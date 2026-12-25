@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
 internal import AsyncAlgorithms
+internal import CasePathsCore
 internal import CoreGraphics
 public import Desktop
 public import Foundation

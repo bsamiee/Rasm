@@ -373,13 +373,13 @@ public final class FrameRing: Sendable {
             store(slot)
         }
         tracker = finished.tracker
-        let options = MTL4CommitOptions()
-        options.addFeedbackHandler { [schedule] feedback in schedule.complete(ticket, with: .init(start: feedback.gpuStartTime, end: feedback.gpuEndTime, error: feedback.error as NSError?)) }
+        let commit = MTL4CommitOptions()
+        commit.addFeedbackHandler { [schedule] feedback in schedule.complete(ticket, with: .init(start: feedback.gpuStartTime, end: feedback.gpuEndTime, error: feedback.error as NSError?)) }
         switch drawable {
         case let drawable?: commandQueue.waitForDrawable(drawable)
         case nil: ()
         }
-        commandQueue.commit([commandBuffer], options: options)
+        commandQueue.commit([commandBuffer], options: commit)
         finished.submittedHistory.values.forEach { $0() }
         switch drawable {
         case let drawable?:
