@@ -424,6 +424,7 @@ private struct EditorPanel<Model: Equatable, Editor: View>: View {
     let cancel: () -> Void
     let editor: (Binding<Model>) -> Editor
 
+    @Environment(\.undoManager) private var undoManager
     @State private var draft = Draft<Model>()
 
     var body: some View {
@@ -433,6 +434,6 @@ private struct EditorPanel<Model: Equatable, Editor: View>: View {
                 Button("Cancel", role: .cancel, action: cancel)
                 Button(title) { save(draft[of: source]) }.disabled(!canSave(draft[of: source])).keyboardShortcut(.defaultAction)
             }
-        }
+        }.onChange(of: source) { undoManager?.removeAllActions() }.onDisappear { undoManager?.removeAllActions() }
     }
 }

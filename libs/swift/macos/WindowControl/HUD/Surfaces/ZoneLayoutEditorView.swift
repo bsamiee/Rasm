@@ -11,151 +11,13 @@ internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct ZoneEditorMetrics: Equatable, Sendable {
-    static let standard = Self()
-
-    var duplicateOffset: CGFloat = 24
-    var minimumZoneSize = CGSize(width: 48, height: 48)
-    var spacingRange: ClosedRange<Double> = 0...48
-    var spacingStep: Double = 2
-    var sensitivityRange: ClosedRange<Double> = 0...60
-    var sensitivityStep: Double = 2
-    var selectedBorderWidthMultiplier: CGFloat = 2
-    var maxVisibleCandidateRows = 4
-    var maxVisibleArgumentRows = 3
-    var argumentLineLimit: ClosedRange<Int> = 1...3
-}
-
 // --- [ZONE_LAYOUTS]
-
-enum ZoneEditorMode: Equatable, Sendable {
-    enum Kind: Hashable, Sendable, CaseIterable {
-        case grid
-        case canvas
-    }
-
-    case grid(GridZoneModel)
-    case canvas(CanvasZoneModel)
-
-    var kind: Kind {
-        switch self {
-        case .grid: .grid
-        case .canvas: .canvas
-        }
-    }
-}
-
-enum ZoneEdit: Hashable, Sendable {
-    case split(Int, along: LayoutAxis)
-    case merge(Set<Int>)
-    case moveDivider(Int, along: LayoutAxis, to: Double)
-    case add(CGRect)
-    case reshape(Int, to: CGRect)
-    case duplicate(Int)
-    case remove(Int)
-    case toggle(Int)
-    case convert(to: ZoneEditorMode.Kind)
-
-    fileprivate var traits: (title: LocalizedStringKey, role: ButtonRole?) {
-        switch self {
-        case .split(_, along: .horizontal): ("Split into Columns", nil)
-        case .split(_, along: .vertical): ("Split into Rows", nil)
-        case .merge: ("Merge Selected", nil)
-        case .moveDivider: ("Move Divider", nil)
-        case .add: ("Add Zone", nil)
-        case .reshape: ("Resize Zone", nil)
-        case .duplicate: ("Duplicate", nil)
-        case .remove: ("Remove", .destructive)
-        case .toggle: ("Toggle Selection", nil)
-        case .convert(to: .grid): ("Grid", nil)
-        case .convert(to: .canvas): ("Canvas", nil)
-        }
-    }
-}
-
-struct ZoneEditorModel: Equatable, Sendable {
-    let id: UUID
-    let referenceSize: CGSize
-    var name: String
-    var mode: ZoneEditorMode
-    var showSpacing: Bool
-    var spacing: Double
-    var sensitivityRadius: Double
-    var quickHotkey: Int?
-    var overlappingAlgorithm: OverlappingZonesAlgorithm
-    var selection: Set<Int>
-    var metrics = ZoneEditorMetrics.standard
-
-    init(layout: ZoneLayout, referenceSize: CGSize, selection: Set<Int> = [], metrics: ZoneEditorMetrics = .standard) {
-        let reference = referenceSize.isPositiveFinite ? referenceSize : CGSize(width: 1, height: 1)
-        let resolved: (mode: ZoneEditorMode, referenceSize: CGSize) =
-            switch layout.kind {
-            case .blank: (.grid(.uniform(rows: 1, columns: 1)), reference)
-            case .focus: (.canvas(CanvasZoneModel(referenceSize: reference, zones: layout.resolvedZoneRects(in: CGRect(origin: .zero, size: reference)))), reference)
-            case .columns(let count): (.grid(.uniform(rows: 1, columns: count)), reference)
-            case .rows(let count): (.grid(.uniform(rows: count, columns: 1)), reference)
-            case .grid(let grid): (.grid(grid), reference)
-            case .priorityGrid(let count): (.grid(.priorityGrid(count: count)), reference)
-            case .canvas(let canvas) where canvas.referenceSize.isPositiveFinite: (.canvas(canvas), canvas.referenceSize)
-            case .canvas(let canvas): (.canvas(CanvasZoneModel(referenceSize: reference, zones: canvas.zones)), reference)
-            }
-        (id, self.referenceSize, name, mode, showSpacing, spacing, sensitivityRadius) = (
-            layout.id, resolved.referenceSize, layout.name, resolved.mode, layout.showSpacing, layout.spacing, layout.sensitivityRadius
-        )
-        (quickHotkey, overlappingAlgorithm, self.selection, self.metrics) = (layout.quickHotkey, layout.overlappingAlgorithm, selection, metrics)
-    }
-
-    var layout: ZoneLayout {
-        let kind: ZoneLayoutKind =
-            switch mode {
-            case .grid(let grid): .grid(grid)
-            case .canvas(let canvas): .canvas(canvas)
-            }
-        return ZoneLayout(
-            name: name, kind: kind, id: id, sensitivityRadius: sensitivityRadius, showSpacing: showSpacing, spacing: spacing, quickHotkey: quickHotkey, overlappingAlgorithm: overlappingAlgorithm)
-    }
-
-    func applying(_ edit: ZoneEdit) -> Self {
-        var next = self
-        let offset = metrics.duplicateOffset
-        let minimumSize = metrics.minimumZoneSize
-        next.mode =
-            switch (edit, mode) {
-            case (.split(let zone, let axis), .grid(let grid)): .grid(grid.splittingCell(zone, along: axis, fraction: 0.5))
-            case (.merge(let zones), .grid(let grid)): .grid(grid.mergingZones(zones))
-            case (.moveDivider(let divider, let axis, let position), .grid(let grid)): .grid(grid.movingDivider(along: axis, dividerIndex: divider, normalizedPosition: position))
-            case (.add(let rect), .canvas(let canvas)): canvas.holding(canvas.zones + [canvas.fitting(rect, minimumSize: minimumSize)])
-            case (.reshape(let zone, let rect), .canvas(let canvas)) where canvas.zones.indices.contains(zone):
-                canvas.holding(canvas.zones.prefix(zone) + [canvas.fitting(rect, minimumSize: minimumSize)] + canvas.zones.dropFirst(zone + 1))
-            case (.duplicate(let zone), .canvas(let canvas)) where canvas.zones.indices.contains(zone):
-                canvas.holding(canvas.zones + [canvas.fitting(canvas.zones[zone].offsetBy(dx: offset, dy: offset), minimumSize: minimumSize)])
-            case (.remove(let zone), .canvas(let canvas)) where canvas.zones.count > 1 && canvas.zones.indices.contains(zone):
-                canvas.holding(canvas.zones.prefix(zone) + canvas.zones.dropFirst(zone + 1))
-            case (.convert(to: .canvas), .grid(let grid)):
-                .canvas(CanvasZoneModel(referenceSize: referenceSize, zones: ZoneLayout(name: name, kind: .grid(grid), spacing: 0).resolvedZoneRects(in: CGRect(origin: .zero, size: referenceSize))))
-            case (.convert(to: .grid), .canvas): .grid(.uniform(rows: 1, columns: 2))
-            case (.split, .canvas), (.merge, .canvas), (.moveDivider, .canvas), (.add, .grid), (.reshape, _), (.duplicate, _), (.remove, _), (.toggle, _), (.convert(to: .grid), .grid),
-                (.convert(to: .canvas), .canvas):
-                mode
-            }
-        next.selection =
-            switch (edit, mode) {
-            case (.toggle(let zone), _): selection.symmetricDifference([zone])
-            case (.merge(let zones), .grid(let grid)) where mode != next.mode: grid.selection(selection, merging: zones)
-            case (.remove(let zone), .canvas) where mode != next.mode: Set(selection.subtracting([zone]).map { $0 > zone ? $0 - 1 : $0 })
-            case (.convert(to: .grid), .canvas): []
-            default: selection
-            }
-        return next
-    }
-
-    func offers(_ edit: ZoneEdit) -> Bool { applying(edit) != self }
-}
 
 struct ZoneLayoutEditorView: View {
     @Environment(\.theme) private var theme
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.undoManager) private var undoManager
     @Binding var model: ZoneEditorModel
     @State private var axis = LayoutAxis.horizontal
     @Namespace private var canvasSpace
@@ -196,12 +58,16 @@ struct ZoneLayoutEditorView: View {
             }.coordinateSpace(.named(canvasSpace)).environment(\.layoutDirection, .leftToRight)
             Grid(alignment: .leading, horizontalSpacing: theme.spacing.item, verticalSpacing: theme.spacing.item) {
                 GridRow {
-                    Toggle("Spacing", isOn: $model.showSpacing)
-                    Slider(value: $model.spacing, in: metrics.spacingRange, step: metrics.spacingStep) { Text("Spacing") }
+                    Toggle("Show Spacing", isOn: $model.showSpacing)
+                    NumericScale(in: metrics.spacingRange, step: metrics.spacingStep).map { scale in
+                        ValueSlider(LocalizedStringResource("Spacing", bundle: .module), value: $model.spacing, scale: scale, unit: Text("pt", bundle: .module))
+                    }
                 }
                 GridRow {
                     Picker("Overlap", selection: $model.overlappingAlgorithm) { ForEach(OverlappingZonesAlgorithm.allCases, id: \.self) { algorithm in Text(algorithm.title).tag(algorithm) } }
-                    Slider(value: $model.sensitivityRadius, in: metrics.sensitivityRange, step: metrics.sensitivityStep) { Text("Sensitivity") }
+                    NumericScale(in: metrics.sensitivityRange, step: metrics.sensitivityStep).map { scale in
+                        ValueSlider(LocalizedStringResource("Sensitivity", bundle: .module), value: $model.sensitivityRadius, scale: scale, unit: Text("pt", bundle: .module))
+                    }
                 }
                 GridRow {
                     Picker("Hotkey", selection: $model.quickHotkey) {
@@ -215,6 +81,7 @@ struct ZoneLayoutEditorView: View {
 
     @ViewBuilder private func geometryControls(size: CGSize, reference: CGRect) -> some View {
         let minimumSize = model.metrics.minimumZoneSize
+        let origin = model
         switch (model.mode, size.isPositiveFinite, model.selection.first) {
         case (.grid(let grid), true, _):
             ForEach([LayoutAxis.horizontal, .vertical], id: \.self) { axis in
@@ -222,9 +89,9 @@ struct ZoneLayoutEditorView: View {
                     let isAcross = axis == .horizontal
                     let unit = isAcross ? CGPoint(x: divider.position, y: divider.crossPosition) : CGPoint(x: divider.crossPosition, y: divider.position)
                     let title: Text = isAcross ? Text("Column divider \(divider.index + 1)") : Text("Row divider \(divider.index + 1)")
-                    ZoneGeometryHandle(kind: .divider(axis), space: canvasSpace, title: title, value: Text(divider.position, format: .percent.precision(.fractionLength(1)))) { translation in
+                    ZoneGeometryHandle(kind: .divider(axis), space: canvasSpace, title: title, value: Text(divider.position, format: .percent.precision(.fractionLength(1)))) { translation, isFinal in
                         let delta = translation[keyPath: axis.lanes.length] / size[keyPath: axis.lanes.length]
-                        apply(.moveDivider(divider.index, along: axis, to: divider.position + delta))
+                        apply(.moveDivider(divider.index, along: axis, to: divider.position + delta), undoingTo: isFinal ? origin : nil)
                     }.position(x: unit.x * size.width, y: unit.y * size.height)
                 }
             }
@@ -234,21 +101,21 @@ struct ZoneLayoutEditorView: View {
             ZoneGeometryHandle(
                 kind: .move, space: canvasSpace, title: Text("Move zone \(zone + 1)"),
                 value: Text("\(frame.minX, format: .number.precision(.fractionLength(0))) from left, \(frame.minY, format: .number.precision(.fractionLength(0))) from top")
-            ) { translation in apply(.reshape(zone, to: frame.offsetBy(dx: translation.width / scale.width, dy: translation.height / scale.height))) }.position(
-                x: frame.midX * scale.width, y: frame.midY * scale.height)
+            ) { translation, isFinal in apply(.reshape(zone, to: frame.offsetBy(dx: translation.width / scale.width, dy: translation.height / scale.height)), undoingTo: isFinal ? origin : nil) }
+            .position(x: frame.midX * scale.width, y: frame.midY * scale.height)
             ZoneGeometryHandle(
                 kind: .resize, space: canvasSpace, title: Text("Resize zone \(zone + 1)"),
                 value: Text("\(frame.width, format: .number.precision(.fractionLength(0))) wide, \(frame.height, format: .number.precision(.fractionLength(0))) high")
-            ) { translation in
+            ) { translation, isFinal in
                 let width = min(max(minimumSize.width, frame.width + translation.width / scale.width), reference.maxX - frame.minX)
                 let height = min(max(minimumSize.height, frame.height + translation.height / scale.height), reference.maxY - frame.minY)
-                apply(.reshape(zone, to: CGRect(origin: frame.origin, size: CGSize(width: width, height: height))))
+                apply(.reshape(zone, to: CGRect(origin: frame.origin, size: CGSize(width: width, height: height))), undoingTo: isFinal ? origin : nil)
             }.position(x: frame.maxX * scale.width, y: frame.maxY * scale.height)
         case (.canvas, _, _), (_, false, _): EmptyView()
         }
     }
 
-    private func zoneActions(_ zone: Int) -> [ZoneEdit] { [.split(zone, along: axis), .split(zone, along: axis.opposite), .duplicate(zone), .remove(zone)].filter(model.offers) }
+    private func zoneActions(_ zone: Int) -> [ZoneEdit] { [.split(zone, along: axis), .split(zone, along: axis.opposite), .duplicate(zone), .remove([zone])].filter(model.offers) }
 
     private func zoneTile(_ zone: Int, size: CGSize) -> some View {
         let toggle = ZoneEdit.toggle(zone)
@@ -276,20 +143,45 @@ struct ZoneLayoutEditorView: View {
         let label = text.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity).clipped().background(fill, in: tile).hairlineBorder(
             selected ? theme.colors.accent : theme.colors.border, in: tile, widthMultiplier: selected ? model.metrics.selectedBorderWidthMultiplier : 1
         ).background { sensitivity }
-        let control = label.contentShape([.interaction, .focusEffect], tile).onTapGesture(count: 2) { apply(primary) }.onTapGesture { apply(toggle) }.accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isButton).focusable(interactions: .activate)
-        let keys: Set<KeyEquivalent> = [.space, .return]
-        let keyed = control.onKeyPress(keys: keys, phases: .down) { _ -> KeyPress.Result in
-            apply(toggle)
-            return .handled
+        let control = label.contentShape([.interaction, .focusEffect], tile).onTapGesture { apply(toggle) }.simultaneousGesture(TapGesture(count: 2).onEnded { apply(primary) }).accessibilityElement(
+            children: .ignore
+        ).accessibilityAddTraits(.isButton).focusable(interactions: .activate)
+        let keyed = control.onKeyPress(phases: [.down, .repeat]) { press in
+            let distance = press.modifiers.contains(.shift) ? model.metrics.acceleratedNudgeDistance : model.metrics.nudgeDistance
+            let edit: ZoneEdit? =
+                switch press.key {
+                case .space where press.phase == .down, .return where press.phase == .down: toggle
+                case .delete, .deleteForward: model.removal(of: zone)
+                default: DisplayDirection.allCases.first { direction in direction.editorKey == press.key }.flatMap { direction in model.moving(zone, toward: direction, by: distance) }
+                }
+            switch press.modifiers.isDisjoint(with: [.command, .control, .option]) ? edit : nil {
+            case let edit? where model.offers(edit):
+                apply(edit)
+                return .handled
+            case .some, nil: return .ignored
+            }
         }
         let accessible = keyed.accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : []).accessibilityAction(.default) { apply(toggle) }.accessibilityActions { actions(edits) }
         return accessible.contextMenu { actions(edits + [toggle]) }
     }
 
-    private func apply(_ edit: ZoneEdit) { model = model.applying(edit) }
+    private func apply(_ edit: ZoneEdit, undoingTo origin: ZoneEditorModel?) {
+        let next = model.applying(edit)
+        model = next
+        origin.flatMap { origin in origin.layout == next.layout ? nil : undoManager?.registerUndo(of: $model, from: origin, to: next, named: edit.traits.title) }
+    }
 
-    private func actions(_ edits: [ZoneEdit]) -> some View { ForEach(edits, id: \.self) { edit in Button(edit.traits.title, role: edit.traits.role) { apply(edit) } } }
+    private func apply(_ edit: ZoneEdit) { apply(edit, undoingTo: model) }
+
+    private func actions(_ edits: [ZoneEdit]) -> some View {
+        ForEach(edits, id: \.self) { edit in
+            Button(role: edit.traits.role) {
+                apply(edit)
+            } label: {
+                Text(edit.traits.title)
+            }
+        }
+    }
 }
 
 private struct ZoneGeometryHandle: View {
@@ -311,13 +203,13 @@ private struct ZoneGeometryHandle: View {
     @Environment(\.theme) private var theme
     @Environment(\.pixelLength) private var pixelLength
     @FocusState private var focused: Bool
-    @State private var started: ((CGSize) -> Void)?
+    @State private var started: ((CGSize, _ isFinal: Bool) -> Void)?
 
     let kind: Kind
     let space: Namespace.ID
     let title: Text
     let value: Text
-    let adjust: (CGSize) -> Void
+    let adjust: (CGSize, _ isFinal: Bool) -> Void
 
     var body: some View {
         let traits = kind.traits(isDragging: started != nil)
@@ -329,18 +221,15 @@ private struct ZoneGeometryHandle: View {
                     let perform = started ?? adjust
                     started = perform
                     switch transition.sample {
-                    case let sample?: perform(sample.translation)
+                    case let sample?: perform(sample.translation, false)
                     case nil: ()
                     }
                 case .ended:
                     let perform = started ?? adjust
                     started = nil
-                    switch transition.sample {
-                    case let sample?: perform(sample.translation)
-                    case nil: ()
-                    }
+                    transition.sample.map { sample in perform(sample.translation, true) }
                 case .cancelled:
-                    started?(.zero)
+                    started?(.zero, false)
                     started = nil
                 case .idle, .pending: ()
                 }
@@ -357,7 +246,7 @@ private struct ZoneGeometryHandle: View {
             }
     }
 
-    private func nudge(_ direction: DisplayDirection, step: CGFloat) { adjust(CGSize(width: CGFloat(direction.step.dx) * step, height: CGFloat(direction.step.dy) * step)) }
+    private func nudge(_ direction: DisplayDirection, step: CGFloat) { adjust(CGSize(width: CGFloat(direction.step.dx) * step, height: CGFloat(direction.step.dy) * step), true) }
 }
 
 // --- [DESKTOP_CAPTURE]
@@ -584,24 +473,35 @@ private struct WorkspaceLaunchTargetEditor: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CanvasZoneModel {
-    fileprivate func holding(_ zones: some Sequence<CGRect>) -> ZoneEditorMode { .canvas(CanvasZoneModel(referenceSize: referenceSize, zones: Array(zones))) }
+extension ZoneEdit {
+    fileprivate var traits: (title: LocalizedStringResource, role: ButtonRole?) {
+        switch self {
+        case .split(_, along: .horizontal): (LocalizedStringResource("Split into Columns", bundle: .module), nil)
+        case .split(_, along: .vertical): (LocalizedStringResource("Split into Rows", bundle: .module), nil)
+        case .merge: (LocalizedStringResource("Merge Selected", bundle: .module), nil)
+        case .moveDivider: (LocalizedStringResource("Move Divider", bundle: .module), nil)
+        case .add: (LocalizedStringResource("Add Zone", bundle: .module), nil)
+        case .reshape: (LocalizedStringResource("Resize Zone", bundle: .module), nil)
+        case .duplicate: (LocalizedStringResource("Duplicate", bundle: .module), nil)
+        case .remove: (LocalizedStringResource("Remove", bundle: .module), .destructive)
+        case .toggle: (LocalizedStringResource("Toggle Selection", bundle: .module), nil)
+        case .convert(to: .grid): (LocalizedStringResource("Grid", bundle: .module), nil)
+        case .convert(to: .canvas): (LocalizedStringResource("Canvas", bundle: .module), nil)
+        }
+    }
+}
 
-    fileprivate func fitting(_ rect: CGRect, minimumSize: CGSize = ZoneEditorMetrics.standard.minimumZoneSize) -> CGRect {
-        rect.clamped(to: CGRect(origin: .zero, size: referenceSize), minSize: minimumSize)
+extension UndoManager {
+    @MainActor func registerUndo<Value: Sendable>(of value: Binding<Value>, from previous: Value, to next: Value, named name: LocalizedStringResource) {
+        registerUndo(withTarget: self) { manager in
+            value.wrappedValue = previous
+            manager.registerUndo(of: value, from: next, to: previous, named: name)
+        }
+        setActionName(name)
     }
 }
 
 extension GridZoneModel {
-    fileprivate func selection(_ selected: Set<Int>, merging zones: Set<Int>) -> Set<Int> {
-        let ids = Set(cellChildMap.joined().filter { $0 >= 0 })
-        let merged = zones.intersection(ids)
-        return merged.min().map { survivor in
-            let order = ids.subtracting(merged.subtracting([survivor])).sorted()
-            return Set(selected.compactMap { zone in order.firstIndex(of: merged.contains(zone) ? survivor : zone) })
-        } ?? selected
-    }
-
     fileprivate func dividers(along axis: LayoutAxis) -> [(index: Int, position: Double, crossPosition: Double)] {
         let (primary, cross) = axis == .horizontal ? (columnsPercents, rowsPercents) : (rowsPercents, columnsPercents)
         let edges = primary.reductions(0, +)

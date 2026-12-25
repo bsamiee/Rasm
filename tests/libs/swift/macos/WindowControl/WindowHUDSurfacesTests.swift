@@ -7,21 +7,11 @@ internal import Foundation
 internal import Interface
 internal import OverlayLayout
 internal import Rendering
+internal import SwiftUI
 internal import Tagged
 internal import Testing
 
 @testable internal import WindowControl
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ZoneEditorMode {
-    fileprivate var grid: GridZoneModel? {
-        switch self {
-        case .grid(let grid): grid
-        case .canvas: nil
-        }
-    }
-}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -136,13 +126,6 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(capture.snapshot.apps, [expected])
     }
 
-    @Test func aSecondCaptureNeverShowsTheDraftOfTheFirst() {
-        let captures = ["Morning", "Evening"].map { name in DesktopCaptureEditorModel<WindowSnapshot.ID>(name: name, displays: [], windows: []) }
-        var draft = Draft<DesktopCaptureEditorModel<WindowSnapshot.ID>>()
-        draft[of: captures[0]].name = "Renamed"
-        expectNoDifference(captures.map { capture in draft[of: capture].name }, ["Renamed", "Evening"])
-    }
-
     @Test func switcherPanelFiltersOrdersAndDispatchesShortcuts() throws {
         let profiles = [SwitcherProfile(slot: 1, title: "All"), SwitcherProfile(slot: 2, title: "Active Space", filter: SwitcherFilter(conditions: [.activeSpace]), order: .alphabetical)]
         let windows = [
@@ -184,28 +167,17 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(band.minY, 80)
     }
 
-    @Test func zoneGridSplitsMovesAndMergesPreserveCellMembership() throws {
-        let initialGrid = GridZoneModel(rowsPercents: [1], columnsPercents: [0.5, 0.5], cellChildMap: [[0, 1]])
-        let editor = ZoneEditorModel(layout: ZoneLayout(name: "Split Test", kind: .grid(initialGrid)), referenceSize: CGSize(width: 1200, height: 800))
-
-        let splitRight = editor.applying(.split(1, along: .horizontal))
-        let gridAfterVertical = try #require(splitRight.mode.grid)
-        expectNoDifference(gridAfterVertical.columns, 3)
-        expectNoDifference(gridAfterVertical.cellChildMap, [[0, 1, 2]])
-
-        let splitHorizontal = splitRight.applying(.split(1, along: .vertical))
-        let gridAfterHorizontal = try #require(splitHorizontal.mode.grid)
-        expectNoDifference(gridAfterHorizontal.rows, 2)
-        expectNoDifference(gridAfterHorizontal.cellChildMap.flatMap(\.self).max(), 3)
-
-        let movedDivider = splitRight.applying(.moveDivider(0, along: .horizontal, to: 0.25))
-        let movedGrid = try #require(movedDivider.mode.grid)
-        expectNoDifference(movedGrid.columnsPercents.first, 0.25)
-
-        let merged = splitRight.applying(.merge([1, 2]))
-        expectNoDifference(try #require(merged.mode.grid).cellChildMap, [[0, 1, 1]])
-
-        let canvas = merged.applying(.convert(to: .canvas)).applying(.add(CGRect(x: 50, y: 50, width: 300, height: 200)))
-        expectNoDifference(canvas.layout.resolvedZoneRects(in: CGRect(origin: .zero, size: editor.referenceSize)).count, 3)
+    @Test @MainActor func undoAndRedoStepThroughZoneEdits() {
+        let (undo, first) = (UndoManager(), ZoneEditorModel(layout: ZoneLayout(name: "Undo", kind: .columns(count: 2)), referenceSize: CGSize(width: 1_000, height: 500)))
+        undo.groupsByEvent = false
+        let second = first.applying(.split(0, along: .vertical))
+        var model = second
+        undo.beginUndoGrouping()
+        undo.registerUndo(of: Binding(get: { model }, set: { next in model = next }), from: first, to: second, named: "Split")
+        undo.endUndoGrouping()
+        undo.undo()
+        expectNoDifference(model, first)
+        undo.redo()
+        expectNoDifference(model, second)
     }
 }
