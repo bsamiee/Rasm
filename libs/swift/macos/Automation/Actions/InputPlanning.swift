@@ -83,8 +83,8 @@ extension ActionStep.PressSurface {
                     case (false, _), (_, nil): false
                     case (true, let hit?):
                         try await accessibility.ask(hit) { hit throws(AutomationError) in
-                            try ActionStep.nearest(along: hit.parentChain) { ancestor throws(AutomationError) -> Bool? in
-                                switch (ancestor == window, (shapes[ancestor]?.role ?? ancestor.role).map(Self.stops.contains) == true) {
+                            try ActionStep.nearest(along: hit.ancestry(reading: [.role])) { ancestor, read throws(AutomationError) -> Bool? in
+                                switch (ancestor == window, read.values.role.map(Self.stops.contains) == true) {
                                 case (true, _), (_, true): return false
                                 case (false, false):
                                     let active = (try? ancestor.actions())?.contains { action in !Self.passive.contains(action) } == true
@@ -242,8 +242,8 @@ extension ActionStep {
             case (false, _, _), (true, nil, nil): nil
             }
         let meant = try startElement.flatMap { start throws(AutomationError) in
-            try Self.nearest(along: start.parentChain) { ancestor throws(AutomationError) -> (element: AXUIElement, effect: StepOutcome.Resolved.Effect)?? in
-                switch ancestor.role {
+            try Self.nearest(along: start.ancestry(reading: [.role])) { ancestor, read throws(AutomationError) -> (element: AXUIElement, effect: StepOutcome.Resolved.Effect)?? in
+                switch read.values.role {
                 case _ where try ancestor.offers(.press): .some((ancestor, .pressed))
                 case .some(.row): .some((ancestor, .selected))
                 case .some(.window), .some(.application): .some(nil)

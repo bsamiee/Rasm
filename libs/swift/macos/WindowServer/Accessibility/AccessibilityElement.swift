@@ -603,6 +603,28 @@ extension AXUIElement {
         }.prefix(Self.maxAncestorDepth + 1).lazy.map(\.link)
     }
 
+    package func ancestry(reading attributes: [NSAccessibility.Attribute]) -> some Sequence<Result<(element: AXUIElement, read: AccessibilityElement.Attributes), WindowServerError>> {
+        sequence(state: (next: Result<AXUIElement, WindowServerError>?.some(.success(self)), seen: Set<AXUIElement>())) {
+            climb -> Result<(element: AXUIElement, read: AccessibilityElement.Attributes), WindowServerError>? in
+            switch climb.next {
+            case .success(let element)? where climb.seen.insert(element).inserted:
+                let read = Result { () throws(WindowServerError) in try element.attributes(attributes + [.parent]).answered() }
+                let parent = read.flatMap { read in Result { () throws(WindowServerError) in try read.value(.parent) }.map { _ in read.elements(.parent).first } }
+                climb.next =
+                    switch (read, parent) {
+                    case (.failure, _), (_, .success(nil)): nil
+                    case (.success, .success(let above?)): .success(above)
+                    case (.success, .failure(let refused)): .failure(refused)
+                    }
+                return read.map { read in (element: element, read: read) }
+            case .failure(let refused)?:
+                climb.next = nil
+                return .failure(refused)
+            case .success?, nil: return nil
+            }
+        }.prefix(Self.maxAncestorDepth + 1)
+    }
+
     public var ancestors: some Sequence<AXUIElement> { parentChain.lazy.compactMap { link in link[case: \.success] } }
 
     public func element(at point: CGPoint) throws(WindowServerError) -> AXUIElement? {

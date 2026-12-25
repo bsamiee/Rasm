@@ -172,8 +172,8 @@ extension ActionStep {
                 let answer = try await session.press(element, action: action)
                 let pressing: AXUIElement? =
                     try answer == .actionUnsupported && action == .press
-                    ? ActionStep.nearest(along: element.parentChain.dropFirst()) { ancestor throws(AutomationError) -> AXUIElement?? in
-                        switch ancestor.role {
+                    ? ActionStep.nearest(along: element.ancestry(reading: [.role]).dropFirst()) { ancestor, read throws(AutomationError) -> AXUIElement?? in
+                        switch read.values.role {
                         case .some(.window), .some(.application), .some(.webAreaRole): .some(nil)
                         case _ where try ancestor.offers(.press): .some(ancestor)
                         case .some, nil: nil

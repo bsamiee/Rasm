@@ -18,9 +18,7 @@ extension ActionStep {
 
     // --- [LOOKUPS]
 
-    static func nearest<Found>(
-        along chain: some Sequence<Result<AXUIElement, WindowServerError>>, _ select: @escaping (AXUIElement) throws(AutomationError) -> Found?
-    ) throws(AutomationError) -> Found? {
+    static func nearest<Link, Found>(along chain: some Sequence<Result<Link, WindowServerError>>, _ select: @escaping (Link) throws(AutomationError) -> Found?) throws(AutomationError) -> Found? {
         try chain.lazy.map { link in Result { () throws(AutomationError) in try select(link.mapError(AutomationError.init).get()) } }.first { found in
             switch found {
             case .success(.none): false
@@ -127,9 +125,9 @@ extension ActionStep {
                     try { () throws(AutomationError) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, reporting: (area: AXElementHandle, frame: CGRect?)?) in
                         let asked = Self.bars.indices.filter { axis in distance[axis] != 0 }
                         let area = try under.flatMap { under throws(AutomationError) in
-                            try Self.nearest(along: under.parentChain) { ancestor throws(AutomationError) in
-                                try Self.geometry(of: ancestor).flatMap { shape in
-                                    (shape.span.map { span in asked.contains { axis in span[axis] > 0 } } ?? true) ? (element: ancestor, frame: shape.frame, span: shape.span) : nil
+                            try Self.nearest(along: under.ancestry(reading: Self.shape)) { ancestor throws(AutomationError) in
+                                Self.geometry(ancestor.read).flatMap { shape in
+                                    (shape.span.map { span in asked.contains { axis in span[axis] > 0 } } ?? true) ? (element: ancestor.element, frame: shape.frame, span: shape.span) : nil
                                 }
                             }
                         }
@@ -198,9 +196,9 @@ extension ActionStep {
         }
         let initial = try element.readAttributes([.activationPoint, .position, .size, .window])
         let revealed = try (revealing ? initial.values.frame : nil).flatMap { aimed throws(AutomationError) in
-            try nearest(along: element.parentChain.dropFirst()) { ancestor throws(AutomationError) in
-                try geometry(of: ancestor).flatMap { shape in
-                    shape.frame.flatMap { frame in shape.span.flatMap { span in frame.contains(CGPoint(x: aimed.midX, y: aimed.midY)) ? nil : (element: ancestor, frame: frame, span: span) } }
+            try nearest(along: element.ancestry(reading: shape).dropFirst()) { ancestor throws(AutomationError) in
+                geometry(ancestor.read).flatMap { shape in
+                    shape.frame.flatMap { frame in shape.span.flatMap { span in frame.contains(CGPoint(x: aimed.midX, y: aimed.midY)) ? nil : (element: ancestor.element, frame: frame, span: span) } }
                 }
             }.map { area throws(AutomationError) -> (tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) in
                 let shown = area.element.answer(to: .scrollToShowDescendant, passing: element).answer
@@ -253,8 +251,10 @@ extension ActionStep {
         return (sample, window, (revealed?.tried ?? []) + refused, revealed?.scrolled)
     }
 
-    private static func geometry(of element: AXUIElement) throws(AutomationError) -> (frame: CGRect?, span: SIMD2<Double>?)? {
-        let values = try element.readAttributes([.role, .position, .size, .contentSize]).values
+    private static let shape: [NSAccessibility.Attribute] = [.role, .position, .size, .contentSize]
+
+    private static func geometry(_ read: AccessibilityElement.Attributes) -> (frame: CGRect?, span: SIMD2<Double>?)? {
+        let values = read.values
         let span = values[.contentSize]?.size.flatMap { content in values.frame.map { frame in SIMD2<Double>(content.width - frame.width, content.height - frame.height) } }
         return values.role == .scrollArea ? (values.frame, span) : nil
     }
