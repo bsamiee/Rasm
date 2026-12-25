@@ -5,13 +5,13 @@ import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { installedTest } from '#/installed';
+import { it } from '#/installed';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const FEED = 'https://updates.example.com/Relay/appcast.xml';
 
-const it = installedTest
+const test = it
     .extend('credentials', { auto: true }, ({}) => {
         vi.stubEnv('SPARKLE_ED_PRIVATE_KEY', 'signing-key');
         vi.stubEnv('SPARKLE_REMOTE', ':s3:feeds');
@@ -36,7 +36,7 @@ const it = installedTest
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Sparkle feeds through nx-release-publish', () => {
-    it('syncs the versions on the remote into scratch, stages the versioned disk image, signs a new appcast with the key it reads from the environment, and syncs back', async ({ workspace, released }) => {
+    test('syncs the versions on the remote into scratch, stages the versioned disk image, signs a new appcast with the key it reads from the environment, and syncs back', async ({ workspace, released }) => {
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }));
         workspace.commands({
             rclone: String.raw`
@@ -64,7 +64,7 @@ printf '<rss />' > "$last/appcast.xml"
         });
     });
 
-    it('skips publishing where the live appcast already lists the version of the HEAD tag', async ({ workspace, released, log }) => {
+    test('skips publishing where the live appcast already lists the version of the HEAD tag', async ({ workspace, released, log }) => {
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item><sparkle:shortVersionString>1.0.0</sparkle:shortVersionString></item></channel></rss>', { headers: { 'content-type': 'application/xml' } }));
         workspace.commands({ rclone: 'exit 1', generate_appcast: 'exit 1' });
 
@@ -72,7 +72,7 @@ printf '<rss />' > "$last/appcast.xml"
         expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped .+: registry already holds 1\.0\.0 \(Sparkle appcast at https:\/\/updates\.example\.com\/Relay\/appcast\.xml\)/v));
     });
 
-    it.for(['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_REMOTE'])('refuses publishing without reading the feed where %s is unset', async (credential, { workspace, released }) => {
+    test.for(['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_REMOTE'])('refuses publishing without reading the feed where %s is unset', async (credential, { workspace, released }) => {
         const fetched = vi.spyOn(globalThis, 'fetch');
         vi.stubEnv(credential, undefined);
         workspace.commands({ rclone: 'exit 1', generate_appcast: 'exit 1' });

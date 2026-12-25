@@ -6,7 +6,7 @@ import { bench } from '@rasm/nx-swift/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Option, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { installedTest } from '#/installed';
+import { it } from '#/installed';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,7 +14,7 @@ const decodeReport = Schema.decodeSync(Comparison.Json);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const it = installedTest.extend('suite', async ({ installed, benchmarks }) => {
+const test = it.extend('suite', async ({ installed, benchmarks }) => {
     const graph = await installed.write(benchmarks).graph(swiftPlugin, { outputPath: 'reports' });
     const suite = { graph, project: 'CoreBenchmarks', target: 'bench' };
     installed.commands({
@@ -58,7 +58,7 @@ case "\${BENCH_BASE_ONLY:-}$out" in 1*/base-*) for file in "$run".*; do cp "$fil
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(bench, () => {
-    it('measures instruction, allocation, and timing phases in every round of the merge base and the workspace, reporting the base commit', async ({ suite: { sha, measured, report } }) => {
+    test('measures instruction, allocation, and timing phases in every round of the merge base and the workspace, reporting the base commit', async ({ suite: { sha, measured, report } }) => {
         const commit = sha();
         const { success } = await measured();
         const { base, head } = await report();
@@ -70,7 +70,7 @@ describe(bench, () => {
         });
     });
 
-    it('accepts a case measured in one phase by its own metrics alone', async ({ installed, suite: { measured, report } }) => {
+    test('accepts a case measured in one phase by its own metrics alone', async ({ installed, suite: { measured, report } }) => {
         installed.committed();
         vi.stubEnv('BENCH_OMITTED', 'instructions mallocCountTotal mallocBytesCount memoryLeakedBytes retainCount releaseCount retainReleaseDelta wallClock cpuTotal');
 
@@ -80,7 +80,7 @@ describe(bench, () => {
         expect({ success, metrics: [base, head].map((side) => side?.benchmarks.map(({ metrics }) => Record.keys(metrics))) }).toStrictEqual({ success: true, metrics: [[['gpu_ns']], [['gpu_ns']]] });
     });
 
-    it('compiles both sides at the optimization apps are released with', async ({ installed, suite: { measured } }) => {
+    test('compiles both sides at the optimization apps are released with', async ({ installed, suite: { measured } }) => {
         installed.write({ 'shared.xcconfig': 'SWIFT_OPTIMIZATION_LEVEL[config=Debug] = -Onone\nSWIFT_OPTIMIZATION_LEVEL[config=Release] = -Osize\n' }).committed();
         vi.stubEnv('XCODE_XCCONFIG_FILE', 'shared.xcconfig');
 
@@ -92,7 +92,7 @@ describe(bench, () => {
         expect({ success, sides: new Set(builds.map((line) => line.split('|')[0])).size, levels: new Set(builds.map((line) => /-Xswiftc (?<level>\S+) benchmark/v.exec(line)?.groups?.['level'])) }).toStrictEqual({ success: true, sides: 2, levels: new Set(['-Osize']) });
     });
 
-    it.for([
+    test.for([
         { case: 'a phase holding one of its metrics and lacking another', overrides: {}, variables: { BENCH_OMITTED: 'cpuTotal' }, refusal: /cpu_ns missing from timed export/v },
         { case: 'a GPU export labelled as a count', overrides: {}, variables: { BENCH_GPU_HEADER: 'gpu_ns (#)' }, refusal: /gpu_ns.*undecodable/v },
         { case: 'a run reporting an export it failed to write', overrides: {}, variables: { BENCH_EXPORT_FAILURE: '1' }, refusal: /failed to write to file.*no space left on device/iv },
@@ -111,7 +111,7 @@ describe(bench, () => {
         await expect(measured(overrides)).rejects.toSatisfy(matchError(refusal));
     });
 
-    it('runs a companion executable in release from the folder of its package', async ({ installed, suite: { graph, measured } }) => {
+    test('runs a companion executable in release from the folder of its package', async ({ installed, suite: { graph, measured } }) => {
         const { success } = await measured({}, 'SmoothnessHost');
         const [folder, words = ''] = readFileSync(join(installed.root, 'swift-args.log'), 'utf-8').trim().split('\n').at(-1)?.split('|') ?? [];
 

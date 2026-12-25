@@ -5,7 +5,7 @@ import swiftPlugin from '@rasm/nx-swift';
 import { install } from '@rasm/nx-swift/executors/install/executor';
 import { Array } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { installedTest } from '#/installed';
+import { it } from '#/installed';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ const installing = (applications: string) => ({ run: ['sh', '-c', 'for setting; 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(install, () => {
-    installedTest.for([
+    it.for([
         { case: 'runs from inside its bundle', bundle: 'Viewer.app', notices: ['stale until relaunch: Viewer'] },
         { case: 'runs from a bundle whose name ends in its name', bundle: 'MyViewer.app', notices: [] },
     ])('asks for a relaunch after an install only where the installed application $case', async ({ bundle, notices }, { workspace, onTestFinished }) => {
@@ -43,7 +43,7 @@ describe(install, () => {
         expect({ success, notices: log.mock.calls.map((call) => String(call.at(-1))) }).toStrictEqual({ success: true, notices });
     });
 
-    installedTest.for([
+    it.for([
         { case: 'a later invocation fails after the bundle was written', prior: ['old'], failing: true, executable: 'old' },
         { case: 'every invocation succeeds', prior: ['old'], failing: false, executable: 'new' },
         { case: 'every invocation succeeds with no bundle installed before', prior: [], failing: false, executable: 'new' },
@@ -59,7 +59,7 @@ describe(install, () => {
         expect({ status, executable: readFileSync(join(contents, 'Viewer'), 'utf-8') }).toStrictEqual({ status: failing ? 'rejected' : 'fulfilled', executable });
     });
 
-    installedTest('installs a built application and its symbols into the folders it is given without changing user preferences', async ({ workspace, xcode, onTestFinished }) => {
+    it('installs a built application and its symbols into the folders it is given without changing user preferences', async ({ workspace, xcode, onTestFinished }) => {
         const applications = join(workspace.root, 'installed');
         const symbols = join(workspace.root, 'symbols');
         onTestFinished(() => {
