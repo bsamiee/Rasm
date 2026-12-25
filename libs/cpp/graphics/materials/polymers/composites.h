@@ -52,24 +52,3 @@ inline auto material_composite::operator()(const Surface_state held) const -> Su
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_weave material_weave_carbon = {
-    .warp = {.yarn = {.color = {0.035F, 0.036F, 0.038F}, .fiber = material_fiber_carbon, .diameter = 0.000374F, .reach = 0.05F, .drift = 5.3F, .shade = 0.03F, .wander = 0.01F, .unevenness = 0.02F}, .pitch = 0.002F, .crimp = 0.5F, .compression = 0.963F},
-    .weft = {.yarn = {.color = {0.035F, 0.036F, 0.038F}, .fiber = material_fiber_carbon, .diameter = 0.000374F, .reach = 0.05F, .drift = 5.3F, .shade = 0.03F, .wander = 0.01F, .unevenness = 0.02F}, .pitch = 0.002F, .crimp = 0.5F, .compression = 0.963F},
-    .ground = {.crossings = {0x9C63U}, .ends = 4U, .picks = 4U},
-    .seed = 1U
-};
-
-PRESET material_chips material_chips_forged = {
-    .chips = {.length = 0.05F, .length_spread = 0.3F, .width = 0.008F, .width_spread = 0.3F, .depth = 0.00004F, .curvature_spread = 4.0F, .orientation_spread = 3.1416F, .density = 3.0F, .taper = 0.02F, .seed = 3U},
-    .fiber = material_fiber_carbon,
-    .color = {0.035F, 0.036F, 0.038F},
-    .tilt = 0.05F,
-    .shade = 0.25F
-};
-
-PRESET material_composite material_composite_twill_carbon = {.cloth = material_weave_carbon, .matrix = {0.008F, 0.008F, 0.009F}, .matrix_roughness = 0.3F, .finish = material_coating_lacquer};
-
-PRESET material_composite material_composite_forged_carbon = {.chopped = material_chips_forged, .matrix = {0.008F, 0.008F, 0.009F}, .matrix_roughness = 0.3F, .finish = material_coating_lacquer};

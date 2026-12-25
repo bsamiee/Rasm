@@ -29,7 +29,7 @@ struct Surroundings {
     Lamps<Most> lamps;
     float3 point;
 
-    auto reflected(const float3 direction, const float roughness) const -> float3 { return environment.reflected(direction, roughness) + lamps.reflected(point, direction, roughness); }
+    auto reflected(const Mirror_lobe lobe) const -> float3 { return environment.reflected(lobe) + lamps.reflected(point, lobe); }
 
     auto irradiance(const float3 normal) const -> float3 { return environment.irradiance(normal) + lamps.irradiance(point, normal); }
 };
@@ -44,15 +44,15 @@ struct Sheltered_surroundings {
 
     auto sheltered(const float3 direction) const -> bool { return seen < 1.0F && metal::dot(direction, outward) > 0.0F; }
 
-    auto reflected(const float3 direction, const float roughness) const -> float3 {
+    auto reflected(const Mirror_lobe lobe) const -> float3 {
         const auto shared = [&] {
             const float rim = metal::acos(metal::sqrt(1.0F - seen));
-            const float away = metal::acos(metal::clamp(metal::dot(direction, open), -1.0F, 1.0F));
-            const float spread = metal::atan(metal::max(mirrored_slope(roughness), FLT_EPSILON));
+            const float away = metal::acos(metal::clamp(metal::dot(lobe.axis, open), -1.0F, 1.0F));
+            const float spread = metal::atan(metal::max(lobe.slope(), Mirror_lobe::narrowest));
             return metal::smoothstep(-spread, spread, rim - away);
         };
-        const float share = sheltered(direction) ? shared() : 1.0F;
-        return mixed(share, [&] { return M_1_PI_F * returned * irradiance(outward); }, [&] { return around.reflected(direction, roughness); });
+        const float share = sheltered(lobe.axis) ? shared() : 1.0F;
+        return mixed(share, [&] { return M_1_PI_F * returned * irradiance(outward); }, [&] { return around.reflected(lobe); });
     }
 
     auto irradiance(const float3 normal) const -> float3 {

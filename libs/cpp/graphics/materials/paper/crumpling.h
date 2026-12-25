@@ -81,9 +81,3 @@ inline auto material_crumpling::operator()(const Surface_state held) const -> Su
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_crumpling material_crumpling_crushed_paper = {.size = 0.11F, .ratio = 0.72F, .generations = 8U, .tilt = 0.24F, .spread = 0.75F, .radius = 0.0004F, .ridge = 0.00004F, .cracking = 0.08F, .seed = 1U};
-PRESET material_crumpling material_crumpling_smoothed_paper = {.size = 0.11F, .ratio = 0.72F, .generations = 8U, .tilt = 0.24F, .opening = 0.75F, .spread = 0.75F, .radius = 0.0003F, .ridge = 0.00005F, .cracking = 0.12F, .seed = 1U};
-PRESET material_crumpling material_crumpling_foil = {.size = 0.05F, .ratio = 0.68F, .generations = 10U, .tilt = 0.16F, .spread = 0.8F, .radius = 0.00012F, .ridge = 0.00001F, .seed = 2U};

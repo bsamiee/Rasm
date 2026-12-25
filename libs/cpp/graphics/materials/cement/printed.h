@@ -49,10 +49,3 @@ inline auto material_printed_concrete::operator()(const Surface_state held) cons
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_printed_concrete material_printed_concrete_walled = {
-    .paste = {.cement = {.color = {0.77F, 0.768F, 0.71F}, .roughness = 0.8F, .ior = 1.52F}, .shade = {0.7F, 0.698F, 0.645F}, .shaded = 0.3F, .cloud = 0.6F, .stretch = 0.3F, .contrast = 0.2F, .flour = 0.05F, .grain = 0.0008F, .relief = 0.00005F, .laitance = 0.1F, .seed = 1U},
-    .height = 0.018F, .bulge = 0.005F, .fullness = 2.4F, .slump = 0.0012F, .stray = 0.0012F, .reach = 0.18F, .tear = 0.0003F, .grain = 0.004F, .stretch = 8.0F, .tone = 0.03F, .seed = 2U
-};

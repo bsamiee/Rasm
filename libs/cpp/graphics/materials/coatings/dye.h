@@ -88,13 +88,3 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_dye material_dye_indigo = {.color = {0.016F, 0.026F, 0.075F, 1.0F}, .depth = 0.6F, .mottling = 0.15F, .reach = 0.2F, .seed = 1U};
-PRESET material_dye material_dye_madder = {.color = {0.35F, 0.03F, 0.018F, 1.0F}, .depth = 0.8F, .mottling = 0.12F, .reach = 0.25F, .seed = 2U};
-PRESET material_dye material_dye_weld = {.color = {0.72F, 0.47F, 0.03F, 1.0F}, .depth = 0.8F, .mottling = 0.12F, .reach = 0.25F, .seed = 3U};
-PRESET material_dye material_dye_walnut = {.color = {0.075F, 0.030F, 0.011F, 1.0F}, .depth = 0.45F, .absorption = 0.7F, .mottling = 0.2F, .reach = 0.12F, .seed = 4U};
-PRESET material_fading material_fading_washed = {.undyed = {0.62F, 0.60F, 0.54F, 1.0F}, .exposure = 0.7F, .rubbing = 1.4F, .crest = 0.00012F, .unevenness = 0.3F, .reach = 0.05F, .seed = 1U};
-PRESET material_fading material_fading_sunlit = {.undyed = {0.62F, 0.58F, 0.48F, 1.0F}, .exposure = 1.5F, .rubbing = 0.1F, .crest = 0.0002F, .unevenness = 0.35F, .reach = 0.6F, .seed = 2U};
-PRESET material_stain material_stain_coffee = {.color = {0.34F, 0.17F, 0.06F, 1.0F}, .spacing = 0.12F, .size = 0.035F, .strength = 0.25F, .tide = 0.7F, .rim = 0.0012F, .raggedness = 0.18F, .seed = 6U};

@@ -33,16 +33,6 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
     STAGE
 } material_pointing;
 
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_joint material_joint_flush = {.fullness = 2.0F, .feather = 1.0F};
-PRESET material_joint material_joint_concave = {.recess = 0.001F, .hollow = 0.003F, .fullness = 2.0F, .feather = 2.0F};
-PRESET material_joint material_joint_vee = {.recess = 0.001F, .hollow = 0.004F, .fullness = 1.0F, .feather = 2.0F};
-PRESET material_joint material_joint_raked = {.recess = 0.01F, .fullness = 2.0F, .feather = 4.0F};
-PRESET material_joint material_joint_weathered = {.fullness = 2.0F, .splay = 0.005F, .shed = 1.5708F, .feather = 2.0F};
-PRESET material_joint material_joint_struck = {.fullness = 2.0F, .splay = -0.005F, .shed = 1.5708F, .feather = 2.0F};
-PRESET material_joint material_joint_beaded = {.recess = 0.005F, .hollow = -0.004F, .fullness = 2.0F, .feather = 4.0F};
-
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

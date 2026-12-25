@@ -17,6 +17,10 @@ constexpr constant float steepest_moment = 1.0F - 0x1p-12F;
 constexpr constant float2 turned_spread(1.014F, -0.887F);
 constexpr constant float double_crossing = 0.73F;
 constexpr constant float coat_blur = 0.132F;
+constexpr constant float2 lobe_lean(0.0664F, 0.3546F);
+constexpr constant float lobe_broadening = 0.0657F;
+constexpr constant float lobe_stretch = 0.4604F;
+constexpr constant float2 lobe_grazing(1.7193F, -0.266F);
 constexpr constant Rational<3U, 5U> shadowed_share{
     {{4.5163F, {1, 4, 0}}, {2.8178F, {2, 3, 0}}, {0.7979F, {1, 2, 0}}}, {{1.0F, {3, 0, 0}}, {4.7381F, {1, 4, 0}}, {4.631F, {1, 2, 0}}, {-0.9495F, {0, 4, 0}}, {2.288F, {0, 3, 0}}}
 };
@@ -61,6 +65,44 @@ struct Scattered {
 struct Choice {
     bool first;
     float rest;
+};
+
+struct Mirror_lobe {
+    float3 axis;
+    float3 normal;
+    float along;
+    float across;
+
+    static constexpr constant float narrowest = 0x1p-8F;
+
+    static auto about(const float3 mirrored, const float3 normal, const float alpha) -> Mirror_lobe {
+        const float cosine = metal::saturate(metal::dot(mirrored, normal));
+        const float squared = alpha * alpha;
+        const float slope = metal::max(2.0F * alpha / (1.0F + squared), narrowest);
+        const float broad = metal::fma(lobe_broadening, squared, 1.0F);
+        const float3 axis = safe_normalize(metal::mix(mirrored, normal, squared / (squared + lobe_lean.x + lobe_lean.y * cosine)));
+        return {axis, normal, slope * (broad + lobe_stretch * alpha * (1.0F - cosine)) / metal::max(metal::dot(axis, normal), narrowest), slope * broad * metal::mix(alpha * (lobe_grazing.x + lobe_grazing.y * alpha), 1.0F, cosine)};
+    }
+
+    auto rise() const -> float { return metal::max(metal::dot(axis, normal), narrowest); }
+
+    auto slope() const -> float { return rise() * metal::sqrt(along * across); }
+
+    auto alpha() const -> float {
+        const float bounded = metal::min(slope(), 1.0F);
+        return bounded / (1.0F + metal::sqrt(1.0F - bounded * bounded));
+    }
+
+    auto refracted(const float3 toward, const float index) const -> Mirror_lobe {
+        const float bent = rise() / metal::max(metal::dot(toward, normal), narrowest);
+        return {toward, normal, index * along * bent * bent, index * across};
+    }
+
+    auto to_cosine() const -> metal::float3x3 {
+        const metal::float3x3 surface = basis(normal, axis);
+        const float lean = metal::dot(axis, surface[0]) / rise();
+        return metal::transpose(metal::float3x3((surface[0] - lean * normal) / along, surface[1] / metal::max(across, narrowest * narrowest), normal / rise()));
+    }
 };
 
 struct Visible_facets {

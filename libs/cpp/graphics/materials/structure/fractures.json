@@ -1,0 +1,7 @@
+{
+    "material_constituent": {
+        "calcite": {"free_path": [0.00046, 0.00038, 0.00033], "scattering": 1.0, "ior": 1.6},
+        "clouded_calcite": {"free_path": [0.00015, 0.00015, 0.00015], "scattering": 1.0, "roughness": 0.03, "ior": 1.6},
+        "dense": {"roughness": 0.03, "ior": 1.57}
+    }
+}

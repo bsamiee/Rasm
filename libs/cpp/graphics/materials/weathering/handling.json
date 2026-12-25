@@ -1,0 +1,147 @@
+{
+    "material_scratches": {
+        "keys": {
+            "strokes": {
+                "length": 0.03,
+                "length_spread": 2.0,
+                "width": 4e-05,
+                "width_spread": 1.6,
+                "depth": -4e-06,
+                "depth_spread": 1.6,
+                "curvature_spread": 6.0,
+                "orientation_spread": 1.1,
+                "density": 0.05,
+                "density_spread": 2.0,
+                "taper": 0.8,
+                "displaced": 0.3,
+                "seed": 1
+            },
+            "splinters": [0.9, 0.9, 0.9],
+            "filling": 0.55
+        },
+        "wiping": {
+            "strokes": {
+                "length": 0.05,
+                "length_spread": 1.5,
+                "width": 1.2e-05,
+                "width_spread": 1.0,
+                "depth": -6e-07,
+                "depth_spread": 1.0,
+                "curvature_spread": 1.0,
+                "orientation_spread": 0.12,
+                "density": 0.12,
+                "density_spread": 2.0,
+                "taper": 1.0,
+                "displaced": 0.2,
+                "seed": 2
+            },
+            "direction": 0.4,
+            "sweep": 0.3,
+            "splinters": [0.9, 0.9, 0.9],
+            "filling": 0.15
+        }
+    },
+    "material_fingerprints": {
+        "hand": {
+            "extent": [0.015, 0.021],
+            "ridge": 0.00048,
+            "spacing": 0.034,
+            "share": 0.55,
+            "direction": 1.5708,
+            "disorder": 0.5,
+            "slide": 0.3,
+            "core": 0.12,
+            "stem": 0.005,
+            "slant": 0.245,
+            "arch": 0.35,
+            "arched": -0.75,
+            "looped": -0.35,
+            "margin": 0.24,
+            "strain": 0.0002,
+            "unevenness": 0.25,
+            "roughness": 0.42,
+            "color": [0.75, 0.72, 0.66],
+            "hiding": 0.1,
+            "seed": 3
+        }
+    },
+    "material_condensation": {
+        "cold_bottle": {
+            "largest": 0.0042,
+            "grades": 6,
+            "coverage": 0.55,
+            "contact": 1.15,
+            "unevenness": 0.11,
+            "ior": 1.333,
+            "fall": 1.5708,
+            "runs": 0.045,
+            "run_share": 0.45,
+            "run_length": 0.12,
+            "tail": 1.7,
+            "meander": 0.2,
+            "seed": 4
+        },
+        "breath": {"largest": 0.0003, "grades": 4, "coverage": 0.55, "contact": 0.8, "unevenness": 0.08, "ior": 1.333, "fall": 1.5708, "tail": 1.0, "seed": 5},
+        "rain": {
+            "largest": 0.007,
+            "grades": 4,
+            "coverage": 0.2,
+            "contact": 0.95,
+            "unevenness": 0.15,
+            "ior": 1.333,
+            "fall": 1.5708,
+            "runs": 0.06,
+            "run_share": 0.35,
+            "run_length": 0.25,
+            "tail": 1.7,
+            "meander": 0.2,
+            "seed": 6
+        },
+        "water_spots": {
+            "largest": 0.005,
+            "grades": 5,
+            "coverage": 0.3,
+            "contact": 0.7,
+            "unevenness": 0.16,
+            "ior": 1.333,
+            "fall": 1.5708,
+            "runs": 0.07,
+            "run_share": 0.3,
+            "run_length": 0.2,
+            "tail": 1.7,
+            "meander": 0.2,
+            "lime": [0.72, 0.71, 0.68],
+            "dried": 1.0,
+            "tide": 0.00012,
+            "crust": 6e-06,
+            "seed": 9
+        }
+    },
+    "material_dust": {
+        "household": {
+            "lint": {
+                "length": 0.006,
+                "length_spread": 1.5,
+                "width": 2e-05,
+                "width_spread": 0.6,
+                "depth": 1e-05,
+                "curvature_spread": 300.0,
+                "orientation_spread": 3.1416,
+                "density": 0.005,
+                "density_spread": 2.0,
+                "seed": 7
+            },
+            "color": [0.33, 0.29, 0.25],
+            "hiding": 0.14,
+            "up": [0.0, 0.0, 1.0],
+            "settling": 0.8,
+            "gathering": 1.6,
+            "reach": 0.004,
+            "grain": 0.00022,
+            "specks": 0.35,
+            "clouding": 0.7,
+            "cloud": 0.12,
+            "seed": 8
+        }
+    }
+}

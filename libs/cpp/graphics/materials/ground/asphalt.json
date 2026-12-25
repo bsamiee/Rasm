@@ -1,0 +1,196 @@
+{
+    "material_aggregate": {
+        "roadstone": {
+            "packing": {
+                "grading": "dense_asphalt",
+                "shape": "crushed",
+                "volume": 0.7,
+                "film": 0.00012,
+                "alignment": 0.45,
+                "patch": 0.25,
+                "segregation": 0.25,
+                "seed": 2
+            },
+            "parts": [
+                {"name": "granite", "kind": "granite", "share": 0.46},
+                {"name": "basalt", "kind": "basalt", "share": 0.34, "fining": -0.1},
+                {"name": "limestone", "kind": "limestone", "share": 0.1, "fining": 0.1},
+                {"name": "ironstone", "kind": "ironstone", "share": 0.05, "fining": 0.1},
+                {"name": "quartz", "kind": "quartz", "share": 0.05, "fining": 0.2}
+            ]
+        }
+    },
+    "material_fracture_walls": {
+        "crushed_face": {"amplitude": 0.0003, "reach": 0.005, "hurst": 0.8, "ductility": 0.2}
+    },
+    "material_stones": {
+        "worn_road": {
+            "aggregate": "roadstone",
+            "exposure": {"cut": 0.003, "recess": 0.0013, "fillet": 0.0004, "gap": 0.0001, "hold": 0.16, "hold_spread": 0.1, "loosening": 0.1},
+            "face": "crushed_face",
+            "roughness": 0.5,
+            "dusting": 0.12
+        }
+    },
+    "material_asphalt": {
+        "new": {
+            "mastic": {
+                "body": {"color": [0.066, 0.061, 0.058], "roughness": 0.62, "ior": 1.58},
+                "swell": {"amplitude": 0.0008, "reach": 0.8, "hurst": 0.6, "ductility": 1.0},
+                "grain": 0.0016,
+                "relief": 0.00014,
+                "persistence": 0.7,
+                "speckle": 0.16,
+                "mottle": 0.07,
+                "patch": 0.4,
+                "porosity": 0.5,
+                "seed": 1
+            },
+            "stones": {"aggregate": "roadstone", "exposure": {"cut": 0.004, "recess": 0.0006, "fillet": 0.0004}, "face": "crushed_face", "roughness": 0.6},
+            "film": 1.2e-05,
+            "adhesion": 0.4,
+            "stripping": 0.012,
+            "seed": 3
+        },
+        "worn": {
+            "mastic": {
+                "body": {"color": [0.074, 0.072, 0.063], "roughness": 0.85, "ior": 1.58},
+                "swell": {"amplitude": 0.003, "reach": 0.8, "hurst": 0.6, "ductility": 1.0},
+                "grain": 0.0016,
+                "relief": 0.00014,
+                "persistence": 0.7,
+                "speckle": 0.16,
+                "mottle": 0.07,
+                "patch": 0.4,
+                "porosity": 0.5,
+                "seed": 1
+            },
+            "stones": "worn_road",
+            "film": 9e-06,
+            "adhesion": 0.8,
+            "stripping": 0.03,
+            "wear": 0.00032,
+            "tracking": 0.7,
+            "track": 0.7,
+            "seed": 4
+        },
+        "cracked": {
+            "mastic": {
+                "body": {"color": [0.08, 0.057, 0.043], "roughness": 0.88, "ior": 1.58},
+                "swell": {"amplitude": 0.002, "reach": 0.8, "hurst": 0.6, "ductility": 1.0},
+                "grain": 0.0016,
+                "relief": 0.00014,
+                "persistence": 0.7,
+                "speckle": 0.16,
+                "mottle": 0.07,
+                "patch": 0.4,
+                "porosity": 0.5,
+                "seed": 1
+            },
+            "stones": "worn_road",
+            "cracks": {
+                "filling": {
+                    "body": {"color": [0.25, 0.135, 0.07], "roughness": 0.95, "ior": 1.5, "relief": -0.0025},
+                    "margin": {"color": [0.05, 0.038, 0.03], "roughness": 0.9, "ior": 1.5, "relief": -0.0008},
+                    "opacity": 1.0,
+                    "margin_width": 0.0025,
+                    "margin_spread": 0.8,
+                    "batter": 0.5
+                },
+                "walls": {"amplitude": 0.022, "reach": 0.3, "hurst": 0.62, "ductility": 0.1},
+                "attitude": {"strike": 1.5708},
+                "across": 0.26,
+                "along": 1.6,
+                "turn": 0.12,
+                "spread": 0.9,
+                "bend": 0.15,
+                "share": 0.75,
+                "aperture": 0.007,
+                "aperture_spread": 0.5,
+                "scaling": 0.7,
+                "zone": 1.2,
+                "zoning": 0.5,
+                "sheets": 2,
+                "ratio": 0.55,
+                "taper": 0.6,
+                "step": 0.02,
+                "segment": 0.22,
+                "branches": 1,
+                "branch_angle": 0.45,
+                "branch_length": 0.3,
+                "seed": 5
+            },
+            "film": 9e-06,
+            "adhesion": 0.8,
+            "stripping": 0.03,
+            "wear": 0.0002,
+            "tracking": 0.7,
+            "track": 0.7,
+            "seed": 6
+        },
+        "chipped": {
+            "mastic": {
+                "body": {"color": [0.066, 0.054, 0.046], "roughness": 0.85, "ior": 1.58},
+                "swell": {"amplitude": 0.0015, "reach": 0.8, "hurst": 0.6, "ductility": 1.0},
+                "grain": 0.0016,
+                "relief": 0.00014,
+                "persistence": 0.7,
+                "speckle": 0.16,
+                "mottle": 0.07,
+                "patch": 0.4,
+                "porosity": 0.5,
+                "seed": 1
+            },
+            "stones": {
+                "aggregate": {
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                {"opening": 0.02, "passing": 1.0},
+                                {"opening": 0.014, "passing": 0.45},
+                                {"opening": 0.0024, "passing": 0.42},
+                                {"opening": 0.0012, "passing": 0.2}
+                            ],
+                            "finest": 0.0006
+                        },
+                        "shape": "crushed",
+                        "volume": 0.6,
+                        "film": 0.0002,
+                        "alignment": 0.7,
+                        "patch": 0.14,
+                        "segregation": 0.85,
+                        "seed": 7
+                    },
+                    "parts": [
+                        {
+                            "kind": {
+                                "body": {"color": [0.25, 0.077, 0.04], "roughness": 0.6, "ior": 1.55},
+                                "figure": {"color": [0.34, 0.15, 0.095], "roughness": 0.6, "ior": 1.55},
+                                "variety": 0.24,
+                                "clouding": 0.3,
+                                "veining": 0.02,
+                                "pitch": 0.004,
+                                "stretch": 1.2
+                            },
+                            "share": 0.86,
+                            "fining": -1.2
+                        },
+                        {"kind": "basalt", "share": 0.1, "fining": 0.4},
+                        {"kind": "granite", "share": 0.04, "fining": 0.3}
+                    ]
+                },
+                "exposure": {"cut": 0.004, "recess": 0.0011, "fillet": 0.0008, "hold": 0.12, "hold_spread": 0.1},
+                "face": "crushed_face",
+                "roughness": 0.62,
+                "dusting": 0.08
+            },
+            "film": 9e-06,
+            "adhesion": 0.8,
+            "stripping": 0.03,
+            "wear": 0.0005,
+            "tracking": 0.7,
+            "track": 0.7,
+            "seed": 8
+        }
+    }
+}

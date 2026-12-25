@@ -732,22 +732,3 @@ inline auto material_aggregate::operator()(const Surface_state binder, const Sur
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-// --- [GRADINGS]
-
-PRESET material_grading material_grading_terrazzo_standard = {.sieves = {{.opening = 0.0095F, .passing = 1.0F}, {.opening = 0.00635F, .passing = 0.62F}, {.opening = 0.0032F, .passing = 0.22F}, {.opening = 0.0016F, .passing = 0.08F}}, .finest = 0.0008F};
-PRESET material_grading material_grading_terrazzo_venetian = {.sieves = {{.opening = 0.0286F, .passing = 1.0F}, {.opening = 0.0159F, .passing = 0.42F}, {.opening = 0.0064F, .passing = 0.12F}, {.opening = 0.0016F, .passing = 0.06F}}, .finest = 0.0008F};
-PRESET material_grading material_grading_concrete = {.sieves = {{.opening = 0.019F, .passing = 1.0F}, {.opening = 0.0095F, .passing = 0.72F}, {.opening = 0.0024F, .passing = 0.42F}, {.opening = 0.0012F, .passing = 0.24F}}, .finest = 0.0006F};
-PRESET material_grading material_grading_dense_asphalt = {.sieves = {{.opening = 0.0125F, .passing = 1.0F}, {.opening = 0.0063F, .passing = 0.68F}, {.opening = 0.0024F, .passing = 0.42F}, {.opening = 0.0012F, .passing = 0.24F}}, .finest = 0.0006F};
-PRESET material_grading material_grading_gravel = {.sieves = {{.opening = 0.0375F, .passing = 1.0F}, {.opening = 0.019F, .passing = 0.55F}, {.opening = 0.0095F, .passing = 0.2F}, {.opening = 0.0048F, .passing = 0.06F}}, .finest = 0.0024F};
-PRESET material_grading material_grading_sand = {.sieves = {{.opening = 0.0024F, .passing = 1.0F}, {.opening = 0.0012F, .passing = 0.86F}, {.opening = 0.0006F, .passing = 0.52F}, {.opening = 0.0003F, .passing = 0.17F}}, .finest = 0.00015F};
-PRESET material_grading material_grading_trapped_air = {.sieves = {{.opening = 0.008F, .passing = 1.0F}, {.opening = 0.004F, .passing = 0.75F}, {.opening = 0.002F, .passing = 0.45F}, {.opening = 0.001F, .passing = 0.2F}}, .finest = 0.0005F};
-
-// --- [SHAPES]
-
-PRESET material_particle_shape material_particle_shape_crushed = {.flatness = 0.64F, .flatness_spread = 0.2F, .elongation = 0.77F, .elongation_spread = 0.17F, .roundness = 0.13F, .roundness_spread = 0.07F, .facets = 0.3F, .facets_spread = 0.2F, .breakage = 0.62F};
-PRESET material_particle_shape material_particle_shape_weathered = {.flatness = 0.66F, .flatness_spread = 0.2F, .elongation = 0.76F, .elongation_spread = 0.17F, .roundness = 0.4F, .roundness_spread = 0.25F, .facets = 0.22F, .facets_spread = 0.16F, .breakage = 0.45F};
-PRESET material_particle_shape material_particle_shape_river = {.flatness = 0.62F, .flatness_spread = 0.2F, .elongation = 0.74F, .elongation_spread = 0.17F, .roundness = 0.8F, .roundness_spread = 0.15F, .facets = 0.18F, .facets_spread = 0.1F, .breakage = 0.12F};
-PRESET material_particle_shape material_particle_shape_bubble = {.flatness = 0.85F, .flatness_spread = 0.12F, .elongation = 0.85F, .elongation_spread = 0.12F, .roundness = 0.8F, .roundness_spread = 0.18F, .facets = 0.15F, .facets_spread = 0.1F, .breakage = 0.2F};

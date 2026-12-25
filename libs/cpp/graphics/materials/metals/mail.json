@@ -1,0 +1,6 @@
+{
+    "material_mail": {
+        "riveted": {"radius": 0.0042, "gauge": 0.0013, "column": 1.9, "row": 1.05, "lean": 0.62, "tolerance": 0.05, "slack": 0.08, "seed": 1},
+        "butcher": {"radius": 0.002, "gauge": 0.0006, "column": 1.8, "row": 1.0, "lean": 0.6, "tolerance": 0.02, "slack": 0.03, "seed": 2}
+    }
+}

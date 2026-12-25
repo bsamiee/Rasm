@@ -1,0 +1,378 @@
+{
+    "material_polymer": {
+        "abs_white": {
+            "color": [0.55, 0.56, 0.55],
+            "scattered": 0.4,
+            "radius": [0.0008, 0.0006, 0.0005],
+            "ior": 1.53,
+            "roughness": 0.081,
+            "haze": 0.556,
+            "haze_spread": 0.134
+        },
+        "abs_black": {"color": [0.016, 0.016, 0.016], "ior": 1.53, "roughness": 0.134, "haze": 0.805, "haze_spread": 0.174},
+        "polypropylene": {"color": [0.03, 0.03, 0.032], "ior": 1.49, "roughness": 0.173, "haze": 0.893, "haze_spread": 0.199},
+        "polylactide": {
+            "color": [0.1, 0.24, 0.42],
+            "scattered": 0.5,
+            "radius": [0.0004, 0.0006, 0.0009],
+            "ior": 1.46,
+            "roughness": 0.081,
+            "haze": 0.625,
+            "haze_spread": 0.174
+        },
+        "nylon": {
+            "color": [0.201, 0.213, 0.195],
+            "scattered": 0.4,
+            "radius": [0.0008, 0.0007, 0.0006],
+            "ior": 1.53,
+            "roughness": 0.104,
+            "haze": 0.994,
+            "haze_spread": 0.229
+        },
+        "vinyl": {"color": [0.032, 0.035, 0.04], "ior": 1.54, "roughness": 0.134, "haze": 0.915, "haze_spread": 0.148},
+        "acrylic": {"color": [0.8, 0.8, 0.8], "tint": [1.0, 1.0, 1.0], "clearness": 1.0, "dispersion": 0.01724, "ior": 1.4906, "roughness": 0.02},
+        "polycarbonate": {
+            "color": [0.8, 0.8, 0.8],
+            "tint": [0.9112, 0.9189, 0.9067],
+            "clearness": 1.0,
+            "depth": 0.01,
+            "dispersion": 0.03584,
+            "ior": 1.5902,
+            "roughness": 0.02
+        },
+        "polystyrene_clear": {
+            "color": [0.8, 0.8, 0.8],
+            "tint": [0.8864, 0.8746, 0.8337],
+            "clearness": 1.0,
+            "depth": 0.01,
+            "dispersion": 0.03195,
+            "ior": 1.5892,
+            "roughness": 0.02
+        },
+        "polystyrene": {"color": [0.71, 0.732, 0.731], "scattered": 0.8, "radius": [0.002, 0.002, 0.002], "ior": 1.5892, "roughness": 0.48},
+        "silicone": {
+            "color": [0.72, 0.71, 0.68],
+            "scattered": 0.9,
+            "radius": [0.004, 0.0032, 0.0026],
+            "tint": [0.88, 0.87, 0.82],
+            "clearness": 0.25,
+            "cloudiness": [0.5, 0.5, 0.5],
+            "depth": 0.004,
+            "ior": 1.41,
+            "roughness": 0.42
+        },
+        "polyethylene": {"color": [0.541, 0.516, 0.53], "scattered": 0.6, "radius": [0.0015, 0.0013, 0.0012], "ior": 1.51, "roughness": 0.33},
+        "polyethylene_black": {"color": [0.016, 0.016, 0.016], "ior": 1.51, "roughness": 0.173, "haze": 0.893, "haze_spread": 0.199},
+        "natural_rubber": {"color": [0.0633, 0.0622, 0.0596], "ior": 1.52, "roughness": 0.366, "haze": 0.808, "haze_spread": 0.551},
+        "styrene_butadiene": {"color": [0.012, 0.013, 0.014], "ior": 1.52, "roughness": 0.366, "haze": 0.808, "haze_spread": 0.551},
+        "epdm_red": {"color": [0.135, 0.044, 0.028], "ior": 1.47, "roughness": 0.433, "haze": 0.919, "haze_spread": 0.397},
+        "polyurethane": {
+            "color": [0.72, 0.62, 0.36],
+            "scattered": 0.6,
+            "radius": [0.002, 0.0016, 0.001],
+            "ior": 1.5,
+            "roughness": 0.778,
+            "haze": 0.976,
+            "haze_spread": 1.0
+        },
+        "cellulose": {"color": [0.55, 0.34, 0.03], "scattered": 0.6, "radius": [0.002, 0.0015, 0.0007], "ior": 1.4701, "roughness": 0.8}
+    },
+    "material_erosion": {
+        "vdi_12": {"grade": 12.0, "breadth": 35.0},
+        "vdi_18": {"grade": 18.0, "breadth": 35.0},
+        "vdi_24": {"grade": 24.0, "breadth": 35.0},
+        "vdi_30": {"grade": 30.0, "breadth": 35.0},
+        "vdi_36": {"grade": 36.0, "breadth": 35.0},
+        "vdi_45": {"grade": 45.0, "breadth": 35.0},
+        "sintered": {"grade": 40.0, "breadth": 14.0}
+    },
+    "material_etching": {
+        "stipple": {"pitch": 0.0009, "raggedness": 0.35, "share": 0.55, "depth": 4e-05, "undercut": 2.0, "seed": 1}
+    },
+    "material_section": {
+        "pit": {"corners": [{"place": -1.1, "height": -1.0, "radius": 1.2}, {"radius": 0.2}], "count": 2},
+        "dome": {"corners": [{"place": -0.55, "height": 1.0, "radius": 0.6}, {"radius": 0.08}], "count": 2}
+    },
+    "material_bosses": {
+        "dimples": {
+            "shapes": {
+                "section": "pit",
+                "gauge": 0.00035,
+                "pitch": [0.0025, 0.0022],
+                "extent": [0.001, 0.001],
+                "corner": 0.0005,
+                "stagger": 0.5,
+                "traffic": 1.0,
+                "sides": 4,
+                "bars": 1,
+                "seed": 1
+            }
+        },
+        "studs": {
+            "shapes": {
+                "section": "lug",
+                "gauge": 0.0022,
+                "pitch": [0.097, 0.056],
+                "extent": [0.044, 0.044],
+                "corner": 0.022,
+                "stagger": 0.5,
+                "tolerance": 0.0003,
+                "worn": 0.0002,
+                "traffic": 1.2,
+                "sides": 4,
+                "bars": 1,
+                "seed": 2
+            },
+            "failing": 0.05,
+            "slump": 0.9
+        },
+        "bubbles": {
+            "shapes": {
+                "section": "dome",
+                "gauge": 0.0035,
+                "pitch": [0.0112, 0.0091],
+                "extent": [0.01, 0.01],
+                "corner": 0.005,
+                "stagger": 0.5,
+                "traffic": 1.0,
+                "sides": 4,
+                "bars": 1,
+                "seed": 3
+            },
+            "failing": 1.0,
+            "slump": 1.0,
+            "crumple": 0.006
+        }
+    },
+    "material_tread": {
+        "zigzag": {
+            "width": [0.004, 0.011],
+            "notch": 0.006,
+            "notch_length": 0.005,
+            "pitch": 0.0535,
+            "period": 0.102,
+            "swing": 0.0085,
+            "depth": 0.007,
+            "draft": 0.0008
+        },
+        "folds": {"width": [0.0006, 0.0006], "pitch": 0.0273, "period": 1.0, "depth": 0.0012, "draft": 0.0016}
+    },
+    "material_molding": {
+        "pinpoint_gate": {
+            "gate": [-0.05, 0.04],
+            "surge": 0.012,
+            "dulling": 0.05,
+            "ripple": 8e-07,
+            "rib": 0.06,
+            "rib_width": 0.0035,
+            "sink": 2e-05,
+            "straying": 8.0,
+            "seed": 1
+        },
+        "split": {"parting": 0.12, "flash": 0.00025, "torn": 0.5, "straying": 8.0, "mismatch": 6e-05, "gap": 0.0002, "seed": 2}
+    },
+    "material_printing": {
+        "extruded": {"layer": 0.0002, "bulge": 0.35, "wobble": 1.2e-05, "reach": 0.012, "seam": 0.0001, "loop": 0.18, "scatter": 0.0006, "seed": 1},
+        "raster": {"layer": 0.00042, "bulge": 0.12, "wobble": 6e-06, "reach": 0.02, "turn": 0.7854, "seed": 2},
+        "resin": {"layer": 5e-05, "bulge": 0.12, "wobble": 1e-06, "reach": 0.02, "seed": 3}
+    },
+    "material_granules": {
+        "sports_floor": {
+            "bed": {
+                "lines": {
+                    "walls": "grain",
+                    "across": 0.034,
+                    "along": 0.048,
+                    "turn": 0.8,
+                    "spread": 0.8,
+                    "share": 1.0,
+                    "aperture": 0.0014,
+                    "aperture_spread": 0.5,
+                    "scaling": 0.1,
+                    "divisions": 7,
+                    "division": 0.95,
+                    "healing": 1.0,
+                    "seed": 1
+                },
+                "steepness": 1.1,
+                "fullness": 1.6,
+                "ending": 1.0,
+                "shortest": 0.7
+            },
+            "kinds": [
+                {"color": [0.2, 0.06, 0.038], "share": 0.2},
+                {"color": [0.085, 0.028, 0.019], "share": 0.15},
+                {"color": [0.016, 0.015, 0.015], "share": 0.07}
+            ],
+            "shade": 0.15,
+            "mottling": 0.12,
+            "patch": 0.25,
+            "seed": 1
+        },
+        "expanded_beads": {
+            "bed": {
+                "lines": {
+                    "across": 0.036,
+                    "along": 0.05,
+                    "turn": 0.8,
+                    "spread": 0.6,
+                    "share": 0.97,
+                    "aperture": 0.0008,
+                    "aperture_spread": 0.6,
+                    "scaling": 0.1,
+                    "divisions": 7,
+                    "division": 1.0,
+                    "healing": 1.0,
+                    "seed": 2
+                },
+                "steepness": 0.35,
+                "fullness": 1.1,
+                "ending": 0.5,
+                "shortest": 0.7
+            },
+            "shade": 0.02,
+            "mottling": 0.02,
+            "patch": 0.3,
+            "seed": 2
+        }
+    },
+    "material_foaming": {
+        "flexible_slab": {
+            "size": 0.0012,
+            "least": 0.4,
+            "share": 3.0,
+            "generations": 2,
+            "ratio": 0.6,
+            "falloff": 1.0,
+            "depth": 1.2,
+            "cut": 0.6,
+            "window": 0.15,
+            "film": 0.3,
+            "stretch": 1.4,
+            "irregularity": 0.1,
+            "glow": 1.0,
+            "seed": 1
+        },
+        "cellulose_sponge": {
+            "size": 0.0045,
+            "least": 0.3,
+            "share": 0.6,
+            "generations": 3,
+            "ratio": 0.2,
+            "falloff": 1.5,
+            "depth": 2.2,
+            "cut": 0.6,
+            "window": 0.75,
+            "film": 0.2,
+            "stretch": 4.0,
+            "irregularity": 0.2,
+            "turn": 1.3,
+            "swirl": 0.04,
+            "glow": 1.6,
+            "seed": 2
+        },
+        "closed_cell_metal": {
+            "size": 0.006,
+            "least": 0.5,
+            "share": 4.0,
+            "generations": 4,
+            "ratio": 0.6,
+            "falloff": 1.0,
+            "depth": 0.8,
+            "cut": 0.35,
+            "stretch": 1.3,
+            "irregularity": 0.2,
+            "swirl": 0.03,
+            "glow": 1.4,
+            "seed": 4
+        },
+        "bead_voids": {
+            "size": 0.0018,
+            "least": 0.3,
+            "share": 0.03,
+            "generations": 1,
+            "ratio": 0.5,
+            "falloff": 1.0,
+            "depth": 1.4,
+            "cut": 0.7,
+            "stretch": 2.0,
+            "irregularity": 0.2,
+            "swirl": 0.01,
+            "seed": 3
+        }
+    },
+    "material_dents": {
+        "handling": {"share": 0.012, "size": 0.035, "least": 0.15, "depth": 0.05, "spread": 0.8, "seed": 1}
+    },
+    "material_scratches": {
+        "nicks": {
+            "strokes": {
+                "length": 0.006,
+                "length_spread": 0.9,
+                "width": 8e-05,
+                "width_spread": 1.6,
+                "depth": -5e-06,
+                "depth_spread": 1.6,
+                "curvature_spread": 90.0,
+                "orientation_spread": 3.1416,
+                "density": 0.0008,
+                "density_spread": 1.0,
+                "taper": 0.8,
+                "displaced": 0.4,
+                "seed": 1
+            },
+            "splinters": [0.6, 0.6, 0.6],
+            "filling": 0.2
+        },
+        "hairlines": {
+            "strokes": {
+                "length": 0.012,
+                "length_spread": 0.8,
+                "width": 1.6e-05,
+                "width_spread": 1.0,
+                "depth": -9e-07,
+                "depth_spread": 1.0,
+                "curvature_spread": 8.0,
+                "orientation_spread": 0.08,
+                "density": 0.004,
+                "density_spread": 4.0,
+                "taper": 1.0,
+                "displaced": 0.3,
+                "seed": 2
+            },
+            "direction": 0.9
+        }
+    },
+    "material_clouding": {
+        "rubbed": {"color": [0.6, 0.6, 0.6], "hiding": 0.04, "roughness": 0.38, "cover": 0.35, "patch": 0.035, "contrast": 0.8, "seed": 1},
+        "wax": {"color": [0.3, 0.29, 0.26], "hiding": 0.6, "roughness": 0.75, "cover": 0.05, "patch": 0.08, "contrast": 1.0, "seed": 2},
+        "sulfur": {"color": [0.42, 0.39, 0.25], "hiding": 0.7, "roughness": 0.9, "cover": 0.05, "patch": 0.1, "contrast": 1.0, "seed": 3}
+    },
+    "material_molded": {
+        "abs_gloss": {"body": "abs_white", "molding": "pinpoint_gate"},
+        "abs_worn": {
+            "body": "abs_white",
+            "erosion": "vdi_12",
+            "scuffs": [{"name": "nicks", "base": "nicks"}, {"name": "hairlines", "base": "hairlines"}],
+            "clouds": [{"name": "rubbed", "base": "rubbed"}]
+        },
+        "abs_eroded": {"body": "abs_black", "erosion": "vdi_30"},
+        "polypropylene_etched": {"body": "polypropylene", "etching": "stipple", "erosion": "vdi_24"},
+        "polypropylene_haircell": {"body": "polypropylene", "grain": "haircell", "erosion": "vdi_18"},
+        "vinyl_leather_grain": {"body": "vinyl", "grain": {"creases": "pebble"}, "erosion": "vdi_18"},
+        "acrylic_clear": {"body": "acrylic"},
+        "polycarbonate_frosted": {"body": "polycarbonate", "erosion": "vdi_30"},
+        "silicone": {"body": "silicone", "erosion": "vdi_18", "molding": "split"},
+        "polyethylene_dimpled": {"body": "polyethylene_black", "erosion": "vdi_18", "bosses": "dimples"},
+        "bubble_wrap": {"body": "polyethylene", "bosses": "bubbles", "tread": "folds"},
+        "printed": {"body": "polylactide", "printing": "extruded"},
+        "nylon_sintered": {"body": "nylon", "erosion": "sintered"},
+        "rubber": {"body": "natural_rubber", "erosion": "vdi_24", "clouds": [{"name": "wax", "base": "wax"}]},
+        "rubber_studded": {"body": "natural_rubber", "erosion": "vdi_36", "bosses": "studs", "clouds": [{"name": "wax", "base": "wax"}]},
+        "tire": {"body": "styrene_butadiene", "erosion": "vdi_30", "tread": "zigzag", "clouds": [{"name": "wax", "base": "wax"}]},
+        "epdm_granules": {"body": "epdm_red", "granules": "sports_floor", "erosion": "vdi_36"},
+        "polystyrene_beads": {"body": "polystyrene", "granules": "expanded_beads", "foam": "bead_voids", "erosion": "vdi_24", "dents": "handling"},
+        "polyurethane_foam": {"body": "polyurethane", "foam": "flexible_slab"},
+        "sponge": {"body": "cellulose", "foam": "cellulose_sponge", "erosion": "vdi_45"}
+    }
+}

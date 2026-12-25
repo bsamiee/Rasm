@@ -3,7 +3,7 @@
 #include "../../shading/primitives.h"
 #include "../../shading/substances.h"
 #include "../aggregates/matrix.h"
-#include "../aggregates/minerals.h"
+#include "../../shading/parameter.h"
 #include "../aggregates/packing.h"
 #include "../structure/relief.h"
 #include "../structure/solids.h"
@@ -223,58 +223,3 @@ inline auto material_rind::operator()(const Surface_state held) const -> Surface
 inline auto material_granular::operator()(const Surface_state held) const -> Surface_state { return held >> bed >> stones; }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-// --- [FEET]
-
-PRESET material_treads material_treads_boots = {.width = 0.105F, .size = 0.3F, .pitch = 0.013F, .tread = 0.004F, .spacing = 0.65F, .share = 0.6F, .depth = 0.02F, .rim = 0.002F, .steepness = 3.0F, .crumbling = 0.0015F, .direction = 1.2F, .disorder = 0.35F, .seed = 1U};
-
-// --- [PARTS]
-
-PRESET material_bed material_bed_rippled_sand = {
-    .body = {.color = {0.285F, 0.212F, 0.155F}, .roughness = 0.92F, .ior = 1.5F}, .swell = {.amplitude = 0.006F, .reach = 0.9F, .hurst = 0.8F, .ductility = 1.0F},
-    .ripples = {.wavelength = 0.09F, .index = 18.0F, .repose = 0.576F, .wind = 1.5708F, .run = 6.0F, .spread = 0.3F, .sorting = 0.14F, .seed = 7U}, .grain = 0.0009F, .relief = 0.00008F, .persistence = 0.6F, .speckle = 0.12F, .mottle = 0.03F, .patch = 0.5F, .porosity = 0.8F, .seed = 8U
-};
-PRESET material_stones material_stones_sand = {.aggregate = material_aggregate_sand, .exposure = {.recess = 0.0005F}, .roughness = 0.55F};
-PRESET material_rind material_rind_silt = {.tint = {1.2F, 1.22F, 1.24F}, .share = 0.6F, .thickness = 0.0007F, .reach = 0.11F, .raggedness = 0.7F, .seed = 6U};
-
-// --- [GRAVEL]
-
-PRESET material_granular material_granular_river_pebbles = {
-    .bed = {.body = {.color = {0.24F, 0.185F, 0.125F}, .roughness = 0.92F, .ior = 1.5F}, .swell = {.amplitude = 0.012F, .reach = 0.6F, .hurst = 0.7F, .ductility = 1.0F}, .grain = 0.003F, .relief = 0.0005F, .persistence = 0.6F, .speckle = 0.2F, .mottle = 0.1F, .patch = 0.3F, .porosity = 0.8F, .seed = 1U},
-    .stones = {.aggregate = {.packing = {.grading = {.sieves = {{.opening = 0.14F, .passing = 1.0F}, {.opening = 0.075F, .passing = 0.78F}, {.opening = 0.038F, .passing = 0.42F}, {.opening = 0.018F, .passing = 0.16F}}, .finest = 0.008F}, .shape = material_particle_shape_river, .volume = 0.62F, .film = 0.0002F, .alignment = 0.35F, .patch = 0.5F, .segregation = 0.3F, .seed = 2U},
-            .parts = {{.kind = material_particle_kind_limestone, .share = 0.18F, .fining = -0.1F}, {.kind = material_particle_kind_sandstone, .share = 0.36F, .fining = 0.1F}, {.kind = material_particle_kind_granite, .share = 0.12F}, {.kind = material_particle_kind_verona, .share = 0.16F, .fining = 0.1F}, {.kind = material_particle_kind_basalt, .share = 0.18F}}},
-        .exposure = {.recess = 0.055F}, .face = {.amplitude = 0.0006F, .reach = 0.02F, .hurst = 0.7F, .ductility = 0.7F}, .roughness = 0.62F, .dusting = 0.08F}
-};
-PRESET material_granular material_granular_crushed_stone = {
-    .bed = {.body = {.color = {0.17F, 0.145F, 0.125F}, .roughness = 0.92F, .ior = 1.5F}, .swell = {.amplitude = 0.006F, .reach = 0.35F, .hurst = 0.6F, .ductility = 0.8F}, .grain = 0.002F, .relief = 0.0004F, .persistence = 0.6F, .speckle = 0.2F, .porosity = 0.8F, .seed = 3U},
-    .stones = {.aggregate = {.packing = {.grading = {.sieves = {{.opening = 0.016F, .passing = 1.0F}, {.opening = 0.0125F, .passing = 0.72F}, {.opening = 0.008F, .passing = 0.14F}, {.opening = 0.004F, .passing = 0.03F}}, .finest = 0.002F}, .shape = material_particle_shape_crushed, .volume = 0.6F, .film = 0.0001F, .alignment = 0.2F, .seed = 4U},
-            .parts = {{.kind = material_particle_kind_granite, .share = 0.58F}, {.kind = material_particle_kind_sandstone, .share = 0.08F}, {.kind = material_particle_kind_limestone, .share = 0.03F}, {.kind = material_particle_kind_basalt, .share = 0.29F}, {.kind = material_particle_kind_ironstone, .share = 0.02F}}},
-        .exposure = {.recess = 0.016F}, .face = {.amplitude = 0.0004F, .reach = 0.006F, .hurst = 0.8F, .ductility = 0.15F}, .roughness = 0.78F, .dusting = 0.15F}
-};
-PRESET material_granular material_granular_scree = {
-    .bed = {.body = {.color = {0.31F, 0.15F, 0.08F}, .roughness = 0.92F, .ior = 1.5F}, .swell = {.amplitude = 0.02F, .reach = 0.7F, .hurst = 0.7F, .ductility = 0.9F}, .grain = 0.006F, .relief = 0.0012F, .persistence = 0.62F, .speckle = 0.12F, .mottle = 0.1F, .patch = 0.3F, .porosity = 0.8F, .seed = 5U},
-    .stones = {.aggregate = {.packing = {.grading = {.sieves = {{.opening = 0.1F, .passing = 1.0F}, {.opening = 0.045F, .passing = 0.75F}, {.opening = 0.02F, .passing = 0.4F}, {.opening = 0.009F, .passing = 0.15F}}, .finest = 0.004F}, .shape = material_particle_shape_weathered, .volume = 0.42F, .film = 0.0002F, .alignment = 0.3F, .patch = 0.6F, .segregation = 0.8F, .seed = 6U},
-            .parts = {{.kind = {.body = {.color = {0.55F, 0.47F, 0.38F}, .roughness = 0.85F, .ior = 1.55F}, .figure = {.color = {0.4F, 0.31F, 0.22F}, .roughness = 0.85F, .ior = 1.55F}, .variety = 0.14F, .clouding = 0.3F, .veining = 0.03F, .pitch = 0.012F, .stretch = 1.6F}, .share = 0.8F}, {.kind = material_particle_kind_limestone, .share = 0.2F}}},
-        .exposure = {.recess = 0.022F, .fillet = 0.0015F}, .face = {.amplitude = 0.002F, .reach = 0.03F, .hurst = 0.75F, .ductility = 0.35F}, .roughness = 0.88F, .dusting = 0.12F}
-};
-
-// --- [MULCH]
-
-PRESET material_granular material_granular_wood_chips = {
-    .bed = {.body = {.color = {0.075F, 0.045F, 0.026F}, .roughness = 0.95F, .ior = 1.5F}, .swell = {.amplitude = 0.012F, .reach = 0.4F, .hurst = 0.7F, .ductility = 1.0F}, .grain = 0.005F, .relief = 0.001F, .persistence = 0.6F, .speckle = 0.25F, .mottle = 0.1F, .patch = 0.3F, .porosity = 0.9F, .seed = 21U},
-    .stones = {.aggregate = {.packing = {.grading = {.sieves = {{.opening = 0.03F, .passing = 1.0F}, {.opening = 0.018F, .passing = 0.6F}, {.opening = 0.01F, .passing = 0.28F}, {.opening = 0.005F, .passing = 0.1F}}, .finest = 0.0025F}, .shape = {.flatness = 0.25F, .flatness_spread = 0.1F, .elongation = 0.4F, .elongation_spread = 0.1F, .roundness = 0.1F, .roundness_spread = 0.05F, .facets = 0.25F, .facets_spread = 0.15F, .breakage = 0.45F}, .volume = 0.5F, .film = 0.0001F, .alignment = 0.75F, .seed = 22U},
-            .parts = {{.kind = {.body = {.color = {0.33F, 0.19F, 0.1F}, .roughness = 0.85F, .ior = 1.53F}, .figure = {.color = {0.2F, 0.1F, 0.05F}, .roughness = 0.88F, .ior = 1.53F}, .variety = 0.35F, .clouding = 0.35F, .veining = 0.12F, .pitch = 0.0012F, .stretch = 24.0F}, .share = 0.75F}, {.kind = {.body = {.color = {0.07F, 0.042F, 0.028F}, .roughness = 0.95F, .ior = 1.53F}, .figure = {.color = {0.13F, 0.085F, 0.058F}, .roughness = 0.95F, .ior = 1.53F}, .variety = 0.3F, .clouding = 0.4F, .veining = 0.08F, .pitch = 0.003F, .stretch = 6.0F}, .share = 0.25F}}},
-        .exposure = {.recess = 0.02F}, .face = {.amplitude = 0.0005F, .reach = 0.006F, .hurst = 0.7F, .ductility = 0.3F}, .roughness = 0.88F, .dusting = 0.05F}
-};
-
-// --- [SAND]
-
-PRESET material_granular material_granular_rippled_sand = {.bed = material_bed_rippled_sand, .stones = material_stones_sand};
-PRESET material_granular material_granular_trodden_sand = {
-    .bed = {.body = {.color = {0.32F, 0.205F, 0.115F}, .roughness = 0.92F, .ior = 1.5F}, .swell = {.amplitude = 0.012F, .reach = 0.5F, .hurst = 0.8F, .ductility = 1.0F},
-        .ripples = {.wavelength = 0.075F, .index = 22.0F, .repose = 0.576F, .wind = 1.2F, .run = 5.0F, .spread = 0.34F, .sorting = 0.06F, .seed = 9U},
-        .treads = {.width = 0.1F, .size = 0.29F, .spacing = 0.7F, .share = 0.55F, .depth = 0.017F, .rim = 0.004F, .steepness = 0.65F, .crumbling = 0.003F, .direction = 0.4F, .disorder = 0.5F, .seed = 10U}, .grain = 0.0009F, .relief = 0.00008F, .persistence = 0.6F, .speckle = 0.12F, .mottle = 0.03F, .patch = 0.5F, .porosity = 0.8F, .seed = 11U},
-    .stones = material_stones_sand
-};

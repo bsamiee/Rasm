@@ -1,0 +1,59 @@
+{
+    "material_sequins": {
+        "gold": {
+            "color": [0.94, 0.66, 0.28],
+            "metallic": 1.0,
+            "roughness": 0.16,
+            "film_ior": 1.5,
+            "radius": 0.0025,
+            "pitch": [0.0046, 0.0026],
+            "hole": 0.16,
+            "seat": 0.6,
+            "lean": 0.09,
+            "shade": 0.06,
+            "thickness": 0.0001,
+            "seed": 1
+        },
+        "cupped": {
+            "color": [0.78, 0.8, 0.82],
+            "metallic": 1.0,
+            "roughness": 0.12,
+            "film_ior": 1.5,
+            "radius": 0.003,
+            "pitch": [0.0062, 0.0054],
+            "hole": 0.18,
+            "cup": 0.32,
+            "facets": 12,
+            "lean": 0.07,
+            "shade": 0.05,
+            "thickness": 0.0001,
+            "seed": 2
+        },
+        "iridescent": {
+            "color": [0.9, 0.9, 0.92],
+            "metallic": 0.35,
+            "roughness": 0.1,
+            "film": 3.8e-07,
+            "film_ior": 1.6,
+            "radius": 0.0025,
+            "pitch": [0.0046, 0.0026],
+            "hole": 0.16,
+            "seat": 0.6,
+            "lean": 0.12,
+            "thickness": 0.0001,
+            "seed": 3
+        },
+        "paillette": {
+            "color": [0.02, 0.02, 0.022],
+            "roughness": 0.08,
+            "film_ior": 1.5,
+            "radius": 0.009,
+            "pitch": [0.0165, 0.0105],
+            "hole": 0.1,
+            "seat": 0.82,
+            "lean": 0.12,
+            "thickness": 0.00018,
+            "seed": 4
+        }
+    }
+}

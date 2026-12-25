@@ -1,0 +1,446 @@
+{
+    "material_matrix": {
+        "clay_porcelain": {
+            "color": [0.78, 0.76, 0.71],
+            "porosity": 0.01,
+            "relief": 6e-05,
+            "pitch": 0.02,
+            "persistence": 0.5,
+            "mottle": 0.01,
+            "patch": 0.05,
+            "marbling": 0.75,
+            "roughness": 0.6,
+            "seed": 1
+        },
+        "clay_stoneware": {
+            "sand": {
+                "color": [0.55, 0.45, 0.33],
+                "dark": [0.2, 0.12, 0.07],
+                "opacity": 0.35,
+                "size": 0.0007,
+                "share": 0.12,
+                "relief": 0.15,
+                "raggedness": 0.15,
+                "roughness": 0.7,
+                "halvings": 1,
+                "seed": 3
+            },
+            "grit": {
+                "color": [0.12, 0.05, 0.025],
+                "dark": [0.03, 0.014, 0.008],
+                "opacity": 0.9,
+                "size": 0.0014,
+                "share": 0.008,
+                "relief": 0.05,
+                "raggedness": 0.25,
+                "roughness": 0.6,
+                "halvings": 2,
+                "seed": 14
+            },
+            "color": [0.4, 0.29, 0.185],
+            "porosity": 0.04,
+            "relief": 0.0002,
+            "pitch": 0.02,
+            "persistence": 0.55,
+            "mottle": 0.06,
+            "patch": 0.04,
+            "marbling": 0.75,
+            "roughness": 0.75,
+            "seed": 1
+        },
+        "grout_pale": {
+            "sand": {
+                "color": [0.62, 0.58, 0.5],
+                "dark": [0.3, 0.27, 0.23],
+                "opacity": 0.6,
+                "size": 0.0005,
+                "share": 0.4,
+                "relief": 0.3,
+                "raggedness": 0.2,
+                "roughness": 0.85,
+                "halvings": 1,
+                "seed": 13
+            },
+            "color": [0.5, 0.47, 0.42],
+            "porosity": 0.3,
+            "relief": 0.0002,
+            "pitch": 0.01,
+            "persistence": 0.6,
+            "mottle": 0.08,
+            "patch": 0.04,
+            "marbling": 0.75,
+            "roughness": 0.9,
+            "seed": 4
+        }
+    },
+    "material_forming": {
+        "pressed_tile": {"swell": 5e-05, "reach": 0.06, "seed": 2},
+        "chiseled": {
+            "pores": {"size": 0.003, "share": 0.012, "relief": -0.5, "raggedness": 0.25, "halvings": 2, "seed": 5},
+            "swell": 0.0007,
+            "reach": 0.035,
+            "seed": 2
+        }
+    },
+    "material_units": {
+        "wall_tile": {
+            "cell": "stack",
+            "tolerance": {"shift": [0.0002, 0.0002], "size": [0.0002, 0.0002], "tilt": [0.0015, 0.0015], "turn": 0.0008, "thickness": 0.0002},
+            "edge": {"width": 0.0014, "depth": 0.0008, "fullness": 2.0, "corner": 0.0006},
+            "size": [0.123, 0.123],
+            "joint": [0.002, 0.002],
+            "depth": 0.004,
+            "cut": [1.0, 1.0, 1.0],
+            "turns": 4,
+            "seed": 5
+        },
+        "finger_tile": {
+            "cell": "stack",
+            "tolerance": {
+                "shift": [0.0003, 0.0003],
+                "size": [0.0003, 0.0003],
+                "tilt": [0.004, 0.0015],
+                "turn": 0.001,
+                "thickness": 0.0004,
+                "wander": 0.0001,
+                "reach": 0.05
+            },
+            "edge": {"width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.001},
+            "size": [0.0803, 0.3541],
+            "joint": [0.003, 0.003],
+            "depth": 0.004,
+            "cut": [1.0, 1.0, 1.0],
+            "turns": 2,
+            "seed": 6
+        },
+        "zellige": {
+            "cell": "stack",
+            "tolerance": {
+                "shift": [0.0004, 0.0004],
+                "size": [0.0006, 0.0006],
+                "tilt": [0.012, 0.012],
+                "turn": 0.005,
+                "thickness": 0.0008,
+                "wander": 0.0004,
+                "reach": 0.03
+            },
+            "edge": {
+                "breaks": {"share": 0.2, "size": 0.01, "slope": 0.25, "jag": 0.4, "raggedness": 0.6, "halvings": 3},
+                "width": 0.0012,
+                "depth": 0.0006,
+                "fullness": 1.4,
+                "corner": 0.0008
+            },
+            "size": [0.0996, 0.0996],
+            "joint": [0.0014, 0.0014],
+            "depth": 0.004,
+            "cut": [1.0, 1.0, 1.0],
+            "turns": 4,
+            "seed": 7
+        },
+        "fishscale_tile": {
+            "cell": "fishscale",
+            "tolerance": {
+                "shift": [0.0003, 0.0003],
+                "tilt": [0.004, 0.004],
+                "turn": 0.002,
+                "thickness": 0.0002,
+                "wander": 0.00012,
+                "reach": 0.03,
+                "raggedness": 0.5
+            },
+            "edge": {"width": 0.0025, "depth": 0.0014, "fullness": 2.0, "corner": 0.0008},
+            "size": [0.076, 0.1765],
+            "joint": [0.002, 0.002],
+            "depth": 0.004,
+            "cut": [1.0, 1.0, 1.0],
+            "seed": 61
+        },
+        "penny_tile": {"base": "fishscale_tile", "cell": "penny", "size": [0.0485, 0.0485], "seed": 62},
+        "roundel_tile": {"base": "fishscale_tile", "cell": "roundel", "size": [0.3095, 0.3095], "seed": 63}
+    },
+    "material_joint": {
+        "wall_tile": {"recess": 0.0012, "hollow": 0.0003, "fullness": 2.0, "feather": 2.0},
+        "finger_tile": {"recess": 0.0012, "hollow": 0.0004, "fullness": 2.0, "feather": 2.0},
+        "zellige": {"recess": 0.0008, "fullness": 2.0, "feather": 1.0}
+    },
+    "material_spots": {
+        "oil": {
+            "color": [0.36, 0.33, 0.3],
+            "dark": [0.36, 0.33, 0.3],
+            "metalness": 0.55,
+            "opacity": 0.85,
+            "size": 0.0055,
+            "share": 0.63,
+            "relief": -0.015,
+            "raggedness": 0.12,
+            "grading": 0.25,
+            "depth": 0.0009,
+            "roughness": 0.28,
+            "halvings": 3,
+            "seed": 47
+        },
+        "hare_fur": {
+            "color": [0.3, 0.13, 0.045],
+            "dark": [0.3, 0.13, 0.045],
+            "metalness": 0.15,
+            "opacity": 0.7,
+            "size": 0.0018,
+            "share": 0.51,
+            "relief": -0.011,
+            "raggedness": 0.12,
+            "grading": 0.25,
+            "running": 17.0,
+            "fall": 1.5708,
+            "depth": 0.0006,
+            "roughness": 0.3,
+            "halvings": 2,
+            "seed": 49
+        },
+        "pinholes": {
+            "color": [0.24, 0.1, 0.06],
+            "dark": [0.24, 0.1, 0.06],
+            "opacity": 0.8,
+            "size": 0.0016,
+            "share": 0.0041,
+            "relief": -0.25,
+            "raggedness": 0.12,
+            "grading": 0.25,
+            "roughness": 0.6,
+            "halvings": 2,
+            "seed": 55
+        }
+    },
+    "material_glaze": {
+        "clear": {
+            "melt": {
+                "film": {
+                    "thickness": 0.0003,
+                    "leveling": 0.006,
+                    "cling": 0.35,
+                    "unevenness": 0.08,
+                    "reach": 0.03,
+                    "batch": 0.06,
+                    "drainage": 0.002,
+                    "gathering": 0.15,
+                    "roughness": 0.05,
+                    "ior": 1.52
+                },
+                "seed": 41
+            }
+        },
+        "celadon": {
+            "melt": {
+                "film": {
+                    "colorants": [{"pigment": {"color": [0.21, 0.36, 0.27], "scattering": 900.0}, "share": 1.0}],
+                    "thickness": 0.0008,
+                    "leveling": 0.012,
+                    "cling": 0.2,
+                    "unevenness": 0.16,
+                    "reach": 0.05,
+                    "batch": 0.18,
+                    "drainage": 0.0045,
+                    "gathering": 0.35,
+                    "roughness": 0.07,
+                    "ior": 1.52
+                },
+                "seed": 43
+            }
+        },
+        "turquoise": {
+            "melt": {
+                "film": {
+                    "colorants": [
+                        {"name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.04},
+                        {"name": "cobalt_turquoise", "pigment": "pigment_cobalt_turquoise", "share": 0.0157},
+                        {"name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0287}
+                    ],
+                    "thickness": 6e-05,
+                    "leveling": 0.006,
+                    "cling": 0.4,
+                    "unevenness": 0.25,
+                    "reach": 0.09,
+                    "batch": 0.12,
+                    "drainage": 0.003,
+                    "gathering": 0.3,
+                    "roughness": 0.12,
+                    "ior": 1.52
+                },
+                "seed": 45
+            }
+        },
+        "tenmoku_oil_spot": {
+            "melt": {
+                "film": {
+                    "colorants": [{"pigment": {"color": [0.022, 0.0065, 0.004], "scattering": 1500.0}, "share": 1.0}],
+                    "thickness": 0.0011,
+                    "leveling": 0.012,
+                    "cling": 0.12,
+                    "unevenness": 0.15,
+                    "reach": 0.04,
+                    "batch": 0.1,
+                    "drainage": 0.005,
+                    "gathering": 0.3,
+                    "roughness": 0.08,
+                    "ior": 1.56
+                },
+                "seed": 46
+            },
+            "spots": "oil"
+        },
+        "hare_fur": {
+            "melt": {
+                "film": {
+                    "colorants": [{"pigment": {"color": [0.03, 0.009, 0.005], "scattering": 1500.0}, "share": 1.0}],
+                    "thickness": 0.001,
+                    "leveling": 0.012,
+                    "cling": 0.12,
+                    "unevenness": 0.2,
+                    "reach": 0.05,
+                    "batch": 0.1,
+                    "drainage": 0.006,
+                    "gathering": 0.4,
+                    "roughness": 0.1,
+                    "ior": 1.56
+                },
+                "seed": 48
+            },
+            "spots": "hare_fur"
+        },
+        "crackle": {
+            "melt": {
+                "film": {
+                    "colorants": [{"pigment": {"color": [0.6, 0.62, 0.52], "scattering": 1500.0}, "share": 1.0}],
+                    "thickness": 0.0009,
+                    "leveling": 0.012,
+                    "cling": 0.3,
+                    "unevenness": 0.1,
+                    "reach": 0.05,
+                    "batch": 0.08,
+                    "drainage": 0.003,
+                    "gathering": 0.25,
+                    "roughness": 0.09,
+                    "ior": 1.52
+                },
+                "cracks": {
+                    "filling": {
+                        "body": {"color": [0.035, 0.022, 0.013], "roughness": 0.6, "ior": 1.5},
+                        "alteration": [0.62, 0.5, 0.36],
+                        "alteration_strength": 0.7,
+                        "opacity": 1.0,
+                        "alteration_reach": 0.0012,
+                        "alteration_spread": 0.6
+                    },
+                    "walls": {"amplitude": 0.0016, "reach": 0.03, "hurst": 0.75, "ductility": 0.6},
+                    "across": 0.09,
+                    "along": 0.09,
+                    "turn": 1.3,
+                    "spread": 0.6,
+                    "bend": 0.7,
+                    "share": 1.0,
+                    "aperture": 0.00042,
+                    "aperture_spread": 0.35,
+                    "scaling": 0.9,
+                    "zone": 0.06,
+                    "zoning": 0.4,
+                    "divisions": 9,
+                    "division": 0.93,
+                    "seed": 50
+                },
+                "loss": {"cut": 0.0007},
+                "seed": 51
+            }
+        },
+        "crawled": {
+            "melt": {
+                "film": {
+                    "colorants": [{"name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.02}],
+                    "thickness": 0.0009,
+                    "leveling": 0.01,
+                    "cling": 0.5,
+                    "unevenness": 0.1,
+                    "reach": 0.03,
+                    "drainage": 0.002,
+                    "roughness": 0.38,
+                    "ior": 1.5
+                },
+                "loss": {
+                    "fronts": {
+                        "preference": {"seam": 0.6, "reach": 0.01, "clustering": 0.5, "cluster": 0.05},
+                        "sites": {"spacing": 0.009, "delay": 1.5, "speed": 0.0016, "speed_spread": 1.0, "raggedness": 0.25},
+                        "grain": 0.008,
+                        "seed": 52
+                    },
+                    "dose": 2.2,
+                    "rolling": 0.0012
+                },
+                "seed": 53
+            }
+        },
+        "zellige": {
+            "melt": {
+                "film": {
+                    "colorants": [
+                        {"name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.01},
+                        {"name": "viridian", "pigment": "pigment_viridian", "share": 0.6},
+                        {"name": "cobalt_turquoise", "pigment": "pigment_cobalt_turquoise", "share": 0.02}
+                    ],
+                    "thickness": 0.00016,
+                    "leveling": 0.008,
+                    "cling": 0.2,
+                    "unevenness": 0.45,
+                    "reach": 0.045,
+                    "batch": 0.4,
+                    "drainage": 0.0025,
+                    "gathering": 0.4,
+                    "roughness": 0.07,
+                    "ior": 1.54
+                },
+                "loss": {"chipping": 1.0},
+                "seed": 54
+            },
+            "pinholes": "pinholes"
+        }
+    },
+    "material_glazed_tile": {
+        "clear": {"clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "clear", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale"},
+        "celadon": {"clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "celadon", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale"},
+        "turquoise": {
+            "clay": "clay_stoneware",
+            "forming": "pressed_tile",
+            "glaze": "turquoise",
+            "units": "finger_tile",
+            "joint": "finger_tile",
+            "grout": "grout_pale"
+        },
+        "tenmoku": {
+            "clay": "clay_stoneware",
+            "forming": "pressed_tile",
+            "glaze": "tenmoku_oil_spot",
+            "units": "wall_tile",
+            "joint": "wall_tile",
+            "grout": "grout_pale"
+        },
+        "hare_fur": {"clay": "clay_stoneware", "forming": "pressed_tile", "glaze": "hare_fur", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale"},
+        "crackle": {"clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "crackle", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale"},
+        "crawled": {"clay": "clay_stoneware", "forming": "pressed_tile", "glaze": "crawled", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale"},
+        "zellige": {"clay": "clay_terracotta", "forming": "chiseled", "glaze": "zellige", "units": "zellige", "joint": "zellige", "grout": "grout_pale"},
+        "fishscale": {
+            "clay": "clay_porcelain",
+            "forming": "pressed_tile",
+            "glaze": "clear",
+            "units": "fishscale_tile",
+            "joint": "wall_tile",
+            "grout": "grout_pale"
+        },
+        "penny": {"clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "celadon", "units": "penny_tile", "joint": "wall_tile", "grout": "grout_pale"},
+        "roundel": {
+            "clay": "clay_porcelain",
+            "forming": "pressed_tile",
+            "glaze": "clear",
+            "units": "roundel_tile",
+            "joint": "wall_tile",
+            "grout": "clay_terracotta"
+        }
+    }
+}

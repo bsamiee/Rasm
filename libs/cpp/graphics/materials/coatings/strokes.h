@@ -130,18 +130,3 @@ inline auto material_strokes::operator()(const Surface_state held) const -> Surf
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-// --- [MARKS]
-
-PRESET material_strands material_strands_bristles = {.length = 0.09F, .length_spread = 1.0F, .width = 0.0012F, .width_spread = 1.0F, .depth = 0.00005F, .depth_spread = 1.0F, .orientation_spread = 0.03F, .density = 1.6F, .density_spread = 1.5F, .taper = 0.8F, .displaced = 0.5F, .seed = 1U};
-PRESET material_strands material_strands_trowel_edge = {.length = 0.12F, .length_spread = 1.5F, .width = 0.002F, .width_spread = 1.5F, .depth = -0.00005F, .depth_spread = 1.0F, .orientation_spread = 0.05F, .density = 0.25F, .density_spread = 1.0F, .taper = 0.9F, .displaced = 0.4F, .seed = 2U};
-PRESET material_strands material_strands_dragged_stones = {.length = 0.09F, .length_spread = 0.8F, .width = 0.009F, .width_spread = 0.6F, .depth = -0.005F, .depth_spread = 0.8F, .orientation_spread = 0.12F, .density = 0.55F, .density_spread = 0.8F, .taper = 0.6F, .displaced = 0.3F, .seed = 3U};
-
-// --- [TOOLS]
-
-PRESET material_strokes material_strokes_brush = {.pass = {0.22F, 0.075F}, .overlap = 0.2F, .direction = 1.5708F, .swing = 0.6F, .bow = 0.4F, .feather = 0.008F, .bead = 0.00004F, .load = 0.25F, .spending = 0.5F, .marks = material_strands_bristles, .seed = 1U};
-PRESET material_strokes material_strokes_roller = {.pass = {1.0F, 0.23F}, .overlap = 0.1F, .direction = 1.5708F, .swing = 0.03F, .feather = 0.02F, .bead = 0.00005F, .load = 0.15F, .spending = 0.15F, .stipple = {0.005F, 0.01F}, .relief = 0.0003F, .smoothness = 0.8F, .peaking = 0.3F, .seed = 2U};
-PRESET material_strokes material_strokes_spray = {.stipple = {0.0025F, 0.0025F}, .relief = 0.00004F, .smoothness = 0.8F, .peaking = 0.4F, .seed = 3U};
-PRESET material_strokes material_strokes_trowel = {.pass = {0.3F, 0.3F}, .overlap = 0.3F, .swing = 3.1416F, .bow = 3.0F, .feather = 0.03F, .bead = 0.0002F, .load = 0.2F, .marks = material_strands_trowel_edge, .seed = 4U};

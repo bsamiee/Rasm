@@ -28,14 +28,6 @@ typedef struct ROLE(finish, 1.0F) material_unit_variety {
 
 static_assert(sizeof(material_unit_variety) == 72U && alignof(material_unit_variety) == 4U);
 
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_bevel material_bevel_eased = {.section = material_edge_eased};
-
-PRESET material_unit_variety material_unit_variety_slight = {.density = {0.1F, 0.1F, 0.1F}, .roughness = 0.03F, .rise = 0.0005F};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
 
 inline auto material_bevel::operator()(const Surface_state held) const -> Surface_state {

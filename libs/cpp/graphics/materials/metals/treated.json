@@ -1,0 +1,277 @@
+{
+    "material_coating": {
+        "anodic_black": {
+            "film": {
+                "colorants": [{"pigment": {"color": [0.003, 0.003, 0.0034], "scattering": 3500.0}, "share": 0.15}],
+                "thickness": 2e-05,
+                "leveling": 5e-06,
+                "cling": 1.0,
+                "roughness": 0.3,
+                "ior": 1.65
+            },
+            "seed": 81
+        },
+        "anodic_red": {
+            "film": {
+                "colorants": [{"pigment": {"color": [0.24, 0.004, 0.008], "scattering": 4000.0}, "share": 0.15}],
+                "thickness": 1.5e-05,
+                "leveling": 5e-06,
+                "cling": 1.0,
+                "roughness": 0.28,
+                "ior": 1.65
+            },
+            "seed": 82
+        },
+        "anodic_gold": {
+            "film": {
+                "colorants": [{"pigment": {"color": [0.55, 0.26, 0.025], "scattering": 7000.0}, "share": 0.15}],
+                "thickness": 1.2e-05,
+                "leveling": 5e-06,
+                "cling": 1.0,
+                "roughness": 0.24,
+                "ior": 1.65
+            },
+            "seed": 83
+        },
+        "white_enamel": {
+            "film": {
+                "colorants": [
+                    {"name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.2},
+                    {"name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0008}
+                ],
+                "thickness": 0.00025,
+                "leveling": 0.006,
+                "cling": 0.55,
+                "unevenness": 0.1,
+                "reach": 0.05,
+                "roughness": 0.05,
+                "haze": 0.12,
+                "haze_spread": 0.3,
+                "ior": 1.55
+            },
+            "strokes": {"stipple": [0.004, 0.004], "relief": 4e-06, "smoothness": 0.8, "seed": 84},
+            "seed": 84
+        },
+        "ground_enamel": {
+            "film": {
+                "colorants": [
+                    {"name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.2},
+                    {"name": "phthalo_blue", "pigment": "pigment_phthalo_blue", "share": 0.02}
+                ],
+                "thickness": 0.00012,
+                "leveling": 0.004,
+                "cling": 0.55,
+                "unevenness": 0.12,
+                "reach": 0.04,
+                "roughness": 0.1,
+                "haze": 0.12,
+                "haze_spread": 0.3,
+                "ior": 1.55
+            },
+            "seed": 85
+        },
+        "mill_scale": {
+            "film": {
+                "colorants": [{"pigment": {"color": [0.075, 0.082, 0.094], "scattering": 500000.0}, "share": 1.0}],
+                "thickness": 1.4e-05,
+                "leveling": 2e-05,
+                "cling": 0.8,
+                "unevenness": 0.3,
+                "reach": 0.06,
+                "roughness": 0.42,
+                "haze": 0.2,
+                "haze_spread": 0.35,
+                "ior": 2.4
+            },
+            "cracks": {
+                "walls": {"amplitude": 0.0004, "reach": 0.006, "hurst": 0.7},
+                "across": 0.007,
+                "along": 0.016,
+                "turn": 0.5,
+                "spread": 0.8,
+                "bend": 0.4,
+                "share": 0.7,
+                "aperture": 4e-05,
+                "aperture_spread": 0.6,
+                "scaling": 0.7,
+                "zone": 0.12,
+                "zoning": 1.0,
+                "divisions": 8,
+                "division": 0.85,
+                "curl": 6e-05,
+                "curl_reach": 0.0015,
+                "seed": 86
+            },
+            "loss": {
+                "fronts": {
+                    "preference": {"edge": 1.5, "reach": 0.004, "clustering": 1.3, "cluster": 0.2},
+                    "sites": {"spacing": 0.09, "delay": 5.0, "speed": 0.009, "speed_spread": 1.5, "raggedness": 0.6, "generations": 5},
+                    "seed": 87
+                },
+                "dose": 1.6,
+                "breakage": 0.85,
+                "scatter": 0.003,
+                "crazing": 0.02
+            },
+            "seed": 86
+        },
+        "forge_scale": {
+            "film": {
+                "colorants": [{"pigment": {"color": [0.06, 0.06, 0.064], "scattering": 400000.0}, "share": 1.0}],
+                "thickness": 9e-05,
+                "leveling": 0.0001,
+                "cling": 0.7,
+                "unevenness": 0.45,
+                "reach": 0.03,
+                "roughness": 0.6,
+                "ior": 2.4
+            },
+            "cracks": {
+                "walls": {"amplitude": 0.0008, "reach": 0.008, "hurst": 0.7},
+                "across": 0.012,
+                "along": 0.02,
+                "turn": 0.8,
+                "spread": 0.8,
+                "bend": 0.4,
+                "share": 0.9,
+                "aperture": 0.0002,
+                "aperture_spread": 0.7,
+                "scaling": 0.7,
+                "divisions": 8,
+                "division": 0.85,
+                "curl": 0.0004,
+                "curl_reach": 0.003,
+                "seed": 88
+            },
+            "loss": {
+                "fronts": {
+                    "preference": {"edge": 1.5, "reach": 0.005, "clustering": 1.0, "cluster": 0.15},
+                    "sites": {"spacing": 0.05, "delay": 3.0, "speed": 0.012, "speed_spread": 1.5, "raggedness": 0.6, "generations": 4},
+                    "seed": 89
+                },
+                "dose": 1.8,
+                "breakage": 0.9,
+                "scatter": 0.005
+            },
+            "seed": 88
+        },
+        "chipped_red": {
+            "film": {
+                "colorants": [{"pigment": {"color": [0.92, 0.022, 0.02], "scattering": 90000.0}, "share": 0.4}],
+                "thickness": 9e-05,
+                "leveling": 0.003,
+                "cling": 0.4,
+                "unevenness": 0.05,
+                "reach": 0.1,
+                "roughness": 0.13,
+                "haze": 0.2,
+                "haze_spread": 0.3,
+                "ior": 1.5
+            },
+            "strokes": "spray",
+            "cracks": {
+                "walls": {"amplitude": 0.0006, "reach": 0.006, "hurst": 0.6},
+                "across": 0.006,
+                "along": 0.012,
+                "turn": 0.6,
+                "spread": 0.9,
+                "bend": 0.3,
+                "scaling": 0.7,
+                "divisions": 8,
+                "division": 0.8,
+                "seed": 101
+            },
+            "loss": {
+                "fronts": {
+                    "preference": {"edge": 2.0, "reach": 0.004, "clustering": 1.2, "cluster": 0.15},
+                    "sites": {"spacing": 0.09, "delay": 6.0, "speed": 0.008, "speed_spread": 1.5, "raggedness": 0.8, "generations": 5},
+                    "drift": [0.004, 0.008],
+                    "seed": 102
+                },
+                "dose": 1.5,
+                "breakage": 0.5,
+                "scatter": 0.004
+            },
+            "seed": 101
+        },
+        "plate_blue": {
+            "film": {
+                "colorants": [
+                    {"name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.12},
+                    {"name": "phthalo_blue", "pigment": "pigment_phthalo_blue", "share": 0.05},
+                    {"name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.012}
+                ],
+                "thickness": 0.00012,
+                "leveling": 0.004,
+                "cling": 0.3,
+                "unevenness": 0.25,
+                "reach": 0.8,
+                "roughness": 0.26,
+                "haze": 0.4,
+                "haze_spread": 0.35,
+                "ior": 1.5,
+                "chalking": 0.12
+            },
+            "strokes": "roller",
+            "loss": {
+                "fronts": {
+                    "preference": {"edge": 4.0, "seam": 3.0, "reach": 0.004, "clustering": 1.0, "cluster": 0.6},
+                    "sites": {"spacing": 0.3, "delay": 40.0, "speed": 0.004, "speed_spread": 1.5, "raggedness": 0.7, "generations": 5},
+                    "seed": 103
+                },
+                "dose": 2.0
+            },
+            "seed": 103
+        }
+    },
+    "material_strands": {
+        "scores": {
+            "length": 0.05,
+            "length_spread": 1.5,
+            "width": 0.00025,
+            "width_spread": 1.5,
+            "depth": -6e-05,
+            "depth_spread": 1.0,
+            "curvature_spread": 12.0,
+            "orientation_spread": 3.1416,
+            "density": 0.012,
+            "density_spread": 2.0,
+            "taper": 0.6,
+            "displaced": 0.3,
+            "effaced": 0.8,
+            "seed": 104
+        },
+        "scuffs": {
+            "length": 0.08,
+            "length_spread": 1.5,
+            "width": 0.0002,
+            "width_spread": 1.0,
+            "depth": -4e-05,
+            "depth_spread": 1.0,
+            "curvature_spread": 4.0,
+            "orientation_spread": 3.1416,
+            "density": 0.0015,
+            "density_spread": 2.0,
+            "taper": 0.7,
+            "displaced": 0.3,
+            "effaced": 0.8,
+            "seed": 105
+        }
+    },
+    "material_glow": {
+        "forging": {"temperature": 1330.0, "ambient": 700.0, "origin": 0.12, "reach": 0.18, "chill": 170.0, "unevenness": 0.05, "patch": 0.05, "seed": 91},
+        "cherry": {"temperature": 1050.0, "ambient": 293.0, "origin": 0.1, "reach": 0.25, "chill": 60.0, "unevenness": 0.04, "patch": 0.08, "seed": 92}
+    },
+    "material_treated_metal": {
+        "anodized_black": {"metal": {"alloy": "aluminum", "finish": "bead_blasted"}, "coating": "anodic_black"},
+        "anodized_red": {"metal": {"alloy": "aluminum", "finish": "satin"}, "coating": "anodic_red"},
+        "anodized_gold": {"metal": {"alloy": "aluminum", "finish": "hairline"}, "coating": "anodic_gold"},
+        "enameled_steel": {"metal": {"alloy": "carbon_steel", "finish": "rolled"}, "coating": "white_enamel"},
+        "hot_rolled_steel": {"metal": {"alloy": "carbon_steel", "finish": "rolled"}, "coating": "mill_scale"},
+        "forged_steel": {"metal": {"alloy": "carbon_steel", "finish": "hammered"}, "coating": "forge_scale"},
+        "forging": {"metal": {"alloy": "carbon_steel", "finish": "hammered"}, "coating": "forge_scale", "glow": "forging"},
+        "cherry_steel": {"metal": {"alloy": "carbon_steel", "finish": "rolled"}, "coating": "mill_scale", "glow": "cherry"},
+        "scratched_red": {"metal": {"alloy": "carbon_steel", "finish": "grit_blasted"}, "coating": "chipped_red", "scores": "scores"},
+        "painted_plate": {"metal": {"alloy": "carbon_steel", "finish": "rolled"}, "coating": "plate_blue", "scores": "scuffs"}
+    }
+}

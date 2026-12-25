@@ -25,11 +25,6 @@ typedef struct ROLE(finish, 0.02F) material_beads {
     STAGE
 } material_beads;
 
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_beads material_beads_road SOURCE("Cone and skirt fitted to rays traced through a ball that reflects at its back, weighed by area and Fresnel losses") = {.size = 0.00085F, .share = 0.4F, .sunk = 0.56F, .lost = 0.2F, .ior = 1.5F, .cone = 0.39F, .roughness = 0.05F, .halvings = 2U, .seed = 1U};
-PRESET material_beads material_beads_sheeting SOURCE("Cone and skirt fitted to rays traced through a ball that reflects at its back, weighed by area and Fresnel losses") = {.size = 0.00007F, .share = 0.8F, .sunk = 0.5F, .ior = 1.92F, .cone = 0.087F, .skirt = 0.465F, .skirt_spread = 0.238F, .roughness = 0.03F, .halvings = 1U, .seed = 2U};
-
 #ifdef __METAL_VERSION__
 
 #include "../../shading/strewing.h"

@@ -4,6 +4,7 @@ using System.Runtime.InteropServices.Marshalling;
 using Metal;
 using Microsoft.Win32.SafeHandles;
 using ObjCRuntime;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Simulation;
@@ -92,6 +93,49 @@ public sealed unsafe class SimulationLibrary : SafeHandleZeroOrMinusOneIsInvalid
                     simulation_status status = NativeMethods.simulation_draw(Native, &stated, error);
                     GC.KeepAlive(picture);
                     return status;
+                }, picture);
+        });
+
+    public IO<Unit> Draw(AtmospherePicture picture)
+        => IO.lift(() => {
+            lock (Gate)
+                return Called(error => {
+                    simulation_atmosphere stated = new() {
+                        scene = picture.Scene,
+                        sky = Pointer(picture.Sky),
+                        clouds = Pointer(picture.Clouds),
+                        radiance = Pointer(picture.Radiance),
+                        transmission = Pointer(picture.Transmission),
+                        sunlight = Pointer(picture.Sunlight),
+                        panorama = Pointer(picture.Panorama),
+                        depth = Pointer(picture.Depth),
+                    };
+                    simulation_status status = NativeMethods.simulation_atmosphere_draw(Native, &stated, error);
+                    GC.KeepAlive(picture);
+                    return status;
+                }, picture);
+        });
+
+    public IO<Unit> Draw(FogPicture picture)
+        => IO.lift(() => {
+            metal_local_light[] lamps = picture.Lamps.ToArray();
+            lock (Gate)
+                return Called(error => {
+                    fixed (metal_local_light* first = lamps) {
+                        simulation_fog stated = new() {
+                            fog = picture.Fog,
+                            lamps = first,
+                            lamp_count = (nuint)lamps.Length,
+                            density = Pointer(picture.Density),
+                            depth = Pointer(picture.Depth),
+                            sunward = Pointer(picture.Sunward),
+                            radiance = Pointer(picture.Radiance),
+                            transmission = Pointer(picture.Transmission),
+                        };
+                        simulation_status status = NativeMethods.simulation_fog_draw(Native, &stated, error);
+                        GC.KeepAlive(picture);
+                        return status;
+                    }
                 }, picture);
         });
 

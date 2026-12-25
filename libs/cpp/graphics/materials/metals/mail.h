@@ -72,8 +72,3 @@ inline auto material_mail::operator()(const Surface_state held) const -> Surface
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_mail material_mail_riveted = {.radius = 0.0042F, .gauge = 0.0013F, .column = 1.9F, .row = 1.05F, .lean = 0.62F, .tolerance = 0.05F, .slack = 0.08F, .seed = 1U};
-PRESET material_mail material_mail_butcher = {.radius = 0.002F, .gauge = 0.0006F, .column = 1.8F, .row = 1.0F, .lean = 0.6F, .tolerance = 0.02F, .slack = 0.03F, .seed = 2U};

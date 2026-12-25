@@ -1,0 +1,43 @@
+{
+    "material_slabs": {
+        "single": {"kerf": 0.024},
+        "bookmatched": {"extent": [1.6, 3.2], "mirrored": [1.0, 0.0], "kerf": 0.024},
+        "quadmatched": {"extent": [1.5, 1.5], "mirrored": [1.0, 1.0], "kerf": 0.024},
+        "running": {"extent": [1.6, 3.2], "kerf": 0.024},
+        "tiles": {"extent": [0.6, 0.6], "kerf": 0.3}
+    },
+    "material_stone_finish": {
+        "polished": {"roughness": 0.03, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002},
+        "honed": {"roughness": 0.42, "relief": 0.05, "swell_pitch": 0.02, "bruising": 0.25, "easing": 0.0002},
+        "sawn": {
+            "saw": {"pitch": 0.004, "depth": 8e-05, "radius": 0.6},
+            "roughness": 0.62,
+            "relief": 0.1,
+            "swell_pitch": 0.05,
+            "bruising": 1.0,
+            "easing": 0.0002
+        },
+        "leathered": {"roughness": 0.3, "relief": 1.0, "wear": 0.0005, "swell": 0.0004, "swell_pitch": 0.012, "bruising": 0.1, "easing": 0.0006},
+        "flamed": {
+            "roughness": 0.62,
+            "relief": 0.6,
+            "wear": 0.0003,
+            "swell": 0.0005,
+            "swell_pitch": 0.008,
+            "bruising": 1.2,
+            "easing": 0.0003,
+            "fracture": 0.45
+        },
+        "bush_hammered": {
+            "roughness": 0.75,
+            "relief": 1.0,
+            "wear": 0.0003,
+            "swell": 0.0012,
+            "swell_pitch": 0.006,
+            "blows": 2.0,
+            "bruising": 2.0,
+            "easing": 0.0004,
+            "fracture": 0.9
+        }
+    }
+}

@@ -1,0 +1,111 @@
+{
+    "material_winding": {
+        "manila_rope": {
+            "yarn": {
+                "fiber": {
+                    "diameter": 0.00018,
+                    "roughness": 0.45,
+                    "ior": 1.55,
+                    "disorder": 0.14,
+                    "mottle": 0.14,
+                    "relief": 0.25,
+                    "clumping": 0.85,
+                    "tuft": 3.0,
+                    "run": 150.0,
+                    "roundness": 0.7
+                },
+                "color": [0.5, 0.35, 0.18],
+                "blend": [0.62, 0.47, 0.28],
+                "blend_share": 0.3,
+                "diameter": 0.018,
+                "plies": 3,
+                "ply_press": 0.3,
+                "ply_twist": 18.0,
+                "twist": -30.0,
+                "unevenness": 0.03,
+                "reach": 0.05,
+                "drift": 5.3,
+                "looseness": 0.1,
+                "shade": 0.05,
+                "wander": 0.02
+            },
+            "hairs": {
+                "strands": {
+                    "length": 0.012,
+                    "length_spread": 1.0,
+                    "width": 0.00015,
+                    "width_spread": 0.6,
+                    "depth": 0.0001,
+                    "curvature_spread": 120.0,
+                    "orientation_spread": 3.1416,
+                    "density": 0.05,
+                    "density_spread": 2.0,
+                    "taper": 0.4,
+                    "seed": 9
+                },
+                "fiber": "jute",
+                "color": [0.62, 0.47, 0.28],
+                "paling": 0.5,
+                "lift": 0.002,
+                "fuzz": 0.08,
+                "lie": 0.6,
+                "curl": 80.0
+            },
+            "pitch": 0.0175,
+            "layers": 0.5,
+            "seed": 1
+        },
+        "danish_cord": {
+            "yarn": {
+                "fiber": {
+                    "diameter": 0.0003,
+                    "roughness": 0.5,
+                    "ior": 1.53,
+                    "disorder": 0.05,
+                    "mottle": 0.05,
+                    "relief": 0.12,
+                    "clumping": 0.5,
+                    "tuft": 2.0,
+                    "run": 200.0,
+                    "roundness": 0.4
+                },
+                "color": [0.55, 0.4, 0.23],
+                "diameter": 0.0032,
+                "plies": 3,
+                "ply_press": 0.4,
+                "ply_twist": 110.0,
+                "twist": -150.0,
+                "unevenness": 0.015,
+                "reach": 0.03,
+                "drift": 5.3,
+                "looseness": 0.02,
+                "shade": 0.03,
+                "wander": 0.02
+            },
+            "pitch": 0.0032,
+            "compression": 0.08,
+            "layers": 0.4,
+            "seed": 2
+        },
+        "thread": {
+            "yarn": {
+                "fiber": "polyester",
+                "color": [0.62, 0.05, 0.04],
+                "diameter": 0.00023,
+                "plies": 2,
+                "ply_press": 0.35,
+                "ply_twist": -300.0,
+                "twist": 450.0,
+                "unevenness": 0.02,
+                "reach": 0.012,
+                "drift": 5.3,
+                "shade": 0.02,
+                "wander": 0.05
+            },
+            "pitch": 0.00023,
+            "compression": 0.1,
+            "layers": 0.5,
+            "seed": 3
+        }
+    }
+}

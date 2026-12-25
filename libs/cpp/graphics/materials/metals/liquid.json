@@ -1,0 +1,29 @@
+{
+    "material_molten": {
+        "mercury": {
+            "conductor": [0.781, 0.78, 0.778],
+            "edge": [0.813, 0.852, 0.902],
+            "depth": 0.0035,
+            "capillary": 0.0019,
+            "wavelength": 0.06,
+            "steepness": 0.03,
+            "turning": 3.1416,
+            "waves": 6.0,
+            "shortening": 1.5,
+            "roughness": 0.01
+        },
+        "chrome": {
+            "conductor": [0.55, 0.556, 0.554],
+            "edge": [0.741, 0.749, 0.814],
+            "depth": 0.008,
+            "capillary": 0.004,
+            "wavelength": 0.18,
+            "steepness": 0.16,
+            "turning": 1.2,
+            "waves": 8.0,
+            "shortening": 1.4,
+            "roughness": 0.02,
+            "seed": 1
+        }
+    }
+}

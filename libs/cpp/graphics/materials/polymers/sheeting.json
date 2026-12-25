@@ -1,0 +1,82 @@
+{
+    "material_medium": {
+        "clear_plastic": {"absorption": [2.0, 2.0, 3.0], "scattering": [40.0, 40.0, 45.0], "ior": 1.5, "dispersion": 0.018},
+        "brown_tape": {"absorption": [2600.0, 9000.0, 26000.0], "scattering": [2200.0, 2300.0, 2400.0], "ior": 1.49},
+        "silver_tape": {"absorption": [9000.0, 8800.0, 8500.0], "scattering": [60000.0, 60000.0, 60000.0], "ior": 1.51},
+        "blue_tarpaulin": {"absorption": [30000.0, 9000.0, 1500.0], "scattering": [14000.0, 14500.0, 15000.0], "ior": 1.51},
+        "melamine": {"absorption": [8.0, 10.0, 16.0], "scattering": [300.0, 310.0, 330.0], "ior": 1.6}
+    },
+    "material_strands": {
+        "pulls": {
+            "length": 0.03,
+            "length_spread": 1.5,
+            "width": 0.0012,
+            "width_spread": 1.2,
+            "depth": 3e-05,
+            "depth_spread": 1.0,
+            "curvature_spread": 4.0,
+            "orientation_spread": 0.12,
+            "density": 0.5,
+            "density_spread": 2.0,
+            "taper": 1.0,
+            "seed": 33
+        }
+    },
+    "material_sheeting": {
+        "wrap": {
+            "body": "clear_plastic",
+            "pulls": "pulls",
+            "crumpling": {"size": 0.09, "ratio": 0.7, "generations": 8, "tilt": 0.18, "spread": 0.8, "radius": 0.0002, "ridge": 1e-05, "seed": 31},
+            "thickness": 1.2e-05,
+            "roughness": 0.04,
+            "loose": 1,
+            "seed": 1
+        },
+        "clear_tape": {
+            "body": "clear_plastic",
+            "strip": {"place": [0.05, 0.05], "width": 0.048},
+            "pulls": "pulls",
+            "thickness": 5e-05,
+            "roughness": 0.06,
+            "following": 0.6,
+            "air": 0.12,
+            "pocket": 0.006,
+            "raggedness": 0.45,
+            "seed": 2
+        },
+        "brown_tape": {"base": "clear_tape", "body": "brown_tape", "roughness": 0.12, "air": 0.1, "pocket": 0.008, "seed": 3},
+        "duct_tape": {
+            "body": "silver_tape",
+            "strip": {"place": [0.05, 0.05], "width": 0.048, "length": 0.08, "tear": 0.0006, "raggedness": 0.5},
+            "scrim": {"pitch": [0.0013, 0.0032], "width": 0.3, "relief": 3e-05, "crossing": 0.3},
+            "thickness": 0.00023,
+            "roughness": 0.42,
+            "following": 0.35,
+            "pocket": 0.008,
+            "seed": 4
+        },
+        "tarpaulin": {
+            "body": "blue_tarpaulin",
+            "scrim": {"pitch": [0.0025, 0.0025], "width": 0.92, "relief": 6e-05, "crossing": 0.6},
+            "crumpling": {
+                "size": 0.32,
+                "ratio": 0.7,
+                "generations": 6,
+                "tilt": 0.1,
+                "spread": 0.8,
+                "radius": 0.0012,
+                "ridge": 0.0001,
+                "cracking": 0.25,
+                "seed": 32
+            },
+            "thickness": 0.00018,
+            "roughness": 0.33,
+            "loose": 1,
+            "seed": 5
+        }
+    },
+    "material_laminate": {
+        "melamine": {"wear": "melamine", "thickness": 0.0001, "embossing": 0.35, "roughness": 0.35, "matting": 0.4},
+        "vinyl_plank": {"wear": "clear_plastic", "thickness": 0.0005, "embossing": 0.8, "roughness": 0.28, "matting": 0.5}
+    }
+}

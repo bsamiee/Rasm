@@ -81,85 +81,6 @@ typedef struct ROLE(substance, 1.0F) material_timber {
     STAGE
 } material_timber;
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-// --- [CUTS]
-
-PRESET material_sawing material_sawing_plain = {.distance = 0.12F, .stem_scatter = 3.0F, .face_scatter = 0.16F, .pith_scatter = 0.16F, .turn_scatter = 6.2832F, .seed = 3U};
-PRESET material_sawing material_sawing_rift = {.distance = 0.19F, .angle = 0.785F, .stem_scatter = 3.0F, .face_scatter = 0.06F, .pith_scatter = 0.1F, .turn_scatter = 6.2832F, .seed = 3U};
-PRESET material_sawing material_sawing_quarter = {.distance = 0.14F, .angle = 1.5708F, .stem_scatter = 3.0F, .face_scatter = 0.02F, .pith_scatter = 0.06F, .turn_scatter = 6.2832F, .seed = 3U};
-PRESET material_sawing material_sawing_end = {.distance = 0.08F, .pitch = 1.5708F, .stem_scatter = 3.0F, .face_scatter = 0.1F, .pith_scatter = 0.1F, .turn_scatter = 6.2832F, .seed = 3U};
-PRESET material_sawing material_sawing_center = {.seed = 3U};
-PRESET material_sawing material_sawing_crown_book = {.leaf = {2.6F, 0.19F}, .distance = 0.11F, .feed = 0.0006F, .match = material_match_book, .seed = 3U};
-PRESET material_sawing material_sawing_crown_slip = {.leaf = {2.6F, 0.19F}, .distance = 0.11F, .feed = 0.0006F, .match = material_match_slip, .seed = 3U};
-PRESET material_sawing material_sawing_crown_box = {.leaf = {0.45F, 0.35F}, .distance = 0.16F, .feed = 0.0006F, .match = material_match_box, .seed = 3U};
-PRESET material_sawing material_sawing_crown_random = {.leaf = {2.6F, 0.15F}, .distance = 0.12F, .stem_scatter = 3.0F, .face_scatter = 0.16F, .pith_scatter = 0.16F, .turn_scatter = 6.2832F, .match = material_match_random, .seed = 3U};
-PRESET material_sawing material_sawing_crown_diagonal = {.leaf = {0.3F, 0.3F}, .distance = 0.11F, .heading = 0.7854F, .feed = 0.0006F, .match = material_match_box, .seed = 3U};
-PRESET material_sawing material_sawing_continuous = {.distance = 0.12F, .match = material_match_continuous, .seed = 3U};
-PRESET material_sawing material_sawing_half_round = {.leaf = {2.6F, 0.3F}, .distance = 0.16F, .arc = 3.0F, .feed = 0.0006F, .match = material_match_book, .seed = 3U};
-PRESET material_sawing material_sawing_round = {.leaf = {0.45F, 0.45F}, .pitch = 1.5708F, .stem_scatter = 3.0F, .turn_scatter = 6.2832F, .match = material_match_random, .seed = 3U};
-PRESET material_sawing material_sawing_rotary = {.distance = 0.14F, .arc = 7.1429F, .feed = 0.0015F, .seed = 3U};
-PRESET material_sawing material_sawing_laminated = {.distance = 0.12F, .crossing = 0.5F, .stem_scatter = 3.0F, .face_scatter = 0.16F, .pith_scatter = 0.16F, .turn_scatter = 6.2832F, .seed = 3U};
-
-// --- [TOOLS]
-
-PRESET material_tooling material_tooling_planed = {.feed = {.length = 0.4F, .width = 0.0016F, .depth = 0.0000025F, .spread = 0.3F, .angle = 1.5708F}};
-PRESET material_tooling material_tooling_sanded = {
-    .scratches = {.length = 0.012F, .length_spread = 1.0F, .width = 0.00009F, .width_spread = 0.8F, .depth = -0.000004F, .depth_spread = 0.8F, .orientation_spread = 0.06F, .density = 0.7F, .taper = 0.8F, .displaced = 0.3F, .seed = 21U}};
-PRESET material_tooling material_tooling_bandsawn = {.feed = {.length = 3.0F, .width = 0.0022F, .depth = 0.00016F, .spread = 0.9F, .angle = 1.53F}, .erosion = 0.00004F, .fuzz = 0.35F};
-PRESET material_tooling material_tooling_circular_sawn = {.feed = {.length = 6.0F, .width = 0.0045F, .depth = 0.00035F, .spread = 0.9F, .angle = 1.5708F, .arc = 0.45F}, .erosion = 0.00005F, .fuzz = 0.35F};
-PRESET material_tooling material_tooling_brushed = {
-    .scratches = {.length = 0.05F, .length_spread = 1.0F, .width = 0.0003F, .width_spread = 1.0F, .depth = -0.00002F, .depth_spread = 1.0F, .orientation_spread = 0.02F, .density = 0.4F, .taper = 0.8F, .displaced = 0.2F, .seed = 22U}, .erosion = 0.00012F, .fuzz = 0.05F};
-PRESET material_tooling material_tooling_scraped = {.blade = {.length = 0.28F, .width = 0.036F, .depth = 0.0007F, .spread = 0.9F}, .erosion = 0.00005F};
-PRESET material_tooling material_tooling_carved = {.blade = {.length = 0.052F, .width = 0.024F, .depth = 0.0028F, .spread = 0.7F, .angle = 0.12F}};
-PRESET material_tooling material_tooling_fluted = {.blade = {.length = 0.6F, .width = 0.045F, .depth = 0.004F, .spread = 0.9F, .angle = 0.04F}};
-PRESET material_tooling material_tooling_chiseled = {.blade = {.length = 0.078F, .width = 0.032F, .depth = 0.0045F, .spread = 0.8F, .angle = 0.08F}};
-PRESET material_tooling material_tooling_hammered = {.blade = {.length = 0.012F, .width = 0.012F, .depth = 0.00045F, .spread = 1.0F}};
-
-// --- [AGES]
-
-PRESET material_charring material_charring_alligator = {.color = {0.012F, 0.0115F, 0.011F}, .roughness = 0.55F,
-    .cracks = {.walls = {.amplitude = 0.0012F, .reach = 0.012F, .hurst = 0.8F}, .across = 0.075F, .along = 0.09F, .turn = 0.12F, .spread = 0.7F, .bend = 0.2F, .share = 1.0F, .aperture = 0.0022F, .aperture_spread = 0.4F, .scaling = 0.5F, .zone = 0.3F, .divisions = 6U, .division = 1.0F, .rounding = 0.04F, .curl_reach = 0.01F, .ratio = 0.5F, .taper = 0.5F, .segment = 1.0F, .seed = 31U},
-    .depth = 0.0012F, .degree = 1.0F, .crown = 0.0011F, .reach = 0.004F};
-PRESET material_charring material_charring_brushed = {.color = {0.014F, 0.013F, 0.0125F}, .roughness = 0.6F, .depth = 0.0009F, .degree = 0.82F};
-PRESET material_greying material_greying_silver MEANING("Color of spruce after a year outdoors, Maderas 19(2) 2017") = {.color = {0.239F, 0.217F, 0.193F}, .roughness = 0.82F, .mildew = {0.045F, 0.043F, 0.040F}, .mildew_share = 0.3F,
-    .checks = {.pitch = 0.05F, .height = 0.019F, .width = 0.0009F, .spread = 1.0F}, .degree = 0.94F, .erosion = 0.0007F, .opening = 4.0F, .patch = 0.08F, .patch_length = 4.0F, .unevenness = 0.35F};
-PRESET material_greying material_greying_fresh MEANING("Color of larch after a year outdoors, Maderas 19(2) 2017") = {.color = {0.197F, 0.172F, 0.155F}, .roughness = 0.7F, .mildew = {0.06F, 0.05F, 0.04F}, .mildew_share = 0.05F,
-    .checks = {.pitch = 0.1F, .height = 0.018F, .width = 0.0005F, .spread = 1.0F}, .degree = 0.35F, .erosion = 0.00018F, .opening = 4.0F, .patch = 0.12F, .patch_length = 4.0F, .unevenness = 0.4F};
-PRESET material_greying material_greying_seasoned MEANING("Fresh color, split along the rays by drying") = {.mildew = {0.05F, 0.035F, 0.025F}, .checks = {.pitch = 0.045F, .height = 0.16F, .width = 0.0011F, .spread = 1.4F}, .opening = 6.0F, .patch = 0.1F, .patch_length = 4.0F};
-PRESET material_oiling material_oiling_linseed = {.tint = {0.97F, 0.86F, 0.66F}, .uptake = 0.8F, .deepening = 1.2F, .roughness = 0.34F, .haze = 0.75F, .haze_spread = 1.0F};
-PRESET material_oiling material_oiling_hardwax = {.tint = {0.99F, 0.94F, 0.83F}, .uptake = 0.55F, .deepening = 0.9F, .roughness = 0.4F, .haze = 0.83F, .haze_spread = 1.0F};
-PRESET material_oiling material_oiling_limed = {.tint = {1.0F, 0.98F, 0.94F}, .filler = {0.72F, 0.70F, 0.66F}, .filling = 0.7F, .uptake = 0.35F, .deepening = 0.5F, .roughness = 0.45F, .haze = 0.83F, .haze_spread = 1.0F};
-PRESET material_oiling material_oiling_amber = {.tint = {0.76F, 0.36F, 0.13F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
-PRESET material_oiling material_oiling_honey = {.tint = {0.75F, 0.68F, 0.45F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
-PRESET material_oiling material_oiling_golden = {.tint = {0.98F, 0.64F, 0.28F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
-PRESET material_oiling material_oiling_ebonized = {.tint = {0.086F, 0.076F, 0.093F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
-PRESET material_oiling material_oiling_brown = {.tint = {0.52F, 0.45F, 0.37F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
-PRESET material_oiling material_oiling_smoked = {.tint = {0.14F, 0.14F, 0.15F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
-PRESET material_oiling material_oiling_red_brown = {.tint = {0.19F, 0.10F, 0.09F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
-PRESET material_oiling material_oiling_antique = {.tint = {0.12F, 0.05F, 0.018F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
-PRESET material_oiling material_oiling_whitened = {.tint = {0.97F, 0.97F, 0.96F}, .filler = {0.74F, 0.72F, 0.68F}, .filling = 0.5F, .veil = 0.45F, .uptake = 0.3F, .deepening = 0.9F, .roughness = 0.45F, .haze = 0.75F, .haze_spread = 1.0F};
-PRESET material_oiling material_oiling_cerused = {.tint = {0.42F, 0.45F, 0.52F}, .filler = {0.62F, 0.62F, 0.62F}, .filling = 0.8F, .veil = 0.6F, .uptake = 0.6F, .deepening = 0.9F, .roughness = 0.5F, .haze = 0.75F, .haze_spread = 1.0F};
-
-// --- [LAYOUTS]
-
-PRESET material_tolerance material_tolerance_floor = {.tilt = {0.0F, 0.0003F}, .thickness = 0.00004F, .reach = 1.0F, .span = 10.0F};
-PRESET material_edge_section material_edge_floor = {.width = 0.0012F, .depth = 0.0005F, .fullness = 1.4F};
-PRESET material_joint material_joint_floor = {.recess = 0.0012F, .fullness = 2.0F, .feather = 2.0F};
-PRESET material_joint material_joint_cladding = {.recess = 0.012F, .fullness = 2.0F, .feather = 4.0F};
-PRESET material_units material_units_plank_floor = {.size = {1.7996F, 0.1896F}, .joint = {0.0004F, 0.0004F}, .depth = 0.003F, .cell = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}}, .parts = {{.sides = 2U}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.383F, 0.0F, 0.0F, 1.0F}}, .scatter = {0.1F, 0.0F}, .tolerance = material_tolerance_floor, .edge = material_edge_floor, .turns = 2U, .seed = 41U};
-PRESET material_units material_units_herringbone = {.size = {0.4496F, 0.0896F}, .joint = {0.0004F, 0.0004F}, .depth = 0.003F, .cell = material_cell_herringbone, .tolerance = material_tolerance_floor, .edge = material_edge_floor, .angle = 0.7854F, .turns = 2U, .seed = 42U};
-PRESET material_units material_units_basket = {.size = {0.1396F, 0.0696F}, .joint = {0.0004F, 0.0004F}, .depth = 0.003F, .cell = material_cell_basket, .tolerance = material_tolerance_floor, .edge = material_edge_floor, .turns = 2U, .seed = 43U};
-PRESET material_units material_units_blocks = {.size = {0.1196F, 0.0796F}, .joint = {0.0004F, 0.0004F}, .depth = 0.003F, .cell = material_cell_running, .tolerance = material_tolerance_floor, .edge = material_edge_floor, .turns = 4U, .seed = 44U};
-PRESET material_units material_units_cladding = {.size = {2.397F, 0.14F}, .joint = {0.003F, 0.005F}, .depth = 0.02F, .cell = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}}, .parts = {{.sides = 2U}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.383F, 0.0F, 0.0F, 1.0F}}, .scatter = {0.1F, 0.0F},
-    .tolerance = {.size = {0.0F, 0.0012F}, .tilt = {0.0F, 0.012F}, .turn = 0.0008F, .thickness = 0.0008F, .wander = 0.0004F, .reach = 0.12F, .span = 10.0F}, .edge = {.breaks = {.share = 0.15F, .size = 0.02F, .slope = 0.3F, .jag = 0.25F, .raggedness = 0.6F, .halvings = 2U}, .width = 0.003F, .depth = 0.0022F, .fullness = 1.8F}, .turns = 2U, .seed = 45U};
-PRESET material_units material_units_strips = {.size = {0.45F, 0.069F}, .joint = {0.0002F, 0.0002F}, .depth = 0.002F, .cell = material_cell_third, .scatter = {0.3F, 0.0F}, .tolerance = material_tolerance_floor, .edge = material_edge_floor, .turns = 2U, .seed = 46U};
-PRESET material_units material_units_chevron = {.size = {0.42F, 0.127F}, .joint = {0.0004F, 0.0004F}, .depth = 0.003F, .angle = 1.5708F, .cell = material_cell_chevron, .tolerance = material_tolerance_floor, .edge = material_edge_floor, .turns = 2U, .seed = 47U};
-PRESET material_units material_units_chevron_veneer = {.size = {0.05F, 0.022F}, .depth = 0.0001F, .cell = material_cell_chevron, .tolerance = {.reach = 1.0F, .span = 10.0F}, .edge = material_edge_square, .turns = 2U, .seed = 48U};
-PRESET material_units material_units_lamellae = {.size = {0.32F, 0.0125F}, .depth = 0.0002F, .cell = material_cell_running, .scatter = {0.4F, 0.0F}, .tolerance = {.reach = 1.0F, .span = 10.0F}, .edge = material_edge_square, .turns = 2U, .seed = 49U};
-PRESET material_units material_units_waney = {.size = {2.4F, 0.115F}, .joint = {0.002F, 0.006F}, .depth = 0.02F, .cell = material_cell_running, .tolerance = {.size = {0.0F, 0.006F}, .tilt = {0.0F, 0.004F}, .thickness = 0.0008F, .wander = 0.005F, .reach = 0.16F, .span = 10.0F}, .edge = {.width = 0.006F, .depth = 0.005F, .fullness = 1.8F}, .turns = 2U, .seed = 50U};
-PRESET material_units material_units_fence = {.size = {2.4F, 0.195F}, .joint = {0.004F, 0.03F}, .depth = 0.05F, .angle = 1.5708F, .cell = material_cell_running, .tolerance = {.size = {0.0F, 0.003F}, .tilt = {0.0F, 0.015F}, .turn = 0.002F, .thickness = 0.001F, .wander = 0.0008F, .reach = 0.2F, .span = 10.0F}, .edge = {.breaks = {.share = 0.2F, .size = 0.02F, .slope = 0.3F, .jag = 0.25F, .raggedness = 0.6F, .halvings = 2U}, .width = 0.004F, .depth = 0.003F, .fullness = 1.8F}, .turns = 2U, .seed = 51U};
-
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -176,7 +97,7 @@ static inline auto gouged(const material_gouging cuts, const Surface_location at
         const float4 draw = cuts.spread * (unit_draws(int4(int2(metal::floor(cell)), 0, 0), field) - 0.5F);
         const Dual<2> u = along - (cell.x + draw.x);
         const Dual<2> v = across - (cell.y + draw.y);
-        return min(held, (u * u + v * v) * 4.0F + draw.z);
+        return min(held, (squared(u) + squared(v)) * 4.0F + draw.z);
     });
     return lowest * (cuts.depth * seen) + Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 0.0F, (1.0F - seen * seen) * square_slope * cuts.depth * cuts.depth * metal::length_squared(across.slope));
 }

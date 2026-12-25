@@ -55,27 +55,3 @@ inline auto material_winding::operator()(const Surface_state held) const -> Surf
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_winding material_winding_manila_rope = {
-    .yarn = {.color = {0.5F, 0.35F, 0.18F}, .blend = {0.62F, 0.47F, 0.28F}, .blend_share = 0.3F, .fiber = {.diameter = 0.00018F, .roughness = 0.45F, .ior = 1.55F, .disorder = 0.14F, .mottle = 0.14F, .relief = 0.25F, .clumping = 0.85F, .tuft = 3.0F, .run = 150.0F, .roundness = 0.7F}, .diameter = 0.018F, .plies = 3U, .ply_press = 0.3F, .ply_twist = 18.0F, .twist = -30.0F, .unevenness = 0.03F, .reach = 0.05F, .drift = 5.3F, .looseness = 0.1F, .shade = 0.05F, .wander = 0.02F},
-    .hairs = {.strands = {.length = 0.012F, .length_spread = 1.0F, .width = 0.00015F, .width_spread = 0.6F, .depth = 0.0001F, .curvature_spread = 120.0F, .orientation_spread = 3.1416F, .density = 0.05F, .density_spread = 2.0F, .taper = 0.4F, .seed = 9U}, .fiber = material_fiber_jute, .color = {0.62F, 0.47F, 0.28F}, .paling = 0.5F, .lift = 0.002F, .curl = 80.0F, .fuzz = 0.08F, .lie = 0.6F},
-    .pitch = 0.0175F,
-    .layers = 0.5F,
-    .seed = 1U
-};
-PRESET material_winding material_winding_danish_cord = {
-    .yarn = {.color = {0.55F, 0.40F, 0.23F}, .fiber = {.diameter = 0.0003F, .roughness = 0.5F, .ior = 1.53F, .disorder = 0.05F, .mottle = 0.05F, .relief = 0.12F, .clumping = 0.5F, .tuft = 2.0F, .run = 200.0F, .roundness = 0.4F}, .diameter = 0.0032F, .plies = 3U, .ply_press = 0.4F, .ply_twist = 110.0F, .twist = -150.0F, .unevenness = 0.015F, .reach = 0.03F, .drift = 5.3F, .looseness = 0.02F, .shade = 0.03F, .wander = 0.02F},
-    .pitch = 0.0032F,
-    .compression = 0.08F,
-    .layers = 0.4F,
-    .seed = 2U
-};
-PRESET material_winding material_winding_thread = {
-    .yarn = {.color = {0.62F, 0.05F, 0.04F}, .fiber = material_fiber_polyester, .diameter = 0.00023F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -300.0F, .twist = 450.0F, .unevenness = 0.02F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.05F},
-    .pitch = 0.00023F,
-    .compression = 0.1F,
-    .layers = 0.5F,
-    .seed = 3U
-};

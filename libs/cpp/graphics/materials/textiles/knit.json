@@ -1,0 +1,124 @@
+{
+    "material_knit": {
+        "jersey": {
+            "yarn": {
+                "fiber": "cotton",
+                "color": [0.36, 0.37, 0.38],
+                "blend": [0.11, 0.115, 0.12],
+                "blend_share": 0.35,
+                "diameter": 0.00021,
+                "twist": 800.0,
+                "unevenness": 0.065,
+                "reach": 0.012,
+                "drift": 5.3,
+                "looseness": 0.2,
+                "shade": 0.04,
+                "wander": 0.06
+            },
+            "loop": {"gauge": [0.000714, 0.000476], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03, "skew": 0.03},
+            "chart": {"wales": 1, "courses": 1},
+            "hairs": "cotton",
+            "seed": 3
+        },
+        "jersey_back": {"base": "jersey", "loop": {"skew": 0.0}, "reverse": 1},
+        "rib": {
+            "yarn": {
+                "fiber": "wool",
+                "color": [0.3, 0.05, 0.035],
+                "diameter": 0.0021,
+                "plies": 4,
+                "ply_press": 0.35,
+                "ply_twist": -90.0,
+                "twist": 135.0,
+                "unevenness": 0.07,
+                "reach": 0.03,
+                "drift": 5.3,
+                "looseness": 0.3,
+                "shade": 0.05,
+                "wander": 0.06
+            },
+            "loop": {"gauge": [0.0056, 0.0043], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03},
+            "chart": {"purls": [12], "wales": 4, "courses": 1},
+            "hairs": "wool",
+            "ribbing": 1.1,
+            "seed": 3
+        },
+        "purl": {
+            "yarn": "aran",
+            "loop": {"gauge": [0.0056, 0.0043], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03},
+            "chart": {"purls": [1], "wales": 1, "courses": 1},
+            "hairs": "wool",
+            "seed": 3
+        },
+        "cable": {
+            "yarn": "aran",
+            "loop": {"gauge": [0.0056, 0.0043], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03},
+            "chart": {"purls": [3591], "wales": 12, "courses": 1},
+            "cable": {"wales": 3, "first": 3, "courses": 14.0, "lift": 1.1},
+            "hairs": "wool",
+            "ribbing": 0.7,
+            "seed": 3
+        },
+        "fair_isle": {
+            "yarn": {
+                "fiber": "wool",
+                "color": [0.035, 0.055, 0.1],
+                "diameter": 0.0021,
+                "plies": 2,
+                "ply_press": 0.35,
+                "ply_twist": -90.0,
+                "twist": 135.0,
+                "unevenness": 0.07,
+                "reach": 0.03,
+                "drift": 5.3,
+                "looseness": 0.4,
+                "shade": 0.05,
+                "wander": 0.06
+            },
+            "loop": {"gauge": [0.0056, 0.005], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03},
+            "chart": {"motif": [0, 2730, 0, 1092, 584, 336, 224, 585, 224, 336, 584, 1092, 0, 0, 2730], "wales": 12, "courses": 16},
+            "hairs": "wool",
+            "contrast": [0.62, 0.58, 0.48],
+            "seed": 3
+        },
+        "lace": {
+            "yarn": {
+                "fiber": "cotton",
+                "color": [0.76, 0.73, 0.66],
+                "diameter": 0.0007,
+                "plies": 2,
+                "ply_press": 0.35,
+                "ply_twist": -300.0,
+                "twist": 450.0,
+                "unevenness": 0.05,
+                "reach": 0.012,
+                "drift": 5.3,
+                "looseness": 0.12,
+                "shade": 0.03,
+                "wander": 0.06
+            },
+            "loop": {"gauge": [0.0028, 0.0021], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03},
+            "chart": {"eyelets": [1, 2, 68, 40, 16, 40, 68, 130], "wales": 8, "courses": 8},
+            "opening": 0.55,
+            "easing": 0.6,
+            "seed": 3
+        },
+        "net": {
+            "yarn": {
+                "fiber": "polyester",
+                "color": [0.04, 0.04, 0.042],
+                "diameter": 0.00012,
+                "twist": 100.0,
+                "reach": 0.012,
+                "drift": 5.3,
+                "shade": 0.02,
+                "wander": 0.06
+            },
+            "loop": {"gauge": [0.0011, 0.0011], "bulge": 0.05, "height": 0.75, "depth": 0.58, "compression": 0.25, "unevenness": 0.01},
+            "chart": {"eyelets": [1, 2], "wales": 2, "courses": 2},
+            "opening": 0.44,
+            "easing": 0.6,
+            "seed": 3
+        }
+    }
+}

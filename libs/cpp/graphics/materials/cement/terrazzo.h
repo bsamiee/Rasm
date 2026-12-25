@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../aggregates/minerals.h"
+#include "../../shading/parameter.h"
 #include "../layouts/joints.h"
 #include "../layouts/units.h"
 #include "../../shading/primitives.h"
@@ -63,49 +63,3 @@ inline auto material_terrazzo::operator()(const Surface_state held) const -> Sur
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-#define GRID(side, strip) {.size = {(side) - (strip), (side) - (strip)}, .joint = {strip, strip}, .cell = material_cell_stack, .cut = {1.0F, 1.0F, 1.0F}, .tolerance = {.reach = 0.1F, .span = 1.0F}, .edge = material_edge_square, .turns = 1U}
-#define GROUND(depth) {.cut = depth, .hold_spread = 0.02F}
-#define PINHOLES(amount) {.grading = {.sieves = {{.opening = 0.0012F, .passing = 1.0F}, {.opening = 0.0008F, .passing = 0.6F}, {.opening = 0.0005F, .passing = 0.3F}, {.opening = 0.0003F, .passing = 0.1F}}, .finest = 0.0002F}, .shape = material_particle_shape_bubble, .volume = amount, .patch = 0.08F, .segregation = 0.7F, .seed = 5U}
-#define BRASS {.color = {0.9097F, 0.7783F, 0.4228F}, .roughness = 0.12F, .ior = 1.5F, .metalness = 1.0F}
-#define CEMENT(red, green, blue) .binder = {.color = {red, green, blue}, .roughness = 0.12F, .ior = 1.52F}, .mottling = 0.06F, .mottle = 0.12F, .wear = 0.00001F
-#define RESIN(red, green, blue) .binder = {.color = {red, green, blue}, .roughness = 0.03F, .ior = 1.55F}, .mottling = 0.03F, .mottle = 0.2F, .strip = BRASS
-
-PRESET material_terrazzo material_terrazzo_standard = {
-    .layout = GRID(0.5F, 0.003F),
-    .chips = {.packing = {.grading = material_grading_terrazzo_standard, .shape = material_particle_shape_crushed, .volume = 0.68F, .film = 0.00015F, .patch = 0.12F, .segregation = 0.15F, .seed = 3U}, .parts = {{.kind = material_particle_kind_verona, .share = 0.5F, .fining = -0.05F}, {.kind = material_particle_kind_botticino, .share = 0.25F, .fining = 0.1F}, {.kind = material_particle_kind_bardiglio, .share = 0.18F}, {.kind = material_particle_kind_siena, .share = 0.05F}, {.kind = material_particle_kind_basalt, .share = 0.02F}}},
-    .exposure = GROUND(0.02F), .air = PINHOLES(0.004F), CEMENT(0.245F, 0.165F, 0.105F), .strip = {.color = {0.1F, 0.085F, 0.065F}, .roughness = 0.4F, .ior = 1.5F}, .joint = material_joint_flush, .grit = 0.24F
-};
-PRESET material_terrazzo material_terrazzo_venetian = {
-    .layout = GRID(0.6F, 0.0015F),
-    .chips = {.packing = {.grading = material_grading_terrazzo_venetian, .shape = material_particle_shape_crushed, .volume = 0.74F, .film = 0.0003F, .patch = 0.2F, .segregation = 0.1F, .seed = 7U}, .parts = {{.kind = material_particle_kind_botticino, .share = 0.62F}, {.kind = material_particle_kind_breccia, .share = 0.18F}, {.kind = material_particle_kind_bardiglio, .share = 0.12F}, {.kind = material_particle_kind_siena, .share = 0.06F}, {.kind = material_particle_kind_marquina, .share = 0.02F}}},
-    .exposure = GROUND(0.05F), .air = PINHOLES(0.003F), CEMENT(0.49F, 0.425F, 0.325F), .strip = {.color = {0.2F, 0.165F, 0.125F}, .roughness = 0.4F, .ior = 1.5F}, .joint = material_joint_flush, .grit = 0.22F
-};
-PRESET material_terrazzo material_terrazzo_bianco_nero = {
-    .chips = {.packing = {.grading = material_grading_terrazzo_venetian, .shape = material_particle_shape_crushed, .volume = 0.33F, .film = 0.0002F, .patch = 0.2F, .segregation = 0.2F, .seed = 3U}, .parts = {{.kind = material_particle_kind_basalt, .share = 1.0F, .fining = -2.0F}, {.kind = material_particle_kind_breccia, .share = 0.02F, .fining = 2.0F}}},
-    .exposure = GROUND(0.05F), .air = PINHOLES(0.004F), CEMENT(0.83F, 0.785F, 0.75F), .joint = material_joint_flush, .grit = 0.16F
-};
-PRESET material_terrazzo material_terrazzo_palladiana = {
-    .layout = {.size = {0.218F, 0.178F}, .joint = {0.022F, 0.022F}, .cell = material_cell_rubble, .scatter = {0.24F, 0.3F}, .cut = {8.0F, 8.0F, 8.0F}, .tolerance = {.shift = {0.002F, 0.002F}, .turn = 0.03F, .wander = 0.0012F, .reach = 0.05F, .span = 1.0F}, .edge = {.fullness = 2.0F, .corner = 0.004F}, .turns = 1U, .seed = 9U},
-    .chips = {.packing = {.grading = material_grading_terrazzo_standard, .shape = material_particle_shape_crushed, .volume = 0.6F, .film = 0.0002F, .seed = 13U}, .parts = {{.kind = material_particle_kind_botticino, .share = 0.4F, .fining = 0.3F}, {.kind = material_particle_kind_verona, .share = 0.2F}, {.kind = material_particle_kind_alpi, .share = 0.18F}, {.kind = material_particle_kind_marquina, .share = 0.12F}, {.kind = material_particle_kind_siena, .share = 0.1F}}},
-    .exposure = GROUND(0.02F), .air = PINHOLES(0.003F), CEMENT(0.5F, 0.46F, 0.4F), .joint = material_joint_flush, .grit = 0.15F, .inlaid = 1U
-};
-PRESET material_terrazzo material_terrazzo_resin = {
-    .layout = GRID(0.625F, 0.0032F),
-    .chips = {.packing = {.grading = {.sieves = {{.opening = 0.036F, .passing = 1.0F}, {.opening = 0.022F, .passing = 0.42F}, {.opening = 0.0095F}, {.opening = 0.004F}}, .finest = 0.002F}, .shape = material_particle_shape_crushed, .volume = 0.17F, .film = 0.0005F, .patch = 0.3F, .segregation = 0.3F, .seed = 21U}, .parts = {{.kind = material_particle_kind_marquina, .share = 1.0F}}},
-    .exposure = {.cut = 0.06F}, RESIN(0.021F, 0.0215F, 0.0215F), .joint = material_joint_flush, .grit = 0.16F
-};
-PRESET material_terrazzo material_terrazzo_glass = {
-    .layout = GRID(0.45F, 0.0032F),
-    .chips = {.packing = {.grading = material_grading_terrazzo_standard, .shape = {.flatness = 0.5F, .flatness_spread = 0.2F, .elongation = 0.7F, .elongation_spread = 0.2F, .roundness = 0.08F, .roundness_spread = 0.03F, .facets = 0.34F, .facets_spread = 0.22F, .breakage = 0.72F}, .volume = 0.6F, .film = 0.0002F, .seed = 31U}, .parts = {{.kind = material_particle_kind_sea_glass, .share = 0.42F}, {.kind = material_particle_kind_cobalt_glass, .share = 0.16F}, {.kind = material_particle_kind_clear_glass, .share = 0.2F}, {.kind = material_particle_kind_mother_of_pearl, .share = 0.16F}, {.kind = material_particle_kind_amber_glass, .share = 0.06F}}},
-    .exposure = {.cut = 0.03F}, RESIN(0.79F, 0.78F, 0.755F), .joint = material_joint_flush, .grit = 0.09F
-};
-
-#undef GRID
-#undef GROUND
-#undef PINHOLES
-#undef BRASS
-#undef CEMENT
-#undef RESIN

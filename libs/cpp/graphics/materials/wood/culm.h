@@ -121,26 +121,3 @@ inline auto material_culm::operator()(const Surface_state held) const -> Surface
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_fibers material_fibers_bamboo = {.bundle = 0.0004F, .length = 0.05F, .persistence = 0.6F, .contrast = 0.05F, .swelling = 0.000008F, .roughness = 0.38F, .diffuse_roughness = 0.35F, .slope = 0.2F, .luster = 0.4F, .variety = 0.1F, .clouding = 0.05F, .cloud = 0.03F, .cloud_length = 6.0F};
-PRESET material_culm material_culm_moso MEANING("Phyllostachys edulis, bleached. Strands crowd toward the skin") = {
-    .ground = {0.74F, 0.56F, 0.33F}, .strand = {0.52F, 0.32F, 0.15F}, .node = {0.50F, 0.31F, 0.15F}, .fibers = material_fibers_bamboo, .radius = 0.05F, .wall = 0.011F, .size = 0.0005F, .spread = 0.4F, .disorder = 0.22F, .crowding = 2.6F, .thinning = 0.72F, .hollow = 0.15F, .node_spacing = 0.27F, .node_stray = 0.15F, .node_width = 0.005F, .node_sway = 0.0015F, .seed = 1U};
-PRESET material_culm material_culm_carbonized MEANING("Phyllostachys edulis, steamed until its sugars brown") = {
-    .ground = {0.42F, 0.24F, 0.105F}, .strand = {0.25F, 0.12F, 0.045F}, .node = {0.22F, 0.105F, 0.04F}, .fibers = material_fibers_bamboo, .radius = 0.05F, .wall = 0.011F, .size = 0.0005F, .spread = 0.4F, .disorder = 0.22F, .crowding = 2.6F, .thinning = 0.72F, .hollow = 0.15F, .node_spacing = 0.27F, .node_stray = 0.15F, .node_width = 0.005F, .node_sway = 0.0015F, .seed = 2U};
-PRESET material_culm material_culm_rattan MEANING("Calamus manan, peeled, a solid stalk with even strands") = {
-    .ground = {0.68F, 0.50F, 0.28F}, .strand = {0.45F, 0.28F, 0.13F}, .node = {0.42F, 0.26F, 0.12F}, .fibers = material_fibers_bamboo, .radius = 0.015F, .wall = 0.015F, .size = 0.0004F, .spread = 0.2F, .disorder = 0.25F, .crowding = 2.0F, .thinning = 0.3F, .hollow = 0.4F, .node_spacing = 0.3F, .node_stray = 0.15F, .node_width = 0.004F, .node_sway = 0.0005F, .seed = 3U};
-PRESET material_culm material_culm_palm MEANING("Cocos nucifera, outer wood, dark strands in pale ground") = {
-    .ground = {0.55F, 0.36F, 0.20F}, .strand = {0.12F, 0.05F, 0.022F}, .node = {0.55F, 0.36F, 0.20F}, .fibers = material_fibers_bamboo, .radius = 0.15F, .wall = 0.12F, .size = 0.0009F, .spread = 0.5F, .disorder = 0.28F, .crowding = 0.45F, .thinning = 0.75F, .hollow = 0.12F, .node_width = 0.004F, .seed = 4U};
-
-PRESET material_culm material_culm_green MEANING("Living stalk with its skin") = {
-    .skin = {0.34F, 0.35F, 0.046F}, .skin_depth = 0.0003F, .skin_roughness = 0.28F, .ground = {0.74F, 0.62F, 0.36F}, .strand = {0.52F, 0.36F, 0.15F}, .node = {0.10F, 0.11F, 0.07F}, .fibers = material_fibers_bamboo, .radius = 0.026F, .wall = 0.006F, .size = 0.0005F, .spread = 0.4F, .disorder = 0.22F, .crowding = 2.6F, .thinning = 0.72F, .hollow = 0.15F, .node_spacing = 0.26F, .node_stray = 0.2F, .node_width = 0.009F, .node_rise = 0.0012F, .node_sway = 0.001F, .seed = 5U};
-PRESET material_culm material_culm_dried MEANING("Dried stalk of a fence with its skin") = {
-    .skin = {0.27F, 0.17F, 0.10F}, .skin_depth = 0.0003F, .skin_roughness = 0.45F, .ground = {0.55F, 0.38F, 0.21F}, .strand = {0.36F, 0.21F, 0.10F}, .node = {0.10F, 0.06F, 0.035F}, .fibers = material_fibers_bamboo, .radius = 0.019F, .wall = 0.005F, .size = 0.0005F, .spread = 0.4F, .disorder = 0.22F, .crowding = 2.6F, .thinning = 0.72F, .hollow = 0.15F, .node_spacing = 0.24F, .node_stray = 0.35F, .node_width = 0.008F, .node_rise = 0.0014F, .node_sway = 0.001F, .seed = 6U};
-
-PRESET material_poles material_poles_green = {.radius = 0.026F, .spread = 0.06F, .heading = 1.5708F, .bow = 0.04F, .bow_length = 1.7F, .seed = 1U};
-PRESET material_poles material_poles_fence = {.radius = 0.019F, .spread = 0.25F, .gap = 0.0005F, .heading = 1.5708F, .bow = 0.1F, .bow_length = 1.3F, .seed = 2U};
-
-PRESET material_sawing material_sawing_strip MEANING("Strip split from the wall of a stalk of 100 mm") = {.distance = 0.045F, .stem_scatter = 5.0F, .pith_scatter = 0.006F, .turn_scatter = 6.2832F, .seed = 5U};
-PRESET material_sawing material_sawing_strip_edge MEANING("Edge of such a strip") = {.distance = 0.045F, .angle = 1.5708F, .stem_scatter = 5.0F, .pith_scatter = 0.004F, .turn_scatter = 6.2832F, .seed = 5U};

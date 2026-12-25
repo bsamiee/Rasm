@@ -23,16 +23,6 @@ typedef struct ROLE(join, 1.0F) material_layer {
 
 static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
 
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_mixture material_mixture_even = {.share = 0.5F};
-PRESET material_mixture material_mixture_patches = {.share = 0.5F, .contrast = 0.9F, .relief = 200.0F};
-
-PRESET material_layer material_layer_film = {.share = 1.0F, .thickness = 0.0001F};
-PRESET material_layer material_layer_fill = {.share = 1.0F, .thickness = -0.003F, .leveling = 1.0F, .blend = 0.0005F};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
 
 static inline auto blended(const Surface_state first, const Surface_state second, const Dual<2> share) -> Surface_state {

@@ -1,0 +1,107 @@
+{
+    "material_medium": {
+        "leaf_wood": {"absorption": [700.0, 520.0, 2200.0], "scattering": [2600.0, 2700.0, 2000.0], "ior": 1.45},
+        "chestnut_leaf": {"absorption": [5421.0, 4199.0, 12132.0], "scattering": [1601.0, 2535.0, 644.0], "ior": 1.45},
+        "laurel_leaf": {"absorption": [3307.0, 2344.0, 8903.0], "scattering": [2002.0, 2931.0, 342.0], "ior": 1.45},
+        "yellowed_leaf": {"absorption": [1102.0, 1400.0, 5568.0], "scattering": [3691.0, 3610.0, 642.0], "ior": 1.45}
+    },
+    "material_leaf_outline": {
+        "chestnut": {
+            "foot": [0.125, 0.225],
+            "direction": -1.5708,
+            "length": 0.2,
+            "width": 0.068,
+            "widest": 0.52,
+            "slimness": 0.75,
+            "bow": 0.004,
+            "stalk": 0.02,
+            "tooth": 0.0035
+        },
+        "laurel": {
+            "foot": [0.125, 0.2],
+            "direction": -1.5708,
+            "length": 0.15,
+            "width": 0.052,
+            "widest": 0.55,
+            "slimness": 0.7,
+            "bow": -0.002,
+            "stalk": 0.012,
+            "tooth": 0.0004
+        }
+    },
+    "material_venation": {
+        "chestnut": {
+            "midrib": 0.0018,
+            "spacing": 0.0095,
+            "side": 0.0006,
+            "angle": 0.9,
+            "curl": 12.0,
+            "alternation": 0.8,
+            "rung": 0.0024,
+            "cross": 0.00014,
+            "mesh": 0.0011,
+            "net": 6e-05,
+            "meshes": 2,
+            "ratio": 0.45,
+            "disorder": 0.25,
+            "seed": 3
+        },
+        "laurel": {
+            "midrib": 0.0021,
+            "spacing": 0.0125,
+            "side": 0.0004,
+            "angle": 1.05,
+            "curl": 38.0,
+            "alternation": 0.6,
+            "rung": 0.004,
+            "cross": 0.00012,
+            "mesh": 0.0019,
+            "net": 8e-05,
+            "meshes": 2,
+            "ratio": 0.45,
+            "disorder": 0.45,
+            "seed": 5
+        }
+    },
+    "material_leaf": {
+        "chestnut": {
+            "outline": "chestnut",
+            "veins": "chestnut",
+            "blade": "chestnut_leaf",
+            "withered": "yellowed_leaf",
+            "wood": "leaf_wood",
+            "thickness": 0.0002,
+            "grading": 0.3,
+            "cushion": 0.0005,
+            "relief": -0.12,
+            "relief_beneath": 0.75,
+            "roughness": 0.38,
+            "roughness_beneath": 0.62
+        },
+        "chestnut_beneath": {"base": "chestnut", "beneath": 1},
+        "chestnut_autumn": {
+            "base": "chestnut",
+            "fading": 0.8,
+            "guard": 0.0012,
+            "mottling": 0.5,
+            "mottle": 0.03,
+            "cushion": 0.0006,
+            "roughness": 0.45,
+            "roughness_beneath": 0.65
+        },
+        "laurel": {
+            "outline": "laurel",
+            "veins": "laurel",
+            "blade": "laurel_leaf",
+            "withered": "yellowed_leaf",
+            "wood": "leaf_wood",
+            "thickness": 0.00034,
+            "grading": 0.3,
+            "cushion": 0.0003,
+            "relief": -0.1,
+            "relief_beneath": 0.5,
+            "roughness": 0.16,
+            "roughness_beneath": 0.5
+        }
+    }
+}

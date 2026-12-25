@@ -84,27 +84,3 @@ inline auto material_photovoltaic::operator()(const Surface_state held) const ->
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_electrode material_electrode_silver_fingers = {.color = {0.72F, 0.71F, 0.68F}, .roughness = 0.45F, .width = 0.00004F, .rise = 0.000015F, .count = 100U};
-PRESET material_electrode material_electrode_busbars = {.color = {0.82F, 0.81F, 0.79F}, .roughness = 0.3F, .width = 0.0009F, .rise = 0.0002F, .count = 5U};
-PRESET material_electrode material_electrode_wires = {.color = {0.82F, 0.81F, 0.79F}, .roughness = 0.25F, .width = 0.0003F, .rise = 0.00025F, .count = 12U};
-
-PRESET material_face material_face_solar = {.figures = {{.pitch = {0.0012F, 0.0012F}, .depth = 2.0e-5F, .rounding = 0.6F, .scatter = 0.6F, .spread = 0.4F}}, .roughness = 0.08F, .seed = 1U};
-
-PRESET material_photovoltaic material_photovoltaic_monocrystalline = {
-    .cells = {.size = {0.1567F, 0.1567F}, .joint = {0.002F, 0.002F}, .cell = material_cell_stack, .tolerance = {.shift = {2.0e-4F, 2.0e-4F}, .turn = 0.001F, .reach = 0.1F, .span = 1.0F}, .edge = {.fullness = 1.0F, .corner = 0.011F}, .turns = 1U},
-    .silicon = {0.004F, 0.005F, 0.009F}, .ior = 3.9F, .roughness = 0.42F, .film = 0.076F, .film_ior = 2.05F, .film_drift = 0.02F, .film_spread = 0.02F,
-    .fingers = material_electrode_silver_fingers, .busbars = material_electrode_busbars, .backing = {0.78F, 0.79F, 0.78F}, .backing_roughness = 0.6F, .glass = material_medium_low_iron_glass, .face = material_face_solar, .thickness = 0.0032F, .seed = 1U
-};
-PRESET material_photovoltaic material_photovoltaic_black = {
-    .cells = {.size = {0.182F, 0.091F}, .joint = {0.002F, 0.001F}, .cell = material_cell_stack, .tolerance = {.shift = {1.5e-4F, 1.5e-4F}, .turn = 0.001F, .reach = 0.1F, .span = 1.0F}, .edge = {.fullness = 1.0F, .corner = 0.006F}, .turns = 1U},
-    .silicon = {0.003F, 0.003F, 0.004F}, .ior = 3.9F, .roughness = 0.42F, .film = 0.072F, .film_ior = 2.05F, .film_drift = 0.02F, .film_spread = 0.015F,
-    .fingers = material_electrode_silver_fingers, .busbars = material_electrode_wires, .backing = {0.012F, 0.012F, 0.013F}, .backing_roughness = 0.5F, .glass = material_medium_low_iron_glass, .face = material_face_solar, .thickness = 0.0032F, .seed = 2U
-};
-PRESET material_photovoltaic material_photovoltaic_polycrystalline = {
-    .cells = {.size = {0.156F, 0.156F}, .joint = {0.003F, 0.003F}, .cell = material_cell_stack, .tolerance = {.shift = {3.0e-4F, 3.0e-4F}, .turn = 0.0015F, .reach = 0.1F, .span = 1.0F}, .edge = {.fullness = 1.0F, .corner = 0.001F}, .turns = 4U},
-    .silicon = {0.008F, 0.014F, 0.045F}, .ior = 3.9F, .roughness = 0.5F, .film = 0.084F, .film_ior = 2.05F, .film_drift = 0.05F, .film_spread = 0.05F,
-    .fingers = material_electrode_silver_fingers, .busbars = material_electrode_busbars, .backing = {0.78F, 0.79F, 0.78F}, .backing_roughness = 0.6F, .glass = material_medium_low_iron_glass, .face = material_face_solar, .thickness = 0.0032F, .seed = 3U
-};

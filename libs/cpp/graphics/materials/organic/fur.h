@@ -89,27 +89,3 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_fiber material_fiber_hair = {.diameter = 0.00006F, .roughness = 0.3F, .ior = 1.55F, .passing = 0.0F, .disorder = 0.08F, .mottle = 0.05F, .relief = 0.3F, .clumping = 0.8F, .run = 200.0F, .roundness = 0.9F};
-PRESET material_fiber material_fiber_down = {.diameter = 0.000018F, .roughness = 0.45F, .ior = 1.55F, .passing = 0.0F, .disorder = 0.4F, .mottle = 0.1F, .relief = 0.2F, .clumping = 0.7F, .run = 60.0F, .roundness = 0.6F};
-
-PRESET material_strands material_strands_undercoat = {.length = 0.014F, .length_spread = 1.0F, .width = 0.00006F, .width_spread = 0.8F, .depth = 0.00005F, .depth_spread = 0.8F, .curvature_spread = 160.0F, .orientation_spread = 0.45F, .density = 2.2F, .density_spread = 0.8F, .taper = 0.8F, .seed = 41U};
-PRESET material_strands material_strands_guard_hairs = {.length = 0.035F, .length_spread = 1.0F, .width = 0.00011F, .width_spread = 0.8F, .depth = 0.0001F, .depth_spread = 0.8F, .curvature_spread = 25.0F, .orientation_spread = 0.16F, .density = 1.5F, .density_spread = 1.2F, .taper = 1.0F, .seed = 42U};
-PRESET material_strands material_strands_shearling = {.length = 0.012F, .length_spread = 1.0F, .width = 0.00009F, .width_spread = 0.8F, .depth = 0.00008F, .depth_spread = 0.8F, .curvature = 220.0F, .curvature_spread = 320.0F, .orientation_spread = 3.1416F, .density = 3.0F, .density_spread = 1.0F, .taper = 0.7F, .seed = 43U};
-
-PRESET material_fur material_fur_red_fox = {
-    .layers = {{.hairs = material_strands_undercoat, .fiber = material_fiber_down, .root = {0.16F, 0.13F, 0.11F}, .tip = {0.42F, 0.25F, 0.12F}, .turning = 0.5F, .softness = 0.6F, .shade = 0.15F, .hollow = 0.75F},
-        {.hairs = material_strands_guard_hairs, .fiber = material_fiber_hair, .root = {0.30F, 0.16F, 0.07F}, .tip = {0.48F, 0.15F, 0.028F}, .turning = 0.35F, .softness = 0.5F, .band = {0.62F, 0.42F, 0.2F}, .banding = 0.35F, .band_place = 0.72F, .band_width = 0.12F, .shade = 0.22F, .hollow = 0.6F}},
-    .direction = -1.5708F, .lock = 0.011F, .clinging = 0.55F, .flow = 0.16F, .sway = 0.35F, .loft = 0.0018F, .seed = 1U
-};
-PRESET material_fur material_fur_wolf = {
-    .layers = {{.hairs = material_strands_undercoat, .fiber = material_fiber_down, .root = {0.2F, 0.18F, 0.16F}, .tip = {0.38F, 0.33F, 0.27F}, .turning = 0.5F, .softness = 0.6F, .shade = 0.15F, .hollow = 0.75F},
-        {.hairs = material_strands_guard_hairs, .fiber = material_fiber_hair, .root = {0.45F, 0.4F, 0.33F}, .tip = {0.03F, 0.026F, 0.022F}, .turning = 0.82F, .softness = 0.16F, .band = {0.55F, 0.47F, 0.36F}, .banding = 0.8F, .band_place = 0.62F, .band_width = 0.14F, .shade = 0.25F, .hollow = 0.6F}},
-    .direction = -1.5708F, .lock = 0.014F, .clinging = 0.6F, .flow = 0.2F, .sway = 0.3F, .loft = 0.0024F, .seed = 2U
-};
-PRESET material_fur material_fur_shearling = {
-    .layers = {{.hairs = material_strands_shearling, .fiber = material_fiber_down, .root = {0.62F, 0.54F, 0.42F}, .tip = {0.74F, 0.67F, 0.55F}, .turning = 0.5F, .softness = 0.8F, .shade = 0.08F, .hollow = 0.55F}},
-    .direction = 0.3F, .lock = 0.007F, .clinging = 0.35F, .flow = 0.05F, .sway = 0.6F, .loft = 0.0016F, .seed = 3U
-};

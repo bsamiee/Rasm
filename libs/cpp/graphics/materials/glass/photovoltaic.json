@@ -1,0 +1,87 @@
+{
+    "material_electrode": {
+        "silver_fingers": {"color": [0.72, 0.71, 0.68], "roughness": 0.45, "width": 4e-05, "rise": 1.5e-05, "count": 100},
+        "busbars": {"color": [0.82, 0.81, 0.79], "roughness": 0.3, "width": 0.0009, "rise": 0.0002, "count": 5},
+        "wires": {"color": [0.82, 0.81, 0.79], "roughness": 0.25, "width": 0.0003, "rise": 0.00025, "count": 12}
+    },
+    "material_face": {
+        "solar": {"figures": [{"pitch": [0.0012, 0.0012], "depth": 2e-05, "rounding": 0.6, "scatter": 0.6, "spread": 0.4}], "roughness": 0.08, "seed": 1}
+    },
+    "material_photovoltaic": {
+        "monocrystalline": {
+            "cells": {
+                "cell": "stack",
+                "tolerance": {"shift": [0.0002, 0.0002], "turn": 0.001, "reach": 0.1, "span": 1.0},
+                "edge": {"fullness": 1.0, "corner": 0.011},
+                "size": [0.1567, 0.1567],
+                "joint": [0.002, 0.002],
+                "turns": 1
+            },
+            "fingers": "silver_fingers",
+            "busbars": "busbars",
+            "glass": "low_iron_glass",
+            "face": "solar",
+            "silicon": [0.004, 0.005, 0.009],
+            "ior": 3.9,
+            "roughness": 0.42,
+            "film": 0.076,
+            "film_ior": 2.05,
+            "film_drift": 0.02,
+            "film_spread": 0.02,
+            "backing": [0.78, 0.79, 0.78],
+            "backing_roughness": 0.6,
+            "thickness": 0.0032,
+            "seed": 1
+        },
+        "black": {
+            "cells": {
+                "cell": "stack",
+                "tolerance": {"shift": [0.00015, 0.00015], "turn": 0.001, "reach": 0.1, "span": 1.0},
+                "edge": {"fullness": 1.0, "corner": 0.006},
+                "size": [0.182, 0.091],
+                "joint": [0.002, 0.001],
+                "turns": 1
+            },
+            "fingers": "silver_fingers",
+            "busbars": "wires",
+            "glass": "low_iron_glass",
+            "face": "solar",
+            "silicon": [0.003, 0.003, 0.004],
+            "ior": 3.9,
+            "roughness": 0.42,
+            "film": 0.072,
+            "film_ior": 2.05,
+            "film_drift": 0.02,
+            "film_spread": 0.015,
+            "backing": [0.012, 0.012, 0.013],
+            "backing_roughness": 0.5,
+            "thickness": 0.0032,
+            "seed": 2
+        },
+        "polycrystalline": {
+            "cells": {
+                "cell": "stack",
+                "tolerance": {"shift": [0.0003, 0.0003], "turn": 0.0015, "reach": 0.1, "span": 1.0},
+                "edge": {"fullness": 1.0, "corner": 0.001},
+                "size": [0.156, 0.156],
+                "joint": [0.003, 0.003],
+                "turns": 4
+            },
+            "fingers": "silver_fingers",
+            "busbars": "busbars",
+            "glass": "low_iron_glass",
+            "face": "solar",
+            "silicon": [0.008, 0.014, 0.045],
+            "ior": 3.9,
+            "roughness": 0.5,
+            "film": 0.084,
+            "film_ior": 2.05,
+            "film_drift": 0.05,
+            "film_spread": 0.05,
+            "backing": [0.78, 0.79, 0.78],
+            "backing_roughness": 0.6,
+            "thickness": 0.0032,
+            "seed": 3
+        }
+    }
+}

@@ -1,0 +1,103 @@
+{
+    "material_strands": {
+        "pulp": {
+            "length": 0.0012,
+            "length_spread": 1.0,
+            "width": 3e-05,
+            "width_spread": 0.6,
+            "depth": 6e-06,
+            "depth_spread": 0.8,
+            "curvature_spread": 900.0,
+            "orientation_spread": 3.1416,
+            "density": 1.5,
+            "density_spread": 0.6,
+            "taper": 0.3
+        }
+    },
+    "material_mold": {
+        "laid": {"laid": 0.0011, "chain": 0.025, "mark": 2e-05, "wire": 0.0008}
+    },
+    "material_paper": {
+        "copy": {
+            "fibers": "pulp",
+            "color": [0.86, 0.88, 0.9, 1.0],
+            "thickness": 0.0001,
+            "translucency": 0.08,
+            "formation": 0.05,
+            "floc": 0.003,
+            "tooth": 4e-06,
+            "felt": 0.0004,
+            "mottle": 0.01,
+            "roughness": 0.6,
+            "diffuse_roughness": 0.4
+        },
+        "laid": {
+            "fibers": "pulp",
+            "mold": "laid",
+            "color": [0.8, 0.75, 0.63, 1.0],
+            "thickness": 0.00018,
+            "translucency": 0.12,
+            "formation": 0.1,
+            "floc": 0.005,
+            "tooth": 1e-05,
+            "felt": 0.0008,
+            "mottle": 0.05,
+            "roughness": 0.7,
+            "diffuse_roughness": 0.6,
+            "seed": 1
+        },
+        "watercolor": {
+            "fibers": "pulp",
+            "color": [0.85, 0.83, 0.77, 1.0],
+            "thickness": 0.0005,
+            "translucency": 0.02,
+            "formation": 0.06,
+            "floc": 0.006,
+            "tooth": 0.00011,
+            "felt": 0.0016,
+            "mottle": 0.02,
+            "roughness": 0.8,
+            "diffuse_roughness": 0.7,
+            "seed": 2
+        },
+        "kraft": {
+            "fibers": "pulp",
+            "color": [0.38, 0.24, 0.13, 1.0],
+            "thickness": 0.00012,
+            "translucency": 0.05,
+            "formation": 0.18,
+            "floc": 0.006,
+            "tooth": 6e-06,
+            "felt": 0.0005,
+            "mottle": 0.12,
+            "roughness": 0.55,
+            "diffuse_roughness": 0.5,
+            "seed": 3
+        },
+        "tissue": {
+            "fibers": "pulp",
+            "color": [0.88, 0.87, 0.84, 1.0],
+            "thickness": 4e-05,
+            "translucency": 0.45,
+            "formation": 0.25,
+            "floc": 0.004,
+            "tooth": 1e-05,
+            "felt": 0.0006,
+            "mottle": 0.01,
+            "roughness": 0.7,
+            "diffuse_roughness": 0.6,
+            "seed": 4
+        }
+    },
+    "material_folded": {
+        "letter": {
+            "folds": [
+                {"name": "major", "center": [0.0, 0.099], "angle": 1.5708, "rise": 0.00025, "width": 0.0012},
+                {"name": "minor", "center": [0.0, 0.198], "angle": 1.5708, "rise": -0.00025, "width": 0.0012}
+            ],
+            "count": 2,
+            "pressing": 0.6,
+            "cracking": 0.08
+        }
+    }
+}

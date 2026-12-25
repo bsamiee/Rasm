@@ -318,7 +318,9 @@ struct Base_lobes {
 
     template <typename Surroundings>
     auto lit(const Surroundings around) const -> float3 {
-        const auto arriving = [&](const Hazy_facets facets, const float3 toward) { return facets.over([&](const Microfacets lobe) { return around.reflected(frame * toward, metal::sqrt(lobe.alpha())); }); };
+        const auto arriving = [&](const Hazy_facets facets, const float3 toward) {
+            return facets.over([&](const Microfacets lobe) { return around.reflected(Mirror_lobe::about(frame * toward, metal::copysign(1.0F, toward.z) * normal(), lobe.alpha())); });
+        };
         const auto mirror = [&] { return mixed(retroreflection, [&] { return arriving(substance.facets, returning()); }, [&] { return arriving(substance.facets, view); }); };
         const auto beyond = [&] {
             const float bend = 0.5F * (1.0F - 1.0F / substance.index);
@@ -442,14 +444,14 @@ struct Covered_surroundings {
     float index;
     float3 outward;
 
-    auto reflected(const float3 direction, const float roughness) const -> float3 {
-        const float slope = metal::dot(direction, top.frame[2]);
+    auto reflected(const Mirror_lobe lobe) const -> float3 {
+        const float slope = metal::dot(lobe.axis, top.frame[2]);
         const auto leaving = [&] {
             const float cosine = refraction_cosine(slope, 1.0F / index);
-            const float freed = 1.0F - top.lobe.trapped(roughness * roughness, cosine);
-            return freed * top.passed(index, cosine) * around.reflected(refracted(direction, top.frame[2], 1.0F / index), metal::min(roughness * metal::sqrt(index), 1.0F));
+            const float freed = 1.0F - top.lobe.trapped(lobe.alpha(), cosine);
+            return freed * top.passed(index, cosine) * around.reflected(lobe.refracted(refracted(lobe.axis, top.frame[2], 1.0F / index), index));
         };
-        return slope > 0.0F ? leaving() : around.reflected(direction, roughness);
+        return slope > 0.0F ? leaving() : around.reflected(lobe);
     }
 
     auto irradiance(const float3 normal) const -> float3 { return metal::select(float3(1.0F), outward, bool3(metal::dot(normal, top.frame[2]) > 0.0F)) * around.irradiance(normal); }
@@ -508,7 +510,7 @@ struct Over_lobes {
             const float3 spread = own.upward * around.irradiance(top.frame[2]) + (metal::any(own.downward > 0.0F) ? own.downward * around.irradiance(-top.frame[2]) : float3(0.0F));
             const float3 passed = M_1_PI_F * spread + through * below[0].lit(Covered_surroundings<Lobe, Surroundings>{around, top, trap.index, outward});
             if constexpr (Lobe::mirrors == 1U) {
-                return passed + own.mirrored * around.reflected(metal::reflect(-view, top.frame[2]), metal::sqrt(top.lobe.facets.alpha()));
+                return passed + own.mirrored * around.reflected(Mirror_lobe::about(metal::reflect(-view, top.frame[2]), top.frame[2], top.lobe.facets.alpha()));
             } else {
                 return passed;
             }

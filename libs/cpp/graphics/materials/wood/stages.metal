@@ -3,7 +3,8 @@
 #include "graphics/materials/wood/culm.h"
 #include "graphics/materials/wood/log.h"
 #include "graphics/materials/wood/panels.h"
-#include "graphics/materials/wood/species.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/materials/structure/layering.h"
 #include "graphics/materials/wood/surfaces.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

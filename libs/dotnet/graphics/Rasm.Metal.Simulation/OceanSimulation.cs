@@ -1,5 +1,4 @@
 using Metal;
-using NodaTime;
 
 namespace Rasm.Metal.Simulation;
 
@@ -21,7 +20,7 @@ public sealed unsafe class OceanSimulation : SolverState {
 
     private protected override void Destroy(nint state) => NativeMethods.simulation_ocean_destroy((simulation_ocean*)state);
 
-    public IO<Unit> Advance(Duration time, float choppiness, Option<simulation_foam> foam = default)
+    public IO<Unit> Advance(NodaTime.Duration time, float choppiness, Option<simulation_foam> foam = default)
         => IO.lift(() => Read(state => SimulationLibrary.Called(error => {
             simulation_foam stated = foam.IfNone(default(simulation_foam));
             return NativeMethods.simulation_ocean_advance((simulation_ocean*)state, time.TotalSeconds, choppiness, foam.IsSome ? &stated : null, error);

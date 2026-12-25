@@ -1,0 +1,61 @@
+{
+    "material_foam": {
+        "surf": {
+            "color": [0.86, 0.88, 0.88],
+            "returned": 0.95,
+            "amount": 0.95,
+            "parting": 0.8,
+            "reach": 0.02,
+            "raft": 0.35,
+            "hole": 0.05,
+            "bubble": 0.004,
+            "roughness": 0.5
+        }
+    },
+    "material_liquid": {
+        "puddle": {
+            "body": "water",
+            "level": 0.002,
+            "film": 2e-05,
+            "wave": 2e-05,
+            "wavelength": 0.03,
+            "contact": 0.35,
+            "capillary": 0.0027,
+            "rise": 0.012,
+            "porosity": 0.35
+        },
+        "pool": {"body": "water", "level": 1.2, "wave": 0.012, "wavelength": 0.4, "contact": 0.35, "capillary": 0.0027, "rise": 0.05, "porosity": 0.1},
+        "pond": {
+            "body": {"absorption": [0.55, 0.28, 0.9], "scattering": [1.6, 2.0, 1.4], "ior": 1.3334, "dispersion": 0.0179},
+            "level": 0.3,
+            "wave": 0.004,
+            "wavelength": 0.25,
+            "contact": 0.35,
+            "capillary": 0.0027,
+            "rise": 0.04,
+            "porosity": 0.35
+        },
+        "shore": {
+            "body": {"absorption": [0.35, 0.07, 0.05], "scattering": [1.2, 1.3, 1.3], "ior": 1.34, "dispersion": 0.0179},
+            "foam": "surf",
+            "level": 0.01,
+            "film": 0.0001,
+            "wave": 0.002,
+            "wavelength": 0.15,
+            "contact": 0.35,
+            "capillary": 0.0027,
+            "rise": 0.03,
+            "porosity": 0.4
+        },
+        "epoxy": {
+            "body": {"absorption": [95.0, 20.0, 6.0], "scattering": [25.0, 25.0, 25.0], "ior": 1.55, "dispersion": 0.028},
+            "level": 0.002,
+            "wave": 4e-05,
+            "wavelength": 0.09,
+            "contact": 0.7,
+            "capillary": 0.0019,
+            "porosity": 0.25,
+            "roughness": 0.03
+        }
+    }
+}

@@ -221,9 +221,9 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
             const float radius = pore.radius / swollen;
             const Dual<2> lengthwise = dot(pore.local, axes[0]) * swollen + stray[0];
             const Dual<2> crosswise = dot(pore.local, axes[1]) * (swollen * aspect) + stray[1];
-            const Dual<2> squared_radius = lengthwise * lengthwise + crosswise * crosswise;
+            const Dual<2> squared_radius = squared(lengthwise) + squared(crosswise);
             const float kept = metal::select(1.0F, film, pore.draw.z * size < 2.0F * window * radius);
-            return max(above, (1.0F - squared_radius * squared_radius) * (kept * depth * (1.0F - cut * pore.draw.y) * radius / aspect));
+            return max(above, (1.0F - squared(squared_radius)) * (kept * depth * (1.0F - cut * pore.draw.y) * radius / aspect));
         };
         const auto joined = [&](const Dual<2> coarser, const Dual<2> drawn, const Strewn_level level) {
             const float taken = 1.0F - metal::exp(-level.share * slimness);
@@ -372,117 +372,3 @@ inline auto material_molded::operator()(const Surface_state held) const -> Surfa
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-// --- [BODIES]
-
-PRESET material_polymer material_polymer_abs_white = {.color = {0.55F, 0.56F, 0.55F}, .scattered = 0.4F, .radius = {0.0008F, 0.0006F, 0.0005F}, .ior = 1.53F, .roughness = 0.081F, .haze = 0.556F, .haze_spread = 0.134F};
-PRESET material_polymer material_polymer_abs_black = {.color = {0.016F, 0.016F, 0.016F}, .ior = 1.53F, .roughness = 0.134F, .haze = 0.805F, .haze_spread = 0.174F};
-PRESET material_polymer material_polymer_polypropylene = {.color = {0.03F, 0.03F, 0.032F}, .ior = 1.49F, .roughness = 0.173F, .haze = 0.893F, .haze_spread = 0.199F};
-PRESET material_polymer material_polymer_polylactide = {.color = {0.10F, 0.24F, 0.42F}, .scattered = 0.5F, .radius = {0.0004F, 0.0006F, 0.0009F}, .ior = 1.46F, .roughness = 0.081F, .haze = 0.625F, .haze_spread = 0.174F};
-PRESET material_polymer material_polymer_nylon = {.color = {0.201F, 0.213F, 0.195F}, .scattered = 0.4F, .radius = {0.0008F, 0.0007F, 0.0006F}, .ior = 1.53F, .roughness = 0.104F, .haze = 0.994F, .haze_spread = 0.229F};
-PRESET material_polymer material_polymer_vinyl = {.color = {0.032F, 0.035F, 0.04F}, .ior = 1.54F, .roughness = 0.134F, .haze = 0.915F, .haze_spread = 0.148F};
-PRESET material_polymer material_polymer_acrylic = {.color = {0.8F, 0.8F, 0.8F}, .tint = {1.0F, 1.0F, 1.0F}, .clearness = 1.0F, .dispersion = 0.01724F, .ior = 1.4906F, .roughness = 0.02F};
-PRESET material_polymer material_polymer_polycarbonate = {.color = {0.8F, 0.8F, 0.8F}, .tint = {0.9112F, 0.9189F, 0.9067F}, .clearness = 1.0F, .depth = 0.01F, .dispersion = 0.03584F, .ior = 1.5902F, .roughness = 0.02F};
-PRESET material_polymer material_polymer_polystyrene_clear = {.color = {0.8F, 0.8F, 0.8F}, .tint = {0.8864F, 0.8746F, 0.8337F}, .clearness = 1.0F, .depth = 0.01F, .dispersion = 0.03195F, .ior = 1.5892F, .roughness = 0.02F};
-PRESET material_polymer material_polymer_polystyrene = {.color = {0.71F, 0.732F, 0.731F}, .scattered = 0.8F, .radius = {0.002F, 0.002F, 0.002F}, .ior = 1.5892F, .roughness = 0.48F};
-PRESET material_polymer material_polymer_silicone = {.color = {0.72F, 0.71F, 0.68F}, .scattered = 0.9F, .radius = {0.004F, 0.0032F, 0.0026F}, .tint = {0.88F, 0.87F, 0.82F}, .clearness = 0.25F, .cloudiness = {0.5F, 0.5F, 0.5F}, .depth = 0.004F, .ior = 1.41F, .roughness = 0.42F};
-PRESET material_polymer material_polymer_polyethylene = {.color = {0.541F, 0.516F, 0.53F}, .scattered = 0.6F, .radius = {0.0015F, 0.0013F, 0.0012F}, .ior = 1.51F, .roughness = 0.33F};
-PRESET material_polymer material_polymer_polyethylene_black = {.color = {0.016F, 0.016F, 0.016F}, .ior = 1.51F, .roughness = 0.173F, .haze = 0.893F, .haze_spread = 0.199F};
-PRESET material_polymer material_polymer_natural_rubber = {.color = {0.0633F, 0.0622F, 0.0596F}, .ior = 1.52F, .roughness = 0.366F, .haze = 0.808F, .haze_spread = 0.551F};
-PRESET material_polymer material_polymer_styrene_butadiene = {.color = {0.012F, 0.013F, 0.014F}, .ior = 1.52F, .roughness = 0.366F, .haze = 0.808F, .haze_spread = 0.551F};
-PRESET material_polymer material_polymer_epdm_red = {.color = {0.135F, 0.044F, 0.028F}, .ior = 1.47F, .roughness = 0.433F, .haze = 0.919F, .haze_spread = 0.397F};
-PRESET material_polymer material_polymer_polyurethane = {.color = {0.72F, 0.62F, 0.36F}, .scattered = 0.6F, .radius = {0.002F, 0.0016F, 0.001F}, .ior = 1.5F, .roughness = 0.778F, .haze = 0.976F, .haze_spread = 1.0F};
-PRESET material_polymer material_polymer_cellulose = {.color = {0.55F, 0.34F, 0.03F}, .scattered = 0.6F, .radius = {0.002F, 0.0015F, 0.0007F}, .ior = 1.4701F, .roughness = 0.8F};
-
-// --- [MOLDS]
-
-PRESET material_erosion material_erosion_vdi_12 = {.grade = 12.0F, .breadth = 35.0F};
-PRESET material_erosion material_erosion_vdi_18 = {.grade = 18.0F, .breadth = 35.0F};
-PRESET material_erosion material_erosion_vdi_24 = {.grade = 24.0F, .breadth = 35.0F};
-PRESET material_erosion material_erosion_vdi_30 = {.grade = 30.0F, .breadth = 35.0F};
-PRESET material_erosion material_erosion_vdi_36 = {.grade = 36.0F, .breadth = 35.0F};
-PRESET material_erosion material_erosion_vdi_45 = {.grade = 45.0F, .breadth = 35.0F};
-PRESET material_erosion material_erosion_sintered = {.grade = 40.0F, .breadth = 14.0F};
-
-PRESET material_etching material_etching_stipple = {.pitch = 0.0009F, .raggedness = 0.35F, .share = 0.55F, .depth = 0.00004F, .undercut = 2.0F, .seed = 1U};
-
-PRESET material_section material_section_pit = {.corners = {{-1.1F, -1.0F, 1.2F}, {0.0F, 0.0F, 0.2F}}, .count = 2U};
-PRESET material_section material_section_dome = {.corners = {{-0.55F, 1.0F, 0.6F}, {0.0F, 0.0F, 0.08F}}, .count = 2U};
-
-PRESET material_bosses material_bosses_dimples = {.shapes = {.section = material_section_pit, .gauge = 0.00035F, .pitch = {0.0025F, 0.0022F}, .extent = {0.001F, 0.001F}, .corner = 0.0005F, .stagger = 0.5F, .traffic = 1.0F, .sides = 4U, .bars = 1U, .seed = 1U}};
-PRESET material_bosses material_bosses_studs = {
-    .shapes = {.section = material_section_lug, .gauge = 0.0022F, .pitch = {0.097F, 0.056F}, .extent = {0.044F, 0.044F}, .corner = 0.022F, .stagger = 0.5F, .tolerance = 0.0003F, .worn = 0.0002F, .traffic = 1.2F, .sides = 4U, .bars = 1U, .seed = 2U},
-    .failing = 0.05F, .slump = 0.9F
-};
-PRESET material_bosses material_bosses_bubbles = {
-    .shapes = {.section = material_section_dome, .gauge = 0.0035F, .pitch = {0.0112F, 0.0091F}, .extent = {0.01F, 0.01F}, .corner = 0.005F, .stagger = 0.5F, .traffic = 1.0F, .sides = 4U, .bars = 1U, .seed = 3U},
-    .failing = 1.0F, .slump = 1.0F, .crumple = 0.006F
-};
-
-PRESET material_tread material_tread_zigzag = {.width = {0.004F, 0.011F}, .notch = 0.006F, .notch_length = 0.005F, .pitch = 0.0535F, .period = 0.102F, .swing = 0.0085F, .depth = 0.007F, .draft = 0.0008F};
-PRESET material_tread material_tread_folds = {.width = {0.0006F, 0.0006F}, .pitch = 0.0273F, .period = 1.0F, .depth = 0.0012F, .draft = 0.0016F};
-
-PRESET material_molding material_molding_pinpoint_gate = {.gate = {-0.05F, 0.04F}, .surge = 0.012F, .dulling = 0.05F, .ripple = 0.0000008F, .rib = 0.06F, .rib_width = 0.0035F, .sink = 0.00002F, .straying = 8.0F, .seed = 1U};
-PRESET material_molding material_molding_split = {.parting = 0.12F, .flash = 0.00025F, .torn = 0.5F, .straying = 8.0F, .mismatch = 0.00006F, .gap = 0.0002F, .seed = 2U};
-
-PRESET material_printing material_printing_extruded = {.layer = 0.0002F, .bulge = 0.35F, .wobble = 0.000012F, .reach = 0.012F, .seam = 0.0001F, .loop = 0.18F, .scatter = 0.0006F, .seed = 1U};
-PRESET material_printing material_printing_raster = {.layer = 0.00042F, .bulge = 0.12F, .wobble = 0.000006F, .reach = 0.02F, .turn = 0.7854F, .seed = 2U};
-PRESET material_printing material_printing_resin = {.layer = 0.00005F, .bulge = 0.12F, .wobble = 0.000001F, .reach = 0.02F, .seed = 3U};
-
-// --- [FILLINGS]
-
-PRESET material_granules material_granules_sports_floor = {
-    .bed = {.lines = {.walls = material_fracture_walls_grain, .across = 0.034F, .along = 0.048F, .turn = 0.8F, .spread = 0.8F, .share = 1.0F, .aperture = 0.0014F, .aperture_spread = 0.5F, .scaling = 0.1F, .divisions = 7U, .division = 0.95F, .healing = 1.0F, .seed = 1U}, .steepness = 1.1F, .fullness = 1.6F, .ending = 1.0F, .shortest = 0.7F},
-    .kinds = {{.color = {0.20F, 0.06F, 0.038F}, .share = 0.2F}, {.color = {0.085F, 0.028F, 0.019F}, .share = 0.15F}, {.color = {0.016F, 0.015F, 0.015F}, .share = 0.07F}}, .shade = 0.15F, .mottling = 0.12F, .patch = 0.25F, .seed = 1U
-};
-PRESET material_granules material_granules_expanded_beads = {
-    .bed = {.lines = {.across = 0.036F, .along = 0.05F, .turn = 0.8F, .spread = 0.6F, .share = 0.97F, .aperture = 0.0008F, .aperture_spread = 0.6F, .scaling = 0.1F, .divisions = 7U, .division = 1.0F, .healing = 1.0F, .seed = 2U}, .steepness = 0.35F, .fullness = 1.1F, .ending = 0.5F, .shortest = 0.7F},
-    .shade = 0.02F, .mottling = 0.02F, .patch = 0.3F, .seed = 2U
-};
-
-PRESET material_foaming material_foaming_flexible_slab = {.size = 0.0012F, .least = 0.4F, .share = 3.0F, .generations = 2U, .ratio = 0.6F, .falloff = 1.0F, .depth = 1.2F, .cut = 0.6F, .window = 0.15F, .film = 0.3F, .stretch = 1.4F, .irregularity = 0.1F, .glow = 1.0F, .seed = 1U};
-PRESET material_foaming material_foaming_cellulose_sponge = {.size = 0.0045F, .least = 0.3F, .share = 0.6F, .generations = 3U, .ratio = 0.2F, .falloff = 1.5F, .depth = 2.2F, .cut = 0.6F, .window = 0.75F, .film = 0.2F, .stretch = 4.0F, .irregularity = 0.2F, .turn = 1.3F, .swirl = 0.04F, .glow = 1.6F, .seed = 2U};
-PRESET material_foaming material_foaming_closed_cell_metal = {.size = 0.006F, .least = 0.5F, .share = 4.0F, .generations = 4U, .ratio = 0.6F, .falloff = 1.0F, .depth = 0.8F, .cut = 0.35F, .stretch = 1.3F, .irregularity = 0.2F, .swirl = 0.03F, .glow = 1.4F, .seed = 4U};
-PRESET material_foaming material_foaming_bead_voids = {.size = 0.0018F, .least = 0.3F, .share = 0.03F, .generations = 1U, .ratio = 0.5F, .falloff = 1.0F, .depth = 1.4F, .cut = 0.7F, .stretch = 2.0F, .irregularity = 0.2F, .swirl = 0.01F, .seed = 3U};
-
-// --- [WEAR]
-
-PRESET material_dents material_dents_handling = {.share = 0.012F, .size = 0.035F, .least = 0.15F, .depth = 0.05F, .spread = 0.8F, .seed = 1U};
-
-PRESET material_scratches material_scratches_nicks = {
-    .strokes = {.length = 0.006F, .length_spread = 0.9F, .width = 0.00008F, .width_spread = 1.6F, .depth = -0.000005F, .depth_spread = 1.6F, .curvature_spread = 90.0F, .orientation_spread = 3.1416F, .density = 0.0008F, .density_spread = 1.0F, .taper = 0.8F, .displaced = 0.4F, .seed = 1U},
-    .splinters = {0.6F, 0.6F, 0.6F}, .filling = 0.2F
-};
-PRESET material_scratches material_scratches_hairlines = {
-    .strokes = {.length = 0.012F, .length_spread = 0.8F, .width = 0.000016F, .width_spread = 1.0F, .depth = -0.0000009F, .depth_spread = 1.0F, .curvature_spread = 8.0F, .orientation_spread = 0.08F, .density = 0.004F, .density_spread = 4.0F, .taper = 1.0F, .displaced = 0.3F, .seed = 2U},
-    .direction = 0.9F
-};
-
-PRESET material_clouding material_clouding_rubbed = {.color = {0.6F, 0.6F, 0.6F}, .hiding = 0.04F, .roughness = 0.38F, .cover = 0.35F, .patch = 0.035F, .contrast = 0.8F, .seed = 1U};
-PRESET material_clouding material_clouding_wax = {.color = {0.30F, 0.29F, 0.26F}, .hiding = 0.6F, .roughness = 0.75F, .cover = 0.05F, .patch = 0.08F, .contrast = 1.0F, .seed = 2U};
-PRESET material_clouding material_clouding_sulfur = {.color = {0.42F, 0.39F, 0.25F}, .hiding = 0.7F, .roughness = 0.9F, .cover = 0.05F, .patch = 0.1F, .contrast = 1.0F, .seed = 3U};
-
-// --- [PARTS]
-
-PRESET material_molded material_molded_abs_gloss = {.body = material_polymer_abs_white, .molding = material_molding_pinpoint_gate};
-PRESET material_molded material_molded_abs_worn = {.body = material_polymer_abs_white, .erosion = material_erosion_vdi_12, .scuffs = {material_scratches_nicks, material_scratches_hairlines}, .clouds = {material_clouding_rubbed}};
-PRESET material_molded material_molded_abs_eroded = {.body = material_polymer_abs_black, .erosion = material_erosion_vdi_30};
-PRESET material_molded material_molded_polypropylene_etched = {.body = material_polymer_polypropylene, .etching = material_etching_stipple, .erosion = material_erosion_vdi_24};
-PRESET material_molded material_molded_polypropylene_haircell = {.body = material_polymer_polypropylene, .grain = material_emboss_haircell, .erosion = material_erosion_vdi_18};
-PRESET material_molded material_molded_vinyl_leather_grain = {.body = material_polymer_vinyl, .grain = {.creases = material_creases_pebble}, .erosion = material_erosion_vdi_18};
-PRESET material_molded material_molded_acrylic_clear = {.body = material_polymer_acrylic};
-PRESET material_molded material_molded_polycarbonate_frosted = {.body = material_polymer_polycarbonate, .erosion = material_erosion_vdi_30};
-PRESET material_molded material_molded_silicone = {.body = material_polymer_silicone, .erosion = material_erosion_vdi_18, .molding = material_molding_split};
-PRESET material_molded material_molded_polyethylene_dimpled = {.body = material_polymer_polyethylene_black, .erosion = material_erosion_vdi_18, .bosses = material_bosses_dimples};
-PRESET material_molded material_molded_bubble_wrap = {.body = material_polymer_polyethylene, .bosses = material_bosses_bubbles, .tread = material_tread_folds};
-PRESET material_molded material_molded_printed = {.body = material_polymer_polylactide, .printing = material_printing_extruded};
-PRESET material_molded material_molded_nylon_sintered = {.body = material_polymer_nylon, .erosion = material_erosion_sintered};
-PRESET material_molded material_molded_rubber = {.body = material_polymer_natural_rubber, .erosion = material_erosion_vdi_24, .clouds = {material_clouding_wax}};
-PRESET material_molded material_molded_rubber_studded = {.body = material_polymer_natural_rubber, .erosion = material_erosion_vdi_36, .bosses = material_bosses_studs, .clouds = {material_clouding_wax}};
-PRESET material_molded material_molded_tire = {.body = material_polymer_styrene_butadiene, .erosion = material_erosion_vdi_30, .tread = material_tread_zigzag, .clouds = {material_clouding_wax}};
-PRESET material_molded material_molded_epdm_granules = {.body = material_polymer_epdm_red, .granules = material_granules_sports_floor, .erosion = material_erosion_vdi_36};
-PRESET material_molded material_molded_polystyrene_beads = {.body = material_polymer_polystyrene, .granules = material_granules_expanded_beads, .foam = material_foaming_bead_voids, .erosion = material_erosion_vdi_24, .dents = material_dents_handling};
-PRESET material_molded material_molded_polyurethane_foam = {.body = material_polymer_polyurethane, .foam = material_foaming_flexible_slab};
-PRESET material_molded material_molded_sponge = {.body = material_polymer_cellulose, .foam = material_foaming_cellulose_sponge, .erosion = material_erosion_vdi_45};

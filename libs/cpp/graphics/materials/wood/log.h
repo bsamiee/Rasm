@@ -358,7 +358,7 @@ static inline auto budded(const material_buds buds, const Stem_point stem, const
         const auto dimpled = [&]() -> Stem_point {
             const Dual<3> u = offset(along, cell.x, draw.x);
             const Dual<3> v = offset(around, cell.y, draw.y);
-            const Dual<3> apart = u * u + v * v;
+            const Dual<3> apart = squared(u) + squared(v);
             const float rim = (buds.core * (1.0F + lobed) - metal::sqrt(apart.value)) * 0.5F * buds.size * size;
             const float pin = buds.core > 0.0F ? metal::saturate(0.5F + rim / pixel) : 0.0F;
             return {held.growth + exp(-apart) * (buds.depth * size), held.along, held.across, held.through, held.knot, held.bark, metal::max(held.resin, pin)};
@@ -402,7 +402,7 @@ static inline auto branched(const material_branches set, const Stem_point stem, 
                 const Dual<3> flow = reach * set.collar;
                 const bool live = run.value < life;
                 const Dual<3> scar = max(run - shed, 0.0F) / reach.value;
-                const Dual<3> healed = exp(-scar * scar);
+                const Dual<3> healed = exp(-squared(scar));
                 const Dual<3> beyond = radius - reach;
                 const Dual<3> lift = flow * exp(-max(beyond, 0.0F) / flow) * healed * 0.5F;
                 const Dual<2> rim = along(length(radius, max(run - (shed - reach.value), 0.0F)) - reach, stock);
@@ -410,7 +410,7 @@ static inline auto branched(const material_branches set, const Stem_point stem, 
                 const float knot = run.value < shed ? coverage(rim).value : 0.0F;
                 const float bark = run.value < shed && !live ? coverage(abs(rim - 0.5F * set.bark) - 0.5F * set.bark).value : 0.0F;
                 const float ripening = metal::min(radius.value / reach.value, 1.0F);
-                const Dual<3> aside = side * reach * reach / max(side * side + rise * rise * (climb.x * climb.x), reach * reach) * healed;
+                const Dual<3> aside = side * squared(reach) / max(squared(side) + squared(rise) * (climb.x * climb.x), squared(reach)) * healed;
                 return {
                     !within ? held.growth - lift
                     : live  ? held.growth - lift + beyond / size
@@ -519,11 +519,14 @@ static inline auto rays_cut(const material_rays set, const Grain_point at, const
     constexpr float golden = 0.618034F;
     const float tallest = metal::exp2(set.spread);
     const float pitch = set.pitch / tallest;
-    const auto near = [&] {
+    const auto cut = [&] {
         const Dual<2> around = turn(at.across, at.through);
         const float radius = metal::length(at.section());
+        const float crowded = metal::max(metal::length(around.slope) * math_tau * radius / pitch, metal::length(at.along.slope) / set.height);
+        const float seen = noise_visibility(0.5F * crowded);
+        const Opening mean{metal::min(2.0F / 3.0F * set.width * bounded_moment(2.0F * set.spread) / set.pitch, 1.0F), 0.0F};
         const float doublings = metal::log2(metal::max(radius / pitch, 1.0F));
-        return fold(Steps<8U>(), Opening{}, [&](const uint index, const Opening held) {
+        const auto near = [&] { return fold(Steps<8U>(), Opening{}, [&](const uint index, const Opening held) {
             const float shift = 0.5F * float(index & 1U);
             const float band = metal::floor(doublings + shift);
             const float born = band - shift + 0.5F;
@@ -544,11 +547,7 @@ static inline auto rays_cut(const material_rays set, const Grain_point at, const
             const float share = (ends.y - ends.x) / width;
             const float2 walls = metal::max(reach - metal::abs(edges), 0.0F);
             return share > 0.0F && draw.w > metal::abs(2.0F * (doublings - born)) ? held + Opening{share, Dual<2>(0.5F * share * reach, column.slope * (arc * (walls.y - walls.x) / width))} : held;
-        });
-    };
-    const auto cut = [&] {
-        const float seen = noise_visibility(0.5F * at.pixel() / pitch);
-        const Opening mean{metal::min(2.0F / 3.0F * set.width * bounded_moment(2.0F * set.spread) / set.pitch, 1.0F), 0.0F};
+        }); };
         return seen > 0.0F ? near() * seen + mean * (1.0F - seen) : mean;
     };
     return set.pitch * set.height * set.width > 0.0F ? cut() : Opening{};

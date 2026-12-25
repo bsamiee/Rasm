@@ -1,0 +1,8 @@
+{
+    "material_bevel": {
+        "eased": {"section": "eased"}
+    },
+    "material_unit_variety": {
+        "slight": {"density": [0.1, 0.1, 0.1], "roughness": 0.03, "rise": 0.0005}
+    }
+}

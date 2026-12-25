@@ -1,0 +1,54 @@
+{
+    "material_leaks": {
+        "rust": {
+            "matter": {
+                "fresh": {"color": [0.42, 0.24, 0.07], "roughness": 0.75},
+                "aged": {"color": [0.3, 0.13, 0.035], "roughness": 0.8},
+                "turning": 8.0,
+                "scattering": 60000.0,
+                "porosity": 0.4,
+                "ior": 1.9
+            },
+            "sources": {
+                "preference": {"seam": 2.0, "runoff": 1.0, "reach": 0.006, "clustering": 1.0, "cluster": 0.3},
+                "sites": {"spacing": 0.2, "delay": 6.0, "speed": 0.004, "speed_spread": 1.0, "generations": 4},
+                "wander": 0.0008,
+                "seed": 12
+            },
+            "run": {"length": 0.12, "width": 0.004, "spreading": 0.02, "fall": 1.5708, "filling": 3.0},
+            "age": 5.0,
+            "thickness": 1e-05
+        },
+        "lime": {
+            "matter": {
+                "fresh": {"color": [0.78, 0.77, 0.72], "roughness": 0.6},
+                "aged": {"color": [0.5, 0.48, 0.42], "roughness": 0.7},
+                "turning": 12.0,
+                "scattering": 25000.0,
+                "porosity": 0.2,
+                "ior": 1.59
+            },
+            "sources": {
+                "preference": {"seam": 2.5, "runoff": 2.0, "reach": 0.006, "clustering": 1.0, "cluster": 0.5},
+                "sites": {"spacing": 0.25, "delay": 12.0, "speed": 0.002, "speed_spread": 1.5, "generations": 3},
+                "wander": 0.0015,
+                "seed": 7
+            },
+            "run": {"length": 0.3, "width": 0.006, "spreading": 0.015, "fall": 1.5708, "filling": 4.0},
+            "age": 8.0,
+            "thickness": 0.0004
+        },
+        "copper": {
+            "matter": "brochantite",
+            "sources": {
+                "preference": {"seam": 3.0, "runoff": 2.0, "reach": 0.006, "clustering": 0.8, "cluster": 0.4},
+                "sites": {"spacing": 0.3, "delay": 15.0, "speed": 0.002, "speed_spread": 1.0, "generations": 3},
+                "wander": 0.001,
+                "seed": 8
+            },
+            "run": {"length": 0.35, "width": 0.008, "spreading": 0.03, "fall": 1.5708, "filling": 10.0},
+            "age": 12.0,
+            "thickness": 2e-05
+        }
+    }
+}

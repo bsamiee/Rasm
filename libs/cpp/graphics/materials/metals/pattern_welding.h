@@ -43,21 +43,3 @@ inline auto material_pattern_weld::operator()(const Surface_state held) const ->
 inline auto material_pattern_welded_steel::operator()(const Surface_state held) const -> Surface_state { return held >> steel >> pattern; }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-#if __STDC_HOSTED__ || defined(__METAL_VERSION__)
-
-PRESET material_pattern_weld material_pattern_weld_random = {
-    .billet = {.folds = {{.amplitude = 0.004F, .wavelength = 0.03F, .hinge = 0.035F, .persistence = 0.02F, .roughness = 0.45F, .octaves = 3U}},
-        .beds = {.thickness = 5.0e-4F, .variation = 0.35F, .correlation = 0.2F, .extent = 60.0F, .pinching = 0.4F, .doublings = 4U, .seed = 1U}, .laminae = {.thickness = 1.0F, .extent = 1.0F}, .seed = 1U},
-    .darkened = {0.13F, 0.13F, 0.14F, 1.0F}, .etch = 1.5e-5F, .undercut = 3.0e-5F, .roughness = 0.45F};
-PRESET material_pattern_weld material_pattern_weld_raindrop = {
-    .billet = {.folds = {{.amplitude = 0.005F, .wavelength = 0.011F, .hinge = 0.011F, .persistence = 0.05F, .cuspation = 0.5F, .octaves = 1U}, {.amplitude = 0.0015F, .wavelength = 0.03F, .hinge = 0.03F, .persistence = 0.02F, .octaves = 2U, .roughness = 0.5F}},
-        .beds = {.thickness = 3.5e-4F, .variation = 0.25F, .correlation = 0.2F, .extent = 80.0F, .pinching = 0.3F, .doublings = 4U, .seed = 2U}, .laminae = {.thickness = 1.0F, .extent = 1.0F}, .seed = 2U},
-    .darkened = {0.13F, 0.13F, 0.14F, 1.0F}, .etch = 1.5e-5F, .undercut = 3.0e-5F, .roughness = 0.45F};
-
-PRESET material_pattern_welded_steel material_pattern_welded_steel_blade = {.steel = {.alloy = material_alloy_nickel, .finish = material_finish_satin}, .pattern = material_pattern_weld_random};
-PRESET material_pattern_welded_steel material_pattern_welded_steel_dial = {.steel = {.alloy = material_alloy_stainless_steel, .finish = material_finish_mirror}, .pattern = material_pattern_weld_raindrop};
-
-#endif

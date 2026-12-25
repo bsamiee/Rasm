@@ -1,0 +1,30 @@
+{
+    "material_printed_concrete": {
+        "walled": {
+            "paste": {
+                "cement": {"color": [0.77, 0.768, 0.71], "roughness": 0.8, "ior": 1.52},
+                "shade": [0.7, 0.698, 0.645],
+                "shaded": 0.3,
+                "cloud": 0.6,
+                "stretch": 0.3,
+                "contrast": 0.2,
+                "flour": 0.05,
+                "grain": 0.0008,
+                "relief": 5e-05,
+                "laitance": 0.1,
+                "seed": 1
+            },
+            "height": 0.018,
+            "bulge": 0.005,
+            "fullness": 2.4,
+            "slump": 0.0012,
+            "stray": 0.0012,
+            "reach": 0.18,
+            "tear": 0.0003,
+            "grain": 0.004,
+            "stretch": 8.0,
+            "tone": 0.03,
+            "seed": 2
+        }
+    }
+}

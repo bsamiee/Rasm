@@ -1,0 +1,177 @@
+{
+    "material_units": {
+        "grid": {"cell": "stack", "tolerance": {"reach": 0.1, "span": 1.0}, "edge": "square", "cut": [1.0, 1.0, 1.0], "turns": 1}
+    },
+    "material_packing": {
+        "pinholes": {
+            "grading": {
+                "sieves": [
+                    {"opening": 0.0012, "passing": 1.0},
+                    {"opening": 0.0008, "passing": 0.6},
+                    {"opening": 0.0005, "passing": 0.3},
+                    {"opening": 0.0003, "passing": 0.1}
+                ],
+                "finest": 0.0002
+            },
+            "shape": "bubble",
+            "patch": 0.08,
+            "segregation": 0.7
+        }
+    },
+    "material_terrazzo": {
+        "standard": {
+            "layout": {"base": "grid", "size": [0.497, 0.497], "joint": [0.003, 0.003]},
+            "chips": {
+                "packing": {"grading": "terrazzo_standard", "shape": "crushed", "volume": 0.68, "film": 0.00015, "patch": 0.12, "segregation": 0.15, "seed": 3},
+                "parts": [
+                    {"name": "verona", "kind": "verona", "share": 0.5, "fining": -0.05},
+                    {"name": "botticino", "kind": "botticino", "share": 0.25, "fining": 0.1},
+                    {"name": "bardiglio", "kind": "bardiglio", "share": 0.18},
+                    {"name": "siena", "kind": "siena", "share": 0.05},
+                    {"name": "basalt", "kind": "basalt", "share": 0.02}
+                ]
+            },
+            "exposure": {"cut": 0.02, "hold_spread": 0.02},
+            "air": {"base": "pinholes", "volume": 0.004, "seed": 5},
+            "binder": {"color": [0.245, 0.165, 0.105], "roughness": 0.12, "ior": 1.52},
+            "strip": {"color": [0.1, 0.085, 0.065], "roughness": 0.4, "ior": 1.5},
+            "joint": "flush",
+            "mottling": 0.06,
+            "mottle": 0.12,
+            "wear": 1e-05,
+            "grit": 0.24
+        },
+        "venetian": {
+            "layout": {"base": "grid", "size": [0.5985, 0.5985], "joint": [0.0015, 0.0015]},
+            "chips": {
+                "packing": {"grading": "terrazzo_venetian", "shape": "crushed", "volume": 0.74, "film": 0.0003, "patch": 0.2, "segregation": 0.1, "seed": 7},
+                "parts": [
+                    {"name": "botticino", "kind": "botticino", "share": 0.62},
+                    {"name": "breccia", "kind": "breccia", "share": 0.18},
+                    {"name": "bardiglio", "kind": "bardiglio", "share": 0.12},
+                    {"name": "siena", "kind": "siena", "share": 0.06},
+                    {"name": "marquina", "kind": "marquina", "share": 0.02}
+                ]
+            },
+            "exposure": {"cut": 0.05, "hold_spread": 0.02},
+            "air": {"base": "pinholes", "volume": 0.003, "seed": 5},
+            "binder": {"color": [0.49, 0.425, 0.325], "roughness": 0.12, "ior": 1.52},
+            "strip": {"color": [0.2, 0.165, 0.125], "roughness": 0.4, "ior": 1.5},
+            "joint": "flush",
+            "mottling": 0.06,
+            "mottle": 0.12,
+            "wear": 1e-05,
+            "grit": 0.22
+        },
+        "bianco_nero": {
+            "chips": {
+                "packing": {"grading": "terrazzo_venetian", "shape": "crushed", "volume": 0.33, "film": 0.0002, "patch": 0.2, "segregation": 0.2, "seed": 3},
+                "parts": [
+                    {"name": "basalt", "kind": "basalt", "share": 1.0, "fining": -2.0},
+                    {"name": "breccia", "kind": "breccia", "share": 0.02, "fining": 2.0}
+                ]
+            },
+            "exposure": {"cut": 0.05, "hold_spread": 0.02},
+            "air": {"base": "pinholes", "volume": 0.004, "seed": 5},
+            "binder": {"color": [0.83, 0.785, 0.75], "roughness": 0.12, "ior": 1.52},
+            "joint": "flush",
+            "mottling": 0.06,
+            "mottle": 0.12,
+            "wear": 1e-05,
+            "grit": 0.16
+        },
+        "palladiana": {
+            "layout": {
+                "cell": "rubble",
+                "tolerance": {"shift": [0.002, 0.002], "turn": 0.03, "wander": 0.0012, "reach": 0.05, "span": 1.0},
+                "edge": {"fullness": 2.0, "corner": 0.004},
+                "size": [0.218, 0.178],
+                "joint": [0.022, 0.022],
+                "scatter": [0.24, 0.3],
+                "cut": [8.0, 8.0, 8.0],
+                "turns": 1,
+                "seed": 9
+            },
+            "chips": {
+                "packing": {"grading": "terrazzo_standard", "shape": "crushed", "volume": 0.6, "film": 0.0002, "seed": 13},
+                "parts": [
+                    {"name": "botticino", "kind": "botticino", "share": 0.4, "fining": 0.3},
+                    {"name": "verona", "kind": "verona", "share": 0.2},
+                    {"name": "alpi", "kind": "alpi", "share": 0.18},
+                    {"name": "marquina", "kind": "marquina", "share": 0.12},
+                    {"name": "siena", "kind": "siena", "share": 0.1}
+                ]
+            },
+            "exposure": {"cut": 0.02, "hold_spread": 0.02},
+            "air": {"base": "pinholes", "volume": 0.003, "seed": 5},
+            "binder": {"color": [0.5, 0.46, 0.4], "roughness": 0.12, "ior": 1.52},
+            "joint": "flush",
+            "mottling": 0.06,
+            "mottle": 0.12,
+            "wear": 1e-05,
+            "grit": 0.15,
+            "inlaid": 1
+        },
+        "resin": {
+            "layout": {"base": "grid", "size": [0.6218, 0.6218], "joint": [0.0032, 0.0032]},
+            "chips": {
+                "packing": {
+                    "grading": {
+                        "sieves": [{"opening": 0.036, "passing": 1.0}, {"opening": 0.022, "passing": 0.42}, {"opening": 0.0095}, {"opening": 0.004}],
+                        "finest": 0.002
+                    },
+                    "shape": "crushed",
+                    "volume": 0.17,
+                    "film": 0.0005,
+                    "patch": 0.3,
+                    "segregation": 0.3,
+                    "seed": 21
+                },
+                "parts": [{"name": "marquina", "kind": "marquina", "share": 1.0}]
+            },
+            "exposure": {"cut": 0.06},
+            "binder": {"color": [0.021, 0.0215, 0.0215], "roughness": 0.03, "ior": 1.55},
+            "strip": {"color": [0.9097, 0.7783, 0.4228], "roughness": 0.12, "ior": 1.5, "metalness": 1.0},
+            "joint": "flush",
+            "mottling": 0.03,
+            "mottle": 0.2,
+            "grit": 0.16
+        },
+        "glass": {
+            "layout": {"base": "grid", "size": [0.4468, 0.4468], "joint": [0.0032, 0.0032]},
+            "chips": {
+                "packing": {
+                    "grading": "terrazzo_standard",
+                    "shape": {
+                        "flatness": 0.5,
+                        "flatness_spread": 0.2,
+                        "elongation": 0.7,
+                        "elongation_spread": 0.2,
+                        "roundness": 0.08,
+                        "roundness_spread": 0.03,
+                        "facets": 0.34,
+                        "facets_spread": 0.22,
+                        "breakage": 0.72
+                    },
+                    "volume": 0.6,
+                    "film": 0.0002,
+                    "seed": 31
+                },
+                "parts": [
+                    {"name": "sea_glass", "kind": "sea_glass", "share": 0.42},
+                    {"name": "cobalt_glass", "kind": "cobalt_glass", "share": 0.16},
+                    {"name": "clear_glass", "kind": "clear_glass", "share": 0.2},
+                    {"name": "mother_of_pearl", "kind": "mother_of_pearl", "share": 0.16},
+                    {"name": "amber_glass", "kind": "amber_glass", "share": 0.06}
+                ]
+            },
+            "exposure": {"cut": 0.03},
+            "binder": {"color": [0.79, 0.78, 0.755], "roughness": 0.03, "ior": 1.55},
+            "strip": {"color": [0.9097, 0.7783, 0.4228], "roughness": 0.12, "ior": 1.5, "metalness": 1.0},
+            "joint": "flush",
+            "mottling": 0.03,
+            "mottle": 0.2,
+            "grit": 0.09
+        }
+    }
+}

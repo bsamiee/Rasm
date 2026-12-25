@@ -1,0 +1,445 @@
+{
+    "material_face": {
+        "poured": {"swell": {"height": 0.0007, "width": 0.045}, "roughness": 0.3},
+        "buffed": {"swell": {"height": 0.0001, "width": 0.03}, "roughness": 0.12}
+    },
+    "material_pearl": {
+        "akoya": {
+            "weight": 0.9,
+            "patches": 0.25,
+            "tablet": 0.34,
+            "disorder": 0.03,
+            "spread": 0.03,
+            "reach": 0.01,
+            "hurst": 0.9,
+            "step": 0.02,
+            "ior": 1.63,
+            "tablets": 200.0,
+            "organic": 0.015,
+            "organic_ior": 1.43,
+            "mosaic": 0.2
+        },
+        "abalone": {
+            "weight": 0.95,
+            "patches": 0.25,
+            "tablet": 0.385,
+            "disorder": 0.04,
+            "spread": 0.05,
+            "reach": 0.022,
+            "hurst": 0.9,
+            "terrace": 0.0011,
+            "step": 0.045,
+            "ior": 1.63,
+            "tablets": 200.0,
+            "organic": 0.025,
+            "organic_ior": 1.43,
+            "mosaic": 0.16
+        }
+    },
+    "material_translucent": {
+        "beeswax": {
+            "body": {
+                "matrix": {"absorption": [4.5, 48.0, 640.0], "scattering": [900.0, 1000.0, 1150.0], "ior": 1.443},
+                "zoning": {
+                    "second": {"absorption": [11.0, 95.0, 900.0], "scattering": [1100.0, 1200.0, 1300.0], "ior": 1.443},
+                    "share": 0.45,
+                    "clouding": 1.0,
+                    "cloud": 0.05,
+                    "hurst": 0.5
+                },
+                "faces": [{"base": "poured"}, {"base": "poured"}],
+                "thickness": 0.03
+            }
+        },
+        "paraffin": {
+            "body": {
+                "matrix": {"absorption": [0.5, 0.7, 1.2], "scattering": [380.0, 430.0, 500.0], "ior": 1.43},
+                "zoning": {
+                    "second": {"absorption": [0.5, 0.7, 1.2], "scattering": [1500.0, 1600.0, 1750.0], "ior": 1.43},
+                    "share": 0.67,
+                    "clouding": 1.8,
+                    "cloud": 0.012,
+                    "hurst": 0.35
+                },
+                "inclusions": [{"content": 0.0006, "diameter": 0.0007, "spread": 1.0, "deepest": 0.1}],
+                "faces": [{"base": "poured"}, {"base": "poured"}],
+                "thickness": 0.03
+            }
+        },
+        "soap": {
+            "body": {
+                "matrix": {"absorption": [2.0, 9.0, 30.0], "scattering": [24.0, 26.0, 29.0], "ior": 1.47},
+                "zoning": {
+                    "second": {"absorption": [2.5, 7.0, 18.0], "scattering": [500.0, 540.0, 600.0], "ior": 1.47},
+                    "share": 0.5,
+                    "clouding": 2.4,
+                    "cloud": 0.01,
+                    "stretch": 2.0,
+                    "hurst": 0.6
+                },
+                "inclusions": [{"content": 0.0014, "diameter": 0.0005, "spread": 1.3, "shallowest": 0.05, "deepest": 0.6, "clustering": 1.2, "cluster": 0.02}],
+                "faces": [{"base": "poured"}, {"base": "poured"}],
+                "thickness": 0.026
+            }
+        },
+        "jade": {
+            "body": {
+                "matrix": {"absorption": [48.0, 14.0, 34.0], "scattering": [420.0, 480.0, 540.0], "ior": 1.62},
+                "zoning": {
+                    "layers": {
+                        "folds": [
+                            {
+                                "name": "major",
+                                "amplitude": 0.006,
+                                "wavelength": 0.06,
+                                "hinge": 0.1,
+                                "persistence": 0.03,
+                                "roughness": 0.5,
+                                "octaves": 3
+                            }
+                        ],
+                        "beds": {"thickness": 0.003, "variation": 0.8, "correlation": 0.3, "extent": 15.0, "pinching": 1.4, "gradation": 0.8, "doublings": 4},
+                        "inclination": 1.2,
+                        "azimuth": 0.7
+                    },
+                    "grading": {"contrast": 1.1, "coherence": 0.4},
+                    "second": {"absorption": [330.0, 62.0, 300.0], "scattering": [380.0, 430.0, 480.0], "ior": 1.62},
+                    "share": 1.2,
+                    "clouding": 1.5,
+                    "cloud": 0.011,
+                    "stretch": 1.5,
+                    "hurst": 0.5
+                },
+                "inclusions": [
+                    {
+                        "color": [0.62, 0.66, 0.58],
+                        "matter": 1.0,
+                        "content": 0.0076,
+                        "diameter": 0.0009,
+                        "spread": 1.2,
+                        "elongation": 1.0,
+                        "direction": 0.7,
+                        "disorder": 0.8,
+                        "deepest": 0.08,
+                        "clustering": 1.6,
+                        "cluster": 0.02,
+                        "raggedness": 0.35
+                    },
+                    {
+                        "color": [0.03, 0.035, 0.03],
+                        "matter": 1.0,
+                        "content": 0.0011,
+                        "diameter": 0.0006,
+                        "spread": 1.0,
+                        "elongation": 0.6,
+                        "disorder": 3.1416,
+                        "deepest": 0.06,
+                        "clustering": 2.0,
+                        "cluster": 0.03,
+                        "raggedness": 0.3,
+                        "seed": 1
+                    }
+                ],
+                "faces": [{"base": "buffed"}, {"base": "buffed"}],
+                "thickness": 0.014
+            }
+        },
+        "alabaster": {
+            "body": {
+                "matrix": {"absorption": [0.16, 0.34, 1.36], "scattering": [260.0, 290.0, 330.0], "ior": 1.523},
+                "zoning": {
+                    "layers": {
+                        "folds": [
+                            {
+                                "name": "major",
+                                "amplitude": 0.012,
+                                "wavelength": 0.14,
+                                "hinge": 0.2,
+                                "persistence": 0.06,
+                                "roughness": 0.55,
+                                "octaves": 4
+                            }
+                        ],
+                        "beds": {
+                            "thickness": 0.004,
+                            "variation": 1.1,
+                            "correlation": 0.35,
+                            "extent": 30.0,
+                            "pinching": 1.4,
+                            "gradation": 0.6,
+                            "doublings": 4
+                        },
+                        "inclination": 1.4,
+                        "azimuth": 0.4
+                    },
+                    "grading": {"contrast": 2.0, "coherence": 0.3},
+                    "second": {"absorption": [30.0, 72.0, 170.0], "scattering": [520.0, 560.0, 620.0], "ior": 1.523},
+                    "share": 0.5,
+                    "clouding": 1.8,
+                    "cloud": 0.008,
+                    "stretch": 4.0,
+                    "hurst": 0.35
+                },
+                "clefts": [
+                    {
+                        "cracks": {
+                            "walls": {"amplitude": 0.004, "reach": 0.05, "hurst": 0.8, "ductility": 0.6},
+                            "attitude": {"strike": 0.4, "lean": 0.7},
+                            "across": 0.07,
+                            "along": 0.12,
+                            "down": 0.05,
+                            "turn": 0.5,
+                            "spread": 0.9,
+                            "bend": 0.4,
+                            "share": 0.16,
+                            "aperture": 0.0001,
+                            "aperture_spread": 0.7,
+                            "scaling": 0.5,
+                            "sheets": 2,
+                            "ratio": 0.5,
+                            "taper": 0.5,
+                            "segment": 1.0
+                        },
+                        "depth": 0.003,
+                        "air": 0.12,
+                        "hackle": 0.008,
+                        "stretch": 6.0,
+                        "fraying": 0.65,
+                        "contrast": 1.2
+                    }
+                ],
+                "faces": [{"base": "buffed"}, {"base": "buffed"}],
+                "thickness": 0.018
+            }
+        },
+        "amber": {
+            "body": {
+                "matrix": {"absorption": [7.0, 48.0, 240.0], "scattering": [1.5, 1.7, 2.0], "ior": 1.54, "dispersion": 0.018},
+                "zoning": {
+                    "layers": {
+                        "folds": [
+                            {
+                                "name": "major",
+                                "amplitude": 0.004,
+                                "wavelength": 0.05,
+                                "hinge": 0.06,
+                                "persistence": 0.02,
+                                "roughness": 0.5,
+                                "octaves": 3
+                            }
+                        ],
+                        "beds": {"thickness": 0.004, "variation": 0.9, "correlation": 0.3, "extent": 15.0, "pinching": 1.2, "gradation": 0.9, "doublings": 3},
+                        "inclination": 1.1,
+                        "azimuth": 1.9
+                    },
+                    "grading": {"contrast": 1.4, "coherence": 0.3},
+                    "second": {"absorption": [26.0, 130.0, 420.0], "scattering": [60.0, 75.0, 95.0], "ior": 1.54, "dispersion": 0.018},
+                    "share": 0.67,
+                    "clouding": 1.8,
+                    "cloud": 0.01,
+                    "stretch": 1.0,
+                    "hurst": 0.7
+                },
+                "inclusions": [
+                    {
+                        "content": 0.0036,
+                        "diameter": 0.0008,
+                        "spread": 1.5,
+                        "elongation": 0.3,
+                        "disorder": 3.1416,
+                        "shallowest": 0.05,
+                        "deepest": 0.9,
+                        "clustering": 1.8,
+                        "cluster": 0.015
+                    },
+                    {
+                        "color": [0.045, 0.018, 0.006],
+                        "matter": 1.0,
+                        "content": 0.0024,
+                        "diameter": 0.0008,
+                        "spread": 1.6,
+                        "elongation": 1.4,
+                        "disorder": 3.1416,
+                        "shallowest": 0.1,
+                        "deepest": 0.8,
+                        "clustering": 2.0,
+                        "cluster": 0.02,
+                        "raggedness": 0.4,
+                        "seed": 1
+                    }
+                ],
+                "clefts": [
+                    {
+                        "cracks": {
+                            "walls": {"amplitude": 0.0015, "reach": 0.02, "hurst": 0.9, "ductility": 1.0},
+                            "attitude": {"strike": 0.9, "lean": 0.95},
+                            "across": 0.012,
+                            "along": 0.02,
+                            "down": 0.012,
+                            "turn": 0.7,
+                            "spread": 1.0,
+                            "bend": 0.6,
+                            "share": 0.16,
+                            "aperture": 1e-05,
+                            "aperture_spread": 0.4,
+                            "scaling": 0.5,
+                            "sheets": 1,
+                            "ratio": 0.5,
+                            "taper": 0.5,
+                            "segment": 1.0
+                        },
+                        "depth": 0.009,
+                        "air": 0.22,
+                        "hackle": 0.0064,
+                        "stretch": 6.0,
+                        "fraying": 0.65,
+                        "contrast": 1.0
+                    }
+                ],
+                "faces": [{"base": "poured"}, {"base": "poured"}],
+                "cords": {"height": 0.00012, "width": 0.01},
+                "thickness": 0.012
+            }
+        },
+        "bone": {
+            "body": {
+                "matrix": {"absorption": [0.84, 0.93, 4.65], "scattering": [820.0, 900.0, 1050.0], "ior": 1.555},
+                "zoning": {
+                    "layers": {
+                        "beds": {
+                            "thickness": 0.0009,
+                            "variation": 0.8,
+                            "correlation": 0.3,
+                            "extent": 50.0,
+                            "pinching": 1.2,
+                            "gradation": 0.6,
+                            "doublings": 3
+                        },
+                        "inclination": 1.5
+                    },
+                    "grading": {"contrast": 0.7},
+                    "second": {"absorption": [22.0, 62.0, 190.0], "scattering": [700.0, 780.0, 900.0], "ior": 1.555},
+                    "share": 0.46,
+                    "clouding": 1.3,
+                    "cloud": 0.0022,
+                    "stretch": 8.0,
+                    "hurst": 0.4
+                },
+                "inclusions": [
+                    {
+                        "color": [0.16, 0.09, 0.045],
+                        "matter": 1.0,
+                        "content": 0.026,
+                        "diameter": 0.00011,
+                        "spread": 0.8,
+                        "elongation": 6.0,
+                        "direction": 1.5708,
+                        "disorder": 0.12,
+                        "deepest": 0.02,
+                        "clustering": 1.2,
+                        "cluster": 0.01,
+                        "raggedness": 0.15
+                    },
+                    {
+                        "color": [0.1, 0.05, 0.03],
+                        "matter": 1.0,
+                        "content": 0.013,
+                        "diameter": 0.0004,
+                        "spread": 0.8,
+                        "elongation": 1.2,
+                        "direction": 1.5708,
+                        "disorder": 0.3,
+                        "deepest": 0.03,
+                        "clustering": 2.2,
+                        "cluster": 0.02,
+                        "raggedness": 0.2,
+                        "seed": 1
+                    }
+                ],
+                "faces": [{"swell": {"height": 0.0004, "width": 0.03}, "roughness": 0.36}, {"swell": {"height": 0.0004, "width": 0.03}, "roughness": 0.36}],
+                "thickness": 0.008
+            }
+        },
+        "horn": {
+            "body": {
+                "matrix": {"absorption": [18.0, 55.0, 170.0], "scattering": [210.0, 240.0, 280.0], "ior": 1.55},
+                "zoning": {
+                    "layers": {
+                        "folds": [
+                            {
+                                "name": "major",
+                                "amplitude": 0.003,
+                                "wavelength": 0.12,
+                                "hinge": 0.1,
+                                "persistence": 0.02,
+                                "roughness": 0.4,
+                                "octaves": 3
+                            }
+                        ],
+                        "beds": {
+                            "thickness": 0.0007,
+                            "variation": 0.9,
+                            "correlation": 0.4,
+                            "extent": 90.0,
+                            "pinching": 1.3,
+                            "gradation": 0.5,
+                            "doublings": 6
+                        },
+                        "inclination": 1.45,
+                        "azimuth": 0.08
+                    },
+                    "grading": {"contrast": 2.2, "coherence": 0.45},
+                    "second": {"absorption": [620.0, 1000.0, 1600.0], "scattering": [260.0, 300.0, 340.0], "ior": 1.55},
+                    "share": 1.7,
+                    "clouding": 2.4,
+                    "cloud": 0.0043,
+                    "stretch": 13.0,
+                    "hurst": 0.3
+                },
+                "faces": [{"base": "buffed"}, {"base": "buffed"}],
+                "thickness": 0.004
+            }
+        },
+        "nacre": {
+            "body": {
+                "matrix": {"absorption": [3.0, 4.5, 8.0], "scattering": [1500.0, 1600.0, 1750.0], "ior": 1.63},
+                "zoning": {
+                    "second": {"absorption": [26.0, 34.0, 48.0], "scattering": [900.0, 980.0, 1100.0], "ior": 1.63},
+                    "share": 0.38,
+                    "clouding": 1.6,
+                    "cloud": 0.02,
+                    "hurst": 0.6
+                },
+                "faces": [{"swell": {"height": 0.0011, "width": 0.016}, "roughness": 0.12}, {"swell": {"height": 0.0011, "width": 0.016}, "roughness": 0.12}],
+                "thickness": 0.003
+            },
+            "pearl": "abalone"
+        },
+        "honey": {
+            "body": {
+                "matrix": {"absorption": [11.0, 62.0, 290.0], "scattering": [2.5, 3.0, 3.6], "ior": 1.49, "dispersion": 0.017},
+                "inclusions": [{"content": 0.0013, "diameter": 0.0008, "spread": 1.5, "deepest": 0.5, "clustering": 1.2, "cluster": 0.02}],
+                "faces": [{"swell": {"height": 0.0002, "width": 0.06}}, {"swell": {"height": 0.0002, "width": 0.06}}],
+                "cords": {"height": 0.0002, "width": 0.012},
+                "thickness": 0.014
+            }
+        },
+        "resin": {
+            "body": {
+                "matrix": {"absorption": [5.0, 1.6, 1.0], "scattering": [0.3, 0.3, 0.3], "ior": 1.55, "dispersion": 0.028},
+                "zoning": {
+                    "second": {"absorption": [95.0, 20.0, 6.0], "scattering": [190.0, 190.0, 190.0], "ior": 1.55, "dispersion": 0.028},
+                    "share": 3.3,
+                    "clouding": 3.0,
+                    "cloud": 0.045,
+                    "stretch": 1.0,
+                    "hurst": 0.8
+                },
+                "inclusions": [{"content": 0.002, "diameter": 0.001, "spread": 1.4, "shallowest": 0.02, "deepest": 0.6, "clustering": 1.4, "cluster": 0.04}],
+                "faces": [{"swell": {"height": 0.0002, "width": 0.09}, "roughness": 0.02}, {"swell": {"height": 0.0002, "width": 0.09}}],
+                "cords": {"height": 0.0001, "width": 0.02},
+                "thickness": 0.025
+            }
+        }
+    }
+}

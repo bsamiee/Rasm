@@ -1,0 +1,42 @@
+{
+    "material_glazing": {
+        "glass_block": {
+            "units": {
+                "cell": "stack",
+                "tolerance": {"shift": [0.0008, 0.0008], "tilt": [0.002, 0.002], "reach": 0.1, "span": 1.0},
+                "edge": {"width": 0.012, "depth": 0.004, "fullness": 2.0, "corner": 0.006},
+                "size": [0.19, 0.19],
+                "joint": [0.01, 0.01],
+                "depth": 0.02,
+                "turns": 4
+            },
+            "glass": {"sheet": {"matrix": "clear_glass", "faces": [{"base": "floated"}, {"swell": {"height": 0.0016, "width": 0.045}}], "thickness": 0.008}},
+            "joint": {"recess": 0.003, "hollow": 0.002, "fullness": 2.0, "feather": 2.0},
+            "filler": {"color": [0.62, 0.61, 0.58], "roughness": 0.85, "ior": 1.5},
+            "rim": 0.011,
+            "rim_depth": 0.032
+        },
+        "channel": {
+            "units": {
+                "cell": "stack",
+                "tolerance": {"reach": 0.1, "span": 1.0},
+                "edge": {"width": 0.007, "depth": 0.004, "fullness": 2.0},
+                "size": [0.262, 3.0],
+                "joint": [0.003, 0.0],
+                "depth": 0.02,
+                "turns": 1
+            },
+            "glass": {
+                "sheet": {
+                    "matrix": "clear_glass",
+                    "faces": [{"base": "floated"}, {"figures": [{"pitch": [0.004, 0.004], "depth": 0.00015, "rounding": 0.5, "scatter": 0.9, "spread": 0.6}]}],
+                    "thickness": 0.007
+                }
+            },
+            "joint": {"recess": 0.004, "fullness": 2.0, "feather": 2.0},
+            "filler": {"color": [0.5, 0.5, 0.49], "roughness": 0.4, "ior": 1.41},
+            "rim": 0.007,
+            "rim_depth": 0.053
+        }
+    }
+}

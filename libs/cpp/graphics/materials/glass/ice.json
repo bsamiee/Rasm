@@ -1,0 +1,257 @@
+{
+    "material_fracture_walls": {
+        "ice": {"amplitude": 0.01, "reach": 0.2, "hurst": 0.8, "ductility": 0.45}
+    },
+    "material_ice": {
+        "clear": {
+            "block": {
+                "matrix": "ice",
+                "zoning": {"second": "white_ice", "share": 0.012, "skin": 0.05, "onset": 0.04, "clouding": 1.2, "cloud": 0.05, "stretch": -0.6, "hurst": 0.6},
+                "inclusions": [{"content": 0.002, "diameter": 0.0022, "spread": 1.2, "shallowest": 0.2, "deepest": 0.9, "clustering": 1.8, "cluster": 0.05}],
+                "clefts": [
+                    {
+                        "cracks": {
+                            "walls": "ice",
+                            "attitude": {"strike": 0.7, "lean": 0.45},
+                            "across": 0.16,
+                            "along": 0.22,
+                            "down": 0.12,
+                            "turn": 0.5,
+                            "spread": 0.9,
+                            "bend": 0.4,
+                            "share": 0.3,
+                            "aperture": 0.0002,
+                            "aperture_spread": 0.6,
+                            "scaling": 0.5,
+                            "sheets": 1,
+                            "ratio": 0.5,
+                            "taper": 0.5,
+                            "segment": 1.0
+                        },
+                        "depth": 0.07,
+                        "air": 0.35,
+                        "hackle": 0.024,
+                        "stretch": 6.0,
+                        "fraying": 0.65,
+                        "contrast": 1.3
+                    }
+                ],
+                "faces": [{"swell": {"height": 0.0006, "width": 0.09}, "roughness": 0.04}, {"swell": {"height": 0.0008, "width": 0.12}}],
+                "thickness": 0.12
+            }
+        },
+        "cloudy": {
+            "block": {
+                "matrix": "ice",
+                "zoning": {
+                    "layers": {
+                        "beds": {"thickness": 0.004, "variation": 0.6, "correlation": 0.3, "extent": 20.0, "pinching": 0.8, "gradation": 0.4, "doublings": 3}
+                    },
+                    "grading": {"contrast": 0.6},
+                    "second": "white_ice",
+                    "share": 1.0,
+                    "skin": 0.012,
+                    "onset": 0.02,
+                    "closing": 0.5,
+                    "clouding": 1.6,
+                    "cloud": 0.035,
+                    "stretch": -0.6,
+                    "hurst": 0.6
+                },
+                "inclusions": [
+                    {
+                        "content": 0.013,
+                        "diameter": 0.0007,
+                        "spread": 1.4,
+                        "elongation": 5.0,
+                        "direction": 0.6,
+                        "disorder": 0.7,
+                        "shallowest": 0.25,
+                        "deepest": 0.75,
+                        "clustering": 2.2,
+                        "cluster": 0.035
+                    },
+                    {
+                        "content": 0.0018,
+                        "diameter": 0.0016,
+                        "spread": 0.8,
+                        "shallowest": 0.2,
+                        "deepest": 0.8,
+                        "clustering": 1.5,
+                        "cluster": 0.04,
+                        "seed": 1
+                    }
+                ],
+                "clefts": [
+                    {
+                        "cracks": {
+                            "walls": {"amplitude": 0.004, "reach": 0.05, "hurst": 0.8, "ductility": 0.5},
+                            "attitude": {"strike": 2.1, "lean": 0.6},
+                            "across": 0.09,
+                            "along": 0.1,
+                            "down": 0.08,
+                            "turn": 0.8,
+                            "spread": 0.9,
+                            "bend": 0.6,
+                            "share": 0.25,
+                            "aperture": 0.00015,
+                            "aperture_spread": 0.6,
+                            "scaling": 0.5,
+                            "sheets": 1,
+                            "ratio": 0.5,
+                            "taper": 0.5,
+                            "segment": 1.0
+                        },
+                        "depth": 0.03,
+                        "air": 0.4,
+                        "hackle": 0.0128,
+                        "stretch": 6.0,
+                        "fraying": 0.65,
+                        "contrast": 1.2
+                    }
+                ],
+                "faces": [{"swell": {"height": 0.0008, "width": 0.05}, "roughness": 0.04}, {"swell": {"height": 0.0008, "width": 0.05}}],
+                "thickness": 0.08
+            }
+        },
+        "cracked": {
+            "block": {
+                "matrix": "ice",
+                "zoning": {"second": "white_ice", "share": 0.009, "skin": 0.1, "onset": 0.2, "clouding": 1.2, "cloud": 0.2, "stretch": -0.6, "hurst": 0.6},
+                "inclusions": [{"content": 0.00084, "diameter": 0.006, "spread": 1.5, "shallowest": 0.03, "deepest": 0.4, "clustering": 2.2, "cluster": 0.15}],
+                "clefts": [
+                    {
+                        "cracks": {
+                            "walls": {"amplitude": 0.035, "reach": 0.5, "hurst": 0.8, "ductility": 0.35},
+                            "attitude": {"strike": 0.4, "lean": 0.15},
+                            "across": 0.75,
+                            "along": 0.8,
+                            "down": 0.7,
+                            "turn": 0.6,
+                            "spread": 0.8,
+                            "bend": 0.5,
+                            "share": 0.85,
+                            "aperture": 0.004,
+                            "aperture_spread": 0.8,
+                            "scaling": 0.8,
+                            "divisions": 7,
+                            "division": 0.8
+                        },
+                        "depth": 0.35,
+                        "air": 0.5,
+                        "hackle": 0.064,
+                        "stretch": 6.0,
+                        "fraying": 0.65,
+                        "contrast": 1.2,
+                        "groove": 0.0004
+                    },
+                    {
+                        "cracks": {
+                            "walls": "ice",
+                            "attitude": {"strike": 1.9, "lean": 0.7},
+                            "across": 0.2,
+                            "along": 0.35,
+                            "down": 0.2,
+                            "turn": 1.0,
+                            "spread": 1.0,
+                            "bend": 0.7,
+                            "share": 0.16,
+                            "aperture": 0.0006,
+                            "aperture_spread": 0.8,
+                            "scaling": 0.5,
+                            "sheets": 2,
+                            "ratio": 0.45,
+                            "taper": 0.6,
+                            "segment": 1.0,
+                            "branches": 2,
+                            "branch_angle": 0.6,
+                            "branch_length": 0.6,
+                            "seed": 1
+                        },
+                        "depth": 0.12,
+                        "air": 0.3,
+                        "hackle": 0.032,
+                        "stretch": 6.0,
+                        "fraying": 0.65,
+                        "contrast": 1.5
+                    }
+                ],
+                "faces": [{"swell": {"height": 0.0005, "width": 0.15}, "roughness": 0.04}, {"swell": {"height": 0.002, "width": 0.3}}],
+                "thickness": 0.8
+            }
+        },
+        "frosted": {"block": {"matrix": "clear_glass", "faces": [{"base": "floated"}, {"base": "floated"}], "thickness": 0.004}, "frost": "window"},
+        "glacier": {
+            "block": {
+                "matrix": "ice",
+                "zoning": {
+                    "layers": {
+                        "folds": [{"name": "major", "amplitude": 0.05, "wavelength": 0.9, "hinge": 2.0, "persistence": 0.6, "roughness": 0.4, "octaves": 3}],
+                        "beds": {
+                            "thickness": 0.018,
+                            "variation": 1.0,
+                            "correlation": 0.3,
+                            "extent": 40.0,
+                            "pinching": 1.0,
+                            "gradation": 0.35,
+                            "doublings": 4
+                        },
+                        "inclination": 1.35,
+                        "azimuth": 1.1
+                    },
+                    "grading": {"contrast": 1.6, "coherence": 0.35},
+                    "second": "white_ice",
+                    "share": 0.065,
+                    "clouding": 0.8,
+                    "cloud": 0.075,
+                    "stretch": 1.0,
+                    "hurst": 0.6
+                },
+                "inclusions": [
+                    {
+                        "content": 0.0011,
+                        "diameter": 0.0018,
+                        "spread": 1.0,
+                        "elongation": 1.0,
+                        "direction": 1.1,
+                        "disorder": 0.2,
+                        "deepest": 0.04,
+                        "clustering": 2.0,
+                        "cluster": 0.1
+                    }
+                ],
+                "clefts": [
+                    {
+                        "cracks": {
+                            "walls": {"amplitude": 0.012, "reach": 0.3, "hurst": 0.8, "ductility": 0.5},
+                            "attitude": {"strike": 0.3, "lean": 0.5},
+                            "across": 0.35,
+                            "along": 0.6,
+                            "down": 0.4,
+                            "turn": 0.5,
+                            "spread": 0.9,
+                            "bend": 0.3,
+                            "share": 0.25,
+                            "aperture": 0.0006,
+                            "aperture_spread": 0.8,
+                            "scaling": 0.5,
+                            "sheets": 2,
+                            "ratio": 0.5,
+                            "taper": 0.5,
+                            "segment": 1.0
+                        },
+                        "depth": 0.16,
+                        "air": 0.3,
+                        "hackle": 0.064,
+                        "stretch": 6.0,
+                        "fraying": 0.65,
+                        "contrast": 1.3,
+                        "groove": 0.0008
+                    }
+                ],
+                "faces": [{"base": "scalloped"}, {"swell": {"height": 0.01, "width": 0.4}}],
+                "thickness": 1.6
+            }
+        }
+    }
+}

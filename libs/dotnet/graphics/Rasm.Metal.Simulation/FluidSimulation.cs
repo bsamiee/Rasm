@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using Metal;
 using Rasm.Imaging.Shading;
-using Duration = NodaTime.Duration;
 
 namespace Rasm.Metal.Simulation;
 
@@ -42,12 +41,12 @@ public sealed unsafe class FluidSimulation : SolverState {
 
     // --- [ADVANCING]
 
-    public Duration Time => Read(static state => Duration.FromSeconds(NativeMethods.simulation_fluid_time_read((simulation_fluid*)state)));
+    public NodaTime.Duration Time => Read(static state => NodaTime.Duration.FromSeconds(NativeMethods.simulation_fluid_time_read((simulation_fluid*)state)));
 
     public IO<Unit> Change(FluidScene scene)
         => IO.lift(() => Read(state => Stated(scene, (native, error) => NativeMethods.simulation_fluid_change((simulation_fluid*)state, native, error))));
 
-    public IO<Unit> Advance(Duration time)
+    public IO<Unit> Advance(NodaTime.Duration time)
         => IO.lift(() => Read(state => SimulationLibrary.Called(error => NativeMethods.simulation_fluid_advance((simulation_fluid*)state, time.TotalSeconds, error), time)));
 
     // --- [RESULTS]
