@@ -189,7 +189,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             [
                 "CDarwin", "Concurrency", "Containers", "Encoding", "Files", "Privacy", "Processes", "Search", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Logging",
                 "MemberwiseInit", "OrderedCollections"
-            ]), ["Encoding", "Search", "CasePathsCore", "PropertyBased"]
+            ]), ["Encoding", "Processes", "Search", "CasePathsCore", "PropertyBased"]
     ),
     (
         library(

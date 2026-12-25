@@ -16,6 +16,7 @@ public import System
 @CasePathable @DomainError public enum ApplicationError: AggregateError, CancellableError, ClassifyingError, Equatable {
     case absent
     case alreadyRunning
+    case multipleInstancesProhibited(running: ProcessInstance)
     case notRunning
     case outsideScope
     case refused

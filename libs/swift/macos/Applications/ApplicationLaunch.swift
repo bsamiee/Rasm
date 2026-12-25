@@ -38,6 +38,16 @@ extension Installation {
         return processes.compactMap { process in NSRunningApplication(processIdentifier: process.pid) }
     }
 
+    func reusesInstance(of running: [ProcessInstance], creating: Bool, configured: Bool) throws(ApplicationError) -> Bool {
+        switch (running.first, creating) {
+        case (nil, _): false
+        case (let process?, true) where self.multipleInstancesProhibited == true: throw .multipleInstancesProhibited(running: process)
+        case (_?, true): false
+        case (_?, false) where configured: throw .alreadyRunning
+        case (_?, false): true
+        }
+    }
+
     public func open(
         documents: [URL] = [], stateRestoration: StateRestoration = .discard, configure: (NSWorkspace.OpenConfiguration) -> Void = { _ in }
     ) async throws(ApplicationError) -> RunningApplication {
@@ -46,11 +56,8 @@ extension Installation {
         configure(configuration)
         configuration.allowsRunningApplicationSubstitution = false
         let existing = try runningInstances
-        let reusesInstance = !configuration.createsNewApplicationInstance && !existing.isEmpty
-        switch reusesInstance && (!configuration.arguments.isEmpty || !configuration.environment.isEmpty) ? ApplicationError.alreadyRunning : nil {
-        case let conflict?: throw conflict
-        case nil: ()
-        }
+        let reusesInstance = try reusesInstance(
+            of: existing.map(\.process), creating: configuration.createsNewApplicationInstance, configured: !configuration.arguments.isEmpty || !configuration.environment.isEmpty)
         let restoration: OSType? =
             switch !reusesInstance && documents.isEmpty && configuration.appleEvent == nil ? stateRestoration : .system {
             case .system: nil

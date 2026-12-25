@@ -135,7 +135,7 @@ extension AutomationError {
         self =
             switch error {
             case .absent, .noExecutable: .absent
-            case .alreadyRunning: .alreadyRunning
+            case .alreadyRunning, .multipleInstancesProhibited: .alreadyRunning
             case .notRunning: .system(.noSuchProcess)
             case .outsideScope: .outsideClaim
             case .refused: .refused
