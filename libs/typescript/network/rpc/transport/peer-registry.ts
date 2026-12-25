@@ -22,17 +22,17 @@ interface ListenOptions<Rpcs extends Rpc.Any, Identity, RI, EA, RA, EC, RC, Clie
 }
 type ListenServices<Rpcs extends Rpc.Any, R> = Scope.Scope | HttpRouter.HttpRouter | RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | R | HttpRouter.Request.From<'Error', HttpServerError.HttpServerError | Schema.SchemaError>;
 
-class Peers<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>> extends Data.Class<{ readonly current: Effect.Effect<readonly Peer<Rpcs, Identity, Client>[]>; readonly changes: Stream.Stream<readonly Peer<Rpcs, Identity, Client>[]> }> {
+class PeerRegistry<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>> extends Data.Class<{ readonly current: Effect.Effect<readonly Peer<Rpcs, Identity, Client>[]>; readonly changes: Stream.Stream<readonly Peer<Rpcs, Identity, Client>[]> }> {
     // --- [LISTENING]
 
     static make<Rpcs extends Rpc.Any, Identity = undefined, RI = never, EA = never, RA = never, EC = never, RC = never, Client = RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>>(
         group: RpcGroup.RpcGroup<Rpcs>,
         options: ListenOptions<Rpcs, Identity, RI, EA, RA, EC, RC, Client>,
-    ): Effect.Effect<Peers<Rpcs, Identity, Client>, never, ListenServices<Rpcs, RI | Exclude<RA, HttpRouter.Provided> | Exclude<RC, Scope.Scope>>>;
+    ): Effect.Effect<PeerRegistry<Rpcs, Identity, Client>, never, ListenServices<Rpcs, RI | Exclude<RA, HttpRouter.Provided> | Exclude<RC, Scope.Scope>>>;
     static make<Rpcs extends Rpc.Any, Identity, RI, EA, RA, EC, RC>(
         group: RpcGroup.RpcGroup<Rpcs>,
         { path, identity, origin, authorize = () => Effect.void, onConnection = () => Effect.void, transformClient = Function.identity, ...options }: ListenOptions<Rpcs, Identity | undefined, RI, EA, RA, EC, RC, RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>>,
-    ): Effect.Effect<Peers<Rpcs, Identity | undefined>, never, ListenServices<Rpcs, RI | RA | RC>> {
+    ): Effect.Effect<PeerRegistry<Rpcs, Identity | undefined>, never, ListenServices<Rpcs, RI | RA | RC>> {
         return Effect.gen(function* () {
             const [router, peers, count, services] = yield* Effect.all([HttpRouter.HttpRouter, TxSubscriptionRef.make<Record.ReadonlyRecord<string, Peer<Rpcs, Identity | undefined>>>({}), Ref.make(0), Effect.context<RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | RI | RA | RC>()]);
             const current = peers.pipe(TxSubscriptionRef.get, Effect.map(Record.values));
@@ -44,23 +44,23 @@ class Peers<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClient.RpcCl
                       )
                     : Effect.map(HttpServerRequest.schemaSearchParams(identity.schema), (decodedIdentity) => ({ key: identity.key(decodedIdentity), identity: decodedIdentity }));
             const accept = Effect.gen(function* () {
-                const [request, identification, params, scope, made] = yield* Effect.all([HttpServerRequest.HttpServerRequest, identify, HttpServerRequest.ParsedSearchParams, Effect.scope, Deferred.make<Peer<Rpcs, Identity | undefined>>()]);
+                const [request, identification, params, scope, connectedPeer] = yield* Effect.all([HttpServerRequest.HttpServerRequest, identify, HttpServerRequest.ParsedSearchParams, Effect.scope, Deferred.make<Peer<Rpcs, Identity | undefined>>()]);
                 yield* Effect.annotateLogsScoped({ peer: identification.key });
                 const onConnect = Effect.gen(function* () {
-                    const peer = yield* Deferred.await(made);
+                    const peer = yield* Deferred.await(connectedPeer);
                     const previous = yield* TxSubscriptionRef.modify(peers, (peersByKey) => [Record.get(peersByKey, peer.key), Record.set(peersByKey, peer.key, peer)]);
                     yield* Effect.logDebug('peer connected');
-                    yield* onConnection(peer).pipe(Effect.ignoreCause({ log: 'Unhandled', message: 'Peers onConnection failed' }), Effect.provideService(Scope.Scope, scope), Effect.forkIn(scope, { startImmediately: true }));
+                    yield* onConnection(peer).pipe(Effect.ignoreCause({ log: 'Unhandled', message: 'PeerRegistry onConnection failed' }), Effect.provideService(Scope.Scope, scope), Effect.forkIn(scope, { startImmediately: true }));
                     yield* Effect.forEach(Option.toArray(previous), ({ disconnect }) => Effect.andThen(disconnect(supersededClose), Effect.logInfo('peer replaced by a newer one of its key')), { discard: true });
                 });
-                const onDisconnect = Effect.flatMap(Deferred.await(made), (peer) =>
+                const onDisconnect = Effect.flatMap(Deferred.await(connectedPeer), (peer) =>
                     Effect.andThen(
                         TxSubscriptionRef.update(peers, (peersByKey) => (peersByKey[peer.key] === peer ? Record.remove(peersByKey, peer.key) : peersByKey)),
                         Effect.logDebug('peer disconnected'),
                     ),
                 );
                 const { client, closed, disconnect } = yield* Duplex.make({ ...options, local: RpcGroup.make(), remote: group, retryPolicy: Schedule.recurs(0) }).pipe(Effect.provideServiceEffect(Socket.Socket, request.upgrade), Effect.provideService(RpcClient.ConnectionHooks, { onConnect, onDisconnect }));
-                yield* Deferred.succeed(made, new Peer({ ...identification, client: transformClient(client, identification), requests: new Set(Array.ensure(params['requests'] ?? [])), disconnect }));
+                yield* Deferred.succeed(connectedPeer, new Peer({ ...identification, client: transformClient(client, identification), requests: new Set(Array.ensure(params['requests'] ?? [])), disconnect }));
                 yield* closed;
                 return HttpServerResponse.empty();
             }).pipe(Effect.scoped);
@@ -79,7 +79,7 @@ class Peers<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClient.RpcCl
                     Effect.updateContext((context: Context.Context<HttpRouter.Provided>) => Context.merge(services, context)),
                 ),
             );
-            return new Peers({ current, changes: peers.pipe(TxSubscriptionRef.changesStream, Stream.map(Record.values)) });
+            return new PeerRegistry({ current, changes: peers.pipe(TxSubscriptionRef.changesStream, Stream.map(Record.values)) });
         });
     }
 
@@ -140,4 +140,4 @@ const isSuperseded = ({ reason }: Socket.SocketError) => reason._tag === 'Socket
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Peers };
+export { PeerRegistry };

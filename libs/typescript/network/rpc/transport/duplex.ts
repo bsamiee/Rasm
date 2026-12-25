@@ -31,7 +31,7 @@ class Duplex<Rpcs extends Rpc.Any> extends Data.Class<{ readonly client: RpcClie
         const connectedIds = MutableRef.make(new Set<number>());
         const encodeDefect = Schema.encodeEffect(serialization.codecFor(Schema.Defect()));
         const hook = (name: 'onConnect' | 'onDisconnect') => Option.match(callerHooks, { onNone: () => Effect.void, onSome: (hooks) => Effect.ignoreCause(hooks[name], { log: 'Unhandled', message: `Duplex ${name} failed` }) });
-        const { protocol, writer, end, ended } = yield* makeSocketProtocol(Socket.make({ reader: Effect.andThen(ready.await, reader), writer: acquire }), options).pipe(
+        const { protocol, writer, close, closed } = yield* makeSocketProtocol(Socket.make({ reader: Effect.andThen(ready.await, reader), writer: acquire }), options).pipe(
             Effect.provideService(RpcSerialization.RpcSerialization, {
                 ...serialization,
                 makeUnsafe: () => {
@@ -76,9 +76,9 @@ class Duplex<Rpcs extends Rpc.Any> extends Data.Class<{ readonly client: RpcClie
                 ),
         );
         yield* RpcServer.make(local, server).pipe(Effect.provideService(RpcServer.Protocol, serverProtocol), Effect.forkScoped({ startImmediately: true }));
-        yield* Effect.addFinalizer(() => end);
+        yield* Effect.addFinalizer(() => close);
         yield* ready.open;
-        return new Duplex({ client: yield* RpcClient.make(remote, client).pipe(Effect.provideService(RpcClient.Protocol, protocol)), closed: ended, disconnect: (close = new Socket.CloseEvent()) => Effect.ignore(writer.write(close)) });
+        return new Duplex({ client: yield* RpcClient.make(remote, client).pipe(Effect.provideService(RpcClient.Protocol, protocol)), closed, disconnect: (event = new Socket.CloseEvent()) => Effect.ignore(writer.write(event)) });
     });
 
     static readonly serve = <Local extends Rpc.Any, Remote extends Rpc.Any, E = never, R = never>(options: DuplexOptions<Local, Remote>, onConnection: (connection: Duplex<Remote>) => Effect.Effect<void, E, R | Scope.Scope> = () => Effect.void) =>

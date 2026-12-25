@@ -48,7 +48,7 @@ class ChildProcessTransport<E, R> extends Data.Class<{
             const observedReader = hasOutput.pipe(
                 Ref.set(false),
                 Effect.andThen(reader),
-                Effect.map(({ pull, upgrade }) => ({ upgrade, pull: Effect.tap(pull, (frames) => Ref.update(hasOutput, (seen) => seen || frames.some((frame) => frame.length > 0))) })),
+                Effect.map(({ pull, upgrade }) => ({ upgrade, pull: Effect.tap(pull, (frames) => Ref.update(hasOutput, (hadOutput) => hadOutput || frames.some((frame) => frame.length > 0))) })),
             );
             const { protocol } = yield* makeSocketProtocol(
                 mapErrors(Socket.make({ reader: observedReader, writer }), (error) => (Ref.getUnsafe(hasOutput) || error.reason._tag === 'SocketWriteError' ? error : openError(error))),

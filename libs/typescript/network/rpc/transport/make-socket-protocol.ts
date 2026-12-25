@@ -4,19 +4,19 @@ import { Socket } from 'effect/socket';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const redial = <Output>(policy: Schedule.Schedule<Output, Socket.SocketError>, { opened, onEnd }: { readonly opened: Ref.Ref<Option.Option<number>>; readonly onEnd: (error: Socket.SocketError) => Effect.Effect<unknown> }) =>
+const reconnectSchedule = <Output>(retryPolicy: Schedule.Schedule<Output, Socket.SocketError>, { openedAt, onEnd }: { readonly openedAt: Ref.Ref<Option.Option<number>>; readonly onEnd: (error: Socket.SocketError) => Effect.Effect<unknown> }) =>
     Schedule.fromStep(
         Effect.gen(function* () {
-            const start = Schedule.toStep(policy);
-            const attempt = yield* Ref.make({ step: yield* start, stated: Duration.zero });
+            const start = Schedule.toStep(retryPolicy);
+            const previous = yield* Ref.make({ step: yield* start, delay: Duration.zero });
             return Effect.fnUntraced(
                 function* (now: number, error: Socket.SocketError) {
-                    const [{ step, stated }, at] = yield* Effect.all([Ref.get(attempt), Ref.getAndSet(opened, Option.none())]);
-                    const lasted = Duration.millis(now - Option.getOrElse(at, () => now));
-                    const advance = Duration.isPositive(stated) && Duration.isGreaterThan(lasted, stated) ? yield* start : step;
-                    const [output, delay] = yield* advance(now, error);
-                    yield* Ref.set(attempt, { step: advance, stated: delay });
-                    return [output, Duration.max(Duration.subtract(delay, lasted), Duration.zero)] satisfies [Output, Duration.Duration];
+                    const [{ step, delay: previousDelay }, openTime] = yield* Effect.all([Ref.get(previous), Ref.getAndSet(openedAt, Option.none())]);
+                    const openDuration = Duration.millis(now - Option.getOrElse(openTime, () => now));
+                    const nextStep = Duration.isPositive(previousDelay) && Duration.isGreaterThan(openDuration, previousDelay) ? yield* start : step;
+                    const [output, delay] = yield* nextStep(now, error);
+                    yield* Ref.set(previous, { step: nextStep, delay });
+                    return [output, Duration.max(Duration.subtract(delay, openDuration), Duration.zero)] satisfies [Output, Duration.Duration];
                 },
                 (step, _, error) => Effect.onError(step, () => onEnd(error)),
             );
@@ -24,17 +24,17 @@ const redial = <Output>(policy: Schedule.Schedule<Output, Socket.SocketError>, {
     );
 
 const makeSocketProtocol = Effect.fnUntraced(function* ({ reader, writer: acquire }: Socket.Socket, { pingInterval = Duration.infinity, retryPolicy = Schedule.min([Schedule.exponential('500 millis', 1.5), Schedule.spaced('5 seconds')]), ...options }: NonNullable<Parameters<typeof RpcClient.makeProtocolSocket>[0]>) {
-    const [{ write, writeAll }, ended, opened] = yield* Effect.all([acquire, Deferred.make<never, Socket.SocketError>(), Ref.make(Option.none<number>())]);
-    const untilEnded = (writeFrames: Effect.Effect<void, Socket.SocketError>) => Effect.raceFirst(Deferred.await(ended), writeFrames);
-    const writer = { write: (frame: Uint8Array | string | Socket.CloseEvent) => untilEnded(write(frame)), writeAll: (frames: Array.NonEmptyReadonlyArray<Uint8Array | string>) => untilEnded(writeAll(frames)) };
-    const opening = Effect.tap(
+    const [{ write, writeAll }, closeError, openedAt] = yield* Effect.all([acquire, Deferred.make<never, Socket.SocketError>(), Ref.make(Option.none<number>())]);
+    const untilClosed = (writeFrames: Effect.Effect<void, Socket.SocketError>) => Effect.raceFirst(Deferred.await(closeError), writeFrames);
+    const writer = { write: (frame: Uint8Array | string | Socket.CloseEvent) => untilClosed(write(frame)), writeAll: (frames: Array.NonEmptyReadonlyArray<Uint8Array | string>) => untilClosed(writeAll(frames)) };
+    const observedReader = Effect.tap(
         reader,
-        Effect.flatMap(Clock.currentTimeMillis, (at) => Ref.set(opened, Option.some(at))),
+        Effect.flatMap(Clock.currentTimeMillis, (now) => Ref.set(openedAt, Option.some(now))),
     );
-    const end = Deferred.fail(ended, Socket.SocketError.make({ reason: Socket.SocketCloseError.make({ code: 1006 }) }));
-    yield* Effect.addFinalizer(() => end);
-    const protocol = yield* RpcClient.makeProtocolSocket({ ...options, pingInterval, retryPolicy: redial(retryPolicy, { opened, onEnd: (error) => Deferred.fail(ended, error) }) }).pipe(Effect.provideService(Socket.Socket, Socket.make({ reader: opening, writer: Effect.succeed(writer) })));
-    return { protocol, writer, end, ended: ended.pipe(Deferred.await, Effect.flip) };
+    const close = Deferred.fail(closeError, Socket.SocketError.make({ reason: Socket.SocketCloseError.make({ code: 1006 }) }));
+    yield* Effect.addFinalizer(() => close);
+    const protocol = yield* RpcClient.makeProtocolSocket({ ...options, pingInterval, retryPolicy: reconnectSchedule(retryPolicy, { openedAt, onEnd: (error) => Deferred.fail(closeError, error) }) }).pipe(Effect.provideService(Socket.Socket, Socket.make({ reader: observedReader, writer: Effect.succeed(writer) })));
+    return { protocol, writer, close, closed: closeError.pipe(Deferred.await, Effect.flip) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

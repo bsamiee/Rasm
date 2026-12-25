@@ -21,7 +21,7 @@
         "./transport/child-process": "./transport/child-process.ts",
         "./transport/duplex": "./transport/duplex.ts",
         "./transport/peer": "./transport/peer.ts",
-        "./transport/peers": "./transport/peers.ts",
+        "./transport/peer-registry": "./transport/peer-registry.ts",
         "./with-circuit-breaker": "./with-circuit-breaker.ts",
         "./package.json": "./package.json"
     },

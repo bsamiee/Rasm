@@ -25,9 +25,9 @@ type AnyId<I> = RpcMiddleware.ServiceClass<never, string, I, typeof RpcError.Jso
 
 function Authentication<Self>(): <const Id extends string, I, S>(id: Id, options: AuthenticationOptions<I, S>) => AuthenticationClass<Self, Id, I, S>;
 function Authentication(): unknown {
-    return <I, S>(id: string, { provides, credential: { header = 'authorization', scheme: stated } = {} }: AuthenticationOptions<I, S>) => {
+    return <I, S>(id: string, { provides, credential: { header = 'authorization', ...schemeOptions } = {} }: AuthenticationOptions<I, S>) => {
+        const { scheme = header === 'authorization' ? 'Bearer' : '' } = schemeOptions;
         const middleware = RpcMiddleware.Service<AnyId<I>, { readonly provides: I }>()(id, { error: RpcError.JsonRpc });
-        const scheme = stated ?? (header === 'authorization' ? 'Bearer' : '');
         const layerRequest = <R = never>(verify: (request: Request) => Effect.Effect<S, RpcError, R | Scope.Scope>) =>
             Effect.context<R>().pipe(
                 Effect.map((services) =>

@@ -3,7 +3,7 @@ import { assert, it } from '@effect/vitest';
 import { assertNone, assertTrue } from '@effect/vitest/utils';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { RpcError } from '@rasm/rpc/errors';
-import { Peers } from '@rasm/rpc/transport/peers';
+import { PeerRegistry } from '@rasm/rpc/transport/peer-registry';
 import { withCircuitBreaker } from '@rasm/rpc/with-circuit-breaker';
 import { Arbitrary, Array, Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Function, HashMap, Layer, Logger, Number, Option, Predicate, Queue, Ref, Schedule, Schema, Scope, Stream, Struct } from 'effect';
 import { HttpClient, HttpRouter, HttpServer } from 'effect/http';
@@ -22,7 +22,7 @@ const Device = RpcGroup.make(Rpc.make('instance', { success: Schema.String }), R
 
 const Step = Schema.TaggedUnion({ Connect: { key: Schema.Natural }, Leave: { key: Schema.Natural }, Close: { key: Schema.Natural } });
 
-const devicesByName = Peers.make(Device, { path: PATH, origin: OriginPolicy.make({ trustedOrigins: [ORIGIN] }), identity: { schema: Schema.Struct({ name: Schema.String, instance: Schema.String }), key: Struct.get('name') } });
+const devicesByName = PeerRegistry.make(Device, { path: PATH, origin: OriginPolicy.make({ trustedOrigins: [ORIGIN] }), identity: { schema: Schema.Struct({ name: Schema.String, instance: Schema.String }), key: Struct.get('name') } });
 
 const serve = Effect.fnUntraced(function* <A, R>(listen: Effect.Effect<A, never, R>, serialization = RpcSerialization.layerJson) {
     const listening = yield* Deferred.make<A>();
@@ -54,7 +54,7 @@ const dial = Effect.fnUntraced(function* (
         return socket;
     });
     const handlers = Device.toLayer({ instance: () => Effect.succeed(instance), watch: () => watch, crash: () => Effect.die('handler died') });
-    const serving = yield* Peers.dial(Device, { url, identity, retryPolicy, server: { concurrency: 'unbounded' } }).pipe(Effect.provide([handlers, sockets, serialization]), Effect.forkScoped);
+    const serving = yield* PeerRegistry.dial(Device, { url, identity, retryPolicy, server: { concurrency: 'unbounded' } }).pipe(Effect.provide([handlers, sockets, serialization]), Effect.forkScoped);
     return { closes, serving };
 });
 
@@ -66,7 +66,7 @@ const dialUnanswered = Effect.fnUntraced(function* (options: { readonly identity
         return socket;
     });
     const handlers = Device.toLayer({ instance: () => Effect.never, watch: () => Stream.never, crash: () => Effect.never });
-    const serving = yield* Peers.dial(Device, { url: new URL(PATH, 'ws://peers.example'), ...options }).pipe(Effect.provide([handlers, sockets, RpcSerialization.layerJson]), Effect.forkScoped);
+    const serving = yield* PeerRegistry.dial(Device, { url: new URL(PATH, 'ws://peers.example'), ...options }).pipe(Effect.provide([handlers, sockets, RpcSerialization.layerJson]), Effect.forkScoped);
     return { serving, attempts, next: Queue.take(attempts).pipe(Effect.tap(() => TestClock.adjust(Duration.zero))) };
 });
 
@@ -87,7 +87,7 @@ it.live.each([
 ])(
     'listen answers $refusal with $status before the WebSocket handshake',
     Effect.fnUntraced(function* ({ headers = { origin: ORIGIN }, authorize, status, retryAfter, detail }) {
-        const { http } = yield* serve(Peers.make(Device, { path: PATH, origin: OriginPolicy.make({ trustedOrigins: [ORIGIN] }), authorize: () => authorize }));
+        const { http } = yield* serve(PeerRegistry.make(Device, { path: PATH, origin: OriginPolicy.make({ trustedOrigins: [ORIGIN] }), authorize: () => authorize }));
         const response = yield* http.get(PATH, { headers });
         assert.strictEqual(response.status, status);
         assert.strictEqual(response.headers['retry-after'], retryAfter);
@@ -159,7 +159,7 @@ it.live(
     'listen hands out the client its transform makes of each peer, told apart by key',
     Effect.fnUntraced(function* () {
         const breaker = yield* CircuitBreaker.make({ tripPolicy: CircuitBreaker.consecutive(1), openDuration: '1 minute' }).pipe(Effect.provide(CircuitBreaker.layerStoreMemory()));
-        const { listener, url } = yield* serve(Peers.make(Device, { path: PATH, identity: { schema: Schema.Struct({ name: Schema.String }), key: Struct.get('name') }, transformClient: (client, { key }) => withCircuitBreaker(Device, client, { breaker, key: () => key }) }));
+        const { listener, url } = yield* serve(PeerRegistry.make(Device, { path: PATH, identity: { schema: Schema.Struct({ name: Schema.String }), key: Struct.get('name') }, transformClient: (client, { key }) => withCircuitBreaker(Device, client, { breaker, key: () => key }) }));
         yield* Effect.all([dial(url, 'first', { identity: Effect.succeed({ name: 'phone' }) }), dial(url, 'second', { identity: Effect.succeed({ name: 'tablet' }) })]);
         const [phone, tablet] = yield* Effect.all([listener.waitFor(({ key }) => key === 'phone'), listener.waitFor(({ key }) => key === 'tablet')]);
         yield* Effect.exit(phone.client.crash());
@@ -191,7 +191,7 @@ it.live(
 it.live(
     'listen keeps peers without an identity apart',
     Effect.fnUntraced(function* () {
-        const { listener, url } = yield* serve(Peers.make(Device, { path: PATH }));
+        const { listener, url } = yield* serve(PeerRegistry.make(Device, { path: PATH }));
         yield* Effect.all([dial(url, 'first'), dial(url, 'second')]);
         yield* listener.changes.pipe(
             Stream.filter((peers) => peers.length === 2),
@@ -207,7 +207,7 @@ it.live(
     Effect.fnUntraced(function* () {
         const [connected, stopped] = yield* Effect.all([Deferred.make<string>(), Deferred.make<void>()]);
         const { listener, url } = yield* serve(
-            Peers.make(Device, {
+            PeerRegistry.make(Device, {
                 path: PATH,
                 onConnection: ({ client }) =>
                     client.instance().pipe(
@@ -300,7 +300,7 @@ it.live(
         const requestId = '7';
         const inside = 'x'.repeat(40);
         const line = RpcSerialization.ndjson.makeUnsafe().encode({ _tag: 'Exit', requestId, exit: { _tag: 'Success', value: inside } }) ?? '';
-        const { listener, url } = yield* serve(Peers.make(Device, { path: PATH, client: { generateRequestId: () => RpcMessage.RequestId(requestId) } }), RpcSerialization.layerNdjsonWith({ maxBufferSize: line.length - 1 }));
+        const { listener, url } = yield* serve(PeerRegistry.make(Device, { path: PATH, client: { generateRequestId: () => RpcMessage.RequestId(requestId) } }), RpcSerialization.layerNdjsonWith({ maxBufferSize: line.length - 1 }));
         yield* dial(url, inside, { serialization: RpcSerialization.layerNdjson });
         const first = yield* listener.waitFor(Function.constTrue);
         assert.strictEqual(yield* first.client.instance(), inside);
@@ -319,7 +319,7 @@ it.effect.each([
 ] as const)(
     'listen over a silent connection with ping interval $pingInterval sends a $first first',
     Effect.fnUntraced(function* ({ pingInterval, first }) {
-        const { listener, url } = yield* serve(Peers.make(Device, { path: PATH, pingInterval }));
+        const { listener, url } = yield* serve(PeerRegistry.make(Device, { path: PATH, pingInterval }));
         const received = yield* Queue.unbounded<unknown>();
         const silent = yield* Effect.acquireRelease(
             Effect.sync(() => new WebSocket(url)),
