@@ -383,6 +383,18 @@ struct AccessibilityTests {
         expectNoDifference(steps.map { step in (step * 1_000).rounded() / 1_000 }, expected)
     }
 
+    @Test(arguments: [(Duration.zero, 0.0), (.milliseconds(45), 0.25), (.milliseconds(180), 1), (.seconds(9), 1), (.milliseconds(-5), 0)]) func aMotionIsAtOneOnceItsTimeHasPassed(
+        elapsed: Duration, expected: Double
+    ) {
+        expectNoDifference(FrameMotion.eased(.linear).progress(after: elapsed), expected)
+        expectNoDifference(FrameMotion.instant.progress(after: elapsed), 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMotionPacedByTheDisplayEndsWithItsTimeWhateverTheDisplayDoes() async {
+        let steps = await Array(FrameMotion.eased(.linear, over: .milliseconds(40)).steps(clock: HeldClock()))
+        #expect(steps.allSatisfy { step in (0..<1).contains(step) })
+    }
+
     @Test func animatedWritesPassThroughTheirStepsWithOneSuspensionAndLandOnTheTarget() async {
         let double = TestAXWindowState()
         double.state.withLock { current in current.enhancedByPID[50] = true }

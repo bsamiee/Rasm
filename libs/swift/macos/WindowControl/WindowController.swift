@@ -987,6 +987,10 @@ public actor WindowController: Service {
             }
         }
         next.endHiddenMotions()
+        switch next.command(boundTo: event) {
+        case let command? where effects == nil && failures.isEmpty && actions.contains(where: { effect in effect.is(\.writeFrames) }): await hud.announce(command.title)
+        case .some, nil: ()
+        }
         let previous = exchange(&state, with: next)
         schedule(next.timers)
         let unsettled = await WindowControlError.failure { () async throws(WindowControlError) in try await show(next.overlays, in: next) }

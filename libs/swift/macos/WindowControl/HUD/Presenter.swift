@@ -75,25 +75,25 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private lazy var radial = RadialMenuOverlayController(configuration: settings.radial, makePanel: makePanel, spaceBinder: bindSpace, onTap: { [send] in send(.input(.radialCycleAdvance)) })
     private lazy var zonePreview = ZonePreviewOverlayController(configuration: settings.zones, makePanel: makePanel, spaceBinder: bindSpace)
     private lazy var focusBorder = FocusBorderOverlayController(configuration: settings.focusBorder, makePanel: makePanel, spaceBinder: bindSpace)
+    private lazy var proxies = ProxyAnimatorController(makePanel: makePanel, spaceBinder: bindSpace)
     private var navigation: [UUID: WorkspaceNavigationController] = [:]
-    private lazy var switcher: SurfacePanel<SwitcherPanelView?> = panel(SwitcherPanelView.profile)
-    private var switcherPresentation: (session: UInt64, columns: Int, display: Display.ID?)?
+    private lazy var switcher: SurfacePanel<SwitcherPanelView> = panel(SwitcherPanelView.profile)
     private var latestSwitcherSession: UInt64?
-    private lazy var zoneEditor: SurfacePanel<EditorPanel<ZoneEditorModel, ZoneLayoutEditorView>?> = panel(Self.editorProfile, cancelling: .interactionCancelled)
-    private lazy var workspaceCapture: SurfacePanel<EditorPanel<DesktopCaptureEditorModel<WindowSnapshot.ID>, DesktopCaptureEditorView<WindowSnapshot.ID>>?> = panel(
+    private lazy var zoneEditor: SurfacePanel<EditorPanel<ZoneEditorModel, ZoneLayoutEditorView>> = panel(Self.editorProfile, cancelling: .interactionCancelled)
+    private lazy var workspaceCapture: SurfacePanel<EditorPanel<DesktopCaptureEditorModel<WindowSnapshot.ID>, DesktopCaptureEditorView<WindowSnapshot.ID>>> = panel(
         Self.editorProfile, cancelling: .interactionCancelled)
-    private lazy var toast: SurfacePanel<FlashToast?> = panel(.hud)
+    private lazy var toast: SurfacePanel<FlashToast> = panel(.hud)
     private var menuSample: MenuBarClearance?
     private lazy var notchBehavior = NotchBehavior { [weak self] screen in
         self?.menuSample.flatMap { $0.displayID.rawValue == screen.cgDirectDisplayID ? $0 : nil } ?? NotchBehavior.defaultMenuBarClearance(on: screen)
     }
-    private lazy var notchToast: SurfacePanel<FlashToast?> = {
+    private lazy var notchToast: SurfacePanel<FlashToast> = {
         var profile = PanelProfile.notch
         profile.allowsKeyWindow = false
         profile.ignoresMouseEvents = true
         profile.prefersMouseMovedEvents = false
         profile.dismissal = .manual
-        return SurfacePanel(profile: profile, notchBehavior: notchBehavior, makePanel: makePanel, spaceBinder: bindSpace) { FlashToast?.none }
+        return SurfacePanel(profile: profile, notchBehavior: notchBehavior, makePanel: makePanel, spaceBinder: bindSpace)
     }()
     private var toastDismissal: Task<Void, any Error>?
     private var toastSwitcherSession: UInt64?
@@ -230,12 +230,11 @@ final class ActiveGlassPanel: GlassVariantPanel {
         switch (panel, next) {
         case (.radial, .radial), (.switcher, .switcher), (.zoneEditor, .zoneEditor), (.capture, .capture), (nil, _): ()
         case (.radial, _): radial.hide()
-        case (.zoneEditor, _): hide(zoneEditor)
-        case (.capture, _): hide(workspaceCapture)
+        case (.zoneEditor, _): zoneEditor.dismiss(animated: false)
+        case (.capture, _): workspaceCapture.dismiss(animated: false)
         case (.switcher, _):
-            switcherPresentation = nil
             switcher.onInteractiveDismissRequest = nil
-            hide(switcher)
+            switcher.dismiss(animated: false)
         }
     }
 
@@ -252,7 +251,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
             } editor: { model in
                 ZoneLayoutEditorView(model: model)
             }
-            show(zoneEditor, editor, at: .screen(displayID: edit.displayID.rawValue))
+            zoneEditor.show(at: .screen(displayID: edit.displayID.rawValue)) { editor }
         case .capture(let capture):
             let editor = EditorPanel(source: capture, title: LocalizedStringResource("Save", bundle: .module), canSave: \.canSave) { [send] edited in
                 send(.execute(command: .workspace(action: .save(layout: edited.snapshot))))
@@ -261,7 +260,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
             } editor: { model in
                 DesktopCaptureEditorView(model: model)
             }
-            show(workspaceCapture, editor, at: .screen())
+            workspaceCapture.show(at: .screen()) { editor }
         case nil: ()
         }
     }
@@ -272,15 +271,11 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case let session? where session != state.id: dismissToast()
         default: ()
         }
-        switcher.updateContent(SwitcherPanelView(state: state, policy: policy, configuration: settings.switcher, capture: CaptureService(connection: connection), send: send))
-        switch switcherPresentation {
-        case let current? where current == (state.id, policy.switcherColumns, state.displayID): ()
-        default:
-            switcherPresentation = (state.id, policy.switcherColumns, state.displayID)
-            switcher.onInteractiveDismissRequest = { [send, id = state.id] _ in send(.switcherInteraction(session: id, action: .cancel)) }
-            let screen = NSScreen.screens.first { $0.cgDirectDisplayID == state.displayID?.rawValue } ?? NSScreen.main
-            let size = SwitcherPanelView.preferredSize(in: screen?.visibleFrame.size ?? .zero, columns: policy.switcherColumns, configuration: settings.switcher)
-            switcher.show(at: .screen(displayID: state.displayID?.rawValue), size: size, referenceScreen: screen)
+        switcher.onInteractiveDismissRequest = { [send, id = state.id] _ in send(.switcherInteraction(session: id, action: .cancel)) }
+        let screen = NSScreen.screens.first { screen in screen.cgDirectDisplayID == state.displayID?.rawValue } ?? NSScreen.main
+        let size = SwitcherPanelView.preferredSize(in: screen?.visibleFrame.size ?? .zero, columns: policy.switcherColumns, configuration: settings.switcher)
+        switcher.show(at: .screen(displayID: state.displayID?.rawValue), size: size, referenceScreen: screen) {
+            SwitcherPanelView(state: state, policy: policy, configuration: settings.switcher, capture: CaptureService(connection: connection), send: send)
         }
     }
 
@@ -301,9 +296,9 @@ final class ActiveGlassPanel: GlassVariantPanel {
         let captures = rendering == .native ? [:] : await ProxyAnimatorController.capture(items, on: connection, pixelBudget: settings.proxyPixelBudget)
         let strategy: ProxyAnimatorStrategy =
             switch (rendering, captures.isEmpty) {
-            case (.native, _), (_, true): .windowServerTransform(connection)
-            case (.shader, false): .sampledProxy(connection)
-            case (.combined, false): .hybrid(connection)
+            case (.native, _), (_, true): .windowServerTransform
+            case (.shader, false): .sampledProxy
+            case (.combined, false): .hybrid
             }
         let items = captures.isEmpty ? items : proxyPaintOrder(items, on: connection)
         let style = settings.proxy
@@ -315,22 +310,13 @@ final class ActiveGlassPanel: GlassVariantPanel {
             let shadow = style.shadowColor.alpha > 0 ? frame.insetBy(dx: -shadowExtent, dy: -shadowExtent).offsetBy(dx: CGFloat(style.shadowOffset.x), dy: -CGFloat(style.shadowOffset.y)) : .null
             return bounds.union(frame.insetBy(dx: -pad, dy: -pad)).union(shadow)
         }
-        let animation = ProxyAnimatorController(strategy: strategy, style: style, captures: captures, makePanel: makePanel, spaceBinder: bindSpace)
+        proxies.begin(items, by: strategy, on: connection, motion: motion, style: style, captures: captures, in: canvas)
+        defer { proxies.end() }
         let animationResult = await Result { () async throws(WindowServerError) in
-            try await WindowServerError.catching {
-                try await (items.isEmpty ? .instant : motion).steps(clock: self.clock).forEach { progress in
-                    let presented = items.map { item in
-                        var next = item
-                        next.proxy.progress = Float(progress)
-                        return next
-                    }
-                    try animation.update(presented, on: canvas)
-                }
-            }
+            try await WindowServerError.catching { try await (items.isEmpty ? .instant : motion).steps(clock: self.clock).forEach { progress in try self.proxies.step(to: progress) } }
         }
-        defer { animation.dismiss() }
         var restorations: [Result<Void, WindowServerError>] = []
-        let restore = { (windows: [ProxyAnimationItem]) in restorations.append(Result { () throws(WindowServerError) in try animation.restore(windows) }) }
+        let restore = { (windows: [ProxyAnimationItem]) in restorations.append(Result { () throws(WindowServerError) in try self.proxies.restore(windows) }) }
         let written = await apply { report in restore(items.filter { item in report.outcomes[item.id] != nil }) }
         restore(items.filter { item in written.writes[item.id] == nil })
         return (written.writes, ([animationResult] + restorations).compactMap { outcome in outcome[case: \.failure] } + written.failures)
@@ -376,7 +362,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
             }
         }
         let screen = settings.notchToasts ? NSScreen.screens.first { screen in screen.cgDirectDisplayID == displayID?.rawValue } ?? NSScreen.main : nil
-        let (toast, placement, obsolete): (SurfacePanel<FlashToast?>, PanelPlacement, SurfacePanel<FlashToast?>) =
+        let (toast, placement, obsolete): (SurfacePanel<FlashToast>, PanelPlacement, SurfacePanel<FlashToast>) =
             switch screen {
             case let screen? where screen.safeAreaInsets.top > 0: (notchToast, .notch(geometry: NotchGeometry.resolve(for: screen, clearance: clearance)), self.toast)
             case .some, nil:
@@ -390,9 +376,9 @@ final class ActiveGlassPanel: GlassVariantPanel {
         var profile = toast.profile
         profile.staysAboveLockScreen = lockScreen != nil
         toast.applyProfile(profile)
-        show(toast, content, at: placement)
+        toast.show(at: placement) { content }
         let duration = policy.flashDuration(reading: content.text)
-        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [.announcement: content.text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        announce(content.text)
         exchange(
             &toastDismissal,
             with: duration > .zero
@@ -400,6 +386,10 @@ final class ActiveGlassPanel: GlassVariantPanel {
                     try await clock.sleep(for: duration)
                     toast.dismiss()
                 } : nil)?.cancel()
+    }
+
+    func announce(_ text: String) {
+        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     private func dismissToast() {
@@ -411,20 +401,10 @@ final class ActiveGlassPanel: GlassVariantPanel {
 
     // --- [PANELS]
 
-    private func panel<Content: View>(_ profile: PanelProfile, cancelling cancel: DesktopEvent? = nil) -> SurfacePanel<Content?> {
-        let panel = SurfacePanel(profile: profile, makePanel: makePanel, spaceBinder: bindSpace) { Content?.none }
+    private func panel<Content: View>(_ profile: PanelProfile, cancelling cancel: DesktopEvent? = nil) -> SurfacePanel<Content> {
+        let panel = SurfacePanel<Content>(profile: profile, makePanel: makePanel, spaceBinder: bindSpace)
         panel.onInteractiveDismissRequest = cancel.map { [send] event in { @MainActor _ in send(event) } }
         return panel
-    }
-
-    private func show<Content: View>(_ panel: SurfacePanel<Content?>, _ content: Content, at placement: PanelPlacement, size: CGSize? = nil) {
-        panel.updateContent(content)
-        panel.show(at: placement, size: size)
-    }
-
-    private func hide<Content: View>(_ panel: SurfacePanel<Content?>) {
-        panel.dismiss(animated: false)
-        panel.updateContent(nil)
     }
 }
 

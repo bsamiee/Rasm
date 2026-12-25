@@ -5,6 +5,7 @@ internal import Effects
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
+internal import Observation
 internal import OverlayLayout
 internal import QuartzCore
 internal import SwiftUI
@@ -61,11 +62,10 @@ internal import SwiftUI
 }
 
 @MainActor final class RadialMenuOverlayController {
-    private static let titles = Dictionary(WindowCommandEntity.catalog.map { entity in (entity.command, entity.title) }, uniquingKeysWith: { first, _ in first })
-
     private var configuration: RadialMenuConfiguration
     private let onTap: @MainActor () -> Void
-    private let panel: SurfacePanel<RadialMenuOverlayView?>
+    private let model: RadialMenuModel
+    private let panel: SurfacePanel<ObservedRadialMenu>
     private var invocation: (state: RadialState, selection: WindowCommand?, metrics: RadialMetrics, canAdvance: Bool, accent: AdaptiveColor?, commands: [Int: WindowCommand])?
     private var appeared: CFTimeInterval?
     private var placed: (origin: CGPoint, metrics: RadialMetrics, canAdvance: Bool)?
@@ -78,10 +78,12 @@ internal import SwiftUI
         let clamped = configuration.clamped
         self.configuration = clamped
         self.onTap = onTap
+        let model = RadialMenuModel()
+        self.model = model
         self.panel = SurfacePanel(
             profile: .hudOverlay(level: .statusBar, glassStyle: .clear, cornerPolicy: .fixed(clamped.cornerRadius), interactive: true), makePanel: makePanel, spaceBinder: spaceBinder,
             presenter: presenter
-        ) { RadialMenuOverlayView?.none }
+        ) { ObservedRadialMenu(model: model) }
     }
 
     func show(_ state: RadialState, selection: WindowCommand?, metrics: RadialMetrics, canAdvance: Bool = false, accent: AdaptiveColor? = nil, commands: [Int: WindowCommand] = [:]) {
@@ -109,10 +111,9 @@ internal import SwiftUI
             let current = label.flatMap { label in label.selection == selection && label.slot == state.currentSlot ? label : nil } ?? describe(selection, in: state.currentSlot)
             label = current
             let slots = configuration.labels == .none ? [:] : commands.filter { slot, _ in slot < state.slotCount }.mapValues { command in RadialIcon(command) }
-            panel.updateContent(
-                RadialMenuOverlayView(
-                    state: state, metrics: metrics, selected: selection != nil, title: current.title, icon: current.icon, slots: slots, configuration: configuration, appeared: time, accent: accent,
-                    actionDiameter: metrics.commitRadius * 2, onTap: canAdvance ? onTap : nil))
+            model.menu = RadialMenuOverlayView(
+                state: state, metrics: metrics, selected: selection != nil, title: current.title, icon: current.icon, slots: slots, configuration: configuration, appeared: time, accent: accent,
+                actionDiameter: metrics.commitRadius * 2, onTap: canAdvance ? onTap : nil)
             switch placed {
             case let placed? where placed == (state.origin, metrics, canAdvance) && panel.isPresented: ()
             case .some, nil:
@@ -122,14 +123,14 @@ internal import SwiftUI
         case (nil, _), (_, true):
             (appeared, placed, label) = (nil, nil, nil)
             panel.dismiss(animated: false)
-            panel.updateContent(nil)
+            model.menu = nil
         }
     }
 
     private func describe(_ selection: WindowCommand?, in slot: Int?) -> (selection: WindowCommand?, slot: Int?, title: String, icon: RadialIcon) {
         let authored = selection.flatMap { _ in slot.map { slot in configuration.slots[slot] } ?? configuration.center }
         let icon = authored.flatMap { authored in NSImage(systemSymbolName: authored.systemImage, accessibilityDescription: nil).map { _ in RadialIcon.symbol(authored.systemImage) } }
-        let title = authored?.title ?? selection.map { command in Self.titles[command] ?? command.radialTitle } ?? String(localized: "No Window Action", bundle: .module)
+        let title = authored?.title ?? selection.map { command in command.title } ?? String(localized: "No Window Action", bundle: .module)
         return (selection, slot, title, icon ?? RadialIcon(selection))
     }
 
@@ -144,6 +145,14 @@ internal import SwiftUI
         panel.setHitRegion { point, bounds in canAdvance && hypot(point.x - bounds.midX, point.y - bounds.midY) <= metrics.commitRadius }
         panel.show(at: .frame(CGRect(origin: origin, size: .zero).insetBy(dx: -size.width / 2, dy: -size.height / 2)), referenceScreen: screen)
     }
+}
+
+@MainActor @Observable private final class RadialMenuModel { var menu: RadialMenuOverlayView? }
+
+private struct ObservedRadialMenu: View {
+    let model: RadialMenuModel
+
+    var body: some View { model.menu }
 }
 
 enum RadialIcon: Equatable {
@@ -275,7 +284,11 @@ struct RadialMenuOverlayView: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WindowCommand {
-    fileprivate var radialTitle: String {
+    private static let catalogTitles = Dictionary(WindowCommandEntity.catalog.map { entity in (entity.command, entity.title) }) { first, _ in first }
+
+    var title: String { Self.catalogTitles[self] ?? radialTitle }
+
+    private var radialTitle: String {
         switch self {
         case .custom(let name, _): name
         case .cycle: String(localized: "Cycle Window Placement", bundle: .module)

@@ -126,7 +126,7 @@ public struct TabRow<ID: Hashable & Sendable, TabLabel: View, Mark: View>: View 
         }.buttonStyle(TabButtonStyle(rest: hovered == item.id || previewed == item.id ? style.hovered : nil, pressed: style.pressed, isSelected: selected)).focused($focused, equals: item.id)
             .focusEffectDisabled().focusVisibleRing(isFocused: focused == item.id, in: ConcentricRectangle()).disabled(!available).overlay(alignment: .leading) {
                 Rectangle().fill(style.separator).frame(width: hairline, height: height * style.separatorHeightScale).opacity(isDivided ? 1 : 0).accessibilityHidden(true)
-            }.onHoverIntent { inside in hovered = inside ? item.id : hovered == item.id ? nil : hovered }.help(Text(item.title)).accessibilityLabel { existing in
+            }.onHoverIntent(item.id, tracking: $hovered).help(Text(item.title)).accessibilityLabel { existing in
                 Text(item.title)
                 existing
             }.accessibilityAddTraits(selected ? .isSelected : []).onGeometryChange(for: CGRect.self) { proxy in

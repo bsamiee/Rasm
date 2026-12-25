@@ -84,7 +84,7 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
             }
 
             configuration.isExpanded ? configuration.content.padding(.leading, theme.spacing.md) : nil
-        }.onHover { isHovered = $0 }
+        }.onHoverIntent { isHovered = $0 }
     }
 
     private func toggle(_ configuration: Configuration, @ContentBuilder label: () -> some View) -> some View {

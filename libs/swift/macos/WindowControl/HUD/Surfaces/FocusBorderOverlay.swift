@@ -133,8 +133,8 @@ internal import os
     private let logger = Logger(subsystem: "WindowControl", category: "FocusBorder")
     private var configuration: FocusBorderConfiguration
     private let capabilities: Set<OverlayCapability>
-    private let makeShaderPanel: (SurfaceTransitionConfiguration) -> SurfacePanel<FocusBorderShaderView?>
-    private var panel: SurfacePanel<FocusBorderShaderView?>?
+    private let makeShaderPanel: (SurfaceTransitionConfiguration) -> SurfacePanel<FocusBorderShaderView>
+    private var panel: SurfacePanel<FocusBorderShaderView>?
     private var surface: OverlaySurface?
     private var surfaceDisplay: Display.ID?
     private var ordered: (window: CGWindowID, stackingOrder: Int?, level: Int32?, panel: CGWindowID, ignoresScreenCapture: Bool)?
@@ -150,9 +150,7 @@ internal import os
         self.configuration = configuration
         self.configuration.clamp()
         self.capabilities = capabilities
-        self.makeShaderPanel = { transition in
-            SurfacePanel(profile: .hudOverlay(), transitionConfiguration: transition, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { FocusBorderShaderView?.none }
-        }
+        self.makeShaderPanel = { transition in SurfacePanel(profile: .hudOverlay(), transitionConfiguration: transition, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) }
         let workspace = NSWorkspace.shared
         appearanceObservers = [
             workspace.notificationCenter.addObserver(of: workspace, for: .accessibilityDisplayOptionsDidChange) { [weak self] _ in self?.refreshAppearance() },
@@ -234,8 +232,7 @@ internal import os
         case let current where current == profile: ()
         default: panel.applyProfile(profile)
         }
-        panel.updateContent(border)
-        panel.show(at: .frame(outline.applying(.quartzToAppKit)), size: outline.size, referenceScreen: screen)
+        panel.show(at: .frame(outline.applying(.quartzToAppKit)), size: outline.size, referenceScreen: screen) { border }
         switch panel.panelWindow.flatMap({ CGWindowID(exactly: $0.windowNumber) }) {
         case let number? where number != kCGNullWindowID && windowID != kCGNullWindowID:
             let next = (window: windowID, stackingOrder: target?.window.stackingOrder, level: level, panel: number, ignoresScreenCapture: configuration.ignoresScreenCapture)

@@ -117,11 +117,11 @@ public enum WindowMotion: Codable, Equatable, Sendable {
 
     public struct Timing: Codable, Equatable, Sendable {
         @Seconds public var duration = Duration.milliseconds(180)
-        @Seconds public var interval = Duration.milliseconds(16)
+        @Seconds public var interval: Duration? = nil
 
         public init() {}
 
-        public init(duration: Duration, interval: Duration = Self().interval) {
+        public init(duration: Duration, interval: Duration? = nil) {
             self.duration = duration
             self.interval = interval
         }

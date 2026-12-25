@@ -4,6 +4,7 @@ public import Color
 public import CoreGraphics
 internal import Desktop
 internal import Foundation
+internal import IdentifiedCollections
 internal import Interface
 internal import MemberwiseInit
 internal import SwiftUI
@@ -40,7 +41,7 @@ internal import Tagged
     private static let tabHeight = NSSegmentedControl(labels: [""], trackingMode: .selectOne, target: nil, action: nil).fittingSize.height
 
     private let send: @MainActor (DesktopEvent) -> Void
-    private let panel: SurfacePanel<WorkspaceNavigationView?>
+    private let panel: SurfacePanel<WorkspaceNavigationView>
 
     init(
         makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
@@ -51,7 +52,7 @@ internal import Tagged
         profile.allowsKeyWindow = true
         profile.takesKeyOnPresentation = false
         profile.collectionPolicy = profile.collectionPolicy.subtracting(.ignoresCycle).union(.participatesInCycle)
-        panel = SurfacePanel(profile: profile, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { WorkspaceNavigationView?.none }
+        panel = SurfacePanel(profile: profile, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter)
     }
 
     func show(_ navigation: WorkspaceNavigation, configuration: WorkspaceNavigationConfiguration, accent: AdaptiveColor?) {
@@ -73,8 +74,10 @@ internal import Tagged
         let workspaceBand = navigation.workspaces.count > 1 ? Self.workspaceBand(for: navigation.workspaces, in: usable.offsetBy(dx: -display.minX, dy: -display.minY), excluding: controls) : nil
         let reach = controls + [workspaceBand].compactMap(\.self)
         panel.setHitRegion { point, _ in reach.contains { band in band.contains(point) } }
-        panel.updateContent(WorkspaceNavigationView(navigation: navigation, peeks: segments, tabs: tabs, workspaceBand: workspaceBand, configuration: configuration, accent: accent, send: send))
-        panel.show(at: .frame(display.applying(.quartzToAppKit)))
+        panel.show(at: .frame(display.applying(.quartzToAppKit))) {
+            WorkspaceNavigationView(
+                navigation: navigation, peeks: IdentifiedArray(uniqueElements: segments), tabs: tabs, workspaceBand: workspaceBand, configuration: configuration, accent: accent, send: send)
+        }
     }
 
     private static func workspaceBand(for workspaces: [LogicalWorkspaceKey], in bounds: CGRect, excluding controls: [CGRect]) -> CGRect? {
@@ -134,7 +137,7 @@ struct WorkspaceNavigationView: View {
     @FocusState private var focusedColumn: UUID?
 
     let navigation: WorkspaceNavigation
-    let peeks: [Peek]
+    let peeks: IdentifiedArrayOf<Peek>
     let tabs: [Tab]
     let workspaceBand: CGRect?
     let configuration: WorkspaceNavigationConfiguration
@@ -142,7 +145,7 @@ struct WorkspaceNavigationView: View {
     let send: @MainActor (DesktopEvent) -> Void
 
     var body: some View {
-        let highlighted = hovered.flatMap { id in peeks.contains { $0.id == id } ? id : nil } ?? focusedColumn
+        let highlighted = hovered.flatMap { id in peeks.ids.contains(id) ? id : nil } ?? focusedColumn
         let size = navigation.display.bounds.size
         let pixel = 1 / displayScale
         let tint = configuration.indicatorColor.map(AdaptiveColor.init(uniform:)) ?? accent ?? theme.colors.accent
@@ -166,14 +169,14 @@ struct WorkspaceNavigationView: View {
                     case let target?: focusedColumn = target
                     case nil: ()
                     }
-                }.onHoverIntent { admitted in hovered = admitted ? peek.id : hovered == peek.id ? nil : hovered }.position(x: hit.midX, y: hit.midY).help(peek.item.titles.formatted())
-                    .accessibilityLabel(Text("Center \(peek.item.titles.formatted())", bundle: .module))
+                }.onHoverIntent(peek.id, tracking: $hovered).position(x: hit.midX, y: hit.midY).help(peek.item.titles.formatted()).accessibilityLabel(
+                    Text("Center \(peek.item.titles.formatted())", bundle: .module))
             }
             ForEach(tabs) { tab in
                 let group = tab.group
                 let items = group.members.map { window in OptionItem(id: window.id, title: "\(window.title.isEmpty ? window.appName : window.title)") }
                 let selection = Binding(get: { group.active.id }) { id in
-                    switch group.members.first(where: { $0.id == id }) {
+                    switch group.members[id: id] {
                     case let member?: send(.tabSelected(workspace: navigation.workspace, member: member))
                     case nil: ()
                     }

@@ -76,7 +76,7 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
                 }
             }.contentMargins(paging.margins, metrics.peek, for: .scrollContent).scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne)).scrollPosition(id: selection).scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize, axes: paging.axes).focusable(isEnabled && items.count > 1).focused($isFocused).onRovingMoveCommand(axes: paging.axes, perform: move)
-                .onScrollPhaseChange { _, phase in isScrolling = phase.isScrolling }.onHover { isHovered = $0 }.overlay { controls.contains(.arrows) ? arrows : nil }.accessibilityScrollAction {
+                .onScrollPhaseChange { _, phase in isScrolling = phase.isScrolling }.onHoverIntent { isHovered = $0 }.overlay { controls.contains(.arrows) ? arrows : nil }.accessibilityScrollAction {
                     edge in turn(by: edge == .top || edge == .leading ? -1 : 1)
                 }.accessibilityScrollStatus(Text("Page \(index + 1) of \(items.count)", bundle: .module), isEnabled: items.count > 1)
             HStack(spacing: theme.spacing.xs) {

@@ -444,6 +444,10 @@ extension View {
         modifier(PointerHoverModifier(shape: shape, coordinateSpace: .local, response: PointerHoverResponse(intent: .init(dwell: dwell, action: action))))
     }
 
+    public func onHoverIntent<ID: Equatable>(_ id: ID, tracking hovered: Binding<ID?>, in shape: some Shape = Rectangle(), dwell: HoverDwell = .immediate) -> some View {
+        onHoverIntent(in: shape, dwell: dwell) { inside in hovered.commit(inside ? id : hovered.wrappedValue == id ? nil : hovered.wrappedValue) }
+    }
+
     public func onRestFilteredHover(
         threshold: CGFloat = 2, coordinateSpace: some CoordinateSpaceProtocol = .local, suppress: Bool = false, perform: @escaping @MainActor (HoverPhase) -> Void
     ) -> some View {

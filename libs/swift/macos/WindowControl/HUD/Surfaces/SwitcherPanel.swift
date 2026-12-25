@@ -248,7 +248,7 @@ struct SwitcherPanelView: View {
                         candidate: candidate, count: counts[candidate.id] ?? 1, desktop: state.desktop(of: candidate), isSelected: candidate.target == selected?.target,
                         isHovered: candidate.target == hovered, layout: layout, borderWidthMultiplier: configuration.selectedBorderWidthMultiplier,
                         picture: thumbnails.picture(of: candidate.target, .tile), session: state.id, send: send
-                    ).onHoverIntent(dwell: .asymmetric) { entered in hovered = entered ? candidate.target : hovered.flatMap { target in target == candidate.target ? nil : target } }
+                    ).onHoverIntent(candidate.target, tracking: $hovered, dwell: .asymmetric)
                 }
             }.scrollTargetLayout()
         }.scrollPosition($scroll).onScrollTargetVisibilityChange(idType: SwitcherCandidate.Target.self) { visible = Set($0) }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).fixedSize(

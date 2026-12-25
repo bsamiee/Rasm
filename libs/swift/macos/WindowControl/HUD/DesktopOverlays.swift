@@ -6,6 +6,7 @@ public import Desktop
 internal import Foundation
 internal import IdentifiedCollections
 internal import Interface
+internal import Keyboard
 public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -70,7 +71,7 @@ struct WorkspaceNavigation: Equatable, Sendable {
 
         let id: ID
         let active: WindowSnapshot
-        let members: [WindowSnapshot]
+        let members: IdentifiedArrayOf<WindowSnapshot>
         let region: CGRect
     }
 
@@ -98,15 +99,15 @@ struct WorkspaceNavigation: Equatable, Sendable {
                 } ?? [] : []
             let order = shown.strip?.columns.flatMap(\.members) ?? shown.tree?.windowIDs ?? []
             let tiled = Dictionary(grouping: order) { shown.backgroundTabs[$0] ?? $0 }.compactMap { owner, ids -> Tabs? in
-                let members = ids.compactMap { desktop.windows[$0] }
+                let members = IdentifiedArray(ids.compactMap { id in desktop.windows[id] }) { first, _ in first }
                 return switch (members.first, desktop.windows[owner], shown.frames[owner]) {
                 case (let first?, let active?, let region?) where members.count > 1: Tabs(id: .layout(first.id), active: active, members: members, region: region)
                 default: nil
                 }
             }
             let zoned = desktop.zoneTabs.compactMap { slot, group -> Tabs? in
-                let members = group.windowIDs.compactMap { id in shown.floatingFrames[id].flatMap { _ in desktop.windows[id] } }
-                let active = members.first { $0.id == group.activeWindowID } ?? members.first
+                let members = IdentifiedArray(group.windowIDs.compactMap { id in shown.floatingFrames[id].flatMap { _ in desktop.windows[id] } }) { first, _ in first }
+                let active = group.activeWindowID.flatMap { id in members[id: id] } ?? members.first
                 return switch (active, active.flatMap { shown.floatingFrames[$0.id] }) {
                 case (let active?, let region?) where slot.surface == key.surface && members.count > 1: Tabs(id: .zone(slot), active: active, members: members, region: region)
                 default: nil
@@ -151,6 +152,21 @@ extension StripWorkspace {
 }
 
 extension DesktopState {
+    func command(boundTo event: DesktopEvent) -> WindowCommand? {
+        let link: BindingLink<SystemShortcut>? =
+            switch event {
+            case .input(.hotKey(_, let shortcut, .pressed)): bindings.link(for: shortcut)
+            case .input(.keyChord(let shortcut)): bindings.link(matching: shortcut)
+            default: nil
+            }
+        return link.map { link in
+            switch link.command {
+            case .cycle(let id, _, _): focusedWindowID.flatMap { window in cycles[window]?.cursors[id]?.step } ?? link.command
+            default: link.command
+            }
+        }
+    }
+
     var overlays: DesktopOverlays {
         let interaction: (panel: DesktopOverlays.Panel?, preview: ZonePreviewSnapshot?) =
             switch interactionMode {

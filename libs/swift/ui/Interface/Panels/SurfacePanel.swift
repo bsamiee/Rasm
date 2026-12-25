@@ -37,7 +37,8 @@ public import SwiftUI
 }
 
 @MainActor @Observable private final class SurfacePanelContentBox<Content: View> {
-    var content: Content
+    let standing: Content?
+    var shown: Content?
     var windowScope: WindowScope?
     var notchBehavior: NotchBehavior?
     var notchOutline: NotchIslandShape?
@@ -49,8 +50,8 @@ public import SwiftUI
     var theme: Theme
     var profile: PanelProfile
 
-    init(content: Content, theme: Theme, profile: PanelProfile) {
-        self.content = content
+    init(content: Content?, theme: Theme, profile: PanelProfile) {
+        standing = content
         self.theme = theme
         self.profile = profile
     }
@@ -128,7 +129,7 @@ private struct SurfacePanelRootView<Content: View>: View {
             NotchCompanionLayerLayout(geometry: behavior.geometry, notchOffset: box.notchOffset, flare: box.notchOutline?.flare ?? 0, spacing: box.panelTheme.spacing.sm)
         }
         let layout = notch.map { AnyLayout($0) } ?? AnyLayout(VStackLayout())
-        return layout { box.content }.environment(box.notchBehavior).accessibilityHidden(notch != nil && !box.notchKeepsContentVisible)
+        return layout { box.shown ?? box.standing }.environment(box.notchBehavior).accessibilityHidden(notch != nil && !box.notchKeepsContentVisible)
     }
 }
 
@@ -229,7 +230,7 @@ private struct EditingRegionReader: ViewModifier {
     public init(
         profile: PanelProfile = .popover, theme: Theme = .system, transitionConfiguration: SurfaceTransitionConfiguration? = nil, notchBehavior: NotchBehavior? = nil,
         overlays: OverlayController? = nil, makePanel: (@MainActor () -> SurfacePanelWindow)? = nil, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
-        presenter: SurfacePanelPresenter = .live, @ContentBuilder content: () -> Content
+        presenter: SurfacePanelPresenter = .live, @ContentBuilder content: () -> Content? = { Content?.none }
     ) {
         self.transitionConfiguration = transitionConfiguration
         sleepGate = SurfaceSleepGate(initialState: SurfaceSleepState(staysAboveLockScreen: profile.staysAboveLockScreen, isWindowOccluded: true, requestedThrottleHz: profile.renderThrottleHz))
@@ -320,8 +321,6 @@ private struct EditingRegionReader: ViewModifier {
 
     // --- [CONTENT]
 
-    public func updateContent(_ content: Content) { contentBox.content = content }
-
     public func installDragOverlay(_ configure: @MainActor (DragInterceptingView) -> Void) {
         ensureWindow()?.contentView.map { root in
             let overlay =
@@ -358,6 +357,11 @@ private struct EditingRegionReader: ViewModifier {
         case let frame? where !isPresented && frame.isFiniteNonEmpty: present(panelWindow)
         default: break
         }
+    }
+
+    public func show(at placement: PanelPlacement, size: CGSize? = nil, referenceScreen: NSScreen? = nil, @ContentBuilder content: () -> Content) {
+        contentBox.shown = content()
+        show(at: placement, size: size, referenceScreen: referenceScreen)
     }
 
     package func show(pressedAt point: CGPoint? = nil, input: FocusInputEvent? = nil) {
@@ -637,6 +641,7 @@ private struct EditingRegionReader: ViewModifier {
         switch phase {
         case .leaving(id, _):
             phase = .hidden
+            contentBox.shown = nil
             activityTask.take()?.cancel()
             tearDownMonitorsAndObservers()
             sleepGate.setOccluded(true)

@@ -111,7 +111,7 @@ struct ZonePreviewEntrance {
     private let makePanel: @MainActor () -> SurfacePanelWindow
     private let spaceBinder: @MainActor @Sendable (NSWindow) -> Void
     private let presenter: SurfacePanelPresenter
-    private var panels: [Display.ID: SurfacePanel<ZonePreviewOverlayView?>] = [:]
+    private var panels: [Display.ID: SurfacePanel<ZonePreviewOverlayView>] = [:]
     private var preview: (snapshot: ZonePreviewSnapshot, cursor: CGPoint?, accent: AdaptiveColor?)?
     private var entrance: ZonePreviewEntrance?
 
@@ -173,40 +173,27 @@ struct ZonePreviewEntrance {
             let padding = style.footprintPadding(morphing: snapshot.spannedIndices.count > 1, pointsPerPixel: pixelLength)
             let surfaces = snapshot.surfaces(from: current.frame, padding: padding)
             let visible = Set(surfaces.map(\.0))
-            panels.filter { !visible.contains($0.key) }.values.forEach { panel in
-                panel.dismiss(animated: false)
-                panel.updateContent(nil)
-            }
+            panels.filter { !visible.contains($0.key) }.values.forEach { panel in panel.dismiss(animated: false) }
             surfaces.forEach { id, canvas in
-                let panel =
-                    panels[id]
-                    ?? SurfacePanel(profile: .hudOverlay(), transitionConfiguration: .reduced, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { ZonePreviewOverlayView?.none }
+                let panel = panels[id] ?? SurfacePanel(profile: .hudOverlay(), transitionConfiguration: .reduced, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter)
                 panels[id] = panel
                 let screen = NSScreen.screens.first { $0.cgDirectDisplayID == id.rawValue }
                 let scale = screen?.backingScaleFactor ?? 1
                 let bounds = canvas.pixelAligned(scale: scale)
-                panel.updateContent(ZonePreviewOverlayView(snapshot: snapshot, canvas: bounds, configuration: style, entrance: current, cursor: cursor, accent: accent))
-                panel.show(at: .frame(bounds.applying(.quartzToAppKit)), referenceScreen: screen)
+                panel.show(at: .frame(bounds.applying(.quartzToAppKit)), referenceScreen: screen) {
+                    ZonePreviewOverlayView(snapshot: snapshot, canvas: bounds, configuration: style, entrance: current, cursor: cursor, accent: accent)
+                }
             }
         case nil:
             entrance = nil
-            panels.values.forEach { panel in
-                panel.dismiss(animated: false)
-                panel.updateContent(nil)
-            }
+            panels.values.forEach { panel in panel.dismiss(animated: false) }
         }
     }
 
     public func dismiss(animated: Bool = false) {
         preview = nil
         entrance = nil
-        panels.values.forEach { panel in
-            panel.dismiss(animated: animated)
-            switch animated {
-            case true: ()
-            case false: panel.updateContent(nil)
-            }
-        }
+        panels.values.forEach { panel in panel.dismiss(animated: animated) }
     }
 }
 
