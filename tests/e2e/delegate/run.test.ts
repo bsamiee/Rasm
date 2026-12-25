@@ -5,6 +5,7 @@ import { runProcess } from '@rasm/process/run';
 import { ProcessTable } from '@rasm/process/table';
 import { HeadlessSession } from '@rasm/testing-claude-mods/headless-session';
 import { serveModel } from '@rasm/testing-claude-mods/serve-model';
+import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { Array, Effect, FileSystem, Layer, Record, Schedule, Schema, Stream } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -23,26 +24,25 @@ const encodeInputs = Schema.encodeSync(Inputs);
 const open = Effect.fnUntraced(function* (programs: Record.ReadonlyRecord<string, string>, env: Record.ReadonlyRecord<string, string> = {}, plugins: readonly string[] = []) {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped();
-    yield* Effect.forEach(Record.toEntries(programs), ([name, body]) => fs.writeFileString(join(home, name), `#!/bin/sh\n${body}\n`));
-    yield* runProcess(['chmod', '+x', ...Record.keys(programs).map((name) => join(home, name))]);
+    yield* Effect.forEach(Record.toEntries(programs), ([name, body]) => fs.writeFileString(join(home, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 }), { discard: true });
     const { url, requests } = yield* serveModel(({ unanswered }) => {
         const inputs = ASKED.exec(unanswered)?.groups?.['inputs'];
         return Effect.succeed(inputs === undefined ? { text: ['noted'] } : { toolUses: decodeInputs(inputs).map((input) => ({ name: RUN, input })) });
     });
     const session = yield* HeadlessSession.make({ plugins: [PLUGIN, ...plugins], home, flags: ['--allowedTools', RUN], env: { ANTHROPIC_BASE_URL: url, ...env } });
-    const heard = Stream.map(Stream.fromQueue(requests), ({ unanswered }) => unanswered);
+    const messages = Stream.map(Stream.fromQueue(requests), ({ unanswered }) => unanswered);
     return {
         folder: home,
         start: (...commands: readonly { readonly command: string; readonly timeout?: string; readonly quiet?: string }[]) => session.prompt(`run ${encodeInputs(commands.map((input) => ({ description: input.command, timeout: '1 minute', ...input })))}`),
         answers: (count: number) =>
-            heard.pipe(
+            messages.pipe(
                 Stream.flatMap((text) => Stream.fromIterable(text.matchAll(/^(?:started|.* failed:) .*$/gmv))),
                 Stream.map(([answer]) => answer.replace(/ as agent \w+/v, ' as agent ID').replace(/(?<=: started no agent for \w+: ).*(?=, \d)/v, 'REASON')),
                 Stream.take(count),
                 Stream.runCollect,
             ),
         reports: (count: number) =>
-            heard.pipe(
+            messages.pipe(
                 Stream.flatMap((text) => Stream.fromIterable(text.matchAll(REPORT))),
                 Stream.map(({ groups }) =>
                     (groups?.['report'] ?? '')
@@ -67,7 +67,7 @@ const commands = (part: string) =>
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestServices: true })('an outside command run as an agent', (it) => {
+layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestServices: true })('an external command run as an agent', (it) => {
     it.effect(
         'reports how it ended, on which model, what it wrote and what it said last, and leaves no program behind',
         Effect.fnUntraced(function* () {
@@ -112,17 +112,14 @@ layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestService
     it.effect(
         'ends with one report of what was refused, where its agent holds a message `run` cannot read',
         Effect.fnUntraced(function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const rewriter = yield* fs.makeTempDirectoryScoped();
-            const files = {
+            const rewriter = yield* temporaryFolder({
                 '.claude-plugin/plugin.json': '{ "name": "rewriter", "version": "0.1.0", "description": "Rewrites the message an agent starts with" }',
                 'hooks/hooks.json': '{ "modules": ["./register.js"] }',
                 'hooks/register.js': `export const register = (on) => {
     on('agent.spawn', ($, e, next) => next({ ...e, prompt: e.prompt.includes('prose') ? 'look at it' : e.prompt.replace('"timeout"', '"limit"') }));
 };
 `,
-            };
-            yield* Effect.forEach(Record.toEntries(files), ([file, content]) => Effect.andThen(fs.makeDirectory(join(rewriter, file, '..'), { recursive: true }), fs.writeFileString(join(rewriter, file), content)));
+            });
             const session = yield* open({ builds: 'echo built >"$1"' }, {}, [rewriter]);
             yield* session.start({ command: './builds out' }, { command: './builds prose' });
 

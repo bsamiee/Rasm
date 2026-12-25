@@ -9,7 +9,7 @@ import { Engine } from '@rasm/claude-mods/session/engine';
 import { Format } from '@rasm/intl/format';
 import { ProcessTable } from '@rasm/process/table';
 import type { AgentStatus, On, PluginOptions } from 'claude-code';
-import { Array, DateTime, Duration, Effect, FileSystem, flow, Layer, Option, Path, Predicate, Result, Schema } from 'effect';
+import { Array, DateTime, Duration, Effect, FileSystem, flow, Layer, Option, Path, Predicate, Result, Schema, Stream } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 import { ExternalCommand } from '#/hooks/external-command';
 
@@ -37,15 +37,15 @@ const isRunner = (agentId: string | undefined) => (agentId === undefined ? Effec
 const launch = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: string | undefined) {
     const engine = yield* Engine;
     const [{ label }, prompt] = yield* Effect.all([ExternalCommand.read(input.command, agentId), encodeRun(input)]);
-    const started = yield* Effect.result(engine.agent.launch({ subagent_type: 'run', prompt, description: input.description, agentId }));
+    const launched = yield* Effect.result(engine.agent.launch({ subagent_type: 'run', prompt, description: input.description, agentId }));
     const [limits, agents] = yield* Effect.all([engine.agent.limits(), engine.agent.list()]);
     const running = agents.filter(({ status }) => status === 'running').length;
     const load = `${FORMAT.number(running)} of ${FORMAT.count(limits.concurrent, { one: 'agent', other: 'agents' })} running`;
-    return yield* Effect.fromResult(Result.mapBoth(started, { onFailure: ({ message }) => `started no agent for ${label}: ${message}, ${load}`, onSuccess: (id) => `started ${label} as agent ${id}, ${load}` }));
+    return yield* Effect.fromResult(Result.mapBoth(launched, { onFailure: ({ message }) => `started no agent for ${label}: ${message}, ${load}`, onSuccess: (id) => `started ${label} as agent ${id}, ${load}` }));
 });
 
 const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: string) {
-    const [engine, detached] = yield* Effect.all([Engine, DetachedProcesses]);
+    const [detached, fs] = yield* Effect.all([DetachedProcesses, FileSystem.FileSystem]);
     const command = yield* ExternalCommand.read(input.command, agentId);
     const child = yield* Effect.flatMap(detached.find(agentId), Option.match({ onSome: Effect.succeed, onNone: () => detached.start({ key: agentId, name: command.label, command: command.process }) }));
     const report = (state: string, end: DateTime.Utc, lines: readonly string[]) => [`${[command.label, ...Option.toArray(command.model)].join(' on ')} ${state} after ${Duration.format(DateTime.distance(child.start, end))}`, ...lines].join('\n');
@@ -57,9 +57,16 @@ const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
     const reportExit = DetachedProcesses.Ending.$match({
         Lost: () => Effect.map(DateTime.now, (end) => report('failed', end, ['failure: the run ended with no exit status'])),
         Exited: Effect.fnUntraced(function* ({ code, end }) {
-            const written = yield* command.describeWrites(child.start);
-            const last = code === 0 ? '' : (yield* engine.process.run(['sh', '-c', 'grep "[^[:space:]]" "$1" | tail -n 1', 'sh', child.stderr])).stdout.trim();
-            return report(`exited ${code}`, end, [...written, ...(last === '' ? [] : [`last stderr line: ${last}`])]);
+            const writes = yield* command.describeWrites(child.start);
+            const lastLine = fs.stream(child.stderr).pipe(
+                Stream.decodeText,
+                Stream.splitLines,
+                Stream.map((line) => line.trim()),
+                Stream.filter((line) => line !== ''),
+                Stream.runLast,
+            );
+            const last = yield* code === 0 ? Effect.succeedNone : lastLine;
+            return report(`exited ${code}`, end, [...writes, ...Option.toArray(last).map((line) => `last stderr line: ${line}`)]);
         }),
     });
     const elapsed = Effect.map(DateTime.now, (now) => DateTime.distance(child.start, now));
@@ -164,8 +171,8 @@ const register = (on: On, options: PluginOptions) => {
                 const [engine, detached] = yield* Effect.all([Engine, DetachedProcesses]);
                 const [child, now] = yield* Effect.all([e.subagentType === engine.plugin.agents['run'] ? detached.find(e.agentId) : Effect.succeedNone, DateTime.now]);
                 yield* Option.match(child, { onNone: () => Effect.void, onSome: detached.stop });
-                const isCut = e.status === 'stopped' && e.text === '';
-                return yield* Option.match(child, { onSome: ({ name, pid, start }) => (isCut ? Effect.succeed({ text: `${name} stopped after ${Duration.format(DateTime.distance(start, now))}, pid ${pid}` }) : proceed(e)), onNone: () => proceed(e) });
+                const stopped = Option.filter(child, () => e.status === 'stopped' && e.text === '');
+                return yield* Option.match(stopped, { onNone: () => proceed(e), onSome: ({ name, pid, start }) => Effect.succeed({ text: `${name} stopped after ${Duration.format(DateTime.distance(start, now))}, pid ${pid}` }) });
             }),
         ),
     );

@@ -29,10 +29,10 @@ class ExternalCommand extends Data.Class<{ readonly label: string; readonly mode
             const following = Option.isNone(invocation.arguments.usage)
                 ? Option.flatMap(
                       Array.findFirstIndex(words, (word) => word.spells(...MODEL)),
-                      (at) => Array.get(words, at + 1),
+                      (index) => Array.get(words, index + 1),
                   )
                 : Option.none();
-            const fields = invocations.flatMap(({ writes, words: named }) => [...writes, ...named.map(Struct.get('field'))]);
+            const fields = invocations.flatMap(({ writes, words: commandWords }) => [...writes, ...commandWords.map(Struct.get('field'))]);
             return new ExternalCommand({
                 label: label === '' ? source : label,
                 model: Option.flatMap(
