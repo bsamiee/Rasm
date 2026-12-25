@@ -1,76 +1,125 @@
 # [EVENTS_TOOLS_AGENTS]
 
-Hooks, declared tools, and agent types share one `mount` call and one runtime. Template `templates/runner-tool.ts` holds a model-callable tool that starts the mod's own agent type and follows it to its report.
+Hooks, tools, commands, and agent types of one mod share one runtime. Template `templates/runner-tool.ts` holds a tool and a command that start the mod's own agent type and follow it to its report.
 
 ## [01]-[HOOKS]
 
-`hooks` maps an engine event to `(e, next) => Effect` over the mod's services, and `next(e)` runs the plugins beneath and the engine:
-- Keys with no hook register no `on()` line, so an unhooked event costs the engine nothing
-- `next({ ...e, field })` rewrites what the rest of the chain sees, and an answer without `next` answers for the chain
-- `tool.call` and `agent.register` hear the model's and other plugins' calls
-- Calls the mod raised itself pass by, so an `ask` inside a `tool.call` hook never reenters it
-- `ui.press`, `ui.input`, and `ui.select` route or audit every plugin's controls, and a mod's own controls run their element handlers without them
-- `classic.Stop`, `classic.SubagentStop`, `classic.Notification`, `classic.StopFailure`, and `classic.PostCompact` run mod hooks above the command hooks of settings files, so a mod's `next(e)` reaches them
-- Failing command hooks draw the engine's red hook line
-- `classic.Stop` and `classic.SubagentStop` hooks pass every later stop of a chain once `stop_hook_active`
-- Blocks already made for one agent and text pass on the second try
-- `turn.step`, the one streaming event, takes a `Channel` of the engine's chunks ending in the step's result
-- `next.reply({ answer, toolUses })` answers a step with no model request
-- Hook failures log `<event>[:<tool>] hook failed: throw|timeout[: <message>]` to the debug log and pass the event on
-- Escape-interrupted hooks settle with the abort reason and log `hook aborted` in place of `hook failed`
+`registerMod(on, options, mod)` registers what the `Mod` value declares, and `on(...)` adds each further hook with the engine's own types, `e` narrowed by its matcher:
 
-## [02]-[MODS]
+```ts
+on('tool.call', { tool: 'WebFetch' }, ($, e, next) => runHook($, mod, next, (proceed) => proceed({ ...e, url: e.url.replace('http:', 'https:') })));
+hookTurnStep(on, { agentId: /./v }, mod, (e, { proceed, reply }) => Effect.succeed(e.index === 0 ? proceed(e) : reply({ answer: 'done' })));
+```
 
-`mount(on, mod, ...mods)` from `@rasm/claude-harness/mount` takes one or more mods:
-- Tables chain in argument order, the first outermost, so each mod's `next(e)` reaches the next mod's hook before the engine
-- Layers merge into one runtime, and hooks, `turn.step` streams, tools, and agent types merge across mods
-- `render` and `band` belong to the first mod alone, and a later mod declaring either fails to type-check
+- `runHook` from `@rasm/claude-mods/hooks/run` runs an Effect over the mod's services, and an interrupted hook settles as the engine's abort
+- `hookTurnStep` from `@rasm/claude-mods/hooks/turn-step` hooks the model steps of a turn with a `Channel` of chunks ending in the step's result
+  - `proceed(e)` asks the model, and `reply({ answer, toolUses })` answers the step with no request
+- `streamHook` from `@rasm/claude-mods/hooks/stream` runs any other streamed event inside its `async function*` hook
+- `recordToolCalls(on, mod)` from `@rasm/claude-mods/hooks/record-tool-calls` keeps the `ToolCalls` of a mod's layer up to date
+- `superviseProcesses(on, mod)` from `@rasm/claude-mods/hooks/supervise-processes` ends the `DetachedProcesses` of a session with it, and those of sessions gone
+- `Engine.session.claimStop(e, reason)` is true once per reason in `classic.Stop` and `classic.SubagentStop` hooks, and false while a block runs
+- `classic.*` hooks of a mod run above the command hooks of settings files, so `proceed(e)` reaches those
 
-## [03]-[BUDGETS]
+[VALIDATOR]:
+- Event names are string literals at each `on(...)`: a loop or a table over names keeps the module from loading
+- `$` passes to a function declaration of the module or an import, as its direct argument, and nowhere else (no object, alias, method, or callback)
+- `on` passes to a declared function that returns nothing, and an `on(...)` value takes `.catch` alone
+- Hooks are inline functions or declarations at module level, and a `turn.step` hook is an inline `async function*`
+- One hook per event goes without a matcher, and a second one takes a matcher
+- `registerMod` registers its own hooks under matchers, so every event still has its unmatched hook for the mod
 
-Hooks run under engine budgets and inside one shared worker:
-- Each dispatch has 10 s of the hook's own time, and the clock stops while `next(e)` or an engine call is in flight
-- Bodies waiting on an Effect timer die at the 10 s budget, `tool.run` included
-- Bodies waiting on an engine call (a spawned child, an agent, an ask) run whole
-- Synchronous stretches past about 5 s wedge the worker, so long work is an engine call or a forked fiber
-- Runtimes build at the session's first hosted event and end at `session.end`, so layers hold no state that must outlive the session
-- `/clear` and `--resume` keep the runtime and its layers, emptying the running-turn set and stop blocks alone, so a layer resets its own session state in a `session.end` hook on `reason` `clear` or `resume`
-- Module variables start over on every reload of the mod, and state that must survive goes in the plugin store (`KeyValueStore`)
+[FAILURES]:
+- Failed hooks log `message="hook failed"` with the `event` and are skipped: the plugins beneath and the engine run in their place
+- Guards answer for their own failure, as `templates/ask.ts` does:
+  - `on(...).catch((_, e, proceed) => (proceed.called ? proceed(e) : { deny: '<reason>' }))`
+- Hooks hear calls of their own mod too, `next.origin.plugin` naming the caller, and the engine skips a hook its own call reaches again
+- Subagent events reach every hook, so a hook meant for the main loop checks `e.agentId === undefined`
 
-## [04]-[TOOLS]
+## [02]-[BUDGETS]
 
-`tools` declares model-callable tools as `{ input, description, isDeferred, run }` records:
-- JSON schemas derive from the `input` Effect `Schema`, and `run(input, e, next)` gets the decoded input and the call (`e.tool_use_id`, `e.agentId`)
-- Tools take the name `mcp__<plugin>__<key>` at registration, drawn as `<plugin> - <key> (MCP)`
-- `Engine.plugin.tools` maps each key to that name for rows and agents that read it
-- `isDeferred: false` puts the schema in the prompt's tool list, and absent it waits behind ToolSearch
-- Failed runs answer `{ deny: '<key>: <reason>' }` and log `message="tool failed"` with the `tool` key and cause
-- Registration runs as the runtime builds, and the hook matches the declared names alone, as an unmatched `tool.run` hook slows every tool
+Every hook has a budget of its own time per dispatch, which `next.budget` states (`ms`, `remainingMs`): 10 s, or 40 s in a build with no JIT:
+- Time inside `proceed(e)` and engine calls (a child process, an agent, an ask) leaves the clock standing
+- Effect timers alone (`Effect.sleep`, `Schedule`) run the clock, so a hook that polls ends at the budget
+- `Effect.timeout` around an engine call costs nothing while that call is in flight
+- `ui.render` hooks hold engine calls for 30 s in all, and `tool.call`, `tool.check`, and `tool.run` for 20 minutes
+- Asks, tool calls, agents, and the body of the mod's own tool stand outside the 20 minutes
+- Work that outlives its hook goes to `Engine.session.waitUntil(label, effect)`, which holds the session open until it ends and prints a failure
+- Synchronous stretches of seconds block every plugin's hooks, as one worker runs them all
+- `/clear` and `--resume` keep the runtime and its layers, so a service holding session facts resets in a `session.end` hook on those reasons
+- Module variables start over on every reload of the mod, and state that must survive goes in `Store`
+
+## [03]-[TOOLS]
+
+`toolkit` takes an Effect `Toolkit`, its handlers bound by `toolkit.toLayer` in the mod's `layer`:
+
+```ts
+const toolkit = Toolkit.make(
+    Tool.make('count_lines', { description: 'Counts the lines of a file', parameters: Schema.Struct({ path: Schema.String }), success: Schema.Int, failure: Schema.String, dependencies: [FileSystem.FileSystem] })
+        .annotate(Tool.Readonly, true)
+        .annotate(Tool.DeferLoading, false),
+);
+const layer = toolkit.toLayer({
+    count_lines: ({ path }) => FileSystem.FileSystem.use((fs) => fs.readFileString(path)).pipe(Effect.mapBoth({ onSuccess: (text) => text.split('\n').length, onFailure: ({ message }) => message })),
+});
+```
+
+- Tools take the name `mcp__<plugin>__<key>` at registration, drawn as `<plugin> - <key> (MCP)`, and `Engine.plugin.tools` maps each key to it
+- `parameters` is the schema the model reads, and arguments outside it deny the call before the handler runs
+- `failure: Schema.String` is the text of the refusal the model reads, and any other failure denies with its message and logs `message="tool failed"`
+- `Tool.DeferLoading` `false` puts the schema in the prompt's tool list, and without it the tool waits behind ToolSearch
+- `Tool.Readonly`, `Tool.Destructive`, and `Tool.Title` reach the engine's permission and drawing, and `Tool.Meta` holds any other field of its spec
+- `CurrentToolCall` from `@rasm/claude-mods/session/current-tool-call`, listed in `dependencies`, holds the call's `tool_use_id` and `agentId`
+- `CurrentToolCall.extend({ context, isEnd })` adds text after the result, and `isEnd` ends the turn on it
+- Auto mode judges a mod's own tool like any other, so a `tool.check` hook answers `{ decision: 'allow' }` for it, or the call reads `Not run`
+
+## [04]-[COMMANDS]
+
+`commands` declares slash commands, each the engine's spec less `name`, and a hook answers each by name:
+
+```ts
+on('command.run', { command: 'survey' }, ($, e, next) => runHook($, mod, next, () => Effect.map(survey(e.args), (agent) => ({ text: `started agent ${agent}`, isTextDisplayOnly: true }))));
+```
+
+- `aliases` run the same hook, `e.command` holding the declared name and `e.args` the rest as typed
+- `isTextDisplayOnly: true` keeps the text from the model, and `context` beside it is what the model reads
+- Commands work headless (`claude -p '/<command>'`) with no model request, which drives a mod from a script
 
 ## [05]-[AGENTS]
 
-`agents` declares agent types, each the engine's agent definition less `name` plus `isOffered`:
+`agents` declares agent types, each the engine's agent definition less `name`, plus `isOffered`:
 - Type names read `<plugin>:<key>`, held in `Engine.plugin.agents`
 - `isOffered: false` hides the type from the model's agent listing while the mod's own start still runs it
-- `Engine.callTool({ tool: 'Agent', input: { subagent_type, description, prompt } })` starts a background agent, answering `result.agentId` at once
-- Engines tell the calling loop when the agent ends, and an `agent.report` hook reads its `status` and `text`
-- Auto mode judges a mod's own tool and `Agent` call like the model's, so a `tool.check` hook allows them, or the call reads `Not run`
-- Subagent events reach every hook, the mod's included, so a hook that starts an agent on an event the agent also raises checks `e.agentId`
+
+| [INDEX] | [CALL]                                                           | [ANSWERS]                      | [CALLING_LOOP] |
+| :-----: | :--------------------------------------------------------------- | :----------------------------- | :------------- |
+|  [01]   | `Engine.agent.launch({ subagent_type, description, prompt, agentId })` | Agent id, once it runs         | Hears its end  |
+|  [02]   | `Engine.agent.run({ subagentType, description, prompt })`              | `answer` and `reason`, at end  | Hears nothing  |
+|  [03]   | `Engine.agent.spawn({ subagentType, description, prompt })`            | `agentId` and `model`, at once | Hears nothing  |
+
+- `Engine.agent.launch` takes the key of a declared type, and `agentId` names the loop that hears the end
+- `agent.report` hooks read `status` and `text` of an ended agent, and `{ consumed }` keeps the report from its loop
+- `tool.check` allows the mod's own `Agent` call by `next.origin.plugin`, as `templates/runner-tool.ts` does
 
 ## [06]-[SERVICES]
 
-Every layer and handler reads the library's services and the platform services built on the engine:
-- `Engine` from `@rasm/claude-harness/session/engine`: `deliver`, `invalidate`, `callTool`, `compile`, `isRunning`, `turns`, and `Engine.Delivery`
-- `Engine.cwd`, `root`, and `id` read the session, and `plugin` holds `name`, `root`, `tools`, and `agents`
-- `Engine.agents` keys the session's live agents by id, `limits` reads agent bounds, `messages(agent)` a conversation, `repo` the repository
-- `Ui` from `@rasm/claude-harness/session/ui`: `draft`, `panes`, `placed`, `theme`, `ask`, `focus`, `scroll`, `Ui.Answer`, and `Ui.paint`
-- Provide `Ledger` from `@rasm/claude-harness/session/ledger` with `Layer.effect(Ledger, Ledger.make)`
-- `ledger.track(e, next(e))` records each call in `ledger.uses`
-  - Call's tool, agent, Bash command, times, commit, and file changes
-  - Programs a Bash command ran, when the mod's layer holds `Bash`
-  - A Bash call moved to the background keeps `end` empty and holds `background` (`task`, `byUser`)
-- `ledger.settle(e)` in a `prompt.submit` hook ends a backgrounded call when its task notification arrives
-- `FileSystem`, `Path`, `ChildProcessSpawner`, `KeyValueStore`, `ConfigProvider`: Effect platform services over the engine with child `pid`, `stdin`
-- Provide `Bash` from `@rasm/claude-harness/session/bash` with `Layer.effect(Bash, Bash.make())`
-- `bash.shell(agent)` offers `read` and `exec` using the agent's shell, environment, and working directory, and each child handle holds its pid
-- `exec` needs the plugin's `hooks/main.wasm`
+Every layer and hook reads the library's services and Effect's platform services over the engine:
+
+| [INDEX] | [SERVICE]             | [HOLDS]                                                                                              |
+| :-----: | :-------------------- | :--------------------------------------------------------------------------------------------------- |
+|  [01]   | `Engine`              | Calls of `$` under its own nouns: `session`, `turn`, `agent`, `tool`, `model`, `settings`, `mcp`, `vcs` |
+|  [02]   | `Ui`                  | `draft`, `panes`, `placed`, `theme`, `band`, `toast`, `notify`, `ask`, `invalidate`, `Ui.paint` |
+|  [03]   | `Store`               | `get`, `set`, `update`, `lock`, `remove`, `keys`: values by schema, kept across sessions             |
+|  [04]   | `FileSystem`, `Path`  | Files of the session's machine                                                                       |
+|  [05]   | `ChildProcessSpawner` | Children with `pid`, `stdin`, and streamed output                                                    |
+|  [06]   | `HttpClient`          | Requests through the engine                                                                          |
+|  [07]   | `ConfigProvider`      | Variables the engine gives a hook, then the plugin's options                                         |
+
+Services a mod adds to its `layer`, each from `@rasm/claude-mods/session/<file>`:
+- `ToolCalls.layer` (`tool-calls`) records tool calls once `recordToolCalls(on, mod)` runs in `register`
+  - `records` holds each call's tool, agent, Bash command, times, commit, and file changes
+  - Bash calls moved to the background keep `end` empty and hold `background` (`task`, `byUser`) until their notice arrives
+- `Bash.layer` (`bash`) runs commands as an agent's shell does: `shell(agentId)` offers `parse`, `command`, and `exec`
+  - Beside `ToolCalls.layer` it adds the programs and file changes of each Bash command to its record
+  - Plugins using it hold the parser at `hooks/main.wasm`, which the library's Vite plugin copies in
+- `DetachedProcesses.layer` (`detached-processes`) runs programs that outlive a reload: `start`, `find`, `claim`, `wait`, `kill`, `stop`
+- `EngineLanguageModel.layer(options)` (`language-model`) is Effect's `LanguageModel` over the session: a named `model`, or a fork of the conversation

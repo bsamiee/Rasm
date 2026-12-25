@@ -43,10 +43,23 @@ function same(left, right) {
 
 /** @type {import('claude-code').Register} */
 function register(on) {
-    return [
-        ...['ui.render', 'ui.press', 'ui.input', 'ui.select'].map((event) => on(event, { plugin: '*' }, observed)),
-        ...['ui.toast', 'ui.status', 'ui.notice', 'ui.notify', 'ui.offer', 'ui.open', 'ui.close', 'ui.place', 'theme.set', 'audio.play', 'audio.speak', 'session.append', 'prompt.context'].map((event) => on(event, observed)),
-    ];
+    on('ui.render', { plugin: '*' }, observed);
+    on('ui.press', { plugin: '*' }, observed);
+    on('ui.input', { plugin: '*' }, observed);
+    on('ui.select', { plugin: '*' }, observed);
+    on('ui.toast', observed);
+    on('ui.status', observed);
+    on('ui.notice', observed);
+    on('ui.notify', observed);
+    on('ui.offer', observed);
+    on('ui.open', observed);
+    on('ui.close', observed);
+    on('ui.place', observed);
+    on('theme.set', observed);
+    on('audio.play', observed);
+    on('audio.speak', observed);
+    on('session.append', observed);
+    on('prompt.context', observed);
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
