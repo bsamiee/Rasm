@@ -15,15 +15,12 @@ import { Value } from '#/ast/value';
 class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly ChildNode[]; readonly revision: number }> {
     static readonly #read = new WeakMap<Root, Stylesheet>();
 
-    readonly rules = this.nodes.filter((node) => node.type === 'rule');
+    readonly rules = this.nodes.filter(Nodes.isRule);
     readonly keyframes = this.nodes.filter(Nodes.isKeyframes);
     readonly #frames = Map.groupBy(this.keyframes, ({ params }) => params.trim().toLowerCase());
-    readonly declarations = this.nodes.filter((node) => node.type === 'decl');
+    readonly declarations = this.nodes.filter(Nodes.isDeclaration);
     readonly properties = Map.groupBy(this.declarations, Nodes.property);
-    readonly #atRules = Map.groupBy(
-        this.nodes.filter((node) => node.type === 'atrule'),
-        ({ name }) => name.toLowerCase(),
-    );
+    readonly #atRules = Map.groupBy(this.nodes.filter(Nodes.isAtRule), ({ name }) => name.toLowerCase());
     readonly isShadow = this.rules.some((rule) => rule.selector.includes(':') && Selector.of(rule).has(':host', ':host-context', '::slotted'));
 
     static of(root: Root, result?: Pick<PostcssResult['stylelint'], 'fixersData' | 'rangesOfComputedEditInfos'>): Stylesheet {
@@ -37,7 +34,7 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
     // --- [INDEX]
 
     static readonly #calls = Function.memoize(({ nodes }: Stylesheet) => {
-        const values = nodes.flatMap((node) => ((node.type === 'decl' && node.value.includes('(')) || (node.type === 'atrule' && node.params.includes('(')) ? [Value.of(node)] : []));
+        const values = nodes.flatMap((node) => ((Nodes.isDeclaration(node) && node.value.includes('(')) || (Nodes.isAtRule(node) && node.params.includes('(')) ? [Value.of(node)] : []));
         return Map.groupBy(
             values.flatMap((value) => value.calls.map((call) => ({ value, call }))),
             ({ call }) => Value.callee(call),
@@ -48,8 +45,8 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
         sheet.at('function').flatMap((node) => {
             const signature = parseFromTokens(Value.tokens(Value.of(node).nodes));
             const parameters = new Set(signature === false ? [] : signature.parameters.map((parameter) => parameter.getName()));
-            const body = Nodes.descendants(node).filter((child) => child.type === 'decl');
-            return signature === false ? [] : [{ node, signature, name: signature.getName(), parameters, locals: parameters.union(new Set(body.filter(Nodes.isCustom).map(Nodes.property))), body }];
+            const body = Nodes.nestedDeclarations(node);
+            return signature === false ? [] : [{ node, signature, name: signature.getName(), parameters, locals: parameters.union(new Set(body.filter(Nodes.isCustom).map(Nodes.property))), body, results: body.filter((decl) => Nodes.property(decl) === 'result') }];
         }),
     );
 
@@ -84,10 +81,7 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
 
     frames(decl: Declaration): readonly Declaration[] {
         const names = /^animation(?:-name)?$/v.test(Nodes.property(decl)) ? Value.of(decl).idents : [];
-        return [...names]
-            .flatMap((name) => this.#frames.get(name) ?? [])
-            .flatMap(Nodes.descendants)
-            .filter((node) => node.type === 'decl');
+        return [...names].flatMap((name) => this.#frames.get(name) ?? []).flatMap(Nodes.nestedDeclarations);
     }
 
     // --- [MEDIA]
@@ -110,7 +104,7 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
 
     get mediaFeatures() {
         const preludes = this.at('import', 'custom-media', 'media').map((node) => ({ value: Value.of(node), features: Stylesheet.#features(Value.of(node)) }));
-        const calls = this.calls('media').flatMap(({ value, call }) => (value.node.type === 'decl' ? [{ value, features: Value.features(Value.media(call)) }] : []));
+        const calls = this.calls('media').flatMap(({ value, call }) => (Nodes.isDeclaration(value.node) ? [{ value, features: Value.features(Value.media(call)) }] : []));
         return [...preludes, ...calls].flatMap(({ value, features }) => features.map((feature) => ({ value, feature })));
     }
 
@@ -124,12 +118,12 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
     }
 
     static transitions(declarations: readonly Declaration[]) {
-        const written = (property: string): readonly Value[] => Array.fromNullishOr(Nodes.winner(declarations, 'transition', property)).map(Value.of);
-        const behaviors = written('transition-behavior').flatMap(({ nodes }) => Value.split(nodes, isTokenComma));
-        return written('transition-property').flatMap((value) =>
+        const readValues = (property: string): readonly Value[] => Array.fromNullishOr(Nodes.winner(declarations, 'transition', property)).map(Value.of);
+        const behaviors = readValues('transition-behavior').flatMap(({ nodes }) => Value.split(nodes, isTokenComma));
+        return readValues('transition-property').flatMap((value) =>
             Stylesheet.#slots(value, value.nodes).map(({ tokens, slot }) => {
                 const behavior = behaviors[slot % behaviors.length] ?? [];
-                return { value, tokens, isDiscrete: behavior.some((token) => Value.isIdent('allow-discrete', 'inherit', 'revert', 'revert-layer')(token) || Value.isCall('attr', 'env', 'if', 'var')(token) || Value.isCustomCall(token)) };
+                return { value, tokens, isDiscrete: behavior.some((token) => Value.isIdent('allow-discrete', 'inherit', 'revert', 'revert-layer')(token) || Value.isSubstitution(token)) };
             }),
         );
     }

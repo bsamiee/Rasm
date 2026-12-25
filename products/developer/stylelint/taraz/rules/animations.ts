@@ -22,17 +22,18 @@ const LAYOUT = [
 ];
 const TRANSFORMS = /^(?:offset(?:-.+)?|perspective(?:-origin)?|rotate|scale|transform(?:-origin)?|translate)$/v;
 const MARKS = new Set(['circle', 'ellipse', 'foreignobject', 'g', 'image', 'line', 'path', 'polygon', 'polyline', 'rect', 'text', 'textpath', 'tspan', 'use']);
+const DISCRETE = new Set(['content-visibility', 'display', 'overlay']);
 const TIMINGS = new Set(['allow-discrete', 'ease', 'ease-in', 'ease-in-out', 'ease-out', 'linear', 'normal', 'step-end', 'step-start']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isMark = (sheet: Stylesheet, rule: Rule): boolean => Selector.of(rule).subjects?.isSubsetOf(MARKS) === true || sheet.related(rule).element.some((entry) => Nodes.declarations(entry).some((decl) => GEOMETRY.test(Nodes.property(decl))));
 
-const animated = (parts: readonly ComponentValue[]) => {
-    const named = parts.find((part) => Value.ident(part) !== undefined && !TIMINGS.has(Value.ident(part) ?? ''));
+const readAnimatedProperties = (parts: readonly ComponentValue[]) => {
+    const propertyPart = parts.find((part) => Value.ident(part) !== undefined && !TIMINGS.has(Value.ident(part) ?? ''));
     const [duration] = parts.flatMap((part) => Value.token(part, isTokenDimension)?.[4].value ?? []);
-    const isOpen = named === undefined && parts.some((part) => Value.isCall('attr', 'env', 'if', 'var')(part) || Value.isCustomCall(part));
-    return duration === 0 || isOpen ? [] : [named ?? parts[0]].flatMap((part) => (part === undefined ? [] : [{ part, property: Value.ident(named) ?? 'all' }]));
+    const isOpen = propertyPart === undefined && parts.some(Value.isSubstitution);
+    return duration === 0 || isOpen ? [] : [propertyPart ?? parts[0]].flatMap((part) => (part === undefined ? [] : [{ part, property: Value.ident(propertyPart) ?? 'all' }]));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -41,16 +42,16 @@ const animations = [
     defineRule('no-discrete-starting-style', {
         messages: { rejected: (property: string) => `The transition of "${property}" lacks allow-discrete, so the element shows or hides at once and this @starting-style never plays` },
         options: {},
-        check: ({ sheet, found }) =>
+        check: ({ sheet, report }) =>
             sheet.at('starting-style').flatMap((atRule) => {
                 const [owner] = Nodes.rules(atRule);
-                const targets = owner === undefined ? (atRule.nodes ?? []).filter((child) => child.type === 'rule') : [owner];
+                const targets = owner === undefined ? (atRule.nodes ?? []).filter(Nodes.isRule) : [owner];
                 const element = new Set(targets.flatMap((rule) => sheet.related(rule).element));
                 return Stylesheet.transitions([...element].flatMap(Nodes.declarations))
                     .flatMap(({ tokens, isDiscrete }) => (isDiscrete ? [] : tokens.flatMap((token) => Value.ident(token) ?? [])))
-                    .filter((name) => name === 'display' || name === 'overlay' || name === 'content-visibility')
+                    .filter((name) => DISCRETE.has(name))
                     .slice(0, 1)
-                    .map((name) => found('rejected', atRule, name));
+                    .map((name) => report('rejected', atRule, name));
             }),
     }),
 
@@ -61,16 +62,16 @@ const animations = [
             every: 'This transition animates every property that changes, layout included. Name the properties it animates',
         },
         options: {},
-        check: ({ sheet, found }) => {
+        check: ({ sheet, report }) => {
             const transitions = sheet.transitions.flatMap(({ value, tokens }) => {
                 const [owner] = Nodes.rules(value.node);
-                return animated(tokens).map(({ part, property }) => ({ site: value.on(part), property, isShape: owner !== undefined && isMark(sheet, owner) }));
+                return readAnimatedProperties(tokens).map(({ part, property }) => ({ site: value.on(part), property, isShape: owner !== undefined && isMark(sheet, owner) }));
             });
-            const shapes = new Set(sheet.declared('animation', 'animation-name').flatMap((decl) => (decl.parent?.type === 'rule' && isMark(sheet, decl.parent) ? sheet.frames(decl) : [])));
-            const frames = sheet.keyframes.flatMap(Nodes.descendants).flatMap((node) => (node.type === 'decl' ? [{ site: node, property: Nodes.property(node), isShape: shapes.has(node) }] : []));
+            const shapes = new Set(sheet.declared('animation', 'animation-name').flatMap((decl) => (Nodes.isRule(decl.parent) && isMark(sheet, decl.parent) ? sheet.frames(decl) : [])));
+            const frames = sheet.keyframes.flatMap(Nodes.nestedDeclarations).map((decl) => ({ site: decl, property: Nodes.property(decl), isShape: shapes.has(decl) }));
             return [...transitions, ...frames].flatMap(({ site, property, isShape }) => {
                 const isLayout = LAYOUT.some((pattern) => pattern.test(property)) || (isShape && TRANSFORMS.test(property));
-                return [...(property === 'all' ? [found('every', site)] : []), ...(isLayout ? [found(isShape || GEOMETRY.test(property) ? 'mark' : 'box', site, property)] : [])];
+                return [...(property === 'all' ? [report('every', site)] : []), ...(isLayout ? [report(isShape || GEOMETRY.test(property) ? 'mark' : 'box', site, property)] : [])];
             });
         },
     }),

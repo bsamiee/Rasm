@@ -25,7 +25,7 @@ const defineRule = <const M extends RuleMessages, F extends Record.ReadonlyRecor
         readonly primary?: P;
         readonly options: F;
         readonly check: (scope: {
-            readonly found: <K extends keyof M>(message: K, site: Node | Site, ...args: M[K] extends (...args: infer A extends NonNullable<Problem['messageArgs']>) => string ? A : []) => Finding;
+            readonly report: <K extends keyof M>(message: K, site: Node | Site, ...args: M[K] extends (...args: infer A extends NonNullable<Problem['messageArgs']>) => string ? A : []) => Finding;
             readonly result: PostcssResult;
             readonly sheet: Stylesheet;
             readonly sheets: readonly Stylesheet[];
@@ -45,17 +45,17 @@ const defineRule = <const M extends RuleMessages, F extends Record.ReadonlyRecor
             (actual: unknown, secondary: unknown) => {
                 const primary: Result.Result<P['Type'] | true, Schema.SchemaError> = decodePrimary(actual);
                 const options = decodeOptions(Predicate.isObject(secondary) ? Struct.omit(secondary, HOST_OPTIONS) : (secondary ?? {}));
-                const refused = Array.getFailures([primary, options]).map(({ message }) => ({ actual: message.replaceAll(/\s+/gv, ' '), possible: () => false }));
+                const invalidOptions = Array.getFailures([primary, options]).map(({ message }) => ({ actual: message.replaceAll(/\s+/gv, ' '), possible: () => false }));
                 return (root: Root, result: PostcssResult) => {
                     const { referenceRoots } = result.stylelint;
-                    const isValid = stylelint.utils.validateOptions(result, ruleName, ...refused);
+                    const isValid = stylelint.utils.validateOptions(result, ruleName, ...invalidOptions);
                     const lexer = Option.liftPredicate(result.stylelint.lexer, (value): value is Lexer => isValid && Predicate.hasProperty(value, 'matchType'));
                     const sheet = Stylesheet.of(root, result.stylelint);
                     Option.toArray(Option.all({ primary: Result.getSuccess(primary), options: Result.getSuccess(options), lexer }))
                         .flatMap((configured) => [
                             ...spec.check({
                                 ...configured,
-                                found: (message, site, ...args) => ({ message: messages[message], messageArgs: args, ...('type' in site ? { node: site } : site) }),
+                                report: (message, site, ...args) => ({ message: messages[message], messageArgs: args, ...('type' in site ? { node: site } : site) }),
                                 result,
                                 sheet,
                                 get sheets() {

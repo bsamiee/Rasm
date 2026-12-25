@@ -7,17 +7,28 @@ type Styled = AtRule | Declaration | Rule;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isType =
+    <T extends AnyNode['type']>(type: T) =>
+    (node: AnyNode | undefined): node is Extract<AnyNode, { type: T }> =>
+        node?.type === type;
+
+const isAtRule = isType('atrule');
 const isAt =
     (...names: readonly string[]) =>
     (node: AnyNode): node is AtRule =>
-        node.type === 'atrule' && names.includes(node.name.toLowerCase());
+        isAtRule(node) && names.includes(node.name.toLowerCase());
 
 const Nodes = {
     // --- [KINDS]
 
     isAt,
+    isAtRule,
+    isComment: isType('comment'),
+    isDeclaration: isType('decl'),
+    isRoot: isType('root'),
+    isRule: isType('rule'),
     isConditional: isAt('container', 'media', 'starting-style', 'supports'),
-    isKeyframes: (node: AnyNode): node is AtRule => node.type === 'atrule' && /^(?:-[a-z]+-)?keyframes$/iv.test(node.name),
+    isKeyframes: (node: AnyNode): node is AtRule => isAtRule(node) && /^(?:-[a-z]+-)?keyframes$/iv.test(node.name),
     offset: ({ source }: AnyNode): number => source?.start?.offset ?? 0,
     unescape: (name: string): string => {
         const [token] = name.includes('\\') ? tokenize({ css: name }) : [];
@@ -27,14 +38,15 @@ const Nodes = {
     // --- [CONTENTS]
 
     descendants: ({ nodes = [] }: Container): readonly ChildNode[] => nodes.flatMap((child) => ('nodes' in child ? [child, ...Nodes.descendants(child)] : [child])),
-    declarations: ({ nodes = [] }: Container): readonly Declaration[] => nodes.filter((child) => child.type === 'decl'),
-    isFlat: ({ nodes = [] }: Container): boolean => nodes.every(({ type }) => type === 'decl' || type === 'comment'),
+    nestedDeclarations: (container: Container): readonly Declaration[] => Nodes.descendants(container).filter(Nodes.isDeclaration),
+    declarations: ({ nodes = [] }: Container): readonly Declaration[] => nodes.filter(Nodes.isDeclaration),
+    isFlat: ({ nodes = [] }: Container): boolean => nodes.every((child) => Nodes.isDeclaration(child) || Nodes.isComment(child)),
 
     // --- [ANCESTRY]
 
     ancestors: ({ parent }: Styled | Root): readonly (AtRule | Root | Rule)[] => (parent === undefined || parent.type === 'document' ? [] : [parent, ...Nodes.ancestors(parent)]),
-    rules: (node: Styled): readonly Rule[] => Nodes.ancestors(node).filter((ancestor) => ancestor.type === 'rule'),
-    guards: (node: Styled): readonly AtRule[] => Nodes.ancestors(node).filter((ancestor) => ancestor.type === 'atrule'),
+    rules: (node: Styled): readonly Rule[] => Nodes.ancestors(node).filter(Nodes.isRule),
+    guards: (node: Styled): readonly AtRule[] => Nodes.ancestors(node).filter(Nodes.isAtRule),
     isGuarded: (guards: readonly AtRule[], by: AtRule): boolean => guards.some((guard) => guard === by || (Nodes.isConditional(by) && guard.name.toLowerCase() === by.name.toLowerCase() && guard.params === by.params)),
     covers: (outer: Styled, inner: Styled): boolean => {
         const wide = Nodes.guards(outer);
