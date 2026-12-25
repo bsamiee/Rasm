@@ -181,7 +181,7 @@ Each check compiles the files one project owns under each runtime listing them:
 - Runs with `shareTools` start as many cases at once as Vitest has workers, across all their files
 
 [ADOBE]:
-- `@rasm/testing-adobe/contracts/<application>` holds cases for the double (`onDouble`), and `tests/e2e/atelier` runs them in the app (`inApplication`)
+- `@rasm/testing-adobe/contracts/<application>` holds cases for doubles (`onDouble`), and `tests/e2e/atelier` runs them in the app (`inApplication`)
 
 [BENCHMARKS]:
 - `@rasm/nx-vitest` infers `bench` where `*.bench.ts` files match and runs benchmarks serially without task caching
