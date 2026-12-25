@@ -1,5 +1,5 @@
 internal import ImagingLayout
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -51,5 +51,24 @@ struct TextureUpload {
 
     private static func fits(_ origin: Int, _ length: Int, limit: Int, block: Int) -> Bool {
         origin >= 0 && length > 0 && length <= limit && origin <= limit - length && origin.isMultiple(of: block) && (length.isMultiple(of: block) || origin == limit - length)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Pass {
+    public static func upload(
+        _ bytes: RawSpan, bytesPerRow: Int, to target: any MTLTexture, region: MTLRegion? = nil, slice: Int = 0, level: Int = 0, options: MTLBlitOption = []
+    ) throws(RenderingError) -> Self {
+        let region = region ?? MTLRegionMake3D(0, 0, 0, max(1, target.width >> level), max(1, target.height >> level), max(1, target.depth >> level))
+        let device = target.device
+        let upload = try TextureUpload(device: device, destination: target, region: region, slice: slice, level: level, options: options, bytesPerRow: bytesPerRow, byteCount: bytes.byteCount)
+        let staging = try device.buffer(copying: Span<UInt8>(viewing: bytes.extracting(first: upload.requiredBytes)), label: "Upload")
+        let bytesPerImage = upload.bytesPerImage
+        return .encode(label: "Upload", reads: [staging], writes: [target], stages: .blit) { scope in
+            scope.encoder.copy(
+                sourceBuffer: staging, sourceOffset: 0, sourceBytesPerRow: bytesPerRow, sourceBytesPerImage: bytesPerImage, sourceSize: region.size, destinationTexture: target,
+                destinationSlice: slice, destinationLevel: level, destinationOrigin: region.origin, options: options)
+        }
     }
 }

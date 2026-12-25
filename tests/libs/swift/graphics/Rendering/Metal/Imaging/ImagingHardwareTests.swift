@@ -93,9 +93,7 @@ internal import Testing
         let scene = topBand.composited(over: bottomBand)
 
         try await queue.render(scene, to: privateTarget, bounds: CGRect(x: 0, y: 0, width: 16, height: 16), role: .working)
-        _ = try await queue.submitMetal4(label: "CopyPrivateToShared") { graph throws(RenderingError) in
-            try graph.computePass(label: "BlitCopy") { pass throws(RenderingError) in pass.copy(from: privateTarget, to: sharedReadback) }
-        }
+        _ = try await queue.ring.submit { graph throws(RenderingError) in try graph.encode(.copy(from: privateTarget, to: sharedReadback)) }.completion()
 
         let top = try sharedReadback.raster(.rgba16)[2, 2]
         let bottom = try sharedReadback.raster(.rgba16)[2, 13]
@@ -116,7 +114,8 @@ internal import Testing
         let rgba8Target = try device.output(.rgba8, 16, 16)
         let bytesPerRow = rgba8Target.width * MemoryLayout.size(ofValue: pixel)
         let region = MTLRegionMake2D(0, 0, rgba8Target.width, rgba8Target.height)
-        let uploadTicket = try await queue.stageTile(bytes: stagingPixels.span.bytes, bytesPerRow: bytesPerRow, region: region, to: rgba8Target)
+        let upload = try Pass.upload(stagingPixels.span.bytes, bytesPerRow: bytesPerRow, to: rgba8Target)
+        let uploadTicket = try await queue.ring.submit { graph throws(RenderingError) in try graph.encode(upload) }
         let resolvedSpace = try queue.colorContract.colorSpace(for: .working)
         let workingSpace = try #require(resolvedSpace)
         let uploaded = try #require(CIImage(mtlTexture: rgba8Target, options: [.colorSpace: workingSpace]))
@@ -128,15 +127,12 @@ internal import Testing
         let producer = try #require(queue.classicQueue.makeCommandBuffer())
         producer.encodeSignalEvent(relayEvent, value: 1)
         producer.commit()
-        _ = try await queue.submitMetal4(label: "QueueEventRelay", waitingFor: [QueueEventWait(event: relayEvent, value: 1)], signaling: [QueueEventSignal(event: relayEvent, value: 2)]) { _ in }
+        _ = try await queue.ring.submit(waitingFor: [QueueEventWait(event: relayEvent, value: 1)], signaling: [QueueEventSignal(event: relayEvent, value: 2)]) { _ in }.completion()
         expectNoDifference(relayEvent.signaledValue, 2)
 
         expectNoDifference(try rgba8Target.raster(.rgba8).values, stagingPixels)
         let shifted = MTLRegionMake2D(1, 0, region.size.width, region.size.height)
-        await #expect(throws: RenderingError.self) { _ = try await queue.stageTile(bytes: stagingPixels.span.bytes, bytesPerRow: bytesPerRow, region: shifted, to: rgba8Target) }
-        await #expect(throws: RenderingError.self) {
-            _ = try await queue.stageTile(bytes: stagingPixels.span.bytes.extracting(droppingLast: 1), bytesPerRow: bytesPerRow, region: region, to: rgba8Target)
-        }
+        #expect(throws: RenderingError.self) { _ = try Pass.upload(stagingPixels.span.bytes, bytesPerRow: bytesPerRow, to: rgba8Target, region: shifted) }
     }
 
     @Test func createsCVPixelBufferMetalTexturesAndFlushesUnderMemoryPressure() async throws {
@@ -171,7 +167,6 @@ internal import Testing
 
     @Test func stagesPaddedRowsAtAnOffsetWithoutTouchingAdjacentTexels() async throws {
         let device = try GPU.current.device
-        let queue = try ImagingQueue(device: device, depth: .double)
         let untouched = SIMD4<UInt8>(1, 2, 3, 255)
         let padding = SIMD4<UInt8>(255, 255, 255, 255)
         let target = try device.texture(.rgba8, 7, 5) { _, _ in untouched }
@@ -183,16 +178,17 @@ internal import Testing
         let bytesPerRow = paddedRow.count * MemoryLayout.size(ofValue: padding)
         let availableBytes = source.span.bytes.byteCount
 
-        await #expect(throws: RenderingError.unmet(.capacity(availableBytes, limit: availableBytes - 1))) {
-            _ = try await queue.stageTile(bytes: source.span.bytes.extracting(droppingLast: 1), bytesPerRow: bytesPerRow, region: region, to: target)
+        #expect(throws: RenderingError.unmet(.capacity(availableBytes, limit: availableBytes - 1))) {
+            _ = try Pass.upload(source.span.bytes.extracting(droppingLast: 1), bytesPerRow: bytesPerRow, to: target, region: region)
         }
-        _ = try await queue.stageTile(bytes: source.span.bytes, bytesPerRow: bytesPerRow, region: region, to: target)
+        let copied = try device.output(.rgba8, target.width, target.height)
+        _ = try await Renderer.shared(for: device).run([.upload(source.span.bytes, bytesPerRow: bytesPerRow, to: target, region: region), .copy(from: target, to: copied)])
 
         let untouchedRow = Array(repeating: untouched, count: target.width)
         let left = Array(repeating: untouched, count: region.origin.x)
         let right = Array(repeating: untouched, count: target.width - region.origin.x - region.size.width)
         let expected = [untouchedRow, left + firstRow + right, left + secondRow + right, untouchedRow, untouchedRow]
-        expectNoDifference(try target.raster(.rgba8).values, expected.flatMap(\.self))
+        expectNoDifference(try copied.raster(.rgba8).values, expected.flatMap(\.self))
     }
 
     @Test func buildsLanczosPyramidAndFitsEditsToCacheLimit() async throws {
@@ -207,7 +203,7 @@ internal import Testing
         expectNoDifference(pyramid.map(\.height), [5, 2, 1, 1])
         let last = try #require(pyramid.last)
         let readback = try queue.makeTexture(width: last.width, height: last.height, storageMode: .shared)
-        _ = try await queue.submitMetal4(label: #function) { graph throws(RenderingError) in try graph.encode(.copy(from: last, to: readback)) }
+        _ = try await queue.ring.submit { graph throws(RenderingError) in try graph.encode(.copy(from: last, to: readback)) }.completion()
         let color = try readback.raster(.rgba16)[0, 0]
         #expect(color.indices.allSatisfy { abs(color[$0] - 1) < 0.002 })
 

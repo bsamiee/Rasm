@@ -281,39 +281,6 @@ public final class ImagingQueue: Sendable {
         }
     }
 
-    // --- [SUBMISSION]
-
-    public func submitMetal4(
-        label: String? = nil, after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], encode: (inout PassGraph) throws(RenderingError) -> Void
-    ) async throws(RenderingError) -> GPUSubmission {
-        let submission = try await ring.submit(label: label, after: producers, waitingFor: waitingFor, signaling: signaling, encode: encode)
-        _ = try await ring.awaitCompletion(submission)
-        return submission
-    }
-
-    public func stageTile(
-        bytes: RawSpan, bytesPerRow: Int, region: MTLRegion, to destinationTexture: any MTLTexture, slice: Int = 0, level: Int = 0, options: MTLBlitOption = [], label: String? = nil
-    ) async throws(RenderingError) -> GPUSubmission {
-        let upload = try TextureUpload(
-            device: device, destination: destinationTexture, region: region, slice: slice, level: level, options: options, bytesPerRow: bytesPerRow, byteCount: bytes.byteCount)
-        let submission = try await ring.submit(label: label ?? "Imaging.StageTile") { graph throws(RenderingError) in
-            let payload = bytes.extracting(first: upload.requiredBytes)
-            let staging: ScratchSlice =
-                switch upload.block.bytes.nonzeroBitCount {
-                case 1: try graph.scratch.allocate(bytes: payload, alignment: upload.block.bytes)
-                default: try ScratchSlice(buffer: device.buffer(copying: Span<UInt8>(viewing: payload)), offset: 0, byteCount: payload.byteCount)
-                }
-            let usages = [PassResourceUsage(resource: staging.buffer, access: .read(stages: .blit)), PassResourceUsage(resource: destinationTexture, access: .write(stages: .blit))]
-            try graph.computePass(label: "StageTileCopy", usages: usages) { pass in
-                pass.encoder.copy(
-                    sourceBuffer: staging.buffer, sourceOffset: staging.offset, sourceBytesPerRow: bytesPerRow, sourceBytesPerImage: upload.bytesPerImage, sourceSize: region.size,
-                    destinationTexture: destinationTexture, destinationSlice: slice, destinationLevel: level, destinationOrigin: region.origin, options: options)
-            }
-        }
-        _ = try await ring.awaitCompletion(submission)
-        return submission
-    }
-
     // --- [TEXTURES]
 
     public func makeTexture(
