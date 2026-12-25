@@ -75,9 +75,10 @@ internal import SwiftUI
         do throws(HostingError) {
             switch item.status {
             case .enabled: try await item.unregister()
+            case .requiresApproval: LaunchdService.openSettings()
             default: try await item.register()
             }
-            opensAtLogin = item.status == .enabled
+            opensAtLogin = [.enabled, .requiresApproval].contains(item.status)
             UserDefaults.standard.set(opensAtLogin, forKey: Self.defaultsKeys.opensAtLogin)
         } catch { Logger(label: String(reflecting: Self.self)).error("login item change refused", error: error) }
     }
