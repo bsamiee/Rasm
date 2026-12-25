@@ -1,0 +1,522 @@
+import { LocaleKey } from '@rasm/intl/locale-key';
+import { translate } from '@rasm/intl/translate';
+import { RecordFields } from '@rasm/records/fields';
+import { Array, Effect, Equal, Function, Match, Option, Predicate, Record, Result, Schema, SchemaIssue, Stream, Struct } from 'effect';
+import type { AtomRegistry } from 'effect/reactivity';
+import { Command, Subscription, UiSchema, type View } from 'effect/ui';
+import { Html } from 'effect/ui/html';
+import type { ListItem } from '#/display/list-item';
+import { InputField } from '#/input/field';
+import { UnsavedChangesGuard } from '#/input/unsaved-changes-guard';
+import type { Localized } from '#/localization';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Described = RecordFields<Record.ReadonlyRecord<string, unknown>>[string];
+
+type Path = readonly (string | number)[];
+
+const Path = Schema.Array(Schema.Union([Schema.String, Schema.Natural]));
+
+interface FieldState {
+    readonly id: number;
+    readonly isEdited: boolean;
+    readonly isTouched: boolean;
+    readonly isRevealed: boolean;
+    readonly serverErrors: readonly string[];
+    readonly children: Record.ReadonlyRecord<string, FieldState>;
+    readonly rows: readonly FieldState[];
+}
+
+const FieldState: Schema.Codec<FieldState> = Schema.Struct({
+    id: Schema.Natural,
+    isEdited: Schema.Boolean,
+    isTouched: Schema.Boolean,
+    isRevealed: Schema.Boolean,
+    serverErrors: Schema.Array(Schema.String),
+    children: Schema.Record(
+        Schema.String,
+        Schema.suspend(() => FieldState),
+    ),
+    rows: Schema.Array(Schema.suspend(() => FieldState)),
+});
+
+const Draft = Schema.Struct({ value: Schema.Record(Schema.String, Schema.Unknown), state: FieldState, tried: Schema.Boolean });
+
+type Draft = typeof Draft.Type;
+
+const Edit = UiSchema.TaggedEnum({
+    Updated: { path: Path, value: Schema.Unknown },
+    Committed: { path: Path, value: Schema.Unknown },
+    Left: { path: Path },
+    Inserted: { path: Path, value: Schema.Unknown, before: Schema.optional(Schema.Natural) },
+    Removed: { path: Path, index: Schema.Natural },
+    Moved: { path: Path, index: Schema.Natural, by: Schema.Literals([-1, 1]) },
+});
+
+type Edit = typeof Edit.Type;
+
+interface FormAction<Msg> extends ListItem<Msg> {
+    readonly id: string;
+    readonly message: Msg;
+}
+
+type FormFields<Fields, Msg> = { readonly [Name in keyof Fields & string]: Fields[Name] extends Schema.Top ? FormField<Fields[Name], Msg> : never };
+
+type Opened<S, Msg> = S extends { readonly literals: readonly (infer Value)[] }
+    ? { readonly options: readonly { readonly value: Value; readonly label: string }[] }
+    : S extends { readonly cases: infer Cases extends Readonly<Record<string, Schema.Top>> }
+      ? { readonly tag: InputField<keyof Cases & string, Msg> & { readonly options: readonly { readonly value: keyof Cases & string; readonly label: string }[] }; readonly cases: { readonly [Name in keyof Cases]?: FormField<Cases[Name], Msg> } }
+      : S extends { readonly fields: infer Fields }
+        ? { readonly fields: FormFields<Fields, Msg> }
+        : S extends Schema.$Array<infer Item extends Schema.Top> | Schema.NonEmptyArray<infer Item extends Schema.Top>
+          ? Item extends { readonly literals: readonly (infer Value)[] }
+              ? { readonly options: readonly { readonly value: Value; readonly label: string }[] }
+              : {
+                    readonly rows: readonly { readonly key: string; readonly field: FormField<Item, Msg>; readonly remove?: FormAction<Msg> | undefined; readonly earlier?: FormAction<Msg> | undefined; readonly later?: FormAction<Msg> | undefined }[];
+                    readonly add?: FormAction<Msg> | undefined;
+                    readonly insert: (value: Partial<Item['Type']>, before?: number) => Msg;
+                }
+          : S extends { readonly schema: infer Inner extends Schema.Top }
+            ? Opened<Inner, Msg>
+            : unknown;
+
+type FormField<S extends Schema.Top, Msg> = InputField<NonNullable<S['Type']>, Msg> & { readonly of: Described } & Opened<S, Msg>;
+
+type Status = 'saved' | 'edited' | 'saving' | 'refused';
+
+interface Refusal {
+    readonly form?: string | undefined;
+    readonly fields?: readonly { readonly path: Path; readonly message: string }[] | undefined;
+}
+
+interface Form<Fields extends Schema.Struct.Fields, Msg> {
+    readonly fields: FormFields<Fields, Msg>;
+    readonly status: Status;
+    readonly edited: boolean;
+    readonly summary: { readonly message: string | undefined; readonly errors: readonly { readonly path: Path; readonly label: string; readonly message: string; readonly focus: Msg }[] };
+    readonly submit: FormAction<Msg>;
+    readonly reset: FormAction<Msg>;
+    readonly step: { readonly index: number; readonly count: number; readonly title: string; readonly fields: readonly (InputField<unknown, Msg> & { readonly of: Described })[]; readonly back?: FormAction<Msg> | undefined; readonly next: FormAction<Msg>; readonly skip?: FormAction<Msg> | undefined };
+}
+
+interface Options {
+    readonly mode?: 'change' | 'blur' | 'submit' | 'edited';
+    readonly warnings?: ((value: Record.ReadonlyRecord<string, unknown>) => readonly { readonly path: Path; readonly message: string }[]) | undefined;
+    readonly steps?: 'each' | readonly { readonly title: string; readonly fields: readonly string[]; readonly optional?: boolean }[] | undefined;
+}
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const pristine: FieldState = { id: 0, isEdited: false, isTouched: false, isRevealed: false, serverErrors: [], children: {}, rows: [] };
+
+const text = translate(
+    'en',
+    { required: 'Fill this in', save: 'Save', reset: 'Reset', add: 'Add', remove: 'Remove', earlier: 'Move up', later: 'Move down', back: 'Back', next: 'Next', skip: 'Skip', problem: 'This could not be saved' },
+    {
+        ar: { required: 'املأ هذا الحقل', save: 'حفظ', reset: 'إعادة ضبط', add: 'إضافة', remove: 'إزالة', earlier: 'نقل لأعلى', later: 'نقل لأسفل', back: 'رجوع', next: 'التالي', skip: 'تخطٍ', problem: 'تعذر الحفظ' },
+        fa: { required: 'این را پر کنید', save: 'ذخیره', reset: 'بازنشانی', add: 'افزودن', remove: 'حذف', earlier: 'انتقال به بالا', later: 'انتقال به پایین', back: 'بازگشت', next: 'بعدی', skip: 'رد شدن', problem: 'ذخیره نشد' },
+    },
+);
+
+const revealsError: Record.ReadonlyRecord<NonNullable<Options['mode']>, (state: FieldState) => boolean> = { change: ({ isEdited }) => isEdited, blur: ({ isTouched }) => isTouched, submit: Function.constFalse, edited: ({ isEdited, isTouched }) => isEdited && isTouched };
+
+const FormRef = Html.ref('SchemaForm', 'form');
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [DRAFT]
+
+interface FieldNode {
+    readonly value: unknown;
+    readonly state: FieldState;
+}
+
+const itemsOf = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
+const recordOf = (value: unknown): Record.ReadonlyRecord<string, unknown> => (Predicate.isReadonlyObject(value) ? { ...value } : {});
+
+const rowStates = (value: unknown, { rows }: FieldState): readonly FieldState[] => itemsOf(value).map((_, index) => rows[index] ?? { ...pristine, id: index });
+
+const childOf = ({ value, state }: FieldNode, key: string | number): FieldNode => (Predicate.isNumber(key) ? { value: itemsOf(value)[key], state: rowStates(value, state)[key] ?? pristine } : { value: recordOf(value)[key], state: state.children[key] ?? pristine });
+
+const change = (node: FieldNode, [head, ...rest]: Path, step: (node: FieldNode) => FieldNode): FieldNode => {
+    const child = head === undefined ? node : change(childOf(node, head), rest, step);
+    return Match.value(head).pipe(
+        Match.when(Match.undefined, () => step(node)),
+        Match.when(Match.number, (index) => ({ value: itemsOf(node.value).with(index, child.value), state: { ...node.state, rows: rowStates(node.value, node.state).with(index, child.state) } })),
+        Match.orElse((name) => ({ value: child.value === undefined ? Struct.omit(recordOf(node.value), [name]) : { ...recordOf(node.value), [name]: child.value }, state: { ...node.state, children: { ...node.state.children, [name]: child.state } } })),
+    );
+};
+
+const changeRows = (rows: <A>(items: readonly A[], item: A) => readonly A[], value?: unknown) => (node: FieldNode) => {
+    const states = rowStates(node.value, node.state);
+    const id = states.reduce((largest, state) => Math.max(largest, state.id), -1) + 1;
+    return { value: rows(itemsOf(node.value), value), state: { ...node.state, isEdited: true, isTouched: true, serverErrors: [], rows: rows(states, { ...pristine, id }) } };
+};
+
+const after = (draft: Draft, edit: Edit, mode: Options['mode'] = 'edited'): Draft => {
+    const written = (value: unknown, ends: boolean) => (node: FieldNode) => ({ value, state: { ...node.state, isEdited: true, isTouched: ends || (node.state.isTouched && mode !== 'edited'), isRevealed: false, serverErrors: [] } });
+    const step = Edit.match(edit, {
+        Updated: ({ value }) => written(value, false),
+        Committed: ({ value }) => written(value, true),
+        Left: () => (node: FieldNode) => ({ ...node, state: { ...node.state, isTouched: true } }),
+        Inserted: ({ value, before = Number.MAX_SAFE_INTEGER }) => changeRows((items, item) => items.toSpliced(before, 0, item), value),
+        Removed: ({ index }) => changeRows((items) => items.toSpliced(index, 1)),
+        Moved: ({ index, by }) => changeRows((items) => items.toSpliced(index, 1).toSpliced(index + by, 0, ...items.slice(index, index + 1))),
+    });
+    const { value, state } = change(draft, edit.path, step);
+    return { ...draft, value: recordOf(value), state };
+};
+
+const start = (value: Record.ReadonlyRecord<string, unknown> = {}): Draft => ({ value, state: pristine, tried: false });
+
+const locate = (sent: FieldNode, current: FieldNode, path: Path): Option.Option<Path> => {
+    const [key, ...rest] = path;
+    const find = (name: string | number): Option.Option<string | number> => (Predicate.isNumber(name) ? Array.findFirstIndex(rowStates(current.value, current.state), ({ id }) => id === childOf(sent, name).state.id) : Option.some(name));
+    return key === undefined ? Option.some([]) : Option.flatMap(find(key), (name) => Option.map(locate(childOf(sent, key), childOf(current, name), rest), (tail) => [name, ...tail]));
+};
+
+const refuse = (draft: Draft, sent: Draft, errors: NonNullable<Refusal['fields']>): Draft =>
+    errors.reduce(
+        (current: Draft, { path, message }) =>
+            Option.match(locate(sent, current, path), {
+                onNone: () => current,
+                onSome: (target) => {
+                    const { value, state } = change(current, target, (node) => ({ ...node, state: { ...node.state, serverErrors: [...node.state.serverErrors, message] } }));
+                    return { ...current, value: recordOf(value), state };
+                },
+            }),
+        draft,
+    );
+
+// --- [SCHEMA]
+
+const issues = (locale: Intl.Locale | undefined) => {
+    const { required } = text(locale);
+    const format = SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: (issue) => (issue._tag === 'MissingKey' && issue.annotations?.messageMissingKey === undefined ? required : SchemaIssue.defaultLeafHook(issue)) });
+    return (issue: SchemaIssue.Issue) => format(issue).issues.map(({ path = [], message }) => ({ path: path.map((segment) => (Predicate.hasProperty(segment, 'key') ? segment.key : segment)).map((segment) => (Predicate.isNumber(segment) ? segment : String(segment))), message }));
+};
+
+const optionsOf = ({ control, text: codec }: Described) => {
+    const decode = Schema.decodeUnknownOption(codec);
+    return Match.value(control).pipe(
+        Match.tag('Choice', ({ options }) => options.flatMap(({ value, title }) => Option.toArray(Option.map(decode(value), (option) => ({ value: option, label: title }))))),
+        Match.tag('Choices', ({ options }) => options.flatMap(({ value, title }) => itemsOf(Option.getOrUndefined(decode([value]))).map((option) => ({ value: option, label: title })))),
+        Match.orElse(() => undefined),
+    );
+};
+
+const isSame = (a: unknown, b: unknown): boolean => (a instanceof Blob || b instanceof Blob ? a === b : Equal.equals(a, b));
+
+const settleState = (state: FieldState): FieldState => ({ ...pristine, id: state.id, children: Record.map(state.children, settleState), rows: state.rows.map(settleState) });
+
+const merge = (fields: RecordFields<Record.ReadonlyRecord<string, unknown>>, local: FieldNode, base: unknown, server: unknown): FieldNode => {
+    const nodes = Record.map(fields, ({ control }, name): FieldNode => {
+        const field = childOf(local, name);
+        const baseValue = recordOf(base)[name];
+        const serverValue = recordOf(server)[name];
+        const merged = isSame(field.value, baseValue) ? { value: serverValue, state: settleState(field.state) } : field;
+        return control._tag === 'Record' ? merge(control.fields, field, baseValue, serverValue) : merged;
+    });
+    return { value: { ...recordOf(local.value), ...Record.filter(Record.map(nodes, Struct.get('value')), Predicate.isNotUndefined) }, state: { ...local.state, children: Record.map(nodes, Struct.get('state')) } };
+};
+
+const reveal = (draft: Draft, paths: readonly Path[]): Draft => {
+    const { value, state } = paths.reduce((node: FieldNode, path) => change(node, path, (field) => ({ ...field, state: { ...field.state, isRevealed: true } })), draft);
+    return { ...draft, value: recordOf(value), state };
+};
+
+// --- [FIELDS]
+
+interface FieldContext<Msg> {
+    readonly send: (edit: Edit) => Msg;
+    readonly locale: Intl.Locale | undefined;
+    readonly errors: readonly { readonly path: Path; readonly message: string }[];
+    readonly warnings: readonly { readonly path: Path; readonly message: string }[];
+    readonly showsErrors: (state: FieldState) => boolean;
+    readonly busy: (path: Path) => boolean;
+}
+
+const messagesFor = (entries: readonly { readonly path: Path; readonly message: string }[], path: Path) => entries.filter((entry) => Equal.equals(entry.path, path)).map(Struct.get('message'));
+
+const describeField = <Msg>(context: FieldContext<Msg>, of: Described, node: FieldNode, path: Path, label = of.title): InputField<unknown, Msg> & { readonly of: Described } => {
+    const { send, locale, errors, warnings, showsErrors, busy } = context;
+    const { value, state } = node;
+    const words = text(locale);
+    const record = {
+        key: path.join('.'),
+        path,
+        label,
+        description: of.description,
+        required: of.required,
+        busy: busy(path),
+        value: value ?? null,
+        errors: [...state.serverErrors, ...(showsErrors(state) ? messagesFor(errors, path) : [])],
+        warnings: messagesFor(warnings, path),
+        of,
+        onUpdate: (next: unknown) => send(Edit.Updated({ path, value: next })),
+        onCommit: (next: unknown) => send(Edit.Committed({ path, value: next })),
+        onLeave: send(Edit.Left({ path })),
+        onClear: of.required ? undefined : send(Edit.Committed({ path, value: undefined })),
+    };
+    const childFields = (fields: RecordFields<Record.ReadonlyRecord<string, unknown>>) => Record.map(fields, (field, name) => describeField(context, field, childOf(node, name), [...path, name]));
+    return Match.value(of.control).pipe(
+        Match.tag('Record', ({ fields }) => ({ ...record, fields: childFields(fields) })),
+        Match.tag('Union', ({ tag, cases }) => {
+            const selected = childOf(node, tag);
+            const names = Struct.keys(cases);
+            const caseName = Array.findFirst(names, (name) => name === selected.value);
+            return {
+                ...record,
+                tag: {
+                    ...record,
+                    key: [...path, tag].join('.'),
+                    path: [...path, tag],
+                    value: selected.value ?? null,
+                    options: names.map((name) => ({ value: name, label: name })),
+                    onUpdate: (next: unknown) => send(Edit.Committed({ path: [...path, tag], value: next })),
+                    onCommit: (next: unknown) => send(Edit.Committed({ path: [...path, tag], value: next })),
+                },
+                cases: Option.match(caseName, { onNone: () => ({}), onSome: (name) => ({ [name]: { ...record, fields: childFields(cases[name] ?? {}) } }) }),
+            };
+        }),
+        Match.tag('List', ({ item, limits }) => {
+            const states = rowStates(value, state);
+            const least = Number(limits.minimum?.value ?? 0);
+            const most = Number(limits.maximum?.value ?? Number.POSITIVE_INFINITY);
+            const digits = new Intl.NumberFormat(locale);
+            const move = (index: number, by: -1 | 1) => (index + by < 0 || index + by >= states.length ? undefined : { id: `${record.key}.${index}.${by}`, label: by === -1 ? words.earlier : words.later, message: send(Edit.Moved({ path, index, by })) });
+            const insert = (fresh: unknown = item.control._tag === 'Record' || item.control._tag === 'Union' ? {} : undefined, before?: number) => send(Edit.Inserted({ path, value: fresh, before }));
+            return {
+                ...record,
+                insert,
+                add: states.length < most ? { id: `${record.key}.add`, label: words.add, message: insert() } : undefined,
+                rows: states.map(({ id }, index) => ({
+                    key: `${id}`,
+                    field: { ...describeField(context, item, childOf(node, index), [...path, index], `${label} ${digits.format(index + 1)}`), key: `${id}` },
+                    remove: states.length > least ? { id: `${record.key}.${index}.remove`, label: words.remove, message: send(Edit.Removed({ path, index })) } : undefined,
+                    earlier: move(index, -1),
+                    later: move(index, 1),
+                })),
+            };
+        }),
+        Match.orElse(() => ({ ...record, options: optionsOf(of) })),
+    );
+};
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const isWork = (work: unknown): work is (change: { readonly value: unknown; readonly changed: Record.ReadonlyRecord<string, unknown> }) => Command.Unmatched<unknown, unknown, never, 'Effect'> => Predicate.isFunction(work);
+
+const isRefusal = (refusal: unknown): refusal is (error: unknown) => Refusal => Predicate.isFunction(refusal);
+
+const isSubmit = (submit: unknown): submit is (value: unknown, how: { readonly skipped: readonly string[] }) => unknown => Predicate.isFunction(submit);
+
+const Values = Schema.Record(Schema.String, Schema.Unknown);
+
+const FormProps = Schema.Struct({
+    id: Schema.String,
+    title: Schema.optional(Schema.String),
+    value: Schema.optional(Values),
+    commit: Schema.Literals(['submit', 'field']),
+    save: Schema.optional(Schema.declare(isWork, { expected: 'a save' })),
+    refusal: Schema.optional(Schema.declare(isRefusal, { expected: 'a refusal' })),
+});
+
+const FormEvents = UiSchema.TaggedEnum({ Submitted: { value: Schema.Unknown, skipped: Schema.Array(Schema.String) } });
+
+const FormMessage = UiSchema.TaggedEnum({
+    Edited: { edit: Edit },
+    Requested: { request: Schema.Literals(['save', 'discard']) },
+    Received: { value: Values },
+    Accepted: {},
+    Refused: { form: Schema.optional(Schema.String), fields: Schema.Array(Schema.Struct({ path: Path, message: Schema.String })) },
+    Stepped: { by: Schema.Literals([-1, 1]), skips: Schema.Boolean },
+    Focused: { path: Path },
+});
+
+type FormMessage = typeof FormMessage.Type;
+
+const FormModel = Schema.Struct({ draft: Draft, saved: Values, sent: Schema.NullOr(Draft), pending: Schema.Array(Schema.String), formError: Schema.NullOr(Schema.String), step: Schema.Natural, skipped: Schema.Array(Schema.String) });
+
+type FormModel = typeof FormModel.Type;
+
+const hasServerErrors = ({ serverErrors, children, rows }: FieldState): boolean => serverErrors.length > 0 || Record.some(children, hasServerErrors) || rows.some(hasServerErrors);
+
+type Codecs = Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>;
+
+const SchemaForm = {
+    of: <const Fields extends Codecs>(schema: Schema.Struct<Fields>, view: (h: Localized<FormMessage>, form: Form<Fields, FormMessage>) => readonly View.Input<FormMessage>[], { mode = 'edited', warnings, steps }: Options = {}) => {
+        const { fields: codecs }: { readonly fields: Codecs } = schema;
+        const described: Record.ReadonlyRecord<string, Described> = RecordFields({ fields: codecs });
+        const names = Struct.keys(described);
+        const decodeValue = Schema.decodeUnknownResult(Schema.toType(schema), { errors: 'all' });
+        const decode = Function.memoize((value: object) => decodeValue(value));
+        const clean = (value: object) => recordOf(Result.getOrElse(decode(value), () => value));
+        const errorsOf = (value: object, locale?: Intl.Locale) => Result.match(decode(value), { onSuccess: () => [], onFailure: ({ issue }) => issues(locale)(issue) });
+        const differing = (a: unknown, b: unknown) => names.filter((name) => !isSame(recordOf(a)[name], recordOf(b)[name]));
+        const plan = steps === 'each' ? names.map((name) => ({ title: described[name]?.title ?? name, fields: [name], optional: described[name]?.required !== true })) : (steps ?? [{ title: '', fields: names, optional: false }]);
+        const statusOf = ({ sent, formError, draft, saved }: FormModel) =>
+            Match.value({ waiting: sent !== null, refused: formError !== null || hasServerErrors(draft.state) || (draft.tried && Result.isFailure(decode(draft.value))), edited: differing(clean(draft.value), saved).length > 0 }).pipe(
+                Match.withReturnType<Status>(),
+                Match.when({ waiting: true }, () => 'saving'),
+                Match.when({ refused: true }, () => 'refused'),
+                Match.when({ edited: true }, () => 'edited'),
+                Match.orElse(() => 'saved'),
+            );
+
+        function typeFields(fields: Record.ReadonlyRecord<string, InputField<unknown, FormMessage>>): FormFields<Fields, FormMessage>;
+        function typeFields(fields: unknown): unknown {
+            return fields;
+        }
+
+        const FormComponent = Html.component({ name: 'SchemaForm', props: FormProps, model: FormModel, message: FormMessage, events: FormEvents, reads: { locale: { provider: LocaleKey, optional: true } } }).make({
+            init: ({ props }) => ({ draft: start(props.value), saved: clean(props.value ?? {}), sent: null, pending: [], formError: null, step: 0, skipped: [] }),
+            onPropsChange: ({ value = {} }, previous) => (differing(value, previous.value ?? {}).length === 0 ? undefined : FormMessage.Received({ value })),
+            update: ($, message) => {
+                const { model, props } = $;
+                const settle = (next: FormModel) => {
+                    const status = statusOf(next);
+                    return status === statusOf(model) ? $.set(next) : $.set(next).run(UnsavedChangesGuard.setStatus(props.id, status));
+                };
+                const submit = (draft: Draft, from: FormModel = model) =>
+                    Result.match(decode(draft.value), {
+                        onFailure: ({ issue }) => {
+                            const [first] = issues($.reads.locale)(issue);
+                            const next = settle({ ...from, draft: { ...draft, tried: true } });
+                            return first === undefined || props.commit === 'field' ? next : next.run(InputField.Focus.make({ within: FormRef, path: first.path }));
+                        },
+                        onSuccess: (value) => {
+                            const pending = differing(value, from.saved);
+                            const { save, refusal } = props;
+                            const idle = from.sent === null && pending.length > 0;
+                            const saving = save === undefined || !idle ? undefined : save({ value, changed: Struct.pick(recordOf(value), pending) });
+                            const settled = settle({ ...from, draft });
+                            const waiting = save === undefined ? settled.emit(FormEvents.Submitted({ value, skipped: from.skipped })) : settled;
+                            return saving === undefined
+                                ? waiting
+                                : settle({ ...from, draft: { ...draft, tried: true }, sent: draft, pending, formError: null }).run(
+                                      saving.pipe(
+                                          Command.match({
+                                              onSuccess: () => FormMessage.Accepted(),
+                                              onFailure: (error) => {
+                                                  const { form, fields = [] } = refusal?.(error) ?? {};
+                                                  return FormMessage.Refused({ form: form ?? (fields.length === 0 ? text($.reads.locale).problem : undefined), fields });
+                                              },
+                                          }),
+                                      ),
+                                  );
+                        },
+                    });
+                return FormMessage.match(message, {
+                    Edited: ({ edit }) => {
+                        const draft = after(model.draft, edit, mode);
+                        const ends = edit._tag !== 'Updated' && edit._tag !== 'Left';
+                        return props.commit === 'field' && ends ? submit(draft, { ...model, formError: null }) : settle({ ...model, formError: null, draft });
+                    },
+                    Requested: ({ request }) => (request === 'save' ? submit(model.draft, { ...model, formError: null }) : settle({ ...model, draft: start(model.sent?.value ?? model.saved), formError: null, step: 0, skipped: [] })),
+                    Received: ({ value }) => {
+                        const { value: merged, state } = merge(described, model.draft, model.sent?.value ?? model.saved, value);
+                        return settle({ ...model, saved: clean(value), sent: model.sent === null ? null : start(value), draft: { ...model.draft, value: recordOf(merged), state } });
+                    },
+                    Accepted: () => {
+                        const settled = { ...model, saved: clean(model.sent?.value ?? model.saved), sent: null, pending: [], draft: { ...model.draft, tried: false, state: settleState(model.draft.state) } };
+                        return props.commit === 'field' && differing(clean(model.draft.value), settled.saved).length > 0 ? submit(model.draft, settled) : settle(settled);
+                    },
+                    Refused: ({ form, fields }) => {
+                        const refusedDraft = refuse(model.draft, model.sent ?? model.draft, fields);
+                        const back = Struct.pick(
+                            model.saved,
+                            model.pending.filter((name) => isSame(refusedDraft.value[name], model.sent?.value[name])),
+                        );
+                        return settle({ ...model, sent: null, pending: [], formError: form ?? null, draft: props.commit === 'field' ? { ...refusedDraft, tried: false, value: { ...refusedDraft.value, ...back } } : refusedDraft });
+                    },
+                    Stepped: ({ by, skips }) => {
+                        const { fields = [] } = plan[model.step] ?? {};
+                        const wrong = errorsOf(model.draft.value).filter(({ path: [head] }) => fields.includes(String(head)));
+                        const skipped = Array.dedupe([...model.skipped.filter((name) => !fields.includes(name)), ...(skips ? fields : [])]);
+                        const draft = skips ? { ...model.draft, value: Struct.omit(model.draft.value, fields) } : model.draft;
+                        const next = { ...model, draft, skipped, step: model.step + by };
+                        const [first] = by === 1 && !skips ? wrong : [];
+                        return Match.value(first).pipe(
+                            Match.when(Match.undefined, () => (by === 1 && model.step === plan.length - 1 ? submit(draft, { ...model, skipped }) : settle(next))),
+                            Match.orElse(({ path }) => settle({ ...model, draft: reveal(model.draft, wrong.map(Struct.get('path'))) }).run(InputField.Focus.make({ within: FormRef, path }))),
+                        );
+                    },
+                    Focused: ({ path }) => $.run(InputField.Focus.make({ within: FormRef, path })),
+                });
+            },
+            subscriptions: ({ props: { id, title = id } }) => [
+                Subscription.make('unsaved-changes', [id, title], () =>
+                    Stream.unwrap(
+                        Effect.map(
+                            UnsavedChangesGuard.register({ id, title }),
+                            Stream.map((request) => FormMessage.Requested({ request })),
+                        ),
+                    ),
+                ),
+            ],
+            view: (h, model) => {
+                const { draft, step, pending, sent } = model;
+                const { locale } = h.reads;
+                const words = text(locale);
+                const errors = errorsOf(draft.value, locale);
+                const status = statusOf(model);
+                const context: FieldContext<FormMessage> = {
+                    send: (edit) => FormMessage.Edited({ edit }),
+                    locale,
+                    errors,
+                    warnings: warnings?.(draft.value) ?? [],
+                    showsErrors: (state) => draft.tried || state.isRevealed || revealsError[mode](state),
+                    busy: ([head]) => sent !== null && pending.includes(String(head)) && h.props.commit === 'submit',
+                };
+                const fields = Record.map(described, (field, name) => describeField(context, field, childOf(draft, name), [name]));
+                const { title = '', fields: stepFields = [], optional = false } = plan[step] ?? {};
+                const form: Form<Fields, FormMessage> = {
+                    fields: typeFields(fields),
+                    status,
+                    edited: status !== 'saved',
+                    summary: { message: model.formError ?? undefined, errors: (draft.tried ? errors : []).map(({ path, message }) => ({ path, label: described[String(path[0])]?.title ?? '', message, focus: FormMessage.Focused({ path }) })) },
+                    submit: { id: 'submit', label: words.save, message: FormMessage.Requested({ request: 'save' }) },
+                    reset: { id: 'reset', label: words.reset, disabled: status === 'saved', message: FormMessage.Requested({ request: 'discard' }) },
+                    step: {
+                        index: step,
+                        count: plan.length,
+                        title,
+                        fields: Record.values(Struct.pick(fields, stepFields)),
+                        back: step === 0 ? undefined : { id: 'back', label: words.back, message: FormMessage.Stepped({ by: -1, skips: false }) },
+                        next: { id: 'next', label: step === plan.length - 1 ? words.save : words.next, message: FormMessage.Stepped({ by: 1, skips: false }) },
+                        skip: optional ? { id: 'skip', label: words.skip, message: FormMessage.Stepped({ by: 1, skips: true }) } : undefined,
+                    },
+                };
+                return h.form
+                    .ref(FormRef)
+                    .attrs({ novalidate: '' })
+                    .on('submit', plan.length > 1 ? form.step.next.message : form.submit.message, { preventDefault: true })
+                    .children(...view(h, form), h.button.key('implicit-submit').attrs({ type: 'submit', hidden: '', tabindex: '-1' }));
+            },
+        });
+
+        type Value = Schema.Struct<Fields>['Type'];
+        function renderForm<Msg, R = never>(
+            h: Html.H<Msg>,
+            options: { readonly key?: string; readonly value?: Partial<Value> | undefined; readonly commit?: 'submit' | 'field' | undefined } & (
+                | { readonly save: (change: { readonly value: Value; readonly changed: Partial<Value> }) => Command.Unmatched<unknown, unknown, R, 'Effect'>; readonly refusal?: ((error: unknown) => Refusal) | undefined; readonly onSubmit?: undefined }
+                | { readonly onSubmit: (value: Value, how: { readonly skipped: readonly (keyof Value & string)[] }) => Msg; readonly save?: undefined; readonly refusal?: undefined }
+            ),
+        ): View.Child<Msg, R | AtomRegistry.AtomRegistry>;
+        function renderForm(h: Html.H<unknown>, { key = 'form', value, commit = 'submit', save, refusal, onSubmit }: { readonly key?: string; readonly value?: unknown; readonly commit?: 'submit' | 'field' | undefined; readonly save?: unknown; readonly refusal?: unknown; readonly onSubmit?: unknown }): unknown {
+            return FormComponent(h, {
+                key,
+                props: { id: h.id(key), value: value === undefined ? undefined : recordOf(value), commit, save: isWork(save) ? save : undefined, refusal: isRefusal(refusal) ? refusal : undefined },
+                onEmit: { Submitted: ({ value: sent, skipped }) => (isSubmit(onSubmit) ? onSubmit(sent, { skipped }) : undefined) },
+            });
+        }
+        return Object.assign(renderForm, { Draft, start, after: (draft: Draft, edit: Edit) => after(draft, edit, mode), submit: (draft: Draft) => Result.mapError(decode(draft.value), () => ({ ...draft, tried: true })) });
+    },
+};
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { type FieldState, type Refusal, SchemaForm };
