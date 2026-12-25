@@ -99,7 +99,7 @@ inline auto material_stone_finish::dressed(const Surface_state held, const Stone
     constexpr uint blades = 2U;
     const float coated = float(held.surface.coat.a > 0.0F);
     const auto crushed = [&](const float4 color) { return float4(bruised(color.rgb, bruising), color.a); };
-    const auto worn_smooth = [&](const float own, const float reached) { return metal::mix(own, metal::sqrt(metal::length(float2(own * own, roughness * roughness))), reached); };
+    const auto worn_smooth = [&](const float own, const float reached) { return metal::mix(own, metal::sqrt(metal::min(metal::length(float2(own * own, roughness * roughness)), 1.0F)), reached); };
     const auto torn = [&] {
         constexpr uint splinters = 1U;
         constexpr float run = 6.0F;

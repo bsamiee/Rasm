@@ -14,8 +14,9 @@ import numpy
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+HERE = Path(sys.argv[-1]).parent
 JOB = json.loads(Path(sys.argv[-1]).read_text())
-OUT = Path(JOB["out"])
+OUT = HERE / JOB["out"]
 LANES = 100
 GRID = 1024
 TRUSTED = 0.5
@@ -345,7 +346,8 @@ def drawn(library, channels, patch):
         numpy.savez_compressed(OUT / patch["planes"], **planes(rows))
     if any("not finite" in fault for fault in found):
         return {"faults": found, "cards": {}}
-    panel = staged(patch["across"], surface(rows) if rows is not None else photographed(patch["maps"], patch["across"], patch.get("relief")))
+    maps = {kind: HERE / name for kind, name in (patch["maps"] or {}).items()}
+    panel = staged(patch["across"], surface(rows) if rows is not None else photographed(maps, patch["across"], patch.get("relief")))
     cards = {}
     for render in patch["renders"]:
         cards.setdefault(render["light"], card(panel, render["rig"], patch["across"], render.get("mirrored")))
@@ -356,9 +358,5 @@ def drawn(library, channels, patch):
 
 
 OUT.mkdir(parents=True, exist_ok=True)
-(OUT / "facts.json").write_text(
-    json.dumps({
-        "blender": bpy.app.build_hash.decode(),
-        "patches": [drawn(ctypes.CDLL(JOB["library"]), json.loads(Path(JOB["channels"]).read_text())["channels"], patch) for patch in JOB["patches"]],
-    })
-)
+LIBRARY, CHANNELS = (ctypes.CDLL(str(Path(JOB["library"]).resolve())), json.loads(Path(JOB["channels"]).read_text())["channels"]) if JOB["steps"] else (None, [])
+(OUT / "facts.json").write_text(json.dumps({"blender": bpy.app.build_hash.decode(), "patches": [drawn(LIBRARY, CHANNELS, patch) for patch in JOB["patches"]]}))

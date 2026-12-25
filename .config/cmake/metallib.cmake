@@ -30,8 +30,8 @@ function(compile_metal units includes)
         add_custom_command(
             OUTPUT "${air}"
             COMMAND
-                "${node}" "${CMAKE_SOURCE_DIR}/products/developer/nx/metal/compile.node.ts" "${sdk} ${compiler}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" --config "${config}" ${metal_options}
-                ${library_OPTIONS} "$<${debug_info}:-gline-tables-only>" "$<LIST:TRANSFORM,$<REMOVE_DUPLICATES:$<PATH:NORMAL_PATH,${includes}>>,PREPEND,-I>"
+                "${node}" "${CMAKE_SOURCE_DIR}/products/developer/nx/metal/compile.node.ts" "${sdk} ${compiler}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" --config "${config}" "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}"
+                ${library_OPTIONS} "$<$<NOT:${debug_info}>:-strip-debug>" "$<LIST:TRANSFORM,$<REMOVE_DUPLICATES:$<PATH:NORMAL_PATH,${includes}>>,PREPEND,-I>"
             DEPENDS "${unit}" "${config}"
             DEPFILE "${air}.d"
             COMMAND_EXPAND_LISTS
@@ -60,7 +60,6 @@ endfunction()
 function(target_metallib target)
     cmake_parse_arguments(PARSE_ARGN library "" "INTERFACE" "SOURCES;INCLUDE_TARGETS;OPTIONS;EMBEDDED_IN")
     set(debug_info "$<NOT:$<CONFIG:Release>>")
-    set(metal_options "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" "$<${debug_info}:-frecord-sources>")
 
     # --- [COMPILATION]
 
@@ -90,6 +89,7 @@ function(target_metallib target)
         endif()
     endforeach()
     get_property(type TARGET ${target} PROPERTY TYPE)
+    set(own "${CMAKE_BINARY_DIR}/interface/${target}/listing")
     if(type STREQUAL EXECUTABLE)
         set(own "${CMAKE_BINARY_DIR}/interface/${target}")
         stamp_units("${units}" "${own}")
@@ -111,8 +111,9 @@ function(target_metallib target)
     if(published)
         list(PREPEND published ${library_INTERFACE})
         list(TRANSFORM published REPLACE "^([^/].*)$" "${CMAKE_CURRENT_SOURCE_DIR}/\\1")
-        set(sources "${CMAKE_BINARY_DIR}/interface/${target}/listing")
-        stamp_units("${published}" "${sources}")
+        if(NOT type STREQUAL EXECUTABLE)
+            stamp_units("${published}" "${own}")
+        endif()
         set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.json")
         set(folder "${CMAKE_SOURCE_DIR}/libs/cpp/graphics/materials")
         list(TRANSFORM published REPLACE "[^/]+$" "*.json" OUTPUT_VARIABLE documents)
@@ -123,9 +124,9 @@ function(target_metallib target)
         add_custom_command(
             OUTPUT "${listing}"
             COMMAND
-                "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "INTERFACE_DIGEST=${library_DIGEST}" "LISTING_DIGEST=${sources}/digest" "${folder}/listing.sh" "${listing}"
+                "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "INTERFACE_DIGEST=${library_DIGEST}" "LISTING_DIGEST=${own}/digest" "${folder}/listing.sh" "${listing}"
                 "${CMAKE_SOURCE_DIR}/libs/cpp" ${published}
-            DEPENDS ${published} ${records} ${documents} ${library_DIGEST} "${sources}/digest" ${program}
+            DEPENDS ${published} ${records} ${documents} ${library_DIGEST} "${own}/digest" ${program}
             VERBATIM
         )
         add_custom_target(${target}_listing ALL DEPENDS "${listing}")
@@ -136,7 +137,7 @@ function(target_metallib target)
     set(output "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.metallib")
     add_custom_command(
         OUTPUT "${output}"
-        COMMAND "${xcrun}" --sdk macosx metal ${metal_options} ${air_files} -o "${output}"
+        COMMAND "${xcrun}" --sdk macosx metal "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" "$<${debug_info}:-frecord-sources>" ${air_files} -o "${output}"
         DEPENDS ${air_files}
         COMMAND_EXPAND_LISTS
         VERBATIM

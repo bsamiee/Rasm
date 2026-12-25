@@ -121,7 +121,7 @@ const analyze = executor.batch(
             const target = Array.fromNullishOr(process.env['MACOSX_DEPLOYMENT_TARGET']).map((version) => `-mmacosx-version-min=${version}`);
             const shaders = batch.flatMap(({ id, options: { config, groups, instructions } }) =>
                 groups.flatMap(({ units, includes, pkgConfig }) => {
-                    const words = ['--config', config, ...target, '-gline-tables-only', '-frecord-sources', ...includes.map((at) => `-I${at}`), ...pkgConfig.flatMap((name) => packages.get(name) ?? [])];
+                    const words = ['--config', config, ...target, ...includes.map((at) => `-I${at}`), ...pkgConfig.flatMap((name) => packages.get(name) ?? [])];
                     return units.map((unit) => ({ id, unit, instructions, includes, words }));
                 }),
             );
