@@ -14,7 +14,7 @@ import { Ripples } from '@rasm/web-effects/programs/ripples';
 import { Truchet } from '@rasm/web-effects/programs/truchet';
 import { RenderingContext } from '@rasm/web-effects/rendering-context';
 import { Shader } from '@rasm/web-effects/shader';
-import { Array, Effect, Formatter, Function, Layer, Logger, Queue, Record, Schedule } from 'effect';
+import { Array, Effect, Formatter, Function, Layer, Logger, Option, Queue, Record, Schedule } from 'effect';
 import { BrowserHost } from 'effect/ui/html';
 import { ShaderCases } from '#/shader.cases';
 
@@ -138,6 +138,7 @@ layer(Layer.merge(RenderingContext.layer, unhurried), { excludeTestServices: tru
         { fit: 'cover', place: '100% 50%', left: [0, 0, 255, 255], right: [0, 0, 255, 255] },
         { fit: 'fill', place: '50% 50%', left: [255, 0, 0, 255], right: [0, 0, 255, 255] },
         { fit: 'none', place: '200px 0px', left: [0, 0, 0, 0], right: [255, 0, 0, 255] },
+        { fit: 'none', place: 'right 200px top 0px', left: [0, 0, 255, 255], right: [0, 0, 0, 0] },
     ])(
         'places a picture as $fit at $place, as the page places its image',
         Effect.fnUntraced(function* ({ fit, place, left, right }) {
@@ -161,15 +162,18 @@ layer(Layer.merge(RenderingContext.layer, unhurried), { excludeTestServices: tru
         }),
     );
 
-    test.effect(
-        'keeps its fallback while a picture is missing, and draws once it is there',
-        Effect.fnUntraced(function* () {
-            const page = yield* shown({ program: Picture }, ['data:image/png;base64,AAAA']);
+    test.effect.each([
+        { state: 'is broken', program: Picture, pictures: ['data:image/png;base64,AAAA'] },
+        { state: 'of a pair is absent', program: Dissolve, pictures: [split('#f00', '#f00')] },
+    ])(
+        'keeps its fallback while a picture $state, and draws once every one is there',
+        Effect.fnUntraced(function* ({ program, pictures }) {
+            const page = yield* shown({ program }, pictures);
             yield* Effect.sleep('300 millis');
             const canvas = yield* Effect.fromNullishOr(page.querySelector('canvas'));
             assert.notProperty(canvas.dataset, 'drawn');
             assert.include(getComputedStyle(canvas).backgroundImage, 'rgb(0, 255, 0)');
-            Object.assign(yield* Effect.fromNullishOr(page.querySelector('img')), { src: split('#f00', '#f00') });
+            canvas.nextElementSibling?.replaceChildren(...Array.makeBy(2, () => Object.assign(new Image(), { src: split('#f00', '#f00') })));
             assert.deepStrictEqual((yield* picture(page)).at(20, 20), [255, 0, 0, 255]);
         }),
     );
@@ -307,9 +311,9 @@ layer(Layer.merge(RenderingContext.layer, unhurried), { excludeTestServices: tru
         Effect.fnUntraced(function* () {
             const timers = yield* frozen;
             const reached = yield* Effect.forEach(
-                [60, 20],
-                Effect.fnUntraced(function* (rate) {
-                    const page = yield* shown({ program: Ripples, rate, ramp: gray, params: { at: [{ follows: '--place', from: 0.4, to: 0.6 }, 0.5], force: 0.6 } });
+                [{ rate: 60 }, { rate: 20 }, { program: { ...Ripples, passes: Ripples.passes.map((pass) => ({ ...pass, rate: 30 })) } }],
+                Effect.fnUntraced(function* (look) {
+                    const page = yield* shown({ program: Ripples, ...look, ramp: gray, params: { at: [{ follows: '--place', from: 0.4, to: 0.6 }, 0.5], force: 0.6 } });
                     const spread = Effect.map(picture(page), ({ lit }) => lit.filter(({ y, red }) => y === 128 && Math.abs(red - (lit[0]?.red ?? 0)) > 6).reduce((most, { x }) => Math.max(most, x), 0));
                     yield* Effect.repeat(
                         Effect.andThen(
@@ -329,9 +333,10 @@ layer(Layer.merge(RenderingContext.layer, unhurried), { excludeTestServices: tru
                     return yield* spread;
                 }, Effect.scoped),
             );
-            const [often = 0, seldom = 0] = reached;
+            const [often = 0, seldom = 0, stepped = 0] = reached;
             assert.isAbove(often, 210);
             assert.closeTo(often, seldom, 12);
+            assert.isAbove(stepped, 192);
         }),
     );
 
@@ -339,11 +344,13 @@ layer(Layer.merge(RenderingContext.layer, unhurried), { excludeTestServices: tru
         'draws a still picture once, and again only once something it reads has changed',
         Effect.fnUntraced(function* () {
             const page = yield* shown({ speed: 1, ramp: clear, params: { evolution: 0, drift: [0, 0], bias: { follows: '--place', from: 0, to: 0.5 } } });
+            const passes = vi.spyOn(WebGL2RenderingContext.prototype, 'drawArrays').mock.calls;
             const calls = yield* settled(page);
             const once = calls.length;
+            const drawn = passes.length;
             page.style.setProperty('--motion-ambient', 'running');
             yield* rests;
-            assert.strictEqual(calls.length, once);
+            assert.deepStrictEqual([calls.length, passes.length], [once, drawn]);
             page.style.setProperty('--place', '1');
             yield* until(() => calls.length > once);
             yield* rests;
@@ -413,6 +420,22 @@ layer(Layer.merge(RenderingContext.layer, unhurried), { excludeTestServices: tru
             const held = calls.length;
             report([{ state: 'nominal' }]);
             yield* until(() => calls.length > held + 2);
+        }),
+    );
+
+    test.effect(
+        'gives up pixels while the machine is late, and takes them back',
+        Effect.fnUntraced(function* () {
+            vi.stubGlobal('PressureObserver', undefined);
+            const { drawImage } = CanvasRenderingContext2D.prototype;
+            vi.spyOn(CanvasRenderingContext2D.prototype, 'drawImage').mockImplementation(function draw(this: CanvasRenderingContext2D, ...image: Parameters<typeof drawImage>) {
+                const free = performance.now() + (this.canvas.width > 160 ? 60 : 0);
+                Array.unfold(performance.now(), (now) => (now < free ? Option.some([now, performance.now()]) : Option.none()));
+                Reflect.apply(drawImage, this, image);
+            });
+            const page = yield* shown({ speed: 1, params: { octaves: 1 } }).pipe(Effect.provideService(Pacing.Tiers, { nominal: { rate: 60, scale: 1 }, fair: { rate: 10, scale: 0.5 }, serious: { rate: 10, scale: 0.5 }, critical: { rate: 10, scale: 0.5 } }));
+            const canvas = yield* Effect.fromNullishOr(page.querySelector('canvas'));
+            yield* Effect.forEach([320, 160, 320], (width) => until(() => canvas.width === width), { discard: true });
         }),
     );
 

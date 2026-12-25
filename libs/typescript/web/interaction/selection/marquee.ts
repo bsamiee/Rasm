@@ -41,7 +41,7 @@ const findCovered = (node: Element, item: string, { from, itemBoxes, space }: Dr
     node.querySelectorAll(`[${CSS.escape(item)}]`).forEach((element) => {
         MutableHashMap.set(itemBoxes, element.getAttribute(item) ?? '', boxOf(element, content));
     });
-    return { box, ids: Array.fromIterable(itemBoxes).flatMap(([id, held]) => (Boxes.intersects(held, box) ? [id] : [])) };
+    return { box, ids: Array.fromIterable(itemBoxes).flatMap(([id, itemBox]) => (Boxes.intersects(itemBox, box) ? [id] : [])) };
 };
 
 const combine = ({ shift, ctrl, meta }: { readonly shift: boolean; readonly ctrl: boolean; readonly meta: boolean }) => {
@@ -66,10 +66,10 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
             () => startAt({ x: 0, y: 0 }),
             (last, [move, { item }]) => {
                 const drawing = Move.Event.guards.Started(move) ? startAt(move) : last;
-                const coverTo = (held: Point & Parameters<typeof combine>[0]) => {
-                    const { box, ids } = findCovered(node, item, drawing, held);
+                const coverTo = (pointer: Point & Parameters<typeof combine>[0]) => {
+                    const { box, ids } = findCovered(node, item, drawing, pointer);
                     paint(node, box);
-                    return ListSelection.Event.Covered({ ids, combine: combine(held) });
+                    return ListSelection.Event.Covered({ ids, combine: combine(pointer) });
                 };
                 const reports: readonly (typeof ListSelection.Event.Type)[] = Move.Event.matchOrElse(move, { Moved: (moved) => [coverTo(moved)], Ended: (ended) => [coverTo(ended), ListSelection.Event.Settled()], Cancelled: () => [ListSelection.Event.Restored()] }, () => []);
                 return [drawing, reports] as const;

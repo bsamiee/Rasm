@@ -6839,6 +6839,12 @@ importers:
       '@rasm/iconography':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/graphics/iconography
+      '@rasm/intl':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/text/intl
+      '@rasm/search':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/text/search
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript/testing

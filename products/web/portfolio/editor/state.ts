@@ -18,7 +18,6 @@ const EDITS = 'portfolio/draft';
 
 const RequestError = Schema.TaggedUnion({
     SchemaError: { issue: Schema.declare(SchemaIssue.isIssue, { expected: 'SchemaIssue' }) },
-    PlacementConflict: { placements: Api.Refusal.cases.PlacementConflict.fields.placements },
     PreconditionFailed: { revision: Api.Refusal.cases.PreconditionFailed.fields.revision },
     UploadRefused: {},
     Unauthorized: {},
@@ -62,7 +61,15 @@ const client = HttpApiClient.make(Api);
 
 const toRequestError = Match.type<(typeof Api extends HttpApi.HttpApi<string, infer Groups> ? HttpApiEndpoint.Errors<HttpApiGroup.Endpoints<Groups>> : never) | HttpClientError.HttpClientError | Schema.SchemaError>().pipe(
     Match.tag('SchemaError', ({ issue }) => RequestError.cases.SchemaError.make({ issue })),
-    Match.tag('PlacementConflict', 'PreconditionFailed', (refusal) => refusal),
+    Match.tag('PlacementConflict', ({ placements }) =>
+        RequestError.cases.SchemaError.make({
+            issue: new SchemaIssue.Composite(
+                Portfolio.Stored.ast,
+                Array.map(placements, ({ path }) => new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ message: 'File missing from library or of another type. Remove its placement or upload it again' }))),
+            ),
+        }),
+    ),
+    Match.tag('PreconditionFailed', (refusal) => refusal),
     Match.orElse(({ _tag }) => ({ _tag })),
 );
 

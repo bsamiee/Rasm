@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { DecodedImage } from '@rasm/web-media/ingest/decoded-image';
 import { Effect } from 'effect';
 import { decode } from 'fast-png';
-import { samplePicture } from '#/sample-picture';
+import { samplePicture } from '#/sample-picture.browser';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

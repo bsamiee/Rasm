@@ -3,9 +3,9 @@ import { assert, it } from '@effect/vitest';
 import { countLayouts } from '@rasm/testing/web/count-layouts';
 import { Array, Effect } from 'effect';
 import { BarsCases } from '#/bars.cases';
-import { bars } from '#/fixtures/bars';
-import { drawChart } from '#/fixtures/drawn-chart';
-import { samples } from '#/fixtures/samples';
+import { bars } from '#/fixtures/bars.browser';
+import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { samples } from '#/fixtures/samples.browser';
 import { ScatterCases } from '#/scatter.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

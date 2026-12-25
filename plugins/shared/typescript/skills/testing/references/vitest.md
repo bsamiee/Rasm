@@ -75,7 +75,7 @@ test('reads parameter names from a path', () => {
 
 ## [04]-[WORKERS]
 
-Workers suites (`*.workers.test.ts`) run inside `workerd` through `@cloudflare/vitest-plugin`, in a Vitest project of their own:
+Workers suites (`*.workerd.test.ts`) run inside `workerd` through `@cloudflare/vitest-plugin`, in a Vitest project of their own:
 
 ```ts
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
@@ -83,7 +83,7 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
     plugins: [cloudflareTest({ config: true })],
-    test: { include: ['**/*.workers.test.ts'] },
+    test: { include: ['**/*.workerd.test.ts'] },
 });
 ```
 

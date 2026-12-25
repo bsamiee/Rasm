@@ -7,7 +7,7 @@ import { Stage } from '#/shaders/stage.gpu';
 
 const texture = { texture: d.texture2d(d.f32) };
 
-const layout = tgpu.bindGroupLayout({ frameValues: { uniform: Stage.uniforms({ extent: [1, 1], box: [1, 1], bleed: 0, time: 0, delta: 0, step: 0, beat: 0, count: 0, presses: 0 }) }, linear: { sampler: 'filtering' }, rampRows: texture, recordRows: texture, pressRows: texture });
+const layout = tgpu.bindGroupLayout({ frameValues: { uniform: Stage.uniforms({ extent: [1, 1], box: [1, 1], bleed: 0, time: 0, delta: 0, step: 0, count: 0, presses: 0 }) }, linear: { sampler: 'filtering' }, rampRows: texture, recordRows: texture, pressRows: texture });
 
 const position = tgpu.privateVar(d.vec2f);
 
@@ -100,10 +100,6 @@ const Site = {
         'use gpu';
         return layout.$.frameValues.step;
     },
-    beat: () => {
-        'use gpu';
-        return layout.$.frameValues.beat;
-    },
     count: () => {
         'use gpu';
         return layout.$.frameValues.count;
@@ -139,6 +135,10 @@ const Site = {
     shade: (at: number, row: number) => {
         'use gpu';
         return std.textureSampleLevel(layout.$.rampRows, layout.$.linear, d.vec2f(std.saturate(at), row), d.f32(0));
+    },
+    luminance: (color: d.v3f) => {
+        'use gpu';
+        return std.dot(color, d.vec3f(0.2126, 0.7152, 0.0722));
     },
     linear: (color: d.v4f) => {
         'use gpu';

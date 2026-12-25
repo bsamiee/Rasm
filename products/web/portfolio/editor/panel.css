@@ -22,13 +22,7 @@
 
     .editor-failure { padding-block: var(--space-m); }
 
-    .request-alert[data-surface] {
-        padding: var(--space-s);
-        border: 0;
-        border-inline-start: 3px solid var(--accent-active);
-
-        .alert-link { display: block; min-block-size: var(--target); color: var(--color-accent-text); text-align: start; text-decoration: underline; text-underline-offset: var(--space-3xs); }
-    }
+    .request-alert[data-surface] { padding: var(--space-s); border: 0; border-inline-start: 3px solid var(--accent-active); }
 
     .draft-bar {
         padding-block-end: var(--space-s);

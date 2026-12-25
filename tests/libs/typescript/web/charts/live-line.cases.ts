@@ -9,8 +9,8 @@ import { scaleUtc } from '@tanstack/charts/scales/time';
 import { curveMonotoneX } from 'd3-shape';
 import { Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
-import { examplePage } from '#/fixtures/example-page';
-import { quotes } from '#/fixtures/quotes';
+import { examplePage } from '#/fixtures/example-page.browser';
+import { quotes } from '#/fixtures/quotes.browser';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -6,7 +6,7 @@ import { BrowserCase } from 'effect/ui/html/testing';
 import type { Case } from 'effect/ui/testing';
 import { expect } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import type { examplePage } from '#/fixtures/example-page';
+import type { examplePage } from '#/fixtures/example-page.browser';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

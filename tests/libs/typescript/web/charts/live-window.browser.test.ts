@@ -4,8 +4,8 @@ import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { Array, DateTime, Duration, Effect, Number, Stream } from 'effect';
 import { HtmlMount } from 'effect/ui/html';
 import { userEvent } from 'vitest/browser';
-import { drawChart } from '#/fixtures/drawn-chart';
-import { quotes } from '#/fixtures/quotes';
+import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { quotes } from '#/fixtures/quotes.browser';
 import { LiveLineCases } from '#/live-line.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 import { Array, Effect, FiberMap, Function, MutableRef, Option } from 'effect';
 import { Renderer } from 'effect/ui';
 import { HtmlSubscription } from 'effect/ui/html';
-import { atRest } from '#/at-rest';
+import { readFinalLayout } from '#/final-layout';
 import { CoordinateSpace } from '#/coordinate-space';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -12,7 +12,7 @@ const image = `${prefix}image`;
 
 const preview = `${prefix}preview`;
 
-const afloat = { position: 'fixed', inset: '0 auto auto 0', margin: '0', border: '0', padding: '0', width: 'max-content', height: 'max-content', overflow: 'visible', background: 'none', color: 'inherit', pointerEvents: 'none', transformOrigin: '0 0' } as const;
+const popoverStyle = { position: 'fixed', inset: '0 auto auto 0', margin: '0', border: '0', padding: '0', width: 'max-content', height: 'max-content', overflow: 'visible', background: 'none', color: 'inherit', pointerEvents: 'none', transformOrigin: '0 0' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,42 +21,42 @@ interface Point {
     readonly y: number;
 }
 
-interface Flight {
+interface Picture {
     readonly host: HTMLElement;
     readonly copy: HTMLElement;
     readonly row: Element;
-    readonly order: number;
-    readonly start: Point;
-    readonly at: Point;
+    readonly index: number;
+    readonly origin: Point;
+    readonly position: Point;
     readonly corner: Point;
-    readonly unit: number;
-    readonly place?: () => Option.Option<Element | undefined>;
-    readonly cover?: Animation | undefined;
+    readonly zoom: number;
+    readonly getTarget?: () => Option.Option<Element | undefined>;
+    readonly hiding?: Animation | undefined;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const finite = (root: Element, options?: GetAnimationsOptions): readonly Animation[] => root.getAnimations(options).filter(({ effect }) => Number.isFinite(effect?.getComputedTiming().endTime));
+const findFiniteAnimations = (root: Element, options?: GetAnimationsOptions): readonly Animation[] => root.getAnimations(options).filter(({ effect }) => Number.isFinite(effect?.getComputedTiming().endTime));
 
 // --- [COPY]
 
-const pairs = (source: Element, copy: Element) => Array.zip([source, ...source.querySelectorAll('*')], [copy, ...copy.querySelectorAll('*')]);
+const pairElements = (source: Element, copy: Element) => Array.zip([source, ...source.querySelectorAll('*')], [copy, ...copy.querySelectorAll('*')]);
 
-const only = <Kind extends Element>(parts: ReturnType<typeof pairs>, kind: abstract new () => Kind) => parts.flatMap(([from, to]) => (from instanceof kind ? [[from, to] as const] : []));
+const filterPairs = <Kind extends Element>(elementPairs: ReturnType<typeof pairElements>, kind: abstract new () => Kind) => elementPairs.flatMap(([from, to]) => (from instanceof kind ? [[from, to] as const] : []));
 
-const pictureOf = (drawn: HTMLCanvasElement | HTMLVideoElement): HTMLCanvasElement => {
-    const [width, height] = drawn instanceof HTMLVideoElement ? [drawn.videoWidth, drawn.videoHeight] : [drawn.width, drawn.height];
-    const picture = Object.assign(drawn.ownerDocument.createElement('canvas'), { className: drawn.className, width, height });
-    picture.style.cssText = drawn.style.cssText;
-    (width * height > 0 ? picture.getContext('2d') : null)?.drawImage(drawn, 0, 0);
-    return picture;
+const toCanvas = (original: HTMLCanvasElement | HTMLVideoElement): HTMLCanvasElement => {
+    const [width, height] = original instanceof HTMLVideoElement ? [original.videoWidth, original.videoHeight] : [original.width, original.height];
+    const canvas = Object.assign(original.ownerDocument.createElement('canvas'), { className: original.className, width, height });
+    canvas.style.cssText = original.style.cssText;
+    (width * height > 0 ? canvas.getContext('2d') : null)?.drawImage(original, 0, 0);
+    return canvas;
 };
 
-const copyOf = (source: HTMLElement): HTMLElement => {
+const cloneSource = (source: HTMLElement): HTMLElement => {
     const copy = source.ownerDocument.importNode(source, true);
     const { width, height, display } = getComputedStyle(source);
-    const parts = pairs(source, copy);
-    parts.forEach(([from, to]) =>
+    const elementPairs = pairElements(source, copy);
+    elementPairs.forEach(([from, to]) =>
         to
             .getAttributeNames()
             .filter((name) => name === 'id' || name === 'name' || name.startsWith(prefix) || (from instanceof HTMLIFrameElement && name.startsWith('src')))
@@ -64,152 +64,152 @@ const copyOf = (source: HTMLElement): HTMLElement => {
                 to.removeAttribute(name);
             }),
     );
-    only(parts, HTMLOptionElement).forEach(([{ selected }, option]) => {
+    filterPairs(elementPairs, HTMLOptionElement).forEach(([{ selected }, option]) => {
         Object.assign(option, { selected });
     });
-    only(parts, HTMLTableCellElement)
+    filterPairs(elementPairs, HTMLTableCellElement)
         .filter(([cell]) => display === 'table-row' && cell.parentElement === source)
-        .forEach(([cell, drawn]) => {
-            drawn.setAttribute('style', `${cell.style.cssText}; width: ${getComputedStyle(cell).width}`);
+        .forEach(([cell, clonedCell]) => {
+            clonedCell.setAttribute('style', `${cell.style.cssText}; width: ${getComputedStyle(cell).width}`);
         });
     Object.assign(copy.style, { width, height, margin: '0' });
-    [...only(parts, HTMLCanvasElement), ...only(parts, HTMLVideoElement)].forEach(([drawn, blank]) => {
-        blank.replaceWith(pictureOf(drawn));
+    [...filterPairs(elementPairs, HTMLCanvasElement), ...filterPairs(elementPairs, HTMLVideoElement)].forEach(([original, blank]) => {
+        blank.replaceWith(toCanvas(original));
     });
     return Object.assign(copy, { hidden: false });
 };
 
-const lift = (row: HTMLElement, order: number, drawn: DOMRect, start: Point): Flight => {
+const lift = (row: HTMLElement, index: number, box: DOMRect, origin: Point): Picture => {
     const { ownerDocument, parentElement } = row;
     const root = row.getRootNode();
-    const above = parentElement ?? (root instanceof ShadowRoot ? root.host : null);
-    const around = above instanceof HTMLElement ? above : ownerDocument.body;
+    const parent = parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+    const container = parent instanceof HTMLElement ? parent : ownerDocument.body;
     const source = row.querySelector<HTMLElement>(`[${preview}]`) ?? row;
-    const copy = copyOf(source);
+    const copy = cloneSource(source);
     const host = Object.assign(ownerDocument.createElement('div'), { popover: 'manual', inert: true, ariaHidden: 'true' });
-    const { gridTemplateColumns, columnGap } = getComputedStyle(around);
-    host.setAttribute(image, 'held');
-    Object.assign(host.style, afloat, getComputedStyle(source).gridTemplateColumns.startsWith('subgrid') && { display: 'grid', gridTemplateColumns, columnGap });
+    const { gridTemplateColumns, columnGap } = getComputedStyle(container);
+    host.setAttribute(image, 'dragging');
+    Object.assign(host.style, popoverStyle, getComputedStyle(source).gridTemplateColumns.startsWith('subgrid') && { display: 'grid', gridTemplateColumns, columnGap });
     host.append(copy);
     row.parentNode?.append(host);
     host.showPopover();
-    pairs(source, copy)
+    pairElements(source, copy)
         .filter(([{ scrollLeft, scrollTop }]) => scrollLeft !== 0 || scrollTop !== 0)
         .forEach(([{ scrollLeft, scrollTop }, to]) => {
             to.scrollTo({ left: scrollLeft, top: scrollTop, behavior: 'instant' });
         });
-    finite(host, { subtree: true }).forEach((animation) => {
+    findFiniteAnimations(host, { subtree: true }).forEach((animation) => {
         animation.finish();
     });
-    const { a: unit } = new CoordinateSpace(host).fromClient();
-    const { a, b, c, d } = new CoordinateSpace(around).fromClient().inverse().scale(unit);
+    const { a: zoom } = new CoordinateSpace(host).fromClient();
+    const { a, b, c, d } = new CoordinateSpace(container).fromClient().inverse().scale(zoom);
     Object.assign(host.style, { transform: `matrix(${[a, b, c, d, 0, 0].join(', ')})` });
-    const shown = copy.getBoundingClientRect();
-    const corner = { x: start.x - ((start.x - drawn.x) / drawn.width) * shown.width, y: start.y - ((start.y - drawn.y) / drawn.height) * shown.height };
-    Object.assign(host.style, { left: `${(corner.x - shown.x) * unit}px`, top: `${(corner.y - shown.y) * unit}px` });
-    return { host, copy, row, order, start, at: start, corner, unit };
+    const copyBox = copy.getBoundingClientRect();
+    const corner = { x: origin.x - ((origin.x - box.x) / box.width) * copyBox.width, y: origin.y - ((origin.y - box.y) / box.height) * copyBox.height };
+    Object.assign(host.style, { left: `${(corner.x - copyBox.x) * zoom}px`, top: `${(corner.y - copyBox.y) * zoom}px` });
+    return { host, copy, row, index, origin, position: origin, corner, zoom };
 };
 
-const shift = ({ host, start, unit }: Flight, to: Point): void => {
-    Object.assign(host.style, { translate: `${(to.x - start.x) * unit}px ${(to.y - start.y) * unit}px` });
+const translate = ({ host, origin, zoom }: Picture, to: Point): void => {
+    Object.assign(host.style, { translate: `${(to.x - origin.x) * zoom}px ${(to.y - origin.y) * zoom}px` });
 };
 
-// --- [FLIGHT]
+// --- [LANDING]
 
 const make = Effect.fnUntraced(function* (node: Element) {
     const { listen } = yield* HtmlSubscription.AnimationFrames;
     const signal = yield* Effect.abortSignal;
-    const watch = yield* FiberMap.makeRuntime<never, HTMLElement>();
-    const flights = MutableRef.make<readonly Flight[]>([]);
-    const drop = (ends: (flight: Flight) => boolean): void => {
-        const ended = MutableRef.get(flights).filter(ends);
-        MutableRef.update(flights, (held) => held.filter((flight) => !ended.includes(flight)));
-        ended.forEach(({ host, cover }) => {
+    const fork = yield* FiberMap.makeRuntime<never, HTMLElement>();
+    const pictures = MutableRef.make<readonly Picture[]>([]);
+    const remove = (isEnded: (picture: Picture) => boolean): void => {
+        const removed = MutableRef.get(pictures).filter(isEnded);
+        MutableRef.update(pictures, (current) => current.filter((picture) => !removed.includes(picture)));
+        removed.forEach(({ host, hiding }) => {
             host.remove();
-            cover?.cancel();
+            hiding?.cancel();
         });
     };
-    const arrival = (host: HTMLElement) =>
+    const waitForTransitions = (host: HTMLElement) =>
         Effect.suspend(() => {
-            const travels = finite(host);
+            const transitions = findFiniteAnimations(host);
             return Effect.as(
                 Effect.all(
-                    travels.map(({ finished }) => Effect.tryPromise({ try: () => finished, catch: Function.constVoid })),
+                    transitions.map(({ finished }) => Effect.tryPromise({ try: () => finished, catch: Function.constVoid })),
                     { mode: 'result', concurrency: 'unbounded' },
                 ),
-                travels.length,
+                transitions.length,
             );
-        }).pipe(Effect.repeat({ until: (travels) => travels === 0 }), Effect.andThen(Effect.sync(() => drop((flight) => flight.host === host && Option.isSome(flight.place?.() ?? Option.none())))));
-    const approach = (flight: Flight): Flight =>
-        Option.match(flight.place?.() ?? Option.none(), {
+        }).pipe(Effect.repeat({ until: (transitions) => transitions === 0 }), Effect.andThen(Effect.sync(() => remove((picture) => picture.host === host && Option.isSome(picture.getTarget?.() ?? Option.none())))));
+    const moveToTarget = (picture: Picture): Picture =>
+        Option.match(picture.getTarget?.() ?? Option.none(), {
             onNone: () => {
-                const { host, at, cover } = flight;
-                host.setAttribute(image, host.getAttribute(image) === 'held' ? 'held' : 'travelling');
-                shift(flight, at);
-                cover?.cancel();
-                return { ...flight, cover: undefined };
+                const { host, position, hiding } = picture;
+                host.setAttribute(image, host.getAttribute(image) === 'dragging' ? 'dragging' : 'moving');
+                translate(picture, position);
+                hiding?.cancel();
+                return { ...picture, hiding: undefined };
             },
             onSome: (target) => {
-                const { host, start, corner } = flight;
-                const box = target && atRest(node, () => target.getBoundingClientRect());
-                host.setAttribute(image, box === undefined ? 'leaving' : 'travelling');
-                (box === undefined ? [] : [{ x: start.x + box.x - corner.x, y: start.y + box.y - corner.y }]).forEach((to) => shift(flight, to));
-                flight.cover?.cancel();
-                watch(host, arrival(host), { onlyIfMissing: true });
-                return { ...flight, row: target ?? flight.row, cover: target?.animate({ opacity: 0 }, { fill: 'forwards' }) };
+                const { host, origin, corner } = picture;
+                const box = target && readFinalLayout(node, () => target.getBoundingClientRect());
+                host.setAttribute(image, box === undefined ? 'leaving' : 'moving');
+                (box === undefined ? [] : [{ x: origin.x + box.x - corner.x, y: origin.y + box.y - corner.y }]).forEach((to) => translate(picture, to));
+                picture.hiding?.cancel();
+                fork(host, waitForTransitions(host), { onlyIfMissing: true });
+                return { ...picture, row: target ?? picture.row, hiding: target?.animate({ opacity: 0 }, { fill: 'forwards' }) };
             },
         });
-    const waiting = MutableRef.make<(() => void) | undefined>(undefined);
-    const settle = (): void => {
-        MutableRef.getAndSet(waiting, undefined)?.();
-        MutableRef.update(flights, Array.map(approach));
+    const cancelFrameRef = MutableRef.make<(() => void) | undefined>(undefined);
+    const update = (): void => {
+        MutableRef.getAndSet(cancelFrameRef, undefined)?.();
+        MutableRef.update(pictures, Array.map(moveToTarget));
     };
-    const settleSoon = (): void => {
-        MutableRef.update(waiting, (stop) => stop ?? (MutableRef.get(flights).some(({ place }) => place !== undefined) ? listen(settle) : undefined));
+    const scheduleUpdate = (): void => {
+        MutableRef.update(cancelFrameRef, (cancelFrame) => cancelFrame ?? (MutableRef.get(pictures).some(({ getTarget }) => getTarget !== undefined) ? listen(update) : undefined));
     };
     [node.getRootNode(), node.ownerDocument].forEach((root) => {
-        root.addEventListener('scroll', settleSoon, { capture: true, passive: true, signal });
+        root.addEventListener('scroll', scheduleUpdate, { capture: true, passive: true, signal });
     });
     yield* Renderer.onFlush({
         after: () => {
-            const lost = MutableRef.get(flights).filter(({ host }) => !host.isConnected);
-            lost.forEach(({ host }) => {
+            const detached = MutableRef.get(pictures).filter(({ host }) => !host.isConnected);
+            detached.forEach(({ host }) => {
                 node.append(host);
                 host.showPopover();
             });
-            settleSoon();
+            scheduleUpdate();
         },
     });
     yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-            drop(() => true);
-            settle();
+            remove(() => true);
+            update();
         }),
     );
     return {
-        lift: (rows: readonly HTMLElement[], start: Point): void => {
-            const [held] = rows;
-            const flying = new Map(MutableRef.get(flights).map(({ row, copy }) => [row, copy]));
-            const drawn = (held?.querySelector(`[${preview}]`) instanceof HTMLElement ? [held] : rows).map((row, order) => ({ row, order, box: (flying.get(row) ?? row).getBoundingClientRect() })).filter(({ box }) => box.width > 0 && box.height > 0);
-            const lifted = drawn.map(({ row, order, box }) => lift(row, order, box, start));
-            drop(({ row }) => rows.some((other) => other === row));
-            MutableRef.update(flights, Array.appendAll(lifted));
+        lift: (rows: readonly HTMLElement[], origin: Point): void => {
+            const [dragged] = rows;
+            const copies = new Map(MutableRef.get(pictures).map(({ row, copy }) => [row, copy]));
+            const visible = (dragged?.querySelector(`[${preview}]`) instanceof HTMLElement ? [dragged] : rows).map((row, index) => ({ row, index, box: (copies.get(row) ?? row).getBoundingClientRect() })).filter(({ box }) => box.width > 0 && box.height > 0);
+            const added = visible.map(({ row, index, box }) => lift(row, index, box, origin));
+            remove(({ row }) => rows.some((other) => other === row));
+            MutableRef.update(pictures, Array.appendAll(added));
         },
         follow: (point: Point, by: 'pointer' | 'keyboard'): void => {
-            MutableRef.update(flights, Array.map((flight) => (flight.place === undefined ? { ...flight, at: point } : flight)));
-            MutableRef.get(flights)
-                .filter(({ place }) => place === undefined)
-                .forEach((flight) => {
-                    flight.host.setAttribute(image, by === 'pointer' ? 'held' : 'travelling');
-                    shift(flight, point);
+            MutableRef.update(pictures, Array.map((picture) => (picture.getTarget === undefined ? { ...picture, position: point } : picture)));
+            MutableRef.get(pictures)
+                .filter(({ getTarget }) => getTarget === undefined)
+                .forEach((picture) => {
+                    picture.host.setAttribute(image, by === 'pointer' ? 'dragging' : 'moving');
+                    translate(picture, point);
                 });
         },
-        land: (places: () => Option.Option<readonly (Element | undefined)[]>): void => {
+        land: (getTargets: () => Option.Option<readonly (Element | undefined)[]>): void => {
             MutableRef.update(
-                flights,
-                Array.map((flight) => (flight.place === undefined ? { ...flight, place: () => Option.map(places(), (found) => found[flight.order]) } : flight)),
+                pictures,
+                Array.map((picture) => (picture.getTarget === undefined ? { ...picture, getTarget: () => Option.map(getTargets(), (targets) => targets[picture.index]) } : picture)),
             );
-            settleSoon();
+            scheduleUpdate();
         },
     };
 });

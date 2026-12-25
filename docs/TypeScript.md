@@ -103,6 +103,9 @@ Each check compiles the files one project owns under each runtime listing them:
 - Runtimes list in `references` those holding files their own files import. An import of a file in any other runtime of the package fails with TS6307
 - Projects receive the ambient declarations (`*.d.ts`) of the packages they depend on, and of no other package
 - Generators (`codegen.ts`) run in Node, are checked with their project and stay out of its output and tarball
+- Suites and their helpers under `tests/` compile as Node code, and a suffix (`.browser`, `.cases`, `.workerd`, `.spec`, `.media`) moves a file to its host
+- `*-cases.ts` under `tests/libs/typescript` hold cases Node and Worker suites share, checked in both
+- `include` patterns with a wildcard in their last part match files alone, so a set of folders ends in `/**/*` (`*-plugin/**/*`)
 - Files for one host in a package other hosts load take that host's suffix, which its config lists as a pattern
 - Packages of one runtime take an `include` line for their folder there and an `exclude` line in `universal.json`
 - Packages under `libs/typescript/web` compile as page code, and take that `exclude` line once they name a page's globals
@@ -222,7 +225,7 @@ it.effect.prop(
 - `tests/support/typescript/workbench` serves each state under `tests/libs/typescript/web` at `/__workbench/<Component>/<state>`
 - Workbench query parameters become attributes of the page's root element (`?dir=rtl&lang=fa&style=color-scheme:dark`)
 
-[BUILT_APPS]: `@rasm/testing/web/<name>` starts what an app's build wrote, cold as production does:
+[BUILT_APPS]: `@rasm/testing/server/<name>` starts what an app's build wrote, cold as production does:
 - Apps run one list of cases on each built host, as Vitest's own pool loads an app into a Worker already running
 - `builtApp(import.meta.resolve('<package>/package.json'))` of `@rasm/testing/built-app` answers the `root` of an app or extension and the `outDir` of its build
 - `startApp({ outDir, bundle: App.bundle, env })` starts a built Node server on a free port

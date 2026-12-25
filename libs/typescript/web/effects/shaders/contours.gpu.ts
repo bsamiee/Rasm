@@ -13,7 +13,7 @@ const Contours = Program.field({
             draw: (p, params) => {
                 'use gpu';
                 const texel = Site.encoded(Site.source(Domain.share(p), 0));
-                const covered = std.mix(texel.a, std.dot(texel.rgb, d.vec3f(0.2126, 0.7152, 0.0722)), params.luminance) > params.threshold;
+                const covered = std.mix(texel.a, Site.luminance(texel.rgb), params.luminance) > params.threshold;
                 let near = std.select(d.vec4f(1e4, 0, 0, 0), d.vec4f(0, 0, 1e4, 0), covered);
                 if (Site.step() > 0) {
                     near = d.vec4f(1e4, 0, 1e4, 0);
@@ -32,7 +32,7 @@ const Contours = Program.field({
     draw: (p, params) => {
         'use gpu';
         const texel = Site.encoded(Site.source(Domain.share(p), 0));
-        const level = std.mix(texel.a, std.dot(texel.rgb, d.vec3f(0.2126, 0.7152, 0.0722)), params.luminance);
+        const level = std.mix(texel.a, Site.luminance(texel.rgb), params.luminance);
         const body = params.body * std.saturate((level - params.threshold) / std.max(std.fwidth(level), 1e-4) + 0.5);
         const near = Site.passes[0].at(Site.uv(d.vec2f()), 0);
         const unit = 1 / std.min(Site.extent().x, Site.extent().y);

@@ -6,7 +6,7 @@ import { compositeMark } from '@tanstack/charts/mark/composite';
 import { scaleLinear } from '@tanstack/charts/scales/linear';
 import { createChartScene, defineChart } from '@tanstack/charts/scene';
 import type { ChartValue } from '@tanstack/charts/types';
-import { samples } from '#/fixtures/samples';
+import { samples } from '#/fixtures/samples.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

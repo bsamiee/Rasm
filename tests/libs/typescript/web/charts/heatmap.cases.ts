@@ -6,7 +6,7 @@ import { defineChart } from '@tanstack/charts/scene';
 import { scaleThreshold } from 'd3-scale';
 import { Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
-import { examplePage } from '#/fixtures/example-page';
+import { examplePage } from '#/fixtures/example-page.browser';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

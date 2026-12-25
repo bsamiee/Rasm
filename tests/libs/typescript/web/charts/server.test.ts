@@ -3,7 +3,7 @@ import { validateHtml } from '@rasm/testing/web/validate-html';
 import { Array, Effect } from 'effect';
 import { vi } from 'vitest';
 import { DonutCases } from '#/donut.cases';
-import { servedChart } from '#/fixtures/served-chart';
+import { servedChart } from '#/fixtures/served-chart.browser';
 import { HeatmapCases } from '#/heatmap.cases';
 import { LineCases } from '#/line.cases';
 import { LiveLineCases } from '#/live-line.cases';

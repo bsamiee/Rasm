@@ -4,9 +4,10 @@ import { animationsOf } from '@rasm/testing/web/animations-of';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { Effect, Number } from 'effect';
 import { userEvent } from 'vitest/browser';
+import { BarsCases } from '#/bars.cases';
 import { CandlesCases } from '#/candles.cases';
 import { DonutCases } from '#/donut.cases';
-import { drawChart } from '#/fixtures/drawn-chart';
+import { drawChart } from '#/fixtures/drawn-chart.browser';
 import { HeatmapCases } from '#/heatmap.cases';
 import { HistogramCases } from '#/histogram.cases';
 import { LineCases } from '#/line.cases';
@@ -314,6 +315,25 @@ it.effect(
     }),
 );
 
+it.effect(
+    'zooms by keys in the steps the page sets, and pans by what one of them leaves out',
+    Effect.fnUntraced(function* () {
+        const { keys, surface, told } = yield* drawChart(ScatterCases.stepped);
+        const window = () =>
+            told()
+                ?.match(/[\d.]+/gv)
+                ?.map((edge) => Number.round(globalThis.Number(edge), 3));
+        surface.focus();
+        yield* keys('{Escape}+');
+        assert.deepStrictEqual(window(), [25, 75]);
+        yield* keys('{Escape}{Shift>}{ArrowRight}{/Shift}');
+        assert.deepStrictEqual(window(), [50, 100]);
+        yield* keys('{Escape}-');
+
+        assert.deepStrictEqual(window(), [25, 125]);
+    }),
+);
+
 // --- [LEGEND]
 
 it.effect(
@@ -326,5 +346,32 @@ it.effect(
         yield* act(() => userEvent.click(west));
 
         assert.strictEqual(told(), 'Toggled West');
+    }),
+);
+
+it.effect(
+    'rings the reading of a line it tells, and no other',
+    Effect.fnUntraced(function* () {
+        const { container, keys, surface } = yield* drawChart(LineCases.fine);
+        const rings = () => container.querySelectorAll('svg circle').length;
+        const before = rings();
+        surface.focus();
+        yield* keys('{End}');
+
+        assert.deepStrictEqual([before, rings()], [0, 1]);
+    }),
+);
+
+it.effect(
+    'keeps its tooltip inside the plot for a reading beyond the range of its axis',
+    Effect.fnUntraced(function* () {
+        const { container, keys, surface, tooltips } = yield* drawChart(BarsCases.cut);
+        const tooltip = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-tooltip]'));
+        surface.focus();
+        yield* keys('{End}');
+        yield* animationsOf(container).finish;
+
+        assert.include(tooltips()[0], '130');
+        assert.isAtLeast(tooltip.getBoundingClientRect().top, surface.getBoundingClientRect().top - 1);
     }),
 );

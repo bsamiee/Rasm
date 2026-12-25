@@ -5,8 +5,8 @@ import { dot } from '@tanstack/charts/dot';
 import { symbolDiamond } from 'd3-shape';
 import { Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
-import { examplePage } from '#/fixtures/example-page';
-import { samples } from '#/fixtures/samples';
+import { examplePage } from '#/fixtures/example-page.browser';
+import { samples } from '#/fixtures/samples.browser';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -30,6 +30,7 @@ const ScatterCases = Case.make(
     examplePage('Scatter', Samples, ScatterChart, (data, { x = [0, 100] }) => ({ ...data, window: [Number(x[0]), Number(x[1])] as const })),
     {
         symbols: { props: { data: { rows: samples(60) }, label: 'Latency by load' } },
+        stepped: { props: { data: { rows: samples(60) }, label: 'Latency by load', step: 2 } },
         canvas: { props: { data: { rows: samples(3000) }, label: 'Latency by load' } },
         fewOnCanvas: { props: { data: { rows: samples(12) }, label: 'Latency by load', markBudget: 5 } },
         zoomed: { props: { data: { rows: [{ load: 40, latency: 50, region: 'East' }, ...samples(3000)], window: [40, 60] as const }, label: 'Latency by load' } },

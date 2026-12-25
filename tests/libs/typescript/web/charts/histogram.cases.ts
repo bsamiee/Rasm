@@ -5,7 +5,7 @@ import { defineChart } from '@tanstack/charts/scene';
 import { binX } from '@tanstack/charts/transform/bin';
 import { Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
-import { examplePage } from '#/fixtures/example-page';
+import { examplePage } from '#/fixtures/example-page.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

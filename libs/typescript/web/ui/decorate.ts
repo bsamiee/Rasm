@@ -70,7 +70,7 @@ const componentNameOf = (target: object): string => (Predicate.hasProperty(targe
 function decorate<B extends View.PartTarget<string>, const Name extends Names<Rows<'parts'> | Rows<'text'>>>(element: B, name: Name, options?: StyleOptions & ([PartOptions<Name>] extends [never] ? unknown : PartOptions<Name>)): ReturnType<B['attr']>;
 function decorate<C extends Component & { readonly definition: { readonly name: string } }>(component: C): C;
 function decorate<C extends Component>(component: C, name: string): C;
-function decorate<Parts extends NonElement>(parts: Parts, name: string): Parts;
+function decorate<Parts extends NonElement & Readonly<Record<string, unknown>>>(parts: Parts, name: string): Parts;
 function decorate(target: object, name = componentNameOf(target), options: object = {}): unknown {
     return Match.value(target).pipe(
         Match.when(View.isElementBuilder, (element) => {

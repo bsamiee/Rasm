@@ -7,7 +7,7 @@ import { Ladder } from '@rasm/web-media/ladder';
 import { Array, Duration, Effect, Number, Option, Stream, Struct } from 'effect';
 import { Conversion, MovOutputFormat, Mp4OutputFormat, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
 import { vi } from 'vitest';
-import { sampleMedia } from '#/sample-media';
+import { sampleMedia } from '#/sample-media.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

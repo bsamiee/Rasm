@@ -2,12 +2,12 @@ import { detectPlatform } from '@tanstack/hotkeys';
 import { Array, Data, Duration, Effect, Equal, FiberHandle, Function, HashSet, MutableRef, Number, Option, Order, Queue, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Mount, Renderer, UiSchema } from 'effect/ui';
 import { ancestors } from '#/ancestors';
-import { atRest } from '#/at-rest';
 import { Boxes } from '#/boxes';
 import { CoordinateSpace } from '#/coordinate-space';
 import { ExternalDrop } from '#/drag/external';
 import { DragImage } from '#/drag/image';
 import { DragPlacement } from '#/drag/placement';
+import { readFinalLayout } from '#/final-layout';
 import { Move } from '#/pointer/move';
 import { EdgeScroll } from '#/scroll/edge';
 import { track } from '#/track';
@@ -271,7 +271,7 @@ const locate = (source: Host, grip: Grip, point: Point, operation: Operation): A
     const offsetX = point.x - from.x;
     const offsetY = point.y - from.y;
     const reach = { left: box.left + offsetX, top: box.top + offsetY, right: box.right + offsetX, bottom: box.bottom + offsetY };
-    const locations = atRest(source.node.ownerDocument.documentElement, () => {
+    const locations = readFinalLayout(source.node.ownerDocument.documentElement, () => {
         const hovered = hostsOf(source).map((host) => {
             const hits = hitsIn(host, source, payload, point);
             return { host, hits, zones: hits.filter((element) => element instanceof HTMLElement).filter((element) => element.hasAttribute(zone) && ownerOf(element, zone) === host) };

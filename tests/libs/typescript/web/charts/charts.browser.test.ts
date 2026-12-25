@@ -2,7 +2,8 @@ import 'virtual:@rasm/web-ui/theme.css';
 import { assert, it } from '@effect/vitest';
 import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { Effect } from 'effect';
-import { drawChart } from '#/fixtures/drawn-chart';
+import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { LiveLineCases } from '#/live-line.cases';
 import { StackedBarCases } from '#/stacked-bar.cases';
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -57,5 +58,18 @@ it.effect(
         yield* emulateMedia({ contrast: 'more' });
 
         assert.strictEqual(yield* strokeOf(), usual * 2);
+    }),
+);
+
+it.effect(
+    'keeps the newest value and its arrow on one line, inside the plot',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* drawChart(LiveLineCases.paused);
+        const badge = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-latest]'));
+        const plot = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-plot]'));
+        const { height, right } = badge.getBoundingClientRect();
+
+        assert.isBelow(height, 2 * Number.parseFloat(getComputedStyle(badge).lineHeight));
+        assert.isBelow(right, plot.getBoundingClientRect().right + 1);
     }),
 );

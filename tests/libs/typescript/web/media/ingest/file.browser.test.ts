@@ -6,8 +6,8 @@ import { Ladder } from '@rasm/web-media/ladder';
 import { WebMediaMetadata } from '@rasm/web-media/metadata';
 import { Array, Duration, Effect, Option } from 'effect';
 import { Mp3OutputFormat, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
-import { sampleMedia } from '#/sample-media';
-import { samplePicture } from '#/sample-picture';
+import { sampleMedia } from '#/sample-media.browser';
+import { samplePicture } from '#/sample-picture.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

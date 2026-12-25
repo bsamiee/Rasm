@@ -107,6 +107,8 @@ const barsOf = (siblings: readonly SceneNode[], background: string) => {
 
 // --- [NODES]
 
+const isDrawn = (node: SceneNode) => node.kind !== 'group' || node.focus === undefined;
+
 const drawNode = <M>(h: Html.H<M>, node: SceneNode, shape: string | undefined, scope: string, series: SceneSeries, background: string): View.Content<M, never> => {
     const paint = { ...ink(scope, node.style), 'data-series': node.kind === 'group' ? undefined : series.ofNode(node) };
     const path = (d: string) => h.path.key(node.key).attrs({ ...paint, d });
@@ -135,9 +137,9 @@ const drawNode = <M>(h: Html.H<M>, node: SceneNode, shape: string | undefined, s
 
 const drawNodes = <M>(h: Html.H<M>, nodes: readonly SceneNode[], scope: string, series: SceneSeries, background: string) => {
     const bars = barsOf(nodes, background);
-    return nodes.flatMap((node) => {
+    return nodes.filter(isDrawn).map((node) => {
         const { rect = node, path, isPlain = true } = bars.get(node.key) ?? {};
-        return node.kind === 'group' && node.focus !== undefined ? [] : [drawNode(h, rect, isPlain ? undefined : path?.(), scope, series, background)];
+        return drawNode(h, rect, isPlain ? undefined : path?.(), scope, series, background);
     });
 };
 
@@ -208,10 +210,10 @@ const shiftOf = (before: SceneNode, after: SceneNode) => {
 
 const Drawing = {
     definitions: <M>(h: Html.H<M>, scene: ChartScene, series: SceneSeries, theme: ChartTheme, scope: string) => h.lazy(definitions<M>, scene, series, theme, scope),
-    layer: <M>(h: Html.H<M>, nodes: readonly SceneNode[], scope: string, series: SceneSeries, background: string) => h.g.children(...nodes.flatMap((node) => (node.kind === 'group' && node.focus !== undefined ? [] : [h.lazy(drawNode<M>, node, undefined, scope, series, background)]))),
+    layer: <M>(h: Html.H<M>, nodes: readonly SceneNode[], scope: string, series: SceneSeries, background: string) => h.g.children(...nodes.filter(isDrawn).map((node) => h.lazy(drawNode<M>, node, undefined, scope, series, background))),
     marks: <M>(h: Html.H<M>, { before, after, turn, most }: { readonly before: readonly SceneNode[]; readonly after: readonly SceneNode[]; readonly turn: number; readonly most: number }, scene: ChartScene, scope: string, series: SceneSeries, background: string) => {
         const { width, height, chart, direction } = scene;
-        const keyed = (nodes: readonly SceneNode[]) => new Map(nodes.map((node) => [node.key, node]));
+        const keyed = (nodes: readonly SceneNode[]) => new Map(nodes.filter(isDrawn).map((node) => [node.key, node]));
         const old = keyed(before);
         const next = keyed(after);
         const version = (node: SceneNode, key: number) => h.g.key(`${key}`).children(h.lazy(drawNode<M>, node, undefined, scope, series, background));
