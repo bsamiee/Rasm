@@ -201,15 +201,22 @@ const Block = Html.component({
         const startIndex = collapsed?.from === 'end' ? hiddenCount : 0;
         const end = startIndex + lines.length - hiddenCount;
         const first = (typeof lineNumbers === 'number' ? lineNumbers : 1) + startIndex;
-        const chunkSize = 2 ** Math.floor(Math.log2(Math.max(1, lines.length)) / 2);
+        const chunks = Array.unfold({ start: startIndex, size: 1 }, ({ start, size }) =>
+            start < end
+                ? Option.some([
+                      { start, stop: Math.min(start + size, end) },
+                      { start: start + size, size: size + 1 },
+                  ] as const)
+                : Option.none(),
+        );
         const title = label ?? fence.title?.['double'] ?? fence.title?.['single'] ?? fence.title?.['bare'];
         const expandButton = hiddenCount === 0 ? undefined : h.button.key('all').attrs({ class: 'part-CodeBlock-expand', type: 'button' }).on('click', Message.Expanded()).children(text.expand(lines.length));
         const code = h.code.children(
-            Array.zip(Array.chunksOf(lines.slice(startIndex, end), chunkSize), Array.chunksOf(marksByLine.slice(startIndex, end), chunkSize)).map(([chunk, chunkMarks], index, chunks) =>
+            chunks.map(({ start, stop }, index) =>
                 h.span
                     .key(`${index}`)
                     .attrs({ class: 'part-CodeBlock-chunkSlot' })
-                    .children(h.lazy(renderChunk, chunk, chunkMarks, first + index * chunkSize, index === chunks.length - 1)),
+                    .children(h.lazy(renderChunk, lines.slice(start, stop), marksByLine.slice(start, stop), first + start - startIndex, stop === end)),
             ),
         );
         const pre = h.pre
