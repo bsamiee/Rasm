@@ -67,15 +67,32 @@ public struct ImageConvolution: Sendable {
         }
     }
 
+    static func halvings(for sigma: Double, in image: any MTLTexture) -> Int { sigma > 4 ? min(max(1, Int(log2(sigma / 3))), max(0, Int(log2(Double(min(image.width, image.height)))) - 5)) : 0 }
+
+    static func halved(_ image: any MTLTexture, times: Int) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
+        let levels = try (0..<times).map { level throws(RenderingError) in try ImageGPU.surface(image, width: max(1, image.width >> (level + 1)), height: max(1, image.height >> (level + 1))) }
+        let passes = zip([image] + levels, levels).map { finer, coarser in ImageGPU.kernel("image_pyramid", into: coarser, reading: [finer], buffers: [nil, ImageGPU.origin]) }
+        return (passes, levels.last ?? image)
+    }
+
     static func smooth(_ sigma: Double, in image: any MTLTexture, maximumReach: Int, border: TextureWrapMode = .clamp) throws(RenderingError) -> [Pass] {
-        let weights = gaussianWeights(sigma: sigma, maximumReach: maximumReach)
-        switch weights.count {
-        case 1: return []
+        let reduced = try halved(image, times: border == .clamp ? halvings(for: sigma, in: image) : 0)
+        let isReduced = !reduced.passes.isEmpty
+        func weights(_ extent: Int, _ held: Int) -> [Float] {
+            let scale = Double(extent) / Double(held)
+            let resampling = isReduced ? (5 * scale * scale - 1) / 12 : 0
+            return gaussianWeights(sigma: max(0, sigma * sigma - resampling).squareRoot() / scale, maximumReach: maximumReach)
+        }
+        let row = weights(image.width, reduced.texture.width)
+        let column = weights(image.height, reduced.texture.height)
+        switch (row.count, column.count) {
+        case (1, 1): return []
         default:
-            let scratch = try ImageGPU.surface(image, format: image.pixelFormat)
-            let axis = try Self(size: SIMD2(Int32(weights.count), 1), weights: weights, across: border, down: border)
-            let buffer = try image.device.buffer(copying: weights.span)
-            return try [axis.sweep(weights: buffer, into: scratch, reading: image), axis.transposed.sweep(weights: buffer, into: image, reading: scratch)]
+            let scratch = try ImageGPU.surface(reduced.texture, format: reduced.texture.pixelFormat)
+            let across = try Self(size: SIMD2(Int32(row.count), 1), weights: row, across: border, down: border)
+            let down = try Self(size: SIMD2(1, Int32(column.count)), weights: column, across: border, down: border)
+            let enlarged = isReduced ? [ImageGPU.kernel("cubic_upsample", into: image, reading: [reduced.texture])] : []
+            return try reduced.passes + [across.pass(from: reduced.texture, into: scratch), down.pass(from: scratch, into: reduced.texture)] + enlarged
         }
     }
 
