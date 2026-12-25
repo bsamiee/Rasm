@@ -43,9 +43,9 @@ it('gathers the letters typed while Alt stays down into one search, and leaves A
     await expect(SwitcherPage.selected(panel)).toHaveText('Atlas');
     await page.keyboard.up('Alt');
 
-    const taken = await input.evaluate((field) => !field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ą', code: 'KeyA', altKey: true, bubbles: true, cancelable: true })));
+    const isPrevented = await input.evaluate((field) => !field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ą', code: 'KeyA', altKey: true, bubbles: true, cancelable: true })));
 
-    expect(taken).toBe(false);
+    expect(isPrevented).toBe(false);
 });
 
 it('stays latched with focus on the query after the typed query is deleted', async ({ page, switcher }) => {
@@ -184,9 +184,9 @@ it('mutes the tab, then opens and closes its actions, from the M and K keys of a
     const panel = await switcher.triggerAction();
     const press = async (key: string, code: string) => {
         const field = panel.locator(':focus');
-        const held = { key, code, ctrlKey: true };
-        await field.dispatchEvent('keydown', held);
-        await field.dispatchEvent('keyup', held);
+        const chord = { key, code, ctrlKey: true };
+        await field.dispatchEvent('keydown', chord);
+        await field.dispatchEvent('keyup', chord);
     };
 
     await press('ь', 'KeyM');
@@ -203,12 +203,12 @@ it('closes the selected tab by the key its Action Sheet names', async ({ page, s
     await switcher.open();
     const panel = await switcher.triggerAction();
     await page.keyboard.press('ControlOrMeta+k');
-    const named = await panel.getByRole('option', { name: 'Close tab' }).getAttribute('aria-keyshortcuts');
+    const ariaKeyShortcuts = await panel.getByRole('option', { name: 'Close tab' }).getAttribute('aria-keyshortcuts');
     await page.keyboard.press('Escape');
     await switcher.dismiss();
     await switcher.triggerAction();
 
-    await page.keyboard.press(named?.split(' ')[0] ?? '');
+    await page.keyboard.press(ariaKeyShortcuts?.split(' ')[0] ?? '');
 
     await expect.poll(() => switcher.tabs('https://second.test/*')).toStrictEqual([]);
 });

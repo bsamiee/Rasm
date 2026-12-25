@@ -19,30 +19,30 @@ const photograph = Effect.fnUntraced(function* (tabId: number, windowId: number)
     yield* tab.active && tab.windowId === windowId && tab.status === 'complete' && state !== 'minimized' && tab.url !== undefined ? store(tab.url, new Blob([Uint8Array.fromBase64(image.slice(image.indexOf(',') + 1))], { type: 'image/jpeg' })) : Effect.void;
 });
 
-const prune = ExtensionError.call('preview prune', () => Promise.all([keys<string>(), browser.tabs.query({})]).then(([stored, tabs]) => delMany([...new Set(stored).difference(new Set(tabs.map(({ url }) => url)))]))).pipe(Effect.delay('1 second'));
+const prune = ExtensionError.call('preview prune', () => Promise.all([keys<string>(), browser.tabs.query({})]).then(([storedUrls, tabs]) => delMany([...new Set(storedUrls).difference(new Set(tabs.map(({ url }) => url)))]))).pipe(Effect.delay('1 second'));
 
 const openPreviews = Effect.fnUntraced(function* (isCovered: (tabId: number) => Effect.Effect<boolean>) {
     const scope = yield* Effect.scope;
     const captures = yield* FiberMap.make<number>();
     const pruning = yield* FiberHandle.make<void, ExtensionError>();
     const quota = yield* Semaphore.make(browser.tabs.MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND);
-    const permit = (take: Effect.Effect<boolean>) => Effect.acquireRelease(take, (taken) => (taken ? quota.release(1).pipe(Effect.delay('1 second'), Effect.forkIn(scope)) : Effect.void), { interruptible: true });
+    const acquirePermit = (take: Effect.Effect<boolean>) => Effect.acquireRelease(take, (isPermitted) => (isPermitted ? quota.release(1).pipe(Effect.delay('1 second'), Effect.forkIn(scope)) : Effect.void), { interruptible: true });
     const capture = ({ id = browser.tabs.TAB_ID_NONE, windowId, status }: chrome.tabs.Tab, { take, onlyIfMissing }: { readonly take: Effect.Effect<boolean>; readonly onlyIfMissing: boolean }) =>
         status === 'complete'
             ? photograph(id, windowId).pipe(
-                  Effect.when(Effect.zipWith(permit(take), isCovered(id), (taken, covered) => taken && !covered)),
+                  Effect.when(Effect.zipWith(acquirePermit(take), isCovered(id), (isPermitted, isTabCovered) => isPermitted && !isTabCovered)),
                   Effect.scoped,
                   Effect.catchReason('ExtensionError', 'Unreadable', () => Effect.void),
                   Effect.ignoreCause({ log: 'Warn' }),
                   FiberMap.run(captures, id, { onlyIfMissing }),
               )
             : Effect.void;
-    const queued = { take: Effect.as(quota.take(1), true), onlyIfMissing: false };
-    const captureActive = (query: chrome.tabs.QueryInfo) => ExtensionError.call('active tabs', () => browser.tabs.query({ ...query, active: true })).pipe(Effect.flatMap(Effect.forEach((tab) => capture(tab, queued), { discard: true })));
+    const queueOptions = { take: Effect.as(quota.take(1), true), onlyIfMissing: false };
+    const captureActive = (query: chrome.tabs.QueryInfo) => ExtensionError.call('active tabs', () => browser.tabs.query({ ...query, active: true })).pipe(Effect.flatMap(Effect.forEach((tab) => capture(tab, queueOptions), { discard: true })));
     const drop = (tabId: number) => Effect.andThen(FiberMap.remove(captures, tabId), FiberHandle.run(pruning, prune));
     yield* listen(browser.tabs.onActivated, ({ windowId }) => captureActive({ windowId }));
     yield* listen(browser.windows.onFocusChanged, (windowId) => (windowId === browser.windows.WINDOW_ID_NONE ? Effect.void : captureActive({ windowId })), { windowTypes: ['normal'] });
-    yield* listen(browser.tabs.onUpdated, (tabId, { status, url }, tab) => Effect.andThen(url === undefined ? Effect.void : drop(tabId), tab.active && (status ?? url) !== undefined ? capture(tab, queued) : Effect.void));
+    yield* listen(browser.tabs.onUpdated, (tabId, { status, url }, tab) => Effect.andThen(url === undefined ? Effect.void : drop(tabId), tab.active && (status ?? url) !== undefined ? capture(tab, queueOptions) : Effect.void));
     yield* listen(browser.tabs.onRemoved, drop);
     yield* listen(browser.runtime.onExtensionLoaded, () => captureActive({ windowType: 'normal' }));
     return {

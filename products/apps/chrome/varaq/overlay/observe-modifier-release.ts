@@ -8,17 +8,17 @@ declare global {
 
 const observeModifierRelease = (key: string): void => {
     globalThis.modifierRelease?.abort();
-    const observing = new AbortController();
-    const { signal } = observing;
-    globalThis.modifierRelease = observing;
-    const onMessage = (message: unknown): void => (typeof message === 'object' && message !== null && 'closed' in message && message.closed === key ? observing.abort() : undefined);
+    const controller = new AbortController();
+    const { signal } = controller;
+    globalThis.modifierRelease = controller;
+    const onMessage = (message: unknown): void => (typeof message === 'object' && message !== null && 'closed' in message && message.closed === key ? controller.abort() : undefined);
     const onInput = (event: KeyboardEvent | PointerEvent): void => {
         (event instanceof KeyboardEvent && event.key === 'Alt' ? event : undefined)?.preventDefault();
-        const rested = event instanceof PointerEvent && event.movementX === 0 && event.movementY === 0;
-        (event.altKey || event.ctrlKey || event.metaKey || rested ? undefined : release)?.();
+        const isAtRest = event instanceof PointerEvent && event.movementX === 0 && event.movementY === 0;
+        (event.altKey || event.ctrlKey || event.metaKey || isAtRest ? undefined : release)?.();
     };
     const release = (): void => {
-        observing.abort();
+        controller.abort();
         browser.runtime.sendMessage({ released: key }).catch(() => undefined);
     };
     globalThis.addEventListener('keyup', onInput, { capture: true, signal });

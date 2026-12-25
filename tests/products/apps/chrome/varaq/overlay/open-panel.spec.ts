@@ -162,21 +162,21 @@ it('leaves no popover, frame, shadow host, or growth in nodes and listeners on t
 );
 
 it('paints in an Incognito window under a light color scheme the glass and text it paints under a dark one', async ({ switcher }) => {
-    const painted = async (shown: SwitcherPage, colorScheme: 'light' | 'dark') => {
-        await shown.page.emulateMedia({ colorScheme });
-        const panel = await shown.triggerAction();
+    const readColors = async (switcherPage: SwitcherPage, colorScheme: 'light' | 'dark') => {
+        await switcherPage.page.emulateMedia({ colorScheme });
+        const panel = await switcherPage.triggerAction();
         const text = await panel.locator('.query-input').evaluate((input) => getComputedStyle(input).color);
-        const { backgroundImage } = await shown.glass();
-        await shown.dismiss();
+        const { backgroundImage } = await switcherPage.glass();
+        await switcherPage.dismiss();
         return { text, backgroundImage };
     };
     await switcher.open();
-    const light = await painted(switcher, 'light');
-    const dark = await painted(switcher, 'dark');
+    const light = await readColors(switcher, 'light');
+    const dark = await readColors(switcher, 'dark');
     expect(dark, 'dark tones that differ from the light ones').not.toStrictEqual(light);
     const incognito = await switcher.openIncognito();
 
-    expect(await painted(incognito, 'light')).toStrictEqual(dark);
+    expect(await readColors(incognito, 'light')).toStrictEqual(dark);
 });
 
 // --- [HOSTILE_PAGES]

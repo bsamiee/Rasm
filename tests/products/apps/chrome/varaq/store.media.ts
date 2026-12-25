@@ -109,10 +109,10 @@ const showPanel = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) 
                                     return opened.promise
                                         .then((db) => Promise.try(() => db.transaction('keyval', 'readonly').objectStore('keyval').getKey(targetUrl)).finally(() => db.close()))
                                         .then((req) => {
-                                            const found = Promise.withResolvers<boolean>();
-                                            req.addEventListener('error', () => found.resolve(false), { once: true });
-                                            req.addEventListener('success', () => found.resolve(req.result === targetUrl), { once: true });
-                                            return found.promise;
+                                            const lookup = Promise.withResolvers<boolean>();
+                                            req.addEventListener('error', () => lookup.resolve(false), { once: true });
+                                            req.addEventListener('success', () => lookup.resolve(req.result === targetUrl), { once: true });
+                                            return lookup.promise;
                                         })
                                         .catch(() => false);
                                 }, url);

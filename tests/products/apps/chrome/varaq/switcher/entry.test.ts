@@ -36,7 +36,7 @@ it.effect(
         const { open } = yield* listOf([chromeTab({ id: 1, url: 'https://same.test/' }), chromeTab({ id: 2, url: 'https://same.test/', windowId: 2 }), chromeTab({ id: 3, url: '' }), chromeTab({ id: 4, url: '' })]);
 
         assert.deepStrictEqual(
-            open.map(({ tab }) => [tab?.copies, tab?.elsewhere]),
+            open.map(({ tab }) => [tab?.copies, tab?.isInOtherWindow]),
             [
                 [2, false],
                 [2, true],

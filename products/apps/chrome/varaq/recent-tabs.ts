@@ -26,32 +26,32 @@ class RecentTabs extends Schema.Class<RecentTabs, { readonly brand: unique symbo
     }
 
     order<T extends Pick<chrome.tabs.Tab, 'id' | 'lastAccessed'>>(tabs: readonly T[], hostTabId: number | undefined): readonly T[] {
-        const places = new Map<number | undefined, number>(this.visited.map((tabId, place) => [tabId, place])).set(hostTabId, -1);
-        return Array.sortWith(tabs, ({ id = Infinity, lastAccessed }) => [places.get(id) ?? Infinity, -lastAccessed, id] as const, Order.Tuple([Number.Order, Number.Order, Number.Order]));
+        const positions = new Map<number | undefined, number>(this.visited.map((tabId, position) => [tabId, position])).set(hostTabId, -1);
+        return Array.sortWith(tabs, ({ id = Infinity, lastAccessed }) => [positions.get(id) ?? Infinity, -lastAccessed, id] as const, Order.Tuple([Number.Order, Number.Order, Number.Order]));
     }
 
-    step<T extends Pick<chrome.tabs.Tab, 'id' | 'lastAccessed'>>(tabs: readonly T[], hostTabId: number, by: number): Option.Option<T> {
-        const ordered = this.order(tabs, hostTabId);
-        const skipped = by > 0 && ordered[0]?.id !== hostTabId ? 1 : 0;
-        return Option.fromUndefinedOr(ordered.at((by - skipped) % ordered.length));
+    step<T extends Pick<chrome.tabs.Tab, 'id' | 'lastAccessed'>>(tabs: readonly T[], hostTabId: number, delta: number): Option.Option<T> {
+        const orderedTabs = this.order(tabs, hostTabId);
+        const offset = delta > 0 && orderedTabs[0]?.id !== hostTabId ? 1 : 0;
+        return Option.fromUndefinedOr(orderedTabs.at((delta - offset) % orderedTabs.length));
     }
 
     static readonly activate = ({ id = browser.tabs.TAB_ID_NONE, windowId }: Pick<chrome.tabs.Tab, 'id' | 'windowId'>) => Promise.all([browser.tabs.update(id, { active: true }), browser.windows.update(windowId, { focused: true })]);
 
     static readonly track = Effect.gen(function* () {
         const storage = new ExtensionStorage({ area: 'session', schema: Schema.Struct({ recent: Schema.optionalKey(RecentTabs) }) });
-        const held = yield* SynchronizedRef.make(Option.none<RecentTabs>());
-        const sampled = ExtensionError.call('active tabs', () => Promise.all([browser.tabs.query({ active: true, windowType: 'normal' }), browser.windows.getLastFocused({ windowTypes: ['normal'] })])).pipe(
+        const recentRef = yield* SynchronizedRef.make(Option.none<RecentTabs>());
+        const sampleActiveTabs = ExtensionError.call('active tabs', () => Promise.all([browser.tabs.query({ active: true, windowType: 'normal' }), browser.windows.getLastFocused({ windowTypes: ['normal'] })])).pipe(
             Effect.map(([tabs, { id = browser.windows.WINDOW_ID_NONE }]) => RecentTabs.of([...tabs.map(({ id: tabId = browser.tabs.TAB_ID_NONE, windowId }) => Change.cases.Activated.make({ tabId, windowId })), Change.cases.Focused.make({ windowId: id })])),
         );
-        const stored = Effect.flatMap(storage.get, ({ recent }) => (recent === undefined ? sampled : Effect.succeed(recent)));
+        const readStored = Effect.flatMap(storage.get, ({ recent }) => (recent === undefined ? sampleActiveTabs : Effect.succeed(recent)));
         const update = (change?: typeof Change.Type) =>
             SynchronizedRef.modifyEffect(
-                held,
-                Effect.fnUntraced(function* (memory) {
-                    const before = yield* Option.match(memory, { onNone: () => stored, onSome: Effect.succeed<RecentTabs> });
-                    const recent = change === undefined ? before : before.record(change);
-                    yield* recent === before ? Effect.void : storage.set({ recent });
+                recentRef,
+                Effect.fnUntraced(function* (current) {
+                    const previous = yield* Option.match(current, { onNone: () => readStored, onSome: Effect.succeed<RecentTabs> });
+                    const recent = change === undefined ? previous : previous.record(change);
+                    yield* recent === previous ? Effect.void : storage.set({ recent });
                     return [recent, Option.some(recent)] as const;
                 }),
             );
