@@ -87,25 +87,19 @@ public struct WorkbenchMetrics: Codable, Hashable, Sendable {
 }
 
 public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
-    private enum LayoutSource {
-        case tree(Binding<SplitTree<Pane>>)
-        case state(Binding<WorkbenchWindowState<Pane>>)
-        case managed(SplitTree<Pane>, persistence: (decode: (Data) -> WorkbenchWindowState<Pane>?, encode: (WorkbenchWindowState<Pane>) -> Data?)?, visibilityID: (Pane) -> CommandID?)
-    }
-
-    private struct LayoutAdmission: Equatable {
+    private struct Admission: Equatable {
         let panes: Set<Pane>
         let collapsible: Set<Pane>
-        let desired: WorkbenchWindowState<Pane>
 
         func apply(_ tree: SplitTree<Pane>) -> SplitTree<Pane> { tree.retaining(panes.contains, allowingCollapse: collapsible.contains) }
     }
 
-    private let source: LayoutSource
+    @Binding private var layout: WorkbenchLayout<Pane>
     private let panes: [Pane]
     private let content: @MainActor (Pane) -> Content
     private var canSplit: @MainActor (Pane, SplitPlacement) -> Bool = { _, _ in true }
-    private var restoreLayout: (@MainActor (NavigationDirection, WorkbenchWindowState<Pane>) -> WorkbenchWindowState<Pane>)?
+    private var standard: (tree: SplitTree<Pane>, visibilityID: (Pane) -> CommandID?)?
+    private var steps: (undo: (@MainActor () -> Void)?, redo: (@MainActor () -> Void)?)?
     private var top: [NSViewController] = []
     private var bottom: [NSViewController] = []
 
@@ -116,76 +110,34 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.theme) private var theme
     @Environment(\.workbenchMetrics) private var metrics
-    @SceneStorage private var storedLayout: Data?
 
-    @State private var history: SplitTreeHistory<Pane>
-    @State private var hydrated = false
-    @State private var activePane: Pane?
-    @State private var animating: SplitTree<Pane>?
+    @State private var history: History<SplitTree<Pane>>
     @State private var dragSource: (id: UUID, pane: Pane)?
     @State private var closeRequest: Pane?
     @State private var closing: Set<Pane> = []
     @State private var window = WorkbenchWindow<Pane>()
 
-    public init(_ layout: Binding<SplitTree<Pane>>, panes: [Pane], historyDepth: Int = 64, @ContentBuilder content: @escaping @MainActor (Pane) -> Content) {
-        self.init(source: .tree(layout), panes: panes, historyDepth: historyDepth, content: content)
+    public init(_ layout: Binding<WorkbenchLayout<Pane>>, panes: some Sequence<Pane>, historyDepth: Int = 64, @ContentBuilder content: @escaping @MainActor (Pane) -> Content) {
+        self.panes = Array(OrderedSet(panes))
+        self.content = content
+        _layout = layout
+        _history = State(initialValue: History(layout.wrappedValue.tree, limit: historyDepth))
     }
 
-    public init(_ state: Binding<WorkbenchWindowState<Pane>>, panes: [Pane], historyDepth: Int = 64, @ContentBuilder content: @escaping @MainActor (Pane) -> Content) {
-        self.init(source: .state(state), panes: panes, historyDepth: historyDepth, content: content)
-    }
-
-    public init(
-        standard layout: SplitTree<Pane>, storage: String? = "interface.workbench.\(String(reflecting: Pane.self))", historyDepth: Int = 64,
-        @ContentBuilder content: @escaping @MainActor (Pane) -> Content
-    ) where Pane: Codable & CaseIterable {
-        let source = LayoutSource.managed(
-            layout, persistence: storage.map { _ in (Self.decodeLayout, Self.encodeLayout) },
-            visibilityID: { pane in
-                let encoded = Result { try JSONEncoder(outputFormatting: .sortedKeys).encode([pane]) }
-                switch encoded {
+    public func standardLayout(_ tree: SplitTree<Pane>) -> Self where Pane: Codable {
+        var workbench = self
+        workbench.standard = (
+            tree,
+            { pane in
+                switch Result(catching: { try JSONEncoder(outputFormatting: .sortedKeys).encode([pane]) }) {
                 case .success(let identity): return CommandID(rawValue: "interface.workbench.visibility.\(identity.base64EncodedString())")
                 case .failure(let error):
                     workbenchLogger.warning("Failed to encode workbench pane visibility identity", metadata: ["error": "\(error)"])
                     return nil
                 }
-            })
-        self.init(source: source, panes: Array(Pane.allCases), historyDepth: historyDepth, content: content, storage: storage)
-    }
-
-    private init(source: LayoutSource, panes: [Pane], historyDepth: Int, content: @escaping @MainActor (Pane) -> Content, storage: String? = nil) {
-        let initial: (tree: SplitTree<Pane>, active: Pane?) =
-            switch source {
-            case .tree(let binding): (binding.wrappedValue, nil)
-            case .state(let binding): (binding.wrappedValue.tree, binding.wrappedValue.activePane)
-            case .managed(let tree, _, _): (tree, nil)
             }
-        self.source = source
-        self.panes = Array(OrderedSet(panes))
-        self.content = content
-        _storedLayout = SceneStorage(storage ?? "interface.workbench")
-        _history = State(initialValue: SplitTreeHistory(initial: initial.tree, maxDepth: historyDepth))
-        _activePane = State(initialValue: initial.active)
-    }
-
-    private static func decodeLayout(_ data: Data) -> WorkbenchWindowState<Pane>? where Pane: Codable {
-        let decoded = Result { try JSONDecoder().decode(WorkbenchWindowState<Pane>.self, from: data) }
-        switch decoded {
-        case .success(let state): return state
-        case .failure(let error):
-            workbenchLogger.debug("Ignored undecodable workbench layout", metadata: ["error": "\(error)"])
-            return nil
-        }
-    }
-
-    private static func encodeLayout(_ state: WorkbenchWindowState<Pane>) -> Data? where Pane: Codable {
-        let encoded = Result { try JSONEncoder().encode(state) }
-        switch encoded {
-        case .success(let data): return data
-        case .failure(let error):
-            workbenchLogger.warning("Failed to encode workbench layout", metadata: ["error": "\(error)"])
-            return nil
-        }
+        )
+        return workbench
     }
 
     public func allowsSplit(_ policy: @escaping @MainActor (Pane, SplitPlacement) -> Bool) -> Self {
@@ -194,9 +146,9 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         return workbench
     }
 
-    func restoresLayout(_ restore: @escaping @MainActor (NavigationDirection, WorkbenchWindowState<Pane>) -> WorkbenchWindowState<Pane>) -> Self {
+    func layoutSteps(undo: (@MainActor () -> Void)?, redo: (@MainActor () -> Void)?) -> Self {
         var workbench = self
-        workbench.restoreLayout = restore
+        workbench.steps = (undo, redo)
         return workbench
     }
 
@@ -210,56 +162,33 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     // --- [PRESENTATION]
 
     public var body: some View {
-        let available = Set(panes)
-        let selected: Pane? =
-            switch source {
-            case .state(let binding): binding.wrappedValue.activePane
-            case .tree, .managed: nil
-            }
-        let active = selected ?? activePane ?? history.current.visiblePanes.first
+        let active = layout.activePane
         let declared = ForEach(panes, id: \.self) { pane in
             content(pane).environment(\.commandScopeDepth, pane == active ? commandScopeDepth.map { $0 + 1 } : nil).containerValue(\.workbenchPaneID, ConcurrencyExtras.AnyHashableSendable(pane))
         }
-        return Group(subviews: declared) { children in mounted(children, available: available) }.onAppear {
-            switch (hydrated, source, storedLayout) {
-            case (false, .managed(_, let persistence?, _), let data?):
-                persistence.decode(data).map { saved in
-                    history = SplitTreeHistory(initial: saved.tree.retaining(available.contains), maxDepth: history.maxDepth)
-                    activePane = saved.activePane
-                } ?? ()
-            default: break
-            }
-            hydrated = true
-        }.observeWindow(onChange: { window.window = $0 })
+        return Group(subviews: declared) { children in mounted(children) }.observeWindow(onChange: { window.window = $0 })
     }
 
-    private func mounted(_ children: SubviewsCollection, available: Set<Pane>) -> some View {
+    private func mounted(_ children: SubviewsCollection) -> some View {
         let identified = children.compactMap { child -> (Pane, Subview)? in (child.containerValues.workbenchPaneID?.base as? Pane).map { id in (id, child) } }
         let entries = OrderedDictionary(identified, uniquingKeysWith: { first, _ in first })
         let panels = Dictionary(uniqueKeysWithValues: entries.compactMap { id, child in child.containerValues.workbenchPanel.map { (id, $0) } })
         let sizes = panels.compactMapValues(\.size)
         window.panels = panels
-        let current = WorkbenchWindowState(history.current, activePane: activePane)
-        let external = externalState
-        let input = LayoutAdmission(panes: available, collapsible: Set(sizes.compactMap { id, size in size.isCollapsible ? id : nil }), desired: external ?? current)
-        let tree = input.apply(input.desired.tree)
-        let active = current.replacingTree(tree, activating: input.desired.activePane).activePane
+        let admission = Admission(panes: Set(panes), collapsible: Set(sizes.compactMap { id, size in size.isCollapsible ? id : nil }))
+        let desired = layout
+        let shown = desired.replacingTree(admission.apply(desired.tree))
+        let (tree, active) = (shown.tree, shown.activePane)
         let host = WorkbenchRepresentable(
-            tree: tree, activePane: active, motionPolicy: motionPolicy, renderActivity: renderActivity, motion: theme.motion, metrics: metrics, initialSize: theme.panels.fallbackSize,
-            animated: animating == tree, sizes: sizes, top: top, bottom: bottom, window: window, onTreeChanged: { next in commit(next) },
-            onFocusChanged: { pane in
-                let current = externalState?.tree ?? history.current
-                publish(history.committing(input.apply(current)), activating: pane)
-            }, content: { pane in paneView(pane, entries: entries, tree: tree, isActive: active == pane) })
+            tree: tree, activePane: active, motionPolicy: motionPolicy, renderActivity: renderActivity, motion: theme.motion, metrics: metrics, initialSize: theme.panels.fallbackSize, sizes: sizes,
+            top: top, bottom: bottom, window: window, onTreeChanged: { next in commit(next) }, onFocusChanged: { pane in activate(pane) },
+            content: { pane in paneView(pane, entries: entries, tree: tree, isActive: active == pane) })
         let commandTarget = active.flatMap { entries[$0] == nil ? nil : $0 }
-        return host.commands(LocalizedStringResource("Panels", bundle: .module)) { commands(tree: tree, active: commandTarget, entries: entries) }.onChange(of: input, initial: true) { _, input in
-            let admitted = history.admitting(input.apply)
-            let next = admitted.committing(tree)
-            let needsPublish = next != history || active != activePane || external.map { $0.tree != tree } == true
-            switch needsPublish {
-            case true: publish(next, activating: input.desired.activePane)
-            case false: ()
-            }
+        return host.commands(LocalizedStringResource("Panels", bundle: .module)) { commands(tree: tree, active: commandTarget, entries: entries) }.onChange(of: admission) { _, admission in
+            history = history.mapping(admission.apply)
+        }.onChange(of: [desired, shown], initial: true) {
+            history.commit(shown.tree)
+            $layout.commit(shown)
         }.task(id: closeRequest) {
             switch closeRequest {
             case let pane?:
@@ -288,9 +217,10 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         }
         let extendCommands = extensions.map { id, title, key, direction in
             Command(id, title, shortcut: KeyboardShortcut(key, modifiers: [.control, .command]), isEnabled: extended(tree, direction) != tree, recordsRecent: false) {
-                commit(extended(history.current, direction), animated: true)
+                animated { commit(extended(layout.tree, direction)) }
             }.targeting(activePane)
         }
+        let (undo, redo): ((@MainActor () -> Void)?, (@MainActor () -> Void)?) = steps ?? (history.canUndo ? { restore { $0.undo() } } : nil, history.canRedo ? { restore { $0.redo() } } : nil)
         let layoutCommands: [Command] =
             [
                 Command("interface.workbench.close", LocalizedStringResource("Close Panel", bundle: .module), systemImage: "xmark", isEnabled: canClose) {
@@ -302,31 +232,20 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                 Command(
                     "interface.workbench.zoom", zoomTitle, systemImage: zoomed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                     isEnabled: activePane != nil && tree.count > 1
-                ) { commit(history.current.settingZoom(zoomed ? nil : activePane)) }.targeting(activePane),
+                ) { commit(layout.tree.settingZoom(zoomed ? nil : activePane)) }.targeting(activePane),
                 Command("interface.workbench.equalize", LocalizedStringResource("Equalize Panels", bundle: .module), systemImage: "rectangle.split.2x1", isEnabled: tree != tree.equalized()) {
-                    commit(history.current.equalized(), animated: true)
-                },
-                Command("interface.workbench.undo-layout", LocalizedStringResource("Undo Layout Change", bundle: .module), systemImage: "arrow.uturn.backward", isEnabled: history.canUndo) {
-                    switch history.undoing() {
-                    case let previous?: publish(previous, traversing: .back)
-                    case nil: break
-                    }
-                },
-                Command("interface.workbench.redo-layout", LocalizedStringResource("Redo Layout Change", bundle: .module), systemImage: "arrow.uturn.forward", isEnabled: history.canRedo) {
-                    switch history.redoing() {
-                    case let next?: publish(next, traversing: .forward)
-                    case nil: break
-                    }
-                },
+                    animated { commit(layout.tree.equalized()) }
+                }, Command("interface.workbench.undo-layout", LocalizedStringResource("Undo Layout Change", bundle: .module), systemImage: "arrow.uturn.backward", isEnabled: undo != nil) { undo?() },
+                Command("interface.workbench.redo-layout", LocalizedStringResource("Redo Layout Change", bundle: .module), systemImage: "arrow.uturn.forward", isEnabled: redo != nil) { redo?() },
                 Command("interface.workbench.previous", LocalizedStringResource("Previous Panel", bundle: .module), isEnabled: tree.visiblePanes.count > 1) {
-                    publish(history, activating: history.current.orderedNeighbor(of: activePane, direction: .back))
+                    activate(layout.tree.orderedNeighbor(of: activePane, direction: .back))
                 }.targeting(activePane),
                 Command("interface.workbench.next", LocalizedStringResource("Next Panel", bundle: .module), isEnabled: tree.visiblePanes.count > 1) {
-                    publish(history, activating: history.current.orderedNeighbor(of: activePane, direction: .forward))
+                    activate(layout.tree.orderedNeighbor(of: activePane, direction: .forward))
                 }.targeting(activePane)
             ] + extendCommands
-        switch source {
-        case .managed(let standard, _, let visibilityID):
+        switch standard {
+        case (let standard, let visibilityID)?:
             let canInsert = tree.isEmpty || tree.insertion(beside: activePane, allows: canSplit) != nil
             let visible = Set(tree.settingZoom(nil).visiblePanes)
             let panes = Set(tree.leaves)
@@ -343,12 +262,12 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                         Command(id, label, systemImage: panel?.systemImage, isEnabled: enabled) {
                             switch hides {
                             case true: await close(pane)
-                            case false: commit(history.current.revealing(pane, beside: activePane, allows: canSplit), activating: pane)
+                            case false: commit(layout.tree.revealing(pane, beside: activePane, allows: canSplit), activating: pane)
                             }
                         }.targeting(hides)
                     }
                 }
-        case .tree, .state: return layoutCommands
+        case nil: return layoutCommands
         }
     }
 
@@ -358,11 +277,11 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
             descriptor: content?.containerValues.workbenchPanel, content: content, isActive: isActive,
             onActivate: {
                 window.requestFocus?(pane)
-                publish(history, activating: pane)
+                activate(pane)
             }, onClose: { closeRequest = pane },
             onMoveFocus: { direction in
                 switch window.neighbor?(pane, direction) {
-                case let target?: publish(history, activating: target)
+                case let target?: activate(target)
                 case nil: break
                 }
             },
@@ -370,7 +289,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                 let id = UUID()
                 dragSource = (id, pane)
                 return SplitDropPayload(id: id)
-            }, acceptsDrop: { id, zone in dragSource.map { source in source.id == id && canMove(source.pane, onto: pane, zone: zone, in: history.current) } ?? false },
+            }, acceptsDrop: { id, zone in dragSource.map { source in source.id == id && canMove(source.pane, onto: pane, zone: zone) } ?? false },
             onDrop: { id, zone in
                 switch dragSource {
                 case let source? where source.id == id:
@@ -380,47 +299,32 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                 }
             },
             destinations: tree.leaves.filter { $0 != pane }.compactMap { id in entries[id].map { child in (id: id, title: child.containerValues.workbenchPanel?.title ?? "\(String(describing: id))") }
-            }, canMove: { target, zone in canMove(pane, onto: target, zone: zone, in: history.current) }, move: { target, zone in move(pane, onto: target, zone: zone) })
+            }, canMove: { target, zone in canMove(pane, onto: target, zone: zone) }, move: { target, zone in move(pane, onto: target, zone: zone) })
     }
 
     // --- [LAYOUT]
 
-    private func commit(_ next: SplitTree<Pane>, activating pane: Pane? = nil, animated: Bool = false) {
-        let available = Set(panes)
-        let update = history.committing(next.retaining(available.contains))
-        animating = animated ? update.current : nil
-        publish(update, activating: pane)
-    }
+    private func commit(_ tree: SplitTree<Pane>, activating pane: Pane? = nil) { $layout.commit(layout.replacingTree(tree.retaining(Set(panes).contains), activating: pane)) }
 
-    private func publish(_ next: SplitTreeHistory<Pane>, activating pane: Pane? = nil, traversing direction: NavigationDirection? = nil) {
-        let proposed = WorkbenchWindowState(history.current, activePane: activePane).replacingTree(next.current, activating: pane)
-        history = next
-        let state = direction.flatMap { restoreLayout?($0, proposed) } ?? proposed
-        activePane = state.activePane
-        switch source {
-        case .tree(let binding): binding.commit(next.current)
-        case .state(let binding): binding.commit(state)
-        case .managed(_, let persistence?, _) where hydrated: persistence.encode(state).map { $storedLayout.commit($0) } ?? ()
-        case .managed: break
+    private func activate(_ pane: Pane?) { $layout.commit(layout.replacingTree(layout.tree, activating: pane)) }
+
+    private func animated(_ change: () -> Void) { withAnimation(theme.motion.animation(.snappy, policy: motionPolicy), change) }
+
+    private func restore(_ step: (inout History<SplitTree<Pane>>) -> Bool) {
+        switch step(&history) {
+        case true: animated { commit(history.current) }
+        case false: break
         }
     }
 
-    private var externalState: WorkbenchWindowState<Pane>? {
-        switch source {
-        case .tree(let binding): WorkbenchWindowState(binding.wrappedValue, activePane: activePane)
-        case .state(let binding): binding.wrappedValue
-        case .managed: nil
-        }
-    }
-
-    private func canMove(_ pane: Pane, onto target: Pane, zone: SplitDropZone, in tree: SplitTree<Pane>) -> Bool {
-        pane != target && tree.contains(pane) && tree.contains(target) && (zone.placement.map { canSplit(target, $0) } ?? true)
+    private func canMove(_ pane: Pane, onto target: Pane, zone: SplitDropZone) -> Bool {
+        pane != target && layout.tree.contains(pane) && layout.tree.contains(target) && (zone.placement.map { canSplit(target, $0) } ?? true)
     }
 
     private func move(_ pane: Pane, onto target: Pane, zone: SplitDropZone) {
-        let current = history.current
+        let current = layout.tree
         let next: SplitTree<Pane>? =
-            switch (canMove(pane, onto: target, zone: zone, in: current), zone.placement) {
+            switch (canMove(pane, onto: target, zone: zone), zone.placement) {
             case (true, let placement?): current.removing(pane).inserting(pane, relativeTo: target, placement: placement)
             case (true, nil): current.swapping(pane, with: target)
             case (false, _): nil
@@ -432,12 +336,12 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     }
 
     private func close(_ pane: Pane) async {
-        switch (history.current.contains(pane), closing.contains(pane)) {
+        switch (layout.tree.contains(pane), closing.contains(pane)) {
         case (true, false):
             closing.insert(pane)
             defer { closing.remove(pane) }
-            switch await window.permitsClose(pane, overlays: overlays) && history.current.contains(pane) {
-            case true: commit(history.current.removing(pane))
+            switch await window.permitsClose(pane, overlays: overlays) && layout.tree.contains(pane) {
+            case true: commit(layout.tree.removing(pane))
             case false: ()
             }
         case (false, _), (true, true): break

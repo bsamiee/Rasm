@@ -178,13 +178,6 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         case close(UUID)
     }
 
-    private struct TabSplit {
-        let tab: UUID
-        let origin: Pane
-        let anchor: UUID?
-        let divider: UUID
-    }
-
     @Binding private var layout: WorkbenchTabLayout<Pane, Document>
     private let title: (Pane) -> LocalizedStringResource
     private let newPane: (@MainActor () -> Pane)?
@@ -201,14 +194,15 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     @State private var mounts = WorkbenchTabMounts()
     @State private var drag: (token: UUID, tab: UUID)?
     @State private var closing: Set<UUID> = []
-    @State private var tabSplits: [Pane: TabSplit] = [:]
+    @State private var history: History<WorkbenchTabLayout<Pane, Document>.Arrangement>
     @FocusState private var focusedTabControl: TabControlFocus?
 
     public init(
-        _ layout: Binding<WorkbenchTabLayout<Pane, Document>>, paneTitle: @escaping (Pane) -> LocalizedStringResource, newPane: (@MainActor () -> Pane)? = nil,
+        _ layout: Binding<WorkbenchTabLayout<Pane, Document>>, paneTitle: @escaping (Pane) -> LocalizedStringResource, newPane: (@MainActor () -> Pane)? = nil, historyDepth: Int = 64,
         @ContentBuilder content: @escaping @MainActor (WorkbenchTab<Document>) -> Content
     ) {
         _layout = layout
+        _history = State(initialValue: History(layout.wrappedValue.arrangement, limit: historyDepth))
         title = paneTitle
         self.newPane = newPane
         self.content = content
@@ -236,8 +230,11 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let declared = ForEach(tabs) { tab in content(tab).environment(\.commandScopeDepth, tab.id == selected ? commandScopeDepth.map { $0 + 2 } : nil).containerValue(\.workbenchTabID, tab.id) }
         return Group(subviews: declared) { children in mounted(children, panes: panes) }.observeWindow(onChange: { window.window = $0 }).onChange(of: Set(tabs.map(\.id)), initial: true) { _, ids in
             mounts.retain(ids)
-        }.onChange(of: visibleTabIDs, initial: true) { _, visible in mounts.pruneDetached(keeping: visible) }.onChange(of: Set(layout.groups.keys)) { _, panes in
-            tabSplits = tabSplits.filter { pane, _ in panes.contains(pane) }
+        }.onChange(of: visibleTabIDs, initial: true) { _, visible in mounts.pruneDetached(keeping: visible) }.onChange(of: layout.arrangement, initial: true) { _, arrangement in
+            switch history.current.holdsTheTabs(of: arrangement) {
+            case true: history.commit(arrangement)
+            case false: history.amend(arrangement)
+            }
         }
     }
 
@@ -245,7 +242,8 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let entries = Dictionary(children.compactMap { child in child.containerValues.workbenchTabID.map { ($0, child) } }, uniquingKeysWith: { first, _ in first })
         let state = Binding(get: { layout.window }, set: { layout = layout.replacingWindow($0) })
         window.panels = entries.compactMapValues(\.containerValues.workbenchPanel)
-        return Workbench(state, panes: Array(OrderedSet(panes + layout.groups.keys))) { pane in groupView(pane, entries: entries) }.allowsSplit(permitsSplit).restoresLayout(restore)
+        return Workbench(state, panes: Array(OrderedSet(panes + layout.groups.keys))) { pane in groupView(pane, entries: entries) }.allowsSplit(permitsSplit).layoutSteps(
+            undo: history.canUndo ? { restore { $0.undo() } } : nil, redo: history.canRedo ? { restore { $0.redo() } } : nil)
     }
 
     private func groupView(_ pane: Pane, entries: [UUID: Subview]) -> some View {
@@ -418,6 +416,15 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                 "interface.workbench.tabs.close-others", LocalizedStringResource("Close Other Tabs", bundle: .module), shortcut: KeyboardShortcut("w", modifiers: [.command, .option]),
                 isEnabled: !others.isEmpty
             ) { await close(others[...]) },
+            Command(
+                "interface.workbench.tabs.reopen", LocalizedStringResource("Reopen Closed Tab", bundle: .module), shortcut: KeyboardShortcut("t", modifiers: [.command, .shift]),
+                isEnabled: !layout.closed.isEmpty
+            ) {
+                switch layout.reopening() {
+                case let reopened?: show(reopened)
+                case nil: break
+                }
+            },
             Command("interface.workbench.tabs.move-backward", LocalizedStringResource("Move Tab Backward", bundle: .module), isEnabled: group.selected.map { $0.id != ids.first } ?? false) {
                 switch ids.adjacentPairs().first(where: { $0.1 == group.selected?.id }) {
                 case (let previous, let id)?: move(id, to: .group(pane, before: previous))
@@ -478,42 +485,25 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let next = layout.moving(id, to: target, allowsSplit: permitsSplit)
         switch next == layout {
         case false:
-            switch (target, layout.owner(of: id)) {
-            case (.split(let destination, _, _), let origin?):
-                let anchor = layout.groups[origin]?.tabs.drop(while: { $0.id != id }).dropFirst().first?.id
-                tabSplits[destination] = next.window.tree.enclosingSplitID(of: destination).map { TabSplit(tab: id, origin: origin, anchor: anchor, divider: $0) }
-            default: break
-            }
             mounts.requestFocus(id)
             layout = next
         case true: ()
         }
     }
 
-    private func restore(_ direction: NavigationDirection, _ windowState: WorkbenchWindowState<Pane>) -> WorkbenchWindowState<Pane> {
-        let prior = layout.window.tree
-        let next = windowState.tree
-        let (joined, divided) = direction == .back ? (next, prior) : (prior, next)
-        let retained = Set(joined.leaves)
-        let move = divided.leaves.lazy.filter { !retained.contains($0) }.compactMap { [tabSplits] pane -> (tab: UUID, from: Pane, to: Pane, anchor: UUID?)? in
-            tabSplits[pane].flatMap { split in
-                switch (direction, divided.enclosingSplitID(of: pane)) {
-                case (.back, split.divider): (split.tab, pane, split.origin, split.anchor)
-                case (.forward, split.divider): (split.tab, split.origin, pane, nil)
-                default: nil
-                }
-            }
-        }.first { move in next.contains(move.to) && layout.owner(of: move.tab) == move.from && layout.groups[move.to] != nil }
-        switch move {
-        case let move?:
-            let anchor = move.anchor.flatMap { layout.groups[move.to]?[$0]?.id }
-            let state = WorkbenchWindowState(next, activePane: next.visiblePanes.contains(move.to) ? move.to : windowState.activePane)
-            let restored = layout.moving(move.tab, to: .group(move.to, before: anchor)).replacingWindow(state)
-            mounts.requestFocus(move.tab)
-            layout = restored
-            return restored.window
-        case nil: return windowState
+    private func restore(_ step: (inout History<WorkbenchTabLayout<Pane, Document>.Arrangement>) -> Bool) {
+        switch step(&history) {
+        case true: show(layout.restoring(history.current))
+        case false: break
         }
+    }
+
+    private func show(_ next: WorkbenchTabLayout<Pane, Document>) {
+        switch next.window.activePane.flatMap({ next.groups[$0]?.selected?.id }) {
+        case let tab?: mounts.requestFocus(tab)
+        case nil: break
+        }
+        layout = next
     }
 
     private func close(_ tabs: ArraySlice<WorkbenchTab<Document>>) async {

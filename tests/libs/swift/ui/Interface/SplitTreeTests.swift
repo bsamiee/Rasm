@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import CustomDump
 internal import Foundation
 internal import OrderedCollections
@@ -72,29 +73,12 @@ struct SplitTreeTests {
         expectNoDifference(offsetTree.neighbor(of: "origin", direction: .right), "overlapping")
     }
 
-    @Test func splitTreeHistoryUndoRedoAndBoundedDepth() {
-        var history = SplitTreeHistory(initial: SplitTree(pane: "A"), maxDepth: 2)
-        history = history.committing(history.current.inserting("B", relativeTo: "A", placement: .trailing))
-        history = history.committing(history.current.inserting("C", relativeTo: "B", placement: .bottom))
-        history = history.committing(history.current.swapping("A", with: "C"))
-
-        expectNoDifference(history.undoStack.count, 2)
-        let undone = history.undoing()
-        #expect(undone != nil)
-        history = undone ?? history
-        expectNoDifference(history.current.leaves, ["A", "B", "C"])
-        let redone = history.redoing()
-        #expect(redone != nil)
-        history = redone ?? history
-        expectNoDifference(history.current.leaves, ["C", "B", "A"])
-    }
-
     @Test func reopeningAHiddenTabRestoresItsGroupAndPreservesNavigation() throws {
         let first = WorkbenchTab("Notes")
         let second = WorkbenchTab("Preview", kind: .preview)
         let tree = SplitTree(pane: 1).inserting(2, relativeTo: 1, placement: .bottom)
-        let layout = try #require(WorkbenchTabLayout(window: WorkbenchWindowState(tree), groups: [1: WorkbenchTabGroup(), 2: WorkbenchTabGroup([first, second])]))
-        let hidden = layout.replacingWindow(WorkbenchWindowState(tree.removing(2)))
+        let layout = try #require(WorkbenchTabLayout(window: WorkbenchLayout(tree), groups: [1: WorkbenchTabGroup(), 2: WorkbenchTabGroup([first, second])]))
+        let hidden = layout.replacingWindow(WorkbenchLayout(tree.removing(2)))
         let reopened = hidden.opening(second, in: 1)
         expectNoDifference(reopened.window.activePane, 2)
         expectNoDifference(reopened.window.tree.leaves, [1, 2])
@@ -109,9 +93,26 @@ struct SplitTreeTests {
         expectNoDifference(group.closable(besides: asked.id, following: following).map(\.document), closes)
     }
 
+    @Test func undoingASplitBringsItsTabBackAndKeepsWhatWasOpenedOrClosedSince() throws {
+        let (plan, notes, log, draft) = (WorkbenchTab("Plan"), WorkbenchTab("Notes"), WorkbenchTab("Log"), WorkbenchTab("Draft"))
+        let before = WorkbenchTabLayout(pane: 1, tabs: [plan, notes, log])
+        let after = before.moving(notes.id, to: .split(2, beside: 1, placement: .trailing)).opening(draft, in: 2).closing(plan.id, in: 1)
+        let undone = after.restoring(before.arrangement)
+        expectNoDifference(undone.window.tree.leaves, [1])
+        expectNoDifference(undone.groups.mapValues { $0.tabs.map(\.document) }, [1: ["Notes", "Log", "Draft"]])
+    }
+
+    @Test func aClosedTabReturnsToItsPlaceWithTheLastOneFirst() throws {
+        let tabs = ["Plan", "Notes", "Log"].map { WorkbenchTab($0) }
+        let closed = WorkbenchTabLayout(pane: 1, tabs: tabs).closing(tabs[2].id, in: 1).closing(tabs[0].id, in: 1)
+        let layouts = [closed] + Array(sequence(first: closed) { $0.reopening() }.dropFirst())
+        expectNoDifference(layouts.map { $0.groups[1]?.tabs.map(\.document) }, [["Notes"], ["Plan", "Notes"], ["Plan", "Notes", "Log"]])
+        expectNoDifference(layouts.last?.closed, [])
+    }
+
     @Test func evensTheSplitThatWasAskedForAndLeavesTheOthers() throws {
         let tree = SplitTree(pane: "list").inserting("editor", relativeTo: "list", placement: .trailing, ratio: 0.2).inserting("log", relativeTo: "editor", placement: .bottom, ratio: 0.8)
-        let inner = try #require(tree.enclosingSplitID(of: "log"))
+        let inner = try #require(tree.root.split?.second.split?.id)
         let frames = tree.equalized(inner).normalizedFrames(in: CGRect(x: 0, y: 0, width: 100, height: 100))
         expectNoDifference(frames, ["list": CGRect(x: 0, y: 0, width: 20, height: 100), "editor": CGRect(x: 20, y: 0, width: 80, height: 50), "log": CGRect(x: 20, y: 50, width: 80, height: 50)])
     }
