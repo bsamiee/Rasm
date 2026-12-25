@@ -36,7 +36,7 @@ internal static class QueueCommands {
     // --- [STAGES]
 
     private static IO<Unit> Queued(RhinoDoc doc)
-        => from menu in Reload(doc, QueuedRender.Of(new RenderView.Active()))
+        => from menu in Reload(doc, None)
            from shown in Shown(menu.Queue)
            from looks in LookLibrary.Read(doc)
            from quality in RenderQuality.Of(doc)
@@ -86,13 +86,13 @@ internal static class QueueCommands {
                                .Map(_ => queue with { Entries = next.Queue.Entries })))).As()
                    >> Refreshed(doc, next.Draft)));
 
-    private static IO<Menu> Reload(RhinoDoc doc, QueuedRender draft)
+    private static IO<Menu> Reload(RhinoDoc doc, Option<QueuedRender> draft)
         => from queue in RenderQueue.Read(doc)
            from reading in QueueRun.Reading.Read(doc)
-           select new Menu(draft, queue, reading.Entries.Filter(entry => reading.CanRetry(entry.Id)).Strict());
+           select new Menu(draft.IfNone(() => queue.Draft(new RenderView.Active())), queue, reading.Entries.Filter(entry => reading.CanRetry(entry.Id)).Strict());
 
     private static IO<StageStep<Menu, RunAct>> Refreshed(RhinoDoc doc, QueuedRender draft)
-        => from menu in Reload(doc, draft)
+        => from menu in Reload(doc, Some(draft))
            from shown in Shown(menu.Queue)
            select (StageStep<Menu, RunAct>)new StageStep<Menu, RunAct>.Next(menu) { Undoable = false };
 

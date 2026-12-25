@@ -38,6 +38,8 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
 
     public static RenderQueue Empty { get; } = new([], OutputCapture.Default);
 
+    internal QueuedRender Draft(RenderView view) => QueuedRender.Of(view) with { Size = DocumentSize };
+
     internal static HostEvent<uint> Marks { get; } = RenderingEvent.Events.Of<RenderingEvent>().Marks()
         + DocumentEvents.UndoRedone.Choose(static args => args.IsEndUndo || args.IsEndRedo ? DocumentEvents.UndoRedone.Document(args) : None)
         + NamedStates.Catalog(s_named).Marks
