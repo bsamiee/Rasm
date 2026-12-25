@@ -1,3 +1,4 @@
+public import Color
 public import ConcurrencyExtras
 public import Foundation
 internal import Observation
@@ -101,9 +102,8 @@ public struct SurfaceButtonStyle: ButtonStyle {
         let target = metrics.minimumDimension
         let isPressed = isEnabled && configuration.isPressed
         let layout = square ? AnyLayout(SquareControlLayout()) : AnyLayout(ZStackLayout())
-        let label = layout { configuration.label }.font(metrics.font).foregroundStyle(appearance.foreground).padding(.horizontal, square ? metrics.padding.height : metrics.padding.width).padding(
-            .vertical, metrics.padding.height
-        ).frame(minWidth: target, minHeight: target)
+        let label = layout { configuration.label }.font(metrics.font).foregroundStyle(.theme(appearance.foreground)).padding(.horizontal, square ? metrics.padding.height : metrics.padding.width)
+            .padding(.vertical, metrics.padding.height).frame(minWidth: target, minHeight: target)
         return Group {
             switch appearance.resting {
             case nil, .some(.wash):
@@ -115,7 +115,7 @@ public struct SurfaceButtonStyle: ButtonStyle {
                 configuration.isPressed ? .instant : presentation.feedback.release, value: configuration.isPressed)
     }
 
-    private func appearance(for configuration: Configuration) -> (resting: SurfaceStyle.Tier?, wash: SurfaceStyle.Tier?, foreground: SwiftUI.Color) {
+    private func appearance(for configuration: Configuration) -> (resting: SurfaceStyle.Tier?, wash: SurfaceStyle.Tier?, foreground: SolvedColorScheme.Role) {
         let prominence: ControlProminence =
             switch (configuration.role, presentation.prominence) {
             case (.some(.destructive), _): .destructive
@@ -137,18 +137,12 @@ public struct SurfaceButtonStyle: ButtonStyle {
             case (nil, true, false, true): presentation.feedback.hovered
             default: nil
             }
-        let ink =
+        let foreground: SolvedColorScheme.Role =
             switch (isEnabled, actionExecution, prominence) {
-            case (false, _, _): theme.colors.disabled
-            case (true, .failed, _): theme.colors.destructive
-            case (true, _, .subtle): theme.colors.secondary
-            case (true, _, _): appearsActive ? theme.colors.primary : theme.colors.secondary
-            }
-        let foreground =
-            switch resting {
-            case .some(.accent(let tint)): SwiftUI.Color(theme.colors.foreground(ink, on: tint ?? theme.colors.accent))
-            case .some(.opaque(let role)): SwiftUI.Color(theme.colors.foreground(ink, on: theme.colors[role]))
-            default: ink.swiftUIColor
+            case (false, _, _): .disabled
+            case (true, .failed, _): .destructive
+            case (true, _, .subtle): .secondary
+            case (true, _, _): appearsActive ? .primary : .secondary
             }
         return (resting, wash, foreground)
     }

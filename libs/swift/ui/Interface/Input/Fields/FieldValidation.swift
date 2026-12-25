@@ -1,4 +1,5 @@
 public import CasePaths
+internal import Color
 public import Foundation
 internal import MemberwiseInit
 internal import Observation
@@ -12,7 +13,7 @@ public import SwiftUI
     case warning(Text?)
     case invalid(Text?)
 
-    var traits: (status: ValidationStatus, caption: Text?, role: Palette.Role?) {
+    var traits: (status: ValidationStatus, caption: Text?, role: SolvedColorScheme.Role?) {
         switch self {
         case .valid: (.valid, nil, nil)
         case .warning(let caption): (.warning, caption, .warning)

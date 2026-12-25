@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Color
 public import CoreFoundation
 public import Foundation
 internal import MemberwiseInit
@@ -40,7 +41,7 @@ private struct FieldFrame: ViewModifier {
     func body(content: Content) -> some View {
         let chrome = chrome ?? inheritedChrome
         let shape = theme.surfaceShape(.control)
-        let border: (role: Palette.Role, width: CGFloat) =
+        let border: (role: SolvedColorScheme.Role, width: CGFloat) =
             switch (chrome, validation.role) {
             case (.plain, _), (.glass, nil): (.borderSubtle, 0)
             case (.glass, let role?), (.outlined, let role?), (.inset, let role?): (role, theme.controls.validationBorderMultiplier)

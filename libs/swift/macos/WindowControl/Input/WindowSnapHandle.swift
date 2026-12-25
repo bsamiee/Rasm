@@ -1,4 +1,5 @@
 public import AppKit
+internal import Color
 public import Desktop
 internal import Interface
 public import SwiftUI

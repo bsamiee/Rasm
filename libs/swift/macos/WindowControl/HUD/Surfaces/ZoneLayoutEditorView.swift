@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Color
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation

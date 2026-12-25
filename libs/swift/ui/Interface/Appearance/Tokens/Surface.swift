@@ -1,4 +1,4 @@
-internal import Color
+public import Color
 public import CoreFoundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -13,9 +13,9 @@ public import SwiftUI
         case control(isInteractive: Bool? = nil)
         case field(isFocused: Bool = false)
         case accent(AdaptiveColor? = nil)
-        case wash(Palette.Wash)
+        case wash(SolvedColorScheme.Role)
         case material(Thickness = .regular)
-        case opaque(Palette.Role = .surface)
+        case opaque(SolvedColorScheme.Role = .surface)
     }
 
     public enum Thickness: String, CaseIterable, Codable, Hashable, Sendable {
@@ -40,8 +40,9 @@ public import SwiftUI
 
     @MemberwiseInit(.public) public struct Layer: Equatable, Sendable {
         public var glass: Glass = .regular
-        public var backdrop: Palette.Role? = nil
-        public var opaqueFill: Palette.Role = .surface
+        public var backdrop: SolvedColorScheme.Role? = nil
+        public var backdropOpacity: Double = 1
+        public var opaqueFill: SolvedColorScheme.Role = .surface
         public var elevation: Elevation.Level? = .flat
     }
 
@@ -67,9 +68,9 @@ public import SwiftUI
     public var isInteractive: Bool = true
     public var isConcentric: Bool = true
     public var fieldFocusWidth: CGFloat = 2
-    public var washBorder: Palette.Role? = .borderSubtle
-    public var opaqueBorder: Palette.Role? = .border
-    public var materialFill: Palette.Role = .raisedSurface
+    public var washBorder: SolvedColorScheme.Role? = .borderSubtle
+    public var opaqueBorder: SolvedColorScheme.Role? = .border
+    public var materialFill: SolvedColorScheme.Role = .raisedSurface
 
     package func usesGlass(reduceTransparency: Bool) -> Bool { prefersGlass && !reduceTransparency }
 }
@@ -81,11 +82,14 @@ private struct SurfaceModifier<Outline: Shape>: ViewModifier {
         var border: AnyShapeStyle?
         var borderWidth: CGFloat?
         var elevation: Elevation.Level? = .flat
+        var ground: AdaptiveColor?
     }
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isOnGlass) private var isOnGlass
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
     @Environment(\.hairlineWidth) private var hairline
 
     let tier: SurfaceStyle.Tier
@@ -93,53 +97,92 @@ private struct SurfaceModifier<Outline: Shape>: ViewModifier {
     let elevation: Elevation.Level?
 
     private var drawing: Drawing {
-        let colors = theme.colors
-        let style = theme.surface
+        let (colors, style) = (theme.colors, theme.surface)
         let usesGlass = style.usesGlass(reduceTransparency: reduceTransparency)
-        func layer(_ layer: SurfaceStyle.Layer, tint: AdaptiveColor? = nil, isInteractive: Bool? = nil) -> Drawing {
+        let edge = style.opaqueBorder.flatMap { role in usesGlass && contrast == .standard ? nil : AnyShapeStyle(colors[role]) }
+        func layer(_ layer: SurfaceStyle.Layer, tint: AdaptiveColor? = nil, onGlass: AnyShapeStyle?, isInteractive: Bool? = nil) -> Drawing {
             let glass = isInteractive.map { layer.glass.interactive(isEnabled && $0) } ?? layer.glass
-            return usesGlass
-                ? Drawing(glass: tint.map { glass.tint($0.swiftUIColor) } ?? glass, fill: layer.backdrop.map { AnyShapeStyle(colors[$0]) }, elevation: layer.elevation)
-                : Drawing(fill: AnyShapeStyle(tint ?? colors[layer.opaqueFill]), elevation: layer.elevation)
+            return switch (usesGlass, isOnGlass) {
+            case (true, false):
+                Drawing(
+                    glass: tint.map { glass.tint($0.swiftUIColor) } ?? glass, fill: layer.backdrop.map { AnyShapeStyle(colors[$0].opacity(layer.backdropOpacity)) }, border: edge,
+                    elevation: layer.elevation)
+            case (true, true): Drawing(fill: onGlass, border: edge, elevation: layer.elevation)
+            case (false, _): Drawing(fill: AnyShapeStyle(tint ?? colors[layer.opaqueFill]), border: edge, elevation: layer.elevation)
+            }
         }
         switch tier {
-        case .panel: return layer(style.panel)
-        case .clearPanel: return layer(style.clearPanel)
-        case .control(let isInteractive): return layer(style.control, isInteractive: isInteractive ?? style.isInteractive)
+        case .panel: return layer(style.panel, onGlass: nil)
+        case .clearPanel: return layer(style.clearPanel, onGlass: nil)
+        case .control(let isInteractive): return layer(style.control, onGlass: AnyShapeStyle(.fill.tertiary), isInteractive: isInteractive ?? style.isInteractive)
         case .field(let isFocused):
-            var drawing = layer(style.field, isInteractive: style.isInteractive)
-            drawing.border = isFocused && style.fieldFocusWidth > 0 ? AnyShapeStyle(colors.foreground(colors.accent, on: colors.surface, requirement: .ui)) : nil
-            drawing.borderWidth = max(style.fieldFocusWidth, hairline)
+            var drawing = layer(style.field, onGlass: AnyShapeStyle(.fill.quaternary), isInteractive: style.isInteractive)
+            drawing.border = isFocused && style.fieldFocusWidth > 0 ? AnyShapeStyle(colors[.borderFocused]) : drawing.border
+            drawing.borderWidth = isFocused ? max(style.fieldFocusWidth, hairline) : nil
             return drawing
-        case .accent(let tint): return layer(style.accent, tint: tint ?? colors.accent)
+        case .accent(let tint):
+            let color = tint ?? colors.accent
+            var drawing = layer(style.accent, tint: color, onGlass: AnyShapeStyle(color))
+            drawing.ground = color
+            return drawing
         case .notch(isExpanded: true) where usesGlass:
             return Drawing(glass: style.notch.expandedGlass, fill: AnyShapeStyle(LinearGradient(gradient: style.notch.expandedFill, startPoint: .top, endPoint: .bottom)))
-        case .notch: return Drawing(fill: AnyShapeStyle(style.notch.compactFill))
-        case .wash(let wash): return Drawing(fill: AnyShapeStyle(colors[wash]), border: style.washBorder.map { AnyShapeStyle(colors[$0]) })
+        case .notch: return Drawing(fill: AnyShapeStyle(style.notch.compactFill), ground: AdaptiveColor(style.notch.compactFill))
+        case .wash(let role): return Drawing(fill: AnyShapeStyle(colors[role]), border: style.washBorder.map { AnyShapeStyle(colors[$0]) })
         case .material(let thickness) where usesGlass: return Drawing(fill: AnyShapeStyle(thickness.material))
         case .material: return Drawing(fill: AnyShapeStyle(colors[style.materialFill]))
-        case .opaque(let role): return Drawing(fill: AnyShapeStyle(colors[role]), border: style.opaqueBorder.map { AnyShapeStyle(colors[$0]) }, elevation: role == .raisedSurface ? nil : .flat)
+        case .opaque(let role):
+            return Drawing(
+                fill: AnyShapeStyle(colors[role]), border: style.opaqueBorder.map { AnyShapeStyle(colors[$0]) }, elevation: role == .raisedSurface ? nil : .flat,
+                ground: Palette.grounds.contains(role) ? nil : colors[role])
         }
     }
 
     func body(content: Content) -> some View {
         let drawing = drawing
-        let shadow = theme.elevation[elevation ?? drawing.elevation ?? theme.elevation.baseLevel].flatMap { $0.opacity > 0 && ($0.radius > 0 || $0.yOffset != 0) ? $0 : nil }
-        content.background { drawing.fill.map { outline.fill($0).allowsHitTesting(false).accessibilityHidden(true) } }.overlay {
+        let shadows = theme.elevation[elevation ?? drawing.elevation ?? theme.elevation.baseLevel].filter { $0.opacity > 0 && ($0.radius > 0 || $0.xOffset != 0 || $0.yOffset != 0) }
+        content.environment(\.isOnGlass, isOnGlass || drawing.glass != .identity).modifier(Grounded(fill: drawing.ground)).overlay {
             drawing.border.map { outline.stroke($0, lineWidth: drawing.borderWidth ?? hairline).allowsHitTesting(false).accessibilityHidden(true) }
-        }.glassEffect(drawing.glass, in: outline).background {
-            shadow.map { shadow in
-                outline.fill(.black).shadow(color: theme.colors.shadow.swiftUIColor.opacity(shadow.opacity), radius: shadow.radius, y: shadow.yOffset).overlay {
-                    outline.fill(.white).blendMode(.destinationOut)
-                }.compositingGroup().allowsHitTesting(false).accessibilityHidden(true)
-            }
+        }.glassEffect(drawing.glass, in: outline).background { drawing.fill.map { outline.fill($0).allowsHitTesting(false).accessibilityHidden(true) } }.background {
+            shadows.isEmpty
+                ? nil
+                : ZStack {
+                    ForEach(Array(shadows.enumerated()), id: \.offset) { _, shadow in
+                        outline.fill(.black).shadow(color: theme.colors[shadow.role].swiftUIColor.opacity(shadow.opacity), radius: shadow.radius, x: shadow.xOffset, y: shadow.yOffset)
+                    }
+                }.overlay { outline.fill(.white).blendMode(.destinationOut) }.compositingGroup().allowsHitTesting(false).accessibilityHidden(true)
         }.contentShape([.interaction, .focusEffect], outline)
+    }
+}
+
+private struct Grounded: ViewModifier {
+    @Environment(\.theme) private var theme
+    @Environment(\.themeAccent) private var accent
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
+
+    let fill: AdaptiveColor?
+
+    func body(content: Content) -> some View {
+        let color = fill.map { fill in fill.color(for: scheme, contrast: contrast).composited(over: theme.colors.canvas.color(for: scheme, contrast: contrast)) }
+        var grounded = theme
+        grounded.colors = color.map(theme.colors.grounded) ?? theme.colors
+        return content.environment(\.theme, grounded).environment(\.themeAccent, color == nil ? accent : nil).environment(\.colorScheme, color.map(ColorScheme.init(on:)) ?? scheme)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension SurfaceStyle.Tier {
+    public static var control: Self { .control() }
+    public static var field: Self { .field() }
+}
+
+extension EnvironmentValues { @Entry public var isOnGlass = false }
+
 extension View {
+    public func grounded(on fill: AdaptiveColor?) -> some View { modifier(Grounded(fill: fill)) }
+
     public func surface(_ tier: SurfaceStyle.Tier, in outline: some Shape = ConcentricRectangle(), elevation: Elevation.Level? = nil) -> some View {
         modifier(SurfaceModifier(tier: tier, outline: outline, elevation: elevation))
     }

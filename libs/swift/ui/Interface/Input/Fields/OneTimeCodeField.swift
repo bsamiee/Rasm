@@ -1,3 +1,4 @@
+internal import Color
 internal import CoreFoundation
 public import Foundation
 public import SwiftUI
@@ -83,7 +84,7 @@ public struct OneTimeCodeField: View {
         let highlighted = isEnabled && isFocused ? active : 0..<0
         return HStack(spacing: theme.field.codeCellSpacing ?? theme.spacing.xxs) {
             ForEach(0..<format.length, id: \.self) { index in
-                let ink: Palette.Role = !isEnabled ? .disabled : index < characters.count ? .primary : .muted
+                let ink: SolvedColorScheme.Role = !isEnabled ? .disabled : index < characters.count ? .primary : .muted
                 Text(verbatim: (index < characters.count ? characters[index] : format.placeholder).map(String.init) ?? " ").foregroundStyle(.theme(ink)).frame(
                     maxWidth: .infinity, maxHeight: .infinity
                 ).modifier(OneTimeCodeCell(isActive: highlighted.contains(index)))
@@ -104,8 +105,8 @@ private struct OneTimeCodeCell: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = theme.surfaceShape(.control)
-        let (fill, border, width): (AnyShapeStyle, Palette.Role, CGFloat) =
-            isActive ? (AnyShapeStyle(Palette.Wash.selected), .accent, theme.controls.validationBorderMultiplier) : (AnyShapeStyle(Palette.Role.surface), .borderSubtle, 1)
+        let (fill, border, width): (AnyShapeStyle, SolvedColorScheme.Role, CGFloat) =
+            isActive ? (AnyShapeStyle(SolvedColorScheme.Role.selected), .accent, theme.controls.validationBorderMultiplier) : (AnyShapeStyle(SolvedColorScheme.Role.surface), .borderSubtle, 1)
         content.background(fill, in: shape).hairlineBorder(.theme(refusal ?? border), in: shape, widthMultiplier: width)
     }
 }

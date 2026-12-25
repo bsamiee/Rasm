@@ -1,3 +1,4 @@
+internal import Color
 public import CoreGraphics
 public import Interface
 public import SwiftUI

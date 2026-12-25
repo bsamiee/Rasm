@@ -196,8 +196,9 @@ private struct OverlayBackdrop: View {
     var body: some View {
         let style = backdrop.style
         ZStack {
-            Rectangle().fill(.theme(style.role).opacity(theme.elevation[style.elevation]?.opacity ?? 0)).background { style.surface.map { Color.clear.surface($0, in: Rectangle(), elevation: .flat) } }
-                .opacity(controller.presentation(backdrop.id)?.backdropOpacity ?? 1).id(style).transition(.opacity).allowsHitTesting(false)
+            Rectangle().fill(.theme(style.role).opacity(theme.elevation[style.elevation].map(\.opacity).max() ?? 0)).background {
+                style.surface.map { Color.clear.surface($0, in: Rectangle(), elevation: .flat) }
+            }.opacity(controller.presentation(backdrop.id)?.backdropOpacity ?? 1).id(style).transition(.opacity).allowsHitTesting(false)
             Color.clear.contentShape(.rect).onTapGesture { (style.dismissesOnTap ? controller : nil)?.dismiss(backdrop.id, reason: .backdrop) }.gesture(WindowDragGesture())
                 .allowsWindowActivationEvents().allowsHitTesting(backdrop.isLive)
         }.ignoresSafeArea().accessibilityHidden(true)

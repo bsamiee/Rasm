@@ -1,3 +1,4 @@
+internal import Color
 internal import Desktop
 public import IdentifiedCollections
 public import Interface

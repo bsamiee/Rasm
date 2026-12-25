@@ -1,4 +1,5 @@
 internal import Algorithms
+public import Color
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -76,10 +77,10 @@ public struct MeterInset: Identifiable, Equatable, Sendable {
 private struct MeterOptions {
     let form: MeterForm
     let thickness: CGFloat?
-    let tone: Palette.Role
+    let tone: SolvedColorScheme.Role
     let insets: [MeterInset]
     let currency: MeterCurrency
-    let thresholds: KeyValuePairs<Palette.Role, Double>
+    let thresholds: KeyValuePairs<SolvedColorScheme.Role, Double>
     let labels: MeterLabelLayout
 }
 
@@ -206,7 +207,7 @@ public struct SegmentedProgressViewStyle<ID: Hashable & Sendable>: ProgressViewS
 public struct RingProgressViewStyle: ProgressViewStyle {
     let diameter: CGFloat?
     let lineWidth: CGFloat?
-    let tone: Palette.Role
+    let tone: SolvedColorScheme.Role
 
     @Environment(\.theme) private var theme
     @Environment(\.theme.progress) private var metrics
@@ -350,7 +351,7 @@ private struct ReadingLabels<Label: View, Value: View>: View {
     let value: Value?
     let axis: Axis
     let role: Typography.Role
-    var valueTone = Palette.Role.secondary
+    var valueTone = SolvedColorScheme.Role.secondary
 
     @Environment(\.theme) private var theme
     @Environment(\.prefersStackedText) private var prefersStackedText
@@ -418,7 +419,7 @@ private struct ProgressRing: View {
     let fraction: Double?
     let diameter: CGFloat
     let lineWidth: CGFloat
-    let tone: Palette.Role
+    let tone: SolvedColorScheme.Role
 
     @Environment(\.theme) private var theme
     @Environment(\.theme.progress) private var metrics
@@ -486,15 +487,15 @@ extension ProgressViewStyleConfiguration { fileprivate var fraction: Double? { f
 
 extension GaugeStyle where Self == MeterStyle {
     public static func meter(
-        _ form: MeterForm = .track, thickness: CGFloat? = nil, tone: Palette.Role = .accent, insets: [MeterInset] = [], currency: MeterCurrency = .live,
-        thresholds: KeyValuePairs<Palette.Role, Double> = [:], labels: MeterLabelLayout = .stacked
+        _ form: MeterForm = .track, thickness: CGFloat? = nil, tone: SolvedColorScheme.Role = .accent, insets: [MeterInset] = [], currency: MeterCurrency = .live,
+        thresholds: KeyValuePairs<SolvedColorScheme.Role, Double> = [:], labels: MeterLabelLayout = .stacked
     ) -> Self { Self(options: MeterOptions(form: form, thickness: thickness?.positive, tone: tone, insets: insets, currency: currency, thresholds: thresholds, labels: labels)) }
 }
 
 extension ProgressViewStyle {
     public static func meter(
-        _ form: MeterForm = .track, thickness: CGFloat? = nil, tone: Palette.Role = .accent, insets: [MeterInset] = [], currency: MeterCurrency = .live,
-        thresholds: KeyValuePairs<Palette.Role, Double> = [:], labels: MeterLabelLayout = .stacked
+        _ form: MeterForm = .track, thickness: CGFloat? = nil, tone: SolvedColorScheme.Role = .accent, insets: [MeterInset] = [], currency: MeterCurrency = .live,
+        thresholds: KeyValuePairs<SolvedColorScheme.Role, Double> = [:], labels: MeterLabelLayout = .stacked
     ) -> Self where Self == MeterProgressViewStyle {
         Self(options: MeterOptions(form: form, thickness: thickness?.positive, tone: tone, insets: insets, currency: currency, thresholds: thresholds, labels: labels))
     }
@@ -503,7 +504,7 @@ extension ProgressViewStyle {
         Self(segments: segments.uniqued(on: \.id), capacity: capacity, showsLegend: showsLegend)
     }
 
-    public static func ring(diameter: CGFloat? = nil, lineWidth: CGFloat? = nil, tone: Palette.Role = .accent) -> Self where Self == RingProgressViewStyle {
+    public static func ring(diameter: CGFloat? = nil, lineWidth: CGFloat? = nil, tone: SolvedColorScheme.Role = .accent) -> Self where Self == RingProgressViewStyle {
         Self(diameter: diameter?.positive, lineWidth: lineWidth?.positive, tone: tone)
     }
 

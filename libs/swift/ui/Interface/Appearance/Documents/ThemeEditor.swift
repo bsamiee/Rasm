@@ -12,7 +12,7 @@ public struct ThemeEditor<Preview: View>: View {
     @Environment(\.effectiveColorSchemeContrast) private var systemContrast
 
     @State private var layer: ThemeDocument.Appearance = .all
-    @State private var role: Palette.Role = .accent
+    @State private var role: SolvedColorScheme.Role = .accent
     @State private var fontRole: Typography.Role = .body
     @State private var saveRequest: UUID?
     @State private var saveError: (draft: ThemeDocument, error: InterfaceError)?
@@ -90,7 +90,7 @@ public struct ThemeEditor<Preview: View>: View {
             }
             Section("Colors") {
                 Picker("Appearance", selection: $layer) { ForEach([.all] + ThemeDocument.Appearance.resolvedCases, id: \.self) { appearance in Text(appearance.title).tag(appearance) } }
-                Picker("Role", selection: $role) { ForEach(Palette.Role.allCases, id: \.self) { role in Text(role.title).tag(role) } }
+                Picker("Role", selection: $role) { ForEach(SolvedColorScheme.Role.allCases, id: \.self) { role in Text(role.title).tag(role) } }
                 colorPicker("Color", selection: color)
                 Button("Reset Color") {
                     let layerColors = (session.draft.colors[layer] ?? [:]).filter { entry in entry.key != role }
@@ -190,7 +190,7 @@ public struct ThemePreview: View {
             Text("Secondary text").font(theme.typography.body).foregroundStyle(theme.colors.secondary)
             Text("Selected").padding(theme.spacing.item).surface(.wash(.selected), in: theme.surfaceShape(.panel))
             HStack(spacing: theme.spacing.item) {
-                ForEach([Palette.Role.accent, .success, .warning, .destructive, .info], id: \.self) { role in
+                ForEach([SolvedColorScheme.Role.accent, .success, .warning, .destructive, .info], id: \.self) { role in
                     Circle().fill(theme.colors[role]).frame(width: theme.spacing.xl, height: theme.spacing.xl).accessibilityLabel(Text(role.title))
                 }
             }
@@ -212,26 +212,44 @@ extension Density {
     }
 }
 
-extension Palette.Role {
+extension SolvedColorScheme.Role {
     fileprivate var title: LocalizedStringResource {
         switch self {
         case .canvas: "Canvas"
         case .surface: "Surface"
         case .panel: "Panel"
-        case .raisedSurface: "Raised Surface"
         case .overlay: "Overlay"
+        case .raisedSurface: "Raised Surface"
+        case .disabledSurface: "Disabled Surface"
+        case .hover: "Hover"
+        case .pressed: "Pressed"
+        case .highlight: "Highlight"
+        case .selected: "Selected"
+        case .destructiveSurface: "Destructive Surface"
         case .primary: "Primary Text"
         case .secondary: "Secondary Text"
         case .muted: "Muted Text"
-        case .disabled: "Disabled Text"
-        case .border: "Border"
-        case .borderSubtle: "Subtle Border"
         case .accent: "Accent"
-        case .selection: "Selection"
         case .success: "Success"
         case .warning: "Warning"
         case .destructive: "Destructive"
         case .info: "Information"
+        case .disabled: "Disabled Text"
+        case .controlBorder: "Control Border"
+        case .borderFocused: "Focused Border"
+        case .borderAccent: "Accent Border"
+        case .borderDestructive: "Destructive Border"
+        case .primaryForeground: "Text on Primary"
+        case .primaryHover: "Primary, Hovered"
+        case .primaryPressed: "Primary, Pressed"
+        case .accentForeground: "Text on Accent"
+        case .accentHover: "Accent, Hovered"
+        case .accentPressed: "Accent, Pressed"
+        case .destructiveForeground: "Text on Destructive"
+        case .destructiveHover: "Destructive, Hovered"
+        case .destructivePressed: "Destructive, Pressed"
+        case .borderSubtle: "Subtle Border"
+        case .border: "Border"
         case .scrim: "Scrim"
         case .shadow: "Shadow"
         }

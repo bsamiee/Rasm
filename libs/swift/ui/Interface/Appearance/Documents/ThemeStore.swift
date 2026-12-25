@@ -224,7 +224,7 @@ public actor ThemeStore {
     // --- [OBSERVATION]
 
     public func updates() throws(InterfaceError) -> ThrowingStream<Catalog, InterfaceError> {
-        try broadcast.stream(initial: [read()], bufferingPolicy: .bufferingNewest(2)) { () throws(InterfaceError) in try startWatcher() }
+        try broadcast.stream(initial: [read()], bufferingPolicy: .bufferingNewest(2)) { () throws(InterfaceError) in try self.startWatcher() }
     }
 
     private func startWatcher() throws(InterfaceError) -> @Sendable () -> Void {

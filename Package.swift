@@ -149,7 +149,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Relay", "products/macos/relay",
             [
-                "Applications", "Concurrency", "Encoding", "Files", "Host", "Hosting", "Interface", "JSONRPC", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
+                "Applications", "Color", "Concurrency", "Encoding", "Files", "Host", "Hosting", "Interface", "JSONRPC", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
                 "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tracing"
             ], exclude: ["AGENTS.md", "CLAUDE.md", "icons", "RelayMain.swift"], packageAccess: false, swift: resourceSwiftSettings + [.defaultIsolation(MainActor.self)]),
         ["Concurrency", "Encoding", "Interface", "AsyncAlgorithms", "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "Subprocess"]

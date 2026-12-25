@@ -1,5 +1,6 @@
 internal import Algorithms
 public import CasePaths
+internal import Color
 public import Foundation
 public import SwiftUI
 

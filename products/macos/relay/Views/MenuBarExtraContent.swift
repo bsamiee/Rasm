@@ -1,5 +1,6 @@
 internal import AppKit
 internal import CasePathsCore
+internal import Color
 internal import DeveloperToolsSupport
 internal import Foundation
 internal import IdentifiedCollections
@@ -187,7 +188,7 @@ struct AccountCards: View {
 }
 
 struct AccountCard: View {
-    private static let warnings: KeyValuePairs<Palette.Role, Double> = [.warning: 0.8, .destructive: 0.95]
+    private static let warnings: KeyValuePairs<SolvedColorScheme.Role, Double> = [.warning: 0.8, .destructive: 0.95]
 
     @Environment(\.buttonMetrics) private var metrics
     @Environment(\.controlSize) private var controlSize
@@ -313,7 +314,7 @@ struct AccountCard: View {
     }
 
     private func balanceRow(_ balance: AccountUsage.CreditBalance, role: Typography.Role) -> some View {
-        let (label, value): (Palette.Role, Palette.Role) = model.usageIsStale ? (.secondary, .muted) : (.primary, .secondary)
+        let (label, value): (SolvedColorScheme.Role, SolvedColorScheme.Role) = model.usageIsStale ? (.secondary, .muted) : (.primary, .secondary)
         return HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
             Text("Compute units").foregroundStyle(theme.colors[label])
             Spacer(minLength: 0)
@@ -329,7 +330,7 @@ struct AccountCard: View {
 
     private func gauge(_ window: RateLimitWindow, isFresh: Bool) -> some View {
         let (hasReset, readAt) = isFresh ? (window.hasReset(at: now), now) : (false, nil)
-        let (label, value, tone, thresholds): (Palette.Role, Palette.Role, Palette.Role, KeyValuePairs<Palette.Role, Double>) =
+        let (label, value, tone, thresholds): (SolvedColorScheme.Role, SolvedColorScheme.Role, SolvedColorScheme.Role, KeyValuePairs<SolvedColorScheme.Role, Double>) =
             isFresh && !hasReset ? (.primary, .secondary, .accent, Self.warnings) : (.secondary, .muted, .muted, [:])
         let reset: Text =
             switch (isFresh, window.resetsAt) {

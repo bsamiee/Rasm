@@ -1,3 +1,4 @@
+internal import Color
 public import Foundation
 public import SwiftUI
 
@@ -163,7 +164,7 @@ public struct RulerDial: View {
             return path
         }
 
-        func drawMark(at value: Double, depth: CGFloat, role: Palette.Role, width: CGFloat) {
+        func drawMark(at value: Double, depth: CGFloat, role: SolvedColorScheme.Role, width: CGFloat) {
             let along = snapToPixel(centerCoord + CGFloat((value - currentValue) / increment * sign) * tickSpacing)
             switch along {
             case 0...length:

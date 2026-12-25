@@ -1,4 +1,5 @@
 internal import Accessibility
+internal import Color
 internal import Foundation
 internal import IdentifiedCollections
 internal import MemberwiseInit

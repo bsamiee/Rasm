@@ -1,3 +1,4 @@
+internal import Color
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,8 +29,8 @@ public struct CollectionRow<Leading: View, Trailing: View>: View {
 
     public var body: some View {
         let shape = theme.surfaceShape(.control)
-        let ink: (title: Palette.Role, subtitle: Palette.Role) = isEnabled ? (.primary, .secondary) : (.disabled, .disabled)
-        let wash: Palette.Wash? = isSelected ? .selected : isHighlighted && isEnabled ? .hover : nil
+        let ink: (title: SolvedColorScheme.Role, subtitle: SolvedColorScheme.Role) = isEnabled ? (.primary, .secondary) : (.disabled, .disabled)
+        let wash: SolvedColorScheme.Role? = isSelected ? .selected : isHighlighted && isEnabled ? .hover : nil
         HStack(spacing: theme.spacing.item) {
             leading
             VStack(alignment: .leading, spacing: theme.spacing.xxs) {

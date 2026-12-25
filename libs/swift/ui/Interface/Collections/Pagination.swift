@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Color
 internal import Foundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -93,7 +94,7 @@ public struct PageIndicator: View {
         let clipped = Set([first, first + length - 1]).subtracting([1, count])
         AnyLayout(along: axis, spacing: theme.spacing.xxs) {
             ForEach(count > 1 ? Array(first..<(first + length)) : [], id: \.self) { number in
-                let mark: (diameter: CGFloat, role: Palette.Role, traits: AccessibilityTraits) =
+                let mark: (diameter: CGFloat, role: SolvedColorScheme.Role, traits: AccessibilityTraits) =
                     switch number {
                     case current: (controls.pageIndicatorActiveDiameter, .accent, .isSelected)
                     case _ where clipped.contains(number): (controls.pageIndicatorClippedDiameter, .secondary, [])

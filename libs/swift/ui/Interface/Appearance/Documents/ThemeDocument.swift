@@ -75,7 +75,6 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
 
         public func applying(to inherited: Theme) -> Theme {
             var palette = solvedPalette ?? inherited.colors
-            palette.washOverrides = inherited.colors.washOverrides
             palette.chartOverride = inherited.colors.chartOverride
             palette.systemColors = inherited.colors.systemColors
             palette.scopedAccent = inherited.colors.scopedAccent
@@ -103,14 +102,14 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public var name: String
     public var parent: UUID?
-    public var colors: [Appearance: [Palette.Role: PerceptualColor]]
+    public var colors: [Appearance: [SolvedColorScheme.Role: PerceptualColor]]
     public var seeds: SolvedColorScheme.Seeds?
     public var variant: SolvedColorScheme.Variant?
     public var metrics: MetricsOverride?
     public var typography: Typography?
 
     public init(
-        name: String, id: UUID = UUID(), parent: UUID? = nil, colors: [Appearance: [Palette.Role: PerceptualColor]] = [:], seeds: SolvedColorScheme.Seeds? = nil,
+        name: String, id: UUID = UUID(), parent: UUID? = nil, colors: [Appearance: [SolvedColorScheme.Role: PerceptualColor]] = [:], seeds: SolvedColorScheme.Seeds? = nil,
         variant: SolvedColorScheme.Variant? = nil, metrics: MetricsOverride? = nil, typography: Typography? = nil
     ) {
         self.id = id
@@ -130,7 +129,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         return SIMD4(Float(linear.x), Float(linear.y), Float(linear.z), Float(color.alpha))
     }
 
-    private static func invalidField(name: String, colors: [Appearance: [Palette.Role: SIMD4<Float>]]) -> (key: CodingKeys, description: String)? {
+    private static func invalidField(name: String, colors: [Appearance: [SolvedColorScheme.Role: SIMD4<Float>]]) -> (key: CodingKeys, description: String)? {
         let invalidName = name.allSatisfy(\.isWhitespace) ? (CodingKeys.name, "Empty theme name") : nil
         let invalidColor = colors.values.lazy.flatMap(\.values).first { channels in !channels.x.isFinite || !channels.y.isFinite || !channels.z.isFinite || !(0...1).contains(channels.w) }
         return invalidName ?? invalidColor.map { _ in (.colors, "Invalid linear color components") }
@@ -152,7 +151,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         try decoder.rejectUnknownKeys(CodingKeys.self)
         let id = try fields.decode(UUID.self, forKey: .id)
         let name = try fields.decode(String.self, forKey: .name)
-        let linearColors = try fields.decodeIfPresent([Appearance: [Palette.Role: SIMD4<Float>]].self, forKey: .colors) ?? [:]
+        let linearColors = try fields.decodeIfPresent([Appearance: [SolvedColorScheme.Role: SIMD4<Float>]].self, forKey: .colors) ?? [:]
         switch Self.invalidField(name: name, colors: linearColors) {
         case let invalid?: throw DecodingError.dataCorruptedError(forKey: invalid.key, in: fields, debugDescription: invalid.description)
         case nil: break
@@ -167,7 +166,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let linearColors: [Appearance: [Palette.Role: SIMD4<Float>]] = colors.mapValues { layer in layer.mapValues(Self.channels) }
+        let linearColors: [Appearance: [SolvedColorScheme.Role: SIMD4<Float>]] = colors.mapValues { layer in layer.mapValues(Self.channels) }
         switch Self.invalidField(name: name, colors: linearColors) {
         case let invalid?: throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath + [invalid.key], debugDescription: invalid.description))
         case nil: break

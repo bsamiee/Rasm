@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Color
 public import Foundation
 internal import OrderedCollections
 public import SwiftUI
@@ -351,7 +352,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             }.font(theme.typography.caption).foregroundStyle(isTabActive ? theme.colors.primary : theme.colors.secondary).opacity(appearsActive ? 1 : theme.controls.inactiveOpacity).padding(
                 .horizontal, metrics.tabHorizontalPadding ?? theme.spacing.sm
             ).padding(.vertical, metrics.tabVerticalPadding ?? theme.spacing.xs).background(
-                isSelected ? theme.colors.selection.swiftUIColor.opacity(isActivePane && appearsActive ? 1 : theme.controls.inactiveOpacity) : .clear, in: tabShape), in: pane, before: tab.id
+                isSelected ? theme.colors.selected.swiftUIColor.opacity(isActivePane && appearsActive ? 1 : theme.controls.inactiveOpacity) : .clear, in: tabShape), in: pane, before: tab.id
         ).contextMenu {
             Button(tab.kind == .pinned ? LocalizedStringResource("Unpin Tab", bundle: .module) : LocalizedStringResource("Pin Tab", bundle: .module)) {
                 layout = layout.settingKind(tab.kind == .pinned ? .regular : .pinned, of: tab.id, in: pane)

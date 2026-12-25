@@ -142,9 +142,11 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
             leaves[entries[entry].id] = node
             nodes.append(Node(parent: parent, bounds: entries[entry].bounds, kind: .leaf(entry: entry)))
         default:
-            let centers = order[range].map { CGPoint(x: entries[$0].bounds.midX, y: entries[$0].bounds.midY) }
-            let spread = { (axis: KeyPath<CGPoint, CGFloat>) in centers.lazy.map { $0[keyPath: axis] }.minAndMax().map { $0.max - $0.min } ?? 0 }
-            let axis: KeyPath<CGRect, CGFloat> = spread(\.x) >= spread(\.y) ? \.midX : \.midY
+            func spread(_ center: KeyPath<CGRect, CGFloat>) -> CGFloat {
+                let centers: [CGFloat] = order[range].map { index in entries[index].bounds[keyPath: center] }
+                return centers.minAndMax().map { ends in ends.max - ends.min } ?? 0
+            }
+            let axis: KeyPath<CGRect, CGFloat> = spread(\.midX) >= spread(\.midY) ? \.midX : \.midY
             order[range].sort { [entries] lhs, rhs in (entries[lhs].bounds[keyPath: axis], lhs) < (entries[rhs].bounds[keyPath: axis], rhs) }
             let middle = range.lowerBound + range.count / 2
             nodes.append(Node(parent: parent, bounds: .zero, kind: .branch(left: node, right: node)))

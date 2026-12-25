@@ -79,10 +79,13 @@ public enum SymbolSource: Equatable, Sendable {
 
     @concurrent func artwork(by rules: FileIconRules, size: CGFloat, scale: CGFloat) async -> Artwork {
         func thumbnail(of url: URL, _ types: QLThumbnailGenerator.Request.RepresentationTypes) async -> Artwork {
-            let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: size, height: size), scale: scale, representationTypes: types)
-            request.iconMode = types == .icon
-            return switch await Result(catching: { () async throws(any Error) in try await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) }) {
-            case .success(let thumbnail): .image(Image(nsImage: thumbnail.nsImage))
+            let thumbnail = await Result { () async throws(any Error) in
+                let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: size, height: size), scale: scale, representationTypes: types)
+                request.iconMode = types == .icon
+                return try await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
+            }
+            return switch thumbnail {
+            case .success(let image): .image(Image(nsImage: image))
             case .failure: .image(Image(nsImage: NSWorkspace.shared.icon(for: Self.namedType(of: url))))
             }
         }

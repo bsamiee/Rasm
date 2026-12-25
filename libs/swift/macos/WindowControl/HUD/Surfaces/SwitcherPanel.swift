@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
 internal import AsyncAlgorithms
+internal import Color
 internal import Concurrency
 public import CoreGraphics
 internal import Desktop

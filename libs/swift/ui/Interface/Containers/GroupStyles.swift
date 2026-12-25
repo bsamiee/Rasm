@@ -1,3 +1,4 @@
+public import Color
 public import CoreFoundation
 public import SwiftUI
 

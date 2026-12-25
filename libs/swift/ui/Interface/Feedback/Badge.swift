@@ -1,4 +1,4 @@
-internal import Color
+public import Color
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -35,7 +35,7 @@ public struct Badge<Leading: View, Trailing: View>: View {
     private let title: Text
     private let accessibilityTitle: Text?
     private let accessibilityStatus: Text?
-    private let tone: Palette.Role
+    private let tone: SolvedColorScheme.Role
     private let tint: AdaptiveColor?
     private let appearance: BadgeAppearance
     private let showsStatusDot: Bool
@@ -100,7 +100,7 @@ public struct Badge<Leading: View, Trailing: View>: View {
 
 extension Badge {
     public init(
-        _ title: Text, tone: Palette.Role = .secondary, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .subtle, showsStatusDot: Bool = false, isSelected: Bool = false,
+        _ title: Text, tone: SolvedColorScheme.Role = .secondary, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .subtle, showsStatusDot: Bool = false, isSelected: Bool = false,
         accessibilityStatus: Text? = nil, onRemove: (@MainActor () -> Void)? = nil, @ContentBuilder leading: () -> Leading = { EmptyView() }, @ContentBuilder trailing: () -> Trailing = { EmptyView() }
     ) {
         self.init(
@@ -111,15 +111,15 @@ extension Badge {
 
 extension Badge where Leading == EmptyView, Trailing == EmptyView {
     public init(
-        _ title: LocalizedStringResource, tone: Palette.Role = .secondary, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .subtle, showsStatusDot: Bool = false, isSelected: Bool = false,
-        accessibilityStatus: LocalizedStringResource? = nil, onRemove: (@MainActor () -> Void)? = nil
+        _ title: LocalizedStringResource, tone: SolvedColorScheme.Role = .secondary, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .subtle, showsStatusDot: Bool = false,
+        isSelected: Bool = false, accessibilityStatus: LocalizedStringResource? = nil, onRemove: (@MainActor () -> Void)? = nil
     ) {
         self.init(
             Text(title), tone: tone, tint: tint, appearance: appearance, showsStatusDot: showsStatusDot, isSelected: isSelected, accessibilityStatus: accessibilityStatus.map { Text($0) },
             onRemove: onRemove)
     }
 
-    public init(count: Int, maximum: Int = 99, tone: Palette.Role = .accent, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .filled) {
+    public init(count: Int, maximum: Int = 99, tone: SolvedColorScheme.Role = .accent, tint: AdaptiveColor? = nil, appearance: BadgeAppearance = .filled) {
         let (shown, cap) = (max(0, count), max(1, maximum))
         let full = Text(shown, format: .number)
         let label = shown > cap ? Text("\(Text(cap, format: .number))+", bundle: .module) : full
@@ -131,15 +131,15 @@ extension Badge where Leading == EmptyView, Trailing == EmptyView {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Palette.Role {
-    var status: (symbol: String?, wash: Palette.Wash) {
+extension SolvedColorScheme.Role {
+    var status: (symbol: String?, wash: SolvedColorScheme.Role) {
         switch self {
         case .accent: (nil, .highlight)
         case .info: ("info.circle.fill", .disabledSurface)
         case .success: ("checkmark.circle.fill", .disabledSurface)
         case .warning: ("exclamationmark.triangle.fill", .disabledSurface)
-        case .destructive: ("xmark.octagon.fill", .dangerSurface)
-        case .canvas, .surface, .panel, .raisedSurface, .overlay, .primary, .secondary, .muted, .disabled, .border, .borderSubtle, .selection, .scrim, .shadow: (nil, .disabledSurface)
+        case .destructive: ("xmark.octagon.fill", .destructiveSurface)
+        default: (nil, .disabledSurface)
         }
     }
 }

@@ -1,5 +1,6 @@
 internal import CasePaths
 internal import CasePathsCore
+internal import Color
 public import CoreFoundation
 public import Foundation
 public import IdentifiedCollections
@@ -74,7 +75,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
     private func pill(_ criterion: Binding<FilterQuery<FieldID>.Criterion>, in field: FilterField<Record, FieldID>?) -> some View {
         let value = criterion.wrappedValue
         let summary = value.condition.summary(of: field.map { Text($0.title) } ?? Text("Unavailable filter", bundle: .module), options: field?.kind.options(in: locale) ?? [])
-        let (tone, appearance): (Palette.Role, BadgeAppearance) = value.isEnabled ? (.accent, .subtle) : (.secondary, .outline)
+        let (tone, appearance): (SolvedColorScheme.Role, BadgeAppearance) = value.isEnabled ? (.accent, .subtle) : (.secondary, .outline)
         let isPresented = Binding(get: { editing == value.id }, set: { editing = $0 ? value.id : nil })
         return HStack(spacing: theme.spacing.xxs) {
             Button {

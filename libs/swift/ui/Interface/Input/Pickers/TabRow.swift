@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Color
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -113,7 +114,7 @@ public struct TabRow<ID: Hashable & Sendable, TabLabel: View, Mark: View>: View 
         let space = track
         let selected = selection.isSelected(item.id)
         let available = canActivate(item)
-        let ink: Palette.Role = !available ? .disabled : isEngaged(item.id) ? .primary : .secondary
+        let ink: SolvedColorScheme.Role = !available ? .disabled : isEngaged(item.id) ? .primary : .secondary
         return Button {
             selection.toggle(item.id)
         } label: {

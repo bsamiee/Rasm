@@ -1,4 +1,4 @@
-internal import Color
+public import Color
 public import CoreFoundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -47,10 +47,10 @@ public import SwiftUI
     public func uniforms(in environment: EnvironmentValues) -> ThemeUniforms {
         let palette = colors.resolved(in: environment)
         let contrast = environment.effectiveColorSchemeContrast
-        let channel = { (role: Palette.Role) in palette[role].linearRGBA(.displayP3) }
+        let channel = { (role: SolvedColorScheme.Role) in palette[role].linearRGBA(.displayP3) }
         return ThemeUniforms(
             canvas: channel(.canvas), surface: channel(.surface), panel: channel(.panel), overlay: channel(.overlay), primaryInk: channel(.primary), secondaryInk: channel(.secondary),
-            mutedInk: channel(.muted), border: channel(.border), borderSubtle: channel(.borderSubtle), accent: channel(.accent), selection: channel(.selection), scrim: channel(.scrim),
+            mutedInk: channel(.muted), border: channel(.border), borderSubtle: channel(.borderSubtle), accent: channel(.accent), selection: channel(.selected), scrim: channel(.scrim),
             shadow: channel(.shadow), cornerRadius: Float(radii.panel), hairlineWidth: Float(controls.hairlineWidth(pixelLength: environment.pixelLength, contrast: contrast)),
             contrastScale: contrast == .increased ? 1.5 : 1, pixelScale: Float(environment.displayScale))
     }
@@ -138,10 +138,6 @@ extension EnvironmentValues {
 
 extension View { public func theme(_ change: @escaping (inout Theme) -> Void) -> some View { modifier(ThemeChange(change: change)) } }
 
-extension Palette.Role: ShapeStyle { public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR { environment.resolvedPalette[self].resolved } }
+extension SolvedColorScheme.Role: ShapeStyle { public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR { environment.resolvedPalette[self].resolved } }
 
-extension Palette.Wash: ShapeStyle { public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR { environment.resolvedPalette[self].resolved } }
-
-extension ShapeStyle where Self == Palette.Role { public static func theme(_ role: Palette.Role) -> Self { role } }
-
-extension ShapeStyle where Self == Palette.Wash { public static func theme(_ wash: Palette.Wash) -> Self { wash } }
+extension ShapeStyle where Self == SolvedColorScheme.Role { public static func theme(_ role: SolvedColorScheme.Role) -> Self { role } }

@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Color
 public import Foundation
 public import SwiftUI
 
@@ -128,7 +129,7 @@ extension Array {
 }
 
 extension LogLine.Level {
-    fileprivate var traits: (role: Palette.Role, symbol: String?) {
+    fileprivate var traits: (role: SolvedColorScheme.Role, symbol: String?) {
         switch self {
         case .output: (.primary, nil)
         case .error: (.destructive, "exclamationmark.triangle")

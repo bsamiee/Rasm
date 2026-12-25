@@ -18,7 +18,7 @@ public struct AvatarDescriptor: Hashable, Sendable {
         case busy
         case offline
 
-        fileprivate var traits: (role: Palette.Role, symbol: String, label: LocalizedStringResource) {
+        fileprivate var traits: (role: SolvedColorScheme.Role, symbol: String, label: LocalizedStringResource) {
             switch self {
             case .online: (.success, "circle.fill", LocalizedStringResource("Online", bundle: .module))
             case .away: (.warning, "clock.fill", LocalizedStringResource("Away", bundle: .module))

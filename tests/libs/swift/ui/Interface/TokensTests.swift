@@ -61,42 +61,36 @@ struct TokensTests {
         #expect(!theme.surface.isConcentric)
     }
 
-    @Test func paletteSolvesBothModesAndRetainsCustomSeeds() throws {
-        let seeds = SolvedColorScheme.Seeds(
-            dark: PerceptualColor(oklch: .init(lightness: 0.42, chroma: 0.01, hue: 260)), accent: PerceptualColor(oklch: .init(lightness: 0.60, chroma: 0.11, hue: 165)))
-        let palette = try Palette(seeds: seeds)
-        expectNoDifference(palette.standardScheme.configuration.seeds.accent, seeds.accent)
-        expectNoDifference(palette.highContrastScheme.configuration.seeds.accent, seeds.accent)
-        expectNoDifference(palette.highContrastScheme.configuration.contrast, .increased)
-        expectNoDifference(palette.standardScheme.configuration.contrast, .standard)
+    // --- [PALETTE]
+
+    @Test(arguments: [ColorScheme.light, .dark], [SolvedColorScheme.Role.hover, .pressed]) func aFillUnderThePointerIsSeenOnEverySurface(scheme: ColorScheme, role: SolvedColorScheme.Role) {
+        let colors = Palette.default.resolved(for: scheme)
+        [SolvedColorScheme.Role.canvas, .surface, .panel].forEach { ground in #expect(colors[role].composited(over: colors[ground]).deltaE(to: colors[ground]) >= PerceptualColor.jnd) }
     }
 
-    @Test func paletteCoversAllNineteenRolesWithJndWashesAndPromotesForegroundContrast() {
-        let palette = Palette.default
-        let resolvedDark = palette.resolved(for: .dark, contrast: .standard)
-        let resolvedLightHigh = palette.resolved(for: .light, contrast: .increased)
-        let darkHover = resolvedDark[.hover].composited(over: resolvedDark[.surface])
-        let darkPressed = resolvedDark[.pressed].composited(over: resolvedDark[.surface])
-        let surfaceHoverGap = darkHover.deltaE(to: resolvedDark[.surface], method: .ok)
-        let surfacePressedGap = darkPressed.deltaE(to: resolvedDark[.surface], method: .ok)
-        let hoverPressedGap = darkPressed.deltaE(to: darkHover, method: .ok)
-        let weakText = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.55, 0.55, 0.60))
-        let solvedHighInk = palette.foreground(weakText, on: resolvedLightHigh[.panel], requirement: .text, contrast: .increased)
-        let measured = solvedHighInk.contrast(against: resolvedLightHigh[.panel], algorithm: .wcag21)
-        let roles = Set(Palette.Role.allCases)
-        let washes = Set(Palette.Wash.allCases)
-        let resolvedDarkFull = Set(resolvedDark.colors.keys) == roles
-        let resolvedLightFull = Set(resolvedLightHigh.colors.keys) == roles
-        let washesComplete = Set(resolvedDark.washes.keys) == washes
-        let hasChartSeries = !resolvedDark.chartSeries.isEmpty
-        let jndSeparated = surfaceHoverGap >= PerceptualColor.jnd && surfacePressedGap >= PerceptualColor.jnd && hoverPressedGap >= PerceptualColor.jnd
-        let promotedContrast = measured.map { $0 >= 7.0 } == true
+    @Test(arguments: [ColorScheme.light, .dark], [SIMD3(1, 0.85, 0), SIMD3(0.05, 0.08, 0.35), .one, .zero]) func aLabelReadsOnAnyAccentWhateverThePointerDoes(
+        scheme: ColorScheme, accent: SIMD3<Double>
+    ) {
+        var palette = Palette.default
+        palette.accentSource = .fixed(AdaptiveColor(uniform: PerceptualColor(gamut: .sRGB, encoded: accent)))
+        let colors = palette.resolved(for: scheme)
+        let fills = [colors[.accent], colors[.accentHover], colors[.accentPressed]]
+        #expect(colors[.accentForeground].meets(.text, against: fills))
+        #expect(fills.dropFirst().allSatisfy { fill in fill.deltaE(to: fills[0]) >= PerceptualColor.jnd })
+    }
 
-        #expect(resolvedDarkFull)
-        #expect(resolvedLightFull)
-        #expect(washesComplete)
-        #expect(hasChartSeries)
-        #expect(jndSeparated)
-        #expect(promotedContrast)
+    @Test(arguments: [ColorScheme.light, .dark], [SIMD3(1, 0.85, 0), SIMD3(0.05, 0.08, 0.35)]) func contentOnAFillIsSolvedForThatFill(scheme: ColorScheme, fill: SIMD3<Double>) {
+        let ground = PerceptualColor(gamut: .sRGB, encoded: fill)
+        let colors = Palette.default.grounded(on: ground).resolved(for: scheme)
+        #expect(colors[.secondary].meets(.text, against: [ground]))
+        #expect(colors[.accent].meets(.text, against: [ground]))
+        #expect(colors[.controlBorder].meets(.ui, against: [ground]))
+    }
+
+    @Test(arguments: [ColorScheme.light, .dark]) func increasedContrastRaisesTheTextOfASchemeThatStatesNone(scheme: ColorScheme) throws {
+        let palette = try Palette(seeds: SolvedColorScheme.Seeds(accent: PerceptualColor(oklch: .init(lightness: 0.60, chroma: 0.11, hue: 165))))
+        let (standard, increased) = (palette.resolved(for: scheme), palette.resolved(for: scheme, contrast: .increased))
+        #expect(increased[.muted].meets(.body, against: [increased[.canvas]]))
+        #expect(increased[.muted].margin(.body, against: [increased[.canvas]]) > standard[.muted].margin(.body, against: [standard[.canvas]]))
     }
 }

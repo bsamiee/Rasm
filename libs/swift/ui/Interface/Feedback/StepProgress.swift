@@ -1,3 +1,4 @@
+internal import Color
 internal import Foundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -10,7 +11,7 @@ public enum StepStatus: Hashable, CaseIterable, Sendable {
     case complete
     case error
 
-    var traits: (symbol: String, role: Palette.Role, label: LocalizedStringResource) {
+    var traits: (symbol: String, role: SolvedColorScheme.Role, label: LocalizedStringResource) {
         switch self {
         case .upcoming: ("circle", .secondary, .upcoming)
         case .current: ("circle.inset.filled", .accent, .current)
@@ -141,7 +142,7 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
 
     private func stamp(_ step: Steps.Element, role: Typography.Role = .caption) -> Text? { time(step)?.font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary) }
 
-    private func connection(at offset: Int) -> Palette.Role { (offset >= 0 && status(steps[steps.index(steps.startIndex, offsetBy: offset)]) == .complete) ? .success : .border }
+    private func connection(at offset: Int) -> SolvedColorScheme.Role { (offset >= 0 && status(steps[steps.index(steps.startIndex, offsetBy: offset)]) == .complete) ? .success : .border }
 
     private func readout(of status: StepStatus, at offset: Int) -> Text {
         let position = Text("\(Text(offset + 1, format: .number)) of \(Text(steps.count, format: .number))", bundle: .module)

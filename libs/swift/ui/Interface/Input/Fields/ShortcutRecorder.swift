@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Color
 internal import Concurrency
 internal import CoreGraphics
 public import Foundation

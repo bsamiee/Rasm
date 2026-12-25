@@ -76,7 +76,7 @@ public struct SyntaxTheme: Hashable, Sendable {
         let (wash, lineWash) = contrast == .increased ? (0.24, 0.14) : (0.14, 0.08)
         let legible = { (color: PerceptualColor) in palette.foreground(color, on: canvas, contrast: contrast) }
         let hued = { (degrees: Double) in legible(PerceptualColor(oklch: .init(lightness: lightness, chroma: chroma, hue: degrees)).gamutMapped(to: .displayP3)) }
-        let washed = { (role: Palette.Role, strength: Double) in base[role].withAlpha(strength).composited(over: canvas) }
+        let washed = { (role: SolvedColorScheme.Role, strength: Double) in base[role].withAlpha(strength).composited(over: canvas) }
 
         let foreground = { (role: SyntaxRole) -> PerceptualColor in
             switch role {
@@ -95,7 +95,7 @@ public struct SyntaxTheme: Hashable, Sendable {
         let highlight = { (mark: SyntaxHighlight) -> PerceptualColor in
             switch mark {
             case .currentLine: washed(.accent, lineWash)
-            case .selection: base[.selection]
+            case .selection: base[.selected]
             case .findMatch: washed(.warning, wash + 0.08)
             case .activeFindMatch: washed(.warning, wash + 0.22)
             case .addition: washed(.success, wash)

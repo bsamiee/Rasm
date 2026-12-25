@@ -1,3 +1,4 @@
+public import Color
 public import CoreFoundation
 internal import Encoding
 internal import MemberwiseInit
@@ -138,19 +139,25 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
     }
 
     @MemberwiseInit(.public) public struct Shadow: Codable, Hashable, Sendable {
+        public var role: SolvedColorScheme.Role = .shadow
         public var radius: CGFloat = 0
+        public var xOffset: CGFloat = 0
         public var yOffset: CGFloat = 0
         public var opacity: Double = 0
     }
 
-    public var shadows: [Level: Shadow] = [
-        .raised: Shadow(radius: 4, yOffset: 1, opacity: 0.08), .floating: Shadow(radius: 12, yOffset: 4, opacity: 0.14), .overlay: Shadow(radius: 20, yOffset: 8, opacity: 0.20),
-        .modal: Shadow(radius: 32, yOffset: 14, opacity: 0.28)
+    public var shadows: [Level: [Shadow]] = [
+        .raised: [Shadow(radius: 4, yOffset: 1, opacity: 0.08)], .floating: [Shadow(radius: 12, yOffset: 4, opacity: 0.14)], .overlay: [Shadow(radius: 20, yOffset: 8, opacity: 0.20)],
+        .modal: [Shadow(radius: 32, yOffset: 14, opacity: 0.28)]
     ]
     public var baseLevel: Level = .floating
     public var shadowScale: CGFloat = 1
 
-    public subscript(level: Level) -> Shadow? { shadows[level].map { shadow in Shadow(radius: shadow.radius * shadowScale, yOffset: shadow.yOffset * shadowScale, opacity: shadow.opacity) } }
+    public subscript(level: Level) -> [Shadow] {
+        (shadows[level] ?? []).map { shadow in
+            Shadow(role: shadow.role, radius: shadow.radius * shadowScale, xOffset: shadow.xOffset * shadowScale, yOffset: shadow.yOffset * shadowScale, opacity: shadow.opacity)
+        }
+    }
 }
 
 @MemberwiseInit(.public, optionalsDefaultNil: true) public struct MetricsOverride: Codable, Hashable, Sendable {

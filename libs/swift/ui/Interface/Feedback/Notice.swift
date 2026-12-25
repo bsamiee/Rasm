@@ -1,5 +1,6 @@
 internal import Accessibility
 internal import AppKit
+internal import Color
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -13,7 +14,7 @@ public struct Notice: Sendable {
         case warning
         case failure
 
-        fileprivate var traits: (role: Palette.Role, priority: Int, speech: AttributeScopes.AccessibilityAttributes.AnnouncementPriorityAttribute.Value, label: LocalizedStringResource) {
+        fileprivate var traits: (role: SolvedColorScheme.Role, priority: Int, speech: AttributeScopes.AccessibilityAttributes.AnnouncementPriorityAttribute.Value, label: LocalizedStringResource) {
             switch self {
             case .information: (.info, 0, .low, .information)
             case .success: (.success, 0, .low, .success)

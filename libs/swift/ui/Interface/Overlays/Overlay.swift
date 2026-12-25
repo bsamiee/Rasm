@@ -1,4 +1,5 @@
 public import CasePaths
+public import Color
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -164,7 +165,7 @@ extension Overlay {
     }
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Backdrop: Hashable, Sendable {
-        public var role: Palette.Role = .scrim
+        public var role: SolvedColorScheme.Role = .scrim
         public var elevation: Elevation.Level = .modal
         public var surface: SurfaceStyle.Tier?
         public var animation: Animation?

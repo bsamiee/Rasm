@@ -1,3 +1,5 @@
+public import Synchronization
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 private struct Slot<Key, Value> {
@@ -136,3 +138,18 @@ public struct BoundedCache<Key: Hashable, Value> {
 }
 
 extension BoundedCache: Sendable where Key: Sendable, Value: Sendable {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Mutex {
+    public borrowing func value<Key: Sendable, Entry: Sendable, Failure: Error>(forKey key: Key, orInsert make: () throws(Failure) -> Entry) throws(Failure) -> Entry
+    where Value == BoundedCache<Key, Entry> {
+        switch withLock({ cache in cache[key] }) {
+        case let held?: return held
+        case nil:
+            let made = try make()
+            withLock { cache in _ = cache.insert(made, forKey: key) }
+            return made
+        }
+    }
+}
