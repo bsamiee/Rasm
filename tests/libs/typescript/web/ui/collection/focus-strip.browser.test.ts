@@ -1,8 +1,8 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/index.css';
 import { expect, it } from '@effect/vitest';
-import { Accessibility } from '@rasm/testing/web/accessibility';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Messages } from '@rasm/web-ui/messages';
 import { Effect, Schema } from 'effect';
@@ -54,7 +54,8 @@ it.effect.each([
         const container = yield* attachElement('main');
         yield* BrowserHost.mountEffect(OpenTabs, { locale, orientation }, container, { head: false });
         yield* Effect.promise(() => expect.poll(() => ['A', 'B', 'C'].toSorted((one, other) => tab(one).element().getBoundingClientRect()[edge] - tab(other).element().getBoundingClientRect()[edge])).toStrictEqual(order));
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
 
         yield* Effect.promise(() => userEvent.click(tab('A')));
         yield* Effect.promise(() => userEvent.keyboard(`{${next}}`));

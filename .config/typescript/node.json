@@ -54,7 +54,7 @@
         "../../tests/products/apps/chrome",
         "../../tests/support/typescript/adobe/contracts",
         "../../tests/support/typescript/testing/playwright",
-        "../../tests/support/typescript/testing/web/accessibility.ts",
+        "../../tests/support/typescript/testing/web/scan-accessibility.ts",
         "../../tests/support/typescript/testing/web/animations-of.ts",
         "../../tests/support/typescript/testing/web/attach-element.ts",
         "../../tests/support/typescript/testing/web/device-input.ts",

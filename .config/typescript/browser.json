@@ -14,7 +14,7 @@
         "../../products/web",
         "../../tests/libs/typescript/web/media/sample-media.ts",
         "../../tests/support/typescript/bench/workload.ts",
-        "../../tests/support/typescript/testing/web/accessibility.ts",
+        "../../tests/support/typescript/testing/web/scan-accessibility.ts",
         "../../tests/support/typescript/testing/web/animations-of.ts",
         "../../tests/support/typescript/testing/web/attach-element.ts",
         "../../tests/support/typescript/testing/web/device-input.ts",

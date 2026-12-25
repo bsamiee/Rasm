@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { Color } from '@rasm/color/color';
-import { accessibilityViolations } from '@rasm/testing/playwright/accessibility';
 import { layoutShift } from '@rasm/testing/playwright/layout-shift';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Formatter, Result } from 'effect';
 import { ToastPage } from '#/toast-page';
 
@@ -278,11 +278,12 @@ it('shifts no page content as it shows and leaves', async ({ page, toast }) => {
 // --- [ACCESSIBILITY]
 
 it('has no WCAG 2.2 AA violation while it shows a share button', async ({ page, toast }) => {
-    await page.emulateMedia({ reducedMotion: 'reduce' });
     await toast.open();
     await toast.acceptShares();
-
     await toast.show();
+    await toast.hold(([animation]) => animation?.pause());
 
-    expect(await accessibilityViolations(page)).toStrictEqual([]);
+    expect(await scanAccessibility(page.locator(':root'))).toStrictEqual([]);
+
+    await expect(toast.share).toBeVisible();
 });

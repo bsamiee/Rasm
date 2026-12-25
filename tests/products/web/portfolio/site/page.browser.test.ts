@@ -2,8 +2,8 @@ import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/portfolio/site/theme.css';
 import { expect, it } from '@effect/vitest';
 import { SiteCases } from '@rasm/portfolio/site/page.cases';
-import { Accessibility } from '@rasm/testing/web/accessibility';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Effect } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { page, userEvent } from 'vitest/browser';
@@ -15,7 +15,8 @@ it.effect.each([SiteCases.visitor, SiteCases.signedIn, SiteCases.empty, SiteCase
     Effect.fnUntraced(function* (site) {
         const container = yield* attachElement('div');
         yield* BrowserCase.mount(site, container);
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
     }),
 );
 

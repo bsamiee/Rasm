@@ -1,8 +1,8 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/index.css';
 import { assert, expect, it } from '@effect/vitest';
-import { Accessibility } from '@rasm/testing/web/accessibility';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { FormField } from '@rasm/web-ui/form/field';
 import { Effect, Schema } from 'effect';
@@ -35,7 +35,8 @@ it.effect(
         yield* BrowserHost.mountEffect(NotesForm, {}, container, { head: false });
         const textarea = page.getByRole('textbox', { name: 'Project notes' });
         yield* Effect.promise(() => expect.element(textarea).toHaveFocus());
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
 
         yield* Effect.promise(() => userEvent.type(textarea, ' updated'));
         yield* Effect.promise(() => expect.element(textarea).toHaveValue('Initial updated'));

@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { accessibilityViolations } from '@rasm/testing/playwright/accessibility';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { portfolio } from '#/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -106,7 +106,7 @@ blank('serves the published site with its landmarks and no WCAG A or AA violatio
     await expect(page.getByRole('heading', { level: 2, name: 'Projects and studies' })).toBeVisible();
     await expect(page.getByRole('banner')).toBeVisible();
     await expect(page.getByRole('contentinfo')).toBeVisible();
-    expect(await accessibilityViolations(page)).toStrictEqual([]);
+    expect(await scanAccessibility(page.locator(':root'))).toStrictEqual([]);
 });
 
 blank('removes an entry from the published page once its removal is published', async ({ page, owner, site }) => {

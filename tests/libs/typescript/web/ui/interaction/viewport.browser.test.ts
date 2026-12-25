@@ -1,8 +1,8 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/index.css';
 import { assert, expect, it } from '@effect/vitest';
-import { Accessibility } from '@rasm/testing/web/accessibility';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { Effect, Queue, Schema } from 'effect';
 import { BrowserHost, Html } from 'effect/ui/html';
@@ -54,7 +54,9 @@ it.effect(
 
         yield* Effect.promise(() => userEvent.click(zoomIn));
         yield* Effect.promise(() => expect.poll(drawingWidth).toBe(800));
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
+
         yield* Effect.promise(() => userEvent.click(reset));
         yield* Effect.promise(() => expect.poll(drawingWidth).toBe(400));
     }),

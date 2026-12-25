@@ -1,8 +1,8 @@
 import '@rasm/web-media/view/picture.css';
 import '@rasm/web-media/view/lightbox.css';
 import { expect, it } from '@effect/vitest';
-import { Accessibility } from '@rasm/testing/web/accessibility';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Alt } from '@rasm/web-media/view/alt';
 import { Lightbox } from '@rasm/web-media/view/lightbox';
 import { Picture } from '@rasm/web-media/view/picture';
@@ -36,7 +36,8 @@ it.effect(
         const position = page.getByRole('status');
         yield* Effect.promise(() => expect.element(dialog).toBeVisible());
         yield* Effect.promise(() => expect.element(page.getByRole('listbox', { name: 'Filmstrip' })).toBeVisible());
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
 
         const stage = container.querySelector<HTMLElement>('[data-media-lightbox-stage]');
         yield* Effect.promise(() => expect.element(stage).toHaveFocus());
