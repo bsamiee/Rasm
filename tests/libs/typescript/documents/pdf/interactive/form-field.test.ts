@@ -34,7 +34,7 @@ const values = (document: Document) =>
 
 const FILLED = { code: 'A1B2C', agree: true, plan: 'basic', country: 'DE', tags: ['alpha', 'gamma'] };
 const form = samplePdf({}).pipe(
-    Effect.flatMap((document) => {
+    Effect.tap((document) => {
         const at = (row: number, { x = 50, width = 30 } = {}) => ({ page: 0, bounds: Box.make({ x, y: 50 + 40 * row, width, height: 18 }) });
         return FormField.create(document, [
             FormField.Definition.Text({ name: 'code', maxLength: 5, widgets: [at(0, { width: 80 })] }),
@@ -90,6 +90,15 @@ describe('form fields', () => {
                 [0, 3, 4].map((index) => read('trailer', '/Root', '/AcroForm', '/Fields', index, '/V')),
                 ['u:A1B2C', 'u:DE', ['u:alpha', 'u:gamma']],
             );
+        }),
+    );
+
+    it.effect(
+        'refuses to create a field while a transaction is open',
+        Effect.fnUntraced(function* () {
+            const document = yield* samplePdf({});
+            const { reason } = yield* Effect.flip(document.transact('Add', FormField.create(document, [FormField.Definition.Signature({ name: 'approval' })])));
+            assert.deepStrictEqual([reason, (yield* qpdf(document))('trailer', '/Root', '/AcroForm')], [{ _tag: 'Invalid' }, undefined]);
         }),
     );
 

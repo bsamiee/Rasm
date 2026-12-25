@@ -2,7 +2,7 @@ import type { CheckboxOptions, DropdownOptions, ListboxOptions, RadioGroupOption
 import { Box } from '@rasm/vector/primitives/box';
 import { Array, Data, Effect, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { PDFDocument, PDFObject, PDFWidget } from 'mupdf';
-import { Document } from '#/document';
+import type { Document } from '#/document';
 import { Libpdf } from '#/engines/libpdf';
 import { PdfObject } from '#/engines/pdf-object';
 import { PdfError } from '#/errors';
@@ -101,7 +101,7 @@ const FormField = Object.assign(Fields, {
                     ),
             ),
         );
-        return yield* Document.open(yield* Libpdf.save(target, { incremental: isAppendOnly }), document.password === undefined ? {} : { password: document.password });
+        yield* document.adopt(yield* Libpdf.save(target, { incremental: isAppendOnly }));
     }),
 });
 

@@ -317,7 +317,8 @@ describe('document signatures', () => {
         'calls $change saved together with validation data a modification',
         Effect.fnUntraced(function* ({ edit }) {
             const { root, chained } = yield* signers;
-            const form = yield* FormField.create(yield* samplePdf({}), [FormField.Definition.Text({ name: 'sum', widgets: [{ page: 0, bounds: Box.make({ x: 50, y: 300, width: 200, height: 24 }) }] })]);
+            const form = yield* samplePdf({});
+            yield* FormField.create(form, [FormField.Definition.Text({ name: 'sum', widgets: [{ page: 0, bounds: Box.make({ x: 50, y: 300, width: 200, height: 24 }) }] })]);
             const signed = yield* Signature.sign(form, { signer: chained, fieldName: 'Approval' });
             yield* store(signed, 'Certs', root);
             yield* edit(signed);
@@ -329,7 +330,8 @@ describe('document signatures', () => {
     it.effect(
         'lists an unsigned field that holds itself once and finds no revision it signed',
         Effect.fnUntraced(function* () {
-            const document = yield* FormField.create(yield* samplePdf({}), [FormField.Definition.Signature({ name: 'Blank' })]);
+            const document = yield* samplePdf({});
+            yield* FormField.create(document, [FormField.Definition.Signature({ name: 'Blank' })]);
             yield* document.use('field', (pdf) => {
                 const field = pdf.getTrailer().get('Root', 'AcroForm', 'Fields', 0);
                 field.put('Kids', [field]);

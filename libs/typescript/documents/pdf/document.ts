@@ -233,6 +233,16 @@ class Document {
         return this.#engine.attempt(subject, (library, own) => run(this.#pdf, library, own), reason);
     }
 
+    adopt(bytes: Uint8Array): Effect.Effect<void, PdfError> {
+        return Effect.suspend(() =>
+            this.#transactions > 0
+                ? PdfError.of({ _tag: 'Invalid' }, 'write inside a transaction')
+                : this.use('document', () => {
+                      this.#source = this.#reopen(bytes);
+                  }),
+        );
+    }
+
     #release(): void {
         this.#loaded.forEach((page) => page.destroy());
         this.#loaded.clear();

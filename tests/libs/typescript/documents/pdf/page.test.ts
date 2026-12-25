@@ -1,4 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
+import { TextLayout } from '@rasm/pdf/content/text-layout';
 import { Box } from '@rasm/vector/primitives/box';
 import { Effect } from 'effect';
 import { qpdf } from '#/qpdf';
@@ -38,6 +39,22 @@ describe('pages', () => {
             yield* page.rotate(90);
             const read = yield* qpdf(document);
             assert.deepStrictEqual([places, page.index, [0, 1, 2].map((index) => read('pages', index, 'object', '/Rotate') ?? 0)], [[1, 100], 1, [0, 90, 0]]);
+        }),
+    );
+
+    it.effect(
+        'is missing once its document no longer holds it, before and after a write',
+        Effect.fnUntraced(function* () {
+            const document = yield* samplePdf({ lines: ['First'] }, { lines: ['Second'] });
+            const pages = yield* Effect.all([document.page(0), document.page(1)]);
+            yield* document.arrange([1]);
+            const attempts = Effect.forEach(pages, (page) => Effect.forEach([page.rotate(90), page.paint(() => 'n'), TextLayout.of(page)], (work) => Effect.match(work, { onFailure: ({ reason }) => reason._tag, onSuccess: () => 'Done' })));
+            const outcomes = [yield* attempts, yield* Effect.andThen(document.bytes, attempts)];
+            const expected = [
+                ['Missing', 'Missing', 'Missing'],
+                ['Done', 'Done', 'Done'],
+            ];
+            assert.deepStrictEqual(outcomes, [expected, expected]);
         }),
     );
 
