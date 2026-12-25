@@ -16,18 +16,20 @@ declare global {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const scan = async (element: Element, { exclude, rules, runOnly }: { readonly exclude: string[]; readonly rules: axe.RuleObject; readonly runOnly: string[] }) => {
+    const trees = (root: Document | ShadowRoot): (Document | ShadowRoot)[] => [root, ...Array.from(root.querySelectorAll('*'), ({ shadowRoot }) => (shadowRoot === null ? [] : trees(shadowRoot))).flat()];
     const settle = async (): Promise<void> => {
         const { promise, resolve } = Promise.withResolvers<void>();
         requestAnimationFrame(() => {
             requestAnimationFrame(() => resolve());
         });
         await promise;
-        const moving = document.getAnimations().filter(({ playState, timeline, effect }) => playState === 'running' && timeline === document.timeline && Number.isFinite(effect?.getComputedTiming().endTime));
+        const drawn = trees(document);
+        const moving = drawn.flatMap((root) => root.getAnimations()).filter(({ playState, timeline, effect }) => playState === 'running' && timeline === document.timeline && Number.isFinite(effect?.getComputedTiming().endTime));
         moving.forEach((animation) => {
             animation.finish();
         });
         await Promise.allSettled(moving.map(({ finished }) => finished));
-        return moving.length === 0 && document.querySelector('[data-starting-style]') === null ? undefined : settle();
+        return moving.length === 0 && drawn.every((root) => root.querySelector('[data-starting-style]') === null) ? undefined : settle();
     };
     await settle();
     const found = await globalThis.window.axe.run({ include: element, exclude }, { resultTypes: ['violations', 'incomplete'], rules, runOnly });

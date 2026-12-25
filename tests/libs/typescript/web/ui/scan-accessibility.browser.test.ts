@@ -36,6 +36,23 @@ it.live(
 );
 
 it.live(
+    'reports the contrast error alone once a nested shadow root has drawn its late text and ended the fade of the text beside it',
+    Effect.fnUntraced(function* () {
+        const page = yield* attachElement('main');
+        page.setHTMLUnsafe(
+            '<div><template shadowrootmode="open"><div><template shadowrootmode="open"><style>[data-starting-style] { opacity: 0 }</style><section style="background: white"><p style="color: black">Harbour Library</p><p data-starting-style style="color: silver">Timber Joints</p></section></template></div></template></div>',
+        );
+        const [fading, late] = page.querySelector('div')?.shadowRoot?.querySelector('div')?.shadowRoot?.querySelectorAll('p') ?? [];
+        fading?.animate({ opacity: [0, 1] }, { delay: -30_000, duration: 60_000 });
+        yield* frame.pipe(Effect.repeat({ times: 29 }), Effect.andThen(Effect.sync(() => late?.toggleAttribute('data-starting-style', false))), Effect.forkChild);
+
+        const found = yield* Effect.promise(() => scanAccessibility(page));
+
+        expect(found.map(({ rule, outcome, reasons }) => ({ rule, outcome, reasons }))).toStrictEqual([{ rule: 'color-contrast', outcome: 'violations', reasons: [expect.stringContaining('foreground color: #c0c0c0')] }]);
+    }),
+);
+
+it.live(
     'reports text half covered by another element as undecided',
     Effect.fnUntraced(function* () {
         const page = yield* attachElement('main');
