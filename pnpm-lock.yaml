@@ -3183,6 +3183,9 @@ importers:
       '@rasm/records':
         specifier: workspace:*
         version: link:../../data/records
+      '@rasm/search':
+        specifier: workspace:*
+        version: link:../../text/search
       '@rasm/web-interaction':
         specifier: workspace:*
         version: link:../interaction
@@ -6731,9 +6734,15 @@ importers:
       '@rasm/web-ui':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/web/ui
+      '@tanstack/hotkeys':
+        specifier: 'catalog:'
+        version: 1.1.0
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      '@vitest/browser-playwright':
+        specifier: 'catalog:'
+        version: 5.2.0-beta.3(playwright@1.67.0-alpha-2026-12-24)(vite@8.5.0-beta.0)(vitest@5.2.0-beta.3)
       axe-core:
         specifier: 'catalog:'
         version: 4.14.1(patch_hash=f7e0be3a6ebc8ca75576ebb078625937a5a364fe00be8d3e65a71e836d6ce49c)
