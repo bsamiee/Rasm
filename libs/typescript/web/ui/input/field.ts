@@ -95,7 +95,7 @@ const draw = <Msg, R = never>(
                           .attr('data-disabled', undefined)
                           .children(
                               notes.map((note, index) => h.p.key(`note-${index}`).children(note)),
-                              warnings.map((warning) => h.p.key(warning).attr('data-tone', 'warning').children(warning)),
+                              Array.dedupe(warnings).map((warning) => h.p.key(warning).attr('data-tone', 'warning').children(warning)),
                           )
                     : undefined,
                 framed
@@ -103,7 +103,7 @@ const draw = <Msg, R = never>(
                           .attr('aria-busy', busy ? 'true' : undefined)
                           .children(drawn)
                     : drawn,
-                field.error(h.div)?.children(errors.map((error) => h.p.key(error).children(error))),
+                field.error(h.div)?.children(Array.dedupe(errors).map((error) => h.p.key(error).children(error))),
             );
         },
     });
