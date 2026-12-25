@@ -142,12 +142,12 @@ public enum UserKeyMappings: Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension HIDUsage {
-    public init?(mapping: UInt64) {
+    package init?(mapping: UInt64) {
         switch (UInt16(exactly: mapping >> 32), UInt16(exactly: mapping & 0xFFFF_FFFF)) {
         case (let page?, let usage?): self.init(page: page, usage: usage)
         case (nil, _), (_, nil): return nil
         }
     }
 
-    public var mapping: UInt64 { UInt64(page) << 32 | UInt64(usage ?? 0) }
+    package var mapping: UInt64 { UInt64(page) << 32 | UInt64(usage ?? 0) }
 }
