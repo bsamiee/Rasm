@@ -469,9 +469,7 @@ extension ApplicationSession {
                 case nil: throw absent
                 }
             reached = try await AutomationError.catching {
-                try await app.read(in: scope, via: accessibility) { target throws(WindowServerError) -> AXUIElement? in
-                    try target.attributes([.focusedUIElement]).answered().elements(.focusedUIElement).first
-                }
+                try await app.read(in: scope, via: accessibility) { target throws(WindowServerError) -> AXUIElement? in try target.WindowServer::elements(.focusedUIElement).first }
             }
         }
         return switch reached.flatMap({ element in ScopedQueryElement(element, in: scope) }) {
@@ -518,7 +516,7 @@ extension ApplicationSession {
                     let identifies = { (element: AXUIElement) in element.drawingWindowID == window.id || element.drawingWindow(using: records) == window.id }
                     return switch element.drawingWindowID {
                     case .some: identifies(element)
-                    case nil: try element.attributes([.window]).answered().elements(.window).first.map(identifies) ?? false
+                    case nil: try element.WindowServer::elements(.window).first.map(identifies) ?? false
                     }
                 }
             }
@@ -540,9 +538,7 @@ extension ApplicationSession {
         let (row, app) = selection
         let budget = policy.walkBudget
         let uniqueSignature = row.title != nil && records.count(where: { record in record.bounds == row.bounds && record.title == row.title && record.ownerPID == row.ownerPID }) == 1
-        let page = try await AutomationError.catching {
-            try await app.read(in: scope, via: accessibility) { target throws(WindowServerError) in try target.elements(.windows, limit: budget) }
-        }
+        let page = try await AutomationError.catching { try await app.read(in: scope, via: accessibility) { target throws(WindowServerError) in try target.elements(.windows, limit: budget) } }
         let service = accessibility
         let candidatesInScope = page.elements.prefix(while: { _ in !Task.isCancelled }).compactMap { ScopedQueryElement($0, in: scope) }
         let fallback = !page.truncated && uniqueSignature
@@ -575,9 +571,7 @@ extension ApplicationSession {
         }
     }
 
-    func worker(for element: AXUIElement) throws(AutomationError) -> ProcessAXWorker {
-        try AutomationError.catching { try accessibility.worker(for: element.process ?? instance.process.pid) }
-    }
+    func worker(for element: AXUIElement) throws(AutomationError) -> ProcessAXWorker { try AutomationError.catching { try accessibility.worker(for: element.process ?? instance.process.pid) } }
 
     // --- [REFERENCES]
 

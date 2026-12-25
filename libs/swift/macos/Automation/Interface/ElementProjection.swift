@@ -92,7 +92,7 @@ extension ApplicationSession {
         let target = try scopedElement(reference)
         let read = try await AutomationError.catching {
             try await target.read(in: instance.process, via: accessibility) { element throws(WindowServerError) -> (secure: Bool, value: Value?) in
-                let secure = try element.attributes([.subrole]).answered().values.subrole == .secureTextField
+                let secure = try element.attributes([.subrole, .containsProtectedContent]).isProtected()
                 return (secure, try secure ? nil : element.WindowServer::value(projection))
             }
         }

@@ -290,6 +290,22 @@ struct AccessibilityTests {
         expectNoDifference(AttributeValue.decode([1.5, Double.nan, 2] as CFArray), .list(values: [.real(value: 1.5), .real(value: 2)]))
     }
 
+    // --- [ELEMENTS]
+
+    @Test(
+        arguments: [
+            ([.subrole: .value(.text(value: NSAccessibility.Subrole.secureTextField.rawValue))], .success(true)),
+            ([.subrole: .refused(.noValue), .containsProtectedContent: .value(.bool(value: true))], .success(true)),
+            ([.subrole: .refused(.noValue), .containsProtectedContent: .refused(.attributeUnsupported)], .success(false)), ([.subrole: .unanswered], .failure(.unanswered)),
+            ([.subrole: .refused(.invalidUIElement)], .failure(.notOpen)), ([.subrole: .refused(.noValue), .containsProtectedContent: .unanswered], .failure(.unanswered))
+        ] as [([NSAccessibility.Attribute: AccessibilityElement.Observation], Result<Bool, WindowServerError>)]) func aFieldWhoseProtectionCouldNotBeReadIsNoOpenField(
+            observations: [NSAccessibility.Attribute: AccessibilityElement.Observation], expected: Result<Bool, WindowServerError>
+        )
+    {
+        let read = AccessibilityElement.Attributes(answer: .success, observations: observations, handles: [])
+        expectNoDifference(Result { () throws(WindowServerError) in try read.isProtected() }, expected)
+    }
+
     // --- [FRAMES]
 
     struct WriteCase: Sendable {
@@ -307,7 +323,8 @@ struct AccessibilityTests {
         WriteCase(policy: FrameWritePolicy(mode: .tripleSet), written: [.size, .position, .size], toggles: [false, true]),
         WriteCase(policy: FrameWritePolicy(mode: .positionThenSize), enhanced: false, written: [.position, .size]),
         WriteCase(policy: FrameWritePolicy(mode: .sizeThenPosition), assistive: true, written: [.size, .position]),
-        WriteCase(policy: FrameWritePolicy(mode: .positionThenSize, suspendsEnhancedUserInterface: false), written: [.position, .size]),
+        WriteCase(policy: FrameWritePolicy(mode: .positionThenSize, enhancedUserInterface: .kept), written: [.position, .size]),
+        WriteCase(policy: FrameWritePolicy(mode: .positionThenSize, enhancedUserInterface: .disabled), written: [.position, .size], toggles: [false]),
         WriteCase(policy: FrameWritePolicy(mode: .positionThenSize), enhancedWriteError: WindowServerError.unanswered, written: [.position, .size]),
         WriteCase(
             policy: FrameWritePolicy(mode: .positionThenSize), readBackError: WindowServerError.unanswered, written: [.position, .size], toggles: [false, true], failure: WindowServerError.unanswered),

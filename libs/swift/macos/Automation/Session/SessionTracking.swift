@@ -287,7 +287,7 @@ extension ApplicationSession {
         let candidateWindows: [AXUIElement] = noticed(windowNamingNotifications).filter { element in !reconciliation.notifiedWindows.values.contains(element) }
         let records: IdentifiedArrayOf<WindowRecord> = candidateWindows.isEmpty ? [] : connection.windows()
         let namedResults = await accessibility.access(candidateWindows) { target throws(WindowServerError) -> CGWindowID? in
-            try target.attributes([.role]).answered().values.role == .window ? target.drawingWindow(using: records) : nil
+            try target.WindowServer::value(.role)?.text == NSAccessibility.Role.window.rawValue ? target.drawingWindow(using: records) : nil
         }
         let namedWindows: [(CGWindowID, AXUIElement)] = try zip(candidateWindows, namedResults).map { element, outcome throws(AutomationError) -> (CGWindowID, AXUIElement)? in
             try outcome.available(as: AutomationError.init).flatMap(\.self).map { number in (number, element) }

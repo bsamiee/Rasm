@@ -249,6 +249,11 @@ extension AXError: AXValueContent { package static var valueType: AXValueType { 
             }
         }
 
+        public func isProtected() throws(WindowServerError) -> Bool {
+            let (subrole, isMarked) = try (value(.subrole)?.text, value(.containsProtectedContent)?.bool)
+            return subrole == NSAccessibility.Subrole.secureTextField.rawValue || isMarked == true
+        }
+
         public func elements(_ attribute: NSAccessibility.Attribute) -> [AXUIElement] { (values[attribute]?.elements ?? []).map { id in handles[id.rawValue] } }
     }
 
@@ -448,6 +453,13 @@ extension AXUIElement {
             let page = try elements(attribute, in: 0..<(limit == .max ? limit : limit + 1))
             return (Array(page.prefix(limit)), page.count > limit)
         }
+    }
+
+    public func windows() throws(WindowServerError) -> [AXUIElement] {
+        let sources: [NSAccessibility.Attribute] = [.windows, .focusedWindow, .mainWindow]
+        let read = attributes(sources)
+        _ = try read.value(.windows)
+        return OrderedSet(sources.flatMap(read.elements)).elements
     }
 
     private func slice(_ attribute: NSAccessibility.Attribute, _ range: Range<Int>) -> (answer: AXError, elements: [AXUIElement]) {

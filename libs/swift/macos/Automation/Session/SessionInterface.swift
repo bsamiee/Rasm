@@ -256,9 +256,7 @@ extension ApplicationSession {
                 case let owner?:
                     try await AutomationError.catching { () async throws(any Error) -> (handle: AXElementHandle, host: AccessibilityElement.ID?)? in
                         try await accessibility.access(AXUIElementCreateApplication(owner)) { application throws(WindowServerError) -> (handle: AXElementHandle, host: AccessibilityElement.ID?)? in
-                            try application.attributes([.windows]).answered().elements(.windows).first { element in element.drawingWindow(using: records) == row.number }.map { element in
-                                (AXElementHandle(element), hosts[row.number])
-                            }
+                            try application.windows().first { element in element.drawingWindow(using: records) == row.number }.map { element in (AXElementHandle(element), hosts[row.number]) }
                         }
                     }
                 case nil: nil

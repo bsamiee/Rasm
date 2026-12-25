@@ -358,7 +358,7 @@ package final class ProcessAXWorker: Sendable {
         switch windows.element(for: id) {
         case let cached?: cached
         case nil:
-            try application.elements(.windows).first { element in timed(element).drawingWindowID == id }.map { element throws(WindowServerError) in
+            try application.windows().first { element in timed(element).drawingWindowID == id }.map { element throws(WindowServerError) in
                 try windows.store(element, for: id)
                 return element
             }

@@ -206,8 +206,8 @@ extension ActionStep.Delivery {
                     case nil: try AXUIElementCreateApplication(session.instance.process.pid).elements(.focusedUIElement).first
                     }
                 return try aimed.map { element throws(AutomationError) in
-                    let values = try element.readAttributes([.subrole, .value, .numberOfCharacters, .selectedTextRange]).values
-                    let secure = values.subrole == .secureTextField
+                    let read = element.attributes([.subrole, .containsProtectedContent, .value, .numberOfCharacters, .selectedTextRange])
+                    let (secure, values) = (try AutomationError.catching { try read.isProtected() }, read.values)
                     let value = secure ? nil : values[.value]?.scalar
                     let characters = values[.numberOfCharacters]?.index
                     let selection = values[.selectedTextRange]?.range.map { range in Control.TextRange(location: range.location, length: range.length) }

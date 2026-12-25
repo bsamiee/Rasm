@@ -66,8 +66,14 @@ public enum FrameWriteMode: Sendable {
 }
 
 @MemberwiseInit(.public) public struct FrameWritePolicy: Equatable, Sendable {
+    public enum EnhancedUserInterface: Sendable {
+        case kept
+        case suspended
+        case disabled
+    }
+
     public var mode: FrameWriteMode = .automatic
-    public var suspendsEnhancedUserInterface: Bool = true
+    public var enhancedUserInterface: EnhancedUserInterface = EnhancedUserInterface.suspended
     public var verifiesReadBack: Bool = true
     public var readBackTolerance: CGFloat = 2
 }
@@ -133,8 +139,11 @@ public enum FrameWriteMode: Sendable {
 
     private func write(_ requests: [FrameWriteRequest], of pid: pid_t, in batch: Batch, from frames: [CGWindowID: CGRect], motion: FrameMotion, clock: some Clock<Duration>) async -> FrameWriteReport {
         let refused = { (requests: [FrameWriteRequest], refusal: WindowServerError) in self.outcomes(of: requests, in: batch) { _ throws(WindowServerError) in throw refusal } }
-        let suspends = batch.policy.suspendsEnhancedUserInterface ? !(await isAssistiveTechnologyActive()) : false
-        switch suspends && requests.contains { request in holds(request, in: batch) } ? await suspend(pid, through: batch.accessor) : .success(false) {
+        let switchesOff = batch.policy.enhancedUserInterface == .kept ? false : !(await isAssistiveTechnologyActive())
+        let suspended =
+            switchesOff && requests.contains { request in holds(request, in: batch) }
+            ? await suspend(pid, through: batch.accessor, owing: batch.policy.enhancedUserInterface == .suspended) : .success(false)
+        switch suspended {
         case .failure(let refusal): return FrameWriteReport(outcomes: refused(requests, refusal))
         case .success(let isSuspended):
             let outcomes = await settle(requests, from: frames, motion: motion, clock: clock) { requests, previous in
@@ -284,24 +293,25 @@ public enum FrameWriteMode: Sendable {
 
     // --- [ENHANCED_INTERFACE]
 
-    private func suspend(_ pid: pid_t, through accessor: AXWindowAccess) async -> Result<Bool, WindowServerError> {
+    private func suspend(_ pid: pid_t, through accessor: AXWindowAccess, owing isOwed: Bool) async -> Result<Bool, WindowServerError> {
         await exclusively(on: pid) { () async throws(WindowServerError) in
             try await accessor.perform(pid: pid) { [self] () throws(WindowServerError) in
                 let isHeld = suspensions.withLock { held in
-                    held[pid]? += 1
+                    held[pid]? += isOwed ? 1 : 0
                     return held[pid] != nil
                 }
-                return try isHeld ? true : switchOff(pid, through: accessor)
+                let isOff = try isHeld ? true : switchOff(pid, through: accessor, owing: isOwed)
+                return isOff && isOwed
             }
         }
     }
 
-    private func switchOff(_ pid: pid_t, through accessor: AXWindowAccess) throws(WindowServerError) -> Bool {
+    private func switchOff(_ pid: pid_t, through accessor: AXWindowAccess, owing isOwed: Bool) throws(WindowServerError) -> Bool {
         switch Result(catching: { () throws(WindowServerError) in try accessor.enhancedUserInterface(pid) }) {
         case .success(false), .failure(Self.unanswered), .failure(Self.unsupported): return false
         case .failure(let error): throw error
         case .success(true):
-            suspensions.withLock { held in held[pid] = 1 }
+            suspensions.withLock { held in held[pid] = isOwed ? 1 : nil }
             do throws(WindowServerError) {
                 try accessor.setEnhancedUserInterface(false, pid)
                 return true

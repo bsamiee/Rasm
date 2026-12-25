@@ -69,7 +69,7 @@ extension ServerConnection {
         let outcome: Result<[CGWindowID: WindowRead], WindowServerError> = await Result { () async throws(WindowServerError) -> [CGWindowID: WindowRead] in
             let worker = try accessibility.worker(for: pid)
             return try await worker.perform { () throws(WindowServerError) -> [CGWindowID: WindowRead] in
-                let opened: [AXUIElement] = try worker.application.elements(.windows).map(worker.timed)
+                let opened: [AXUIElement] = try worker.application.windows().map(worker.timed)
                 let rows: [(CGWindowID, WindowRead)] = opened.compactMap { (window: AXUIElement) -> (CGWindowID, WindowRead)? in
                     switch window.drawingWindowID {
                     case let id? where desired.contains(id): (id, WindowRead(attributes: window.attributes([.role, .subrole, .document, .title]), tabs: worker.tabMembership(of: window, id: id)))
