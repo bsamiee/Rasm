@@ -4,6 +4,7 @@ internal import Desktop
 internal import Foundation
 internal import Keyboard
 internal import Pointer
+internal import Tagged
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------

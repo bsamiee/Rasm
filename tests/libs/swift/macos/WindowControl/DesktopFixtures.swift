@@ -2,6 +2,7 @@ internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
+internal import Pointer
 internal import Tagged
 internal import WindowServer
 
