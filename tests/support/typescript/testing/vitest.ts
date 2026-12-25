@@ -7,6 +7,7 @@ import { Duration, Effect, Record, Schema, Struct } from 'effect';
 import { searchForWorkspaceRoot } from 'vite';
 import { defaultExclude, mergeConfig, type Plugin, type TestProjectInlineConfiguration, type ViteUserConfig } from 'vitest/config';
 import type { BrowserCommand, BrowserInstanceOption } from 'vitest/node';
+import { containerImages } from '#/container-images';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -108,6 +109,10 @@ const vitestConfig = (
         },
     };
 };
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+process.env['RYUK_CONTAINER_IMAGE'] ??= containerImages.ryuk;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
