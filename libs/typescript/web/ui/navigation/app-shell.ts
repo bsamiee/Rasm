@@ -1,7 +1,7 @@
 import { translate } from '@rasm/intl/translate';
 import { isForeground } from '@rasm/web-interaction/focus/is-foreground';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
-import { scrollers } from '@rasm/web-interaction/scroll/scrollers';
+import { scrollContainers } from '@rasm/web-interaction/scroll/containers';
 import { Array, Duration, Effect, MutableRef, Option, Queue, Record, Schema, Stream } from 'effect';
 import { Component, Mount, Router, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -41,7 +41,7 @@ interface SidebarOptions<Msg, R> extends Partial<typeof Sidebar.Type> {
 
 const landmarksOf = (node: Element) => [...node.querySelectorAll<HTMLElement>('[data-landmark]')].filter((landmark) => landmark.closest('[data-app-shell]') === node && landmark.checkVisibility());
 
-const scrollerOf = (node: Element) => scrollers(node).find(({ free, element }) => free.y || element === node.ownerDocument.scrollingElement)?.element;
+const scrollerOf = (node: Element) => scrollContainers(node).find(({ free, element }) => free.y || element === node.ownerDocument.scrollingElement)?.element;
 
 const followLayout = (node: HTMLElement) =>
     Stream.callback<never>(() =>

@@ -3,7 +3,7 @@ import { Mount, UiSchema } from 'effect/ui';
 import { HtmlMount } from 'effect/ui/html';
 import { Typeahead } from 'effect/ui/kit';
 import { Boxes } from '#/boxes';
-import { scrollers } from '#/scroll/scrollers';
+import { scrollContainers } from '#/scroll/containers';
 import { track } from '#/track';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -113,7 +113,7 @@ const updateTabStops = (node: HTMLElement, id: string | undefined): void => {
         .forEach(({ element, tabindex }) => element.setAttribute('tabindex', tabindex));
 };
 
-const viewOf = (node: HTMLElement) => Boxes.meet([node.getBoundingClientRect(), ...scrollers(node).map(({ frame }) => frame())]);
+const viewOf = (node: HTMLElement) => Boxes.meet([node.getBoundingClientRect(), ...scrollContainers(node).map(({ visible }) => visible())]);
 
 const reveal = (element: HTMLElement): void => {
     element.focus({ preventScroll: true });

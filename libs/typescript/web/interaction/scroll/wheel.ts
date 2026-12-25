@@ -1,6 +1,6 @@
 import { Array, Duration, Schema, type Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
-import { scrollers } from '#/scroll/scrollers';
+import { scrollContainers } from '#/scroll/containers';
 import { track } from '#/track';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -28,7 +28,7 @@ interface Turn {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hasRoom = (node: Element, { target }: WheelEvent, axis: typeof Axis.Type, delta: number) => {
-    const around = target instanceof Element ? scrollers(target).map(({ element }) => element) : [];
+    const around = target instanceof Element ? scrollContainers(target).map(({ element }) => element) : [];
     return Array.takeWhile(around, (element) => element !== node && node.contains(element)).some((element) => {
         const { scrollTop, scrollLeft, scrollHeight, scrollWidth, clientHeight, clientWidth } = element;
         const [at, end] = axis === 'block' ? [scrollTop, scrollHeight - clientHeight] : [Math.abs(scrollLeft), scrollWidth - clientWidth];

@@ -1,4 +1,5 @@
 import { it } from '@effect/vitest';
+import { attachElement } from '@rasm/testing/web/attach-element';
 import { openCase } from '@rasm/testing/web/open-case';
 import { Effect, Stream } from 'effect';
 import { page } from 'vitest/browser';
@@ -34,5 +35,24 @@ it.live(
             () => Effect.sync(() => location.assign('#')),
         );
         yield* reads('Reports', 'plan at rest detail');
+    }),
+);
+
+it.live(
+    'rests on the first of a few items that all fit',
+    Effect.fnUntraced(function* () {
+        const { reads } = yield* openCase(ScrollSpyCases.short);
+        yield* reads('Reports', 'detail at rest');
+    }),
+);
+
+it.live(
+    'follows a page that scrolls by the overflow of its body',
+    Effect.fnUntraced(function* () {
+        yield* attachElement('style', { textContent: 'html, body { block-size: 100% } body { margin: 0; overflow: auto }' });
+        const { reads } = yield* openCase(ScrollSpyCases.page, { height: 200 });
+        yield* reads('Reports', 'plan at rest');
+        yield* Effect.sync(() => window.scrollTo({ top: 310, behavior: 'instant' }));
+        yield* reads('Reports', 'plan at rest section');
     }),
 );
