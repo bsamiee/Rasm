@@ -304,6 +304,10 @@ const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, m
                     .on('click', () => (isCheckout ? Messages.Picked({ days: [anchor, date] }) : stayStart))
                     .on('keydown', ({ key }) => (key === 'Escape' && firstNight !== null ? Messages.ChangedFirstNight({ firstNight: null }) : undefined));
             });
+            const weekdayNames = weekdays.map(({ short, long }, column) => {
+                const date = months[0].weeks[0]?.[column];
+                return { long, short: short === long && date !== undefined ? DateTime.formatUtc(date, { locale: locale.toString(), weekday: 'narrow' }) : short };
+            });
             return {
                 labels,
                 today,
@@ -311,7 +315,7 @@ const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, m
                 selectDays,
                 errors: Array.dedupe(invalidInputs.flatMap((index) => Result.match(readDraft(p.props, { drafts, partialDates }, index, locale), { onFailure: (reason) => [reason], onSuccess: () => [] }))),
                 popover: decorate({ ...popover, popup: p.part(popover.popup, (b) => b.onMount(FocusSelectedDay())) }, 'Popover'),
-                calendar: decorate({ months, weekdays, dayNumber, root, previous, next, weekday }, 'Calendar'),
+                calendar: decorate({ months, weekdays: weekdayNames, dayNumber, root, previous, next, weekday }, 'Calendar'),
                 selectNight,
                 triggerId: p.id('trigger'),
                 describeUnavailable: (date: DateTime.Utc) => [unavailable(date)].find(Predicate.isString),

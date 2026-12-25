@@ -58,6 +58,13 @@ it.live(
         yield* expectStatus('Value', '2027-03-19T21:00:00.000Z');
         yield* press(button('باز کردن تقویم'));
         yield* Effect.promise(() => expect.element(page.getByRole('heading', { name: 'اسفند', exact: false })).toBeVisible());
+
+        expect(
+            page
+                .getByRole('columnheader')
+                .elements()
+                .map(({ textContent }) => textContent),
+        ).toStrictEqual(['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج']);
     }),
 );
 

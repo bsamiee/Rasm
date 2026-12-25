@@ -56,6 +56,9 @@ it.live(
     Effect.fnUntraced(function* () {
         const { container, expectStatus } = yield* openCase(OptionsCases.select);
         yield* Effect.promise(() => expect.element(material).toBeInvalid());
+        const arrow = container.querySelector("[part~='Select-icon']");
+        assert.isNotNull(arrow);
+        assert.strictEqual(getComputedStyle(arrow).backgroundColor, 'rgba(0, 0, 0, 0)');
         yield* press(material);
         yield* Effect.promise(() => expect.element(option('Limestone')).toHaveAttribute('aria-description', 'Honed matte finish'));
 
