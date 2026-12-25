@@ -6,6 +6,7 @@ import { getEnvPathsForTask, getGraphTimeDotEnvForTask, getServerAddress } from 
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cache, Effect, Glob, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { matchGlobPaths } from 'nx/src/native';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,7 +50,7 @@ const plugin = Plugin({
                 });
                 const listings = Array.match(entries, { onEmpty: () => [], onNonEmpty: (held) => [`{${held.map(Struct.get('pattern')).join(',')}}`] });
                 const tracked = (yield* glob(listings)).flat();
-                const missing = entries.filter(({ pattern }) => !tracked.some((at) => posix.matchesGlob(at, pattern)));
+                const missing = entries.filter(({ pattern }) => !matchGlobPaths([pattern], tracked).includes(true));
                 const generators = yield* Effect.forEach(missing.length > 0 ? Option.toArray(generatorAt(root)) : [], (generator) => codegen({ root, ...generator }));
                 const generated = new Set(generators.flatMap(({ row }) => row.target.outputs ?? []).map((output) => resolveOutput(output, root)));
                 return { root, built: entries.length === 0 || missing.some(({ at }) => !NxWorkspace.ancestorsOrSelf(at).some((folder) => generated.has(folder))), listings, sources: generators.flatMap(Struct.get('sources')) };

@@ -6,7 +6,7 @@ import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import type { UserConfig } from 'vite';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -74,10 +74,12 @@ it.for(CONFIGS.map(({ config, targets, type }, index) => ({ project: `web-${inde
 it.for([
     { refused: 'a config that throws in build mode', config: "throw new Error('config refused');\n", reason: 'config refused' },
     { refused: 'a plugin whose api.nx states a key Nx is told nothing by', config: "export default { plugins: [{ name: 'emits', api: { nx: { output: ['.custom'] } } }] };\n", reason: '"output"' },
-])('refuses $refused, naming the config and the reason', async ({ config, reason }, { workspace }) => {
+])('refuses $refused, naming the config and the reason, in the error alone', async ({ config, reason }, { workspace }) => {
+    const printed = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     const graphed = workspace.write({ 'apps/web/package.json': '{ "name": "web", "type": "module" }', 'apps/web/vite.config.ts': config }).graph(plugin);
 
     await expect(graphed).rejects.toSatisfy(matchError(new RegExp(String.raw`apps/web/vite\.config\.ts[\s\S]*${RegExp.escape(reason)}`, 'v')));
+    expect(printed.mock.calls.filter(([chunk]) => chunk.toString().includes('vite.config.ts'))).toStrictEqual([]);
 });
 
 it('keeps the environment writes of one config from another config and from the inferring process', async ({ workspace }) => {
