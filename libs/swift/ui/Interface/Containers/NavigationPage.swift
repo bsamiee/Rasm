@@ -167,30 +167,31 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
     // --- [OPENING]
 
     public func open<each Route: Hashable & Sendable>(_ routes: repeat each Route, waiting limit: Duration = .seconds(5)) async throws(any Error) {
-        _ = (repeat try await deliver(each routes, waiting: limit))
+        let place: Result<NavigationPage, NavigationError> = isActive ? .success(trail.last ?? self) : .failure(.inactive)
+        let window = try place.get()
+        _ = (repeat try await deliver(each routes, in: window, waiting: limit))
     }
 
-    private func deliver<Route: Hashable & Sendable>(_ route: Route, waiting limit: Duration) async throws(any Error) {
+    private func deliver<Route: Hashable & Sendable>(_ route: Route, in window: NavigationPage, waiting limit: Duration) async throws(any Error) {
         let type = ObjectIdentifier(Route.self)
-        switch receiver(of: type) {
+        switch receiver(of: type, in: window) {
         case .some: break
-        case nil: _ = await Task.withDeadline(in: limit) { [self] in await Observations { @MainActor in self.receiver(of: type) != nil }.contains(true) }
+        case nil: _ = await Task.withDeadline(in: limit) { [self] in await Observations { @MainActor in self.receiver(of: type, in: window) != nil }.contains(true) }
         }
         try Task.checkCancellation()
-        switch (isActive, receiver(of: type)) {
-        case (false, _): throw NavigationError.inactive
-        case (true, nil): throw NavigationError.unanswered
-        case (true, let receiver?) where sheets(covering: receiver.page).contains { $0.isHeld }: throw NavigationError.locked
-        case (true, let receiver?):
-            sheets(covering: receiver.page).forEach { sheet in sheet.trail.dropFirst().first.map { below in sheet.stack?.unwind(to: below) } }
+        switch receiver(of: type, in: window) {
+        case nil: throw window.isActive ? NavigationError.unanswered : .inactive
+        case let receiver? where window.sheets(covering: receiver.page).contains { $0.isHeld }: throw NavigationError.locked
+        case let receiver?:
+            window.sheets(covering: receiver.page).forEach { sheet in sheet.trail.dropFirst().first.map { below in sheet.stack?.unwind(to: below) } }
             try await receiver.perform(route)
         }
     }
 
-    private func receiver(of type: ObjectIdentifier) -> (page: NavigationPage, perform: @MainActor (any Sendable) async throws(any Error) -> Void)? {
+    private func receiver(of type: ObjectIdentifier, in window: NavigationPage) -> (page: NavigationPage, perform: @MainActor (any Sendable) async throws(any Error) -> Void)? {
         let answering = { (page: NavigationPage) in page.receivers.values.last { $0.route == type }.map { (page: page, perform: $0.perform) } }
-        let above = trail.lazy.compactMap(answering).first
-        let elsewhere = above == nil ? windowPages.compactMap(answering) : []
+        let above = trail.last === window ? trail.lazy.compactMap(answering).first : nil
+        let elsewhere = above == nil ? window.windowPages.compactMap(answering) : []
         return above ?? elsewhere.last { $0.page.isCurrent } ?? elsewhere.last
     }
 

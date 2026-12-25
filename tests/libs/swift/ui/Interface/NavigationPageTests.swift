@@ -165,6 +165,17 @@ private enum Section: Hashable, Sendable {
         expectNoDifference(browser.billing.plan.path, [7])
     }
 
+    @Test(.timeLimit(.minutes(1))) func aPageGoesOnOpeningAfterItsOwnSectionLeftTheWindow() async throws {
+        let browser = Browser()
+        browser.window.receive(Section.self, by: UUID()) { _ in
+            browser.library.detach(from: browser.owner)
+            Task { browser.billing.attach(to: browser.window, by: browser.owner) }
+        }
+        try await browser.library.entries[0].page.open(Section.billing, 7, waiting: .milliseconds(500))
+        expectNoDifference(browser.billing.plan.path, [7])
+        expectNoDifference(browser.library.plan.path, ["album"])
+    }
+
     @Test func aRouteNobodyTakesEndsAtItsLimit() async {
         let browser = Browser()
         await #expect(throws: NavigationError.unanswered) { try await browser.window.open(7, waiting: .zero) }
