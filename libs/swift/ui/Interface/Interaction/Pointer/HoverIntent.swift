@@ -11,6 +11,7 @@ public import SwiftUI
 public struct HoverDwell: Equatable, Hashable, Sendable {
     public static let immediate = Self(enterDelay: .zero, exitDelay: .zero)
     public static let asymmetric = Self(enterDelay: .milliseconds(90), exitDelay: .milliseconds(220))
+    public static let tooltip = Self(enterDelay: .milliseconds(500), exitDelay: .milliseconds(250))
 
     public let enterDelay: Duration
     public let exitDelay: Duration
@@ -127,7 +128,7 @@ public struct RestFilter: Equatable, Sendable {
 
 struct PointerHoverResponse {
     struct Intent {
-        let dwell: HoverDwell
+        let dwell: @MainActor () -> HoverDwell
         let action: @MainActor (Bool) -> Void
     }
 
@@ -244,7 +245,7 @@ struct PointerHoverResponse {
         let lit = allowed ? location : nil
         attach(allowed && (location != nil || isPressed) && !response.isEmpty)
         switch response.intent {
-        case let intent?: advance(transition(machine, intent.dwell), intent)
+        case let intent?: advance(transition(machine, intent.dwell()), intent)
         case nil: break
         }
         switch response.rest {
@@ -324,7 +325,7 @@ struct PointerHoverResponse {
 
     private func completeDwell(_ target: Bool) {
         switch response.intent {
-        case let intent?: advance(machine.next(on: .dwellCompleted(target: target), dwell: intent.dwell), intent)
+        case let intent?: advance(machine.next(on: .dwellCompleted(target: target), dwell: intent.dwell()), intent)
         case nil: break
         }
     }
@@ -441,11 +442,15 @@ extension EnvironmentValues { @Entry public var suppressesPointerHover = false }
 
 extension View {
     public func onHoverIntent(in shape: some Shape = Rectangle(), dwell: HoverDwell = .immediate, _ action: @escaping @MainActor (Bool) -> Void) -> some View {
-        modifier(PointerHoverModifier(shape: shape, coordinateSpace: .local, response: PointerHoverResponse(intent: .init(dwell: dwell, action: action))))
+        onHoverIntent(in: shape, dwell: { dwell }, isEnabled: true, action)
     }
 
     public func onHoverIntent<ID: Equatable>(_ id: ID, tracking hovered: Binding<ID?>, in shape: some Shape = Rectangle(), dwell: HoverDwell = .immediate) -> some View {
         onHoverIntent(in: shape, dwell: dwell) { inside in hovered.commit(inside ? id : hovered.wrappedValue == id ? nil : hovered.wrappedValue) }
+    }
+
+    func onHoverIntent(in shape: some Shape = Rectangle(), dwell: @escaping @MainActor () -> HoverDwell, isEnabled: Bool, _ action: @escaping @MainActor (Bool) -> Void) -> some View {
+        modifier(PointerHoverModifier(shape: shape, coordinateSpace: .local, response: PointerHoverResponse(intent: .init(dwell: dwell, action: action)), isEnabled: isEnabled))
     }
 
     public func onRestFilteredHover(

@@ -90,7 +90,7 @@ private struct InteractiveControlModifier<Failure: Sendable, Outline: Shape>: Vi
             case (true, false, true): .pressed
             }
         let pointer: SurfaceInteraction.Phase = allowed && isHovered && held == .idle ? .hovered : held
-        let hover = onStateChange.map { _ in PointerHoverResponse.Intent(dwell: dwell) { isHovered = $0 } }
+        let hover = onStateChange.map { _ in PointerHoverResponse.Intent(dwell: { [dwell] in dwell }) { isHovered = $0 } }
         let press: PointerHoverResponse.Press? = isPressed == nil ? PointerHoverResponse.Press(changed: onStateChange == nil ? nil : .some({ sampledPress = $0 })) : nil
         return content.modifier(SurfaceInteractionScope(shape: shape, phase: held, intent: hover, press: press)).pointerStyle(allowed ? pointerStyle : nil).selectionCue(
             selection == .selected, in: shape
@@ -205,7 +205,8 @@ extension View {
     ) -> some View {
         modifier(
             SurfaceInteractionScope(
-                shape: shape, phase: phase, intent: onHover.map { PointerHoverResponse.Intent(dwell: dwell, action: $0) }, press: followsPress ? PointerHoverResponse.Press(changed: nil) : nil))
+                shape: shape, phase: phase, intent: onHover.map { PointerHoverResponse.Intent(dwell: { [dwell] in dwell }, action: $0) },
+                press: followsPress ? PointerHoverResponse.Press(changed: nil) : nil))
     }
 
     public func surfaceInteractionDemand(_ isDemanded: Bool = true) -> some View { preference(key: SurfaceInteractionDemand.self, value: isDemanded) }
