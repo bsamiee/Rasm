@@ -196,6 +196,27 @@ it.effect(
     }),
 );
 
+it.effect(
+    'leaves every press of a button beside it to that button, a click no pointer made included',
+    Effect.fnUntraced(function* () {
+        const { sheet } = yield* open(PanZoomCases.moving);
+        const button = yield* attachElement('button', { textContent: 'Beside' });
+        const pressed = MutableRef.make(0);
+        button.addEventListener('click', () => {
+            MutableRef.increment(pressed);
+        });
+        button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+        button.click();
+        assert.strictEqual(MutableRef.get(pressed), 2);
+        yield* Effect.promise(() => userEvent.dragAndDrop(sheet, sheet, { sourcePosition: { x: 20, y: 20 }, targetPosition: { x: 60, y: 40 }, steps: 4 }));
+        button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        button.click();
+        yield* Effect.promise(() => userEvent.click(button));
+
+        assert.strictEqual(MutableRef.get(pressed), 5);
+    }),
+);
+
 it.effect.each([{ key: 'ctrlKey' }, { key: 'metaKey' }])(
     'zooms by one step for a notch of the wheel under $key',
     Effect.fnUntraced(function* ({ key }) {

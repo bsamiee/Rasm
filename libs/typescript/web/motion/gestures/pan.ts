@@ -142,7 +142,14 @@ const Pan = Object.assign(Args, {
         const always = { signal, capture: true };
         page.addEventListener('dragstart', refuse, always);
         page.addEventListener('selectstart', refuse, always);
-        page.addEventListener('click', (event) => take(event, event.pointerId === MutableRef.get(dragged)), always);
+        page.addEventListener(
+            'click',
+            (event) => {
+                const pointerId = MutableRef.get(dragged);
+                take(event, pointerId !== undefined && event.detail > 0 && (!('pointerId' in event) || event.pointerId === pointerId));
+            },
+            always,
+        );
         page.addEventListener('visibilitychange', halt, always);
         contextWindow.addEventListener('blur', halt, { signal });
         page.addEventListener(
