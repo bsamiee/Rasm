@@ -17,7 +17,7 @@
         "./events/subscribe": "./events/subscribe.ts",
         "./message/body-bytes": "./message/body-bytes.ts",
         "./message/cache-control": "./message/cache-control.ts",
-        "./message/problem": "./message/problem.ts",
+        "./message/problem-response": "./message/problem-response.ts",
         "./message/signature": "./message/signature.ts",
         "./policy/content-security": "./policy/content-security.ts",
         "./policy/egress": "./policy/egress.ts",

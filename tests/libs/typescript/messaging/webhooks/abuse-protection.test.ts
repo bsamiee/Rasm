@@ -1,6 +1,6 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
-import { Egress } from '@rasm/http/policy/egress';
+import { EgressPolicy } from '@rasm/http/policy/egress';
 import { CloudEvents } from '@rasm/webhooks/providers/cloudevents';
 import { Effect, Layer, Option, Redacted } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpRouter, HttpServerResponse } from 'effect/http';
@@ -39,7 +39,7 @@ it.effect.each([
 ])(
     'answers a validation request with $headers by $status',
     Effect.fnUntraced(function* ({ headers, status }) {
-        const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets, abuseProtection: { allowedOrigins: [origin], callbacks: Egress.make({ hosts: ['callbacks.example'] }) }, handle: () => Effect.die('validation request reached the handler') }));
+        const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets, abuseProtection: { allowedOrigins: [origin], callbacks: EgressPolicy.make({ hosts: ['callbacks.example'] }) }, handle: () => Effect.die('validation request reached the handler') }));
         const response = yield* HttpClient.options(new URL('/in', base), { headers });
         assert.strictEqual(response.status, status);
     }, Effect.provide(services)),
@@ -67,7 +67,7 @@ it.effect.each([
     'agrees on $granted for a sender asking for $asked requests per minute',
     Effect.fnUntraced(function* ({ asked, protection, granted }) {
         const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets, abuseProtection: protection, handle: () => Effect.die('validation request reached the handler') }));
-        const sender = yield* CloudEvents.sender({ secrets, egress: Egress.permissive, origin });
+        const sender = yield* CloudEvents.sender({ secrets, egress: EgressPolicy.permissive, origin });
         assert.deepStrictEqual(yield* sender.requestValidation({ url: new URL('/in', base) }, { rate: asked }), { ...granted, allow: Option.some(['POST', 'OPTIONS'] as const) });
     }, Effect.provide(services)),
 );
@@ -82,7 +82,7 @@ it.effect.each([
     'takes the answer $headers for no consent, $refusal',
     Effect.fnUntraced(function* ({ headers, refusal }) {
         const base = yield* serve(HttpRouter.add('OPTIONS', '/in', HttpServerResponse.empty({ status: 200, headers })));
-        const sender = yield* CloudEvents.sender({ secrets, egress: Egress.permissive, origin });
+        const sender = yield* CloudEvents.sender({ secrets, egress: EgressPolicy.permissive, origin });
         assert.strictEqual(yield* outcome(sender.requestValidation({ url: new URL('/in', base) }, { rate: 60 })), refusal);
     }, Effect.provide(services)),
 );
@@ -90,7 +90,7 @@ it.effect.each([
 it.effect(
     'asks for no agreement without an origin, or under one that is a URL',
     Effect.fnUntraced(function* () {
-        const sender = yield* CloudEvents.sender({ secrets, egress: Egress.permissive });
+        const sender = yield* CloudEvents.sender({ secrets, egress: EgressPolicy.permissive });
         assert.strictEqual(yield* outcome(sender.requestValidation({ url: 'https://hooks.test/in' })), 'IllegalArgumentError');
         assert.strictEqual(yield* outcome(CloudEvents.sender({ secrets, origin: 'https://events.sender.example' })), 'IllegalArgumentError');
     }, Effect.provide(services)),

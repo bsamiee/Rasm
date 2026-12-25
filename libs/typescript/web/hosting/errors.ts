@@ -1,5 +1,5 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { problem } from '@rasm/http/message/problem';
+import { problemResponse } from '@rasm/http/message/problem-response';
 import { Effect, ErrorReporter, Schema } from 'effect';
 import { HttpServerRespondable, type HttpStatus } from 'effect/http';
 
@@ -17,7 +17,7 @@ class HostingError extends ReasonError.tagged<HostingError>()(
     }
 
     [HttpServerRespondable.symbol]() {
-        return Effect.succeed(problem(HostingError.#statuses[this.reason._tag]));
+        return Effect.succeed(problemResponse(HostingError.#statuses[this.reason._tag]));
     }
 }
 

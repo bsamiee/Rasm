@@ -350,14 +350,14 @@ const signatureCases = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Dige
         );
 
         it.effect.each([
-            { condition: 'its own public key', algorithm: 'ed25519', key: ED25519_PUBLIC_PEM },
-            { condition: 'a P-256 public key', algorithm: 'ed25519', key: ECC_P256_PUBLIC_PEM },
-            { condition: 'text without a PEM block', algorithm: 'ed25519', key: Redacted.make('JrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs=') },
-            { condition: 'an Ed25519 private key', algorithm: 'hmac-sha256', key: ED25519_PRIVATE_JWK },
-        ] as const)(
-            'loadSigner refuses $condition for $algorithm',
-            Effect.fnUntraced(function* ({ algorithm, key }) {
-                const refused = yield* Effect.flip(MessageSignature.make({ algorithm }).loadSigner([key]));
+            { condition: 'a signer with its own public key', loading: Effect.asVoid(ED25519.loadSigner([ED25519_PUBLIC_PEM])) },
+            { condition: 'an ed25519 verifier with a P-256 public key', loading: Effect.asVoid(ED25519.loadVerifier([ECC_P256_PUBLIC_PEM])) },
+            { condition: 'an ed25519 verifier with text without a PEM block', loading: Effect.asVoid(ED25519.loadVerifier([Redacted.make('JrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs=')])) },
+            { condition: 'an hmac-sha256 verifier with an Ed25519 private key', loading: Effect.asVoid(HMAC.loadVerifier([ED25519_PRIVATE_JWK])) },
+        ])(
+            'refuses to load $condition',
+            Effect.fnUntraced(function* ({ loading }) {
+                const refused = yield* Effect.flip(loading);
                 assert.strictEqual(refused.reason._tag, 'InvalidKey');
             }),
         );
