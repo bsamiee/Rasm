@@ -29,10 +29,10 @@ it.each([
 });
 
 it.each([
-    { readers: ['de-DE', 'zh-HK'], heading: 'Traditional', language: 'zh-Hant', files: '12 个文件', rule: 'the first language it has of those preferred' },
-    { readers: ['fr', 'de'], heading: 'Default', language: 'en', files: '12 files', rule: 'the source where it has none' },
-    { readers: [], heading: 'Default', language: 'en', files: '12 files', rule: 'the source without a preference' },
-])('answers a reader of $readers in $language, $rule', ({ readers, heading, language, files }) => {
-    const text = messages(readers.map((tag) => new Intl.Locale(tag)));
+    { preferred: ['de-DE', 'zh-HK'], heading: 'Traditional', language: 'zh-Hant', files: '12 个文件', rule: 'the first language it has of those preferred' },
+    { preferred: ['fr', 'de'], heading: 'Default', language: 'en', files: '12 files', rule: 'the source where it has none' },
+    { preferred: [], heading: 'Default', language: 'en', files: '12 files', rule: 'the source without a preference' },
+])('answers a reader of $preferred in $language, $rule', ({ preferred, heading, language, files }) => {
+    const text = messages(preferred.map((tag) => new Intl.Locale(tag)));
     assert.deepStrictEqual([text.heading, text.locale.baseName, text.files(12)], [heading, language, files]);
 });

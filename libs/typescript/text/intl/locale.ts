@@ -53,7 +53,7 @@ class Locale extends Schema.Opaque<Locale>()(
 ) {
     static readonly match = (requested: Iterable<Intl.Locale>, available: readonly Intl.Locale[]): Option.Option<Intl.Locale> => {
         const regionlessFirst = Array.sortWith(available, ({ region }) => region !== undefined, Order.Boolean);
-        return Array.findFirst(requested, (wanted) => Array.findFirst(matchKeys, (matchKey) => Array.findFirst(regionlessFirst, (locale) => matchKey(locale) === matchKey(wanted))));
+        return Array.findFirst(requested, (preferred) => Array.findFirst(matchKeys, (matchKey) => Array.findFirst(regionlessFirst, (locale) => matchKey(locale) === matchKey(preferred))));
     };
 
     static readonly firstDayOf = (locale: Intl.Locale): Intl.WeekInfo['firstDay'] => ('getWeekInfo' in Intl.Locale.prototype ? locale.getWeekInfo().firstDay : 1);

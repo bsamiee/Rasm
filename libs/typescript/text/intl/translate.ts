@@ -5,35 +5,35 @@ import { Locale } from '#/locale';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Text = string | ((values: never, format: Format) => string);
-type Bound<T> = T extends (values: infer Values, format: Format) => string ? (values: Values) => string : string;
-interface Binding extends Struct.Lambda {
-    <T extends Text>(text: T): Bound<T>;
-    readonly '~lambda.out': Bound<this['~lambda.in']>;
+type LocalizedText<T> = T extends (values: infer Values, format: Format) => string ? (values: Values) => string : string;
+interface LocalizeText extends Struct.Lambda {
+    <T extends Text>(text: T): LocalizedText<T>;
+    readonly '~lambda.out': LocalizedText<this['~lambda.in']>;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const translate = <Table extends Record.ReadonlyRecord<string, Text> & { readonly locale?: never }>(sourceTag: string, table: Table, translations: Record.ReadonlyRecord<string, NoInfer<Table>>) => {
-    const bind = (texts: Table, locale: Intl.Locale, reader: Intl.Locale) => {
-        const format = Format.of(reader);
-        const bound = Struct.map(
+    const localize = (texts: Table, locale: Intl.Locale, formatLocale: Intl.Locale) => {
+        const format = Format.of(formatLocale);
+        const localizedTexts = Struct.map(
             texts,
-            Struct.lambda<Binding>((text) => (Predicate.isFunction(text) ? (values: never) => text(values, format) : text)),
+            Struct.lambda<LocalizeText>((text) => (Predicate.isFunction(text) ? (values: never) => text(values, format) : text)),
         );
-        return { ...bound, locale };
+        return { ...localizedTexts, locale };
     };
     const source = new Intl.Locale(sourceTag);
     const textsByLocale = new Map([[source, table], ...Record.toEntries(translations).map(([tag, texts]) => [new Intl.Locale(tag), texts] as const)]);
-    const original = bind(table, source, source);
-    const textsFor = Function.memoize((readers: Intl.Locale | readonly Intl.Locale[]) =>
-        Array.findFirst(Array.ensure(readers), (reader) =>
+    const sourceTexts = localize(table, source, source);
+    const textsFor = Function.memoize((preferredLocales: Intl.Locale | readonly Intl.Locale[]) =>
+        Array.findFirst(Array.ensure(preferredLocales), (preferred) =>
             Option.gen(function* () {
-                const locale = yield* Locale.match([reader], [...textsByLocale.keys()]);
-                return bind(yield* Option.fromUndefinedOr(textsByLocale.get(locale)), locale, reader);
+                const locale = yield* Locale.match([preferred], [...textsByLocale.keys()]);
+                return localize(yield* Option.fromUndefinedOr(textsByLocale.get(locale)), locale, preferred);
             }),
-        ).pipe(Option.getOrElse(() => original)),
+        ).pipe(Option.getOrElse(() => sourceTexts)),
     );
-    return (readers?: Intl.Locale | readonly Intl.Locale[]) => (readers === undefined ? original : textsFor(readers));
+    return (preferredLocales?: Intl.Locale | readonly Intl.Locale[]) => (preferredLocales === undefined ? sourceTexts : textsFor(preferredLocales));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -330,7 +330,7 @@ const toBucket = (value: unknown, by: NonNullable<NonNullable<CollectionQuery['g
     const dateBucket = Option.map(Option.all([toDateTime(value), Option.fromUndefinedOr(span)]), ([dateTime, { start, title }]) => ({ value: DateTime.formatIso(start(dateTime)), title: title(start(dateTime), format) }));
     const numberBucket = Option.map(Option.all([Option.liftPredicate(value, Predicate.isNumber), Option.liftPredicate(by, Predicate.isNumber)]), ([amount, size]) => {
         const low = Math.floor(amount / size) * size;
-        return { value: `${low}`, title: format.range(low, low + size) };
+        return { value: `${low}`, title: format.numberRange(low, low + size) };
     });
     return Option.orElse(dateBucket, () => numberBucket);
 };
