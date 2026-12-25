@@ -9,6 +9,7 @@ import { assert, layer } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { Declarations } from '@rasm/atelier/declarations';
+import { makeLinkedPlugins } from '@rasm/atelier/linked-plugins';
 import { makeScriptRunner } from '@rasm/atelier/script-runner';
 import { ApplicationInterface } from '@rasm/automation-tools/application-interface';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
@@ -117,24 +118,29 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
         const { address } = yield* HttpServer.HttpServer;
         const links = yield* UxpPeer.listen({ protocols: [] });
         assertTrue(NetAddress.isInetAddress(address), 'UXP peer listener must bind to IP address');
-        const [runScript, home] = yield* Effect.all([makeScriptRunner(links, 'app.suite'), temporaryFolder(Record.mapEntries(PLUGINS, (plugins, app) => [`Library/Application Support/Adobe/UXP/PluginsInfo/v1/${app}.json`, Formatter.formatJson({ plugins })]))]);
+        const plugins = yield* makeLinkedPlugins(links, 'app.suite');
+        const [runScript, home] = yield* Effect.all([makeScriptRunner(plugins), temporaryFolder(Record.mapEntries(PLUGINS, (installed, app) => [`Library/Application Support/Adobe/UXP/PluginsInfo/v1/${app}.json`, Formatter.formatJson({ plugins: installed })]))]);
         return {
-            link: Effect.fnUntraced(function* ({ application }: Pick<typeof INSTALLED.acrobat, 'application'>, evaluates: boolean) {
+            link: Effect.fnUntraced(function* ({ application }: Pick<typeof INSTALLED.acrobat, 'application'>, { serves, id = 'app.suite.photoshop' }: { readonly serves: 'scripts' | 'pictures' | 'nothing'; readonly id?: string }) {
                 const bundle = Effect.succeed(application.url);
-                const contract = evaluates
-                    ? UxpApplication.layer({ bundle, execute: (code, label) => Effect.andThen(Ref.update(handed, Array.append({ plugin: application.name, label })), new Containment({}, {}).evaluate(code, { scope: { require: fakeRequire({ photoshop: PHOTOSHOP }) } })) })
-                    : UxpApplication.layer({ bundle });
-                const plugin = Layer.succeed(UxpPlugin, { id: 'app.suite.photoshop', host: { app: 'PS' }, requiredPermissions: {} });
+                const contracts = {
+                    scripts: UxpApplication.layer({ bundle, execute: (code, label) => Effect.andThen(Ref.update(handed, Array.append({ plugin: application.name, label })), new Containment({}, {}).evaluate(code, { scope: { require: fakeRequire({ photoshop: PHOTOSHOP }) } })) }),
+                    pictures: UxpApplication.layer({ bundle, render: () => Effect.void }),
+                    nothing: UxpApplication.layer({ bundle }),
+                };
+                const plugin = Layer.succeed(UxpPlugin, { id, host: { app: 'PS' }, requiredPermissions: {} });
                 const dial = Layer.succeed(Socket.WebSocketConstructor, (url) => new WebSocket(url, { headers: { origin: 'file://' } }));
-                yield* UxpLink.layer({ url: new URL(`ws://127.0.0.1:${address.port}`) }).pipe(Layer.provide([Layer.provide(contract, fakeUxpHost), plugin, dial]), Layer.build);
-                yield* links.waitFor(({ identity }) => UxpPeer.runsIn(application)(identity));
+                yield* UxpLink.layer({ url: new URL(`ws://127.0.0.1:${address.port}`) }).pipe(Layer.provide([Layer.provide(contracts[serves], fakeUxpHost), plugin, dial]), Layer.build);
+                yield* links.waitFor(({ identity }) => identity.plugin === id && UxpPeer.runsIn(application)(identity));
             }),
             quit: ({ watched }: Pick<typeof INSTALLED.acrobat, 'watched'>) => Queue.offer(pushes, AutomationRpcs.Event.cases.instances.make({ read: Result.succeed(Record.values(INSTALLED).flatMap((each) => (each.watched.instance === watched.instance ? [] : [each.watched]))) })),
-            run: Effect.fnUntraced(function* <E, R>({ application, watched }: Pick<typeof INSTALLED.acrobat, 'application' | 'watched'>, code: string, meanwhile: Effect.Effect<unknown, E, R>) {
+            run: ({ application, watched }: Pick<typeof INSTALLED.acrobat, 'application' | 'watched'>, code: string) => runScript(new ApplicationInterface({ application, watched, source: Effect.succeedNone }), code),
+            findDrawing: (target: Pick<typeof INSTALLED.acrobat, 'application' | 'watched'>) => Effect.map(plugins.require(target, UxpPeer.Render), ({ identity }) => identity.plugin),
+            call: Effect.fnUntraced(function* <A, E, R, E2, R2>(work: Effect.Effect<A, E, R>, meanwhile: Effect.Effect<unknown, E2, R2>) {
                 yield* Ref.set(handed, []);
-                const services = yield* Effect.context<R>();
+                const services = yield* Effect.context<R2>();
                 const running = yield* Effect.scope;
-                const answer = yield* runScript(new ApplicationInterface({ application, watched, source: Effect.succeedNone }), code).pipe(
+                const answer = yield* work.pipe(
                     Effect.updateService(ToolCall, (call) => ({
                         ...call,
                         returnEarly: (ends) =>
@@ -180,7 +186,7 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
         const declarations = Server.layer({ name: 'atelier', version: '0.1.0', registrations: Declarations.layer }).pipe(Layer.provide([McpServer.McpServer.layer, AdobeInstallation.layer(), typings, layerAead, layerSecureRandom]));
         return HttpRouter.serve(Layer.effect(Mac, Mac.make(pushes, handed)), { disableLogger: true, disableListenLog: true }).pipe(Layer.provide(declarations), Layer.provide([client, layerTest]));
     }).pipe(Layer.unwrap);
-    static readonly linked = Layer.effectDiscard(Mac.use(({ link }) => Effect.all([link(INSTALLED.photoshop2027, true), link(INSTALLED.photoshop2026, false)], { discard: true }))).pipe(Layer.provideMerge(Mac.layer), Layer.provideMerge(platform));
+    static readonly linked = Layer.effectDiscard(Mac.use(({ link }) => Effect.all([link(INSTALLED.photoshop2027, { serves: 'scripts' }), link(INSTALLED.photoshop2026, { serves: 'nothing' })], { discard: true }))).pipe(Layer.provideMerge(Mac.layer), Layer.provideMerge(platform));
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -216,8 +222,8 @@ layer(Mac.linked, { excludeTestServices: true })('makeScriptRunner', (it) => {
     ])(
         'runs a script in $target.application.name with $state',
         Effect.fnUntraced(function* ({ target, body, answer, handed }) {
-            const { run, link } = yield* Mac;
-            assert.deepStrictEqual(yield* run(target, body, link(target, true)), { answer: Result.succeed(answer), handed });
+            const { call, run, link } = yield* Mac;
+            assert.deepStrictEqual(yield* call(run(target, body), link(target, { serves: 'scripts' })), { answer: Result.succeed(answer), handed });
         }),
     );
 
@@ -236,8 +242,8 @@ layer(Mac.linked, { excludeTestServices: true })('makeScriptRunner', (it) => {
     ])(
         'fails a script in $target.application.name for $reason',
         Effect.fnUntraced(function* ({ target, body, message, handed }) {
-            const { run, quit } = yield* Mac;
-            const { answer, handed: received } = yield* run(target, body, quit(target));
+            const { call, run, quit } = yield* Mac;
+            const { answer, handed: received } = yield* call(run(target, body), quit(target));
             assert.deepStrictEqual([Result.mapError(answer, Struct.get('message')), received], [Result.fail(message), handed]);
         }),
     );
@@ -245,9 +251,31 @@ layer(Mac.linked, { excludeTestServices: true })('makeScriptRunner', (it) => {
     it.effect(
         'reads a dictionary again after a failed read, and once for every script after',
         Effect.fnUntraced(function* () {
-            const { run } = yield* Mac;
-            const answers = yield* Effect.forEach(Array.range(1, 3), () => Effect.map(run(INSTALLED.illustrator2026, 'return 7;', Effect.void), ({ answer }) => Result.mapBoth(answer, { onSuccess: Struct.get('result'), onFailure: Struct.get('message') })));
+            const { call, run } = yield* Mac;
+            const answers = yield* Effect.forEach(Array.range(1, 3), () => Effect.map(call(run(INSTALLED.illustrator2026, 'return 7;'), Effect.void), ({ answer }) => Result.mapBoth(answer, { onSuccess: Struct.get('result'), onFailure: Struct.get('message') })));
             assert.deepStrictEqual(answers, [Result.fail('dictionary request unanswered'), Result.succeed(Option.some(7)), Result.succeed(Option.some(7))]);
+        }),
+    );
+
+    it.effect.each([
+        { state: 'one about to link', linked: [], meanwhile: ['app.suite.photoshop'], handed: [{ early: { application: 'Adobe Photoshop (Beta)', route: 'Unlinked' } }] },
+        { state: 'the first of two linked', linked: ['app.suite.photoshop', 'app.suite.photoshop.develop'], meanwhile: [], handed: [] },
+    ])(
+        'draws an object through $state',
+        Effect.fnUntraced(function* ({ linked, meanwhile, handed }) {
+            const { call, findDrawing, link } = yield* Mac;
+            const linkAll = (ids: readonly string[]) => Effect.forEach(ids, (id) => link(INSTALLED.photoshopBeta, { serves: 'pictures', id }), { discard: true });
+            yield* linkAll(linked);
+            assert.deepStrictEqual(yield* call(findDrawing(INSTALLED.photoshopBeta), linkAll(meanwhile)), { answer: Result.succeed('app.suite.photoshop'), handed });
+        }),
+    );
+
+    it.effect(
+        'refuses to draw an object at once where the plug-in linked draws none',
+        Effect.fnUntraced(function* () {
+            const { call, findDrawing } = yield* Mac;
+            const { answer, handed } = yield* call(findDrawing(INSTALLED.photoshop2027), Effect.void);
+            assert.deepStrictEqual([Result.mapError(answer, Struct.get('message')), handed], [Result.fail('No linked plugin of Adobe Photoshop 2027 serving render'), []]);
         }),
     );
 });

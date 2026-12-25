@@ -84,7 +84,7 @@ const elementSource = Effect.fnUntraced(function* (target: ApplicationInterface,
 
 // --- [VIEWING]
 
-const view = (render?: (application: ApplicationInterface['application'], id: string) => Effect.Effect<{ readonly image: Uint8Array; readonly title: string }, Error>) =>
+const view = (render?: (target: ApplicationInterface, id: string) => Effect.Effect<{ readonly image: Uint8Array; readonly title: string }, Error>) =>
     Effect.fnUntraced(function* ({ of = 'front', id, in: within, space, annotations = false, text = false, duration, keyFrameLimit, movie }: Tool.Parameters<(typeof AutomationTools)['tools']['view']>) {
         const [client, { longestSide, keyFrames }, { current, held, lease, hostState }] = yield* Effect.all([AutomationClient, AutomationTools.Limits, Target]);
         const target = yield* Effect.cached(current);
@@ -112,8 +112,8 @@ const view = (render?: (application: ApplicationInterface['application'], id: st
             return { shots };
         });
         const object = Effect.gen(function* () {
-            const [{ application }, named] = yield* Effect.all([target, Effect.fromNullishOr(id)]);
-            const { image, title } = yield* render?.(application, named) ?? AutomationToolsError.of({ _tag: 'Unsupported', capability: 'renderer' }, `${application.name} object ${named}`);
+            const [application, named] = yield* Effect.all([target, Effect.fromNullishOr(id)]);
+            const { image, title } = yield* render?.(application, named) ?? AutomationToolsError.of({ _tag: 'Unsupported', capability: 'renderer' }, `${application.application.name} object ${named}`);
             const { png, ...size } = yield* client.scale({ image, longestSide });
             yield* addImage(png);
             return { object: { title, ...size } };

@@ -10,13 +10,12 @@ import { PeerTools } from '@rasm/mcp/peer-tools';
 import { Upstream } from '@rasm/mcp/upstream';
 import { Specifier } from '@rasm/object-model/specifier';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
-import { lookup } from '@rasm/search/lookup';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Effect, Function, Layer, Option, Path, Predicate, Schema } from 'effect';
-import type { Rpc, RpcGroup } from 'effect/rpc';
+import { Effect, Function, Layer, Option, Path, Predicate, Schema } from 'effect';
 import { ApplicationMcpServers } from '#/application-mcp-servers';
 import { Applications } from '#/applications';
 import { Declarations } from '#/declarations';
+import { makeLinkedPlugins } from '#/linked-plugins';
 import manifest from '#/package.json' with { type: 'json' };
 import { makeScriptRunner } from '#/script-runner';
 
@@ -42,13 +41,12 @@ Cli.run(
             Effect.gen(function* () {
                 const [path, { identifier }, toolSpecs, { identify, logs }] = yield* Effect.all([Path.Path, Cli, Applications.toolSpecs, AdobeInstallation]);
                 const links = yield* UxpPeer.listen({ protocols: [InterfaceRpcs, PeerTools] });
-                type Connected = Effect.Success<typeof links.current>[number];
-                const matching =
-                    <Sub extends Rpc.Any>(row: { readonly url: URL; readonly name: string }, group: RpcGroup.RpcGroup<Sub>) =>
-                    (peer: Connected) =>
-                        UxpPeer.runsIn(row)(peer.identity) && peer.serves(group);
-                const plugins = Upstream.peers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() });
-                const upstreams = Layer.unwrap(Effect.map(Applications.route, (route) => Upstream.layer([plugins, ApplicationMcpServers.upstreams], { route })));
+                const plugins = yield* makeLinkedPlugins(links, identifier);
+                const pluginTools = Upstream.peers(links.changes, {
+                    label: ({ identity }: Effect.Success<typeof links.current>[number]) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`,
+                    events: ({ client }) => client.events(),
+                });
+                const upstreams = Layer.unwrap(Effect.map(Applications.route, (route) => Upstream.layer([pluginTools, ApplicationMcpServers.upstreams], { route })));
                 const automation = AutomationToolkit.layer({
                     identify,
                     descriptions: {
@@ -58,16 +56,18 @@ Cli.run(
                     },
                     script: {
                         description: `code is a TypeScript function body returning its result. It runs in the target's linked plugin, or else via the script command as InDesign UXP, Acrobat JavaScript, or ExtendScript; failures report the body line. Only linked plugins support await and resolve(specifier). UXP scripts load their host module with require('<host>'). UXP scripts of ${Declarations.checked.join(', ')} are type-checked before running, linking any broken declarations. Acrobat scripts access host objects through proxies that dismiss or refuse dialogs, while dynamic code strings (Function, indirect eval, setTimeOut, action scripts) still display dialogs`,
-                        run: yield* makeScriptRunner(links, identifier),
+                        run: yield* makeScriptRunner(plugins),
                     },
-                    render: Effect.fnUntraced(function* (row, id) {
-                        const [target, { client }] = yield* Effect.all([decodeSpecifier(id), links.current.pipe(Effect.flatMap((peers) => lookup(peers.filter(matching(row, UxpPeer.Render)), { subject: `linked plugin of ${row.name} rendering objects`, names: ({ key }) => [key] })))]);
+                    render: Effect.fnUntraced(function* (held, id) {
+                        const target = yield* decodeSpecifier(id);
+                        const { client } = yield* plugins.require(held, UxpPeer.Render);
                         return { image: (yield* client.render({ target })).image, title: target.leaf };
                     }),
-                    logFolders: (row) => Effect.map(logs(row), Option.toArray),
-                    source: (row) =>
-                        Effect.map(links.current, (peers) =>
-                            Option.map(Array.findFirst(peers, matching(row, InterfaceRpcs)), ({ client }) => ({ describe: (payload) => Effect.map(Effect.all([client.describe(payload), toolSpecs(row)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)), operate: client.operate })),
+                    logFolders: (application) => Effect.map(logs(application), Option.toArray),
+                    source: (application) =>
+                        Effect.map(
+                            plugins.find(application, InterfaceRpcs),
+                            Option.map(({ client }) => ({ describe: (payload) => Effect.map(Effect.all([client.describe(payload), toolSpecs(application)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)), operate: client.operate })),
                         ),
                 });
                 return Layer.merge(upstreams, Declarations.resources).pipe(Layer.provideMerge(automation));

@@ -24,8 +24,8 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
         const catalogs = yield* Effect.forEach(DECLARED, ({ code, host, declarations }) =>
             Effect.gen(function* () {
                 const { installations } = yield* installed.get;
-                const row = Array.findFirst(yield* identify(installations), ({ product }) => product === code);
-                return yield* declarations(Option.getOrUndefined(row));
+                const application = Array.findFirst(yield* identify(installations), ({ product }) => product === code);
+                return yield* declarations(Option.getOrUndefined(application));
             }).pipe(
                 cacheSuccess,
                 Effect.map((catalog) => [host, catalog] as const),
@@ -35,9 +35,9 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
         return {
             index: (host: string) => Effect.map(catalogOf(host), Struct.get('index')),
             declaration: (host: string, name: string) => Effect.flatMap(catalogOf(host), (catalog) => catalog.declaration(name)),
-            check: (row: typeof ApplicationCatalog.Application.Type, program: CompiledScript['program']) =>
+            check: (application: typeof ApplicationCatalog.Application.Type, program: CompiledScript['program']) =>
                 Option.match(
-                    Record.get(products, row.product).pipe(
+                    Record.get(products, application.product).pipe(
                         Option.map(Struct.get('host')),
                         Option.filter((host) => Declarations.checked.includes(host)),
                     ),
@@ -53,7 +53,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                                 const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(errors, ({ typeName }) => typeName))), [...classes, ...enumerations]);
                                 const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
                                 yield* Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true });
-                                return yield* new Cause.IllegalArgumentError([`${row.name} declarations refused the body before it ran:`, ...Array.map(errors, describe)].join('\n'));
+                                return yield* new Cause.IllegalArgumentError([`${application.name} declarations refused the body before it ran:`, ...Array.map(errors, describe)].join('\n'));
                             });
                             yield* Array.isReadonlyArrayNonEmpty(errors) ? refuse : Effect.forEach(deprecated, (each) => add(McpSchema.TextContent.make({ text: describe(each) })), { discard: true });
                         }),
