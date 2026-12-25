@@ -319,8 +319,10 @@ internal import SwiftUI
         switch motionScale.animation(motion) {
         case let animation?: NSAnimationContext.animate(animation) { clip.animator().setBoundsOrigin(constrained) }
         case nil:
-            clip.scroll(to: constrained)
-            reflectScrolledClipView(clip)
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                clip.animator().setBoundsOrigin(constrained)
+            }
         }
     }
 }

@@ -34,7 +34,7 @@ public struct ThemeEditor<Preview: View>: View {
         let error = session.validationError ?? saveError.flatMap { $0.draft == session.draft ? $0.error : nil }
         return HSplitView {
             editor
-            preview.themeDocument(session).environment(\.colorScheme, scheme).colorSchemeContrastOverride(contrast)
+            preview.themeDocument(session).environment(\.colorScheme, scheme).environment(\.colorSchemeContrastOverride, contrast)
         }.safeAreaInset(edge: .bottom) {
             HStack(spacing: inherited.spacing.item) {
                 error.map { error in Text(error.localizedDescription).font(inherited.typography.callout).foregroundStyle(inherited.colors.secondary) }
