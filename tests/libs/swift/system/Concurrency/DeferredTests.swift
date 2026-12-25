@@ -1,4 +1,4 @@
-internal import Dispatch
+internal import Foundation
 internal import TestSupport
 internal import Testing
 
@@ -60,17 +60,11 @@ struct Refusal: CancellableError, Equatable {
 
     @Test func wakesEveryBlockedThread() async {
         let deferred = Deferred<Int, Never>()
-        let (starting, start) = AsyncStream<Void>.makeStream()
-        let (waking, woke) = AsyncStream<Result<Int, Never>>.makeStream()
-        (0..<4).forEach { _ in
-            DispatchQueue.global().async {
-                start.yield()
-                woke.yield(deferred.wait())
-            }
-        }
-        await starting.prefix(4).forEach { _ in }
+        let (waking, woke) = AsyncStream<Int>.makeStream()
+        (0..<4).forEach { _ in Thread.detachNewThread { woke.yield(deferred.wait().get()) } }
+        _ = await AsyncStream { await Task.yield() }.first { _ in deferred.waiterCount == 4 }
         deferred.resolve(7)
-        let values = await waking.prefix(4).reduce(into: [Int]()) { values, outcome in values.append(outcome.get()) }
+        let values = await waking.prefix(4).reduce(into: [Int]()) { values, value in values.append(value) }
         #expect(values == [7, 7, 7, 7])
     }
 }

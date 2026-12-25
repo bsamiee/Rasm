@@ -26,6 +26,8 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
 
     public var isResolved: Bool { state.withLock { held in held.outcome != nil } }
 
+    var waiterCount: Int { state.withLock { held in held.waiters.count } }
+
     // --- [RESOLUTION]
 
     @discardableResult public func resolve(with outcome: Result<Success, Failure>) -> Bool {
