@@ -501,8 +501,6 @@ extension BinaryFloatingPoint { fileprivate var nonnegative: Self { isFinite ? m
 extension ProgressViewStyleConfiguration { fileprivate var fraction: Double? { fractionCompleted.flatMap { fraction in fraction.isFinite ? min(1, max(0, fraction)) : nil } } }
 
 extension Edge {
-    fileprivate var isHorizontal: Bool { self == .leading || self == .trailing }
-
     fileprivate var alignment: Alignment {
         switch self {
         case .leading: .leading
