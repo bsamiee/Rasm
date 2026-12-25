@@ -2,6 +2,7 @@ public import AppKit
 private import Concurrency
 public import Desktop
 internal import MemberwiseInit
+internal import Pointer
 internal import QuartzCore
 public import SwiftUI
 
@@ -96,6 +97,7 @@ private struct SurfacePanelRootView<Content: View>: View {
         let heldHeight: CGFloat? = box.profile.sizing == .tallest ? .infinity : nil
         let clip = notch.map { AnyShape($0) } ?? (drawsSurface && customGlass == nil ? AnyShape(surfaceOutline) : AnyShape(Rectangle()))
         let isPinnable = box.profile.allowsPinning
+        let isFolded = notch != nil && !box.notchKeepsContentVisible
         let hidesStrip = box.notchBehavior?.hidesStrip == true && !box.notchKeepsContentVisible
         let takesKey = box.profile.allowsKeyWindow && box.profile.takesKeyOnPresentation
         let rooted = WindowRoot(overlays: overlays) { panelContent.grounded(on: notch.map { _ in AdaptiveColor(theme.surface.notch.compactFill) }).environment(\.isOnGlass, isGlass) }.frame(
@@ -112,13 +114,13 @@ private struct SurfacePanelRootView<Content: View>: View {
         }
         return rooted.modifier(EditingRegionReader(report: onEditingRegionChange)).clipShape(clip).opacity(hidesStrip ? 0 : 1).contentShape(containerShape).gesture(
             WindowDragGesture(), isEnabled: isPinnable
-        ).allowsWindowActivationEvents(isPinnable ? true : nil).containerShape(containerShape).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(box.profile.motionPolicy).environment(
-            \.theme, theme
-        ).transformEnvironment(\.appearsActive) { isActive in isActive = isActive || !takesKey }.onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(
-            \.renderActivity, sleepGate.activity
-        ).environment(\.windowObserver, windowObserver).modifier(WindowActivity(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(
-            \.panelPin, isPinnable ? pin : nil
-        ).environment(\.panelPresentation, presentation).onChange(of: direction) { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
+        ).gesture(TapGesture().onEnded { box.notchBehavior?.click() }, isEnabled: isFolded).allowsWindowActivationEvents(isPinnable ? true : nil).containerShape(containerShape).environment(
+            \.containerCornerRadii, resolvedRadii
+        ).motionPolicy(box.profile.motionPolicy).environment(\.theme, theme).transformEnvironment(\.appearsActive) { isActive in isActive = isActive || !takesKey }.onChange(of: native, initial: true)
+        { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(\.windowObserver, windowObserver).modifier(WindowActivity(observer: windowObserver))
+            .environment(\.panelAvailableSize, availableSize).environment(\.panelPin, isPinnable ? pin : nil).environment(\.panelPresentation, presentation).onChange(of: direction) { _, _ in
+                onDirectionChange()
+            }.inheritedWindowScope(scope)
     }
 
     private var panelContent: some View {
@@ -326,7 +328,7 @@ private struct EditingRegionReader: ViewModifier {
                     created.autoresizingMask = [.width, .height]
                     created.holdOpen = { [weak self] in
                         switch self {
-                        case let owner? where owner.profile.notchPresentation == .onHover: owner.contentBox.notchBehavior?.acquirePin()
+                        case let owner? where owner.profile.notchPresentation != .expanded: owner.contentBox.notchBehavior?.acquirePin()
                         default: nil
                         }
                     }
@@ -724,7 +726,7 @@ private struct EditingRegionReader: ViewModifier {
     private func installWindowCallbacks(on panel: SurfacePanelWindow) {
         panel.onClickOutsideTextInput = { [weak self] in self?.onClickOutsideTextInput?() }
         panel.inheritActivation = { [weak self] application in self?.previousActiveApplication = self?.previousActiveApplication ?? application }
-        panel.acceptsPress = { [weak self] event in self?.hoverNotch?.acceptsPress(event) ?? true }
+        panel.acceptsPress = { [weak self] event in self?.foldingNotch?.acceptsPress(event) ?? true }
         panel.onEscapeKey = { [weak self, weak panel] in
             switch (self, panel) {
             case (let surface?, let window?) where surface.isPresented:
@@ -810,13 +812,14 @@ private struct EditingRegionReader: ViewModifier {
                 default: break
                 }
             }
-            let pointer: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp, .rightMouseUp, .otherMouseUp]
+            let pointer: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp, .rightMouseUp, .otherMouseUp, .scrollWheel]
             let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
             let pointerMonitors =
                 tracksPointer
                 ? monitors(matching: pointer) { panel, event in
                     switch event.type {
                     case .leftMouseDragged: panel?.admitPointer()
+                    case .scrollWheel: WheelEvent(event).map { wheel in panel?.foldingNotch?.scroll(wheel, at: NSEvent.mouseLocation) }
                     default: panel?.followPointer()
                     }
                 } : []
@@ -840,7 +843,7 @@ private struct EditingRegionReader: ViewModifier {
         case .becameKey where isPresented:
             focusCheck.take()?.cancel()
             switch profile.notchPresentation {
-            case .onHover: notchKeyboardPin = notchKeyboardPin ?? contentBox.notchBehavior?.acquirePin()
+            case .onHover, .onClick: notchKeyboardPin = notchKeyboardPin ?? contentBox.notchBehavior?.acquirePin()
             case .expanded: break
             }
         case .resignedKey where isPresented: scheduleFocusCheck()
@@ -887,7 +890,7 @@ private struct EditingRegionReader: ViewModifier {
     }
 
     @discardableResult private func requestInteractiveDismiss(_ reason: DismissReason) -> Bool {
-        switch (phase, panelWindow?.attachedSheet, hoverNotch) {
+        switch (phase, panelWindow?.attachedSheet, foldingNotch) {
         case (.presented, nil, let notch?):
             let wasExpanded = notch.isExpanded
             notchKeyboardPin.take()?.invalidate()
@@ -938,13 +941,13 @@ private struct EditingRegionReader: ViewModifier {
         return inOutline && (hitRegion?(point, bounds) ?? true)
     }
 
-    private var hoverNotch: NotchBehavior? { profile.notchPresentation == .onHover && !profile.ignoresMouseEvents ? contentBox.notchBehavior : nil }
+    private var foldingNotch: NotchBehavior? { profile.notchPresentation != .expanded && !profile.ignoresMouseEvents ? contentBox.notchBehavior : nil }
 
-    private var tracksPointer: Bool { !profile.ignoresMouseEvents && (hitRegion != nil || contentBox.notchOutline != nil || hoverNotch != nil) }
+    private var tracksPointer: Bool { !profile.ignoresMouseEvents && (hitRegion != nil || contentBox.notchOutline != nil || foldingNotch != nil) }
 
     private func followPointer() {
         let point = NSEvent.mouseLocation
-        (isPresented ? hoverNotch : nil)?.follow(point, within: notchAnimation == nil ? nil : notchRegion) { isOverOwnWindow(point) }
+        (isPresented ? foldingNotch : nil)?.follow(point, within: notchAnimation == nil ? nil : notchRegion) { isOverOwnWindow(point) }
         admitPointer()
     }
 
@@ -982,9 +985,9 @@ private struct EditingRegionReader: ViewModifier {
         behavior.onChange = nil
         let requestedSize = size.flatMap { $0.isPositiveFinite ? $0 : nil }
         let describedSize = geometry.expandedSize != NotchGeometry.defaultExpandedSize ? geometry.expandedSize : nil
-        let hover = profile.notchPresentation == .onHover && !profile.ignoresMouseEvents
+        let dwell = profile.ignoresMouseEvents ? nil : profile.notchPresentation.dwell
         let fitting = requestedSize ?? behavior.requestedSize ?? describedSize ?? behavior.initialSize ?? followedSize(within: geometry.screenFrame.size).value ?? geometry.expandedSize
-        behavior.place(geometry, size: fitting, bleed: bleed, fallback: screen, hover: hover, offscreen: presenter.offscreen != nil)
+        behavior.place(geometry, size: fitting, bleed: bleed, fallback: screen, dwell: dwell, offscreen: presenter.offscreen != nil)
         behavior.onChange = { [weak self] isSameGeometry in
             switch self {
             case let owner? where owner.isPresented: owner.layoutNotch(animate: isSameGeometry)
@@ -998,8 +1001,7 @@ private struct EditingRegionReader: ViewModifier {
         switch (contentBox.notchBehavior, panelWindow, source) {
         case (let behavior?, let window, .placement(.notch(_, let bleed), _, _)) where window?.attachedSheet == nil:
             let geometry = behavior.geometry
-            let interactive = profile.notchPresentation == .onHover
-            let expanded = !interactive || behavior.isExpanded
+            let expanded = profile.notchPresentation == .expanded || behavior.isExpanded
             let destination = expanded ? geometry.expandedFrame(bleed: bleed) : geometry.collapsedFrame()
             let previous = notchRegion
             let configuration = resolvedTransition

@@ -6,7 +6,15 @@ public import SwiftUI
 
 public enum NotchPresentation: Equatable, Sendable {
     case expanded
-    case onHover
+    case onHover(HoverDwell = .asymmetric)
+    case onClick
+
+    var dwell: HoverDwell? {
+        switch self {
+        case .onHover(let dwell): dwell
+        case .expanded, .onClick: nil
+        }
+    }
 }
 
 public enum PanelSizing: Equatable, Sendable {

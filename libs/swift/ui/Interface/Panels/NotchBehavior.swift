@@ -1,6 +1,7 @@
 public import AppKit
 internal import Concurrency
 public import Desktop
+internal import Pointer
 public import SwiftUI
 internal import Tagged
 
@@ -202,28 +203,37 @@ public struct NotchExteriorShadowModifier: ViewModifier {
 
     @ObservationIgnored public var hoverSlop: CGFloat
     @ObservationIgnored public var pressDelay: Duration
+    @ObservationIgnored public var swipeDistance: CGFloat?
     @ObservationIgnored package let initialSize: CGSize?
     @ObservationIgnored package private(set) var requestedSize: CGSize?
     @ObservationIgnored package var onChange: (@MainActor (_ isSameGeometry: Bool) -> Void)?
     @ObservationIgnored private let clearanceProvider: @MainActor @Sendable (NSScreen) -> MenuBarClearance?
     @ObservationIgnored private var attachment: (source: NotchGeometry, size: CGSize, bleed: CGFloat, fallback: NSScreen?)?
-    @ObservationIgnored private var followsPointer = false
+    @ObservationIgnored private var dwell: HoverDwell?
+    @ObservationIgnored private var swipe = NotchSwipe()
+    @ObservationIgnored private var wait: Task<Void, Never>? { didSet { oldValue?.cancel() } }
+    @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private var displayTask: Task<Void, Never>?
     @ObservationIgnored private var screenParamToken: NotificationCenter.ObservationToken?
     @ObservationIgnored private var pointerMonitors: [EventMonitor] = []
 
     public init(
-        expandedSize: CGSize = NotchGeometry.defaultExpandedSize, hoverSlop: CGFloat = 12, pressDelay: Duration = .milliseconds(400),
-        clearanceProvider: @escaping @MainActor @Sendable (NSScreen) -> MenuBarClearance? = NotchBehavior.defaultMenuBarClearance
+        expandedSize: CGSize = NotchGeometry.defaultExpandedSize, hoverSlop: CGFloat = 12, pressDelay: Duration = .milliseconds(400), swipeDistance: CGFloat? = 30,
+        clock: any Clock<Duration> = ContinuousClock(), clearanceProvider: @escaping @MainActor @Sendable (NSScreen) -> MenuBarClearance? = NotchBehavior.defaultMenuBarClearance
     ) {
         initialSize = expandedSize.isPositiveFinite && expandedSize != NotchGeometry.defaultExpandedSize ? expandedSize : nil
         self.hoverSlop = hoverSlop
         self.pressDelay = pressDelay
+        self.swipeDistance = swipeDistance
+        self.clock = clock
         self.clearanceProvider = clearanceProvider
         geometry = NotchGeometry(expandedSize: expandedSize)
     }
 
-    isolated deinit { displayTask?.cancel() }
+    isolated deinit {
+        displayTask?.cancel()
+        wait?.cancel()
+    }
 
     public var isExpanded: Bool { hover.isOpen }
 
@@ -238,16 +248,14 @@ public struct NotchExteriorShadowModifier: ViewModifier {
     // --- [PLACEMENT]
 
     public func bind(to screen: NSScreen) {
-        place(
-            NotchGeometry.resolve(for: screen, expandedSize: geometry.expandedSize, clearance: clearanceProvider(screen)), size: geometry.expandedSize, bleed: 0, fallback: screen,
-            hover: followsPointer)
+        place(NotchGeometry.resolve(for: screen, expandedSize: geometry.expandedSize, clearance: clearanceProvider(screen)), size: geometry.expandedSize, bleed: 0, fallback: screen, dwell: dwell)
     }
 
     public func updateExpandedSize(_ size: CGSize) {
         switch (attachment, size.isPositiveFinite) {
         case (let current?, true):
             requestedSize = size
-            place(current.source, size: size, bleed: current.bleed, fallback: current.fallback, hover: followsPointer)
+            place(current.source, size: size, bleed: current.bleed, fallback: current.fallback, dwell: dwell)
         case (nil, true):
             requestedSize = size
             update(geometry: geometry.sized(size))
@@ -255,9 +263,9 @@ public struct NotchExteriorShadowModifier: ViewModifier {
         }
     }
 
-    func place(_ source: NotchGeometry, size: CGSize, bleed: CGFloat, fallback: NSScreen?, hover: Bool, offscreen: Bool = false) {
+    func place(_ source: NotchGeometry, size: CGSize, bleed: CGFloat, fallback: NSScreen?, dwell: HoverDwell?, offscreen: Bool = false) {
         attachment = offscreen ? nil : (source, size, bleed, fallback)
-        followsPointer = hover
+        self.dwell = dwell
         switch attachment {
         case .some: refreshDisplayGeometry()
         case nil: update(geometry: source.sized(size))
@@ -280,9 +288,13 @@ public struct NotchExteriorShadowModifier: ViewModifier {
     }
 
     private func update(geometry next: NotchGeometry? = nil, _ event: NotchHover.Event? = nil, within moving: CGRect? = nil) {
-        let previous = (geometry: geometry, isExpanded: isExpanded)
+        let previous = (geometry: geometry, isExpanded: isExpanded, target: hover.pendingTarget)
         geometry = next ?? geometry
-        event.map { hover.receive($0, in: region(within: moving), at: ProcessInfo.processInfo.systemUptime) }
+        event.map { hover.receive($0, in: region(within: moving), dwell: dwell, at: ProcessInfo.processInfo.systemUptime) }
+        switch hover.pendingTarget {
+        case previous.target: break
+        case let target: wait = target.map(dwelling)
+        }
         switch (geometry == previous.geometry, isExpanded == previous.isExpanded) {
         case (true, true): break
         case (let isSameGeometry, _): onChange?(isSameGeometry)
@@ -294,7 +306,17 @@ public struct NotchExteriorShadowModifier: ViewModifier {
     private func region(within moving: CGRect? = nil) -> CGRect {
         let frame = isExpanded ? geometry.expandedFrame(bleed: attachment?.bleed ?? 0) : geometry.collapsedFrame()
         let reach = frame.insetBy(dx: -hoverSlop, dy: 0).intersection(geometry.screenFrame)
-        return followsPointer ? moving.map(reach.union) ?? reach : .null
+        return moving.map(reach.union) ?? reach
+    }
+
+    private func dwelling(to target: Bool) -> Task<Void, Never> {
+        let delay = dwell.map { target ? $0.enterDelay : $0.exitDelay } ?? .zero
+        return Task { [weak self, clock] in
+            switch await Result(catching: { () async throws(any Error) in try await clock.sleep(for: delay) }) {
+            case .success where !Task.isCancelled: self?.update(.dwelled(target: target))
+            case .success, .failure: break
+            }
+        }
     }
 
     public func startMonitoring(pointer: PointerEventSource = .appKit) {
@@ -315,7 +337,7 @@ public struct NotchExteriorShadowModifier: ViewModifier {
             }()
         switch pointer {
         case .appKit where pointerMonitors.isEmpty:
-            followsPointer = true
+            dwell = dwell ?? .asymmetric
             pointerMonitors = [
                 .global(matching: .mouseMoved) { [weak self] _ in self?.follow(NSEvent.mouseLocation) },
                 .local(matching: .mouseMoved) { [weak self] event in
@@ -333,8 +355,8 @@ public struct NotchExteriorShadowModifier: ViewModifier {
         displayTask.take()?.cancel()
         screenParamToken = nil
         pointerMonitors = []
-        followsPointer = false
-        close()
+        update(.stopped)
+        dwell = nil
     }
 
     public func follow(_ point: CGPoint, within moving: CGRect? = nil, isOverOwnWindow: () -> Bool = { false }) {
@@ -343,7 +365,21 @@ public struct NotchExteriorShadowModifier: ViewModifier {
 
     func acceptsPress(_ event: NSEvent) -> Bool { hover.acceptsPress(at: event.timestamp, after: pressDelay) }
 
+    func scroll(_ event: WheelEvent, at point: CGPoint) {
+        let frame = isExpanded ? geometry.expandedFrame(bleed: attachment?.bleed ?? 0) : geometry.collapsedFrame()
+        let bar = frame.divided(atDistance: max(geometry.notchHeight, geometry.menuBarHeight), from: .maxYEdge).slice.insetBy(dx: -hoverSlop, dy: 0)
+        let step = swipe.next(on: event, isInside: bar.includes(point), distance: swipeDistance ?? .infinity)
+        swipe = step.state
+        switch step.opens {
+        case true?: open()
+        case false?: close()
+        case nil: break
+        }
+    }
+
     // --- [CONTROL]
+
+    func click() { update(.clicked) }
 
     public func open() { update(.opened) }
 
