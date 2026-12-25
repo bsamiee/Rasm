@@ -79,7 +79,7 @@ struct CommandCostsTests {
         let run = Task {
             try await CommandPacer().sendUntilLast(of: works[...]) { _ throws(RenderingError) in
                 cancelled.withLock { $0 += 1 }
-                withUnsafeCurrentTask { task in unsafe task?.cancel() }
+                unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() }
             }
         }
         await #expect(throws: RenderingError.cancelled) { try await run.value }

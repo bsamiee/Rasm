@@ -38,7 +38,7 @@ struct SubmissionBudgetTests {
             let outcome = await Result { () async throws(RenderingError) in
                 try await budget.spend(on: Self.hoursOfSun) { units throws(RenderingError) in
                     sent += 1
-                    withUnsafeCurrentTask { task in unsafe sent == 3 ? task?.cancel() : nil }
+                    unsafe withUnsafeCurrentTask { task in unsafe sent == 3 ? task?.cancel() : nil }
                     return 0.001
                 }
             }
