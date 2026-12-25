@@ -301,6 +301,19 @@ it.live(
 );
 
 it.live(
+    'says that the results could not be loaded, in place of finding none',
+    Effect.fnUntraced(function* () {
+        const { keys, openPalette } = yield* openDrawing(PaletteCases.failed);
+        yield* openPalette;
+        yield* keys('standards{Enter}');
+        yield* Effect.promise(() => expect.element(palette.getByRole('status')).toHaveTextContent('Search standards…, Could not load results'));
+        yield* keys('mortar');
+        yield* Effect.promise(() => expect.element(palette.getByText('Could not load results', { exact: true })).toBeVisible());
+        yield* Effect.promise(() => expect.element(palette.getByRole('status')).not.toHaveTextContent('No results'));
+    }),
+);
+
+it.live(
     'steps past the ends on a fresh press, stops there under a held key, and jumps by group',
     Effect.fnUntraced(function* () {
         const { keys, openPalette } = yield* openDrawing(PaletteCases.page);

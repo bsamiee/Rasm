@@ -3,7 +3,7 @@ import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { areHotkeysEqual, getHotkeyManager, type Hotkey } from '@tanstack/hotkeys';
 import { Array, Effect, Equal, Function, MutableRef, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, Stream, String, Struct, UndefinedOr } from 'effect';
-import type { AsyncResult } from 'effect/reactivity';
+import { AsyncResult } from 'effect/reactivity';
 import { type Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 
@@ -57,7 +57,7 @@ const HotkeySchema = Schema.declare((value): value is Hotkey => Predicate.isStri
 const CommandProperties = Schema.Struct({
     ...Struct.Record(['id', 'label', 'parentId'], Schema.String),
     ...Struct.Record(['description', 'disabledReason', 'group', 'tone', 'parentLabel', 'defaultActionId'], Schema.optional(Schema.String)),
-    ...Struct.Record(['disabled', 'busy', 'repeats', 'isMenu', 'handlesQuery', 'isQueryResult'], Schema.Boolean),
+    ...Struct.Record(['disabled', 'busy', 'hasFailed', 'repeats', 'isMenu', 'handlesQuery', 'isQueryResult'], Schema.Boolean),
     checked: Schema.optional(Schema.Boolean),
     keywords: Schema.optional(Schema.Array(Schema.String)),
     shortcut: Schema.optional(HotkeySchema),
@@ -103,6 +103,7 @@ const toCommands = (actions: readonly ActionProperties[], parent: Pick<Registere
             disabled: disabled !== false,
             disabledReason: Predicate.isString(disabled) ? disabled : undefined,
             busy: result?.waiting === true,
+            hasFailed: result !== undefined && AsyncResult.isFailure(result),
             parentId: parent?.id ?? '',
             parentLabel: parent?.label,
             isQueryResult: parent?.handlesQuery === true,
