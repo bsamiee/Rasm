@@ -15,17 +15,10 @@ private struct CodedFailure: Error { let code: Int }
 
 private struct OtherFailure: LocalizedError { let errorDescription: String? }
 
-private struct Advice: LocalizedError { let recoverySuggestion: String? }
+private struct Advice: LocalizedError {
+    let text: any CustomStringConvertible & Sendable
 
-private final class CountedAdvice: LocalizedError, Sendable {
-    private let count = Mutex(0)
-
-    var reads: Int { count.withLock { reads in reads } }
-
-    var recoverySuggestion: String? {
-        count.withLock { reads in reads += 1 }
-        return "Sign in again"
-    }
+    var recoverySuggestion: String? { text.description }
 }
 
 private struct Opaque: Sendable { let value: Int }
@@ -214,15 +207,15 @@ struct DomainErrorTests {
     }
 
     @Test func suggestsWhatTheErrorBehindItSuggests() {
-        let suggested = SampleError.failed(["a": PlainFailure(errorDescription: "offline")]).recoverySuggestion ?? SampleError.caused(Advice(recoverySuggestion: "Sign in again")).recoverySuggestion
+        let suggested = SampleError.failed(["a": PlainFailure(errorDescription: "offline")]).recoverySuggestion ?? SampleError.caused(Advice(text: "Sign in again")).recoverySuggestion
         expectNoDifference(suggested, "Sign in again")
     }
 
-    @Test func readsTheSuggestionOfACauseOnceHoweverDeepItLies() {
-        let (direct, nested) = (CountedAdvice(), CountedAdvice())
-        expectNoDifference((direct as NSError).localizedRecoverySuggestion, "Sign in again")
-        expectNoDifference((0..<4).reduce(SampleError.caused(nested)) { error, _ in .caused(error) }.underlyingRecoverySuggestion, "Sign in again")
-        expectNoDifference(nested.reads, direct.reads)
+    @Test func readsTheSuggestionOfACauseOnceHoweverDeepItLies() throws {
+        let (direct, nested) = (CountedText(), CountedText())
+        let suggested = try #require((Advice(text: direct) as NSError).localizedRecoverySuggestion)
+        expectNoDifference((0..<4).reduce(SampleError.caused(Advice(text: nested))) { error, _ in .caused(error) }.underlyingRecoverySuggestion, suggested)
+        expectNoDifference(nested.description, direct.description)
     }
 
     @Test func statesTheNameAndCodeOfAStatus() {
