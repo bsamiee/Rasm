@@ -3,7 +3,7 @@ import { RPC_SYSTEM_NAME_VALUE_JSONRPC } from '@opentelemetry/semantic-conventio
 import { Column } from '@rasm/database/schema/column';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { SearchMatcher } from '@rasm/search/matcher';
-import { Operation } from '@rasm/telemetry/metrics/operation';
+import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Match, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
@@ -400,7 +400,7 @@ const openServerState = Effect.fnUntraced(function* ({
     readonly state?: string;
     readonly draining?: Deferred.Deferred<void>;
     readonly maxMetricTargets?: number | undefined;
-    readonly durationBoundaries?: Parameters<typeof Operation.duration>[1] | undefined;
+    readonly durationBoundaries?: OperationMetrics['boundaries'];
 }) {
     const [server, scope, live, random, crypto, signal, persisted, visibilitySnapshot] = yield* Effect.all([
         McpServer.McpServer,
@@ -456,15 +456,14 @@ const openServerState = Effect.fnUntraced(function* ({
         { discard: true },
     );
     const key = yield* Effect.orDie(Jwk.importSecret(store.secret, 'dir'));
-    const operationMetrics = Operation.make(
-        { duration: Operation.duration(METRIC_RPC_SERVER_CALL_DURATION, durationBoundaries) },
-        {
-            attributes: { [ATTR_RPC_SYSTEM_NAME]: RPC_SYSTEM_NAME_VALUE_JSONRPC },
-            limits: { target: maxMetricTargets },
-            onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_VALUE_OTHER } : {}),
-            onFailure: (error) => (isCodedError(error) ? Struct.Record([ATTR_ERROR_TYPE, ATTR_RPC_STATUS_CODE], String(error.code)) : undefined),
-        },
-    );
+    const operationMetrics = new OperationMetrics({
+        name: METRIC_RPC_SERVER_CALL_DURATION,
+        boundaries: durationBoundaries,
+        attributes: { [ATTR_RPC_SYSTEM_NAME]: RPC_SYSTEM_NAME_VALUE_JSONRPC },
+        cardinalityLimits: { target: maxMetricTargets },
+        onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_VALUE_OTHER } : {}),
+        onFailure: (error) => (isCodedError(error) ? Struct.Record([ATTR_ERROR_TYPE, ATTR_RPC_STATUS_CODE], String(error.code)) : undefined),
+    });
     yield* Layer.build(McpServer.middleware((effect, { method, target, payload }) => (payload === undefined ? effect : operationMetrics.measure(effect, { [ATTR_RPC_METHOD]: method, target })), { global: true }));
     const handleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle from a prior result; omit to start one (resets after ${Duration.format(retention)} idle)` })) });
     const handleProperties = Record.map(handleArgument.fields, (field) => Schema.toJsonSchemaDocument(field).schema);

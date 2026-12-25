@@ -11,7 +11,7 @@ import { make } from '@effect/platform-node/NodeHttpServer';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { SearchError } from '@rasm/search/errors';
-import { NodeTelemetry } from '@rasm/telemetry/node';
+import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Array, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
 import { McpClient, type McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag } from 'effect/cli';
@@ -29,7 +29,7 @@ const callProtocol = Option.getOrThrow(Array.findFirst(Server.protocols, (adapte
 
 class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: string) => string; readonly logs: string; readonly state: string; readonly user: Pick<UserInfo<string>, 'username' | 'homedir'> }>()('@rasm/mcp/cli.node/Cli') {
     static readonly run = <A, E>(program: Effect.Effect<A, E, Command.Environment>) => program.pipe(Effect.provide(nodeServices), runMain({ teardown: NodeTelemetry.teardown }));
-    static readonly serve = <E, R, E2, R2, const Flags extends Parameters<typeof Command.withGlobalFlags>[1]>({
+    static readonly serve = <E, R, E2, R2, const Flags extends Parameters<typeof Command.withGlobalFlags>[1], R3 = never>({
         manifest: { identifier, ...manifest },
         instructions,
         settings,
@@ -39,6 +39,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
         provider,
         app,
         ending,
+        telemetry = NodeTelemetry.layer,
     }: {
         readonly manifest: Pick<Parameters<typeof McpServer.layerHttp>[0], 'version' | 'description' | 'websiteUrl' | 'icons' | 'extensions' | 'cacheHints'> & { readonly identifier: string };
         readonly instructions: readonly string[];
@@ -49,6 +50,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
         readonly provider: ConfigProvider.ConfigProvider;
         readonly app: Layer.Layer<never, E, R>;
         readonly ending: Effect.Effect<never, E2, R2>;
+        readonly telemetry?: (...options: Parameters<typeof NodeTelemetry.layer>) => Layer.Layer<never, never, R3>;
     }) => {
         const name = Array.lastNonEmpty(String.split(identifier, '.'));
         const listenFlag = Flag.String('listen').pipe(
@@ -67,9 +69,11 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
                 user: Effect.sync(() => userInfo()),
             }).pipe(Effect.orDie, Effect.map(Struct.evolve({ cache: (root: string) => (owner: string, kind: string) => (Option.isSome(output) ? path.join(root, owner, kind) : path.join(root, kind)) })));
         });
-        const telemetry = Effect.map(Effect.all([folders, GlobalFlag.LogLevel, Path.Path]), ([{ logs }, level, path]) =>
-            NodeTelemetry.layer({ resource: { serviceName: identifier, serviceVersion: manifest.version }, file: { path: path.join(logs, `${path.parse(process.execPath).name}.log`) }, ...Record.getSomes({ level }) }),
-        );
+        const logging = Effect.gen(function* () {
+            const [{ logs }, level, path] = yield* Effect.all([folders, GlobalFlag.LogLevel, Path.Path]);
+            const options = yield* NodeTelemetry.environment({ resource: { serviceName: identifier, serviceVersion: manifest.version }, file: { path: path.join(logs, `${path.parse(process.execPath).name}.log`) } });
+            return telemetry({ ...options, ...Record.getSomes({ level }) });
+        }).pipe(Effect.orDie);
         const call = Command.make(
             'call',
             { ...CallArguments, address: listenFlag },
@@ -133,7 +137,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
                         return yield* ending;
                     },
                     Effect.scoped,
-                    Effect.provide([Layer.unwrap(telemetry), layerAead, layerSecureRandom]),
+                    Effect.provide([Layer.unwrap(logging), layerAead, layerSecureRandom]),
                 ),
             ).pipe(
                 Command.withSubcommands([call]),

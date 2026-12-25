@@ -5,10 +5,9 @@ import { isCacheableTask, nxVersion } from '@nx/devkit/internal';
 import { ATTR_PROCESS_COMMAND_ARGS, ATTR_PROCESS_CREATION_TIME, ATTR_PROCESS_WORKING_DIRECTORY } from '@opentelemetry/semantic-conventions/incubating';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Operation } from '@rasm/telemetry/metrics/operation';
-import { OtlpTelemetry } from '@rasm/telemetry/otlp';
-import { Array, Config, ConfigProvider, Console, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Result, Schema, Struct, type Tracer, flow } from 'effect';
-import { Otlp } from 'effect/observability';
+import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
+import { Telemetry } from '@rasm/telemetry/telemetry';
+import { Array, Config, ConfigProvider, Console, Context, Duration, Effect, Exit, FileSystem, Layer, Metric, Number, Option, Order, Predicate, Record, Result, Schema, Struct, type Tracer, flow } from 'effect';
 import { CommandLine } from 'effect/process';
 import { computeWallClockMs } from 'nx/src/utils/perf-report';
 
@@ -23,8 +22,8 @@ const inputKinds = { packages: /^(?:npm|nuget):/v, environment: /^(?:env|runtime
 const tasks = Metric.counter('nx.tasks', { incremental: true, attributes: { unit: '{task}' } });
 const compilations = Metric.gauge('compiler.cache.requests', { attributes: { unit: '{request}' } });
 const levelRequests = Metric.gauge('compiler.cache.level.requests', { attributes: { unit: '{request}' } });
-const taskDuration = Operation.duration('nx.task.duration', []);
-const runDuration = Operation.duration('nx.run.duration', []);
+const taskMetrics = new OperationMetrics({ name: 'nx.task.duration', boundaries: [] });
+const runMetrics = new OperationMetrics({ name: 'nx.run.duration', boundaries: [] });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -115,10 +114,10 @@ const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<R
     yield* ran.length === 0 ? Effect.void : compilerCache;
     yield* Effect.forEach(
         Record.toEntries(Array.groupBy(ran, Struct.get('target'))),
-        ([target, members]) => taskDuration.pipe(Metric.withAttributes({ 'nx.task.target': target }), Metric.update(Duration.millis(computeWallClockMs(members.map(({ interval: [from, until] }) => ({ startTime: from, duration: until - from })))))),
+        ([target, members]) => taskMetrics.record(Duration.millis(computeWallClockMs(members.map(({ interval: [from, until] }) => ({ startTime: from, duration: until - from })))), { 'nx.task.target': target }),
         { discard: true },
     );
-    yield* runDuration.pipe(Metric.withAttributes({ 'nx.run.outcome': verdict }), Metric.update(Duration.millis(endTime - startTime)));
+    yield* runMetrics.record(Duration.millis(endTime - startTime), { 'nx.run.outcome': verdict });
     const tracer = yield* Effect.tracer;
     const record = (name: string, [start, end]: readonly [number, number], failure: string | undefined, attributes: Record.ReadonlyRecord<string, unknown>, parent?: Tracer.Span) => {
         const span = tracer.span({ name, parent: Option.fromUndefinedOr(parent), annotations: Context.empty(), links: [], startTime: nanos(start), kind: 'internal', root: parent === undefined, sampled: true });
@@ -196,8 +195,7 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
     });
 });
 
-const exporter = Otlp.layerFromConfig({ resource: { serviceName: 'nx', serviceVersion: typeof nxVersion === 'string' ? nxVersion : undefined } }).pipe(
-    Layer.provide(OtlpTelemetry.environment),
+const exporter = Telemetry.layer({ resource: { serviceName: 'nx', serviceVersion: typeof nxVersion === 'string' ? nxVersion : undefined }, loggers: [] }).pipe(
     Layer.provide(ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_TIMEOUT: '500' }))),
     Layer.provide(ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: 'delta' }), { asPrimary: true })),
 );
@@ -206,14 +204,11 @@ const recordTasks = (context: Parameters<PostTasksExecution>[1]) =>
     Array.match(Record.values(context.taskResults).map(classify), {
         onEmpty: () => Effect.void,
         onNonEmpty: (rows) =>
-            Effect.flatMap(Logger.CurrentLoggers, (terminal) =>
-                measure(rows, context).pipe(
-                    Effect.updateService(Logger.CurrentLoggers, (all) => all.difference(terminal)),
-                    Effect.provide(exporter, { local: true }),
-                    Effect.provideService(Metric.MetricRegistry, new Map()),
-                    Effect.catchCause((cause) => Effect.logWarning('Nx task telemetry export failed', cause)),
-                    Effect.andThen(handBack(context)),
-                ),
+            measure(rows, context).pipe(
+                Effect.provide(exporter, { local: true }),
+                Effect.provideService(Metric.MetricRegistry, new Map()),
+                Effect.catchCause((cause) => Effect.logWarning('Nx task telemetry export failed', cause)),
+                Effect.andThen(handBack(context)),
             ),
     });
 

@@ -1,4 +1,3 @@
-import { TextEncoder } from 'node:util';
 import { Array, ByteSize, Console, DateTime, Duration, Effect, Equal, FileSystem, Formatter, Logger, Option, Path, Ref, Schema, SchemaTransformation, ScopedRef } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------

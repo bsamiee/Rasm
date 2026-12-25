@@ -7,7 +7,7 @@ type Reading<Name extends string> = readonly [metric: Name, value: number | unde
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const observe = <const Name extends string, R = never>(instruments: Instruments<Name>, read: Effect.Effect<readonly Reading<NoInfer<Name>>[], never, R>): Layer.Layer<never, never, R> =>
+const observableMetrics = <const Name extends string, R = never>(instruments: Instruments<Name>, read: Effect.Effect<readonly Reading<NoInfer<Name>>[], never, R>): Layer.Layer<never, never, R> =>
     Layer.effectDiscard(
         Effect.gen(function* () {
             const context = yield* Effect.context<R>();
@@ -60,4 +60,4 @@ const observe = <const Name extends string, R = never>(instruments: Instruments<
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { observe };
+export { observableMetrics };

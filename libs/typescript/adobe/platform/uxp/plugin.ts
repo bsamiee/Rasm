@@ -4,7 +4,7 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
 import { listen } from '@rasm/object-model/listen';
 import type { Specifier } from '@rasm/object-model/specifier';
-import { OtlpTelemetry } from '@rasm/telemetry/otlp';
+import { Telemetry } from '@rasm/telemetry/telemetry';
 import fs from 'adobe:fs';
 import uxp, { entrypoints, type File } from 'adobe:uxp';
 import { Array, Cause, Clock, Context, Duration, Effect, Fiber, FiberMap, Layer, Logger, ManagedRuntime, Option, Path, PlatformError, Predicate, Record, Schema, Scope, ScopedRef, Semaphore, Stream, Struct, UndefinedOr } from 'effect';
@@ -103,7 +103,7 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
             );
             const services = startup.pipe(
                 Layer.provideMerge(Layer.provideMerge(Layer.mergeAll(Layer.empty, ...Array.fromNullishOr(layer)), Layer.effect(application, application.make))),
-                Layer.provideMerge([Layer.succeed(UxpPlugin, manifest), Layer.provide(OtlpTelemetry.layer({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]),
+                Layer.provideMerge([Layer.succeed(UxpPlugin, manifest), Layer.provide(Telemetry.layer({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]),
                 Layer.provideMerge(Layer.succeedContext(hostServices)),
             );
             const runtime = yield* Effect.acquireRelease(

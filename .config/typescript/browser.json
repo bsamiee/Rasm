@@ -3,7 +3,7 @@
     "compilerOptions": { "lib": ["esnext", "dom"], "types": ["vite/client"] },
     "include": [
         "../../libs/typescript/documents/pdf/viewer",
-        "../../libs/typescript/observability/telemetry/browser.ts",
+        "../../libs/typescript/observability/telemetry/telemetry.browser.ts",
         "../../libs/typescript/web/effects",
         "../../libs/typescript/web/hosting/html/hydrate.ts",
         "../../libs/typescript/web/interaction",

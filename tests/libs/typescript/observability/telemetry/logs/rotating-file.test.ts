@@ -2,7 +2,7 @@ import { watch } from 'node:fs';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
-import { NodeTelemetry } from '@rasm/telemetry/node';
+import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { ByteSize, ConfigProvider, DateTime, Deferred, Duration, Effect, FileSystem, Formatter, Layer, Schema, Stream, Struct } from 'effect';
 import { Ndjson } from 'effect/encoding';
 import { TestClock, TestConsole } from 'effect/testing';
@@ -25,8 +25,8 @@ const temporaryLog = Effect.gen(function* () {
     return { fs, directory, file, bodies: (path = file) => fs.stream(path).pipe(Stream.pipeThroughChannel(decode()), Stream.map(Struct.get('body')), Stream.runCollect), seed: (body: string, path = file) => fs.writeFileString(path, `${Formatter.formatJson({ severity_text: 'INFO', body, attributes: {} })}\n`) };
 });
 
-const logger = (path: string | undefined, log: Readonly<Record<string, string>> = {}, rotation: NonNullable<Parameters<typeof NodeTelemetry.layer>[0]['file']>['rotation'] = {}) =>
-    NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, metrics: Layer.empty, exporters: Layer.empty, ...(path !== undefined && { file: { path, rotation } }) }).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ log }))));
+const logger = (path: string | undefined, log: Readonly<Record<string, string>> = {}, rotation: NonNullable<Parameters<typeof NodeTelemetry.layer>[0]['file']> = {}) =>
+    NodeTelemetry.layerConfig(NodeTelemetry.environment({ resource: { serviceName: 'ingest' }, metrics: Layer.empty, exporters: Layer.empty, ...(path !== undefined && { file: { path, ...rotation } }) })).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ log }))));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

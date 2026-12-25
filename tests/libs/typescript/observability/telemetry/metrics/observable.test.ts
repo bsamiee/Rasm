@@ -1,5 +1,5 @@
 import { assert, layer } from '@effect/vitest';
-import { observe } from '@rasm/telemetry/metrics/observe';
+import { observableMetrics } from '@rasm/telemetry/metrics/observable';
 import { Effect, Layer, Metric, Number, Ref } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -13,13 +13,13 @@ const snapshot = Effect.map(Metric.snapshot, (entries) => entries.map(({ id, att
 layer(
     Layer.sync(Metric.MetricRegistry, () => new Map()),
     { buildPerTest: true },
-)('observe', (it) => {
+)('observableMetrics', (it) => {
     it.effect(
         'reads every value once for each snapshot, as the kind of its instrument',
         Effect.fnUntraced(function* () {
             const reads = yield* Ref.make(0);
             yield* Layer.build(
-                observe(
+                observableMetrics(
                     instruments,
                     reads.pipe(
                         Ref.updateAndGet(Number.increment),
@@ -47,7 +47,7 @@ layer(
         Effect.fnUntraced(function* () {
             const pools = yield* Ref.make<Readonly<Record<string, number | undefined>>>({ primary: 1, replica: 2 });
             yield* Layer.build(
-                observe(
+                observableMetrics(
                     instruments,
                     pools.pipe(
                         Ref.get,
@@ -66,7 +66,7 @@ layer(
     it.effect(
         'leaves no series behind its scope',
         Effect.fnUntraced(function* () {
-            const during = yield* snapshot.pipe(Effect.provide(observe(instruments, Effect.succeed([['pool.wait', 1]]))));
+            const during = yield* snapshot.pipe(Effect.provide(observableMetrics(instruments, Effect.succeed([['pool.wait', 1]]))));
             assert.lengthOf(during, 1);
             assert.deepStrictEqual(yield* snapshot, []);
         }),

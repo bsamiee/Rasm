@@ -8,7 +8,7 @@ import { Notifications } from '@rasm/darwin/notifications';
 import { Processes } from '@rasm/darwin/processes';
 import { sdk } from '@rasm/darwin/sdk';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
-import { OsCounters } from '@rasm/telemetry/metrics/os-counters.node';
+import { SystemStatistics } from '@rasm/telemetry/metrics/system-statistics.node';
 import { ByteSize, Effect, Layer, Option, Record } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -45,7 +45,7 @@ layer(KernelStatistics.pipe(Layer.provideMerge(Layer.effect(Processes, Processes
                 statistics.writeBigUInt64LE(41n, fields.swapouts.offset);
                 return 0;
             });
-            assert.deepStrictEqual(yield* OsCounters.use(({ memory }) => memory), { used: ByteSize.bytes(used), paging: { faults: 101, pageins: 23, pageouts: 37, swapins: 17, swapouts: 41 } });
+            assert.deepStrictEqual(yield* SystemStatistics.use(({ memory }) => memory), { used: ByteSize.bytes(used), paging: { faults: 101, pageins: 23, pageouts: 37, swapins: 17, swapouts: 41 } });
         }),
     );
 
@@ -100,7 +100,7 @@ layer(KernelStatistics.pipe(Layer.provideMerge(Layer.effect(Processes, Processes
                     },
                 });
             });
-            assert.deepStrictEqual(yield* OsCounters.use(({ interfaces }) => interfaces), [{ name: 'en0', traffic: { receive: { bytes: ByteSize.bytes(1200n), packets: 10, errors: 1, dropped: 2 }, transmit: { bytes: ByteSize.bytes(3400n), packets: 20, errors: 3, dropped: 4 } } }]);
+            assert.deepStrictEqual(yield* SystemStatistics.use(({ interfaces }) => interfaces), [{ name: 'en0', traffic: { receive: { bytes: ByteSize.bytes(1200n), packets: 10, errors: 1, dropped: 2 }, transmit: { bytes: ByteSize.bytes(3400n), packets: 20, errors: 3, dropped: 4 } } }]);
         }),
     );
 
@@ -121,7 +121,7 @@ layer(KernelStatistics.pipe(Layer.provideMerge(Layer.effect(Processes, Processes
                 usage.writeBigUInt64LE(900n, rusage_info_v6.units.bytes.ri_diskio_byteswritten.offset);
                 return 0;
             });
-            assert.deepStrictEqual(yield* OsCounters.use(({ process }) => process), { threads: 7, virtual: ByteSize.bytes(8192n), descriptors: 19, disk: { read: ByteSize.bytes(500n), write: ByteSize.bytes(900n) } });
+            assert.deepStrictEqual(yield* SystemStatistics.use(({ process }) => process), { threads: 7, virtual: ByteSize.bytes(8192n), descriptors: 19, disk: { read: ByteSize.bytes(500n), write: ByteSize.bytes(900n) } });
         }),
     );
 });

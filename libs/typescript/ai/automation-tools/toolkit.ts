@@ -11,7 +11,8 @@ import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import type { ServerHandle } from '@rasm/mcp/server';
-import { Array, Context, Deferred, Duration, Effect, type FileSystem, Layer, Option, type Path, type PlatformError, Record, Struct } from 'effect';
+import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
+import { Array, Context, Deferred, Duration, Effect, Layer, Option, type Path, Record, Struct } from 'effect';
 import { type McpServer, type Tool, Toolkit } from 'effect/ai';
 import type { Command } from 'effect/cli';
 import { SecureRandom } from 'effect/crypto';
@@ -33,7 +34,7 @@ const bind = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | ServerHandl
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const darwin: Layer.Layer<Launchd | Host, PlatformError.PlatformError, FileSystem.FileSystem> = Layer.mergeAll(Layer.effect(Launchd, Launchd.make), Layer.effect(Host, Host.make), UnifiedLog, KernelStatistics).pipe(
+const darwin = Layer.mergeAll(Layer.effect(Launchd, Launchd.make), Layer.effect(Host, Host.make), UnifiedLog, KernelStatistics).pipe(
     Layer.provide(Layer.effect(Processes, Processes.make)),
     Layer.provide([Layer.effect(CoreFoundation, CoreFoundation.make), Layer.effect(Notifications, Notifications.make), SecureRandom.layerWebCrypto]),
     Layer.provide(Layer.effect(Ffi, Ffi.make)),
@@ -109,6 +110,7 @@ const AutomationToolkit = {
                             ),
                         ),
                         ending: Effect.flatMap(Deferred.await(startedClient), Struct.get('ended')),
+                        telemetry: NodeTelemetry.layerSystem,
                     }),
                 ),
             );

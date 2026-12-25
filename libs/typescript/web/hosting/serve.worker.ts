@@ -109,7 +109,7 @@ const serveApp = Function.flow(
         }),
     ),
     ({ app, options, appLayer, state }) =>
-        CloudflareWorker.make(Layer.unwrap(Effect.promise(() => import('@rasm/telemetry/otlp')).pipe(Effect.map(({ OtlpTelemetry }) => OtlpTelemetry.layer({ resource: { serviceName: app.name } })))).pipe(Layer.provideMerge([layer, FetchHttpClient.layer]), Layer.merge(state)), {
+        CloudflareWorker.make(Layer.unwrap(Effect.promise(() => import('@rasm/telemetry/telemetry')).pipe(Effect.map(({ Telemetry }) => Telemetry.layer({ resource: { serviceName: app.name } })))).pipe(Layer.provideMerge([layer, FetchHttpClient.layer]), Layer.merge(state)), {
             ...options.worker,
             fetchMiddleware: HttpMiddleware.decompression(),
             fetch: appLayer,

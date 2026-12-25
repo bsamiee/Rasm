@@ -2,8 +2,8 @@ import { totalmem } from 'node:os';
 import { constants, PerformanceObserver } from 'node:perf_hooks';
 import { getHeapSpaceStatistics, queryObjects } from 'node:v8';
 import { assert, layer } from '@effect/vitest';
-import { OsCounters } from '@rasm/telemetry/metrics/os-counters.node';
 import { runtimeMetrics } from '@rasm/telemetry/metrics/runtime.node';
+import { SystemStatistics } from '@rasm/telemetry/metrics/system-statistics.node';
 import { ByteSize, Cause, Effect, Layer, Logger, Metric, PlatformError, Queue, Record, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -20,7 +20,7 @@ const collected = Effect.map(Metric.snapshot, (entries) =>
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const transfer = { bytes: ByteSize.bytes(1200), packets: 10, errors: 1, dropped: 2 };
-const counters: OsCounters['Service'] = {
+const statistics: SystemStatistics['Service'] = {
     interfaces: Effect.succeed([{ name: 'en0', traffic: { receive: transfer, transmit: { ...transfer, bytes: ByteSize.bytes(3400) } } }]),
     memory: Effect.succeed({ available: ByteSize.bytes(4096), paging: { faults: 101, majorFaults: 7, swapins: 44, swapouts: 55 } }),
     process: Effect.succeed({ threads: 17, virtual: ByteSize.bytes(8192), descriptors: 19, disk: { read: ByteSize.bytes(500), write: ByteSize.bytes(900) } }),
@@ -34,9 +34,9 @@ layer(
     { buildPerTest: true },
 )('runtimeMetrics', (it) => {
     it.effect(
-        'names system counters by the semantic conventions, minor faults apart from major ones',
+        'names system statistics by the semantic conventions, minor faults apart from major ones',
         Effect.fnUntraced(function* () {
-            const rows = yield* collected.pipe(Effect.provide(runtimeMetrics({ ...only, system: true })), Effect.provideService(OsCounters, counters));
+            const rows = yield* collected.pipe(Effect.provide(runtimeMetrics({ ...only, system: true })), Effect.provideService(SystemStatistics, statistics));
             const received = { 'network.interface.name': 'en0', 'network.io.direction': 'receive' };
             assert.includeDeepMembers(rows, [
                 { id: 'process.thread.count', attributes: {}, value: 17 },
@@ -56,22 +56,22 @@ layer(
     );
 
     it.effect(
-        'keeps the figures Node itself holds when a system counter fails, and names the failure',
+        'keeps the figures Node itself holds when a system statistic fails, and names the failure',
         Effect.fnUntraced(function* () {
-            const failed = Effect.fail(PlatformError.systemError({ _tag: 'PermissionDenied', module: 'OsCounters', method: 'process' }));
+            const failed = Effect.fail(PlatformError.systemError({ _tag: 'PermissionDenied', module: 'SystemStatistics', method: 'process' }));
             const logged = yield* Queue.unbounded<string>();
             const logger = Logger.layer([Logger.make(({ cause }) => Queue.offerUnsafe(logged, Cause.pretty(cause)))]);
-            const rows = yield* collected.pipe(Effect.provide(Layer.provideMerge(runtimeMetrics(only), logger)), Effect.provideService(OsCounters, { ...counters, process: failed }));
+            const rows = yield* collected.pipe(Effect.provide(Layer.provideMerge(runtimeMetrics(only), logger)), Effect.provideService(SystemStatistics, { ...statistics, process: failed }));
             assert.isTrue(rows.some(({ id, value }) => id === 'process.cpu.time' && value > 0));
             assert.isFalse(rows.some(({ id }) => id === 'process.thread.count'));
-            assert.include(yield* Queue.take(logged), 'PermissionDenied: OsCounters.process');
+            assert.include(yield* Queue.take(logged), 'PermissionDenied: SystemStatistics.process');
         }),
     );
 
     it.effect(
         'reads V8 heap spaces and the event loop, whose delays start empty',
         Effect.fnUntraced(function* () {
-            const rows = yield* collected.pipe(Effect.provide(runtimeMetrics({ garbageCollection: false })));
+            const rows = yield* collected.pipe(Effect.provide(Layer.provide(runtimeMetrics({ garbageCollection: false }), SystemStatistics.layer)));
             assert.strictEqual(rows.filter(({ id }) => id === 'v8js.memory.heap.used').length, getHeapSpaceStatistics().length);
             const values = Record.fromIterableWith(rows, ({ id, value }) => [id, value]);
             assert.include(values, { 'nodejs.eventloop.delay.min': 0, 'nodejs.eventloop.delay.p99': 0 });
@@ -82,7 +82,7 @@ layer(
     it.effect(
         'times each collection in seconds by its type',
         Effect.fnUntraced(function* () {
-            yield* Layer.build(runtimeMetrics({ fibers: false, v8: false, eventLoop: false }));
+            yield* runtimeMetrics({ fibers: false, v8: false, eventLoop: false }).pipe(Layer.provide(SystemStatistics.layer), Layer.build);
             yield* Effect.callback<void>((resume) => {
                 const observer = new PerformanceObserver((batch) =>
                     batch

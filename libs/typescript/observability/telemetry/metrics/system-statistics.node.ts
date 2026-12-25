@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { DISK_IO_DIRECTION_VALUE_READ, DISK_IO_DIRECTION_VALUE_WRITE, NETWORK_IO_DIRECTION_VALUE_RECEIVE, NETWORK_IO_DIRECTION_VALUE_TRANSMIT } from '@opentelemetry/semantic-conventions/incubating';
 import { systemError } from '@rasm/process/posix/errno';
-import { Array, ByteSize, Context, Effect, Iterable, Option, type PlatformError, Predicate, Record, Result, Schema, String, UndefinedOr, flow } from 'effect';
+import { Array, ByteSize, Context, Effect, Iterable, Layer, Option, type PlatformError, Predicate, Record, Result, Schema, String, UndefinedOr, flow } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,17 +15,20 @@ const Status = Schema.Struct({ Threads: Schema.optionalKey(Count), VmSize: Schem
 const Paging = Schema.Struct({ faults: Count, majorFaults: Schema.optionalKey(Count), pageins: Schema.optionalKey(Count), pageouts: Schema.optionalKey(Count), swapins: Count, swapouts: Count }).pipe(Schema.encodeKeys({ faults: 'pgfault', majorFaults: 'pgmajfault', swapins: 'pswpin', swapouts: 'pswpout' }));
 const Disk = Schema.Struct({ [DISK_IO_DIRECTION_VALUE_READ]: Bytes, [DISK_IO_DIRECTION_VALUE_WRITE]: Bytes }).pipe(Schema.encodeKeys({ [DISK_IO_DIRECTION_VALUE_READ]: 'read_bytes', [DISK_IO_DIRECTION_VALUE_WRITE]: 'write_bytes' }));
 
-class OsCounters extends Context.Service<
-    OsCounters,
+class SystemStatistics extends Context.Service<
+    SystemStatistics,
     {
         readonly interfaces: Effect.Effect<readonly ReturnType<typeof network>[number][], PlatformError.PlatformError>;
         readonly memory: Effect.Effect<{ readonly used?: ByteSize.ByteSize; readonly available?: ByteSize.ByteSize; readonly paging?: typeof Paging.Type | undefined }, PlatformError.PlatformError>;
         readonly process: Effect.Effect<{ readonly threads?: number; readonly virtual?: ByteSize.ByteSize; readonly descriptors?: number | undefined; readonly disk?: typeof Disk.Type | undefined }, PlatformError.PlatformError>;
     }
->()('@rasm/telemetry/metrics/os-counters.node/OsCounters') {
-    static readonly fromProc = (root = '/proc'): OsCounters['Service'] => {
+>()('@rasm/telemetry/metrics/system-statistics.node/SystemStatistics') {
+    static readonly fromProc = (root = '/proc'): SystemStatistics['Service'] => {
         const read = <A>(path: string, method: string, run: (path: string) => A) =>
-            Effect.try({ try: () => run(`${root}/${path}`), catch: (cause) => systemError({ module: OsCounters.key, method, pathOrDescriptor: `${root}/${path}`, cause }) }).pipe(Effect.asSome, Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));
+            Effect.try({ try: () => run(`${root}/${path}`), catch: (cause) => systemError({ module: SystemStatistics.key, method, pathOrDescriptor: `${root}/${path}`, cause }) }).pipe(
+                Effect.asSome,
+                Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }),
+            );
         const lines = (path: string, method: string) => read(path, method, (file) => readFileSync(file, 'utf-8')).pipe(Effect.map(Option.map(String.linesIterator)));
         const fields = <S extends Schema.ConstraintDecoder<unknown>>(path: string, method: string, schema: S) =>
             lines(path, method).pipe(
@@ -49,6 +52,7 @@ class OsCounters extends Context.Service<
             ),
         };
     };
+    static readonly layer = Layer.sync(this, () => this.fromProc());
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -63,4 +67,4 @@ const network = (rows: Iterable<string>) =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { OsCounters };
+export { SystemStatistics };

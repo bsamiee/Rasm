@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, layer as suite } from '@effect/vitest';
-import { OsCounters } from '@rasm/telemetry/metrics/os-counters.node';
+import { SystemStatistics } from '@rasm/telemetry/metrics/system-statistics.node';
 import { ByteSize, Effect, FileSystem, Record } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -10,16 +10,16 @@ const counting = Effect.fnUntraced(function* (files: Record.ReadonlyRecord<strin
     const fs = yield* FileSystem.FileSystem;
     const root = yield* fs.makeTempDirectoryScoped();
     yield* Effect.forEach(Record.toEntries(files), ([path, content]) => fs.makeDirectory(dirname(join(root, path)), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(join(root, path), content))), { discard: true });
-    return { fs, root, counters: OsCounters.fromProc(root) };
+    return { fs, root, statistics: SystemStatistics.fromProc(root) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-suite(layer)('OsCounters.fromProc', (it) => {
+suite(layer)('SystemStatistics.fromProc', (it) => {
     it.effect(
         'reads the traffic of each network interface past 2^53 bytes, skipping malformed rows',
         Effect.fnUntraced(function* () {
-            const { counters } = yield* counting({
+            const { statistics } = yield* counting({
                 'net/dev': [
                     'Inter-|   Receive                                                |  Transmit',
                     ' face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed',
@@ -28,35 +28,35 @@ suite(layer)('OsCounters.fromProc', (it) => {
                     '  bad: 1 2 3',
                 ].join('\n'),
             });
-            assert.deepStrictEqual(yield* counters.interfaces, [{ name: 'eth0', traffic: { receive: { bytes: ByteSize.bytes(2n ** 53n + 1n), packets: 11, errors: 12, dropped: 13 }, transmit: { bytes: ByteSize.bytes(912), packets: 21, errors: 22, dropped: 23 } } }]);
+            assert.deepStrictEqual(yield* statistics.interfaces, [{ name: 'eth0', traffic: { receive: { bytes: ByteSize.bytes(2n ** 53n + 1n), packets: 11, errors: 12, dropped: 13 }, transmit: { bytes: ByteSize.bytes(912), packets: 21, errors: 22, dropped: 23 } } }]);
         }),
     );
 
     it.effect(
         'reads available memory in kibibytes and swapped pages apart from file blocks',
         Effect.fnUntraced(function* () {
-            const { counters } = yield* counting({ vmstat: 'pgpgin 22\npgpgout 33\npswpin 44\npswpout 55\npgfault 101\npgmajfault 7\n', meminfo: 'MemTotal:       16384 kB\nMemAvailable:    4096 kB\n' });
-            assert.deepStrictEqual(yield* counters.memory, { available: ByteSize.kibibytes(4096), paging: { faults: 101, majorFaults: 7, swapins: 44, swapouts: 55 } });
+            const { statistics } = yield* counting({ vmstat: 'pgpgin 22\npgpgout 33\npswpin 44\npswpout 55\npgfault 101\npgmajfault 7\n', meminfo: 'MemTotal:       16384 kB\nMemAvailable:    4096 kB\n' });
+            assert.deepStrictEqual(yield* statistics.memory, { available: ByteSize.kibibytes(4096), paging: { faults: 101, majorFaults: 7, swapins: 44, swapouts: 55 } });
         }),
     );
 
     it.effect(
         'reads its own process, leaving out the descriptor of the listing itself',
         Effect.fnUntraced(function* () {
-            const { counters } = yield* counting({ 'self/status': 'Name:\tnode\nVmSize:\t       8 kB\nThreads:\t17\n', 'self/io': 'rchar: 1\nread_bytes: 12345\nwrite_bytes: 98765\n', 'self/fd/0': '', 'self/fd/1': '', 'self/fd/2': '' });
-            assert.deepStrictEqual(yield* counters.process, { threads: 17, virtual: ByteSize.bytes(8192), descriptors: 2, disk: { read: ByteSize.bytes(12_345), write: ByteSize.bytes(98_765) } });
+            const { statistics } = yield* counting({ 'self/status': 'Name:\tnode\nVmSize:\t       8 kB\nThreads:\t17\n', 'self/io': 'rchar: 1\nread_bytes: 12345\nwrite_bytes: 98765\n', 'self/fd/0': '', 'self/fd/1': '', 'self/fd/2': '' });
+            assert.deepStrictEqual(yield* statistics.process, { threads: 17, virtual: ByteSize.bytes(8192), descriptors: 2, disk: { read: ByteSize.bytes(12_345), write: ByteSize.bytes(98_765) } });
         }),
     );
 
     it.effect(
-        'has no counter where its file is absent or denied, and fails on one it cannot read',
+        'has no statistic where its file is absent or denied, and fails on one it cannot read',
         Effect.fnUntraced(function* () {
-            const { fs, root, counters } = yield* counting({});
-            assert.deepStrictEqual(yield* Effect.all([counters.interfaces, counters.memory, counters.process]), [[], { paging: undefined }, { descriptors: undefined, disk: undefined }]);
+            const { fs, root, statistics } = yield* counting({});
+            assert.deepStrictEqual(yield* Effect.all([statistics.interfaces, statistics.memory, statistics.process]), [[], { paging: undefined }, { descriptors: undefined, disk: undefined }]);
             yield* fs.writeFileString(join(root, 'vmstat'), 'pgfault 101\n', { mode: 0o200 });
-            assert.deepStrictEqual(yield* counters.memory, { paging: undefined });
+            assert.deepStrictEqual(yield* statistics.memory, { paging: undefined });
             yield* fs.makeDirectory(join(root, 'net', 'dev'), { recursive: true });
-            assert.include((yield* Effect.flip(counters.interfaces)).reason, { _tag: 'BadResource', method: 'interfaces', pathOrDescriptor: join(root, 'net', 'dev') });
+            assert.include((yield* Effect.flip(statistics.interfaces)).reason, { _tag: 'BadResource', method: 'interfaces', pathOrDescriptor: join(root, 'net', 'dev') });
         }),
     );
 });

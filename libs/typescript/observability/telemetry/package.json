@@ -12,14 +12,14 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./browser": "./browser.ts",
         "./logs/system": "./logs/system.ts",
-        "./metrics/observe": "./metrics/observe.ts",
+        "./metrics/observable": "./metrics/observable.ts",
         "./metrics/operation": "./metrics/operation.ts",
-        "./metrics/os-counters.node": "./metrics/os-counters.node.ts",
         "./metrics/runtime.node": "./metrics/runtime.node.ts",
-        "./node": "./node.ts",
-        "./otlp": "./otlp.ts",
+        "./metrics/system-statistics.node": "./metrics/system-statistics.node.ts",
+        "./telemetry": "./telemetry.ts",
+        "./telemetry.browser": "./telemetry.browser.ts",
+        "./telemetry.node": "./telemetry.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

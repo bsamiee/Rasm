@@ -1,5 +1,5 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, MESSAGING_OPERATION_TYPE_VALUE_PROCESS, METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
-import { Operation } from '@rasm/telemetry/metrics/operation';
+import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Cause, Effect, Metric } from 'effect';
 import { ChatEvent, ChatHandler } from 'effect/chat';
 
@@ -7,16 +7,19 @@ import { ChatEvent, ChatHandler } from 'effect/chat';
 
 interface IngressOptions {
     readonly maxPlatforms?: number | undefined;
-    readonly boundaries?: Parameters<typeof Operation.duration>[1] | undefined;
+    readonly boundaries?: OperationMetrics['boundaries'];
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const makeMetrics = ({ maxPlatforms = 32, boundaries = { min: '5 millis', max: '10 seconds' } }: IngressOptions = {}) =>
-    Operation.make(
-        { duration: Operation.duration(METRIC_MESSAGING_PROCESS_DURATION, boundaries), count: Metric.counter(METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }) },
-        { attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'chat', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS }, limits: { 'chat.platform': maxPlatforms } },
-    );
+    new OperationMetrics({
+        name: METRIC_MESSAGING_PROCESS_DURATION,
+        boundaries,
+        count: Metric.counter(METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }),
+        attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'chat', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS },
+        cardinalityLimits: { 'chat.platform': maxPlatforms },
+    });
 
 const metrics = makeMetrics();
 

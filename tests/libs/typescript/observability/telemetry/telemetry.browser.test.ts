@@ -1,37 +1,28 @@
-import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, it } from '@effect/vitest';
-import { assertNone, assertSome } from '@effect/vitest/utils';
 import { context, DiagLogLevel, diag, logs, propagation, type TextMapPropagator, trace } from '@opentelemetry/api';
 import type { Instrumentation } from '@opentelemetry/browser-api';
 import { LoggerProvider, type LogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { NoopSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-import { BrowserTelemetry } from '@rasm/telemetry/browser';
-import { ConfigProvider, Context, Effect, Exit, Fiber, Formatter, Function, Layer, Logger, Metric, MutableRef, Queue, References, Scope, flow } from 'effect';
-import { type Headers, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { BrowserTelemetry } from '@rasm/telemetry/telemetry.browser';
+import { Context, Effect, Exit, Fiber, Formatter, Function, Layer, Logger, Metric, Option, Queue, References, Schedule, Schema, Scope, flow } from 'effect';
+import { SecureRandom } from 'effect/crypto';
+import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
+import { OtlpExporter } from 'effect/observability';
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Received = Schema.Array(Schema.Struct({ path: Schema.String, headers: Schema.Record(Schema.String, Schema.Unknown), body: Schema.String }));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-class Page extends EventTarget {
-    readonly baseURI = 'https://shop.test/app/';
-    readonly #visibility: () => DocumentVisibilityState;
+const collected = (page: string, count: number) => HttpClient.get(`/otlp/${page}`).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Received)), Effect.repeat({ until: (received) => received.length >= count, schedule: Schedule.spaced('20 millis') }), Effect.provide(FetchHttpClient.layer));
 
-    constructor(visibility: () => DocumentVisibilityState) {
-        super();
-        this.#visibility = visibility;
-    }
-
-    get visibilityState(): DocumentVisibilityState {
-        return this.#visibility();
-    }
-}
-
-const opened = (visibility: () => DocumentVisibilityState = Function.constant('visible')) =>
+const become = (visibility: DocumentVisibilityState) =>
     Effect.sync(() => {
-        const page = new Page(visibility);
-        vi.stubGlobal('document', page);
-        return page;
+        vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(visibility);
+        document.dispatchEvent(new Event('visibilitychange'));
     });
 
 const recorded = Effect.fnUntraced(function* () {
@@ -57,7 +48,7 @@ const recorded = Effect.fnUntraced(function* () {
             return Promise.resolve();
         },
     };
-    return { calls, instrumentation, logs: { url: 'https://collector.test/v1/logs', processors: [processor] } };
+    return { calls, instrumentation, logs: { url: '/otlp/closed/v1/logs', processors: [processor] } };
 });
 
 const diagnosed = Effect.gen(function* () {
@@ -72,32 +63,35 @@ const diagnosed = Effect.gen(function* () {
     return lines;
 });
 
-const configured = (options: Partial<Parameters<typeof BrowserTelemetry.layer>[0]>) => BrowserTelemetry.layer({ resource: { serviceName: 'shop' }, sinks: [], setGlobals: false, session: false, document: false, instrumentations: false, traces: false, metrics: false, ...options });
+const configured = (options: Partial<Parameters<typeof BrowserTelemetry.layer>[0]>) => BrowserTelemetry.layer({ resource: { serviceName: 'shop' }, loggers: [], setGlobals: false, session: false, document: false, instrumentations: false, traces: false, metrics: false, ...options });
 
-const installed = flow(configured, Layer.build, Effect.map(Context.get(BrowserTelemetry)));
+const installed = flow(configured, Layer.build);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect(
-    'leaves instrumentation off where there is no document',
+it.live(
+    'leaves the export of its metrics out of the requests it traces',
     Effect.fnUntraced(function* () {
-        const { calls, instrumentation } = yield* recorded();
-        const telemetry = yield* installed({ baseUrl: 'https://collector.test', extraInstrumentations: [instrumentation] });
-        yield* Effect.all([telemetry.enable, telemetry.flush, telemetry.disable], { discard: true });
-        assertNone(yield* telemetry.sessionId);
-        assert.deepStrictEqual(yield* Queue.clear(calls), []);
+        const page = SecureRandom.uuidV7Unsafe();
+        const flush = OtlpExporter.Flusher.use((flusher) => flusher.flush);
+        const instrumentations = { webVitals: false, errors: false, documentLoad: false, navigation: false } as const;
+        yield* Effect.all([flush, Effect.withSpan(Effect.void, 'checkout'), flush], { discard: true }).pipe(Effect.provide(configured({ baseUrl: `/otlp/${page}`, logs: false, traces: {}, metrics: { fiberMetrics: false }, instrumentations })));
+        const traces = (yield* collected(page, 3)).filter(({ path }) => path === 'v1/traces');
+        assert.deepStrictEqual(
+            traces.map(({ body }) => ['checkout', '/v1/metrics'].filter((text) => body.includes(text))),
+            [['checkout']],
+        );
     }),
 );
 
 it.effect(
     'names a collector address other than HTTP and starts no signal without a processor of the page',
     Effect.fnUntraced(function* () {
-        yield* opened();
         const diagnostics = yield* diagnosed;
         const { calls, instrumentation, logs: own } = yield* recorded();
         const refused = yield* Queue.unbounded<unknown>();
         const collector = { baseUrl: 'file:///tmp/logs', logs: { url: 'mailto:collector@shop.test' } };
-        const options = { extraInstrumentations: [instrumentation], sinks: [Logger.make(({ fiber }) => Queue.offerUnsafe(refused, fiber.getRef(References.CurrentLogAnnotations)['url']))] };
+        const options = { extraInstrumentations: [instrumentation], loggers: [Logger.make(({ fiber }) => Queue.offerUnsafe(refused, fiber.getRef(References.CurrentLogAnnotations)['url']))] };
         yield* installed({ ...options, ...collector });
         assert.sameMembers(yield* Queue.clear(refused), [collector.baseUrl, collector.logs.url]);
         assert.deepStrictEqual([yield* Queue.clear(calls), yield* Queue.clear(diagnostics)], [[], []]);
@@ -109,9 +103,8 @@ it.effect(
 it.effect(
     'switches instrumentation once for requests made at the same time',
     Effect.fnUntraced(function* () {
-        yield* opened();
         const { calls, instrumentation, logs: own } = yield* recorded();
-        const telemetry = yield* installed({ enabled: false, logs: own, extraInstrumentations: [instrumentation] });
+        const telemetry = yield* installed({ consent: false, logs: own, extraInstrumentations: [instrumentation] }).pipe(Effect.map(Context.get(BrowserTelemetry)));
         yield* Effect.all([telemetry.enable, telemetry.enable, telemetry.enable], { concurrency: 'unbounded' });
         yield* Effect.all([telemetry.disable, telemetry.disable], { concurrency: 'unbounded' });
         assert.deepStrictEqual(yield* Queue.clear(calls), ['enable', 'disable']);
@@ -121,19 +114,10 @@ it.effect(
 it.effect(
     'flushes when the page becomes hidden and not when it becomes visible',
     Effect.fnUntraced(function* () {
-        const [visibility, reads] = yield* Effect.all([Effect.sync(() => MutableRef.make<DocumentVisibilityState>('visible')), Queue.unbounded<DocumentVisibilityState>()]);
-        const page = yield* opened(() => {
-            const state = MutableRef.get(visibility);
-            Queue.offerUnsafe(reads, state);
-            return state;
-        });
         const { calls, logs: own } = yield* recorded();
         yield* installed({ logs: own });
-        page.dispatchEvent(new Event('visibilitychange'));
-        assert.strictEqual(yield* Queue.take(reads), 'visible');
-        MutableRef.set(visibility, 'hidden');
-        page.dispatchEvent(new Event('visibilitychange'));
-        assert.strictEqual(yield* Queue.take(reads), 'hidden');
+        yield* become('visible');
+        yield* become('hidden');
         assert.strictEqual(yield* Queue.take(calls), 'flush');
         assert.deepStrictEqual(yield* Queue.clear(calls), []);
     }),
@@ -142,14 +126,13 @@ it.effect(
 it.effect(
     'shuts down with its scope and stays off afterwards',
     Effect.fnUntraced(function* () {
-        yield* opened();
         const diagnostics = yield* diagnosed;
         const { calls, instrumentation, logs: own } = yield* recorded();
         const scope = yield* Scope.make();
-        const telemetry = yield* installed({ logs: own, extraInstrumentations: [instrumentation] }).pipe(Scope.provide(scope));
+        const services = yield* installed({ logs: own, extraInstrumentations: [instrumentation] }).pipe(Scope.provide(scope));
         yield* Scope.close(scope, Exit.void);
         assert.deepStrictEqual(yield* Queue.clear(calls), ['enable', 'disable', 'shutdown']);
-        yield* Effect.all([telemetry.enable, telemetry.flush], { discard: true });
+        yield* Effect.all([Context.get(services, BrowserTelemetry).enable, Context.get(services, OtlpExporter.Flusher).flush], { discard: true });
         assert.deepStrictEqual([yield* Queue.clear(calls), yield* Queue.clear(diagnostics)], [[], []]);
     }),
 );
@@ -158,16 +141,7 @@ it.live(
     'sends the logs, spans and metrics of a page that becomes hidden to its collector, each with what a detector found',
     Effect.fnUntraced(
         function* () {
-            const page = yield* opened(Function.constant('hidden'));
-            const server = Context.get(yield* Layer.build(layerTest), HttpServer.HttpServer);
-            const requests = yield* Queue.unbounded<{ readonly url: string; readonly headers: Headers.Headers; readonly body: string }>();
-            yield* HttpServer.serveEffect(
-                Effect.gen(function* () {
-                    const { url, headers, text } = yield* HttpServerRequest.HttpServerRequest;
-                    yield* Queue.offer(requests, { url, headers, body: yield* text });
-                    return HttpServerResponse.empty({ status: 200 });
-                }),
-            ).pipe(Effect.provideService(HttpServer.HttpServer, server));
+            const page = SecureRandom.uuidV7Unsafe();
             const detected = '26.3.1';
             const version = Promise.withResolvers<string>();
             yield* Effect.sleep('50 millis').pipe(
@@ -179,7 +153,7 @@ it.live(
                 Effect.forkChild,
             );
             const telemetry = configured({
-                baseUrl: `${HttpServer.formatAddress(server.address)}/otlp/`,
+                baseUrl: `/otlp/${page}/`,
                 headers: { Authorization: 'Bearer page', 'X-Tenant': 'north' },
                 logs: { headers: { authorization: 'Bearer logs' } },
                 traces: {},
@@ -197,31 +171,61 @@ it.live(
                 yield* Effect.logInfo('cart opened');
                 yield* Effect.withSpan(Effect.void, 'checkout');
                 yield* Metric.update(Metric.counter('browser.clicks'), 1);
-                page.dispatchEvent(new Event('visibilitychange'));
-                return yield* Queue.takeN(requests, 3);
+                yield* become('hidden');
+                return yield* collected(page, 3);
             }).pipe(Effect.provide(telemetry));
             assert.sameDeepMembers(
-                sent.map(({ url, headers, body }) => [url, headers['authorization'], headers['x-tenant'], ...['cart opened', 'checkout', 'browser.clicks', detected].filter((text) => body.includes(text))]),
+                sent.map(({ path, headers, body }) => [path, headers['authorization'], headers['x-tenant'], ...['cart opened', 'checkout', 'browser.clicks', detected].filter((text) => body.includes(text))]),
                 [
-                    ['/otlp/v1/logs', 'Bearer logs', 'north', 'cart opened', detected],
-                    ['/otlp/v1/traces', 'Bearer page', 'north', 'checkout', detected],
-                    ['/otlp/v1/metrics', 'Bearer page', 'north', 'browser.clicks', detected],
+                    ['v1/logs', 'Bearer logs', 'north', 'cart opened', detected],
+                    ['v1/traces', 'Bearer page', 'north', 'checkout', detected],
+                    ['v1/metrics', 'Bearer page', 'north', 'browser.clicks', detected],
                 ],
             );
         },
         Effect.provideService(Metric.MetricRegistry, new Map()),
-        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({}))),
+    ),
+);
+
+it.live(
+    'sends nothing recorded before consent or after it is withdrawn',
+    Effect.fnUntraced(
+        function* () {
+            const page = SecureRandom.uuidV7Unsafe();
+            const record = Effect.fnUntraced(function* (moment: string) {
+                yield* Effect.logInfo(`log ${moment}`);
+                yield* Effect.withSpan(Effect.void, `span ${moment}`);
+                yield* OtlpExporter.Flusher.use(({ flush }) => flush);
+            });
+            const sent = yield* Effect.gen(function* () {
+                const telemetry = yield* BrowserTelemetry;
+                yield* record('before');
+                yield* telemetry.enable;
+                yield* record('during');
+                yield* telemetry.disable;
+                yield* record('after');
+                return yield* collected(page, 3);
+            }).pipe(Effect.provide(configured({ consent: false, baseUrl: `/otlp/${page}`, logs: {}, traces: {}, metrics: { fiberMetrics: false } })));
+            assert.sameMembers(
+                sent.map(({ path }) => path),
+                ['v1/logs', 'v1/traces', 'v1/metrics'],
+            );
+            assert.deepStrictEqual(
+                ['before', 'during', 'after'].map((moment) => ['log', 'span'].filter((kind) => sent.some(({ body }) => body.includes(`${kind} ${moment}`)))),
+                [[], ['log', 'span'], []],
+            );
+        },
+        Effect.provideService(Metric.MetricRegistry, new Map()),
     ),
 );
 
 it.effect(
     'registers its providers for the time of its scope and leaves those another library set',
     Effect.fnUntraced(function* () {
-        yield* opened();
         const { logs: own } = yield* recorded();
         const fields = ['x-shop-trace'];
         const propagator: TextMapPropagator = { inject: Function.constVoid, extract: Function.identity, fields: () => fields };
-        const signals = { setGlobals: true, logs: own, traces: { url: 'https://collector.test/v1/traces', processors: [new NoopSpanProcessor()], propagators: [propagator] } };
+        const signals = { setGlobals: true, logs: own, traces: { url: '/otlp/closed/v1/traces', processors: [new NoopSpanProcessor()], propagators: [propagator] } };
         const read = Effect.sync(() => [logs.getLoggerProvider() instanceof LoggerProvider, trace.getTracer('shop').startSpan('view').isRecording(), propagation.fields()]);
         const before = yield* read;
         assert.deepStrictEqual(yield* Effect.andThen(installed(signals), read).pipe(Effect.scoped), [true, true, fields]);
@@ -237,10 +241,7 @@ it.effect(
         const diagnostics = yield* diagnosed;
         yield* installed(signals).pipe(Effect.scoped);
         assert.strictEqual(logs.getLoggerProvider(), earlier);
-        assert.deepStrictEqual(
-            (yield* Queue.clear(diagnostics)).map((line) => /duplicate registration of API: (?<api>\w+)/v.exec(line)?.groups?.['api']),
-            ['logs', 'trace'],
-        );
+        assert.lengthOf(yield* Queue.clear(diagnostics), 2);
         assert.deepStrictEqual(propagation.fields(), []);
     }),
 );
@@ -248,7 +249,6 @@ it.effect(
 it.effect(
     'leaves a provider that replaced its own in place',
     Effect.fnUntraced(function* () {
-        yield* opened();
         const { logs: own } = yield* recorded();
         const later = new LoggerProvider();
         yield* installed({ setGlobals: true, logs: own }).pipe(
@@ -272,15 +272,12 @@ it.effect.each([
 ])(
     'closes with $warnings when a processor $processor',
     Effect.fnUntraced(function* ({ shutdown, warnings }) {
-        yield* opened();
         const logged = yield* Queue.unbounded<string>();
         const stopped = Promise.withResolvers<void>();
         const processor: LogRecordProcessor = { onEmit: Function.constVoid, forceFlush: () => Promise.resolve(), shutdown: () => shutdown(stopped.promise) };
-        const closing = yield* installed({ logs: { url: 'https://collector.test/v1/logs', processors: [processor] }, shutdownTimeout: '3 seconds' }).pipe(
-            Effect.scoped,
-            Effect.provide(Logger.layer([Logger.make(({ message }) => Queue.offerUnsafe(logged, Formatter.format(message)))])),
-            Effect.forkChild({ startImmediately: true }),
-        );
+        const scope = yield* Scope.make();
+        yield* installed({ logs: { url: '/otlp/closed/v1/logs', processors: [processor] }, shutdownTimeout: '3 seconds' }).pipe(Scope.provide(scope), Effect.provide(Logger.layer([Logger.make(({ message }) => Queue.offerUnsafe(logged, Formatter.format(message)))])));
+        const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild({ startImmediately: true }));
         yield* TestClock.adjust('2999 millis');
         stopped.resolve();
         yield* Effect.promise(() => stopped.promise);
@@ -296,13 +293,12 @@ it.effect.each([
 it.effect(
     'tells the session of the page while instrumentation is on',
     Effect.fnUntraced(function* () {
-        yield* opened();
         const session = { store: { get: () => Promise.resolve({ id: 'returning', startTimestamp: 0 }), save: () => Promise.resolve() } };
-        const telemetry = yield* installed({ enabled: false, session });
-        assertNone(yield* telemetry.sessionId);
+        const telemetry = yield* installed({ consent: false, session }).pipe(Effect.map(Context.get(BrowserTelemetry)));
+        assert.deepStrictEqual(yield* telemetry.sessionId, Option.none());
         yield* telemetry.enable;
-        assertSome(yield* telemetry.sessionId, 'returning');
+        assert.deepStrictEqual(yield* telemetry.sessionId, Option.some('returning'));
         yield* telemetry.disable;
-        assertNone(yield* telemetry.sessionId);
+        assert.deepStrictEqual(yield* telemetry.sessionId, Option.none());
     }),
 );

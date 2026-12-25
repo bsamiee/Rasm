@@ -1,7 +1,7 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, MESSAGING_OPERATION_TYPE_VALUE_SEND, METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_SENT_MESSAGES } from '@opentelemetry/semantic-conventions/incubating';
 import { HttpBinding } from '@rasm/cloudevents/bindings/http';
 import { Egress } from '@rasm/http/policy/egress';
-import { Operation } from '@rasm/telemetry/metrics/operation';
+import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { type Array, Cause, Context, Duration, Effect, Metric, Option, Predicate, type Record, type Result, Schedule, Schema, type Types } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
@@ -56,10 +56,12 @@ const Preflight = Schema.Struct({ ...Overrides.fields, origin: Schema.optional(H
 const Broadcast = Schema.Struct({ concurrency: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.withDecodingDefault(Effect.succeed(8))) });
 
 class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never, RLoad = never, ESign = never, ERetry = never, RRetry = never, EBreaker = never> {
-    static readonly metrics = Operation.make(
-        { duration: Operation.duration(METRIC_MESSAGING_CLIENT_OPERATION_DURATION, { min: '5 millis', max: '10 seconds' }), count: Metric.counter(METRIC_MESSAGING_CLIENT_SENT_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }) },
-        { attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_SEND } },
-    );
+    static readonly metrics = new OperationMetrics({
+        name: METRIC_MESSAGING_CLIENT_OPERATION_DURATION,
+        boundaries: { min: '5 millis', max: '10 seconds' },
+        count: Metric.counter(METRIC_MESSAGING_CLIENT_SENT_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }),
+        attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_SEND },
+    });
 
     static make<KeyInput, ELoad, RLoad, ESign, Payload extends Schema.Top, B = never, ERetry = never, RRetry = never, Breaker extends CircuitBreaker.CircuitBreaker | undefined = undefined>(
         options: SenderOptions<KeyInput, ELoad, RLoad, ESign, Payload, B, ERetry, RRetry, Breaker>,

@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { OtlpTelemetry } from '@rasm/telemetry/otlp';
+import { Telemetry } from '@rasm/telemetry/telemetry';
 import { ConfigProvider, Effect, Layer, Metric, Queue } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 
@@ -24,7 +24,7 @@ it.effect.each([
         yield* Effect.logWarning('disk full').pipe(
             Effect.andThen(Metric.update(Metric.counter('jobs.completed'), 1)),
             Effect.withSpan('job'),
-            Effect.provide(OtlpTelemetry.layer({ sinks: [], resource: { serviceName: 'sender' } }).pipe(Layer.provide([Layer.succeed(HttpClient.HttpClient, collector), ConfigProvider.layer(ConfigProvider.fromEnv({ env }))]))),
+            Effect.provide(Telemetry.layer({ loggers: [], resource: { serviceName: 'sender' } }).pipe(Layer.provide([Layer.succeed(HttpClient.HttpClient, collector), ConfigProvider.layer(ConfigProvider.fromEnv({ env }))]))),
             Effect.provideService(Metric.MetricRegistry, new Map()),
         );
         const sent = yield* Queue.clear(requests);
@@ -39,7 +39,7 @@ it.effect(
             const collector = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response())));
             const environment = ConfigProvider.fromEnv({ env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test', OTEL_BLRP_MAX_QUEUE_SIZE: '2', OTEL_BSP_MAX_QUEUE_SIZE: '3' } });
             yield* Effect.all([Effect.replicateEffect(Effect.logWarning('disk full'), 5), Effect.replicateEffect(Effect.withSpan(Effect.void, 'job'), 7)]).pipe(
-                Effect.provide(OtlpTelemetry.layer({ sinks: [], resource: { serviceName: 'sender' } }).pipe(Layer.provide([Layer.succeed(HttpClient.HttpClient, collector), ConfigProvider.layer(environment)]))),
+                Effect.provide(Telemetry.layer({ loggers: [], resource: { serviceName: 'sender' } }).pipe(Layer.provide([Layer.succeed(HttpClient.HttpClient, collector), ConfigProvider.layer(environment)]))),
             );
             assert.deepStrictEqual(
                 (yield* Metric.snapshot).filter(({ id }) => id === 'telemetry.dropped').map(({ state }) => state),

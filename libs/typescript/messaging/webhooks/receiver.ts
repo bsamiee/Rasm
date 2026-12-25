@@ -3,7 +3,7 @@ import { HttpBinding } from '@rasm/cloudevents/bindings/http';
 import { HttpError } from '@rasm/http/errors';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { Egress } from '@rasm/http/policy/egress';
-import { Operation } from '@rasm/telemetry/metrics/operation';
+import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Array, type Duration, Effect, Function, type Layer, Metric, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, Url } from 'effect/http';
@@ -57,10 +57,12 @@ const AbuseProtection = Schema.Struct({
 });
 
 class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
-    static readonly metrics = Operation.make(
-        { duration: Operation.duration(METRIC_MESSAGING_PROCESS_DURATION, { min: '5 millis', max: '10 seconds' }), count: Metric.counter(METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }) },
-        { attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_RECEIVE } },
-    );
+    static readonly metrics = new OperationMetrics({
+        name: METRIC_MESSAGING_PROCESS_DURATION,
+        boundaries: { min: '5 millis', max: '10 seconds' },
+        count: Metric.counter(METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }),
+        attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_RECEIVE },
+    });
 
     static make<P extends Protocol, Payload extends Schema.Top, ESec = never, RSec = never, A extends AbuseProtectionOptions | undefined = undefined>(
         options: ReceiverOptions<A> & { readonly endpoint: Endpoint<P, Payload> } & StatedSecrets<Keys<P>, ESec, RSec>,
