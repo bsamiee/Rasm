@@ -332,6 +332,17 @@ struct EditableCellTests {
         #expect(writes == [])
     }
 
+    @MainActor @Test func aValueItsOwnerRoundsIsTaken() {
+        var held: Float = 5
+        var edit = CellEdit<Double>()
+        let shown = FloatingPointFormatStyle<Double>(locale: Locale(identifier: "en_US"))
+        edit.type("0.1", over: 5, shown: "5")
+        edit.commit(to: Binding(get: { Double(held) }, set: { held = Float($0) }), as: shown, rule: nil)
+        #expect(held == 0.1)
+        #expect(edit.text == nil)
+        #expect(!edit.validation.isInvalid)
+    }
+
     @MainActor @Test func aValueItsOwnerRefusesStaysInTheCell() {
         var edit = CellEdit<Int>()
         edit.type("12", over: 5, shown: "5")

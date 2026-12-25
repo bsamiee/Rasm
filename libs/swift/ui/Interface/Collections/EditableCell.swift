@@ -18,7 +18,8 @@ struct CellEdit<Value: Equatable>: Equatable {
         case (_, let checked)?? where checked.isInvalid: validation = checked
         case (let parsed, let checked)?? where [origin, parsed].contains(current):
             value.wrappedValue = parsed
-            self = value.wrappedValue == parsed ? Self(validation: checked) : Self(text: text, validation: refused, origin: origin)
+            let stored = value.wrappedValue
+            self = stored == parsed || format.format(stored) == format.format(parsed) ? Self(validation: checked) : Self(text: text, validation: refused, origin: origin)
         case .some(.some): (origin, validation) = (current, .invalid(Text("This changed to \(format.format(current)) while you typed. Press Return to replace it.", bundle: .module)))
         case .some(nil): validation = refused
         case nil: ()
