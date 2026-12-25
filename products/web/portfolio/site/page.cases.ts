@@ -44,7 +44,7 @@ const studio = {
 
 const decodeDocument = Schema.decodeSync(Portfolio.Document);
 
-const at = (address: string, published: Component.Props<typeof SitePage>['published'], session: Component.Props<typeof SitePage>['session'] = 'signedOut') => ({
+const createCase = (address: string, published: Component.Props<typeof SitePage>['published'], session: Component.Props<typeof SitePage>['session'] = 'signedOut') => ({
     props: { origin: 'https://studio.example', published, route: Option.getOrThrow(SiteRoute.parse(address)), session },
     layer: Layer.merge(AtomRegistry.layer, Router.memory({ routes: SiteRoute, url: address })),
 });
@@ -52,14 +52,14 @@ const at = (address: string, published: Component.Props<typeof SitePage>['publis
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SitePageCases = Case.make(SitePage, {
-    visitor: at('/', studio),
-    signedIn: at('/', studio, 'signedIn'),
-    project: at(SiteRoute.Work.href({ search: { project: joints } }), studio),
-    unpublishedProject: at(SiteRoute.Work.href({ search: { project: Portfolio.Entry.fields.id.make('b7c8d9e0-f1a2-4b3c-8d4e-5f6a7b8c9d0e') } }), studio),
-    unknownAddress: at('/works/harbour', studio),
-    empty: at('/', { assets: {}, portfolio: Portfolio.make({}) }),
-    storedBlanks: at('/', decodeDocument({ assets: {}, portfolio: { name: '', introduction: '   ', entries: [{ id: library, kind: 'project', title: '', year: ' 2025 ', location: '', description: '', role: '', credits: 'Structure by Rasm Engineering  ' }] } })),
-    storedPlacements: at(
+    visitor: createCase('/', studio),
+    signedIn: createCase('/', studio, 'signedIn'),
+    project: createCase(SiteRoute.Work.href({ search: { project: joints } }), studio),
+    unpublishedProject: createCase(SiteRoute.Work.href({ search: { project: Portfolio.Entry.fields.id.make('b7c8d9e0-f1a2-4b3c-8d4e-5f6a7b8c9d0e') } }), studio),
+    unknownAddress: createCase('/works/harbour', studio),
+    empty: createCase('/', { assets: {}, portfolio: Portfolio.make({}) }),
+    storedBlanks: createCase('/', decodeDocument({ assets: {}, portfolio: { name: '', introduction: '   ', entries: [{ id: library, kind: 'project', title: '', year: ' 2025 ', location: '', description: '', role: '', credits: 'Structure by Rasm Engineering  ' }] } })),
+    storedPlacements: createCase(
         '/',
         decodeDocument({
             assets: { [drawing.id]: drawing, [set.id]: set, [film.id]: film },
@@ -87,11 +87,11 @@ const SitePageCases = Case.make(SitePage, {
             },
         }),
     ),
-    carouselControls: at('/', {
+    carouselControls: createCase('/', {
         assets: { [missingCover.id]: missingCover },
         portfolio: Portfolio.make({ name: 'Studio Rasm', entries: [Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', compositions: sheets.map((id) => ({ id, scale: 'full', align: 'center', items: [{ kind: 'image', asset: missingCover, role: 'drawing' }] })) })] }),
     }),
-    unavailableCover: at('/', { assets: { [missingCover.id]: missingCover }, portfolio: Portfolio.make({ name: 'Studio Rasm', entries: [Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', cover: { kind: 'image', asset: missingCover, role: 'drawing' } })] }) }),
+    unavailableCover: createCase('/', { assets: { [missingCover.id]: missingCover }, portfolio: Portfolio.make({ name: 'Studio Rasm', entries: [Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', cover: { kind: 'image', asset: missingCover, role: 'drawing' } })] }) }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

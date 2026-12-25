@@ -52,39 +52,39 @@ const PlacementMedia = Object.assign(
         update: { FailedLoad: ($) => $.evolve({ failed: true }), ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1, failed: false }) },
         view: (h, model) => {
             const { placement, active, priority = false, presentation } = h.props;
-            const shown = presentations[presentation];
-            const load = active ? shown.priority : 'hidden';
-            const label = shown.decorative ? '' : Placement.describe(placement);
-            const alt = shown.decorative ? Alt.cases.Decorative.make({}) : Alt.cases.Described.make({ text: label });
+            const settings = presentations[presentation];
+            const load = active ? settings.priority : 'hidden';
+            const label = settings.decorative ? '' : Placement.describe(placement);
+            const alt = settings.decorative ? Alt.cases.Decorative.make({}) : Alt.cases.Described.make({ text: label });
             return model.failed
                 ? MediaStatus.failure(h, { asset: placement.asset, message: 'Video failed to play', onRetry: PlacementMediaMessage.ClickedRetry() })
                 : Match.value(placement).pipe(
                       Match.discriminatorsExhaustive('kind')({
                           pdf: ({ asset, page }) =>
                               LazyPdfSheet(h, {
-                                  key: `${asset.id}-${page.number}-${shown.whole}-${model.attempt}`,
-                                  props: { asset, page, expanded: shown.whole },
+                                  key: `${asset.id}-${page.number}-${settings.whole}-${model.attempt}`,
+                                  props: { asset, page, expanded: settings.whole },
                                   fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset, message: 'PDF viewer failed to load', onRetry: PlacementMediaMessage.ClickedRetry(), attempt: model.attempt }) : MediaStatus.loading(h)),
                               }),
                           video: ({ poster, asset }) =>
-                              shown.still && poster !== undefined
+                              settings.still && poster !== undefined
                                   ? Picture(h, { key: poster.id, props: { ...pictured(poster), alt, sizes: '100vw', priority: 'deferred' } })
                                   : h.video
                                         .key(`${model.attempt}`)
                                         .attrs({
-                                            ...(shown.decorative ? { 'aria-hidden': 'true' } : { 'aria-label': label }),
-                                            controls: shown.still ? undefined : '',
+                                            ...(settings.decorative ? { 'aria-hidden': 'true' } : { 'aria-label': label }),
+                                            controls: settings.still ? undefined : '',
                                             height: `${asset.height}`,
                                             playsinline: '',
                                             poster: poster && Asset.href(poster),
-                                            preload: active || shown.still || priority || shown.expands ? 'metadata' : 'none',
+                                            preload: active || settings.still || priority || settings.expands ? 'metadata' : 'none',
                                             src: Asset.href(asset),
                                             width: `${asset.width}`,
                                         })
                                         .style({ backgroundImage: asset.placeholder && `url("${asset.placeholder.dataUrl()}")`, backgroundSize: 'cover' })
                                         .on('error', PlacementMediaMessage.FailedLoad())
                                         .onMount(PauseInactive({ active })),
-                          image: (image) => Picture(h, { key: image.asset.id, props: { ...pictured(image.asset), ...(shown.whole && { sources: [] }), ...readFocalPoint(image), alt, sizes: '100vw', priority: priority ? 'critical' : load } }),
+                          image: (image) => Picture(h, { key: image.asset.id, props: { ...pictured(image.asset), ...(settings.whole && { sources: [] }), ...readFocalPoint(image), alt, sizes: '100vw', priority: priority ? 'critical' : load } }),
                       }),
                   );
         },

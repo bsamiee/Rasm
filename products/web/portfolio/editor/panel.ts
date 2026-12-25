@@ -305,7 +305,7 @@ const Panel = Html.component({ name: 'EditorPanel', props: EditorProps, model: E
         ConfirmedDeleteAsset: ($, { id }) => ($.model.busy === null ? $.evolve({ busy: 'deleting' as const, deleteError: null }).run(Command.map(EditorState.DeleteAsset.make({ id }), (outcome) => EditorMessage.CompletedDeleteAsset({ outcome }))) : $.model),
         CompletedDeleteAsset: ($, { outcome }) =>
             EditorState.DeleteAssetOutcome.match(outcome, {
-                Deleted: ({ id }) => $.set(editDraft($.model, Struct.evolve({ assets: Record.remove(id) }))).evolve({ busy: null, deleteError: null, selectedAssetId: (chosen) => (chosen === id ? null : chosen) }),
+                Deleted: ({ id }) => $.set(editDraft($.model, Struct.evolve({ assets: Record.remove(id) }))).evolve({ busy: null, deleteError: null, selectedAssetId: (selectedId) => (selectedId === id ? null : selectedId) }),
                 Failed: ({ error }) => $.evolve({ busy: null, deleteError: error }).run(loadIncompleteUploadsCommand()),
             }),
         RefreshedIncompleteUploads: ($) => $.evolve({ incompleteUploads: EditorState.RecoveryLoad.Loading() }).run(loadIncompleteUploadsCommand()),
@@ -396,12 +396,12 @@ const Panel = Html.component({ name: 'EditorPanel', props: EditorProps, model: E
             const composition = third === 'compositions' && Predicate.isNumber(fourth);
             const fallback = third === 'title' ? focusTitle : focusControl(HeadingRef);
             return UndefinedOr.match(first === 'entries' && Predicate.isNumber(second) ? snapshot.entries[second] : undefined, {
-                onDefined: (found) =>
+                onDefined: (entry) =>
                     $.evolve({
                         tab: 'entries' as const,
-                        entriesPage: EditorState.EntriesPage.cases.Entry.make({ entryId: found.id, compositionId: composition ? (found.compositions[fourth]?.id ?? null) : null }),
+                        entriesPage: EditorState.EntriesPage.cases.Entry.make({ entryId: entry.id, compositionId: composition ? (entry.compositions[fourth]?.id ?? null) : null }),
                         entryDetailsOpen: (open) => open || third === 'title',
-                        uploadDestination: EditorState.UploadDestination.cases.Entry.make({ id: found.id }),
+                        uploadDestination: EditorState.UploadDestination.cases.Entry.make({ id: entry.id }),
                     }).run(composition ? focusControl(ComposingRef) : fallback),
                 onUndefined: () =>
                     first === 'entries'

@@ -56,8 +56,8 @@ const Placement = Object.assign(placements, {
     describe: (placement: typeof placements.Type) => placement.alt ?? title(placement),
     descriptionLabel: ({ kind }: typeof placements.Type) => (kind === 'video' ? 'Description or transcript' : 'Detailed description'),
     focalPointRange,
-    fromAsset: (placed: typeof Asset.Type) =>
-        Asset.match(placed, {
+    fromAsset: (file: typeof Asset.Type) =>
+        Asset.match(file, {
             image: (asset): Array.NonEmptyReadonlyArray<typeof placements.Type> => [{ kind: 'image', asset, role: 'drawing' }],
             video: (asset): Array.NonEmptyReadonlyArray<typeof placements.Type> => [{ kind: 'video', asset }],
             pdf: (asset): Array.NonEmptyReadonlyArray<typeof placements.Type> => Array.map(Asset.sheets(asset), (page) => ({ kind: 'pdf', asset, page })),

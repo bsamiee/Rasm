@@ -67,7 +67,7 @@ const PlacementFigure = Html.component({ name: 'PlacementFigure', props: Placeme
         const viewed = expands && placement.kind !== 'video' ? placement : undefined;
         const open = model.viewer === 'open';
         const popupId = `d${h.id('viewer')}`;
-        const media = (shown: typeof PlacementMedia.Presentation.Type) => PlacementMedia(h, { key: `${shown}-${placement.asset.id}`, props: { active: true, placement, presentation: shown } });
+        const drawMedia = (mediaPresentation: typeof PlacementMedia.Presentation.Type) => PlacementMedia(h, { key: `${mediaPresentation}-${placement.asset.id}`, props: { active: true, placement, presentation: mediaPresentation } });
         const description = placement.description === undefined ? undefined : h.details.class('media-description', 'hint').children(h.summary(Placement.descriptionLabel(placement)), h.p.attr('data-scroll', '').children(placement.description));
         const sheet =
             placement.kind === 'pdf'
@@ -109,7 +109,7 @@ const PlacementFigure = Html.component({ name: 'PlacementFigure', props: Placeme
                     onOpen: () => PlacementFigureMessage.RequestedClose(),
                     children: () =>
                         viewed.kind === 'pdf'
-                            ? h.div.class('viewer').attr('data-stack', '2xs').style(transition(open)).children(media('expanded'))
+                            ? h.div.class('viewer').attr('data-stack', '2xs').style(transition(open)).children(drawMedia('expanded'))
                             : h.div
                                   .class('viewer')
                                   .attr('data-stack', '2xs')
@@ -117,11 +117,11 @@ const PlacementFigure = Html.component({ name: 'PlacementFigure', props: Placeme
                                       LazyImageViewer(h, {
                                           key: `viewer-${viewed.asset.id}-${model.attempt}`,
                                           props: { asset: viewed.asset },
-                                          slots: { content: h.div.attr('data-center', '').style(transition(open)).children(media('expanded')) },
+                                          slots: { content: h.div.attr('data-center', '').style(transition(open)).children(drawMedia('expanded')) },
                                           fallback: (result) =>
                                               result._tag === 'Failure'
                                                   ? MediaStatus.failure(h, { asset: viewed.asset, message: 'Viewer failed to load', attempt: model.attempt, onRetry: PlacementFigureMessage.ClickedRetry() })
-                                                  : h.div.class('viewer-stage').attr('data-center', '').style(transition(open)).children(media('preview')),
+                                                  : h.div.class('viewer-stage').attr('data-center', '').style(transition(open)).children(drawMedia('preview')),
                                       }),
                                       description,
                                   ),

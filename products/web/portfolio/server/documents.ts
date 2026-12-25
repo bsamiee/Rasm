@@ -98,10 +98,10 @@ const Documents = Layer.merge(
     ),
     htmlRoutes(
         SiteRoute,
-        Effect.fn('Documents.page')(function* (route, stated) {
+        Effect.fn('Documents.page')(function* (route, response) {
             const [{ data }, session, request] = yield* Effect.all([readDocument('published'), Identity.session, HttpServerRequest.HttpServerRequest], { concurrency: 'unbounded' });
             const { origin } = yield* Effect.fromOption(HttpServerRequest.toURL(request), () => HttpApiError.BadRequest.make());
-            const status = SiteRoute.match(route, { Work: ({ search: { project } }) => (project === undefined || data.portfolio.entries.some(({ id }) => id === project) ? stated.status : HttpStatus.fromLiteral('NotFound')), NotFound: () => stated.status });
+            const status = SiteRoute.match(route, { Work: ({ search: { project } }) => (project === undefined || data.portfolio.entries.some(({ id }) => id === project) ? response.status : HttpStatus.fromLiteral('NotFound')), NotFound: () => response.status });
             const contentSecurityPolicy = import.meta.env.PROD && session === 'allowed' ? ContentSecurityPolicy.merge(SITE_CSP, { 'connect-src': [(yield* ObjectStorage.use(({ endpoint }) => endpoint)).origin] }) : SITE_CSP;
             return yield* HtmlRenderer.render(SitePage, { origin, published: data, route, session }, { status, ...(import.meta.env.PROD && { responses: ResponsePolicy.make({ contentSecurityPolicy }) }) }).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [Preference.initial(request)] })));
         }, orServiceUnavailable),

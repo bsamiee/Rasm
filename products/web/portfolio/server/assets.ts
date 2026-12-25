@@ -41,7 +41,7 @@ const modify = <A, E, R>(id: typeof Asset.Id.Type, decide: (body: Body) => Effec
                     ? Effect.succeedSome(answer)
                     : next.pipe(
                           Option.match({ onNone: () => assets.delete({ id, revision }), onSome: (changed) => assets.update({ id, revision }, { body: changed, revision: revision + 1 }) }),
-                          Effect.map((written) => Option.as(Array.head(written), answer)),
+                          Effect.map((rows) => Option.as(Array.head(rows), answer)),
                       ),
             ),
         ),
@@ -58,9 +58,9 @@ const inspect = (body: Body, objects: Body['uploads'][number]['objects']) =>
         Effect.forEach(
             objects,
             (object) =>
-                Effect.map(storage.head(object.key), (held) => {
+                Effect.map(storage.head(object.key), (storedObject) => {
                     const expected = filesOf(body).find(({ width }) => width === object.width);
-                    return { ...object, state: Option.match(held, { onNone: () => 'Missing' as const, onSome: ({ size, contentType }) => (Equal.equals({ size, mime: contentType }, { size: expected?.size, mime: expected?.mime }) ? ('Held' as const) : ('Mismatch' as const)) }) };
+                    return { ...object, state: Option.match(storedObject, { onNone: () => 'Missing' as const, onSome: ({ size, contentType }) => (Equal.equals({ size, mime: contentType }, { size: expected?.size, mime: expected?.mime }) ? ('Held' as const) : ('Mismatch' as const)) }) };
                 }),
             { concurrency: 'unbounded' },
         ),
@@ -115,14 +115,14 @@ const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
                     Effect.fnUntraced(function* (body) {
                         const { uploads, objectKey, removing = false, ...stored } = body;
                         yield* removing || !Equal.equals(withoutPreview(stored), withoutPreview(file)) ? HttpApiError.Conflict.make() : Effect.void;
-                        const opened = Array.findLast(uploads, ({ id: held, discard }) => (objectKey === undefined ? !discard : held === objectKey));
+                        const opened = Array.findLast(uploads, ({ id: attemptId, discard }) => (objectKey === undefined ? !discard : attemptId === objectKey));
                         const described = objectKey === undefined ? { ...body, ...file } : body;
                         const inspected = yield* inspect(described, objectKey === undefined ? Option.toArray(opened).flatMap(Struct.get('objects')) : []);
                         return Option.match(
                             Option.filter(opened, () => inspected.every(({ state }) => state !== 'Mismatch')),
                             {
                                 onNone: () => [{ attempt, objects }, Option.some({ ...described, uploads: [...uploads.map((upload) => ({ ...upload, discard: true })), { id: attempt, discard: false, objects }] })] as const,
-                                onSome: ({ id: held }) => [{ attempt: held, objects: inspected.filter(({ state }) => state === 'Missing') }, Option.some(described)] as const,
+                                onSome: ({ id: attemptId }) => [{ attempt: attemptId, objects: inspected.filter(({ state }) => state === 'Missing') }, Option.some(described)] as const,
                             },
                         );
                     }),
@@ -161,8 +161,8 @@ const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
             ),
         discard: ({ params: { id } }) => release(id).pipe(orServiceUnavailable),
         delete: Effect.fn('Assets.delete')(function* ({ params: { id } }) {
-            const [marked, held] = yield* Effect.all([markRemoving(id), assets.exists({ id })]);
-            yield* held && Option.isNone(marked) ? HttpApiError.Conflict.make() : release(id);
+            const [marked, isStored] = yield* Effect.all([markRemoving(id), assets.exists({ id })]);
+            yield* isStored && Option.isNone(marked) ? HttpApiError.Conflict.make() : release(id);
         }, orServiceUnavailable),
         read: Effect.fn('Assets.read')(
             function* ({ params: { id, width } }) {
