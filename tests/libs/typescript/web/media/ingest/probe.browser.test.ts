@@ -7,7 +7,6 @@ import { BufferTarget, CanvasSource, Output, Quality, WebMOutputFormat } from 'm
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const IMAGE_HEADER_END = 33;
 const options = { ladder: Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 32, maximum: 64 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/jpeg' }] }), concurrency: 1, buckets: 1 } as const;
 
 const solid = Effect.fnUntraced(function* (width: number, height: number, fill: string) {
@@ -54,20 +53,6 @@ it.effect(
     }),
 );
 
-it.effect.each([
-    { profile: 'no color chunk', chunk: [], dynamicRange: { _tag: 'Standard' } },
-    { profile: 'a BT.2100 PQ color chunk', chunk: [0, 0, 0, 4, ...new TextEncoder().encode('cICP'), 9, 16, 0, 1, 77, 35, 35, 254], dynamicRange: { _tag: 'High', transfer: 'pq' } },
-] as const)(
-    'reads $dynamicRange._tag dynamic range from a PNG with $profile',
-    Effect.fnUntraced(function* ({ chunk, dynamicRange }) {
-        const { canvas } = yield* solid(8, 4, 'red');
-        const png = yield* Effect.promise(() => canvas.convertToBlob());
-        const { asset } = yield* probeImage([png.slice(0, IMAGE_HEADER_END), Uint8Array.from(chunk), png.slice(IMAGE_HEADER_END)]);
-
-        assert.deepStrictEqual(asset.dynamicRange, dynamicRange);
-    }),
-);
-
 it.effect(
     'measures a video and encodes posters of its middle frame',
     Effect.fnUntraced(function* () {
@@ -99,7 +84,7 @@ it.effect(
         surface.drawImage(bitmap, 0, 0);
         const [red = 0, green = 255, blue = 255] = surface.getImageData(32, 24, 1, 1).data;
 
-        assert.deepStrictEqual([video.width, video.height, Duration.toMillis(video.duration), video.codecs, video.dynamicRange], [64, 48, 1000, ['vp8'], { _tag: 'Standard' }]);
+        assert.deepStrictEqual([video.width, video.height, Duration.toMillis(video.duration), video.type, video.dynamicRange], [64, 48, 1000, 'video/webm; codecs="vp8"', { _tag: 'Standard' }]);
         assert.deepStrictEqual(
             video.poster.map(({ width, height }) => [width, height]),
             [

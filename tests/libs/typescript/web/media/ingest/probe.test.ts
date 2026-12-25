@@ -15,7 +15,7 @@ it.effect.each([
     { signal: 'signed PCM frames, scaled to the loudest', samples: [0, 8192, -32_768, 0, 16_384, -8192, 0, 0], peaks: [64, 255, 128, 0] },
     { signal: 'silence', samples: [0, 0, 0, 0, 0, 0, 0, 0], peaks: [0, 0, 0, 0] },
 ])(
-    'measures duration, codec and bucket peaks of $signal',
+    'measures duration, type and bucket peaks of $signal',
     Effect.fnUntraced(function* ({ samples, peaks }) {
         const pcm = Int16Array.from(samples);
         const { asset, encoded } = yield* probe(
@@ -24,7 +24,7 @@ it.effect.each([
         );
         const audio = yield* Effect.fromOption(Option.liftPredicate(asset, MediaAsset.guards.audio));
 
-        expect([Duration.toMillis(audio.duration), audio.codecs, [...audio.peaks], encoded]).toStrictEqual([1, ['pcm-s16'], peaks, []]);
+        expect([Duration.toMillis(audio.duration), audio.type, [...audio.peaks], encoded]).toStrictEqual([1, 'audio/wav', peaks, []]);
     }),
 );
 

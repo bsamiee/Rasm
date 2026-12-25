@@ -1,6 +1,6 @@
 import { Color } from '@rasm/color/color';
 import { Raster } from '@rasm/color/image/raster';
-import { Array, ByteSize, Duration, Effect, Function, Match, Number, Option, Predicate, Record, Result, Schema, Stream, Struct, type Types } from 'effect';
+import { Array, ByteSize, Duration, Effect, Match, Number, Option, Predicate, Record, Result, Schema, Stream, Struct, type Types } from 'effect';
 import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, Input, type InputTrack } from 'mediabunny';
 import { rgbaToThumbHash } from 'thumbhash';
 import { MediaAsset } from '#/asset';
@@ -83,17 +83,7 @@ const timedTrack = Effect.fnUntraced(function* <T extends InputTrack>(file: File
                 read(() => input.computeDuration()),
                 Duration.seconds,
             ),
-            codecs: read(() => input.getTracks()).pipe(
-                Effect.flatMap((tracks) =>
-                    Effect.filterMapEffect(tracks, (each) =>
-                        Effect.map(
-                            read(() => each.getCodecParameterString()),
-                            Result.fromNullishOr(Function.constVoid),
-                        ),
-                    ),
-                ),
-                Effect.map(Array.dedupe),
-            ),
+            type: read(() => input.getMimeType()),
         },
         { concurrency: 'unbounded' },
     );
@@ -113,9 +103,9 @@ const probeByType = Match.type<string>().pipe(
                             source: Encoder.decode(file, file.name),
                             dynamicRange: Effect.gen(function* () {
                                 const decoder = yield* Effect.acquireRelease(Effect.try({ try: () => new ImageDecoder({ data: file.stream(), type: mime }), catch: unreadable }), (opened) => Effect.sync(() => opened.close()));
-                                const { image } = yield* Effect.acquireRelease(
-                                    read(() => decoder.decode()),
-                                    ({ image: frame }) => Effect.sync(() => frame.close()),
+                                const [{ image }] = yield* Effect.acquireRelease(
+                                    read(() => Promise.all([decoder.decode(), decoder.tracks.ready, decoder.completed])),
+                                    ([{ image: frame }]) => Effect.sync(() => frame.close()),
                                 );
                                 return ranged(image.colorSpace);
                             }).pipe(Effect.scoped, Effect.when(Predicate.hasProperty(globalThis, 'ImageDecoder') ? read(() => ImageDecoder.isTypeSupported(mime)) : Effect.succeed(false))),

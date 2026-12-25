@@ -48,6 +48,7 @@
         "../../tests/libs/typescript/typography/harfbuzz/subsetter.test.ts",
         "../../tests/libs/typescript/web/extension",
         "../../tests/libs/typescript/web/media/ingest/wasm-encoders.test.ts",
+        "../../tests/libs/typescript/web/media/sample-media.ts",
         "../../tests/libs/typescript/web/media/view/model-viewer.test.ts",
         "../../tests/libs/typescript/web/ui/form/field.test.ts",
         "../../tests/products/apps/chrome",

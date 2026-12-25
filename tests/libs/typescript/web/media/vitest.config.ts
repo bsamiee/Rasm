@@ -4,4 +4,4 @@ import { defaultClientConditions } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default vitestConfig(import.meta.dirname, { browser: { engines: ['chromium'], plugins: [ingest], resolve: { conditions: defaultClientConditions.map((condition) => (condition === 'development|production' ? 'production' : condition)) } } });
+export default vitestConfig(import.meta.dirname, { browser: { plugins: [ingest], resolve: { conditions: defaultClientConditions.map((condition) => (condition === 'development|production' ? 'production' : condition)) } } });

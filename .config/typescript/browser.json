@@ -11,6 +11,7 @@
         "../../libs/typescript/web/motion",
         "../../libs/typescript/web/ui",
         "../../products/web",
+        "../../tests/libs/typescript/web/media/sample-media.ts",
         "../../tests/support/typescript/bench/workload.ts",
         "../../tests/support/typescript/testing/web/accessibility.ts",
         "../../tests/support/typescript/testing/web/animations-of.ts",

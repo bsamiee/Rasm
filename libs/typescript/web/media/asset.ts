@@ -11,7 +11,7 @@ const framed = { width: extent, height: extent };
 const dynamicRange = Schema.TaggedUnion({ Standard: {}, High: { transfer: Schema.Literals(['pq', 'hlg']) } });
 const pictured = { placeholder: Schema.optionalKey(Placeholder), color: Schema.optionalKey(Schema.NonEmptyString) };
 const described = { metadata: Schema.optionalKey(Metadata) };
-const timed = { duration: Schema.DurationFromMillis.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true })), codecs: Schema.Array(Schema.NonEmptyString) };
+const timed = { duration: Schema.DurationFromMillis.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true })), type: Schema.NonEmptyString };
 const renditions = Schema.Array(Rendition).check(Schema.makeFilter((items) => Array.dedupeWith(items, Equivalence.Struct({ mime: Equivalence.String, width: Equivalence.Number })).length === items.length, { expected: 'one rendition per format and width' }));
 
 const MediaAsset = Schema.Union([

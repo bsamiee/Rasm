@@ -393,6 +393,9 @@ catalogs:
     '@material-symbols/svg-400':
       specifier: 0.51.0
       version: 0.51.0
+    '@mediabunny/mp3-encoder':
+      specifier: 1.66.8
+      version: 1.66.8
     '@modelcontextprotocol/conformance':
       specifier: 0.2.0
       version: 0.2.0
@@ -6202,6 +6205,9 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)
+      '@mediabunny/mp3-encoder':
+        specifier: 'catalog:'
+        version: 1.66.8(mediabunny@1.66.8)
       '@napi-rs/canvas':
         specifier: 'catalog:'
         version: 1.2.1
@@ -9502,6 +9508,11 @@ packages:
 
   '@material-symbols/svg-400@0.51.0':
     resolution: {integrity: sha512-PYDkdBO+hmIkI+2+AKXdQChuF7r+s6YvjfOJG9HaNE8K6e2t6lYb5xjTt+iu8LwJQsc0oOBwKj0n97wgge/Uxg==}
+
+  '@mediabunny/mp3-encoder@1.66.8':
+    resolution: {integrity: sha512-tXxbuLebApXCMSiimv+1L0Qvrm8bvoEmlfSIRzMGsMeUDLp6bSJZGhf/T0Jcdzm/Z3iXY+qtkiRgSusHCQCbaA==}
+    peerDependencies:
+      mediabunny: ^1.0.0
 
   '@modelcontextprotocol/client@2.5.0':
     resolution: {integrity: sha512-timRBD/kfCcYsLoo8IVonaNJmMx5HHBe74gpdCqShZwykkW9XyhUXbvO6M6Fq1KYrs3bOnJ8VKw36hji8lSscQ==}
@@ -18513,6 +18524,10 @@ snapshots:
   '@logdna/tail-file@2.2.0': {}
 
   '@material-symbols/svg-400@0.51.0': {}
+
+  '@mediabunny/mp3-encoder@1.66.8(mediabunny@1.66.8)':
+    dependencies:
+      mediabunny: 1.66.8
 
   '@modelcontextprotocol/client@2.5.0':
     dependencies:

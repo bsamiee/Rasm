@@ -66,9 +66,8 @@ const AudioPlayer = Html.component({
                   ),
                   h.audio
                       .key(`${model.attempt}`)
-                      .attrs({ controls: '', preload: model.revealed ? 'metadata' : 'none', 'aria-label': label })
-                      .onMount(Listening())
-                      .children(h.source.attrs({ src, type: audio.codecs.length === 0 ? audio.mime : `${audio.mime}; codecs="${audio.codecs.join(', ')}"` })),
+                      .attrs({ src, controls: '', preload: model.revealed ? 'metadata' : 'none', 'aria-label': label })
+                      .onMount(Listening()),
               );
     },
 });

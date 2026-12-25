@@ -8,7 +8,7 @@ import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const props = { audio: MediaAsset.cases.audio.make({ mime: 'audio/wav', duration: Duration.seconds(4), codecs: ['pcm-s16'], peaks: Uint8Array.of(0, 255, 128, 0) }), src: '/narration.wav', label: 'Narration' };
+const props = { audio: MediaAsset.cases.audio.make({ mime: 'audio/wav', duration: Duration.seconds(4), type: 'audio/wav', peaks: Uint8Array.of(0, 255, 128, 0) }), src: '/narration.wav', label: 'Narration' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -16,8 +16,7 @@ it('names its native player and preloads metadata once revealed', () => {
     const shown = HtmlScene.start(AudioPlayer, props).current;
     const revealed = HtmlScene.start(AudioPlayer, props).given(Story.start(AudioPlayer, props).send({ _tag: 'Revealed' }).current.model).current;
 
-    expect([shown, revealed].map((scene) => scene.get(Locator.tag('audio')).attrs)).toMatchObject([{ controls: '', preload: 'none', 'aria-label': 'Narration' }, { preload: 'metadata' }]);
-    expect(shown.get(Locator.tag('source')).attrs).toMatchObject({ type: 'audio/wav; codecs="pcm-s16"' });
+    expect([shown, revealed].map((scene) => scene.get(Locator.tag('audio')).attrs)).toMatchObject([{ src: '/narration.wav', controls: '', preload: 'none', 'aria-label': 'Narration' }, { preload: 'metadata' }]);
 });
 
 it.each([

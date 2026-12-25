@@ -153,13 +153,10 @@ const VideoPlayer = Object.assign(
             const element = (attributes: Html.Attributes) =>
                 h.video
                     .key(`${model.attempt}`)
-                    .attrs({ width: `${video.width}`, height: `${video.height}`, playsinline: '', ...attributes })
+                    .attrs({ src: Source.match(source, { Progressive: ({ src }) => src, Hls: () => undefined }), width: `${video.width}`, height: `${video.height}`, playsinline: '', ...attributes })
                     .style({ '--media-color': video.color, '--media-placeholder': video.placeholder === undefined ? undefined : `url("${video.placeholder.dataUrl()}")` })
                     .onMount(Playing({ source, skin: Tree.guards.Pending(tree), active, playback, motion: model.motion }))
-                    .children(
-                        ...Source.match(source, { Progressive: ({ src }) => [h.source.attrs({ src, type: video.codecs.length === 0 ? video.mime : `${video.mime}; codecs="${video.codecs.join(', ')}"` })], Hls: () => [] }),
-                        ...tracks.map(({ kind, src, srclang, label }) => h.track.attrs({ kind, src, srclang, label })),
-                    );
+                    .children(tracks.map(({ kind, src, srclang, label }) => h.track.attrs({ kind, src, srclang, label })));
             const native = ({ label }: { readonly label: string }) => h.div.attr('data-video-player', 'native').children(element({ 'aria-label': label, controls: '', preload: preload('metadata'), poster: still }));
             return model.status === 'failed'
                 ? Load.failure(h, { kind: 'video', href: source.src, extent: video, locale: h.reads.locale })
