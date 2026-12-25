@@ -122,10 +122,10 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
         var phase = Phase.capturing
     }
 
-    let recordingDone = AsyncStream<Result<Void, AutomationError>>.makeStream(bufferingPolicy: .bufferingOldest(1))
+    let recordingDone = Deferred<Void, AutomationError>()
     let recordingStarted = Atomic(false)
     private let updates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    private let stopped = AsyncStream<AutomationError>.makeStream(bufferingPolicy: .bufferingOldest(1))
+    private let stopped = Deferred<AutomationError, Never>()
     private let state = Mutex(State())
     private let scope: StreamedWindowFrame.Scope
     private let anchor = (date: Date.now, time: CMClock.hostTimeClock.time)
@@ -168,14 +168,13 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
             case (_, let failure?):
                 held.phase = .ended(failure)
                 held.arrival = nil
-                stopped.continuation.yield(failure)
-                stopped.continuation.finish()
+                stopped.resolve(failure)
                 updates.continuation.finish()
             }
         }
     }
 
-    func waitForFailure() async -> AutomationError? { await stopped.stream.first { _ in true } }
+    func waitForFailure() async -> AutomationError? { await stopped.outcome()?.get() }
 
     // --- [STREAM]
 
@@ -232,16 +231,12 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
 
     func recordingOutputDidStartRecording(_: SCRecordingOutput) { recordingStarted.store(true, ordering: .releasing) }
 
-    func recordingOutputDidFinishRecording(_: SCRecordingOutput) {
-        recordingDone.continuation.yield(.success(()))
-        recordingDone.continuation.finish()
-    }
+    func recordingOutputDidFinishRecording(_: SCRecordingOutput) { recordingDone.resolve() }
 
     func recordingOutput(_: SCRecordingOutput, didFailWithError error: any Error) {
         let failure = AutomationError.foundation(error as NSError)
         finishFrames(failing: failure)
-        recordingDone.continuation.yield(.failure(failure))
-        recordingDone.continuation.finish()
+        recordingDone.resolve(with: .failure(failure))
     }
 }
 
@@ -532,7 +527,7 @@ extension SCStream {
                 recorded != nil && began
                 ? await { () async -> AutomationError? in
                     switch await Result(catching: { () async throws(AutomationError) in
-                        let done = await Task.withDeadline(in: bound) { await output.recordingDone.stream.first { _ in true } ?? .failure(.cancelled) }
+                        let done = await Task.withDeadline(in: bound) { await output.recordingDone.outcome() ?? .failure(.cancelled) }
                         try (done ?? .failure(expired)).get()
                     }) {
                     case .success: nil
