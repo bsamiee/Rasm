@@ -1,3 +1,4 @@
+internal import Accessibility
 internal import Color
 public import Foundation
 public import SwiftUI
@@ -14,8 +15,8 @@ public struct CommandPaletteConfiguration: Sendable {
     public var onFailure: (@MainActor @Sendable (any Error) -> Void)?
 
     public init(
-        shortcut: KeyboardShortcut? = KeyboardShortcut("p", modifiers: [.command, .shift]), placeholder: LocalizedStringResource? = nil, maxWidth: CGFloat? = nil, maxHeight: CGFloat? = nil,
-        recentLimit: Int = 12, recentStorageKey: String? = nil, onFailure: (@MainActor @Sendable (any Error) -> Void)? = nil
+        shortcut: KeyboardShortcut? = nil, placeholder: LocalizedStringResource? = nil, maxWidth: CGFloat? = nil, maxHeight: CGFloat? = nil, recentLimit: Int = 12, recentStorageKey: String? = nil,
+        onFailure: (@MainActor @Sendable (any Error) -> Void)? = nil
     ) {
         self.shortcut = shortcut
         self.placeholder = placeholder
@@ -105,14 +106,29 @@ struct CommandPaletteView: View {
     let onSelect: @MainActor (CommandID) -> Void
     let onDismiss: @MainActor () -> Void
 
-    @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
     @State private var query = ""
+
+    var body: some View {
+        CommandPaletteResults(
+            matches: center.inventory.results(query: query, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { command in command.id != .palette }, center: center,
+            configuration: configuration, query: $query, onSelect: onSelect
+        ).onExitCommand(perform: onDismiss)
+    }
+}
+
+private struct CommandPaletteResults: View {
+    let matches: [Command]
+    let center: CommandCenter
+    let configuration: CommandPaletteConfiguration
+    @Binding var query: String
+    let onSelect: @MainActor (CommandID) -> Void
+
+    @Environment(\.theme) private var theme
     @State private var highlightedID: CommandID?
     @FocusState private var searchFocused: Bool
 
     var body: some View {
-        let matches = center.inventory.results(query: query, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { command in command.id != .palette }
         let order = matches.compactMap { command in center.canSubmit(command.id) ? command.id : nil }
         let eligible = Set(order)
         let activeID = activeHighlight(in: order, eligible: eligible)
@@ -128,8 +144,7 @@ struct CommandPaletteView: View {
                     commandRow(command, isSelected: activeID == command.id, isHighlighted: isHighlighted)
                 }.fittedScrollHeight(maxHeight: fittedHeight).surface(.panel, in: theme.surfaceShape(.panel))
             }
-        }.onExitCommand(perform: onDismiss).onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) { highlightedID = activeHighlight(in: order, eligible: eligible) }
-            .padding(.top, theme.spacing.xxl)
+        }.onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) { highlightedID = activeHighlight(in: order, eligible: eligible) }.padding(.top, theme.spacing.xxl)
     }
 
     private func commandRow(_ command: Command, isSelected: Bool, isHighlighted: Bool) -> some View {
@@ -154,6 +169,9 @@ struct CommandPaletteView: View {
             offset in
             let next = RovingFocus.step(in: eligible, current: highlightedID, offset: offset)
             highlightedID = next ?? highlightedID
+            next.flatMap { id in eligible.firstIndex(of: id).flatMap { index in center.inventory[id].map { (index, $0.presentation.title) } } }.map { index, title in
+                AccessibilityNotification.Announcement(highlighting: title, at: index, of: eligible.count)
+            }?.post()
             return next != nil
         }
     }
@@ -162,5 +180,13 @@ struct CommandPaletteView: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues { @Entry public var commandPaletteConfiguration = CommandPaletteConfiguration() }
+
+extension AccessibilityNotification.Announcement {
+    init(highlighting title: LocalizedStringResource, at index: Int, of count: Int) {
+        var text = AttributedString(localized: "\(String(localized: title)), \(index + 1) of \(count)", bundle: .module)
+        text.accessibilitySpeechAnnouncementPriority = .high
+        self.init(text)
+    }
+}
 
 extension View { func commandPalette(using overlays: OverlayController, commands center: CommandCenter) -> some View { modifier(WindowCommandPalette(overlays: overlays, center: center)) } }
