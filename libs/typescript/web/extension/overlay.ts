@@ -84,7 +84,7 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
 
     style(css: string): void {
         const sheet = new CSSStyleSheet();
-        sheet.replaceSync(`@layer reset, tokens, base, components, motion; @layer reset { :host > [popover] { zoom: calc(1 / var(--page-zoom)); color-scheme: light dark; &[data-incognito] { color-scheme: dark; } &[inert] { opacity: 0; } } }${css}`);
+        sheet.replaceSync(`@layer reset { :host > [popover] { zoom: calc(1 / var(--page-zoom)); color-scheme: light dark; &[data-incognito] { color-scheme: dark; } &[inert] { opacity: 0; } } }${css}`);
         this.#root.adoptedStyleSheets = [sheet];
     }
 

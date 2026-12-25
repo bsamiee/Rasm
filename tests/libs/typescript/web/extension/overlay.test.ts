@@ -7,7 +7,7 @@ import { it } from '#/unpacked-extension';
 
 const OPTIONS = { tag: 'drawing-overlay', popover: 'div', mode: 'closed', css: '', zoom: 1.25 } as const;
 const SHARE = { ...OPTIONS, mode: 'open' } as const;
-const CSS = Record.map({ initial: 'dark', replacement: 'light' }, (scheme) => `@layer components { [popover] { color-scheme: ${scheme}; } }`);
+const CSS = Record.map({ initial: 'dark', replacement: 'light' }, (scheme) => `@layer reset, tokens, base, vendor, components, motion, app; @layer components { [popover] { color-scheme: ${scheme}; } } @layer vendor { [popover] { color-scheme: normal; } }`);
 
 const pressCenter = async (page: Page) => {
     const [x, y] = await page.evaluate(() => [innerWidth / 2, innerHeight / 2] as const);
@@ -135,7 +135,7 @@ it('refuses to reveal an overlay removed from its page', async ({ page }) => {
     expect(revealed).toBe(false);
 });
 
-it('lets styles of its caller win over its reset, and replaces them', async ({ page }) => {
+it('lets styles of its caller win over its reset in the order the caller gives their layers, and replaces them', async ({ page }) => {
     const schemes = await page.evaluate(
         ({ options, initial, replacement }) => {
             const { ExtensionOverlay, Option } = globalThis.window.modules;
