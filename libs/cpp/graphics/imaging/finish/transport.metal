@@ -22,9 +22,10 @@ constexpr constant uint transport_bin_limit = 1U << 10U;
     metal::texture3d<float> table [[texture(2)]],
     device metal::atomic_uint* const histogram [[buffer(0)]],
     constant Transport_parameters& record [[buffer(1)]],
-    const uint2 id [[thread_position_in_grid]]) {
+    const uint2 id [[thread_position_in_grid]],
+    const uint2 samples [[threads_per_grid]]) {
     const float3 axis = transport::axis(record.round, record.seed);
-    const float2 uv = transport::sample_point(id, record.samples, record.seed);
+    const float2 uv = transport::sample_point(id, samples, record.seed);
     const auto deposit = [&](const float4 sample, const uint start) {
         const uint bin = transport::bin_of(sample.rgb, axis, record.bins);
         static_cast<void>(metal::atomic_fetch_add_explicit(histogram + start + bin, transport::weight(sample.a), metal::memory_order_relaxed));

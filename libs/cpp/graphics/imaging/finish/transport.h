@@ -6,21 +6,19 @@
 #include "../../shading/perceptual.h"
 #include "../../shading/primitives.h"
 #else
-#include <simd/vector_types.h>
 #include <stdint.h>
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Transport_parameters {
-    simd_uint2 samples;
     uint32_t bins;
     uint32_t round;
     uint32_t seed;
     float adaptation;
 } Transport_parameters;
 
-static_assert(sizeof(Transport_parameters) == 24U && alignof(Transport_parameters) == 8U);
+static_assert(sizeof(Transport_parameters) == 16U && alignof(Transport_parameters) == 4U);
 
 #ifdef __METAL_VERSION__
 namespace transport {

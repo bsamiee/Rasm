@@ -55,10 +55,9 @@ public struct ColorMatch: Sendable {
         let curve = try ImageGPU.surface(source, width: bins, height: 1, format: .r32Float)
         let histogram = try device.buffer(of: SIMD2<UInt32>.self, count: bins, label: "Imaging.ColorTransportHistogram")
         let tables = rounds.isMultiple(of: 2) ? [scratch, lattice] : [lattice, scratch]
-        let extent = SIMD2(UInt32(min(samples, max(source.width, reference.width))), UInt32(min(samples, max(source.height, reference.height))))
-        let grid = Pass.Grid.threads(MTLSize(width: Int(extent.x), height: Int(extent.y), depth: 1))
+        let grid = Pass.Grid.threads(MTLSize(width: min(samples, max(source.width, reference.width)), height: min(samples, max(source.height, reference.height)), depth: 1))
         let distributions = (0..<rounds).flatMap { round -> [Pass] in
-            let record = Pass.Argument.value(ColorTransportParameters(samples: extent, bins: UInt32(bins), round: UInt32(round), seed: seed, adaptation: adaptation))
+            let record = Pass.Argument.value(ColorTransportParameters(bins: UInt32(bins), round: UInt32(round), seed: seed, adaptation: adaptation))
             let current = tables[round % 2]
             return [
                 Pass.fill(histogram, range: 0..<histogram.length, value: 0),
