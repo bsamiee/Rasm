@@ -1,7 +1,19 @@
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
 internal import ShadingLayout
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public protocol ImageKernel: ShaderRecord {}
+
+public protocol SingleImageKernel: ImageKernel {}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ImageKernel { public static var library: Pass.Library { .rendering } }
+
+extension SingleImageKernel where Self: BitwiseCopyable {
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source])] }
+}
 
 enum ImageGPU {
     static let origin = Pass.Argument.value(GridOrigin())
@@ -75,6 +87,14 @@ enum ImageGPU {
         var record = parameters
         resources.forEach { field, texture in record[keyPath: field] = .init(handle: texture?.gpuResourceID._impl ?? 0) }
         return record
+    }
+
+    static func pass<Record: ShaderRecord & BitwiseCopyable>(
+        _ record: Record, function: String = Record.function, into target: any MTLTexture, matching inputs: [any MTLTexture] = [], sampling tables: [any MTLTexture] = [],
+        attaching handles: [(WritableKeyPath<Record, TextureTableHandle>, (any MTLTexture)?)] = [], buffers: [Pass.Argument?] = [], grid: Pass.Grid? = nil
+    ) throws(RenderingError) -> Pass {
+        try match(inputs, target, sampling: tables)
+        return try Pass(record, function: function, into: target, reading: inputs + tables, attaching: handles, buffers: buffers, grid: grid)
     }
 
     static func kernel(

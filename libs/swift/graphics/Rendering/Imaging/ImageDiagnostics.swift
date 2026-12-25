@@ -6,139 +6,46 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ImageSampling: Sendable {
-    case luminance(LuminanceSamples)
-    case color(ColorSamples)
-    case reach(ReachSamples, reference: any MTLTexture)
-    case chromaticChroma(ChromaticChromaSamples)
-    case chromaticBand(ChromaticBandParameters)
-    case tileTones(TileTonesParameters)
-    case clipping(ClippingSamples)
-    case meter(MeteringSamples, bounds: any MTLTexture)
-    case statistic(StatisticTexel)
-    case ranks
-    case paletteLabels(means: any MTLTexture)
-    case lightingLevels(LightingLevels)
-    case lightingGradients(LightingGradients, across: any MTLTexture, down: any MTLTexture)
-    case lightingBand(LightingBand, levels: any MTLTexture, ranks: any MTLTexture)
-    case skyProfile(SkyProfile)
-    case skyKey(profile: any MTLTexture)
-    case skyCoarse
-    case skySweep(SkySweep, reached: any MTLTexture)
-    case skyMatte(key: any MTLTexture, reached: any MTLTexture)
-    case skyRefine(matte: any MTLTexture)
-    case peakKey(PeakKey, finest: any MTLTexture, fine: any MTLTexture, coarse: any MTLTexture, coarsest: any MTLTexture, brightest: any MTLTexture)
-    case levelKey(LevelKey)
-    case geometryKey(GeometryKey, depth: (any MTLTexture)? = nil)
-    case chart(ChartPatchParameters)
-    case sortKeys(SpanParameters)
-
-    public static func coarseSky(from key: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass) {
-        let stride = SkyProfile.coarseStride
-        let coarse = try ImageGPU.surface(key, width: (key.width - 1) / stride + 1, height: (key.height - 1) / stride + 1)
-        return (coarse, try Self.skyCoarse.pass(from: key, into: coarse))
+    public static func normalScores(of source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([source], target)
+        return [ImageGPU.kernel("normal_scores", into: target, reading: [source])]
     }
 
-    public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        let (aligned, sampled): ([any MTLTexture], [any MTLTexture]) =
-            switch self {
-            case .statistic, .chart, .tileTones, .skyProfile, .skyCoarse: ([], [source])
-            case .reach(_, let reference): ([source, reference], [])
-            case .lightingGradients(_, let across, let down): ([source, across, down], [])
-            case .lightingBand(_, let levels, let ranks): ([source, levels], [ranks])
-            case .skySweep(_, let reached): ([source, reached], [])
-            case .skyMatte(let key, let reached): ([source, key], [reached])
-            case .peakKey(_, let finest, let fine, let coarse, let coarsest, let brightest): ([source, finest, fine, coarse, coarsest], [brightest])
-            case .geometryKey(_, let depth): ([source] + (depth.map { [$0] } ?? []), [])
-            case .meter(_, let bounds): ([source], [bounds])
-            case .paletteLabels(let means): ([source], [means])
-            case .skyKey(let profile): ([source], [profile])
-            case .skyRefine(let matte): ([source], [matte])
-            default: ([source], [])
-            }
-        try ImageGPU.match(aligned, target, sampling: sampled)
-        switch self {
-        case .luminance(let record): return ImageGPU.kernel("luminance_samples", into: target, reading: [source], buffers: [.value(record)])
-        case .color(let record): return ImageGPU.kernel("color_samples", into: target, reading: [source], buffers: [.value(record)])
-        case .reach(let record, let reference): return ImageGPU.kernel("reach_samples", into: target, reading: [source, reference], buffers: [.value(record)])
-        case .chromaticChroma(let record): return ImageGPU.kernel("chromatic_chroma", into: target, reading: [source], buffers: [.value(record)])
-        case .chromaticBand(let record):
-            try RenderingError.require(record.a.isFinite && record.b.isFinite && record.c.isFinite, .parameters)
-            return ImageGPU.kernel("chromatic_band", into: target, reading: [source], buffers: [.value(record)])
-        case .tileTones(let record):
-            try RenderingError.require(
-                record.columns > 0 && record.rows > 0 && target.width == Int(record.columns) && target.height == Int(record.rows) && record.low.isFinite && record.high.isFinite
-                    && (0...1).contains(record.low) && (0...1).contains(record.high) && record.low <= record.high, .parameters)
-            let grid = Pass.Grid.threadgroups(MTLSize(width: Int(record.columns), height: Int(record.rows), depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
-            return ImageGPU.kernel("tile_tones", into: target, reading: [source], buffers: [.value(record)], grid: grid)
-        case .clipping(let record): return ImageGPU.kernel("clipping_samples", into: target, reading: [source], buffers: [.value(record)])
-        case .meter(let record, let bounds):
-            try RenderingError.require(bounds.width >= 2, .parameters)
-            return ImageGPU.kernel("metering_samples", into: target, reading: [source, bounds], buffers: [.value(record)])
-        case .statistic(let record):
-            try RenderingError.require(source.width >= 2 && target.width == 1 && target.height == 1, .parameters)
-            return ImageGPU.kernel("statistic_texel", into: target, reading: [source], buffers: [.value(record)])
-        case .ranks: return ImageGPU.kernel("normal_scores", into: target, reading: [source])
-        case .paletteLabels(let means):
-            try RenderingError.require(target.pixelFormat == .rgba32Float, .pixelFormat(.rgba32Float))
-            return ImageGPU.kernel("palette_labels", into: target, reading: [source, means], buffers: [nil, ImageGPU.origin])
-        case .lightingLevels(let record): return ImageGPU.kernel("lighting_levels", into: target, reading: [source], buffers: [.value(record)])
-        case .lightingGradients(let record, let across, let down): return ImageGPU.kernel("lighting_gradients", into: target, reading: [source, across, down], buffers: [.value(record)])
-        case .lightingBand(let record, let levels, let ranks):
-            try RenderingError.require(record.low >= 0 && record.high >= record.low && Int(record.high) < ranks.width, .parameters)
-            return ImageGPU.kernel("lighting_band", into: target, reading: [source, levels, ranks], buffers: [.value(record)])
-        case .skyProfile(let record):
-            try RenderingError.require(target.width == 4 && target.height == 1 && record.band.isFinite && record.band > 0 && record.band <= 1, .parameters)
-            let grid = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: SkyProfile.threadCount, height: 1, depth: 1))
-            return ImageGPU.kernel("sky_profile", into: target, reading: [source], buffers: [.value(record)], grid: grid)
-        case .skyKey(let profile):
-            try RenderingError.require(profile.width >= 4 && profile.height >= 1, .parameters)
-            return ImageGPU.kernel("sky_key", into: target, reading: [source, profile], buffers: [nil, ImageGPU.origin])
-        case .skyCoarse: return ImageGPU.kernel("sky_coarse", into: target, reading: [source], buffers: [nil, ImageGPU.origin])
-        case .skySweep(let record, let reached):
-            try RenderingError.require(record.axis < 4 && (0...1).contains(record.retention), .parameters)
-            let extent = record.axis < 2 ? MTLSize(width: 1, height: target.height, depth: 1) : MTLSize(width: target.width, height: 1, depth: 1)
-            return ImageGPU.kernel("sky_sweep", into: target, reading: [source, reached], buffers: [.value(record), ImageGPU.origin], grid: .threads(extent))
-        case .skyMatte(let key, let reached): return ImageGPU.kernel("sky_matte", into: target, reading: [source, key, reached], buffers: [nil, ImageGPU.origin])
-        case .skyRefine(let matte): return ImageGPU.kernel("sky_refine", into: target, reading: [source, matte], buffers: [nil, ImageGPU.origin])
-        case .peakKey(let record, let finest, let fine, let coarse, let coarsest, let brightest):
-            try RenderingError.require(record.stops.isFinite && record.within.isFinite && record.within >= 0, .parameters)
-            return ImageGPU.kernel("peak_key", into: target, reading: [source, finest, fine, coarse, coarsest, brightest], buffers: [.value(record), ImageGPU.origin])
-        case .levelKey(let record):
-            try RenderingError.require(record.softness.isFinite && record.softness >= 0, .parameters)
-            return ImageGPU.kernel("level_key", into: target, reading: [source], buffers: [.value(record), ImageGPU.origin])
-        case .geometryKey(let record, let depth):
-            try RenderingError.require(record.low.isFinite && record.high.isFinite, .parameters)
-            return ImageGPU.kernel("geometry_key", into: target, reading: [source, depth ?? source], buffers: [.value(record), ImageGPU.origin])
-        case .chart(let record):
-            try RenderingError.require(
-                target.height == 1 && record.columns > 0 && target.width.isMultiple(of: Int(record.columns)) && record.tapsAcross > 0 && record.tapsDown > 0 && record.sides.x > 0
-                    && record.sides.y > 0, .parameters)
-            return ImageGPU.kernel("chart_patches", into: target, reading: [source], buffers: [.value(record), ImageGPU.origin])
-        case .sortKeys(let record): return ImageGPU.kernel("spans", into: target, reading: [source], buffers: [.value(record)])
-        }
+    public static func paletteLabels(of source: any MTLTexture, means: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([source], target, sampling: [means])
+        try RenderingError.require(target.pixelFormat == .rgba32Float, .pixelFormat(.rgba32Float))
+        return [ImageGPU.kernel("palette_labels", into: target, reading: [source, means], buffers: [nil, ImageGPU.origin])]
+    }
+
+    public static func skyKey(of source: any MTLTexture, profile: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([source], target, sampling: [profile])
+        try RenderingError.require(profile.width >= 4 && profile.height >= 1, .parameters)
+        return [ImageGPU.kernel("sky_key", into: target, reading: [source, profile], buffers: [nil, ImageGPU.origin])]
+    }
+
+    public static func coarseSky(from key: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
+        let stride = SkyProfile.coarseStride
+        let coarse = try ImageGPU.surface(key, width: (key.width - 1) / stride + 1, height: (key.height - 1) / stride + 1)
+        return (coarse, try coarseSky(from: key, into: coarse))
+    }
+
+    public static func coarseSky(from key: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([], target, sampling: [key])
+        return [ImageGPU.kernel("sky_coarse", into: target, reading: [key], buffers: [nil, ImageGPU.origin])]
+    }
+
+    public static func skyMatte(of source: any MTLTexture, key: any MTLTexture, reached: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([source, key], target, sampling: [reached])
+        return [ImageGPU.kernel("sky_matte", into: target, reading: [source, key, reached], buffers: [nil, ImageGPU.origin])]
+    }
+
+    public static func refinedSky(of source: any MTLTexture, matte: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([source], target, sampling: [matte])
+        return [ImageGPU.kernel("sky_refine", into: target, reading: [source, matte], buffers: [nil, ImageGPU.origin])]
     }
 }
 
 public enum ImageScope: Sendable {
-    case waveform(WaveformParameters)
-    case vectorscope(VectorscopeParameters)
-    case chromaticity(ChromaticityParameters)
-
-    public func coordinates(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try ImageGPU.match([source], target)
-        let fields: (function: String, width: Int32, height: Int32, record: Pass.Argument) =
-            switch self {
-            case .waveform(let settings): ("waveform", settings.width, settings.height, .value(settings))
-            case .vectorscope(let settings): ("vectorscope", settings.width, settings.height, .value(settings))
-            case .chromaticity(let settings): ("chromaticity", settings.width, settings.height, .value(settings))
-            }
-        try RenderingError.require(target.pixelFormat == .rgba32Float, .pixelFormat(.rgba32Float))
-        try RenderingError.require(fields.width > 0 && fields.height > 0, .parameters)
-        try RenderingError.require(
-            Int64(fields.width) * Int64(fields.height) <= 1 << (Float.significandBitCount + 1), .capacity(Int(fields.width) * Int(fields.height), limit: 1 << (Float.significandBitCount + 1)))
-        return ImageGPU.kernel(fields.function, into: target, reading: [source], buffers: [fields.record])
-    }
-
     public static func histogram(
         from source: any MTLTexture, into target: any MTLTexture, binsPerStop: Float, exposure: (reference: Float, firstStop: Float)? = nil, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights,
         alpha: PixelAlpha = .straight
@@ -170,4 +77,181 @@ public enum ImageScope: Sendable {
         _ = try await renderer.run([Pass("texture_digest", bindings: Pass.bindings([source], buffers: [.buffer(sums)]), library: .rendering, grid: .threads(size))])
         return unsafe sums.contents().load(as: SIMD4<UInt32>.self)
     }
+
+    fileprivate static func requireCoordinates(width: Int32, height: Int32, in target: any MTLTexture) throws(RenderingError) {
+        let limit = 1 << (Float.significandBitCount + 1)
+        try RenderingError.require(target.pixelFormat == .rgba32Float, .pixelFormat(.rgba32Float))
+        try RenderingError.require(width > 0 && height > 0, .parameters)
+        try RenderingError.require(Int(width) * Int(height) <= limit, .capacity(Int(width) * Int(height), limit: limit))
+    }
+}
+
+// --- [SAMPLES] -------------------------------------------------------------------------
+
+extension LuminanceSamples: SingleImageKernel { public static let function = "luminance_samples" }
+
+extension ColorSamples: SingleImageKernel { public static let function = "color_samples" }
+
+extension ChromaticChromaSamples: SingleImageKernel { public static let function = "chromatic_chroma" }
+
+extension ClippingSamples: SingleImageKernel { public static let function = "clipping_samples" }
+
+extension SpanParameters: SingleImageKernel { public static let function = "spans" }
+
+extension ChromaticBandParameters: SingleImageKernel {
+    public static let function = "chromatic_band"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(a.isFinite && b.isFinite && c.isFinite, .parameters) }
+}
+
+extension ReachSamples: ImageKernel {
+    public static let function = "reach_samples"
+
+    public func passes(from source: any MTLTexture, reference: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        [try ImageGPU.pass(self, into: target, matching: [source, reference])]
+    }
+}
+
+extension MeteringSamples: ImageKernel {
+    public static let function = "metering_samples"
+
+    public func passes(from source: any MTLTexture, bounds: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try RenderingError.require(bounds.width >= 2, .parameters)
+        return [try ImageGPU.pass(self, into: target, matching: [source], sampling: [bounds])]
+    }
+}
+
+extension StatisticTexel: ImageKernel {
+    public static let function = "statistic_texel"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(target.width == 1 && target.height == 1, .parameters) }
+
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try RenderingError.require(source.width >= 2, .parameters)
+        return [try ImageGPU.pass(self, into: target, sampling: [source])]
+    }
+}
+
+extension TileTonesParameters: ImageKernel {
+    public static let function = "tile_tones"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) {
+        try RenderingError.require(columns > 0 && rows > 0 && target.width == Int(columns) && target.height == Int(rows) && (0...1).contains(low) && (0...1).contains(high) && low <= high, .parameters)
+    }
+
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        let tiles = MTLSize(width: Int(columns), height: Int(rows), depth: 1)
+        return [try ImageGPU.pass(self, into: target, sampling: [source], grid: .threadgroups(tiles, threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1)))]
+    }
+}
+
+extension ChartPatchParameters: ImageKernel {
+    public static let function = "chart_patches"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) {
+        try RenderingError.require(target.height == 1 && columns > 0 && target.width.isMultiple(of: Int(columns)) && tapsAcross > 0 && tapsDown > 0 && sides.x > 0 && sides.y > 0, .parameters)
+    }
+
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        [try ImageGPU.pass(self, into: target, sampling: [source], buffers: [ImageGPU.origin])]
+    }
+}
+
+// --- [LIGHTING] ------------------------------------------------------------------------
+
+extension LightingLevels: SingleImageKernel { public static let function = "lighting_levels" }
+
+extension LightingGradients: ImageKernel {
+    public static let function = "lighting_gradients"
+
+    public func passes(from source: any MTLTexture, across: any MTLTexture, down: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        [try ImageGPU.pass(self, into: target, matching: [source, across, down])]
+    }
+}
+
+extension LightingBand: ImageKernel {
+    public static let function = "lighting_band"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(low >= 0 && high >= low, .parameters) }
+
+    public func passes(from source: any MTLTexture, levels: any MTLTexture, ranks: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try RenderingError.require(Int(high) < ranks.width, .parameters)
+        return [try ImageGPU.pass(self, into: target, matching: [source, levels], sampling: [ranks])]
+    }
+}
+
+// --- [KEYS] ----------------------------------------------------------------------------
+
+extension SkyProfile: ImageKernel {
+    public static let function = "sky_profile"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) {
+        try RenderingError.require(target.width == 4 && target.height == 1 && band.isFinite && band > 0 && band <= 1, .parameters)
+    }
+
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        let grid = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: SkyProfile.threadCount, height: 1, depth: 1))
+        return [try ImageGPU.pass(self, into: target, sampling: [source], grid: grid)]
+    }
+}
+
+extension SkySweep: ImageKernel {
+    public static let function = "sky_sweep"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(axis < 4 && (0...1).contains(retention), .parameters) }
+
+    public func passes(from source: any MTLTexture, reached: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        let extent = axis < 2 ? MTLSize(width: 1, height: target.height, depth: 1) : MTLSize(width: target.width, height: 1, depth: 1)
+        return [try ImageGPU.pass(self, into: target, matching: [source, reached], buffers: [ImageGPU.origin], grid: .threads(extent))]
+    }
+}
+
+extension PeakKey: ImageKernel {
+    public static let function = "peak_key"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(stops.isFinite && within.isFinite && within >= 0, .parameters) }
+
+    public func passes(
+        from source: any MTLTexture, finest: any MTLTexture, fine: any MTLTexture, coarse: any MTLTexture, coarsest: any MTLTexture, brightest: any MTLTexture, into target: any MTLTexture
+    ) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source, finest, fine, coarse, coarsest], sampling: [brightest], buffers: [ImageGPU.origin])] }
+}
+
+extension LevelKey: ImageKernel {
+    public static let function = "level_key"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(softness.isFinite && softness >= 0, .parameters) }
+
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        [try ImageGPU.pass(self, into: target, matching: [source], buffers: [ImageGPU.origin])]
+    }
+}
+
+extension GeometryKey: ImageKernel {
+    public static let function = "geometry_key"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) { try RenderingError.require(low.isFinite && high.isFinite, .parameters) }
+
+    public func passes(from source: any MTLTexture, depth: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        [try ImageGPU.pass(self, into: target, matching: [source, depth ?? source], buffers: [ImageGPU.origin])]
+    }
+}
+
+// --- [SCOPES] --------------------------------------------------------------------------
+
+extension WaveformParameters: SingleImageKernel {
+    public static let function = "waveform"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) { try ImageScope.requireCoordinates(width: width, height: height, in: target) }
+}
+
+extension VectorscopeParameters: SingleImageKernel {
+    public static let function = "vectorscope"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) { try ImageScope.requireCoordinates(width: width, height: height, in: target) }
+}
+
+extension ChromaticityParameters: SingleImageKernel {
+    public static let function = "chromaticity"
+
+    public func validate(into target: any MTLTexture) throws(RenderingError) { try ImageScope.requireCoordinates(width: width, height: height, in: target) }
 }
