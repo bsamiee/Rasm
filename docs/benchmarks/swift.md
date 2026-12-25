@@ -74,7 +74,7 @@ Each case group names the production change that turns it red and the metric tha
 - `ConcurrencyRPC` `JSONRPCError.encode`: `EncodedError.encode` bridges errors conforming to `DomainError` through `NSError` (`alloc_count`)
 - `ConcurrencyRPC` `JSONRPCError.init(classifying:)`: `JSONRPCError.init(classifying:)` tests its casts before the cheap cases (`instructions`)
 - `Data` `JSONEncoder.encodeLine`: `encodeLine` copies the line again to append its newline (`alloc_count`)
-- `Data` `JSONDecoder.decodeLine`: `decodeLine` copies the body into `Data`, or validates through `String` in place of `UTF8Span` (`alloc_bytes`)
+- `Data` `TaggedCodable.decode`: the generated `init(from:)` opens a keyed container per field in place of one per value (`alloc_count`)
 - `Data` `JSONValue.encode`: `JSONValue.encode` maps children through an extra array per container (`alloc_count`)
 - `Data` `JSONValue.decode`: `JSONValue.init(from:)` tries a rare kind ahead of `String` and `Double`, each miss throwing `typeMismatch` (`alloc_count`)
 - `Data` `Sequence.hexEncodedString`: `hexEncodedString` formats each byte as a `String` in place of appending two digits (`alloc_count`)

@@ -66,7 +66,7 @@ private func lines(_ values: [some Encodable], using encoder: JSONEncoder) throw
 }
 
 private func decoded<Value: Decodable>(_ type: Value.Type, _ lines: [Data], using decoder: JSONDecoder) throws(DataBenchmarkError) -> [Value] {
-    try DataBenchmarkError.catching(lines.map { line throws(CodingError) in try decoder.decodeLine(type, from: line) }, as: DataBenchmarkError.coding)
+    try DataBenchmarkError.catching(CodingError.catching { try lines.map { line in try decoder.decode(type, from: line) } }, as: DataBenchmarkError.coding)
 }
 
 private func tripled(_ value: Int) throws(DataBenchmarkError) -> Int {
@@ -87,7 +87,7 @@ let benchmarks: @Sendable () -> Void = {
         } setup: {
             (records: wireRecords(count), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
         }
-        Benchmark("JSONDecoder.decodeLine", configuration: .init(tags: tags)) { _, fixture in
+        Benchmark("TaggedCodable.decode", configuration: .init(tags: tags)) { _, fixture in
             blackHole(try decoded(WireRecord.self, fixture.lines, using: fixture.decoder))
         } setup: {
             let records = wireRecords(count)
@@ -106,7 +106,7 @@ let benchmarks: @Sendable () -> Void = {
             (document: document(count), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
         }
         Benchmark("JSONValue.decode", configuration: .init(tags: tags)) { _, fixture in
-            blackHole(try fixture.decoder.decodeLine(JSONValue.self, from: fixture.line))
+            blackHole(try fixture.decoder.decode(JSONValue.self, from: fixture.line))
         } setup: {
             (line: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(document(count)), decoder: JSONDecoder())
         }

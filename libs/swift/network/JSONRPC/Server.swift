@@ -178,7 +178,7 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
     // --- [CALLS]
 
     func receive(_ line: Data, addingTo calls: inout DiscardingTaskGroup) async {
-        switch Result(catching: { () throws(JSONRPCError) in try JSONRPCError.catching { try decoder.decodeLine(Incoming<Request>.self, from: line) } }) {
+        switch Result(catching: { () throws(JSONRPCError) in try JSONRPCError.catching { try decoder.decode(Incoming<Request>.self, from: line) } }) {
         case .success(let incoming): await receive(incoming, addingTo: &calls)
         case .failure(let failure): onDrop(failure)
         }

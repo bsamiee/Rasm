@@ -185,7 +185,7 @@ struct ProtocolTests {
     @Test func decodesRPCRequestsIncludingOmittedAndNullSubscriptionParameters() throws {
         let decoder = JSONDecoder()
         try WireFixture.requests.forEach { raw in
-            let incoming = try decoder.decodeLine(Incoming<AutomationRequest>.self, from: Data((raw + "\n").utf8))
+            let incoming = try decoder.decode(Incoming<AutomationRequest>.self, from: Data(raw.utf8))
             switch incoming {
             case .call(_, let method, _, .success(let request)): assertDecodedRequest(method, request)
             default: Issue.record("Expected valid Incoming.call for \(raw)")

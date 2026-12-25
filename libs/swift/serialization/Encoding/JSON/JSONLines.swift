@@ -71,7 +71,7 @@ public enum JSONLines: Sendable {
 
     private static let newline = UInt8(ascii: "\n")
 
-    public static func chunks<Source: AsyncSequence>(_ source: Source, maxBytes: Int = .max) -> Chunks<Source> where Source.Element == Data { Chunks(source: source, maxBytes: max(0, maxBytes)) }
+    public static func chunks<Source: AsyncSequence>(_ source: Source, maxBytes: Int) -> Chunks<Source> where Source.Element == Data { Chunks(source: source, maxBytes: max(0, maxBytes)) }
 }
 
 extension JSONLines.Chunks: Sendable where Source: Sendable {}

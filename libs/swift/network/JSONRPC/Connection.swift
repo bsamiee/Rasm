@@ -374,7 +374,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
     }
 
     private static func decode<Value: Decodable>(_ type: Value.Type, from line: Data, using decoder: JSONDecoder) throws(JSONRPCError) -> Value {
-        try JSONRPCError.catching { try decoder.decodeLine(type, from: line) }
+        try JSONRPCError.catching { try decoder.decode(type, from: line) }
     }
 
     private func withinDeadline<Value: Sendable>(sending item: Outgoing?, _ receive: @escaping @Sendable () async throws(JSONRPCError) -> Value) async throws(JSONRPCError) -> Value {

@@ -138,8 +138,7 @@ struct JSONLineTests {
     @Test func writesOneLineAndReadsIt() throws {
         let line = try JSONEncoder(outputFormatting: .withoutEscapingSlashes).encodeLine(["a/b\n"])
         expectNoDifference(String(decoding: line, as: UTF8.self), "[\"a/b\\n\"]\n")
-        expectNoDifference(try JSONDecoder().decodeLine([String].self, from: line), ["a/b\n"])
-        expectNoDifference(try JSONDecoder().decodeLine([Int].self, from: Data("[7]\r\n".utf8)), [7])
+        expectNoDifference(try JSONDecoder().decode([String].self, from: line), ["a/b\n"])
     }
 
     @Test func writesFractionsOfASecond() throws {
@@ -151,22 +150,6 @@ struct JSONLineTests {
         let failure = #expect(throws: CodingError.self) { try JSONEncoder(outputFormatting: .prettyPrinted).encodeLine([1]) }
         #expect(failure?.prettyPrinted != nil)
     }
-
-    @Test(
-        arguments: [
-            ([UInt8]("[1]\n[2]\n".utf8), .unexpectedByte(UInt8(ascii: "\n"), offset: 3)), ([UInt8]("[1\u{0}]".utf8), .unexpectedByte(0, offset: 2)),
-            ([0xEF, 0xBB, 0xBF] + [UInt8]("[1]".utf8), .byteOrderMark), ([UInt8](" \t\r\n".utf8), .blankLine), ([], .blankLine)
-        ] as [([UInt8], CodingError)]) func refusesALineThatIsNotOneValue(line: [UInt8], expected: CodingError)
-    {
-        let failure = #expect(throws: CodingError.self) { try JSONDecoder().decodeLine([Int].self, from: Data(line)) }
-        expectNoDifference(failure?.reason, expected.reason)
-    }
-
-    @Test func refusesInvalidUTF8InAFieldTheModelIgnores() {
-        let line = Data(Array(#"{"accessToken":"a","ignored":""#.utf8) + [0xFF] + Array("\"}\n".utf8))
-        let failure = #expect(throws: CodingError.self) { try JSONDecoder().decodeLine(Token.self, from: line) }
-        expectNoDifference(failure?.is(\.invalidUTF8), true)
-    }
 }
 
 struct JSONLinesTests {
@@ -176,7 +159,7 @@ struct JSONLinesTests {
             perform: { bytes, size in
                 let stream = Data(bytes.compactMap(\.self))
                 let chunks = stride(from: 0, to: stream.count, by: size).map { start in stream[start..<min(start + size, stream.count)] }
-                let lines = try await JSONLines.chunks(chunks.async).reduce(into: []) { collected, line in collected.append(line) }
+                let lines = try await JSONLines.chunks(chunks.async, maxBytes: 24).reduce(into: []) { collected, line in collected.append(line) }
                 let whole = stream.split(separator: 0x0A, omittingEmptySubsequences: false)
                 expectNoDifference(lines, whole.last?.isEmpty == true ? whole.dropLast() : whole)
             }, sourceLocation: #Testing::sourceLocation)

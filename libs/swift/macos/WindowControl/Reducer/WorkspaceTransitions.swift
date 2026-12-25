@@ -186,7 +186,7 @@ struct LayoutPersistence: Sendable {
                 }
                 return files.filter { file in file.pathExtension == "json" }.sorted { lhs, rhs in lhs.lastPathComponent < rhs.lastPathComponent }.compactMap { file in
                     switch Result(catching: { () throws(WindowControlError) -> WorkspaceLayoutSnapshot in
-                        try persisting(file.filePath) { url in try JSONDecoder(dateDecodingStrategy: .iso8601).decodeLine(WorkspaceLayoutSnapshot.self, from: Data(contentsOf: url)) }
+                        try persisting(file.filePath) { url in try JSONDecoder(dateDecodingStrategy: .iso8601).decode(WorkspaceLayoutSnapshot.self, from: Data(contentsOf: url)) }
                     }) {
                     case .success(let layout): return layout
                     case .failure(let failure):
