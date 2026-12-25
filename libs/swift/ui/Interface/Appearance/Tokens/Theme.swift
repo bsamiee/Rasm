@@ -37,7 +37,7 @@ public import SwiftUI
     public func uniforms(in environment: EnvironmentValues) -> ThemeUniforms {
         let palette = colors.resolved(in: environment)
         let contrast = environment.effectiveColorSchemeContrast
-        let channel = { (role: Palette.Role) in palette[role].linearDisplayP3SIMD4 }
+        let channel = { (role: Palette.Role) in palette[role].linearRGBA(.displayP3) }
         return ThemeUniforms(
             canvas: channel(.canvas), surface: channel(.surface), panel: channel(.panel), overlay: channel(.overlay), primaryInk: channel(.primary), secondaryInk: channel(.secondary),
             mutedInk: channel(.muted), border: channel(.border), borderSubtle: channel(.borderSubtle), accent: channel(.accent), selection: channel(.selection), scrim: channel(.scrim),

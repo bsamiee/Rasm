@@ -1,5 +1,6 @@
 public import Color
 public import Foundation
+internal import IdentifiedCollections
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,7 +11,7 @@ private enum GradientGeometryKind: String, CaseIterable, Hashable, Sendable {
     case angular
     case mesh
 
-    init(from geometry: GradientGeometry) {
+    init(from geometry: GradientFill.Geometry) {
         self =
             switch geometry {
             case .linear: .linear
@@ -67,20 +68,14 @@ public struct GradientEditorMetrics: Codable, Hashable, Sendable {
 }
 
 @MainActor private final class GradientStopsCache {
-    struct Key: Equatable {
-        let stops: [ColorGradient.Stop]
-        let interpolation: GradientInterpolationSpace
-    }
-
-    private var cached: (key: Key, sampled: [SwiftUI.Gradient.Stop])?
+    private var cached: (gradient: ColorGradient, sampled: [SwiftUI.Gradient.Stop])?
 
     func sampledStops(for gradient: ColorGradient) -> [SwiftUI.Gradient.Stop] {
-        let key = Key(stops: gradient.stops, interpolation: gradient.interpolation)
         switch cached {
-        case let hit? where hit.key == key: return hit.sampled
+        case let hit? where hit.gradient == gradient: return hit.sampled
         default:
             let sampled = gradient.sampledStops()
-            cached = (key, sampled)
+            cached = (gradient, sampled)
             return sampled
         }
     }
@@ -107,7 +102,7 @@ public struct GradientEditor: View {
     }()
 
     private let title: LocalizedStringResource
-    @Binding private var gradient: ColorGradient
+    @Binding private var fill: GradientFill
     private let supportsOpacity: Bool
 
     @Environment(\.theme) private var theme
@@ -119,20 +114,20 @@ public struct GradientEditor: View {
     @FocusState private var focusedToolbar: ToolbarFocus?
     @Namespace private var trackSpace
     @State private var drag: (id: ColorGradient.Stop.ID, origin: Double, written: Double)?
-    @State private var retainedGeometries: [GradientGeometryKind: GradientGeometry] = [:]
+    @State private var retainedGeometries: [GradientGeometryKind: GradientFill.Geometry] = [:]
     @State private var selectedPoint = 0
     @State private var stopsCache = GradientStopsCache()
 
-    public init(_ title: LocalizedStringResource, gradient: Binding<ColorGradient>, supportsOpacity: Bool = true) {
+    public init(_ title: LocalizedStringResource, fill: Binding<GradientFill>, supportsOpacity: Bool = true) {
         self.title = title
-        _gradient = gradient
+        _fill = fill
         self.supportsOpacity = supportsOpacity
     }
 
-    private var activeStopID: ColorGradient.Stop.ID? { selectedStopID.flatMap { id in gradient[id: id] != nil ? id : nil } ?? gradient.stops.first?.id }
+    private var activeStopID: ColorGradient.Stop.ID? { selectedStopID.flatMap { id in fill.gradient.stops[id: id] != nil ? id : nil } ?? fill.gradient.stops.first?.id }
 
     private var angleDegrees: Double {
-        switch gradient.geometry {
+        switch fill.geometry {
         case .linear(let degrees), .angular(_, let degrees): degrees
         case .radial, .mesh: 90.0
         }
@@ -143,11 +138,11 @@ public struct GradientEditor: View {
 
         VStack(alignment: .leading, spacing: metrics.sectionSpacing ?? theme.spacing.sm) {
             geometryAndSpaceControls
-            switch gradient.geometry {
+            switch fill.geometry {
             case .mesh(let grid): meshControls(grid)
             case .linear, .radial, .angular:
                 gradientBarTrack
-                activeStopID.flatMap { gradient[id: $0] }.map { selectedStopControls(stop: $0) }
+                activeStopID.flatMap { fill.gradient.stops[id: $0] }.map { selectedStopControls(stop: $0) }
             }
         }.padding(metrics.contentPadding ?? theme.spacing.sm).surface(.panel, in: shape).accessibilityElement(children: .contain).accessibilityLabel(Text(title))
     }
@@ -156,19 +151,19 @@ public struct GradientEditor: View {
 
     private var geometryAndSpaceControls: some View {
         let geometryBinding = Binding<GradientGeometryKind>(
-            get: { GradientGeometryKind(from: gradient.geometry) },
+            get: { GradientGeometryKind(from: fill.geometry) },
             set: { kind, transaction in
-                let previous = gradient.geometry
+                let previous = fill.geometry
                 let previousKind = GradientGeometryKind(from: previous)
                 switch kind == previousKind ? nil : kind {
                 case let nextKind?:
                     retainedGeometries[previousKind] = previous
                     let restored = retainedGeometries[nextKind] ?? defaultGeometry(for: nextKind, fallback: previous)
-                    $gradient.transaction(transaction).wrappedValue.geometry = restored
+                    $fill.transaction(transaction).wrappedValue.geometry = restored
                 case nil: ()
                 }
             })
-        let interpolationSpaces = HueInterpolation.allCases.map(GradientInterpolationSpace.oklch) + [.oklab, .displayP3Linear, .sRGBLinear]
+        let interpolationSpaces = PerceptualColor.Interpolation.Hue.allCases.map(PerceptualColor.Interpolation.oklch) + [.oklab, .linear, .encoded(.sRGB)]
 
         return HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
             Picker(selection: geometryBinding) {
@@ -177,7 +172,7 @@ public struct GradientEditor: View {
                 Text("Type", bundle: .module)
             }.labelsHidden().pickerStyle(.segmented)
 
-            Picker(selection: $gradient.interpolation) {
+            Picker(selection: $fill.gradient.interpolation) {
                 ForEach(interpolationSpaces, id: \.self) { space in
                     let label: Text =
                         switch space {
@@ -187,25 +182,23 @@ public struct GradientEditor: View {
                         case .oklch(.decreasing): Text("OKLCH (Decreasing)", bundle: .module)
                         case .oklch(.unconstrained): Text("OKLCH (Unconstrained)", bundle: .module)
                         case .oklab: Text("OKLab", bundle: .module)
-                        case .displayP3Linear: Text("Display P3", bundle: .module)
-                        case .sRGBLinear: Text("sRGB Linear", bundle: .module)
+                        case .linear: Text("Linear Light", bundle: .module)
+                        case .encoded(let gamut): Text(gamut.title)
                         }
                     label.tag(space)
                 }
             } label: {
                 Text("Color Space", bundle: .module)
-            }.labelsHidden().frame(width: metrics.colorSpacePickerWidth).disabled(GradientGeometryKind(from: gradient.geometry) == .mesh)
+            }.labelsHidden().frame(width: metrics.colorSpacePickerWidth).disabled(GradientGeometryKind(from: fill.geometry) == .mesh)
         }
     }
 
-    private func defaultGeometry(for kind: GradientGeometryKind, fallback: GradientGeometry) -> GradientGeometry {
+    private func defaultGeometry(for kind: GradientGeometryKind, fallback: GradientFill.Geometry) -> GradientFill.Geometry {
         switch kind {
         case .linear: .linear(angleDegrees: angleDegrees)
-        case .radial: .radial(center: CGPoint(x: 0.5, y: 0.5), startRadiusRatio: 0, endRadiusRatio: 1)
-        case .angular: .angular(center: CGPoint(x: 0.5, y: 0.5), angleDegrees: angleDegrees)
-        case .mesh:
-            MeshGrid.uniform(rows: 2, columns: 2, color: .white).flatMap { grid in grid.withPoints(grid.points.map { point in point.withColor(gradient.color(at: point.position.x) ?? point.color) }) }
-                .map(GradientGeometry.mesh) ?? fallback
+        case .radial: .radial()
+        case .angular: .angular(angleDegrees: angleDegrees)
+        case .mesh: ColorMesh(columns: 2, rows: 2) { position in fill.gradient.color(at: position.x) ?? .white }.map(GradientFill.Geometry.mesh) ?? fallback
         }
     }
 
@@ -213,9 +206,9 @@ public struct GradientEditor: View {
         let angleBinding = Binding<Double>(
             get: { angleDegrees },
             set: { updated in
-                switch gradient.geometry {
-                case .linear: gradient.geometry = .linear(angleDegrees: updated)
-                case .angular(let center, _): gradient.geometry = .angular(center: center, angleDegrees: updated)
+                switch fill.geometry {
+                case .linear: fill.geometry = .linear(angleDegrees: updated)
+                case .angular(let center, _): fill.geometry = .angular(center: center, angleDegrees: updated)
                 case .radial, .mesh: ()
                 }
             })
@@ -228,7 +221,7 @@ public struct GradientEditor: View {
         }
     }
 
-    private func meshControls(_ grid: MeshGrid) -> some View {
+    private func meshControls(_ grid: ColorMesh) -> some View {
         let index = min(max(0, selectedPoint), grid.points.count - 1)
         let points = grid.points.map { point in SIMD2(Float(point.position.x), Float(point.position.y)) }
         let colors = grid.points.map(\.color.swiftUIColor)
@@ -251,19 +244,16 @@ public struct GradientEditor: View {
                 LocalizedStringResource("Stop Color", bundle: .module),
                 color: Binding(
                     get: {
-                        switch gradient.geometry {
+                        switch fill.geometry {
                         case .mesh(let current) where current.points.indices.contains(index): current.points[index].color
                         default: grid.points[index].color
                         }
                     },
                     set: { color in
-                        switch gradient.geometry {
-                        case .mesh(let current) where current.points.indices.contains(index):
-                            let updatedPoints = current.points.enumerated().map { offset, point in offset == index ? point.withColor(color) : point }
-                            switch current.withPoints(updatedPoints) {
-                            case let updated?: gradient.geometry = .mesh(updated)
-                            case nil: ()
-                            }
+                        switch fill.geometry {
+                        case .mesh(var current) where current.points.indices.contains(index):
+                            current[index].color = color
+                            fill.geometry = .mesh(current)
                         case .linear, .radial, .angular, .mesh: ()
                         }
                     }), supportsOpacity: supportsOpacity
@@ -281,21 +271,22 @@ public struct GradientEditor: View {
             GeometryReader { proxy in
                 let geometry = SliderTrackGeometry(width: proxy.size.width, thumbDiameter: metrics.stopHandleDiameter, layoutDirection: layoutDirection)
                 ZStack {
-                    ColorCheckerboard().overlay(LinearGradient(stops: stopsCache.sampledStops(for: gradient), startPoint: reversed ? .trailing : .leading, endPoint: reversed ? .leading : .trailing))
-                        .clipShape(barShape).hairlineBorder(theme.colors.border, in: barShape).frame(width: geometry.travel, height: metrics.barHeight).onTapGesture { location in
-                            switch isEnabled && geometry.travel > 0 ? location : nil {
-                            case let point?: insertStop(at: geometry.fraction(at: point.x + geometry.thumbDiameter / 2))
-                            case nil: ()
-                            }
-                        }.accessibilityAddTraits(.isButton).accessibilityLabel(Text("Add Stop", bundle: .module)).accessibilityAction { (isEnabled ? insertStop : nil)?(0.5) }
+                    ColorCheckerboard().overlay(
+                        LinearGradient(stops: stopsCache.sampledStops(for: fill.gradient), startPoint: reversed ? .trailing : .leading, endPoint: reversed ? .leading : .trailing)
+                    ).clipShape(barShape).hairlineBorder(theme.colors.border, in: barShape).frame(width: geometry.travel, height: metrics.barHeight).onTapGesture { location in
+                        switch isEnabled && geometry.travel > 0 ? location : nil {
+                        case let point?: insertStop(at: geometry.fraction(at: point.x + geometry.thumbDiameter / 2))
+                        case nil: ()
+                        }
+                    }.accessibilityAddTraits(.isButton).accessibilityLabel(Text("Add Stop", bundle: .module)).accessibilityAction { (isEnabled ? insertStop : nil)?(0.5) }
 
-                    ForEach(gradient.stops) { stop in
+                    ForEach(fill.gradient.stops) { stop in
                         stopHandle(stop, geometry: geometry).position(x: geometry.position(at: stop.location), y: proxy.size.height / 2).zIndex(activeStopID == stop.id ? 1 : 0)
                     }
                 }.coordinateSpace(.named(trackSpace)).environment(\.layoutDirection, .leftToRight)
             }.frame(height: metrics.trackHeight)
 
-            switch gradient.geometry {
+            switch fill.geometry {
             case .linear, .angular: angleSlider
             case .radial, .mesh: EmptyView()
             }
@@ -328,14 +319,14 @@ public struct GradientEditor: View {
             switch drag {
             case let active? where active.id == stop.id: ()
             default:
-                drag = gradient[id: stop.id].map { current in (stop.id, current.location, current.location) }
+                drag = fill.gradient.stops[id: stop.id].map { current in (stop.id, current.location, current.location) }
                 selectedStopID = stop.id
                 focusedStopID = stop.id
             }
-            switch drag.flatMap({ active in gradient[id: active.id]?.location == active.written ? active : nil }) {
+            switch drag.flatMap({ active in fill.gradient.stops[id: active.id]?.location == active.written ? active : nil }) {
             case let active?:
                 let sign = ValueScrubbingMath.directionalSign(axis: .horizontal, layoutDirection: layoutDirection)
-                let location = ColorGradient.Stop.normalizedLocation(active.origin + sign * Double(sample.translation.width / geometry.travel))
+                let location = Self.locationScale.clamp(active.origin + sign * Double(sample.translation.width / geometry.travel))
                 moveStop(active.id, to: location)
                 drag?.written = location
             case nil: ()
@@ -343,7 +334,7 @@ public struct GradientEditor: View {
             drag = transition.phase == .ended ? nil : drag
         case (.ended, _): drag = nil
         case (.cancelled, _):
-            switch drag.take().flatMap({ active in gradient[id: active.id]?.location == active.written ? active : nil }) {
+            switch drag.take().flatMap({ active in fill.gradient.stops[id: active.id]?.location == active.written ? active : nil }) {
             case let active?: moveStop(active.id, to: active.origin)
             case nil: ()
             }
@@ -354,7 +345,7 @@ public struct GradientEditor: View {
     private func handleStopKeyPress(_ press: KeyPress, stop: ColorGradient.Stop) -> KeyPress.Result {
         switch (isEnabled, press.key, press.modifiers.isDisjoint(with: [.command, .control])) {
         case (false, _, _), (_, _, false): return .ignored
-        case (true, .delete, true) where gradient.stops.count > 2:
+        case (true, .delete, true) where fill.gradient.stops.count > 2:
             removeStop(stop.id)
             return .handled
         case (true, .space, true), (true, .return, true):
@@ -385,8 +376,8 @@ public struct GradientEditor: View {
 
     private func selectedStopControls(stop: ColorGradient.Stop) -> some View {
         let stopID = stop.id
-        let stopColorBinding = Binding<PerceptualColor>(get: { gradient[id: stopID]?.color ?? stop.color }, set: { updated in gradient[id: stopID] = gradient[id: stopID]?.withColor(updated) })
-        let stopLocationBinding = Binding<Double>(get: { gradient[id: stopID]?.location ?? stop.location }, set: { moveStop(stopID, to: $0) })
+        let stopColorBinding = Binding<PerceptualColor>(get: { fill.gradient.stops[id: stopID]?.color ?? stop.color }, set: { updated in fill.gradient.stops[id: stopID]?.color = updated })
+        let stopLocationBinding = Binding<Double>(get: { fill.gradient.stops[id: stopID]?.location ?? stop.location }, set: { moveStop(stopID, to: $0) })
 
         return VStack(alignment: .leading, spacing: metrics.controlSpacing ?? theme.spacing.xs) {
             HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
@@ -397,15 +388,14 @@ public struct GradientEditor: View {
                 Text(stop.location, format: .percent.precision(.fractionLength(0))).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary)
 
                 Button {
-                    let last = max(1, gradient.stops.count - 1)
-                    let stops = gradient.stops.enumerated().map { index, stop in stop.withLocation(Double(index) / Double(last)) }
-                    gradient = ColorGradient(stops: stops, geometry: gradient.geometry, interpolation: gradient.interpolation)
+                    fill.gradient = fill.gradient.distributed()
                 } label: {
                     Image(systemName: "distribute.horizontal.center").font(theme.typography.caption)
-                }.buttonStyle(.plain).focused($focusedToolbar, equals: .distribute).focusEffectDisabled().focusVisibleRing(isFocused: focusedToolbar == .distribute).disabled(gradient.stops.count < 2)
-                    .accessibilityLabel(Text("Space stops evenly", bundle: .module))
+                }.buttonStyle(.plain).focused($focusedToolbar, equals: .distribute).focusEffectDisabled().focusVisibleRing(isFocused: focusedToolbar == .distribute).disabled(
+                    fill.gradient.stops.count < 2
+                ).accessibilityLabel(Text("Space stops evenly", bundle: .module))
 
-                (gradient.stops.count > 2 ? stopID : nil).map { id in
+                (fill.gradient.stops.count > 2 ? stopID : nil).map { id in
                     Button(role: .destructive) {
                         removeStop(id)
                     } label: {
@@ -421,25 +411,25 @@ public struct GradientEditor: View {
     }
 
     private func insertStop(at location: Double) {
-        let sampled = gradient.color(at: location) ?? .white
+        let sampled = fill.gradient.color(at: location) ?? .white
         let inserted = ColorGradient.Stop(color: sampled, location: location)
-        gradient[id: inserted.id] = inserted
+        fill.gradient.stops.append(inserted)
         selectedStopID = inserted.id
         focusedStopID = inserted.id
     }
 
     private func removeStop(_ id: ColorGradient.Stop.ID) {
-        switch (gradient.stops.count > 2, gradient.stops.firstIndex { stop in stop.id == id }) {
+        switch (fill.gradient.stops.count > 2, fill.gradient.stops.firstIndex { stop in stop.id == id }) {
         case (true, let index?):
-            gradient[id: id] = nil
-            let next = gradient.stops[min(index, gradient.stops.count - 1)].id
+            fill.gradient.stops.remove(id: id)
+            let next = fill.gradient.stops[min(index, fill.gradient.stops.count - 1)].id
             selectedStopID = selectedStopID == id ? next : selectedStopID
             focusedStopID = focusedStopID == id ? next : focusedStopID
         case (false, _), (true, nil): ()
         }
     }
 
-    private func moveStop(_ id: ColorGradient.Stop.ID, to location: Double) { gradient[id: id] = gradient[id: id]?.withLocation(location) }
+    private func moveStop(_ id: ColorGradient.Stop.ID, to location: Double) { fill.gradient.stops[id: id]?.location = location }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -72,7 +72,7 @@ public struct ThemeEditor<Preview: View>: View {
         let parentNames = Dictionary(uniqueKeysWithValues: session.parentThemes.map { ($0.id, $0.name) })
         let parents = session.parentThemes.map(\.id)
         let retainedParent = session.draft.parent.flatMap { parent in parentNames[parent] == nil ? parent : nil }
-        let seeds = Binding(get: { session.draft.seeds ?? session.preview?.document.seeds ?? SolvedColorScheme.default.seeds }, set: { draft.seeds.wrappedValue = $0 })
+        let seeds = Binding(get: { session.draft.seeds ?? session.preview?.document.seeds ?? SolvedColorScheme.default.configuration.seeds }, set: { draft.seeds.wrappedValue = $0 })
         let color = Binding<PerceptualColor>(
             get: {
                 let (scheme, contrast) = appearance
@@ -84,7 +84,7 @@ public struct ThemeEditor<Preview: View>: View {
                 inheritedPicker("Parent Theme", selection: draft.parent, values: parents + [retainedParent].compactMap(\.self)) { id in Text(verbatim: parentNames[id] ?? id.uuidString) }
             }
             Section("Palette") {
-                inheritedPicker("Scheme", selection: draft.variant, values: SchemeVariant.allCases) { Text($0.title) }
+                inheritedPicker("Scheme", selection: draft.variant, values: SolvedColorScheme.Variant.allCases) { Text($0.title) }
                 ForEach(Self.seedFields, id: \.1) { title, path in colorPicker(title, selection: seeds[dynamicMember: path]) }
                 Button("Reset Palette Seeds") { draft.seeds.wrappedValue = nil }.disabled(session.draft.seeds == nil)
             }
@@ -112,9 +112,9 @@ public struct ThemeEditor<Preview: View>: View {
         }.formStyle(.grouped)
     }
 
-    private static var seedFields: [(LocalizedStringResource, WritableKeyPath<SchemeSeeds, PerceptualColor>)] {
+    private static var seedFields: [(LocalizedStringResource, WritableKeyPath<SolvedColorScheme.Seeds, PerceptualColor>)] {
         [
-            ("Light Seed", \.light), ("Dark Seed", \.dark), ("Accent Seed", \.accent), ("Success Seed", \.success), ("Warning Seed", \.warning), ("Destructive Seed", \.danger),
+            ("Light Seed", \.light), ("Dark Seed", \.dark), ("Accent Seed", \.accent), ("Success Seed", \.success), ("Warning Seed", \.warning), ("Destructive Seed", \.destructive),
             ("Information Seed", \.info)
         ]
     }
@@ -238,7 +238,7 @@ extension Palette.Role {
     }
 }
 
-extension SchemeVariant {
+extension SolvedColorScheme.Variant {
     fileprivate var title: LocalizedStringResource {
         switch self {
         case .fidelity: "Fidelity"

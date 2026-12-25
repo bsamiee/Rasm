@@ -49,20 +49,11 @@ public enum LightingEffect: DrawnEffect {
                 self.gain = gain
                 self.spectrum = spectrum
                 let last = spectrum.stops.count == 1 ? 0 : min(max(2, sampleCount), 4097) - 1
-                samples =
-                    spectrum.stops.isEmpty
-                    ? []
-                    : (0...last).map { index in
-                        let color = spectrum.color(at: Double(index) / Double(max(last, 1))) ?? .clear
-                        let opacity = Float(color.alpha)
-                        return SIMD4(SIMD3<Float>(color.linear(.sRGB)) * opacity, opacity)
-                    }
+                samples = spectrum.stops.isEmpty ? [] : (0...last).map { index in (spectrum.color(at: Double(index) / Double(max(last, 1))) ?? .clear).linearRGBA(.sRGB, premultiplied: true) }
             }
 
             private static func linear(_ colors: [SIMD3<Double>]) -> ColorGradient {
-                let last = Double(max(1, colors.count - 1))
-                return ColorGradient(
-                    stops: colors.enumerated().map { index, value in .init(color: PerceptualColor(gamut: .sRGB, linear: value), location: Double(index) / last) }, interpolation: .sRGBLinear)
+                ColorGradient(colors: colors.map { color in PerceptualColor(gamut: .sRGB, linear: color) }, interpolation: .linear)
             }
         }
 

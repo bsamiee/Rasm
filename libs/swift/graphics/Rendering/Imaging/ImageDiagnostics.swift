@@ -140,8 +140,8 @@ public enum ImageScope: Sendable {
     }
 
     public static func histogram(
-        from source: any MTLTexture, into target: any MTLTexture, binsPerStop: Float, exposure: (reference: Float, firstStop: Float)? = nil,
-        luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat, alpha: PixelAlpha = .straight
+        from source: any MTLTexture, into target: any MTLTexture, binsPerStop: Float, exposure: (reference: Float, firstStop: Float)? = nil, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights,
+        alpha: PixelAlpha = .straight
     ) throws(RenderingError) -> [Pass] {
         let resolveName: String =
             switch target.pixelFormat {

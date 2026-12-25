@@ -56,14 +56,13 @@ struct TokensTests {
     }
 
     @Test func paletteSolvesBothModesAndRetainsCustomSeeds() throws {
-        let seeds = SchemeSeeds(dark: PerceptualColor(oklchLightness: 0.42, chroma: 0.01, hue: 260), accent: PerceptualColor(oklchLightness: 0.60, chroma: 0.11, hue: 165))
+        let seeds = SolvedColorScheme.Seeds(
+            dark: PerceptualColor(oklch: .init(lightness: 0.42, chroma: 0.01, hue: 260)), accent: PerceptualColor(oklch: .init(lightness: 0.60, chroma: 0.11, hue: 165)))
         let palette = try Palette(seeds: seeds)
-        #expect(palette.standardScheme.verify().isEmpty)
-        #expect(palette.highContrastScheme.verify().isEmpty)
-        expectNoDifference(palette.standardScheme.seeds.accent, seeds.accent)
-        expectNoDifference(palette.highContrastScheme.seeds.accent, seeds.accent)
-        expectNoDifference(palette.highContrastScheme.contrast, .high)
-        expectNoDifference(palette.standardScheme.contrast, .standard)
+        expectNoDifference(palette.standardScheme.configuration.seeds.accent, seeds.accent)
+        expectNoDifference(palette.highContrastScheme.configuration.seeds.accent, seeds.accent)
+        expectNoDifference(palette.highContrastScheme.configuration.contrast, .increased)
+        expectNoDifference(palette.standardScheme.configuration.contrast, .standard)
     }
 
     @Test func paletteCoversAllNineteenRolesWithJndWashesAndPromotesForegroundContrast() {

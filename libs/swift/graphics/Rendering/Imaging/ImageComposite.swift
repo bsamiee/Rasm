@@ -16,7 +16,7 @@ public struct ImageComposite: Sendable {
 
         public init(
             matte: (any MTLTexture)? = nil, operation: MaskOperation = .multiply, inverted: Bool = false, key: MaskKey = .alpha, levels: SIMD2<Float> = SIMD2(0, 1),
-            luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat
+            luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
         ) {
             self.matte = matte
             self.operation = operation

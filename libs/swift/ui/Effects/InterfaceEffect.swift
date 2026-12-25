@@ -6,6 +6,7 @@ internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -343,9 +344,9 @@ public enum InterfaceEffect: DrawnEffect {
         case .contrastVeil(let text, let ratio, let limit, let softness, let blur, let luminance, let history, let center):
             let reach = !context.reduceTransparency && luminance == nil && center < 1 ? max(0, blur * budget.sampleScale) : 0
             let ink = color(text)
-            let luma = PerceptualColor.relativeLuminance(linearSRGB: SIMD3(Double(ink.x), Double(ink.y), Double(ink.z)))
+            let luma = simd_dot(SIMD3(ink.x, ink.y, ink.z), Gamut.sRGB.luminanceWeights)
             let offset: Float = 0.05
-            let text = Float(max(0, luma)) + offset
+            let text = max(0, luma) + offset
             let ratio = Float(max(1, ratio))
             let dark = text / ratio - offset
             let light = text * ratio - offset

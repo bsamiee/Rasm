@@ -104,14 +104,14 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     public var name: String
     public var parent: UUID?
     public var colors: [Appearance: [Palette.Role: PerceptualColor]]
-    public var seeds: SchemeSeeds?
-    public var variant: SchemeVariant?
+    public var seeds: SolvedColorScheme.Seeds?
+    public var variant: SolvedColorScheme.Variant?
     public var metrics: MetricsOverride?
     public var typography: Typography?
 
     public init(
-        name: String, id: UUID = UUID(), parent: UUID? = nil, colors: [Appearance: [Palette.Role: PerceptualColor]] = [:], seeds: SchemeSeeds? = nil, variant: SchemeVariant? = nil,
-        metrics: MetricsOverride? = nil, typography: Typography? = nil
+        name: String, id: UUID = UUID(), parent: UUID? = nil, colors: [Appearance: [Palette.Role: PerceptualColor]] = [:], seeds: SolvedColorScheme.Seeds? = nil,
+        variant: SolvedColorScheme.Variant? = nil, metrics: MetricsOverride? = nil, typography: Typography? = nil
     ) {
         self.id = id
         self.name = name
@@ -161,8 +161,8 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
             layer.mapValues { channels in PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(channels.x), Double(channels.y), Double(channels.z)), alpha: Double(channels.w)) }
         }
         self = Self(
-            name: name, id: id, parent: try fields.decodeIfPresent(UUID.self, forKey: .parent), colors: decodedColors, seeds: try fields.decodeIfPresent(SchemeSeeds.self, forKey: .seeds),
-            variant: try fields.decodeIfPresent(SchemeVariant.self, forKey: .variant), metrics: try fields.decodeIfPresent(MetricsOverride.self, forKey: .metrics),
+            name: name, id: id, parent: try fields.decodeIfPresent(UUID.self, forKey: .parent), colors: decodedColors, seeds: try fields.decodeIfPresent(SolvedColorScheme.Seeds.self, forKey: .seeds),
+            variant: try fields.decodeIfPresent(SolvedColorScheme.Variant.self, forKey: .variant), metrics: try fields.decodeIfPresent(MetricsOverride.self, forKey: .metrics),
             typography: try fields.decodeIfPresent(Typography.self, forKey: .typography))
     }
 
@@ -256,7 +256,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         let solvedPalette: Result<Palette?, ColorError> =
             switch (seeds, variant) {
             case (nil, nil): .success(inherited?.solvedPalette)
-            default: Result { () throws(ColorError) in try Palette(seeds: mergedSeeds ?? SolvedColorScheme.default.seeds, variant: mergedVariant ?? .fidelity) }
+            default: Result { () throws(ColorError) in try Palette(seeds: mergedSeeds ?? SolvedColorScheme.default.configuration.seeds, variant: mergedVariant ?? .fidelity) }
             }
         let resolvedDocument = Self(name: name, id: id, colors: flattened, seeds: mergedSeeds, variant: mergedVariant, metrics: mergedMetrics, typography: mergedTypography)
 

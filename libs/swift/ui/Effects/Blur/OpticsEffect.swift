@@ -269,7 +269,7 @@ public enum OpticsEffect: DrawnEffect {
         case false: [SIMD4<Float>(1, 1, 1, Float(scale))]
         case true:
             {
-                let gamut: ColorGamut = displayP3 ? .displayP3 : .sRGB
+                let gamut: Gamut = displayP3 ? .displayP3 : .sRGB
                 func lobe(_ x: Double, _ mu: Double, _ low: Double, _ high: Double) -> Double {
                     let t = (x - mu) * (x < mu ? low : high)
                     return exp(-0.5 * t * t)
@@ -356,7 +356,7 @@ public enum OpticsEffect: DrawnEffect {
             let support = abs(record.radius.value) * (1 + record.eccentricity)
             return EffectDraw(OpticsFunction.kuwahara, record, images: [radius.follows?.picture?.image], reach: Self.square(max(support, 1.5)))
         case .adaptiveSharpen(let strength, let radius, let contrast):
-            let luminance = PerceptualColor.rec709LuminanceWeightsFloat
+            let luminance = Gamut.sRGB.luminanceWeights
             let record = AdaptiveSharpenParameters(
                 luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: Float(min(max(strength, 0), 2)) * scale, radius: Float(max(radius, 0) * shortSide),
                 onset: max(0, contrast?.lowerBound ?? .greatestFiniteMagnitude), ceiling: max(0, contrast?.upperBound ?? .greatestFiniteMagnitude))

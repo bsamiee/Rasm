@@ -75,7 +75,7 @@ public struct SyntaxTheme: Hashable, Sendable {
         let (lightness, chroma) = colorScheme == .dark ? (0.78, 0.16) : (0.44, 0.17)
         let (wash, lineWash) = contrast == .increased ? (0.24, 0.14) : (0.14, 0.08)
         let legible = { (color: PerceptualColor) in palette.foreground(color, on: canvas, contrast: contrast) }
-        let hued = { (degrees: Double) in legible(PerceptualColor(oklchLightness: lightness, chroma: chroma, hue: degrees).gamutMapped(to: .displayP3)) }
+        let hued = { (degrees: Double) in legible(PerceptualColor(oklch: .init(lightness: lightness, chroma: chroma, hue: degrees)).gamutMapped(to: .displayP3)) }
         let washed = { (role: Palette.Role, strength: Double) in base[role].withAlpha(strength).composited(over: canvas) }
 
         let foreground = { (role: SyntaxRole) -> PerceptualColor in

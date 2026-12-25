@@ -39,13 +39,9 @@ public enum ColorGradeEffect: DrawnEffect {
         fileprivate let payload: Data
 
         public init(_ gradient: ColorGradient, maximumDeltaE: Double = PerceptualColor.jnd / 4) {
-            let stops = gradient.sampledColors(maximumDeltaE: maximumDeltaE)
-            let premultiplied = stops.map { stop in
-                let alpha = Float(stop.color.alpha)
-                return SIMD4(SIMD3<Float>(stop.color.linear(.sRGB)) * alpha, alpha)
-            }
+            let stops = gradient.approximated(in: .linear, maximumDeltaE: maximumDeltaE).stops
             self.stops = UInt32(stops.count)
-            payload = Data(elements: premultiplied) + Data(elements: stops.map { Float($0.location) })
+            payload = Data(elements: stops.map { stop in stop.color.linearRGBA(.sRGB, premultiplied: true) }) + Data(elements: stops.map { stop in Float(stop.location) })
         }
     }
 
@@ -99,10 +95,7 @@ public enum ColorGradeEffect: DrawnEffect {
     private static let greenScreen = Color(.sRGB, red: 0, green: 1, blue: 0)
     private static let thermal: GradientRamp = {
         let colors: [SIMD3<Double>] = [SIMD3(0.05, 0.08, 0.35), SIMD3(0.10, 0.55, 0.78), SIMD3(0.95, 0.62, 0.12), SIMD3(1, 0.96, 0.85)]
-        return GradientRamp(
-            ColorGradient(
-                stops: colors.enumerated().map { index, encoded in ColorGradient.Stop(color: PerceptualColor(gamut: .sRGB, encoded: encoded), location: Double(index) / Double(colors.count - 1)) },
-                interpolation: .oklab))
+        return GradientRamp(ColorGradient(colors: colors.map { color in PerceptualColor(gamut: .sRGB, encoded: color) }, interpolation: .oklab))
     }()
 
     public static func falseColorThermal(mixAmount: CGFloat = 1, lightness: ClosedRange<Float> = 0...1) -> Self { .gradientMapping(thermal, mixAmount: mixAmount, lightness: lightness) }
@@ -112,20 +105,9 @@ public enum ColorGradeEffect: DrawnEffect {
     }
 
     public static func whiteBalance(neutral: PerceptualColor) -> Self {
-        let bradford = simd_double3x3(rows: [SIMD3(0.8951, 0.2664, -0.1614), SIMD3(-0.7502, 1.7135, 0.0367), SIMD3(0.0389, -0.0685, 1.0296)])
-        let paper = PerceptualColor.white.xyz
-        let source = neutral.xyz.y > 0 ? bradford * (neutral.xyz * (paper.y / neutral.xyz.y)) : .zero
-        let balanced = {
-            let scale = (bradford * paper) / source
-            let inverse = bradford.inverse
-            let adapted = [SIMD3<Double>(1, 0, 0), SIMD3<Double>(0, 1, 0), SIMD3<Double>(0, 0, 1)].map { basis in
-                let xyz = PerceptualColor(gamut: .sRGB, linear: basis).xyz
-                return SIMD3<Float>(PerceptualColor(xyz: inverse * (scale * (bradford * xyz))).linear(.sRGB))
-            }
-            let rows = simd_float3x3(columns: (adapted[0], adapted[1], adapted[2])).transpose.columns
-            return Self.channelMixer(red: rows.0, green: rows.1, blue: rows.2)
-        }
-        return source.x > 0 && source.y > 0 && source.z > 0 ? balanced() : .channelMixer()
+        let columns = [SIMD3<Double>(1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, 0, 1)].map { primary in SIMD3<Float>(PerceptualColor(gamut: .sRGB, linear: primary).adapted(from: neutral).linear(.sRGB)) }
+        let rows = simd_float3x3(columns).transpose
+        return .channelMixer(red: rows[0], green: rows[1], blue: rows[2])
     }
 
     public var authoredColors: Set<Color> {
@@ -146,7 +128,7 @@ public enum ColorGradeEffect: DrawnEffect {
             let gain = Float(exp2(stops))
             return EffectDraw(ColorFunction.matrix, ColorMatrixRecord(red: SIMD4(gain, 0, 0, 0), green: SIMD4(0, gain, 0, 0), blue: SIMD4(0, 0, gain, 0)))
         case .channelMixer(let red, let green, let blue, let offset, let preserve):
-            let weights = PerceptualColor.rec709LuminanceWeightsFloat
+            let weights = Gamut.sRGB.luminanceWeights
             let correction = preserve ? weights - (red * weights.x + green * weights.y + blue * weights.z) : .zero
             let black = preserve ? offset - SIMD3(repeating: simd_dot(weights, offset)) : offset
             return EffectDraw(ColorFunction.matrix, ColorMatrixRecord(red: SIMD4(red + correction, black.x), green: SIMD4(green + correction, black.y), blue: SIMD4(blue + correction, black.z)))

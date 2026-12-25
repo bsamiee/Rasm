@@ -201,8 +201,8 @@ public struct ImageHalftone: Sendable {
     public let centerOffset: SIMD2<Float>
 
     public init(
-        separation: Separation, pitch: Float, inks: ImageColorTable, shape: HalftoneSpot = .round, crossOnset: Float = 1, luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat,
-        dotGain: Float = 0.06, blackReplacement: Float = 1, inkLimit: Float = 3, inkGamma: Float = 1, centerOffset: SIMD2<Float> = .zero
+        separation: Separation, pitch: Float, inks: ImageColorTable, shape: HalftoneSpot = .round, crossOnset: Float = 1, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights, dotGain: Float = 0.06,
+        blackReplacement: Float = 1, inkLimit: Float = 3, inkGamma: Float = 1, centerOffset: SIMD2<Float> = .zero
     ) {
         self.separation = separation
         self.pitch = pitch

@@ -43,7 +43,7 @@ public struct FilmStock: Equatable, Sendable {
 
     public init(
         negative: FilmCharacteristic, print: FilmCharacteristic, exposureStops: Float, printStops: Float, primaries: simd_float3x3 = matrix_identity_float3x3, preFilter: SIMD3<Float> = .one,
-        backlight: SIMD3<Float> = .one, postFilter: SIMD3<Float> = .one, luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat, blackPoint: Float? = nil, midtoneSaturation: Float = 1,
+        backlight: SIMD3<Float> = .one, postFilter: SIMD3<Float> = .one, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights, blackPoint: Float? = nil, midtoneSaturation: Float = 1,
         midtoneWindow: ClosedRange<Float> = 0...1
     ) throws(RenderingError) {
         let energy = exp2(exposureStops)

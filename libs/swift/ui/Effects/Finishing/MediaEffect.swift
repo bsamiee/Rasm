@@ -171,7 +171,7 @@ public enum MediaEffect: DrawnEffect {
             let chroma = Self.unit(chromatic)
             let separate = deviation * chroma.squareRoot()
             let radii = layers * (Float(max(0, grainSize)) / 1080)
-            let luma = PerceptualColor.rec709LuminanceWeightsFloat
+            let luma = Gamut.sRGB.luminanceWeights
             let record = GrainParameters(
                 draws: .init(), mix: SIMD4(separate, separate, separate, deviation * (1 - chroma).squareRoot()), luminance: .init(x: luma.x, y: luma.y, z: luma.z), shadows: weights.x,
                 midtones: weights.y, highlights: weights.z, slopes: SIMD2(1 / max(shadowEdge, .ulpOfOne), 1 / max(highlightSpan, .ulpOfOne)), onset: shadowEdge + midtoneSpan,
@@ -267,7 +267,7 @@ public enum MediaEffect: DrawnEffect {
                 case .monochrome(let key): (.monochrome, key, key, key, key)
                 case .process(let cyan, let magenta, let yellow, let key): (.process, cyan, magenta, yellow, key)
                 }
-            let luma = PerceptualColor.rec709LuminanceWeightsFloat
+            let luma = Gamut.sRGB.luminanceWeights
             let record = HalftonePlates(
                 cyan: plates.cyan.frame(pitch: step), magenta: plates.magenta.frame(pitch: step), yellow: plates.yellow.frame(pitch: step), key: plates.key.frame(pitch: step),
                 luminance: .init(x: luma.x, y: luma.y, z: luma.z), crossOnset: 1, spot: shape, separation: plates.code, dotGain: Float(min(max(0, dotGain), 0.25)), blackReplacement: Self.unit(black),
@@ -354,7 +354,7 @@ public enum MediaEffect: DrawnEffect {
                 EffectDraw.stored(color, in: context, for: destination.pixelFormat)
             }
             let colors = try ImageColorTable(palette, on: atlas.device)
-            let luma = PerceptualColor.rec709LuminanceWeightsFloat
+            let luma = Gamut.sRGB.luminanceWeights
             let settings = GlyphTiles(
                 luminance: .init(x: luma.x, y: luma.y, z: luma.z), coloring: foreground == nil ? .input : .text, saturation: 0, jitter: 0, side: UInt32(atlas.height),
                 seed: .init(seed: 0, period: 0, stream: SeedStream.glyphCells.rawValue), alignment: .init())

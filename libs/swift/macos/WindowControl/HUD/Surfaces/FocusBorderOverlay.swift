@@ -99,7 +99,7 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
             let intervals = ramp.stops.count == 1 ? 0 : 64
             return (0...intervals).compactMap { index in
                 ramp.color(at: Double(index) / Double(max(1, intervals))).map { color in
-                    let rgba = color.linearDisplayP3SIMD4
+                    let rgba = color.linearRGBA(.displayP3)
                     return SIMD4(rgba.x * rgba.w, rgba.y * rgba.w, rgba.z * rgba.w, rgba.w)
                 }
             }
@@ -359,12 +359,12 @@ struct FocusBorderShaderView: View {
         let moves = motionPolicy.permitsMotion && configuration.animationSpeed > 0 && configuration.cycleRate > 0
         let ramp = configuration.rampSamples
         HUDMetalCanvas(cadence: moves ? .display : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) { _, context, budget in
-            let primary = tint?.linearDisplayP3SIMD4 ?? context.theme.accent
+            let primary = tint?.linearRGBA(.displayP3) ?? context.theme.accent
             let motion: BorderFlags = motionPolicy.permitsMotion && !budget.isPaused ? [] : .reduceMotion
             let transparency: BorderFlags = context.reduceTransparency ? .reduceTransparency : []
             let border = FocusBorderInstance(
                 bounds: bounds.overlayBounds, cornerRadii: cornerRadii.overlayRadii, primaryColor: primary,
-                secondaryColor: configuration.secondaryColor?.linearDisplayP3SIMD4 ?? context.theme.selection, glowColor: configuration.glowColor?.linearDisplayP3SIMD4 ?? primary,
+                secondaryColor: configuration.secondaryColor?.linearRGBA(.displayP3) ?? context.theme.selection, glowColor: configuration.glowColor?.linearRGBA(.displayP3) ?? primary,
                 thickness: Float(configuration.thickness), glowRadius: Float(configuration.halo), progress: 1, animationSpeed: configuration.animationSpeed, railOffset: configuration.railOffset,
                 railSpan: configuration.railSpan, alignment: configuration.alignment.shaderValue, flags: [configuration.rails, motion, transparency])
             let rim =

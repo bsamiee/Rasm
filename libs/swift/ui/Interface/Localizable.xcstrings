@@ -3094,6 +3094,7 @@
     },
     "Lightness and chroma": {},
     "Linear": {},
+    "Linear Light": {},
     "Loading": {
       "comment": "Accessibility status for a document tab loading its content.",
       "localizations": {
@@ -6334,7 +6335,6 @@
     "is less than": {},
     "is not": {},
     "is on": {},
-    "sRGB Linear": {},
     "starts with": {}
   },
   "version": "1.0"

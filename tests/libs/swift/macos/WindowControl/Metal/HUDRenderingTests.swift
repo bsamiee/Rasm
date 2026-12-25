@@ -148,7 +148,7 @@ internal import Testing
             configuration.phaseInTurns = 0.25
             configuration.colorRamp = .init(
                 stops: [.init(color: .init(gamut: .displayP3, linear: SIMD3(1, 0, 0)), location: 0), .init(color: .init(gamut: .displayP3, linear: SIMD3(0, 1, 0)), location: 1)],
-                interpolation: .displayP3Linear)
+                interpolation: .linear)
             var input = FocusBorderPassInput(instances: [instance], configuration: configuration, ramp: configuration.rampSamples)
             let opening = try await render(.focusBorders(input))[32, 10]
             input.time = 0.25

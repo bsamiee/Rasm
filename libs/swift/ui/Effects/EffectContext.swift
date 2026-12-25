@@ -27,7 +27,7 @@ public struct EffectContext: Equatable, Sendable {
         init(_ color: Color.ResolvedHDR) {
             sRGB = SIMD4(color.linearRed, color.linearGreen, color.linearBlue, color.opacity)
             let rgb = SIMD3(Double(color.linearRed), Double(color.linearGreen), Double(color.linearBlue))
-            displayP3 = SIMD4(SIMD3<Float>(ColorGamut.sRGB.convertLinear(rgb, to: .displayP3)), color.opacity)
+            displayP3 = SIMD4(SIMD3<Float>(Gamut.sRGB.convert(rgb, to: .displayP3)), color.opacity)
         }
     }
 
@@ -190,10 +190,10 @@ public struct EffectContext: Equatable, Sendable {
     }
 
     internal static func convertLinearDisplayP3(_ rgba: SIMD4<Float>, to destination: PixelColorSpace) -> SIMD4<Float> {
-        let gamut: ColorGamut = destination.linear == .extendedLinearDisplayP3 ? .displayP3 : .sRGB
+        let gamut: Gamut = destination.linear == .extendedLinearDisplayP3 ? .displayP3 : .sRGB
         let input = SIMD3(Double(rgba.x), Double(rgba.y), Double(rgba.z))
-        let linear = ColorGamut.displayP3.convertLinear(input, to: gamut)
-        let output = destination == destination.linear ? linear : gamut.encodeTransfer(linear)
+        let linear = Gamut.displayP3.convert(input, to: gamut)
+        let output = destination == destination.linear ? linear : gamut.encode(linear)
         return SIMD4(SIMD3<Float>(output), rgba.w)
     }
 }

@@ -20,9 +20,11 @@ public struct ImagePalette: Equatable, Sendable {
             self.weight = weight
         }
 
-        public var relativeLuminance: Double { PerceptualColor.relativeLuminance(linearSRGB: SIMD3<Double>(linearRGB)) }
+        private var color: PerceptualColor { PerceptualColor(gamut: .sRGB, linear: SIMD3(linearRGB)) }
 
-        public var prefersLightForeground: Bool { PerceptualColor.prefersLightForeground(linearSRGB: SIMD3<Double>(linearRGB)) }
+        public var relativeLuminance: Double { color.luminance }
+
+        public var prefersLightForeground: Bool { color.prefersLightForeground }
 
         public var cgColor: CGColor? {
             ImagingContextCache.linearSRGBSpace.flatMap { space in CGColor(headroom: 0, colorSpace: space, red: CGFloat(linearRGB.x), green: CGFloat(linearRGB.y), blue: CGFloat(linearRGB.z), alpha: 1)

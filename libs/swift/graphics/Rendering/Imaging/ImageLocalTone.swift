@@ -8,8 +8,8 @@ public import ImagingLayout
 extension ImageOptics {
     public static func localTone(
         _ source: any MTLTexture, into target: any MTLTexture, cell: Int, stops: ToneStops, logLuminance: (any MTLTexture)? = nil, minimumLogLuminance: (any MTLTexture)? = nil, local: Double? = nil,
-        surround: Double = 0, highlights: Float = 1, shadows: Float = 1, detail: Float = 1, pivot: Float = 0.18, baseMix: Float = 0,
-        luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat, floor: Float = 1e-6, alpha: PixelAlpha = .premultiplied
+        surround: Double = 0, highlights: Float = 1, shadows: Float = 1, detail: Float = 1, pivot: Float = 0.18, baseMix: Float = 0, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights,
+        floor: Float = 1e-6, alpha: PixelAlpha = .premultiplied
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
         let local = local ?? Double(cell)

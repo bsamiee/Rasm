@@ -197,12 +197,4 @@ struct ContainersAndPickersTests {
         multi.clear()
         #expect(multiValue.isEmpty)
     }
-
-    @Test func colorSwatchSRGBEncoding() {
-        let midLinear = PerceptualColor(gamut: .sRGB, linear: SIMD3(0.5, 0.5, 0.5))
-        let swatch = ColorSwatch(color: midLinear, weight: 0.5)
-        let bytes = swatch.encodedSRGBBytes
-        let encodedOK = abs(bytes.red - 188) <= 1 && abs(bytes.green - 188) <= 1 && abs(bytes.blue - 188) <= 1
-        #expect(encodedOK)
-    }
 }

@@ -161,7 +161,10 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     // --- [GRAPHICS]
 
-    (library("Color", "libs/swift/graphics/Color", ["Encoding", "Algorithms", "CasePaths", "OrderedCollections"]), []),
+    (
+        library("Color", "libs/swift/graphics/Color", ["Encoding", "Algorithms", "CasePaths", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections"]),
+        ["IdentifiedCollections", "OrderedCollections"]
+    ),
     (
         library(
             "Rendering", "libs/swift/graphics/Rendering",
