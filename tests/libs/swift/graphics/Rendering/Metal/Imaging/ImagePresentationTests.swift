@@ -1,8 +1,10 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import Fixtures
+internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import TestSupport
 internal import Testing
 
@@ -27,5 +29,24 @@ internal import Testing
         let device = try GPU.current.device
         let (picture, sheet) = try (device.output(.rgba8, 2, 2), device.output(.rgba8, 8, 4))
         #expect(throws: RenderingError.unmet(.region)) { try ImagePresentation().pass(picture, into: sheet, at: .null) }
+    }
+
+    @Test func cutsAProjectedPictureByThePlanesOfItsScene() async throws {
+        let device = try GPU.current.device
+        let side = 8
+        let color = SIMD4<UInt8>(0, 255, 0, 255)
+        let picture = try device.texture(.rgba8, 2, 2) { _, _ in color }
+        let lens = ProjectionParameters(
+            kind: .orthographic, upright: 0, width: UInt32(side), height: UInt32(side), across: .clamp, down: .clamp, center: .zero, size: SIMD2(4, 4), hasDistortion: 0,
+            distortion: LensDistortionParameters(), sweep: 0, focalRatio: 0, panini: .zero, alpha: 0)
+        let identity = PackedFloat4x4(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1)))
+        var projection = ProjectedPresentationUniforms()
+        projection.worldToClip = PackedFloat4x4(rows: (SIMD4(0.5, 0, 0, 0), SIMD4(0, 0.5, 0, 0), SIMD4(0, 0, 0.25, 0), SIMD4(0, 0, 0.5, 1)))
+        projection.camera = CameraParameters(viewToWorld: identity, lens: lens)
+        projection.sheetDepth = 1
+        let output = try device.output(.rgba8, side, side)
+        let pass = try ImagePresentation().projected(picture, into: output, projection: projection, cutBy: [SIMD4(1, 0, 0, -1), SIMD4(0, 1, 0, 0)])
+        _ = try await Renderer.shared(for: device).run([pass])
+        expectNoDifference(try output.raster(.rgba8), Raster(width: side, height: side) { x, y in x < 6 && y >= 4 ? color : .zero })
     }
 }

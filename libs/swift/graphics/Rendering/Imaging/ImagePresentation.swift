@@ -3,6 +3,7 @@ public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,6 +35,8 @@ public import ShadingLayout
         }
     }
 
+    public static let maximumPlanes = 64
+
     public var opacity: Float = 1
     public var flipped: Bool = false
     public var softwareInterpolation: Bool = false
@@ -52,9 +55,11 @@ public import ShadingLayout
     }
 
     public func projected(
-        _ source: any MTLTexture, into target: any MTLTexture, projection: ProjectedPresentationUniforms, depth: (any MTLTexture)? = nil, color: ColorMapping? = nil, load: MTLLoadAction = .clear
+        _ source: any MTLTexture, into target: any MTLTexture, projection: ProjectedPresentationUniforms, depth: (any MTLTexture)? = nil, cutBy planes: [SIMD4<Float>] = [], color: ColorMapping? = nil,
+        load: MTLLoadAction = .clear
     ) throws(RenderingError) -> Pass {
         let conversion = try colorRecord(color, from: source, to: target)
+        let cuts = try Self.cuts(planes, through: projection.worldToClip)
         switch depth {
         case let depth?:
             try RenderingError.require(depth.device === source.device, .sameDevice)
@@ -71,11 +76,20 @@ public import ShadingLayout
         record.rows = grid.rows
         record.worn = depth == nil ? 0 : 1
         record.presentation = try uniforms(for: source)
-        let fragment = "present_projected_\(conversion == nil ? "fragment" : "color_fragment")"
-        let fragmentBindings: [Pass.Binding: Pass.Argument] = [.texture(0): .texture(source), .buffer(1): conversion.map { .value($0) }].compactMapValues(\.self)
+        let fragment = "present_projected_\(cuts.isEmpty ? "" : "clipped_")\(conversion == nil ? "fragment" : "color_fragment")"
+        let fragmentBindings = Pass.bindings([source], buffers: [nil, conversion.map { .value($0) }]).merging(cuts) { _, cut in cut }
         return Pass(
             vertex: "present_projected_vertex", fragment: fragment, into: target, vertexCount: 6 * Int(grid.columns) * Int(grid.rows), blend: blend, load: load, library: .rendering,
             vertexBindings: [.texture(0): .texture(depth ?? source)], fragmentBindings: fragmentBindings, sharedBindings: [.buffer(0): .value(record)])
+    }
+
+    private static func cuts(_ planes: [SIMD4<Float>], through worldToClip: PackedFloat4x4) throws(RenderingError) -> [Pass.Binding: Pass.Argument] {
+        try RenderingError.require(planes.count <= maximumPlanes, .capacity(planes.count, limit: maximumPlanes))
+        let (x, y, z, w) = worldToClip.rows
+        let fromWorld = simd_double4x4(SIMD4<Double>(x), SIMD4<Double>(y), SIMD4<Double>(z), SIMD4<Double>(w)).transpose.inverse
+        let clipped = planes.map { plane in SIMD4<Float>(fromWorld * SIMD4<Double>(plane)) }
+        try RenderingError.require(clipped.allSatisfy { plane in plane.indices.allSatisfy { plane[$0].isFinite } }, .parameters)
+        return clipped.isEmpty ? [:] : [.buffer(2): .array(clipped), .buffer(3): .value(UInt32(clipped.count))]
     }
 
     private func colorRecord(_ mapping: ColorMapping?, from source: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> PresentationColor? {
