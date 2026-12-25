@@ -4,8 +4,8 @@ import { defineConfig } from 'vite';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SERVERS = new URL('../../../../../plugins/shared/adobe/.mcp.json', import.meta.url);
+const MCP_CONFIG = new URL('../../../../../plugins/shared/adobe/.mcp.json', import.meta.url);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig(uxpVite({ link: ServerConfig.serverUrl(SERVERS, 'atelier'), watch: [SERVERS] }));
+export default defineConfig(uxpVite({ link: ServerConfig.serverUrl(MCP_CONFIG, 'atelier'), watch: [MCP_CONFIG] }));

@@ -149,10 +149,17 @@ Handlers receive an event holding `type` matching the event name with no extra f
 
 Media Encoder loads plugins from `ame.json`, `uxp.host.name` reads `"ame"`, and `require('mediaencoder')` resolves without `premierepro`:
 - Queue queries: `RenderQueue.getInstance()`, `RenderQueue.getJob(batchItemID)`, `RenderQueue.getJobGroup(id)`, and `WatchFolder.getInstance()`
-- Progress and presets: `ProgressCategoryContainer.getContainer()` (`getAllProgressCategories()`, `getProgressItems()`) and `PresetManager`
-- `PresetManager.getFormatNameList()` lists format names passed to `PresetManager.getPresetsForFormat(format)`
+- `await RenderQueue.enqueueFile(source, preset, output, options)` adds a job, and `await RenderQueue.start()` starts the queue
+- `enqueueProjectItem(project, id, preset, output, options)` takes a sequence or composition `await RenderQueue.getProjectItems(project)` lists
+- `stitchFiles(sources, preset, output)` joins files into one job
+- Replies hold `jobId`, `jobGroupId`, `outputPath`, `message`, and `result`, and refused calls reject with `{ result, message }`
+- `new RenderOptions()` takes `setRotation`, `setWorkAreaType`, `setCustomInAndOutPoints`, and `setOverwriteOutputFile` before the call
+- Jobs answer `getStatus()` in their `STATUS_*` constants, `getEncodeProgress()` from 0 to 100, and `getErrorText()`
+- `PresetManager.getPresetsForFormat(format)` takes a name of `getFormatNameList()`, and `getFilePath()` of its presets is the `preset` argument
+- `ProgressCategoryContainer.getContainer()` holds progress categories (`getAllProgressCategories()`, `getProgressItems()`)
 - Emitters require `subscribeToEvent(name)` returning `true` before `addEventListener(name, handler)` delivers events
 - `RenderQueue` events: `RENDER_QUEUE_STATUS_CHANGED`, `NEXT_JOB_ENCODING_EVENT`, `MEDIA_ITEM_CREATED_EVENT`, `ENCODE_COMPLETE_EVENT`
+- `AUDIO_PREPROGRESS_VALUE_CHANGED` of `RenderQueue` reports audio analysis by `jobId`, `inProgressText`, and `value` from 0 to 1
 - `WatchFolder` event: `WATCH_FOLDER_ENCODER_STATUS_CHANGED`
 - Module JavaScript defines `Constants()` as a function returning `RenderQueueStatus`, `Result`, and `Workarea`
 - Media Encoder exposes no dialog suppression API

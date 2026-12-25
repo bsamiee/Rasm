@@ -10,8 +10,7 @@ const Callable = Schema.Struct({ ...Member, params: Schema.Array(Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isCallable = Schema.is(Callable);
-const decodeDeclarations: (manifest: string) => Effect.Effect<DeclarationCatalog, Schema.SchemaError> = flow(
+const readMediaEncoderDeclarations: (manifest: string) => Effect.Effect<DeclarationCatalog, Schema.SchemaError> = flow(
     Schema.decodeEffect(
         Schema.Struct({
             name: Schema.String,
@@ -22,7 +21,10 @@ const decodeDeclarations: (manifest: string) => Effect.Effect<DeclarationCatalog
     Effect.map((manifest) =>
         DeclarationCatalog.of(
             Array.map(manifest, ({ name, properties, methods }) => {
-                const [callable, constructors] = Array.partition(methods ?? [], Filter.fromPredicate(isCallable));
+                const [callable, constructors] = Array.partition(
+                    methods ?? [],
+                    Filter.fromPredicate((method) => method.propKind !== 'constructor'),
+                );
                 return Declaration.cases.Class.make({
                     name,
                     parents: [],
@@ -39,4 +41,4 @@ const decodeDeclarations: (manifest: string) => Effect.Effect<DeclarationCatalog
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { decodeDeclarations };
+export { readMediaEncoderDeclarations };

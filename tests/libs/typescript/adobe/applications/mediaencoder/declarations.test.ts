@@ -1,14 +1,14 @@
 import { assert, describe, it } from '@effect/vitest';
-import { decodeDeclarations } from '@rasm/mediaencoder/declarations.node';
+import { readMediaEncoderDeclarations } from '@rasm/mediaencoder/declarations.node';
 import { Array, Effect, Option, Struct } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('decodeDeclarations', () => {
+describe('readMediaEncoderDeclarations', () => {
     it.effect(
         'lists a class documenting no members',
         Effect.fnUntraced(function* () {
-            const { index } = yield* decodeDeclarations('[{ "name": "RenderJob", "properties": null, "methods": null }]');
+            const { index } = yield* readMediaEncoderDeclarations('[{ "name": "RenderJob", "properties": null, "methods": null }]');
             assert.deepStrictEqual(index.classes, ['RenderJob']);
         }),
     );
@@ -16,7 +16,7 @@ describe('decodeDeclarations', () => {
     it.effect(
         'reads the access, receiver and asynchrony of properties',
         Effect.fnUntraced(function* () {
-            const { declaration } = yield* decodeDeclarations(`[{ "name": "EncoderManager", "methods": null, "properties": [
+            const { declaration } = yield* readMediaEncoderDeclarations(`[{ "name": "EncoderManager", "methods": null, "properties": [
                 { "name": "VERSION", "dataType": " string ", "propKind": "class", "propType": "readOnly", "async": "false" },
                 { "name": "enabled", "dataType": "boolean", "propKind": "instance", "propType": "readWrite", "async": "true" }
             ] }]`);
@@ -32,7 +32,7 @@ describe('decodeDeclarations', () => {
     it.effect(
         'reads a constructor as constructibility, and an unnamed parameter by its position',
         Effect.fnUntraced(function* () {
-            const { declaration } = yield* decodeDeclarations(`[{ "name": "EncoderManager", "properties": null, "methods": [
+            const { declaration } = yield* readMediaEncoderDeclarations(`[{ "name": "EncoderManager", "properties": null, "methods": [
                 { "propKind": "constructor" },
                 { "name": "encode", "dataType": "boolean", "propKind": "instance", "async": "true", "params": [{ "name": "preset", "dataType": "", "optional": "true" }, { "dataType": "string", "optional": "false" }] }
             ] }]`);
