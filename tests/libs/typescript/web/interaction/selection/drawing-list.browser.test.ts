@@ -68,6 +68,18 @@ it.live(
 );
 
 it.live(
+    'leaves a drag that starts in a field to the text of the field',
+    Effect.fnUntraced(function* () {
+        const { point, reads, within } = yield* openCase(DrawingListCases.short);
+        yield* press('Plan');
+        yield* point({ ...within(page.getByRole('textbox', { name: 'Note' }))(40, 8), keys: '[MouseLeft>]' }, within(canvas)(100, 40), within(canvas)(100, 60));
+        assert.notInclude(canvas.element().getAttribute('style'), '--marquee');
+        yield* point({ keys: '[/MouseLeft]' });
+        yield* reads('Reports', 'Plan');
+    }),
+);
+
+it.live(
     'draws its box under the pointer in a turned and scaled plane, and selects the rows it crosses there',
     Effect.fnUntraced(function* () {
         const { container, pointer, expectStatus } = yield* openCase(DrawingListCases.turned);

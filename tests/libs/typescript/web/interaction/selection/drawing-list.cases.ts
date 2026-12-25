@@ -50,6 +50,7 @@ const DrawingList = Html.component({ name: 'DrawingList', props: Schema.Struct({
                                     .children(id),
                             ),
                         ),
+                    h.input.attr('aria-label', 'Note').style({ position: 'absolute', insetInlineEnd: '8px', insetBlockStart: '100px', inlineSize: '80px' }),
                     h.div.style({ position: 'absolute', left: 'var(--marquee-x)', top: 'var(--marquee-y)', inlineSize: 'var(--marquee-width, 0)', blockSize: 'var(--marquee-height, 0)', outline: '1px dashed', pointerEvents: 'none' }),
                 ),
             h.output.attr('aria-label', 'Reports').children(h.props.drawings.filter((id) => HashSet.has(selected, id)).join(' ')),
