@@ -227,7 +227,7 @@ constexpr auto invalidate = [](const CRhinoViewport& port) static { std::ranges:
 
 class Conduit final : public CRhinoDisplayConduit, public scene::Host {
 public:
-    Conduit(std::weak_ptr<scene::Scene> state, rhino_handle host, rhino_handle list, Settings spec, std::span<const std::reference_wrapper<CRhinoViewport>> viewports)
+    Conduit(std::weak_ptr<scene::Scene> state, rhino_handle host, rhino_handle list, Settings spec, std::span<const std::reference_wrapper<const CRhinoViewport>> viewports)
         : CRhinoDisplayConduit{channels_of(spec, list != rhino_handle{})}, scene::Host{list}, state_{std::move(state)}, host_{host}, settings_{std::move(spec)} {
         EnableConstantBinding(viewports.empty());
         const auto bind = settings_.has(rhino_conduit_flags_exclusive) ? +[](Conduit& conduit, const CRhinoViewport& viewport) static { conduit.BindExclusive(viewport.VP(), false); }

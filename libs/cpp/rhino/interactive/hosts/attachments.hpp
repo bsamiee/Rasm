@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/document/holds.hpp"
 #include "rhino/interactive/hosts/attachments.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"
@@ -55,9 +56,9 @@ inline auto covers(const CRhinoObject& object, const CRhinoViewport& viewport) -
     return object.DocumentRuntimeSerialNumber() == viewport.DocumentRuntimeSerialNumber() && object.IsVisible() && object.IsActiveInViewport(viewport);
 }
 
-inline auto bound_viewport(unsigned int document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error> {
-    return viewport::viewport_of(id).and_then(
-        [document](CRhinoViewport& view) { return values::require(covers(document, view), values::Rhino_error::mismatched).transform([&view] { return std::ref(view); }); });
+inline auto bound_viewport(unsigned int document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
+    return document == CRhinoDoc::NullRuntimeSerialNumber ? viewport::viewport_of(id).transform([](const CRhinoViewport& view) static { return std::cref(view); })
+                                                          : document::viewport_at(document, id);
 }
 
 // --- [HOSTS]
