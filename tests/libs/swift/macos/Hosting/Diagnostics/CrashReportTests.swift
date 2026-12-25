@@ -1,4 +1,5 @@
 internal import CasePathsCore
+internal import Clocks
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
@@ -19,10 +20,10 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.temporaryDirectory, .timeLimit(.minutes(1))) struct CrashReportTests {
+@Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct CrashReportTests {
     let folder: URL
 
-    init() throws { folder = try #require(TemporaryDirectory.current) }
+    init() throws { folder = try TemporaryFolder.current.url }
 
     @Test(arguments: spellings) func readsTheCaptureAndLaunchInstantsInEachSpellingCrashReportersWrite(captured: String, launched: String, capture: Date, launch: Date) throws {
         let file = folder.appending(component: "Probe-2026-11-30.ips")
@@ -115,7 +116,7 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
 
     @Test func absentReportExpiresAtTheRequestedDeadline() async throws {
         let process = try #require(ProcessInstance(rawValue: "42@123456"))
-        let clock = ScheduledClock()
+        let clock = ImmediateClock()
         let error = await #expect(throws: HostingError.self) { try await CrashReport.first(writtenBy: process, since: .testEpoch, within: .seconds(5), in: folder, clock: clock) }
         expectNoDifference(error?.reason[case: \.timedOut], .seconds(5))
     }

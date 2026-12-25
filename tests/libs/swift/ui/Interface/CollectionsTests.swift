@@ -118,7 +118,7 @@ struct CollectionsTests {
                     _ = visible.insert(item.id)
                 }
             }, empty: { Text(verbatim: "No matching items").onAppear { _ = visible.insert("empty") } })
-        let host = ViewRendering().host(list, size: CGSize(width: 280, height: 180))
+        let host = Offscreen().host(list, size: CGSize(width: 280, height: 180))
         withExtendedLifetime(host) { expectNoDifference(visible, [expected]) }
         #expect(model.isSelected("alpha"))
     }

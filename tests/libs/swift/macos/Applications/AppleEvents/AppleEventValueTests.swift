@@ -48,7 +48,7 @@ private let integers: [(DescType, [UInt8], Double?)] = [
 ]
 
 private func makeProofFile() throws -> URL {
-    let created = try #require(TemporaryDirectory.current).appending(component: "proof.pdf")
+    let created = try TemporaryFolder.current.url.appending(component: "proof.pdf")
     try Data("A4".utf8).write(to: created)
     return URL(filePath: try #require(created.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath))
 }
@@ -113,7 +113,7 @@ struct AppleEventValueTests {
         expectNoDifference(try AppleEventValue.text(text).descriptor(as: ["script language", "text"], in: dictionary.get()).descriptorType, type)
     }
 
-    @Test(.temporaryDirectory) func sendsAFileToAnAliasParameterAsAnAliasReadBackAsThatFile() throws {
+    @Test(.temporaryFolder) func sendsAFileToAnAliasParameterAsAnAliasReadBackAsThatFile() throws {
         let file = try makeProofFile()
         let sent = try AppleEventValue.file(file).descriptor(as: ["alias"], in: dictionary.get())
         expectNoDifference(sent.descriptorType, DescType(typeAlias))
@@ -129,7 +129,7 @@ struct AppleEventValueTests {
         expectNoDifference(try json(AppleEventValue(sent, in: dictionary.get())), try json(record))
     }
 
-    @Test(.temporaryDirectory) func readsKeywordAndBookmarkDescriptorsAsTheTypeAndFileTheyHold() throws {
+    @Test(.temporaryFolder) func readsKeywordAndBookmarkDescriptorsAsTheTypeAndFileTheyHold() throws {
         let file = try makeProofFile()
         let keyword = try #require(NSAppleEventDescriptor(descriptorType: DescType(typeKeyword), data: NSAppleEventDescriptor(typeCode: AEKeyword(pName)).data))
         let bookmark = try #require(NSAppleEventDescriptor(descriptorType: DescType(typeBookmarkData), data: file.bookmarkData()))

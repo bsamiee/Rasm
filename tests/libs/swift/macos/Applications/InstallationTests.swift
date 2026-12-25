@@ -14,9 +14,9 @@ private func writePlist(_ dictionary: [String: Any], to url: URL) throws {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.temporaryDirectory) struct InstallationTests {
+@Suite(.temporaryFolder) struct InstallationTests {
     @Test func readsBundleMetadataDocumentTypesURLSchemesAndEmbeddedAppIntents() throws {
-        let bundle = try #require(TemporaryDirectory.current).appending(component: "Fixture.app", directoryHint: .isDirectory)
+        let bundle = try TemporaryFolder.current.url.appending(component: "Fixture.app", directoryHint: .isDirectory)
         let contents = bundle.appending(component: "Contents", directoryHint: .isDirectory)
         let resources = contents.appending(component: "Resources", directoryHint: .isDirectory)
         let intentsDir = resources.appending(component: "Metadata.appintents", directoryHint: .isDirectory)
@@ -65,7 +65,7 @@ private func writePlist(_ dictionary: [String: Any], to url: URL) throws {
     }
 
     @Test func throwsAbsentWhenBundleHasNoInfoPlist() throws {
-        let bundle = try #require(TemporaryDirectory.current).appending(component: "Fixture.app", directoryHint: .isDirectory)
+        let bundle = try TemporaryFolder.current.url.appending(component: "Fixture.app", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: bundle.appending(component: "Contents", directoryHint: .isDirectory), withIntermediateDirectories: true)
         let error = #expect(throws: ApplicationError.self) { try Installation(at: bundle) }
         let absent = error?.reason.is(\.absent) == true

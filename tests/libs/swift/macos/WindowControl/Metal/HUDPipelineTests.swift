@@ -20,12 +20,12 @@ extension HUDPipelineRegistry.Entry {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.metal4, .serialized) @MainActor struct HUDPipelineTests {
+@Suite(.gpu, .serialized) @MainActor struct HUDPipelineTests {
     @Test(arguments: [
         HUDShaderPass.radialMenu, .zoneQuad(appearance: .glass), .zoneField(appearance: .custom), .tilingGuide(kind: .dropZone), .focusBorder(style: .rotatingGradient, glowEnabled: true),
         .windowProxy(mode: .genie)
     ]) func compiledBindingsMatchOverlayLayout(pass: HUDShaderPass) async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let pipeline = try await HUDPipelineRegistry.shared.entry(for: pass, pixelFormat: .bgra8Unorm, device: device, reflection: [.bindingInfo, .bufferTypeInfo]).completed()
         let reflection = try #require(pipeline.reflection)
         let vertex = reflection.vertexBindings
@@ -64,7 +64,7 @@ extension HUDPipelineRegistry.Entry {
         (.focusBorder(style: .solid, glowEnabled: true), .focusBorder(style: .magneticSnap, glowEnabled: true)), (.windowProxy(mode: .burn), .windowProxy(mode: .dissolve)),
         (.zoneQuad(appearance: .glass), .zoneQuad(appearance: .custom)), (.tilingGuide(kind: .dropZone), .tilingGuide(kind: .dwindleSplit))
     ]) func cacheDistinguishesShaderVariants(first: HUDShaderPass, second: HUDShaderPass) async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let registry = HUDPipelineRegistry.shared
         let compiled = try await registry.entry(for: first, pixelFormat: .bgra8Unorm, device: device).completed()
         let variant = try await registry.entry(for: second, pixelFormat: .bgra8Unorm, device: device).completed()
@@ -74,7 +74,7 @@ extension HUDPipelineRegistry.Entry {
     }
 
     @Test func equivalentFunctionConstantsReuseTheSamePipeline() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let library = try PipelineLibrary(device: device, library: try PipelineLibrary.loadEffectsLibrary(device: device, bundle: .module))
         let shader = HUDShaderPass.focusBorder(style: .rotatingGradient, glowEnabled: false)
         func pipeline(_ constants: FunctionConstants?) async throws -> any MTLRenderPipelineState {

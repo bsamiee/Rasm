@@ -71,8 +71,8 @@ struct SecurityStatusTests {
         expectNoDifference(decoded["groups"], .array([.string("a"), .string("b")]))
     }
 
-    @Test(.temporaryDirectory) func codeSignatureRejectsMissingExecutablePathWithSecurityError() throws {
-        let folder = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func codeSignatureRejectsMissingExecutablePathWithSecurityError() throws {
+        let folder = try TemporaryFolder.current.url
         let missing = FilePath(folder.appending(component: "missing-binary").path(percentEncoded: false))
         let thrown = #expect(throws: ApplicationError.self) { _ = try CodeSignature.of(missing) }
         expectNoDifference(thrown?.reason.is(\.security), true)

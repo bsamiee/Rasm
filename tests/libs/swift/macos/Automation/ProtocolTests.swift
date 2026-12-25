@@ -227,12 +227,12 @@ struct ProtocolTests {
         )
     }
 
-    @Test(.temporaryDirectory) func encodesAllInstanceEventChangesIncludingPriorities() throws {
+    @Test(.temporaryFolder) func encodesAllInstanceEventChangesIncludingPriorities() throws {
         let process = try #require(ProcessInstance(rawValue: "42@1735689600250000"))
         let date = Date(timeIntervalSince1970: 1_775_046_896.789)
         let sampleURL = URL(filePath: "/tmp/sample.txt")
         let window = InstanceState.Window(owner: 501, number: 43, frame: CGRect(x: 0, y: 0, width: 100, height: 100), layer: 0, onScreen: true, presented: true)
-        let directory = try #require(TemporaryDirectory.current)
+        let directory = try TemporaryFolder.current.url
         let reportURL = directory.appending(component: "protocol.ips")
         let executable = "/Applications/Worker.app/Contents/MacOS/Worker"
         let bundleID = "com.example.worker"
@@ -277,11 +277,12 @@ struct ProtocolTests {
     }
 
     @Test(.timeLimit(.minutes(1))) func writesSubscriptionItemsInWireOrderAndFinishesWithNull() async throws {
-        let transport = LineTransport()
+        let (requests, request) = AsyncStream<Data>.makeStream()
+        let (replies, reply) = AsyncStream<Data>.makeStream()
         async let serving: Void = { () async throws in
-            defer { transport.finishWriting() }
+            defer { reply.finish() }
             try await Server.serve(
-                reading: transport.lines, writing: transport.write, onDrop: { failure in Issue.record(failure) },
+                reading: requests, writing: { line in reply.yield(line) }, onDrop: { failure in Issue.record(failure) },
                 { (request: AutomationRequest) in
                     switch request {
                     case .subscribe:
@@ -293,17 +294,17 @@ struct ProtocolTests {
                     }
                 })
         }()
-        defer { transport.input.finish() }
+        defer { request.finish() }
         let subscribe = #"{"jsonrpc":"2.0","id":"sub-1","method":"subscribe"}"#
         let acknowledge = #"{"jsonrpc":"2.0","method":"@effect/rpc/Ack","params":{"requestId":"sub-1"}}"#
-        transport.input.yield(Data((subscribe + "\n").utf8))
-        let chunkFrame = try #require(await transport.written.first { _ in true }, "Expected a subscription chunk")
-        transport.input.yield(Data((acknowledge + "\n").utf8))
-        let completionFrame = try #require(await transport.written.first { _ in true }, "Expected the subscription to complete after acknowledgement")
-        transport.input.finish()
+        request.yield(Data((subscribe + "\n").utf8))
+        let chunkFrame = try #require(await replies.first { _ in true }, "Expected a subscription chunk")
+        request.yield(Data((acknowledge + "\n").utf8))
+        let completionFrame = try #require(await replies.first { _ in true }, "Expected the subscription to complete after acknowledgement")
+        request.finish()
         try await serving
         let newline = UInt8(ascii: "\n")
-        let frames = [chunkFrame, completionFrame] + (await Array(transport.written))
+        let frames = [chunkFrame, completionFrame] + (await Array(replies))
         frames.forEach { frame in #expect(frame.last == newline && !frame.dropLast().contains(newline)) }
         let expected = [
             #"""

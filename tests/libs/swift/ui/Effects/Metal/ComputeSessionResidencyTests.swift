@@ -8,12 +8,12 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.metal4) struct ComputeSessionResidencyTests {
+@Suite(.gpu) struct ComputeSessionResidencyTests {
     private enum SlotA {}
     private enum SlotB {}
 
     @Test func resizingOneScopeLeavesTheOtherTextureResident() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
         let session = ComputeEffectSession(device: device, residencyPolicy: .resident, label: "Tests.Scoped")
         let alpha = session.instance("alpha")
@@ -59,7 +59,7 @@ internal import Testing
     }
 
     @Test func rejectsEncodingOnASecondFrameRing() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let ringA = try FrameRing(device: device, depth: .double)
         let ringB = try FrameRing(device: device, depth: .double)
         let session = try ComputeEffectSession(ring: ringA, residencyPolicy: .resident, label: "Tests.RingBound")
@@ -76,7 +76,7 @@ internal import Testing
     }
 
     @Test func deduplicatesRootStorageAndSkipsMemorylessTextures() throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let session = ComputeEffectSession(device: device, residencyPolicy: .resident, label: "Tests.Deduplication")
         let parent = try session.makeTexture(width: 32, height: 32, pixelFormat: .rgba16Float, label: "Tests.Parent")
         let view = try #require(parent.makeTextureView(pixelFormat: parent.pixelFormat))
@@ -95,7 +95,7 @@ internal import Testing
     }
 
     @Test func supportsReentrantAllocatorWithoutDeadlock() async throws {
-        let device = try MetalDevice.current
+        let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
         let session = ComputeEffectSession(device: device, residencyPolicy: .resident, label: "Tests.Reentrant")
 

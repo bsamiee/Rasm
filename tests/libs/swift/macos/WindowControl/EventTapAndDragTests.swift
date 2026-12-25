@@ -25,13 +25,13 @@ private final class TestEventTapState: Sendable {
     let environment = Mutex(DragEnvironmentSnapshot())
     let reads = Mutex(0)
     let wakes: Deferred<Void>
-    private let clock: ScheduledClock
+    private let clock: HeldClock
     private let origin: ContinuousClock.Instant
     private let tap = Mutex<(@Sendable (CGEventType, CGEvent) -> Bool)?>(nil)
 
     init() {
         let wakes = Deferred<Void>()
-        let clock = ScheduledClock { _ in try await wakes.wait() }
+        let clock = HeldClock { _ in try await wakes.wait() }
         (self.wakes, self.clock, origin) = (wakes, clock, clock.now)
     }
 

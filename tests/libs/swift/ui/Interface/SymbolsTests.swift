@@ -11,7 +11,7 @@ internal import UniformTypeIdentifiers
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SymbolsTests {
-    @Test(.temporaryDirectory) func fileIconCacheHierarchyAndLRU() async throws {
+    @Test(.temporaryFolder) func fileIconCacheHierarchyAndLRU() async throws {
         let resolvedRequests = Mutex<[FileIconRequest]>([])
         let cache = FileIconCache(capacity: 2) { request in
             resolvedRequests.withLock { list in list.append(request) }
@@ -42,7 +42,7 @@ struct SymbolsTests {
         let typeRequests: [FileIconRequest] = [.contentType(.json), .contentType(.png), .contentType(.pdf), .contentType(.png)]
         expectNoDifference(resolvedRequests.withLock { $0 }, typeRequests)
 
-        let directory = try #require(TemporaryDirectory.current)
+        let directory = try TemporaryFolder.current.url
         let firstJSON = directory.appending(path: "first.json")
         let secondJSON = directory.appending(path: "second.json")
         let folderURL = directory.appending(path: "folder", directoryHint: .isDirectory)

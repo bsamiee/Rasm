@@ -1,4 +1,5 @@
 internal import CasePathsCore
+internal import Clocks
 internal import CoreGraphics
 internal import CustomDump
 internal import Encoding
@@ -116,7 +117,7 @@ struct PointerTests {
             let events = try click.timeline(
                 doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: source)
             return try await InputRoute.window(number: 41).post(
-                Input.Timeline(source: source, events: events, partials: []), for: 501, connection: connection, clock: ScheduledClock(), matching: { _ in }
+                Input.Timeline(source: source, events: events, partials: []), for: 501, connection: connection, clock: ImmediateClock(), matching: { _ in }
             ).posted
         }
         expectNoDifference(refused[case: \.failure]?.reason, refusal.reason)
@@ -149,7 +150,7 @@ struct PointerTests {
         let clickEvents = try click.timeline(
             doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: clickSource)
         let clickResult = try await InputRoute.window(number: 41).post(
-            Input.Timeline(source: clickSource, events: clickEvents, partials: []), for: owner &+ 1, connection: connection, clock: ScheduledClock(), matching: { _ in })
+            Input.Timeline(source: clickSource, events: clickEvents, partials: []), for: owner &+ 1, connection: connection, clock: ImmediateClock(), matching: { _ in })
         expectNoDifference(clickResult.posted, 3)
         expectNoDifference(authenticated.withLock { held in held.map(\.pid) }, [owner, owner, owner])
         expectNoDifference(authenticated.withLock { held in held.map(\.version) }, [99, 99, 99])
@@ -163,7 +164,7 @@ struct PointerTests {
         let keyEvents = try key.timeline(
             doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: keySource)
         let keyResult = try await InputRoute.window(number: 41).post(
-            Input.Timeline(source: keySource, events: keyEvents, partials: []), for: owner &+ 1, connection: connection, clock: ScheduledClock(), matching: { _ in })
+            Input.Timeline(source: keySource, events: keyEvents, partials: []), for: owner &+ 1, connection: connection, clock: ImmediateClock(), matching: { _ in })
         expectNoDifference(keyResult.posted, 2)
         expectNoDifference(authenticated.withLock { held in held.map(\.pid) }, [owner, owner])
         expectNoDifference(authenticated.withLock { held in held.map(\.version) }, [99, 99])

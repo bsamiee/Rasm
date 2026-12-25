@@ -30,10 +30,10 @@ private func collectLines(
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.temporaryDirectory, .timeLimit(.minutes(1))) struct LogLineTests {
+@Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct LogLineTests {
     let folder: URL
 
-    init() throws { folder = try #require(TemporaryDirectory.current) }
+    init() throws { folder = try TemporaryFolder.current.url }
 
     @Test func followReadsEachLineOnceAcrossARename() async throws {
         let (current, rotated) = (folder.appending(component: "server.log"), folder.appending(component: "server.log.1"))

@@ -1,5 +1,6 @@
 internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Clocks
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
@@ -15,7 +16,7 @@ internal import Testing
 
 struct LifetimeTests {
     @Test func emitsWithheldExitAndStopsWhenNoCrashReportArrives() async {
-        let clock = ScheduledClock()
+        let clock = ImmediateClock()
         let started = clock.now
         let (exits, exitSink) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, _) = AsyncStream<Bool>.makeStream()
@@ -28,17 +29,17 @@ struct LifetimeTests {
         expectNoDifference(started.duration(to: clock.now), .milliseconds(1_750))
     }
 
-    @Test(.temporaryDirectory) func waitsForTheMatchingCrashReportWhenAPIDWasReused() async throws {
+    @Test(.temporaryFolder) func waitsForTheMatchingCrashReportWhenAPIDWasReused() async throws {
         let (exits, exitSink) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, _) = AsyncStream<Bool>.makeStream()
-        let directory = try #require(TemporaryDirectory.current)
+        let directory = try TemporaryFolder.current.url
         let process = try #require(ProcessInstance(rawValue: "501@1735689600250042"))
         let staged = directory.appending(component: "Worker.partial")
         let reportURL = directory.appending(component: "Worker.ips")
         let staleURL = directory.appending(component: "PreviousWorker.ips")
         try CrashReportFixture.write(to: staleURL, pid: process.pid, captured: "2025-01-01 00:00:00.2400 +0000", launched: "2025-01-01 00:00:00.1000 +0000", modifiedAt: .testEpoch)
         try CrashReportFixture.write(to: staged, pid: process.pid, captured: "2025-01-01 00:00:01.0000 +0000", launched: "2025-01-01 00:00:00.2500 +0000", modifiedAt: .testEpoch)
-        let clock = ScheduledClock { _ in try FileManager.default.moveItem(at: staged, to: reportURL) }
+        let clock = HeldClock { _ in try FileManager.default.moveItem(at: staged, to: reportURL) }
         let started = clock.now
         let lifetime = InstanceState.lifetime(
             exits: exits, terminated: terminated,
@@ -60,7 +61,7 @@ struct LifetimeTests {
     @Test func emitsFailedStateWhenExitWaitFails() async {
         let (exits, exitSink) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, _) = AsyncStream<Bool>.makeStream()
-        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, reportLookup: { nil }, clock: ScheduledClock())
+        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, reportLookup: { nil }, clock: ImmediateClock())
         exitSink.yield(.failure(.noSuchProcess))
         exitSink.finish()
         let states = await Array(lifetime)
@@ -70,7 +71,7 @@ struct LifetimeTests {
     @Test func fallsBackToUnobservedExitWhenTerminationArrivesBeforeExitCode() async {
         let (exits, _) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, termSink) = AsyncStream<Bool>.makeStream()
-        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, reportLookup: { nil }, clock: ScheduledClock())
+        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, reportLookup: { nil }, clock: ImmediateClock())
         termSink.yield(true)
         termSink.finish()
         let states = await Array(lifetime)

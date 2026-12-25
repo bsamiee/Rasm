@@ -10,10 +10,10 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.temporaryDirectory, .timeLimit(.minutes(1))) struct CrashReportMonitorTests {
+@Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct CrashReportMonitorTests {
     let folder: URL
 
-    init() throws { folder = try #require(TemporaryDirectory.current) }
+    init() throws { folder = try TemporaryFolder.current.url }
 
     private func makeFixtureBundle(named name: String, identifier: String) throws -> Bundle {
         let bundleURL = folder.appending(component: "\(name).app", directoryHint: .isDirectory)

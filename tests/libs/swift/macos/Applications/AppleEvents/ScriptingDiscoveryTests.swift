@@ -31,9 +31,9 @@ private func emptyApplication(in directory: URL) throws -> Installation {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.temporaryDirectory) struct ScriptingDiscoveryTests {
+@Suite(.temporaryFolder) struct ScriptingDiscoveryTests {
     @Test func cachesStaticDefinitionsAndInvalidatesWhenModificationDateAdvances() async throws {
-        let directory = try #require(TemporaryDirectory.current)
+        let directory = try TemporaryFolder.current.url
         let installation = try emptyApplication(in: directory)
         let file = directory.appending(component: "app.sdef")
         let initialDate = Date(timeIntervalSince1970: 1_700_000_000)
@@ -55,7 +55,7 @@ private func emptyApplication(in directory: URL) throws -> Installation {
     }
 
     @Test func evictsFailedBundleLoadAndSucceedsOnceFallbackAppears() async throws {
-        let directory = try #require(TemporaryDirectory.current)
+        let directory = try TemporaryFolder.current.url
         let installation = try emptyApplication(in: directory)
         let fallback = directory.appending(component: "fallback.sdef")
         let cache = DictionaryCache(.init(fallbackDefinition: { _ in fallback }), capacity: 1)

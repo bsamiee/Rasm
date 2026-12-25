@@ -18,8 +18,8 @@ internal import Testing
     @Test func texelsKeepTheirPlaceAtAnOddWidth() throws {
         let device = try GPU.current.device
         let texel = { (x: Int, y: Int) in SIMD4(UInt8(x), UInt8(y), 7, 255) }
-        #expect(try device.texture(.rgba8, 5, 3, texel).values(.rgba8) == Raster(width: 5, height: 3, texel))
-        #expect(throws: AllocationError.unreadable(.rgba8Unorm, as: .rgba32Float, storage: .shared)) { try device.texture(.rgba8, 5, 3, texel).values(.rgba32) }
+        #expect(try device.texture(.rgba8, 5, 3, texel).raster(.rgba8) == Raster(width: 5, height: 3, texel))
+        #expect(throws: AllocationError.unreadable(.rgba8Unorm, as: .rgba32Float, storage: .shared)) { try device.texture(.rgba8, 5, 3, texel).raster(.rgba32) }
     }
 
     @Test func aDispatchLeavesWhatNoThreadWroteAsNaN() async throws {
@@ -29,7 +29,7 @@ internal import Testing
         let image = try gpu.device.output(.rgba32, 5, 3)
         try await gpu.dispatch("doubled", in: library, over: MTLSize(width: 4, height: 2, depth: 1), buffers: [gpu.device.buffer([Float(1), 2, 3, 4]), output], textures: [image])
         let numbers = output.values(Float.self)
-        let pixels = try image.values(.rgba32)
+        let pixels = try image.raster(.rgba32)
         #expect(Array(numbers.prefix(4)) == [2, 4, 6, 8])
         #expect(numbers.map(\.isNaN) == [false, false, false, false, true, true])
         #expect(pixels.map(\.x.isNaN) == Raster(width: 5, height: 3) { x, y in x == 4 || y == 2 })

@@ -33,10 +33,10 @@ struct DragDropTests {
         expectNoDifference(directoryPolicy.selectableTypes, [.plainText, .directory])
     }
 
-    @Test(.temporaryDirectory) func fileDropPolicySupportsTypedThrowsAndSingleSelectionCap() throws {
+    @Test(.temporaryFolder) func fileDropPolicySupportsTypedThrowsAndSingleSelectionCap() throws {
         enum DropError: Error, Equatable { case rejected }
 
-        let directory = try #require(TemporaryDirectory.current)
+        let directory = try TemporaryFolder.current.url
         let fileA = directory.appending(path: "a.txt")
         let fileB = directory.appending(path: "b.txt")
         try Data("a".utf8).write(to: fileA)

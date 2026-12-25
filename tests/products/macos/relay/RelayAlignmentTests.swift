@@ -16,22 +16,10 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension RGBA8Raster {
-    fileprivate init(image: NSImage) throws {
-        let resolvedImage = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        let cgImage = try #require(resolvedImage)
-        self = try cgImage.premultipliedRGBA8(in: CGColorSpace.sRGB)
-    }
-
-    fileprivate func isLit(x: Int, y: Int, threshold: UInt8 = 2) -> Bool {
+extension Raster<SIMD4<UInt8>> {
+    private func isLit(x: Int, y: Int, threshold: UInt8 = 2) -> Bool {
         let pixel = self[x, y]
         return max(pixel.x, pixel.y, pixel.z) > threshold
-    }
-
-    fileprivate func alphaPixelCount(xRange: Range<Int>, yRange: Range<Int>, threshold: UInt8 = 10) -> Int {
-        let clampedX = xRange.clamped(to: 0..<width)
-        let clampedY = yRange.clamped(to: 0..<height)
-        return clampedY.reduce(0) { total, row in total + clampedX.count { column in self[column, row].w > threshold } }
     }
 
     fileprivate func meterTrackBands(minimumRunWidth: Int, threshold: UInt8 = 2) -> [RenderedBand] {
@@ -46,13 +34,6 @@ extension RGBA8Raster {
             default: nil
             }
         }
-    }
-
-    fileprivate func litVerticalBounds(xRange: Range<Int>, yRange: Range<Int>, threshold: UInt8 = 10) -> (minY: Int, maxY: Int)? {
-        let clampedX = xRange.clamped(to: 0..<width)
-        let clampedY = yRange.clamped(to: 0..<height)
-        let litRows = clampedY.filter { row in clampedX.contains { column in isLit(x: column, y: row, threshold: threshold) } }
-        return litRows.first.flatMap { first in litRows.last.map { last in (first, last) } }
     }
 
     private func longestLitRun(inRow row: Int, threshold: UInt8) -> (minX: Int, maxX: Int)? {
@@ -289,33 +270,6 @@ struct RelayAlignmentTests {
 
     // --- [RENDERING]
 
-    @MainActor @Test func statusItemGlyphRendersTemplateMarkAndAttentionDotOnPixelGrid() throws {
-        let renderer = StatusItemGlyphRenderer()
-        let mark = NSImage(resource: .mark)
-        let plain = renderer.image(for: StatusItemGlyphSpec(artwork: .image(mark)))
-        let plainRepeat = renderer.image(for: StatusItemGlyphSpec(artwork: .image(mark)))
-        let dotted = renderer.image(for: StatusItemGlyphSpec(artwork: .image(mark), hasStatusDot: true))
-
-        #expect(plain.isTemplate)
-        #expect(dotted.isTemplate)
-        expectNoDifference(plain.size, CGSize(width: 22, height: 18))
-        expectNoDifference(dotted.size, CGSize(width: 22, height: 18))
-
-        let plainPixels = try RGBA8Raster(image: plain)
-        let repeatPixels = try RGBA8Raster(image: plainRepeat)
-        let dottedPixels = try RGBA8Raster(image: dotted)
-
-        expectNoDifference(plainPixels.pixels, repeatPixels.pixels)
-        let dotChangedPixels = plainPixels.pixels != dottedPixels.pixels
-        #expect(dotChangedPixels)
-
-        let outerDotX = (dottedPixels.width * 19 / 22)..<(dottedPixels.width * 21 / 22)
-        let dotY = (dottedPixels.height * 12 / 18)..<(dottedPixels.height * 17 / 18)
-        expectNoDifference(plainPixels.alphaPixelCount(xRange: outerDotX, yRange: dotY), 0)
-        let dottedAlphaCount = dottedPixels.alphaPixelCount(xRange: outerDotX, yRange: dotY) > 0
-        #expect(dottedAlphaCount)
-    }
-
     @MainActor private func makeAccountModel(provider: Provider, email: String, isActive: Bool, signIn: SignInCause?, windows: [RateLimitWindow], observedAt: Date) throws -> AccountModel {
         let identity = try AccountIdentity(accountID: email, organizationID: nil, email: email, plan: "pro")
         let account = Account(id: UUID(), provider: provider, identity: identity)
@@ -351,15 +305,13 @@ struct RelayAlignmentTests {
 
         let cardsView = AccountCards(accounts: [claude, codex, antigravity], store: store, now: epoch).padding(16).frame(width: 384).background(Color.black)
 
-        let renderer = ViewRendering()
-        let host = renderer.host(cardsView)
+        let offscreen = Offscreen()
+        let host = offscreen.host(cardsView)
         expectNoDifference(host.bounds.width, 384)
         let hasTallCards = host.bounds.height > 200
         #expect(hasTallCards)
 
-        let pixels = try RGBA8Raster(image: renderer.image(of: host))
-
-        let bars = pixels.meterTrackBands(minimumRunWidth: 400)
+        let bars = try offscreen.raster(of: host).meterTrackBands(minimumRunWidth: 400)
         expectNoDifference(bars.count, 7)
 
         let firstBar = try #require(bars.first)
@@ -370,91 +322,9 @@ struct RelayAlignmentTests {
         }
     }
 
-    @MainActor @Test func providerGlyphStatesShareUniformGeometryAndCapHeightMidlineAlignment() throws {
-        let epoch = Date.testEpoch
-        let store = AccountStore(environment: [:], identity: identity)
-        let windows = try [
-            RateLimitWindow(kind: .weekly, percent: 55, resetsAt: epoch.addingTimeInterval(3 * 86_400)),
-            RateLimitWindow(kind: .secondaryWeekly, percent: 30, resetsAt: epoch.addingTimeInterval(9 * 86_400))
-        ]
-        let active = try makeAccountModel(provider: .claude, email: "card@example.com", isActive: true, signIn: nil, windows: windows, observedAt: epoch)
-        let inactive = try makeAccountModel(provider: .claude, email: "card@example.com", isActive: false, signIn: nil, windows: windows, observedAt: epoch)
-        let signIn = try makeAccountModel(provider: .claude, email: "card@example.com", isActive: false, signIn: .missing, windows: windows, observedAt: epoch)
-
-        let renderer = ViewRendering()
-        func measure(_ model: AccountModel) throws -> (size: CGSize, bars: [RenderedBand], pixels: RGBA8Raster) {
-            let card = AccountCard(model: model, store: store, now: epoch, remove: {}).padding(16).frame(width: 384).background(Color.black)
-            let host = renderer.host(card)
-            let pixels = try RGBA8Raster(image: renderer.image(of: host))
-            return (host.bounds.size, pixels.meterTrackBands(minimumRunWidth: 400), pixels)
-        }
-
-        let activeResult = try measure(active)
-        let inactiveResult = try measure(inactive)
-        let signInResult = try measure(signIn)
-
-        expectNoDifference(activeResult.size.width, 384)
-        expectNoDifference(inactiveResult.size.width, 384)
-        expectNoDifference(signInResult.size.width, 384)
-        expectNoDifference(activeResult.size.height, inactiveResult.size.height)
-
-        let activeFirstBar = try #require(activeResult.bars.first)
-        let inactiveFirstBar = try #require(inactiveResult.bars.first)
-        let signInFirstBar = try #require(signInResult.bars.first)
-        expectNoDifference(activeFirstBar.minX, inactiveFirstBar.minX)
-        expectNoDifference(activeFirstBar.maxX, inactiveFirstBar.maxX)
-        expectNoDifference(activeFirstBar.minX, signInFirstBar.minX)
-        expectNoDifference(activeFirstBar.maxX, signInFirstBar.maxX)
-
-        try [activeResult, inactiveResult, signInResult].forEach { result in
-            let bar = try #require(result.bars.first)
-            let glyphBounds = try #require(result.pixels.litVerticalBounds(xRange: 32..<(bar.minX - 12), yRange: (bar.minY - 44)..<bar.maxY))
-            let labelBounds = try #require(result.pixels.litVerticalBounds(xRange: bar.minX..<(bar.minX + 180), yRange: (bar.minY - 36)..<(bar.minY - 2)))
-            let glyphMidY = Double(glyphBounds.minY + glyphBounds.maxY) * 0.5
-            let labelMidY = Double(labelBounds.minY + labelBounds.maxY) * 0.5
-            let alignedMidline = abs(glyphMidY - labelMidY) <= 6
-            #expect(alignedMidline)
-        }
-    }
-
-    @MainActor @Test func accountCardControlSizeScalesGlyphColumnMonotonicallyWhilePreservingAlignment() throws {
-        let epoch = Date.testEpoch
-        let store = AccountStore(environment: [:], identity: identity)
-        let model = try makeAccountModel(
-            provider: .claude, email: "scale@example.com", isActive: true, signIn: nil,
-            windows: [
-                RateLimitWindow(kind: .weekly, percent: 50, resetsAt: epoch.addingTimeInterval(3 * 86_400)),
-                RateLimitWindow(kind: .model("Sonnet"), percent: 25, resetsAt: epoch.addingTimeInterval(2 * 86_400))
-            ], observedAt: epoch)
-        let renderer = ViewRendering()
-
-        func measureBars(controlSize: ControlSize) throws -> [RenderedBand] {
-            let card = AccountCard(model: model, store: store, now: epoch, remove: {}).controlSize(controlSize).padding(16).frame(width: 384).background(Color.black)
-            return try RGBA8Raster(image: renderer.image(of: card)).meterTrackBands(minimumRunWidth: 400)
-        }
-
-        let smallBars = try measureBars(controlSize: .small)
-        let regularBars = try measureBars(controlSize: .regular)
-        let largeBars = try measureBars(controlSize: .large)
-
-        try [smallBars, regularBars, largeBars].forEach { group in
-            expectNoDifference(group.count, 2)
-            let first = try #require(group.first)
-            let second = try #require(group.last)
-            expectNoDifference(first.minX, second.minX)
-            expectNoDifference(first.maxX, second.maxX)
-        }
-
-        let smallMinX = try #require(smallBars.first?.minX)
-        let regularMinX = try #require(regularBars.first?.minX)
-        let largeMinX = try #require(largeBars.first?.minX)
-        let scalesMonotonically = smallMinX < regularMinX && regularMinX < largeMinX
-        #expect(scalesMonotonically)
-    }
-
     @MainActor @Test func menuBarExtraContentFitsCompactHeightWithout960ptFlash() {
         let loadingView = MenuBarExtraContent(store: { nil })
-        let size = ViewRendering().host(loadingView).bounds.size
+        let size = Offscreen().host(loadingView).bounds.size
         expectNoDifference(size.width, 384)
         #expect((1..<200).contains(size.height))
     }

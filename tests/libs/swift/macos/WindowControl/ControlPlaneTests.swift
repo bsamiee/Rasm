@@ -5,6 +5,7 @@ internal import Darwin
 internal import Desktop
 internal import Foundation
 internal import JSONRPC
+internal import Network
 internal import Synchronization
 internal import System
 internal import Tagged
@@ -124,17 +125,8 @@ private struct SocketReply<Result: Decodable>: Decodable {
         let persistence = LayoutPersistence(
             loadAll: { layouts.withLock { $0 } }, save: { layout in layouts.withLock { items in items = items.filter { item in item.id != layout.id } + [layout] } },
             delete: { id in layouts.withLock { items in items.removeAll { item in item.id == id } } })
-        let (requests, requested) = AsyncStream<Duration>.makeStream()
-        let (releases, release) = AsyncStream<Void>.makeStream()
-        defer {
-            requested.finish()
-            release.finish()
-        }
-        let clock = ScheduledClock { delay in
-            requested.yield(delay)
-            _ = await releases.first { _ in true }
-        }
-        let controller = WindowController(stateDirectory: nil, initialState: initialState, layoutPersistence: persistence, effects: effects, clock: clock)
+        let (pauses, pause) = Call<Duration, Void>.held()
+        let controller = WindowController(stateDirectory: nil, initialState: initialState, layoutPersistence: persistence, effects: effects, clock: HeldClock(pause: pause))
 
         let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.maximize)))
         expectNoDifference(summary.focusedWindowID, 77)
@@ -149,13 +141,13 @@ private struct SocketReply<Result: Decodable>: Decodable {
         _ = await controller.dispatch(.execute(command: .stash(edge: .left)))
         let snapshots = await controller.snapshots()
         _ = await controller.dispatch(.input(.pointerMoved(location: CGPoint(x: 4, y: 200), timestamp: .milliseconds(100))))
-        let scheduled = await requests.first { _ in true }
-        expectNoDifference(scheduled, policy.stash.hoverRevealDebounce)
+        let scheduled = try #require(await pauses.first { _ in true })
+        expectNoDifference(scheduled.input, policy.stash.hoverRevealDebounce)
         let beforeDelay = await controller.snapshot.stashed.first
         expectNoDifference(beforeDelay?.windowID, 77)
         expectNoDifference(beforeDelay?.isRevealed, false)
 
-        release.finish()
+        scheduled.answer()
         let afterDelay = await snapshots.first { snapshot in snapshot.stashed.contains { $0.windowID == 77 && $0.isRevealed } }
         expectNoDifference(afterDelay?.stashed.first?.windowID, 77)
 
@@ -182,42 +174,45 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(snapshot.mode, .idle)
     }
 
-    @Test(.socketDirectory) func controlServerRejectsPeersOutsideConfiguredUID() async throws {
-        let socketPath = FilePath(try #require(TemporaryDirectory.current).appending(component: "denied.sock").path(percentEncoded: false))
+    @Test(.socketFolder) func controlServerRejectsPeersOutsideConfiguredUID() async throws {
+        let socketPath = try TemporaryFolder.current.path.appending("denied.sock")
         let controller = WindowController(effects: { _ in })
         let dropped = Mutex<[WindowControlError]>([])
-        try await UnixSocket.withClient(at: socketPath, timeout: .seconds(2)) { ready in
+        try await withService { ready in
             try await controller.serve(
-                at: socketPath, requestTimeout: .seconds(2), allowedUser: UserID(rawValue: Darwin.geteuid() &+ 1), onReady: ready, onDrop: { error in dropped.withLock { $0.append(error) } })
-        } client: { peer in
-            let reply = try await peer.readLine()
-            expectNoDifference(reply, nil)
+                at: socketPath, requestTimeout: .seconds(2), allowedUser: UserID(rawValue: Darwin.geteuid() &+ 1), onReady: { ready(()) }, onDrop: { error in dropped.withLock { $0.append(error) } })
+        } _: {
+            try await LinePeer.connected(to: .unix(path: socketPath.string)) { peer in
+                let reply = try await peer.next()
+                expectNoDifference(reply, nil)
+            }
         }
         let failures: [WindowControlError] = dropped.withLock { $0 }
         expectNoDifference(failures.count, 1)
         expectNoDifference(try #require(failures.first).reason[case: \.rpc]?.reason[case: \.peer], UserID(rawValue: Darwin.geteuid()))
     }
 
-    @Test(.socketDirectory) func controlServerPreservesExecuteAndQuerySocketMethods() async throws {
-        let socketPath = FilePath(try #require(TemporaryDirectory.current).appending(component: "allowed.sock").path(percentEncoded: false))
+    @Test(.socketFolder) func controlServerPreservesExecuteAndQuerySocketMethods() async throws {
+        let socketPath = try TemporaryFolder.current.path.appending("allowed.sock")
         let controller = WindowController(effects: { _ in })
-        try await UnixSocket.withClient(at: socketPath, timeout: .seconds(2)) { ready in
-            try await controller.serve(at: socketPath, requestTimeout: .zero, onReady: ready, onDrop: { Issue.record($0) })
-        } client: { peer in
-            let decoder = JSONDecoder()
-            try await peer.write(Data((#"{"jsonrpc":"2.0","id":1,"method":"execute","params":{"command":{"_tag":"tileBalance"}}}"# + "\n").utf8))
-            let executed = try decoder.decode(SocketReply<WindowControlReply>.self, from: #require(try await peer.readLine()))
-            expectNoDifference(executed.id, 1)
-            expectNoDifference(
-                executed.result,
-                .executed(summary: CommandExecutionSummary(command: .tileBalance, target: .focused, modifiers: [], resolvedWindowID: nil, frames: [], spaceSwitch: nil, focusedWindowID: nil)))
-            let queries = [#"{"jsonrpc":"2.0","id":2,"method":"query"}"#, #"{"jsonrpc":"2.0","id":3,"method":"query","params":{"kind":"windows"}}"#]
-            try await peer.write(Data(queries.lazy.flatMap { ($0 + "\n").utf8 }))
-            let replies = try await [peer.readLine(), peer.readLine()]
-            let ordered = try replies.map { line in try decoder.decode(SocketReply<WindowControlReply>.self, from: #require(line)) }.sorted { left, right in left.id < right.id }
-            let snapshot = await controller.snapshot
-            expectNoDifference(ordered.map(\.id), [2, 3])
-            expectNoDifference(ordered.map(\.result), [.desktop(snapshot: snapshot), .windows(items: snapshot.windows, projected: snapshot.projectedWindowIDs)])
+        try await withService { ready in
+            try await controller.serve(at: socketPath, requestTimeout: .zero, onReady: { ready(()) }, onDrop: { Issue.record($0) })
+        } _: {
+            try await LinePeer.connected(to: .unix(path: socketPath.string)) { peer in
+                let decoder = JSONDecoder()
+                try await peer.send(#"{"jsonrpc":"2.0","id":1,"method":"execute","params":{"command":{"_tag":"tileBalance"}}}"#)
+                let executed = try decoder.decode(SocketReply<WindowControlReply>.self, from: Data(#require(await peer.next()).utf8))
+                expectNoDifference(executed.id, 1)
+                expectNoDifference(
+                    executed.result,
+                    .executed(summary: CommandExecutionSummary(command: .tileBalance, target: .focused, modifiers: [], resolvedWindowID: nil, frames: [], spaceSwitch: nil, focusedWindowID: nil)))
+                try await peer.send(#"{"jsonrpc":"2.0","id":2,"method":"query"}"#, #"{"jsonrpc":"2.0","id":3,"method":"query","params":{"kind":"windows"}}"#)
+                let replies = [try #require(await peer.next()), try #require(await peer.next())]
+                let ordered = try replies.map { line in try decoder.decode(SocketReply<WindowControlReply>.self, from: Data(line.utf8)) }.sorted { left, right in left.id < right.id }
+                let snapshot = await controller.snapshot
+                expectNoDifference(ordered.map(\.id), [2, 3])
+                expectNoDifference(ordered.map(\.result), [.desktop(snapshot: snapshot), .windows(items: snapshot.windows, projected: snapshot.projectedWindowIDs)])
+            }
         }
     }
 

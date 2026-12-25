@@ -18,13 +18,13 @@ internal import Testing
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Offscreen {
-    private var appearance: NSAppearance { get throws { try #require(NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)) } }
+    private var appearance: NSAppearance? { NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua) }
 
-    @MainActor public func host(_ view: some View, size: CGSize? = nil) throws -> NSView {
+    @MainActor public func host(_ view: some View, size: CGSize? = nil) -> NSView {
         let host = NSHostingView(rootView: configured(view, size: size))
-        let appearance = try appearance
-        (host.appearance, host.userInterfaceLayoutDirection) = (appearance, layoutDirection == .rightToLeft ? .rightToLeft : .leftToRight)
-        appearance.performAsCurrentDrawingAppearance {
+        host.appearance = appearance
+        host.userInterfaceLayoutDirection = layoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
+        host.effectiveAppearance.performAsCurrentDrawingAppearance {
             host.frame.size = size ?? host.fittingSize
             host.layoutSubtreeIfNeeded()
         }
@@ -35,7 +35,7 @@ extension Offscreen {
         let renderer = ImageRenderer(content: configured(view, size: size))
         renderer.scale = scale
         var image: CGImage?
-        try appearance.performAsCurrentDrawingAppearance { image = renderer.cgImage }
+        appearance?.performAsCurrentDrawingAppearance { image = renderer.cgImage }
         return try Raster(#require(image, "SwiftUI drew nothing"))
     }
 

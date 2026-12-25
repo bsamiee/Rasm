@@ -60,7 +60,7 @@ extension MTLDevice {
 }
 
 extension MTLTexture {
-    public func values<Value>(_ texels: Texels<Value>, level: Int = 0) throws(AllocationError) -> Raster<Value> {
+    public func raster<Value>(_ texels: Texels<Value>, level: Int = 0) throws(AllocationError) -> Raster<Value> {
         let (width, height) = (max(1, width >> level), max(1, height >> level))
         return switch (pixelFormat, storageMode) {
         case (texels.format, .shared), (texels.format, .managed):

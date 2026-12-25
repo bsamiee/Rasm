@@ -76,8 +76,8 @@ struct ThemeStoreTests {
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: blankNameJSON) }
     }
 
-    @Test(.temporaryDirectory) func importingTheSameThemeTwicePreservesBothCopies() async throws {
-        let folder = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func importingTheSameThemeTwicePreservesBothCopies() async throws {
+        let folder = try TemporaryFolder.current.url
         let source = folder.appending(component: "Calm.json")
         let themeID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20))
         let theme = ThemeDocument(name: "Calm", id: themeID)
@@ -98,8 +98,8 @@ struct ThemeStoreTests {
         #expect(bothInstalled)
     }
 
-    @Test(.temporaryDirectory) func storeCrudConcurrentWritesStaleOverwriteAndCorruptAndOversizedTrashing() async throws {
-        let folder = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func storeCrudConcurrentWritesStaleOverwriteAndCorruptAndOversizedTrashing() async throws {
+        let folder = try TemporaryFolder.current.url
         let library = folder.appending(component: "Themes")
         let store = ThemeStore(directory: library) { file throws(FileError) in try FileError.catching { try FileManager.default.removeItem(at: file) } }
         let docID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30))
@@ -166,8 +166,8 @@ struct ThemeStoreTests {
         #expect(deletedEntryGone)
     }
 
-    @Test(.temporaryDirectory) func updatesStreamYieldsInitialAndSubsequentMutationsDeterministically() async throws {
-        let folder = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func updatesStreamYieldsInitialAndSubsequentMutationsDeterministically() async throws {
+        let folder = try TemporaryFolder.current.url
         let store = ThemeStore(directory: folder.appending(component: "StreamThemes")) { file throws(FileError) in try FileError.catching { try FileManager.default.removeItem(at: file) } }
         let docID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40))
         let secondID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 41))

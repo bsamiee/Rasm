@@ -48,8 +48,8 @@ struct TelemetryConfigurationTests {
         expectNoDifference(failures.map(\.value), ["Bad=bogus"])
     }
 
-    @Test(.temporaryDirectory, .timeLimit(.minutes(1))) func reloadSettingsUpdatesFilterRulesAndReportsUnrecognizedOnFileChange() async throws {
-        let folder = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder, .timeLimit(.minutes(1))) func reloadSettingsUpdatesFilterRulesAndReportsUnrecognizedOnFileChange() async throws {
+        let folder = try TemporaryFolder.current.url
         let file = folder.appending(component: "preferences.plist")
         try Data("initial\n".utf8).write(to: file)
 

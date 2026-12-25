@@ -114,9 +114,9 @@ private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChor
         expectNoDifference(double.keyMappings.map(\.destination), [HIDKeyUsage.f18.rawValue, nil])
     }
 
-    @Test(.temporaryDirectory, .timeLimit(.minutes(1))) func checksReservedShortcutsOncePerReconcileSuppressesMenuTrackingAndRecoversSymbolicHotKeyJournal() async throws {
+    @Test(.temporaryFolder, .timeLimit(.minutes(1))) func checksReservedShortcutsOncePerReconcileSuppressesMenuTrackingAndRecoversSymbolicHotKeyJournal() async throws {
         let double = TestHotKeyState()
-        let journalURL = try #require(TemporaryDirectory.current).appending(component: "hotkeys-journal.json")
+        let journalURL = try TemporaryFolder.current.url.appending(component: "hotkeys-journal.json")
         let journal = FilePath(journalURL.path(percentEncoded: false))
         let events = Broadcast<InputEvent>()
         let (left, right, up) = (

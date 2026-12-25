@@ -34,8 +34,8 @@ struct JSONLogHandlerTests {
         #expect(export.entries.isEmpty)
     }
 
-    @Test(.temporaryDirectory) func writesAnOpenTelemetryRecordAndExportsPrivateFieldsMasked() throws {
-        let folder = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func writesAnOpenTelemetryRecordAndExportsPrivateFieldsMasked() throws {
+        let folder = try TemporaryFolder.current.url
         let file = RotatingFile(folder.appending(component: "records.log"))
         let export = InMemoryLogHandler()
         var terminal = InMemoryLogHandler()
@@ -59,8 +59,8 @@ struct JSONLogHandlerTests {
         expectNoDifference(terminal.entries.count, 0)
     }
 
-    @Test(.temporaryDirectory) func writesEachLineToTheUnifiedLogUnderItsServiceWithItsPublicFieldsInTheClear() throws {
-        let folder = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func writesEachLineToTheUnifiedLogUnderItsServiceWithItsPublicFieldsInTheClear() throws {
+        let folder = try TemporaryFolder.current.url
         let service = "\(String(reflecting: Self.self)).\(UUID().uuidString)"
         let label = String(reflecting: Self.self)
         let file = RotatingFile(folder.appending(component: "records.log"))
@@ -82,8 +82,8 @@ struct JSONLogHandlerTests {
         expectNoDifference(entries.map(\.privateFields), [" path=/Users/a/b"])
     }
 
-    @Test(.temporaryDirectory) func recordsErrorCauseChainsCappedAtDepthTwo() throws {
-        let folder = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func recordsErrorCauseChainsCappedAtDepthTwo() throws {
+        let folder = try TemporaryFolder.current.url
         let depth3 = NSError(domain: "Depth", code: 3, userInfo: [NSLocalizedDescriptionKey: "depth-three"])
         let depth2 = NSError(domain: "Depth", code: 2, userInfo: [NSLocalizedDescriptionKey: "depth-two", NSUnderlyingErrorKey: depth3])
         let depth1 = NSError(domain: "Depth", code: 1, userInfo: [NSLocalizedDescriptionKey: "depth-one", NSUnderlyingErrorKey: depth2])

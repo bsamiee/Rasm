@@ -295,8 +295,8 @@ struct TilingZoneStashWorkspaceTests {
         #expect(applyEffects.contains(.launchTarget(target: .url(url: documentation), bundleID: "com.example.Docs")))
     }
 
-    @Test(.temporaryDirectory) func fileLayoutPersistencePersistsLoadsAndDeletesAtomically() async throws {
-        let tempDir = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func fileLayoutPersistencePersistsLoadsAndDeletesAtomically() async throws {
+        let tempDir = try TemporaryFolder.current.url
         let store = LayoutPersistence.file(directory: FilePath(tempDir.path(percentEncoded: false)))
         let layout = WorkspaceLayoutSnapshot(
             id: WorkspaceLayoutSnapshot.ID(UUID()), name: "Studio", displays: [],

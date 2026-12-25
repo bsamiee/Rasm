@@ -58,8 +58,8 @@ struct HapticSoundTests {
         expectNoDifference(error?.reason[case: \.soundDuration]?.0, .pcm(oversized))
     }
 
-    @Test(.temporaryDirectory) func stoppingPreservesPreloadedSoundsAndCacheEvictsLeastRecentlyUsed() async throws {
-        let directory = try #require(TemporaryDirectory.current)
+    @Test(.temporaryFolder) func stoppingPreservesPreloadedSoundsAndCacheEvictsLeastRecentlyUsed() async throws {
+        let directory = try TemporaryFolder.current.url
         let files = (0..<3).map { index in directory.appending(path: "\(index).caf") }
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1))

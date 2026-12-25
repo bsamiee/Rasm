@@ -9,12 +9,12 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.temporaryDirectory) struct ProcessSamplerTests {
+@Suite(.temporaryFolder) struct ProcessSamplerTests {
     let folder: URL
     let process: ProcessInstance
 
     init() throws {
-        folder = try #require(TemporaryDirectory.current)
+        folder = try TemporaryFolder.current.url
         process = try #require(ProcessInstance(rawValue: "42@123456"))
     }
 
