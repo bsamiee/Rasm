@@ -1,18 +1,21 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import { assert, it, vi } from '@effect/vitest';
 import { emulateMedia } from '@rasm/testing/web/emulate-media';
-import { Array, DateTime, Duration, Effect, Number } from 'effect';
-import { TestClock } from 'effect/testing';
+import { Array, DateTime, Duration, Effect, Number, Stream } from 'effect';
+import { HtmlMount } from 'effect/ui/html';
+import { userEvent } from 'vitest/browser';
 import { drawChart } from '#/fixtures/drawn-chart';
 import { quotes } from '#/fixtures/quotes';
 import { LiveLineCases } from '#/live-line.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const frame = (elapsed: number) =>
-    Effect.andThen(
-        Effect.promise(() => vi.advanceTimersByTimeAsync(elapsed)),
-        TestClock.withLive(Effect.sleep('1 millis')),
+const frame = (elapsed: number) => Effect.promise(() => vi.advanceTimersByTimeAsync(elapsed));
+
+const inView = (element: Element, expected: boolean) =>
+    HtmlMount.onScreen(element, {}).pipe(
+        Stream.filter((shown) => shown === expected),
+        Stream.runHead,
     );
 
 const drawLive = Effect.gen(function* () {
@@ -26,13 +29,11 @@ const drawLive = Effect.gen(function* () {
     const line = () => container.querySelector('path[data-series][fill=none]')?.getAttribute('d') ?? '';
     return {
         container,
-        moves: (expected: boolean) =>
-            Effect.gen(function* () {
-                const before = line();
-                yield* frame(100);
-                yield* TestClock.withLive(Effect.sleep('20 millis'));
-                return line() !== before;
-            }).pipe(Effect.repeat({ until: (moved) => moved === expected })),
+        moves: Effect.gen(function* () {
+            const before = line();
+            yield* frame(200);
+            return line() !== before;
+        }),
         line,
         ticks,
         ends: () => Array.map(line().split('C').slice(-2), (segment) => globalThis.Number(segment.split(',').at(-2))),
@@ -89,15 +90,16 @@ it.effect(
     'is back at the present as soon as it is in view again',
     Effect.fnUntraced(function* () {
         const { container, ends, feed, moves } = yield* drawLive;
-        yield* moves(true);
+        assert.isTrue(yield* moves);
         const since = performance.now();
         container.style.translate = '0 300vh';
-        yield* moves(false);
+        yield* inView(container, false);
+        assert.isFalse(yield* moves);
         yield* frame(5000);
         yield* feed([performance.now() - since]);
-        yield* moves(false);
         container.style.translate = '';
-        yield* moves(true);
+        yield* inView(container, true);
+        assert.isTrue(yield* moves);
         const [newest = 0, edge = 0] = ends();
 
         assert.approximately(newest, edge, 12);
@@ -128,6 +130,25 @@ it.effect(
 
         assert.isAbove(values.filter((value) => value > before + 1 && value < before + 9).length, 3);
         assert.approximately(values.at(-1) ?? 0, before + 10, 0.01);
+    }),
+);
+
+it.effect(
+    'stops for a reader who pauses it, says so, and goes on from there',
+    Effect.fnUntraced(function* () {
+        const { container, moves } = yield* drawLive;
+        const told = () => container.querySelector('output')?.textContent;
+        const press = (name: string) =>
+            Effect.promise(() => {
+                const button = [...container.querySelectorAll('button')].find(({ textContent }) => textContent === name);
+                return userEvent.click(button ?? container);
+            });
+        assert.isTrue(yield* moves);
+        yield* press('Pause updates');
+        assert.deepStrictEqual([yield* moves, told()], [false, 'Paused']);
+        yield* press('Resume updates');
+
+        assert.deepStrictEqual([yield* moves, told()], [true, 'Resumed']);
     }),
 );
 

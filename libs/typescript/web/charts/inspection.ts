@@ -1,11 +1,10 @@
-import { focusGroupX, focusGroupY, focusNearestX, focusNearestY } from '@tanstack/charts/focus';
+import { resolveChartFocusStrategy } from '@tanstack/charts/cursor/host';
 import { findNearestPoint, viewportInteractionPoints } from '@tanstack/charts/scene';
-import type { ChartFocusStrategy, ChartPoint, ChartScene, ChartValue, ResolvedScale, StaticChartDefinition } from '@tanstack/charts/types';
-import { Array, Equal, Match, Number, Option, Order, Predicate, Record, Schema } from 'effect';
+import type { ChartFocusStrategy, ChartPoint, ChartScene, ChartValue, ResolvedScale, SceneNode, SceneRect, StaticChartDefinition } from '@tanstack/charts/types';
+import { Array, Match, Number, Option, Order, Predicate, Record, Schema } from 'effect';
+import { ownersOf } from '#/scene/owners';
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-const STRATEGIES = { 'nearest-x': focusNearestX, 'nearest-y': focusNearestY, 'group-x': focusGroupX, 'group-y': focusGroupY } as const;
 
 const ENDS: Record.ReadonlyRecord<string, <A>(stops: readonly A[]) => Option.Option<A>> = { Home: Array.head, End: Array.last };
 
@@ -47,84 +46,101 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
 
     readonly #points: readonly ChartPoint<D, X, Y>[];
 
+    readonly #supplied: () => readonly ChartValue[];
+
+    readonly #ordered: boolean;
+
     readonly #reach: number;
 
     readonly #strategy: ChartFocusStrategy<D, X, Y>;
 
-    #stops: readonly ChartPoint<D, X, Y>[] | undefined;
+    #gaps: readonly Reading<D, X, Y>[] | undefined;
 
-    constructor(scene: ChartScene<D, X, Y>, { focus = 'nearest', maxFocusDistance, spatialIndex }: Pick<StaticChartDefinition<D, X, Y>, 'focus' | 'maxFocusDistance' | 'spatialIndex'>, extensions: ReadonlySet<unknown>) {
+    #stops: readonly Reading<D, X, Y>[] | undefined;
+
+    constructor(
+        scene: ChartScene<D, X, Y>,
+        { focus = 'nearest', maxFocusDistance, spatialIndex }: Pick<StaticChartDefinition<D, X, Y>, 'focus' | 'maxFocusDistance' | 'spatialIndex'>,
+        { extensions, positions }: { readonly extensions: ReadonlySet<unknown>; readonly positions: (axis: 'x' | 'y') => readonly ChartValue[] },
+    ) {
         this.scene = scene;
         this.axis = focus === 'group-y' || focus === 'nearest-y' ? 'y' : 'x';
-        this.#points = focus === false ? [] : viewportInteractionPoints(scene).filter(({ datum }) => !extensions.has(datum));
-        const preset = Predicate.isString(focus) ? Record.get<string, ChartFocusStrategy<D, X, Y>>(STRATEGIES, focus) : Option.none();
+        const points = viewportInteractionPoints(scene).filter((point) => this.#inPlot(point[this.axis]));
+        this.#points = focus === false ? [] : points.filter(({ datum }) => !extensions.has(datum));
+        const preset = Option.fromUndefinedOr(resolveChartFocusStrategy(focus));
         this.#reach = maxFocusDistance ?? (Option.isSome(preset) ? Number.Number.POSITIVE_INFINITY : 48);
+        this.#supplied = () => {
+            const drawn = new Set(points.map((point) => keyOf(point[`${this.axis}Value`])));
+            const values = Option.match(this.#scale(this.axis), { onNone: () => [], onSome: ({ invert, domain }) => (invert === undefined ? domain : positions(this.axis)) });
+            return Option.isNone(preset) || this.#ordered ? [] : [...new Map(values.map((value) => [keyOf(value), value])).values()].filter((value) => !drawn.has(keyOf(value)));
+        };
         const index = spatialIndex?.(this.#points, { scene });
-        const nearest: ChartFocusStrategy<D, X, Y> = { resolve: (_points, { x, y, maxDistance }) => Array.fromNullishOr(index === undefined ? findNearestPoint(scene, x, y, maxDistance, this.#points) : index.findNearest(x, y, maxDistance)), group: (_points, { point }) => [point], navigation: (points) => points };
-        this.#strategy = typeof focus === 'object' ? focus : Option.getOrElse(preset, () => nearest);
+        const nearest: ChartFocusStrategy<D, X, Y> = { resolve: (_points, { x, y, maxDistance }) => Array.fromNullishOr(index === undefined ? findNearestPoint(scene, x, y, maxDistance, this.#points) : index.findNearest(x, y, maxDistance)), group: (_points, { point }) => [point], navigation: (own) => own };
+        this.#ordered = typeof focus === 'object';
+        this.#strategy = Option.getOrElse(preset, () => nearest);
     }
 
-    get stops(): readonly ChartPoint<D, X, Y>[] {
-        this.#stops ??= Array.sort(
-            this.#strategy.navigation(this.#points),
-            Order.mapInput(Number.Order, (point: ChartPoint<D, X, Y>) => point[this.axis]),
-        );
+    get stops(): readonly Reading<D, X, Y>[] {
+        const walked = () => this.#strategy.navigation(this.#points).map((point) => this.#read(point));
+        this.#stops ??= this.#ordered ? walked() : Array.sortWith([...walked(), ...this.#empty], (reading) => reading[this.axis], Number.Order);
         return this.#stops;
     }
 
-    read(point: ChartPoint<D, X, Y>): Reading<D, X, Y> {
-        return { value: point[`${this.axis}Value`], points: this.#strategy.group(this.#points, { point }), x: point.x, y: point.y };
-    }
-
     at(position: typeof Position.Type): Option.Option<Reading<D, X, Y>> {
-        const points = this.#strategy.resolve(this.#points, { ...position, maxDistance: this.#reach });
-        const slot = Option.flatMap(this.#scale(this.axis), (scale) => (scale.invert === undefined ? Option.map(valueAt(scale, position[this.axis]), (value) => ({ value, middle: scale.map(value) })) : Option.none()));
-        return Option.match(slot, {
-            onNone: () => Option.map(Array.head(points), (point) => ({ ...this.read(point), points })),
-            onSome: ({ value, middle }) => {
-                const within = points.filter((point) => Equal.equals(point[`${this.axis}Value`], value));
-                return Option.some({ value, points: within, x: within[0]?.x ?? middle, y: within[0]?.y ?? middle, ...(within.length === 0 && { [this.axis === 'x' ? 'y' : 'x']: this.scene.chart[this.axis === 'x' ? 'y' : 'x'] }) });
-            },
-        });
+        const distance = (reading: Reading<D, X, Y>) => Math.abs(reading[this.axis] - position[this.axis]);
+        const under = findNearestPoint(this.scene, position.x, position.y, 0, this.#points);
+        const drawn = (under === null ? this.#strategy.resolve(this.#points, { ...position, maxDistance: this.#reach }) : [under]).slice(0, 1).map((point) => this.#read(point));
+        return least([...drawn, ...this.#empty.filter((reading) => distance(reading) <= this.#reach)], Order.mapInput(Number.Order, distance));
     }
 
     locate({ value, key }: typeof Target.Type): Option.Option<Reading<D, X, Y>> {
         const { chart } = this.scene;
-        const field = `${this.axis}Value` as const;
+        const along = this.#along(value);
+        const within = Number.between({ minimum: this.stops[0]?.[this.axis] ?? 0, maximum: this.stops.at(-1)?.[this.axis] ?? 0 });
         return Array.findFirst(this.#points, (point) => point.key === key).pipe(
-            Option.map((point) => this.read(point)),
-            Option.orElse(() => Option.flatMap(this.#scale(this.axis), (scale) => this.at({ x: chart.x, y: chart.y, [this.axis]: scale.map(value) }))),
-            Option.orElse(() =>
-                Option.map(
-                    Array.findFirst(this.#points, (point) => Equal.equals(point[field], value)),
-                    (point) => this.read(point),
-                ),
-            ),
+            Option.map((point) => this.#read(point)),
+            Option.orElse(() => Array.findFirst(this.stops, (stop) => keyOf(stop.value) === keyOf(value))),
+            Option.orElse(() => (within(along) ? this.at({ x: chart.x, y: chart.y, [this.axis]: along }) : Option.none())),
         );
     }
 
-    step(current: Option.Option<ChartPoint<D, X, Y>>, key: string): Option.Option<ChartPoint<D, X, Y>> {
-        const { stops } = this;
-        const nearest = (points: readonly ChartPoint<D, X, Y>[], from: ChartPoint<D, X, Y>, along: 'x' | 'y') =>
-            Option.map(Option.liftPredicate(points, Array.isReadonlyArrayNonEmpty), (some) =>
-                Array.min(
-                    some,
-                    Order.mapInput(Order.Tuple([Number.Order, Number.Order]), (point: ChartPoint<D, X, Y>) => [Math.abs(point[along] - from[along]), Math.hypot(point.x - from.x, point.y - from.y)] as const),
-                ),
-            );
+    step(current: Option.Option<Reading<D, X, Y>>, key: string): Option.Option<Reading<D, X, Y>> {
+        const { stops, axis } = this;
         const move = ([along, sign]: readonly ['x' | 'y', 1 | -1]) =>
             Option.match(current, {
                 onNone: () => (sign > 0 ? Array.head(stops) : Array.last(stops)),
                 onSome: (from) => {
-                    const group = this.#strategy.group(this.#points, { point: from });
-                    const ahead = (along === this.axis || group.length === 1 ? stops : group).filter((point) => sign * (point[along] - from[along]) > 0);
-                    return Option.map(nearest(ahead, from, along), (found) => (along === this.axis ? this.#strategy.group(this.#points, { point: found }).find((point) => point.group === from.group) : undefined) ?? found);
+                    const across = along !== axis && from.points.length > 1;
+                    const ahead = (across ? from.points.map((point) => this.#read(point)) : stops).filter((stop) => sign * (stop[along] - from[along]) > 0);
+                    const nearest = least(
+                        ahead,
+                        Order.mapInput(Order.Tuple([Number.Order, Number.Order]), (stop) => [Math.abs(stop[along] - from[along]), Math.hypot(stop.x - from.x, stop.y - from.y)] as const),
+                    );
+                    const same = Option.flatMap(nearest, ({ points }) => Array.findFirst(points, ({ group }) => !across && group === from.points[0]?.group));
+                    return Option.orElse(
+                        Option.map(same, (point) => this.#read(point)),
+                        () => nearest,
+                    );
                 },
             });
         return Record.get(ENDS, key).pipe(
             Option.flatMap((end) => end(stops)),
             Option.orElse(() => Option.flatMap(Record.get(MOVES, key), move)),
         );
+    }
+
+    after(reading: Reading<D, X, Y>): Record.ReadonlyRecord<'x' | 'y' | 'width' | 'height', number> {
+        const { axis, scene } = this;
+        const { chart, nodes } = scene;
+        const length = axis === 'x' ? 'width' : 'height';
+        const [first, last] = Option.match(this.#scale(axis), { onNone: () => [], onSome: ({ domain, map }) => [domain[0], domain.at(-1)].map(map) });
+        const read = new Set<unknown>(reading.points.map(({ datum }) => datum));
+        const sides = boxesOf(nodes).flatMap((box) => (ownersOf(box).some(({ datum }) => read.has(datum)) ? [box[axis], box[axis] + box[length]] : []));
+        const start = chart[axis];
+        const end = start + chart[length];
+        const rises = Order.isLessThanOrEqualTo(Number.Order)(first ?? 0, last ?? 0);
+        const edge = (rises ? Number.ReducerMax : Number.ReducerMin).combineAll([reading[axis], ...sides]);
+        return { ...chart, [axis]: rises ? edge : start, [length]: rises ? end - edge : edge - start };
     }
 
     interval(axes: typeof Axes.Type, ends: Record.ReadonlyRecord<'x' | 'y', readonly [number, number]>): typeof Interval.Type {
@@ -147,12 +163,46 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
         return { x: along('x', chart.width), y: along('y', chart.height) };
     }
 
+    #read(point: ChartPoint<D, X, Y>): Reading<D, X, Y> {
+        return { value: point[`${this.axis}Value`], points: this.#strategy.group(this.#points, { point }), x: point.x, y: point.y };
+    }
+
+    #inPlot(position: number): boolean {
+        const { chart } = this.scene;
+        return Number.between(position, { minimum: Math.floor(chart[this.axis]), maximum: Math.ceil(chart[this.axis] + (this.axis === 'x' ? chart.width : chart.height)) });
+    }
+
+    get #empty(): readonly Reading<D, X, Y>[] {
+        const { chart } = this.scene;
+        this.#gaps ??= this.#supplied().flatMap((value) => {
+            const along = this.#along(value);
+            return this.#inPlot(along) ? [{ value, points: [], x: chart.x, y: chart.y, [this.axis]: along }] : [];
+        });
+        return this.#gaps;
+    }
+
     #scale(axis: 'x' | 'y'): Option.Option<ResolvedScale> {
-        return Record.get(this.scene.scales, axis);
+        return Record.get(this.scene.scales, axis).pipe(Option.filter(({ type }) => type !== 'none'));
+    }
+
+    #along(value: ChartValue): number {
+        return Option.match(this.#scale(this.axis), { onNone: () => Number.Number.NaN, onSome: ({ map }) => map(value) });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const least = <A>(items: readonly A[], order: Order.Order<A>): Option.Option<A> => Array.match(items, { onEmpty: Option.none, onNonEmpty: (some) => Option.some(Array.min(some, order)) });
+
+const boxesOf = (nodes: readonly SceneNode[]): readonly SceneRect[] =>
+    nodes.flatMap((node) =>
+        Match.value(node).pipe(
+            Match.discriminators('kind')({ group: ({ children }) => boxesOf(children), rect: (box) => [box] }),
+            Match.orElse(() => []),
+        ),
+    );
+
+const keyOf = (value: ChartValue) => (Predicate.isDate(value) ? value.getTime() : value);
 
 const stretched = (held: readonly [number, number] | undefined, from: number, to: number, grip: number): readonly number[] =>
     Match.value(held).pipe(

@@ -33,6 +33,7 @@ const StackedBarChart = Chart.of({
             color: { scale: scaleOrdinal<string, string>().domain(['Desktop', 'Mobile', 'Partner']).range(theme.categorical) },
             focus: 'group-x',
         }),
+    value: ({ datum: { revenue } }, { format }) => format.number(revenue, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -43,7 +44,9 @@ const StackedBarCases = Case.make(examplePage('StackedBar', Sales, StackedBarCha
     persian: { props: { data: rowsOf(['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور']), label: 'درآمد هر کانال', locale: new Intl.Locale('fa') } },
     brushed: { props: { data: sales, label: 'Revenue by channel', brush: 'x' as const } },
     shared: { props: { data: sales, label: 'Revenue', twin: true } },
+    elsewhere: { props: { data: sales, label: 'Revenue by channel', inspected: { value: 'Jul' } } },
     empty: { props: { data: [], label: 'Revenue by channel' } },
+    pending: { props: { data: [], label: 'Revenue by channel', pending: true } },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

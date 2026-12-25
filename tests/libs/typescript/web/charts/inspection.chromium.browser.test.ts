@@ -15,7 +15,7 @@ it.live(
         const finger = DeviceInput.touch(page.elementLocator(surface));
         yield* finger.press;
         yield* finger.travel({ x: middle('Mar') - surface.clientWidth / 2, y: 0 });
-        yield* Effect.promise(() => vi.waitFor(() => assert.deepStrictEqual(tooltips(), ['Mar | Desktop 5,800 | Mobile 4,900 | Partner 4,000'])));
+        yield* Effect.promise(() => vi.waitFor(() => assert.deepStrictEqual(tooltips(), ['Mar | Desktop €5,800 | Mobile €4,900 | Partner €4,000'])));
         yield* finger.release;
         yield* Effect.promise(() => vi.waitFor(() => assert.deepStrictEqual(tooltips(), [null])));
     }),

@@ -2,10 +2,11 @@ import 'virtual:@rasm/web-ui/theme.css';
 import { assert, it, vi } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
 import { pixelsOf } from '@rasm/testing/web/pixels-of';
-import { Array, Effect } from 'effect';
+import { Array, Effect, Number } from 'effect';
 import { TestClock } from 'effect/testing';
 import { drawChart } from '#/fixtures/drawn-chart';
 import { samples } from '#/fixtures/samples';
+import { HistogramCases } from '#/histogram.cases';
 import { LineCases } from '#/line.cases';
 import { ScatterCases } from '#/scatter.cases';
 import { StackedBarCases } from '#/stacked-bar.cases';
@@ -92,11 +93,39 @@ it.effect(
 );
 
 it.effect(
-    'breaks a line where a value is missing',
+    'breaks a line where a value is missing, and shows a reading that stands alone',
     Effect.fnUntraced(function* () {
-        const { marks } = yield* drawChart(LineCases.gap);
+        const { marks, surface, valueAt } = yield* drawChart(LineCases.gap);
+        const [, alone] = marks().filter(({ tag }) => tag === 'path');
+        const { x, y } = yield* Effect.fromNullishOr(alone);
+        const pixels = yield* pixelsOf(surface);
 
-        assert.strictEqual(marks().filter(({ tag }) => tag === 'path').length, 2);
+        assert.strictEqual(marks().filter(({ tag }) => tag === 'path').length, 3);
+        assert.approximately(valueAt('y', y), 2, 0.05);
+        assert.notDeepEqual(pixels.at(x, y), pixels.at(x, y - 12));
+    }),
+);
+
+it.effect(
+    'gives samples that are all equal a bar a person can see',
+    Effect.fnUntraced(function* () {
+        const { marks } = yield* drawChart(HistogramCases.equal);
+        const widths = marks().map(({ width }) => width);
+
+        assert.isAbove(Number.ReducerMax.combineAll(widths), 20);
+    }),
+);
+
+it.effect(
+    'draws marks over the element budget as SVG where a browser gives no canvas',
+    Effect.fnUntraced(function* () {
+        yield* Effect.acquireRelease(
+            Effect.sync(() => vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)),
+            (refused) => Effect.sync(() => refused.mockRestore()),
+        );
+        const { act, marks } = yield* drawChart(ScatterCases.fewOnCanvas);
+
+        yield* act(() => vi.waitFor(() => assert.lengthOf(marks(), 12)));
     }),
 );
 

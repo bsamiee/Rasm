@@ -31,6 +31,7 @@ const CandlesChart = Chart.of({
             color: { domain: ['Rose', 'Fell'] },
             focus: 'nearest-x',
         }),
+    recede: true,
     value: ({ datum: { open, close, low, high } }, { format }) => `${format.range(open, close)} (${format.range(low, high)})`,
 });
 

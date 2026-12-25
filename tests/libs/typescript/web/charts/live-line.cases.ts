@@ -23,6 +23,7 @@ const curve = d3Curve(curveMonotoneX);
 
 const LiveLineChart = Chart.live({
     name: 'LiveLineChart',
+    recede: true,
     data: Quotes,
     track: ({ quotes: rows, seconds }) => ({ rows, x: 'at', y: 'price', series: 'market', window: { seconds } }),
     definition: (_quotes, { theme }, { x, y, rows }) =>

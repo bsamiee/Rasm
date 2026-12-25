@@ -15,6 +15,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./activity-calendar": "./activity-calendar.ts",
         "./chart": "./chart.ts",
         "./charts.css": "./charts.css",
         "./context": "./context.ts",

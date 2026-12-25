@@ -13,7 +13,7 @@ import { StackedBarCases } from '#/stacked-bar.cases';
 
 it.effect.each([
     { ...servedChart(DonutCases.visits), marks: 3 },
-    { ...servedChart(HeatmapCases.activity), marks: 182 },
+    { ...servedChart(HeatmapCases.activity), marks: 90 },
     { ...servedChart(LiveLineCases.running), marks: 2 },
     { ...servedChart(ScatterCases.symbols), marks: 60 },
     { ...servedChart(SparklineCases.trends), marks: 2 },

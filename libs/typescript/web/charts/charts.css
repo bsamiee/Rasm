@@ -35,6 +35,15 @@
 
     [data-opens='y'] { animation: chart-open-y var(--motion-spatial); }
 
+    [data-chart-later] {
+        opacity: 0.6;
+        transition: opacity var(--motion-effects-fast);
+
+        @starting-style { opacity: 0; }
+    }
+
+    [data-chart-pause] { justify-self: start; }
+
     [data-chart-surface] { position: absolute; inset: 0; cursor: crosshair; border-radius: var(--radius-inner); }
 
     [data-chart-band] { fill: var(--color-accent-fill); fill-opacity: 0.12; stroke: var(--color-accent-fill); }
