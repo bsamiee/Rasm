@@ -135,11 +135,12 @@ it.live(
         const { keyboard, expectStatus } = yield* openCase(TextCases.notes);
         yield* Effect.promise(() => userEvent.click(field()));
         const { height } = control().getBoundingClientRect();
+        const line = Number.parseFloat(getComputedStyle(control()).lineHeight);
         yield* keyboard('One{Enter}Two');
         assert.closeTo(control().getBoundingClientRect().height, height, 1);
         yield* keyboard('{Enter}Three{Enter}Four');
         yield* expectStatus('Value', 'One\nTwo\nThree\nFour');
-        assert.closeTo(control().getBoundingClientRect().height, height * 2, 4);
+        assert.closeTo(control().getBoundingClientRect().height, height + 2 * line, 1);
     }),
 );
 
