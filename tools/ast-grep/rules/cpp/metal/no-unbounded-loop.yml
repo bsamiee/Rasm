@@ -1,0 +1,8 @@
+language: cpp
+severity: error
+files: ['**/*.metal', 'libs/{cpp/graphics,swift}/**/*.h']
+ignores: ['libs/cpp/graphics/shading/primitives.h']
+rule:
+    kind: 'while_statement, for_statement, do_statement'
+    not: { inside: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' }, regex: '^#\s*ifndef' } }
+message: 'Loop whose rounds the compiler cannot bound can hold the GPU until the Mac restarts, write it as `fold` or `each` over `Steps<Most>`'

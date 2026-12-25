@@ -415,7 +415,7 @@ extra-build-variables    = { pdal = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCL
 # --- [WORKSPACE]
 
 [tool.uv.workspace]
-exclude = ["**/__pycache__", "**/blender*", "tests/libs/python/stubs/*"] # Each Blender uv root member sits below a `blender*` folder, and `*` crosses `/` in uv exclusion globs
+exclude = ["**/__pycache__", "**/blender*", "products/cli/mahak", "tests/libs/python/stubs/*"] # Each Blender uv root member sits below a `blender*` folder or is named here, and `*` crosses `/` in uv exclusion globs
 members = [
     "libs/python/*/*",
     "products/cli/*",
@@ -601,6 +601,7 @@ skip-magic-trailing-comma = true
 
 [tool.ruff.per-file-target-version]
 "tests/libs/python/stubs/imaging-stubs/*.py"                            = "py313"
+"products/cli/mahak/**/*.py"                                           = "py313" # Member of the Blender uv root, whose libraries it measures with
 "{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py" = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
 
 # --- [LINT]
@@ -780,6 +781,59 @@ task-tags                 = ["---", "FIXME", "TODO", "XXX"]                     
 "tests/support/python/blender_host/plugin.py"         = ["pytest-fixture-autouse"]                                                   # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
 "tests/support/python/testing/telemetry.py"           = ["banned-api", "pytest-fixture-autouse"]                                     # The fixture surrounds every test and restores third-party process logging and structlog configuration
 
+# --- [IMMUTABLE_CALLS]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = [
+    "materials.patterns.ceramics.Application",
+    "materials.patterns.ceramics.FiredBody",
+    "materials.patterns.ceramics.FractureAndWear",
+    "materials.patterns.ceramics.Glass",
+    "materials.patterns.ceramics.Shape",
+    "materials.patterns.concrete.Aggregate",
+    "materials.patterns.concrete.Capture",
+    "materials.patterns.concrete.Cement",
+    "materials.patterns.concrete.Construction",
+    "materials.patterns.concrete.Finishing",
+    "materials.patterns.concrete.Formwork",
+    "materials.patterns.concrete.Liner",
+    "materials.patterns.concrete.Mineral",
+    "materials.patterns.concrete.Placement",
+    "materials.patterns.concrete.Relief",
+    "materials.patterns.masonry.Bond",
+    "materials.patterns.masonry.Clay",
+    "materials.patterns.masonry.ClayDonor",
+    "materials.patterns.masonry.MortarDonor",
+    "materials.patterns.masonry.Pointing",
+    "materials.patterns.masonry.Relief",
+    "materials.patterns.metals.AlloySurface",
+    "materials.patterns.metals.Deposit",
+    "materials.patterns.metals.Forming",
+    "materials.patterns.metals.Machining",
+    "materials.patterns.metals.Oxide",
+    "materials.patterns.metals.Pitting",
+    "materials.patterns.metals.Scale",
+    "materials.patterns.metals.Service",
+    "materials.patterns.stone.Bioclasts",
+    "materials.patterns.stone.Crosscuts",
+    "materials.patterns.stone.Deposition",
+    "materials.patterns.stone.Foliation",
+    "materials.patterns.stone.Fractures",
+    "materials.patterns.stone.LimestoneFinish",
+    "materials.patterns.stone.LimestoneMinerals",
+    "materials.patterns.stone.MarbleFinish",
+    "materials.patterns.stone.MarbleMinerals",
+    "materials.patterns.stone.Stock",
+    "materials.weathering.runoff.Film",
+    "materials.weathering.runoff.Release",
+    "materials.weathering.runoff.Transport",
+    "materials.weathering.transport.Exposure",
+    "materials.weathering.transport.Flow",
+    "materials.weathering.transport.Pores",
+    "materials.weathering.transport.Solute",
+    "materials.weathering.transport.Wetting",
+]                                                  # Frozen records whose fields are the sockets of a node group, as ruff reads no `frozen=True`
+
 # --- [IMPORTS]
 
 [tool.ruff.lint.flake8-tidy-imports]
@@ -927,6 +981,7 @@ exclude         = [
     "libs/python/blender/",
     "plugins/shared/blender/",
     "products/apps/blender/",
+    "products/cli/mahak/",
     "tests/**/blender*/",
     "tests/libs/python/stubs/imaging-stubs/",
     "tests/support/python/testing/ocio.py",

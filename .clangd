@@ -37,6 +37,11 @@ CompileFlags:
     Remove: [-include, -x, '-std=*']
     Add: [-xc-header, -std=c2y]
 ---
+If: { PathMatch: ['(tests/)?libs/cpp/.*\.hpp', 'tests/(support|benchmarks)/cpp/.*\.hpp'] }
+CompileFlags:
+    Remove: [-x, '-std=*']
+    Add: [-xobjective-c++-header, -std=c++2d, -fobjc-arc]
+---
 If: { PathMatch: 'libs/swift/.*\.[cm]' }
 CompileFlags: { Add: [-Iinclude, -std=c2y] }
 ---
