@@ -32,6 +32,8 @@ public import WindowServer
     case outsideClaim
     case unanswered
     case unansweredMayHaveRun
+    case unresponsive(stall: Duration)
+    case circuitOpen(retryAfter: Duration)
     case notOpen(nearest: NearestContainer?)
     case disabled
     case secureField
@@ -86,6 +88,8 @@ public import WindowServer
         case .frontKept(let owner):
             owner.map { name in "Close or answer the window the step opened, then bring \(name) back in front, as its window hides once the target leaves the front." }
                 ?? "Close or answer the window the step opened before bringing another application in front, as its window hides once the target leaves the front."
+        case .unresponsive: "The application has taken no input for that long. Wait until it does, or quit it."
+        case .circuitOpen: "The application left several calls in a row unanswered, so each further one is refused until that time has passed. Wait that long before the next call."
         case .alreadyRunning: "Attach to the running instance or request a new instance when launching."
         case .notOnConsole: "Switch the macOS session back to the active console."
         case .screenLocked: "Unlock the macOS screen before running desktop automation."
@@ -128,6 +132,13 @@ public import WindowServer
 }
 
 extension AutomationError {
+    var isUnanswered: Bool {
+        switch self {
+        case .unanswered, .unansweredMayHaveRun, .unresponsive, .circuitOpen: true
+        default: false
+        }
+    }
+
     public init(_ error: PrivacyError) { self = .privacy(error) }
 
     init(_ error: ApplicationError) {
@@ -160,7 +171,9 @@ extension AutomationError {
             case .rendering(let cause): Self(cause)
             case .absent: .absent
             case .invalidValue(let value): .invalidValue(value)
-            case .unanswered, .unresponsive, .circuitOpen: .unanswered
+            case .unanswered: .unanswered
+            case .unresponsive(let stall): .unresponsive(stall: stall)
+            case .circuitOpen(let wait): .circuitOpen(retryAfter: wait)
             case .unansweredMayHaveRun: .unansweredMayHaveRun
             case .notOpen: .notOpen(nearest: nil)
             case .refused: .refused

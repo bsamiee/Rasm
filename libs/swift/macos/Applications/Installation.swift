@@ -111,7 +111,7 @@ private struct BundleInfo: Decodable {
         case activationPolicy
         case quarantine
         case appIntents
-        case unread
+        case unreadable
     }
 
     public let url: URL
@@ -138,7 +138,7 @@ private struct BundleInfo: Decodable {
     public func encode(to encoder: any Encoder) throws(any Error) {
         try info.encode(to: encoder)
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        let unread: [ApplicationError] = [scriptability[case: \.failure], intents[case: \.failure]].compactMap(\.self)
+        let unreadable: [ApplicationError] = [scriptability[case: \.failure], intents[case: \.failure]].compactMap(\.self)
         let policy: String =
             switch info.activationPolicy {
             case .regular: "regular"
@@ -154,7 +154,7 @@ private struct BundleInfo: Decodable {
         try fields.encode(policy, forKey: .activationPolicy)
         try fields.encodeIfPresent(quarantine, forKey: .quarantine)
         try fields.encodeIfPresent(intents[case: \.success], forKey: .appIntents)
-        try fields.encodeIfPresent(unread.isEmpty ? nil : unread, forKey: .unread)
+        try fields.encodeIfPresent(unreadable.isEmpty ? nil : unreadable, forKey: .unreadable)
     }
 }
 

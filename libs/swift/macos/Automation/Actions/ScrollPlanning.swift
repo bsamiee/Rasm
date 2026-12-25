@@ -78,7 +78,7 @@ extension ActionStep {
                 }?.element
             } catch {
                 switch error {
-                case .unanswered, .system(.noSuchProcess): return nil
+                case .unanswered, .unresponsive, .circuitOpen, .system(.noSuchProcess): return nil
                 default: throw error
                 }
             }

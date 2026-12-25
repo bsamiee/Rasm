@@ -26,7 +26,7 @@ struct AccessibilitySwitchTests {
     }
 
     @Test func writesAgainAfterSilenceAndOnceAnApplicationThatDeclinedHasLaunched() {
-        let answers: [Result<Bool, AutomationError>] = [.success(true), .success(false), .failure(.refused), .failure(.unanswered)]
+        let answers: [Result<Bool, AutomationError>] = [.success(true), .success(false), .failure(.refused), .failure(.unanswered), .failure(.circuitOpen(retryAfter: .seconds(1)))]
         let settled = [false, true].map { launched in
             answers.map { answer in
                 var held = AccessibilitySwitch()
@@ -34,7 +34,7 @@ struct AccessibilitySwitchTests {
                 return held.isSettled
             }
         }
-        expectNoDifference(settled, [[true, false, false, false], [true, true, true, false]])
+        expectNoDifference(settled, [[true, false, false, false, false], [true, true, true, false, false]])
     }
 
     @Test func reportsEachChangeOfServiceOnce() {

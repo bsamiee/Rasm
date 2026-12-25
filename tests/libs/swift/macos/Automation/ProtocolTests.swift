@@ -103,8 +103,9 @@ private func buildInstanceChanges(sampleURL: URL, report: CrashReport, terminati
 
 private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationError] {
     let core: [AutomationError] = [
-        .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen(nearest: NearestContainer(kind: .window, title: "Notes")), .disabled, .secureField, .readBack(.text("actual")),
-        .noChangeSeen, .refused, .undelivered(routes: [.init(route: .focused, failure: .refused)])
+        .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun, .unresponsive(stall: .seconds(2)), .circuitOpen(retryAfter: .milliseconds(1500)),
+        .notOpen(nearest: NearestContainer(kind: .window, title: "Notes")), .disabled, .secureField, .readBack(.text("actual")), .noChangeSeen, .refused,
+        .undelivered(routes: [.init(route: .focused, failure: .refused)])
     ]
     let interaction: [AutomationError] = [
         .covered(by: "Modal"), .closedToCapture, .invalidValue(.text("bad")), .pastReplyDeadline(.seconds(5)), .frontListHeld(entries: 3), .outsideWindow, .absent, .noBackingStore, .startsWindowDrag,

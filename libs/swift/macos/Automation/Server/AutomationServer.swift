@@ -76,7 +76,7 @@ enum AutomationRequest: Decodable, Sendable {
     case actions(instance: ProcessInstance, ref: ElementReference)
     case intern(instance: ProcessInstance, locators: [Locator])
     case installationsOpening(document: URL)
-    case launch(url: URL, documents: [URL], arguments: [String], environment: [String: String], new: Bool, opening: [String: AppleEventValue])
+    case launch(url: URL, documents: [URL], arguments: [String], environment: [String: String], new: Bool, openParameters: [String: AppleEventValue])
     case act(instance: ProcessInstance, steps: [ActionStep], record: Recording.Options?, observe: Set<ActionPolicy.Observation>?, through: InputRoute.Kind?, batch: ActionPolicy.Batch?)
     case activate(instance: ProcessInstance)
     case quit(instance: ProcessInstance, mode: ApplicationSession.QuitMode, within: Capture.Milliseconds?)
@@ -152,8 +152,8 @@ extension AutomationRequest {
                 throw .unmatched(
                     SearchError(subject: "application opening \(document.isFileURL ? document.path(percentEncoded: false) : document.absoluteString)", candidates: listing.installations.map(\.name)))
             }
-        case .launch(let url, let documents, let arguments, let environment, let new, let opening):
-            return try .stream(sessions.launch(claimed(url), opening: documents, with: opening, arguments: arguments, environment: environment, newInstance: new).map(\.self))
+        case .launch(let url, let documents, let arguments, let environment, let new, let openParameters):
+            return try .stream(sessions.launch(claimed(url), opening: documents, with: openParameters, arguments: arguments, environment: environment, newInstance: new).map(\.self))
         case .act(let process, let steps, let record, let observe, let through, let batch):
             var policy = configuration.actionPolicy
             policy.observations = observe ?? policy.observations

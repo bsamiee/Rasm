@@ -13,7 +13,7 @@ struct AccessibilitySwitch: Sendable {
         (isSettled, isOwed, isServed) =
             switch (enabled, acknowledged) {
             case (true, .success(true)): (true, true, true)
-            case (true, .failure(.unanswered)), (true, .failure(.unansweredMayHaveRun)): (false, true, isServed)
+            case (true, .failure(let failure)) where failure.isUnanswered: (false, true, isServed)
             case (true, .success(false)), (true, .failure): (launched, true, isServed)
             case (false, .success), (false, .failure(.system(.noSuchProcess))): (false, false, false)
             case (false, .failure): (isSettled, isOwed, isServed)

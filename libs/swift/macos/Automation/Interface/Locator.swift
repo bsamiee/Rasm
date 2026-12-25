@@ -18,8 +18,9 @@ public struct Locator: Codable, Hashable, Sendable {
 
     struct PrivateNames: Sendable {
         static var account: [(name: String, owner: URL)] {
-            let home = URL.homeDirectory
-            return [home.lastPathComponent, NSUserName(), NSFullUserName()].map { name in (name, home) }
+            let user = ApplicationSession.Account.current
+            let home = URL(filePath: user.homedir, directoryHint: .isDirectory)
+            return [home.lastPathComponent, user.username, user.fullName].map { name in (name, home) }
         }
 
         private let names: [(words: [Substring], owner: URL)]

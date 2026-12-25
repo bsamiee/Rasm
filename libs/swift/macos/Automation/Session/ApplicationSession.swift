@@ -118,6 +118,15 @@ public actor ApplicationSession {
         let identifier: String?
         let language: String
         let observation: InterfaceSnapshot
+        let user = Account.current
+    }
+
+    struct Account: Encodable, Sendable {
+        static var current: Self { Self(username: NSUserName(), fullName: NSFullUserName(), homedir: NSHomeDirectory()) }
+
+        let username: String
+        let fullName: String
+        let homedir: String
     }
 
     @TaggedEncodable public enum ActivationState: Equatable, Sendable {

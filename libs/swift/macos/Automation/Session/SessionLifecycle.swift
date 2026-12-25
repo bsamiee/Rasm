@@ -495,16 +495,14 @@ extension ApplicationSession {
                             reconciliation.windowsChanged = reconciliation.windowsChanged && !(reconciling && isUnseen)
                             let left: [AXUIElement: Mark] = try await reconciling && !isUnseen ? reconcile(marked) : [:]
                             switch tracking == .active && switches[.manualAccessibility]?.isSettled == false ? await turn(.manualAccessibility, on: true) : nil {
-                            case .unanswered?: throw .unanswered
-                            case .unansweredMayHaveRun?: throw .unansweredMayHaveRun
-                            case .system(.noSuchProcess)?: throw .system(.noSuchProcess)
+                            case let failure? where failure.isUnanswered || failure == .system(.noSuchProcess): throw failure
                             case let refused?: send(.failure(refused))
                             case nil: ()
                             }
                             return (left, !left.isEmpty)
                         }) {
                         case .success(let next): next
-                        case .failure(let error) where [.unanswered, .unansweredMayHaveRun].contains(error): (marked, false)
+                        case .failure(let error) where error.isUnanswered: (marked, false)
                         case .failure(let error): throw error
                         }
                     reconciliation.deferredNotifications = reconciling ? deferred : reconciliation.deferredNotifications
