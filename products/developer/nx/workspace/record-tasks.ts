@@ -10,6 +10,7 @@ import { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import { Array, Config, ConfigProvider, Console, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Result, Schema, Struct, type Tracer, flow } from 'effect';
 import { Otlp } from 'effect/observability';
 import { CommandLine } from 'effect/process';
+import { computeWallClockMs } from 'nx/src/utils/perf-report';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -114,11 +115,7 @@ const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<R
     yield* ran.length === 0 ? Effect.void : compilerCache;
     yield* Effect.forEach(
         Record.toEntries(Array.groupBy(ran, Struct.get('target'))),
-        ([target, members]) => {
-            const intervals = Array.sortWith(members.map(Struct.get('interval')), ([start]) => start, Order.Number);
-            const { total } = Array.reduce(intervals, { until: 0, total: 0 }, (covered, [start, end]) => ({ until: Math.max(covered.until, end), total: covered.total + Math.max(0, end - Math.max(start, covered.until)) }));
-            return taskDuration.pipe(Metric.withAttributes({ 'nx.task.target': target }), Metric.update(Duration.millis(total)));
-        },
+        ([target, members]) => taskDuration.pipe(Metric.withAttributes({ 'nx.task.target': target }), Metric.update(Duration.millis(computeWallClockMs(members.map(({ interval: [from, until] }) => ({ startTime: from, duration: until - from })))))),
         { discard: true },
     );
     yield* runDuration.pipe(Metric.withAttributes({ 'nx.run.outcome': verdict }), Metric.update(Duration.millis(endTime - startTime)));
