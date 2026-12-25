@@ -49,7 +49,7 @@ Each metric is judged by its own regime, tolerance scaling the base value, and o
 | [INDEX] | [METRIC]                | [TEST]                                          | [TOLERANCE]                                      |
 | :-----: | :---------------------- | :---------------------------------------------- | :----------------------------------------------- |
 |  [01]   | Time                    | Signed rank over per-pair log ratio of medians  | `minDeltaRatio`, `noiseFloorNs` floor            |
-|  [02]   | Time P90                | Same pairs at P90, rounds of 10 samples or more | `tailRatio`                                      |
+|  [02]   | Time P90                | Same pairs at P90, rounds of 100 samples or more | `tailRatio`                                      |
 |  [03]   | Sampled count           | Rank sum over per-round medians                 | `allocTolerance`, `allocToleranceBytes` on bytes |
 |  [04]   | Exact count             | One value per build                             | Any rise                                         |
 |  [05]   | `instructions` budget   | Test of its sampling                            | `instructionMinDeltaRatio`, else `minDeltaRatio` |

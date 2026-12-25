@@ -9,7 +9,7 @@ import { Suite } from '#/suite';
 const DEFAULTS = { alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 500, tailRatio: 0.1, allocTolerance: 0.05 } as const;
 const MIN_PAIRED_ROUNDS = 6;
 const POLARITY_SIGN = { lower: 1, higher: -1 } as const;
-const TAIL_SAMPLES = 10;
+const TAIL_SAMPLES = 100;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

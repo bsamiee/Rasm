@@ -80,8 +80,8 @@ describe(Policy, () => {
     });
 
     it('corrects median and P90 over one family, honors polarity and noise floor, and catches persistent upper-tail regressions', () => {
-        const steady = Array.replicate(Array.replicate(1000, 10), 7);
-        const tails = Array.replicate([...Array.replicate(1000, 8), 2100, 2250] as const, 7);
+        const steady = Array.replicate(Array.replicate(1000, 100), 7);
+        const tails = Array.replicate(Array.appendAll(Array.replicate(1000, 80), Array.replicate(2100, 20)), 7);
         const tailComparison = micro.evaluateSuite(timing(steady), timing(tails));
         const underFloor = micro.evaluateSuite(timing(Array.replicate([100] as const, 6)), timing(Array.replicate([120] as const, 6)));
         const overFloor = micro.evaluateSuite(timing(Array.replicate([100] as const, 6)), timing(Array.replicate([160] as const, 6)));
@@ -137,7 +137,8 @@ describe(Policy, () => {
 
     it.for([
         { rounds: 'one timing sample per round', metrics: { wall_ns: { samples: [100], unit: 'ns' } }, pairs: 6 },
-        { rounds: 'ten timing samples per round, adding the P90 test', metrics: { wall_ns: { samples: Array.replicate(100, 10), unit: 'ns' } }, pairs: 7 },
+        { rounds: '99 timing samples per round, too few for a P90 test', metrics: { wall_ns: { samples: Array.replicate(100, 99), unit: 'ns' } }, pairs: 6 },
+        { rounds: '100 timing samples per round, adding the P90 test', metrics: { wall_ns: { samples: Array.replicate(100, 100), unit: 'ns' } }, pairs: 7 },
         { rounds: 'an exact count alone', metrics: { instructions: { samples: [1000], budget: 'instructions', sampling: 'exact' } }, pairs: 1 },
         { rounds: 'one sampled count per round', metrics: { alloc_bytes: { samples: [64], unit: 'bytes' } }, pairs: 4 },
         { rounds: 'a rate alone', metrics: { items_per_second: { samples: [900], polarity: 'higher' } }, pairs: 1 },
