@@ -9,7 +9,7 @@ import { PhotoshopTool } from '#/tool';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isStrokeModifier = Schema.is(Schema.Literals(['option', 'shift']));
-const stateValue = Match.type<boolean | number | string>().pipe(
+const controlValue = Match.type<boolean | number | string>().pipe(
     Match.withReturnType<NonNullable<InterfaceDescription['containers'][number]['controls'][number]['value']>>(),
     Match.when(Match.boolean, (value) => ({ _tag: 'bool', value })),
     Match.when(Match.number, (value) => ({ _tag: 'real', value })),
@@ -22,14 +22,14 @@ const PhotoshopInterface = InterfaceSource.toolbar({
     changes: Stream.unwrap(Photoshop.useSync(Struct.get('notifications'))),
     pointer: Effect.map(Photoshop.use(Struct.get('modalOperations')), (operations) => ({ operations })),
     options: {
-        describe: (at: typeof InterfaceDescription.LocatorPath.Type) =>
+        describe: (parent: typeof InterfaceDescription.LocatorPath.Type) =>
             Effect.flatMap(PhotoshopTool.active, (tool) => tool.options()).pipe(
                 Effect.map(
                     Array.map(({ path, kind, value }): InterfaceDescription['containers'][number]['controls'][number] => ({
-                        locator: [...at, ...Array.map(path, (key) => ['option', key] as const)],
+                        locator: [...parent, ...Array.map(path, (key) => ['option', key] as const)],
                         kind,
                         label: { text: Array.lastNonEmpty(path) },
-                        value: stateValue(value),
+                        value: controlValue(value),
                         ...(kind === 'choice' && { selected: 'attribute' as const }),
                     })),
                 ),
@@ -43,8 +43,8 @@ const PhotoshopInterface = InterfaceSource.toolbar({
             const samples = Array.prepend(path, pointer);
             const tool = yield* PhotoshopTool.active;
             const { member, approximated } = yield* tool.draw({ points: Array.map(samples, ([x, y, pressure = 1]) => [x, y, pressure] as const), modifiers: modifiers.filter(isStrokeModifier) });
-            const lost = { tilt: samples.some((sample) => sample[3] !== undefined), timing: [hold, every, jitter].some(Predicate.isNotUndefined), modifiers: !modifiers.every(isStrokeModifier) };
-            return { member, approximated: Array.dedupe([...approximated, ...Struct.keys(lost).filter((name) => lost[name])]) };
+            const dropped = { tilt: samples.some((sample) => sample[3] !== undefined), timing: [hold, every, jitter].some(Predicate.isNotUndefined), modifiers: !modifiers.every(isStrokeModifier) };
+            return { member, approximated: Array.dedupe([...approximated, ...Struct.keys(dropped).filter((name) => dropped[name])]) };
         }),
     },
 });

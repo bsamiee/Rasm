@@ -1604,6 +1604,9 @@ importers:
       '@rasm/adobe-installation':
         specifier: workspace:*
         version: link:../../platform/installation
+      '@rasm/extendscript':
+        specifier: workspace:*
+        version: link:../../platform/extendscript
       '@rasm/macos-automation':
         specifier: workspace:*
         version: link:../../../macos/automation
@@ -3455,9 +3458,6 @@ importers:
 
   products/apps/adobe/photoshop/atelier:
     dependencies:
-      '@rasm/macos-automation':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/macos/automation
       '@rasm/photoshop':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/adobe/applications/photoshop

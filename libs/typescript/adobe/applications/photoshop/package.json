@@ -1,7 +1,7 @@
 {
     "name": "@rasm/photoshop",
     "private": true,
-    "description": "Photoshop object model for UXP plugins: descriptor plays, modal scopes, history, script evaluation, PNG renders, pixels, notifications, tools and their options, strokes, interface, declarations, and shortcuts",
+    "description": "Photoshop object model for UXP plugins: descriptor plays, modal scopes, history, script evaluation, PNG renders, pixels, JPEG previews, recordable commands, notifications, tools and their options, strokes, interface, declarations, and shortcuts",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -25,6 +25,7 @@
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
         "@rasm/adobe-installation": "workspace:*",
+        "@rasm/extendscript": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@types/node": "catalog:",
         "@types/photoshop": "catalog:",
@@ -34,6 +35,7 @@
     "peerDependencies": {
         "@adobe-uxp-types/uxp": "catalog:peers",
         "@rasm/adobe-installation": "workspace:^",
+        "@rasm/extendscript": "workspace:^",
         "@rasm/macos-automation": "workspace:^",
         "@types/photoshop": "catalog:peers",
         "ag-psd": "catalog:peers",
@@ -44,6 +46,9 @@
             "optional": true
         },
         "@rasm/adobe-installation": {
+            "optional": true
+        },
+        "@rasm/extendscript": {
             "optional": true
         },
         "@rasm/macos-automation": {

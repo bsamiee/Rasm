@@ -1,11 +1,13 @@
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import type { AdobeProduct } from '@rasm/adobe-installation/product';
 import { ShortcutNotation } from '@rasm/adobe-installation/shortcut-notation';
+import { ExtendScript } from '@rasm/extendscript/script';
+import type { ScriptRuntime } from '@rasm/extendscript/script-runtime.es5';
 import { uxpDeclarations } from '@rasm/uxp/declarations.node';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { readVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
 import { createReader, readSignature, readUint16 } from 'ag-psd/dist/psdReader.js';
-import { Array, Effect, FileSystem, Formatter, Option, Record, Schema, SchemaGetter, SchemaIssue, Stream, Struct } from 'effect';
+import { Array, Effect, FileSystem, Formatter, HashMap, Option, Record, Schema, SchemaGetter, SchemaIssue, Stream, Struct, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -43,15 +45,18 @@ const PhotoshopProduct = {
     declarations: () => uxpDeclarations({ module: 'photoshop', root: '@types/photoshop' }),
     tools: Effect.fnUntraced(function* (application: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'urlSchemes' | 'version' | 'build' | 'channel'>) {
         const [files, { settings, tools }] = yield* Effect.all([FileSystem.FileSystem, AdobeInstallation]);
-        const [sets, toolbars] = yield* Effect.all([settings(application, 'Keyboard Shortcuts.psp'), settings(application, 'Toolbar Customization.psp')]);
-        const listed = yield* Effect.forEach(sets, (file) => files.stream(file).pipe(Stream.pipeThroughChannel(Xml.decode()), Stream.pipeThroughChannel(Xml.elements(['photoshop-keyboard-shortcuts', 'tool'])), Stream.runCollect));
-        const keyed = yield* decodeShortcuts(Array.filter(Array.flatten(listed), ({ attributes }) => Record.has(attributes, 'key')));
+        const [shortcutFiles, toolbars] = yield* Effect.all([settings(application, 'Keyboard Shortcuts.psp'), settings(application, 'Toolbar Customization.psp')]);
+        const elements = yield* Effect.forEach(shortcutFiles, (file) => files.stream(file).pipe(Stream.pipeThroughChannel(Xml.decode()), Stream.pipeThroughChannel(Xml.elements(['photoshop-keyboard-shortcuts', 'tool'])), Stream.runCollect));
+        const keyed = yield* decodeShortcuts(Array.filter(Array.flatten(elements), ({ attributes }) => Record.has(attributes, 'key')));
         const groups = yield* Effect.forEach(toolbars, (file) => Effect.flatMap(files.readFile(file), decodeToolbar));
+        const { tools: shipped } = yield* tools(application);
+        const pages = Record.fromIterableWith(HashMap.values(shipped), ({ label = '', help }) => [label, UndefinedOr.map(help, (page) => ({ help: page }))]);
         return {
-            ...(yield* tools(application, { stated: Array.map(keyed, ({ attributes: { name, key }, children }) => [key, { label: name, ...Record.getSomes({ shortcut: Option.flatMap(Array.head(children), decodeShortcut) }) }] as const) })),
+            ...(yield* tools(application, { stated: Array.map(keyed, ({ attributes: { name, key }, children }) => [key, { label: name, ...pages[name], ...Record.getSomes({ shortcut: Option.flatMap(Array.head(children), decodeShortcut) }) }] as const) })),
             toolbar: Array.flatMap(groups, ({ descriptor }) => Array.map(descriptor.tlst, Array.map(Struct.get('toolKey')))),
         };
     }),
+    script: { compiler: new ExtendScript({ around: ({ app, DialogModes }: { readonly app: object; readonly DialogModes: { readonly NO: unknown } }, body, runtime: typeof ScriptRuntime) => runtime.preserve(app, { displayDialogs: DialogModes.NO }, body) }) },
 } as const satisfies AdobeProduct;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
