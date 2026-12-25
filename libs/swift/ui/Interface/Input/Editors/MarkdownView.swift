@@ -18,6 +18,7 @@ public import SwiftUI
 
     private(set) var sections: [MarkdownSection]?
     @ObservationIgnored private var parsed: (baseURL: URL?, blocks: [MarkdownBlock: [MarkdownNode]]) = (nil, [:])
+    @ObservationIgnored private var source: String?
     @ObservationIgnored private var issued = 0
     @ObservationIgnored private var shown = 0
     @ObservationIgnored private lazy var worker = Worker<(request: Request, order: Int)>(name: "Markdown", bufferingPolicy: .bufferingNewest(1)) { [weak self] work in
@@ -29,7 +30,7 @@ public import SwiftUI
     func show(_ request: Request) {
         issued += 1
         switch Self.cache[request] {
-        case let held?: (sections, shown) = (held, issued)
+        case let held?: (sections, source, shown) = (held, request.source, issued)
         case nil: worker.yield((request, issued))
         }
     }
@@ -39,8 +40,10 @@ public import SwiftUI
         let (rendered, blocks) = await MarkdownSection.sections(of: request.source, baseURL: request.baseURL, reusing: known)
         parsed = (request.baseURL, blocks)
         Self.cache[request] = rendered
-        (sections, shown) = order > shown ? (rendered, order) : (sections, shown)
+        (sections, source, shown) = order > shown ? (rendered, request.source, order) : (sections, source, shown)
     }
+
+    func shows(_ text: String) -> Bool { source.map { source in source == text } ?? true }
 }
 
 public struct MarkdownImage: View {
@@ -100,7 +103,7 @@ public struct MarkdownView<Picture: View>: View {
 
     private func toggle(at box: Int, _ isOn: Bool) {
         let source = request.source as NSString
-        let isBox = box > 0 && box + 1 < source.length && ["[ ]", "[x]", "[X]"].contains(source.substring(with: NSRange(location: box - 1, length: 3)))
+        let isBox = rendering.shows(request.source) && box > 0 && box + 1 < source.length && ["[ ]", "[x]", "[X]"].contains(source.substring(with: NSRange(location: box - 1, length: 3)))
         (isBox ? Range(NSRange(location: box, length: 1), in: request.source) : nil).flatMap { range in onToggle?(range, isOn) }
     }
 }
