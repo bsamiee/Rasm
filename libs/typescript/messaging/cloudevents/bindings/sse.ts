@@ -1,6 +1,6 @@
-import { decodeEvents } from '@rasm/http/events/decode';
-import { subscribeEvents } from '@rasm/http/events/subscribe';
 import { CacheControl } from '@rasm/http/message/cache-control';
+import { decodeSse } from '@rasm/http/sse/decode';
+import { subscribeSse } from '@rasm/http/sse/subscribe';
 import { Data, Effect, Filter, Result, Stream } from 'effect';
 import { Sse } from 'effect/encoding';
 import { type HttpClient, type HttpClientError, HttpServerResponse } from 'effect/http';
@@ -37,11 +37,11 @@ class SseBinding extends Data.Class<{ readonly format?: EventFormat<string> | un
     }
 
     decode<E, R>(chunks: Stream.Stream<string, E, R>, options?: Sse.DecodeOptions): Stream.Stream<CloudEvent, E | CloudEventError | Sse.SseError, R> {
-        return decodeEvents(chunks, options).pipe(Stream.filterMap(Filter.tagged('Event')), Stream.mapEffect(this.#decode));
+        return decodeSse(chunks, options).pipe(Stream.filterMap(Filter.tagged('Event')), Stream.mapEffect(this.#decode));
     }
 
-    subscribe(...subscription: Parameters<typeof subscribeEvents>): Stream.Stream<CloudEvent, CloudEventError | HttpClientError.HttpClientError | Sse.SseError, HttpClient.HttpClient> {
-        return Stream.mapEffect(subscribeEvents(...subscription), this.#decode);
+    subscribe(...subscription: Parameters<typeof subscribeSse>): Stream.Stream<CloudEvent, CloudEventError | HttpClientError.HttpClientError | Sse.SseError, HttpClient.HttpClient> {
+        return Stream.mapEffect(subscribeSse(...subscription), this.#decode);
     }
 }
 

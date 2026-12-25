@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { subscribeEvents } from '@rasm/http/events/subscribe';
+import { subscribeSse } from '@rasm/http/sse/subscribe';
 import { Array, Cause, Effect, Fiber, Ref, Schedule, Stream } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
@@ -20,7 +20,7 @@ const respondInTurn = Effect.fnUntraced(function* (...responses: readonly Respon
             Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
         ),
     );
-    return { events: (options?: Parameters<typeof subscribeEvents>[1]) => subscribeEvents(SUBSCRIPTION, options).pipe(Stream.provideService(HttpClient.HttpClient, client)), requests: Ref.get(requests) };
+    return { events: (options?: Parameters<typeof subscribeSse>[1]) => subscribeSse(SUBSCRIPTION, options).pipe(Stream.provideService(HttpClient.HttpClient, client)), requests: Ref.get(requests) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -29,7 +29,7 @@ it.effect.each([
     { schedule: '1 second', retry: 5000 },
     { schedule: '5 seconds', retry: 1000 },
 ] as const)(
-    'subscribeEvents waits 5 seconds before every reconnection for a schedule of $schedule and a retry field of $retry',
+    'subscribeSse waits 5 seconds before every reconnection for a schedule of $schedule and a retry field of $retry',
     Effect.fnUntraced(function* ({ schedule, retry }) {
         const { events, requests } = yield* respondInTurn(eventStream(`retry: ${retry}\ndata: first\n\n`), eventStream('retry: 99999ms\ndata: second\n\n'), new Response(null, { status: 204 }));
         const reading = yield* events({ schedule: Schedule.spaced(schedule) }).pipe(Stream.runCollect, Effect.forkChild);
@@ -43,7 +43,7 @@ it.effect.each([
 );
 
 it.effect(
-    'subscribeEvents reconnects with the last received event ID until the server answers 204',
+    'subscribeSse reconnects with the last received event ID until the server answers 204',
     Effect.fnUntraced(function* () {
         const { events, requests } = yield* respondInTurn(eventStream('id: 10\ndata: first\n\nid: ignored\u0000id\ndata: second\n\n'), eventStream('data: third\n\n'), eventStream('id\ndata: fourth\n\n'), new Response(null, { status: 204 }));
         const received = yield* Stream.runCollect(events({ schedule: Schedule.forever }));
@@ -69,7 +69,7 @@ it.effect(
 );
 
 it.effect(
-    'subscribeEvents resumes after a connection drops inside an event and discards the partial event',
+    'subscribeSse resumes after a connection drops inside an event and discards the partial event',
     Effect.fnUntraced(function* () {
         const dropped = Stream.make('id: 10\ndata: first\n\nid: 11\ndata: par').pipe(Stream.encodeText, Stream.concat(Stream.fail(new Cause.UnknownError('connection reset'))), Stream.toReadableStream());
         const { events, requests } = yield* respondInTurn(eventStream(dropped), eventStream('id: 11\ndata: second\n\n'), new Response(null, { status: 204 }));
@@ -89,7 +89,7 @@ it.effect(
 );
 
 it.effect(
-    'subscribeEvents fails with a transport error once its schedule ends without an event',
+    'subscribeSse fails with a transport error once its schedule ends without an event',
     Effect.fnUntraced(function* () {
         const { events, requests } = yield* respondInTurn(eventStream(': keep-alive\n\n'), eventStream(': still waiting\n\n'));
         const failure = yield* events({ schedule: Schedule.recurs(1) }).pipe(Stream.runDrain, Effect.flip);
@@ -103,7 +103,7 @@ it.effect.each([
     { status: 201, type: 'text/event-stream', expected: 'StatusCodeError' },
     { status: 500, type: 'text/event-stream', expected: 'StatusCodeError' },
 ])(
-    'subscribeEvents fails on HTTP $status $type without reconnecting',
+    'subscribeSse fails on HTTP $status $type without reconnecting',
     Effect.fnUntraced(function* ({ status, type, expected }) {
         const { events, requests } = yield* respondInTurn(new Response('data: first\n\n', { status, headers: { 'content-type': type } }));
         const failure = yield* events({ schedule: Schedule.forever }).pipe(Stream.runDrain, Effect.flip);
@@ -113,7 +113,7 @@ it.effect.each([
 );
 
 it.effect(
-    'subscribeEvents resumes a stream after the event an earlier process received, and reconnects after 500 milliseconds by default',
+    'subscribeSse resumes a stream after the event an earlier process received, and reconnects after 500 milliseconds by default',
     Effect.fnUntraced(function* () {
         const { events, requests } = yield* respondInTurn(eventStream('data: first\n\n'), new Response(null, { status: 204 }));
         const reading = yield* events({ lastEventId: '41' }).pipe(Stream.runCollect, Effect.forkChild);

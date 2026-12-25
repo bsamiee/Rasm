@@ -2,7 +2,7 @@ import { Duration, Effect, Match, Predicate, Ref, Result, Schedule, Stream, Stri
 import { Sse } from 'effect/encoding';
 import { HttpClient, HttpClientError, HttpClientRequest } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
-import { decodeEvents } from '#/events/decode';
+import { decodeSse } from '#/sse/decode';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ const reconnection = Schedule.min([Schedule.exponential('500 millis', 1.5), Sche
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const subscribeEvents = (
+const subscribeSse = (
     request: HttpClientRequest.HttpClientRequest,
     { schedule = reconnection, lastEventId = request.headers['last-event-id'], decode }: { readonly schedule?: Schedule.Schedule<unknown, HttpClientError.HttpClientError | Sse.SseError> | undefined; readonly lastEventId?: string | undefined; readonly decode?: Sse.DecodeOptions | undefined } = {},
 ): Stream.Stream<Sse.Event, HttpClientError.HttpClientError | Sse.SseError, HttpClient.HttpClient> =>
@@ -30,7 +30,7 @@ const subscribeEvents = (
                         () => Stream.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.DecodeError({ request: response.request, response, description: `content type is not ${contentType}` }) })),
                     ),
                     Match.orElse(({ stream }) =>
-                        decodeEvents(stream.pipe(Stream.mapError(toClosedError), Stream.decodeText, Stream.onEnd(Effect.failSync(toClosedError))), decode).pipe(
+                        decodeSse(stream.pipe(Stream.mapError(toClosedError), Stream.decodeText, Stream.onEnd(Effect.failSync(toClosedError))), decode).pipe(
                             Stream.filterMapEffect((event) =>
                                 Sse.Retry.is(event)
                                     ? Ref.update(state, (previousState) => ({ ...previousState, delay: event.duration })).pipe(Effect.as(Result.failVoid))
@@ -55,4 +55,4 @@ const subscribeEvents = (
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { subscribeEvents };
+export { subscribeSse };

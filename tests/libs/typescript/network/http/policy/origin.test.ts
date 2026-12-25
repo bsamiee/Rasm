@@ -18,12 +18,12 @@ it.effect.each([
     { method: 'POST', headers: { 'sec-fetch-site': 'none' }, reason: undefined },
     { method: 'POST', headers: { 'sec-fetch-site': 'cross-site', origin: 'https://trusted.example' }, reason: undefined },
     { method: 'POST', headers: { origin: 'https://app.example' }, reason: undefined },
-    { method: 'POST', headers: { 'sec-fetch-site': 'cross-site' }, reason: { _tag: 'Origin', site: 'cross-site' } },
-    { method: 'POST', headers: { 'sec-fetch-site': 'same-site' }, reason: { _tag: 'Origin', site: 'same-site' } },
-    { method: 'POST', headers: { origin: 'https://evil.example' }, reason: { _tag: 'Origin', origin: 'https://evil.example' } },
-    { method: 'POST', headers: { origin: 'http://app.example' }, reason: { _tag: 'Origin', origin: 'http://app.example' } },
-    { method: 'POST', headers: { origin: 'null' }, reason: { _tag: 'Origin', origin: 'null' } },
-    { method: 'POST', headers: { 'sec-fetch-site': 'bogus' }, reason: { _tag: 'Origin' } },
+    { method: 'POST', headers: { 'sec-fetch-site': 'cross-site' }, reason: { _tag: 'DisallowedOrigin', site: 'cross-site' } },
+    { method: 'POST', headers: { 'sec-fetch-site': 'same-site' }, reason: { _tag: 'DisallowedOrigin', site: 'same-site' } },
+    { method: 'POST', headers: { origin: 'https://evil.example' }, reason: { _tag: 'DisallowedOrigin', origin: 'https://evil.example' } },
+    { method: 'POST', headers: { origin: 'http://app.example' }, reason: { _tag: 'DisallowedOrigin', origin: 'http://app.example' } },
+    { method: 'POST', headers: { origin: 'null' }, reason: { _tag: 'DisallowedOrigin', origin: 'null' } },
+    { method: 'POST', headers: { 'sec-fetch-site': 'bogus' }, reason: { _tag: 'DisallowedOrigin' } },
 ] as const)(
     'checkCrossOrigin answers $method with $headers with reason $reason',
     Effect.fnUntraced(function* ({ method, headers, reason }) {
@@ -34,7 +34,7 @@ it.effect.each([
 
 it.effect.each([
     { method: 'POST', site: 'same-site', reason: undefined },
-    { method: 'GET', site: 'cross-site', reason: { _tag: 'Origin', site: 'cross-site' } },
+    { method: 'GET', site: 'cross-site', reason: { _tag: 'DisallowedOrigin', site: 'cross-site' } },
 ] as const)(
     'checkCrossOrigin allowing same-site requests and no safe method answers $method from $site with reason $reason',
     Effect.fnUntraced(function* ({ method, site, reason }) {
@@ -46,9 +46,9 @@ it.effect.each([
 it.effect.each([
     { headers: { origin: 'https://app.example' }, reason: undefined },
     { headers: { origin: 'https://partner.example' }, reason: undefined },
-    { headers: { origin: 'https://other.example' }, reason: { _tag: 'Origin', origin: 'https://other.example' } },
-    { headers: { origin: 'null' }, reason: { _tag: 'Origin', origin: 'null' } },
-    { headers: {}, reason: { _tag: 'Origin' } },
+    { headers: { origin: 'https://other.example' }, reason: { _tag: 'DisallowedOrigin', origin: 'https://other.example' } },
+    { headers: { origin: 'null' }, reason: { _tag: 'DisallowedOrigin', origin: 'null' } },
+    { headers: {}, reason: { _tag: 'DisallowedOrigin' } },
 ] as const)(
     'checkUpgrade answers $headers with reason $reason',
     Effect.fnUntraced(function* ({ headers, reason }) {
@@ -79,8 +79,8 @@ it.effect.each([
     { host: 'app.example', reason: undefined },
     { host: 'app.example:9443', reason: undefined },
     { host: 'one.tenants.example', reason: undefined },
-    { host: 'tenants.example', reason: { _tag: 'Authority', authority: 'tenants.example' } },
-    { host: 'app.example.evil.example', reason: { _tag: 'Authority', authority: 'app.example.evil.example' } },
+    { host: 'tenants.example', reason: { _tag: 'DisallowedAuthority', authority: 'tenants.example' } },
+    { host: 'app.example.evil.example', reason: { _tag: 'DisallowedAuthority', authority: 'app.example.evil.example' } },
 ] as const)(
     'checkAuthority answers host $host with reason $reason under a host of any port and the subdomains of another',
     Effect.fnUntraced(function* ({ host, reason }) {

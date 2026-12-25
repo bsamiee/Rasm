@@ -271,7 +271,7 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [28]   | `Region.unionAll`, `minkowski`              | Boolean or offset over a plan                | Sweep testing extra pairs                                       |
 |  [29]   | `stroke.outline`, `Triangulation.of`        | Outline and fill of a drawing                | Extra work per vertex                                           |
 |  [30]   | `MedialAxis.of`, `SpatialIndex.of`          | Center lines and hit testing                 | Search repeated per vertex                                      |
-|  [31]   | `decodeEvents`                              | Long event stream                            | Buffer copied per chunk                                         |
+|  [31]   | `decodeSse`                                 | Long event stream                            | Buffer copied per chunk                                         |
 |  [32]   | `shell.read+script.invocations`             | Each command an agent types                  | Resolution repeated per line                                    |
 |  [33]   | `script.expand`                             | Same                                         | Word parsed again per expansion                                 |
 |  [34]   | `list.Queried+cleared`                      | Each keystroke in a terminal list            | Every row built in place of the visible ones                    |

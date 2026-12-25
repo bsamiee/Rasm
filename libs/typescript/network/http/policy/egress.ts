@@ -58,24 +58,24 @@ class EgressPolicy extends Schema.Class<EgressPolicy, { readonly brand: unique s
         return holder(this.blockedNetworks).pipe(
             Option.map(IpNetwork.format),
             Option.orElse(() => Option.liftPredicate(rangeOf(canonicalAddress), (range) => range !== 'unicast' && !this.allowPrivate && Option.isNone(holder(this.allowedNetworks)))),
-            Option.match({ onNone: () => Result.succeed(address), onSome: (range) => Result.fail(HttpError.of({ _tag: 'Address', address: NetAddress.formatIp(canonicalAddress), range }, subject)) }),
+            Option.match({ onNone: () => Result.succeed(address), onSome: (range) => Result.fail(HttpError.of({ _tag: 'DisallowedAddress', address: NetAddress.formatIp(canonicalAddress), range }, subject)) }),
         );
     }
 
     check(url: URL): Result.Result<URL, HttpError> {
         const toHttpError = (reason: HttpError['reason']) => () => HttpError.of(reason, url.host);
         return Result.gen(this, function* () {
-            yield* Result.liftPredicate(url.protocol, (protocol) => this.#protocols.has(protocol), toHttpError({ _tag: 'Protocol', protocol: url.protocol }));
+            yield* Result.liftPredicate(url.protocol, (protocol) => this.#protocols.has(protocol), toHttpError({ _tag: 'DisallowedProtocol', protocol: url.protocol }));
             const target = yield* HostPattern.locate(url).pipe(
                 Result.filterOrFail(({ host }) => host !== '.', Function.constVoid),
-                Result.mapError(toHttpError({ _tag: 'Host', host: url.hostname })),
+                Result.mapError(toHttpError({ _tag: 'DisallowedHost', host: url.hostname })),
             );
-            yield* Result.liftPredicate(`${url.username}${url.password}`, String.isEmpty, toHttpError({ _tag: 'Credentials' }));
-            yield* Result.liftPredicate(target.port, (port) => this.ports?.includes(port) ?? port !== 0, toHttpError({ _tag: 'Port', port: target.port }));
+            yield* Result.liftPredicate(`${url.username}${url.password}`, String.isEmpty, toHttpError({ _tag: 'DisallowedCredentials' }));
+            yield* Result.liftPredicate(target.port, (port) => this.ports?.includes(port) ?? port !== 0, toHttpError({ _tag: 'DisallowedPort', port: target.port }));
             yield* Result.liftPredicate(
                 HostPattern.canonical(target.host),
                 (name) => this.#hosts?.some((pattern) => pattern.matches(target)) ?? (this.allowPrivate || !reservedNames.test(name)),
-                (host) => HttpError.of({ _tag: 'Host', host }, url.host),
+                (host) => HttpError.of({ _tag: 'DisallowedHost', host }, url.host),
             );
             return yield* NetAddress.isIpAddress(target.host) ? Result.map(this.checkAddress(target.host, url.host), () => url) : Result.succeed(url);
         });
@@ -101,7 +101,7 @@ class EgressPolicy extends Schema.Class<EgressPolicy, { readonly brand: unique s
                 );
                 return yield* target.pipe(
                     Option.filter((url) => String.isNonEmpty(answer.url) && answer.url !== Url.setHash(url, '').href),
-                    Option.match({ onNone: () => Effect.succeed(answer), onSome: (url) => HttpError.of({ _tag: 'Redirect', location: answer.url }, url.host).pipe(toInvalidUrlError, Effect.fail) }),
+                    Option.match({ onNone: () => Effect.succeed(answer), onSome: (url) => HttpError.of({ _tag: 'DisallowedRedirect', location: answer.url }, url.host).pipe(toInvalidUrlError, Effect.fail) }),
                 );
             }),
         );

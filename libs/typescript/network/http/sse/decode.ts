@@ -3,7 +3,7 @@ import { Sse } from 'effect/encoding';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeEvents = <E, R>(chunks: Stream.Stream<string, E, R>, options?: Sse.DecodeOptions): Stream.Stream<Sse.AnyEvent, E | Sse.SseError, R> =>
+const decodeSse = <E, R>(chunks: Stream.Stream<string, E, R>, options?: Sse.DecodeOptions): Stream.Stream<Sse.AnyEvent, E | Sse.SseError, R> =>
     Stream.suspend(() => {
         const pendingEvents = MutableRef.make(Chunk.empty<Sse.AnyEvent>());
         const parser = Sse.makeParser((event) => {
@@ -18,4 +18,4 @@ const decodeEvents = <E, R>(chunks: Stream.Stream<string, E, R>, options?: Sse.D
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { decodeEvents };
+export { decodeSse };
