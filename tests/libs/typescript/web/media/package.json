@@ -13,6 +13,7 @@
         "@napi-rs/canvas": "catalog:",
         "@rasm/testing": "workspace:*",
         "@rasm/web-media": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "@uswriting/exiftool": "catalog:",
         "axe-core": "catalog:",

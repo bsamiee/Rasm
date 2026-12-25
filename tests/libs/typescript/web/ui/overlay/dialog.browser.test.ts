@@ -42,7 +42,7 @@ it.live(
         const dialog = page.getByRole('dialog', { name: 'Export drawing' });
         yield* Effect.promise(() => expect.element(dialog).toBeVisible());
 
-        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([{ rule: 'aria-hidden-focus', outcome: 'incomplete', target: 'button[aria-hidden="true"]', reasons: ['Check that focusable elements are not tabbable in the current state'] }]);
 
         yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
         yield* Effect.promise(() => expect.element(dialog).not.toBeInTheDocument());

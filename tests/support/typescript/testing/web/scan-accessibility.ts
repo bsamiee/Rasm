@@ -30,8 +30,8 @@ const scan = async (element: Element, { exclude, rules, runOnly }: { readonly ex
         return moving.length === 0 && document.querySelector('[data-starting-style]') === null ? undefined : settle();
     };
     await settle();
-    const { violations } = await globalThis.window.axe.run({ include: element, exclude }, { resultTypes: ['violations'], rules, runOnly });
-    return violations.map(({ id, help, nodes }) => ({ id, help, targets: nodes.map(({ target }) => target.join(' ')) }));
+    const found = await globalThis.window.axe.run({ include: element, exclude }, { resultTypes: ['violations', 'incomplete'], rules, runOnly });
+    return (['violations', 'incomplete'] as const).flatMap((outcome) => found[outcome].flatMap(({ id, nodes }) => nodes.map(({ target, any, all, none }) => ({ rule: id, outcome, target: target.join(' '), reasons: [...any, ...all, ...none].map(({ message }) => message) }))));
 };
 
 const scanAccessibility = (target: Element | Locator, { exclude = [], rules = {} }: { readonly exclude?: string[]; readonly rules?: axe.RuleObject } = {}) => {

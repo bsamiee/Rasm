@@ -31,6 +31,18 @@ it.live(
 
         const found = yield* Effect.promise(() => scanAccessibility(dialog));
 
-        expect(found.map(({ id }) => id)).toStrictEqual(['color-contrast']);
+        expect(found.map(({ rule, outcome }) => ({ rule, outcome }))).toStrictEqual([{ rule: 'color-contrast', outcome: 'violations' }]);
+    }),
+);
+
+it.live(
+    'reports text half covered by another element as undecided',
+    Effect.fnUntraced(function* () {
+        const page = yield* attachElement('main');
+        page.innerHTML = '<div style="position: relative; inline-size: max-content; background: white; color: black"><p style="margin: 0">Harbour Library</p><i style="position: absolute; inset-block: 0; inset-inline: 40% 0; background: navy"></i></div>';
+
+        const found = yield* Effect.promise(() => scanAccessibility(page));
+
+        expect(found.map(({ rule, outcome }) => ({ rule, outcome }))).toStrictEqual([{ rule: 'color-contrast', outcome: 'incomplete' }]);
     }),
 );

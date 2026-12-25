@@ -31,5 +31,7 @@
         justify-content: center;
 
         > [role='group'] { display: flex; gap: var(--space-3xs); }
+
+        button { min-inline-size: 24px; min-block-size: 24px; }
     }
 }

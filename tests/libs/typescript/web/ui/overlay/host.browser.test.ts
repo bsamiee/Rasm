@@ -31,7 +31,7 @@ it.effect(
         const confirmation = page.getByRole('alertdialog', { name: 'Remove sheet?' });
         yield* Effect.promise(() => expect.element(confirmation).toBeVisible());
 
-        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([{ rule: 'aria-hidden-focus', outcome: 'incomplete', target: 'button[aria-hidden="true"]', reasons: ['Check that focusable elements are not tabbable in the current state'] }]);
 
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Delete' })));
         assert.isTrue(yield* Fiber.join(confirmed));

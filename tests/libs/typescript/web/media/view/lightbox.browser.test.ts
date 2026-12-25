@@ -1,3 +1,5 @@
+import 'virtual:@rasm/web-ui/theme.css';
+import '@rasm/web-ui/styles/index.css';
 import '@rasm/web-media/view/picture.css';
 import '@rasm/web-media/view/lightbox.css';
 import { expect, it } from '@effect/vitest';

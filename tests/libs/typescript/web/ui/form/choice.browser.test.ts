@@ -40,7 +40,7 @@ it.effect(
         const container = yield* attachElement('main');
         yield* BrowserHost.mountEffect(MaterialForm, { control: 'radios' }, container, { head: false });
 
-        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([{ rule: 'label-content-name-mismatch', outcome: 'incomplete', target: 'button:nth-child(2)', reasons: ['Text inside the element may be value text rather than a label'] }]);
 
         const limestone = page.getByRole('radio', { name: 'Limestone' });
         const steel = page.getByRole('radio', { name: 'Steel' });
@@ -50,7 +50,7 @@ it.effect(
         yield* Effect.promise(() => expect.element(steel).toBeChecked());
         yield* Effect.promise(() => expect.element(limestone).not.toBeChecked());
 
-        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([{ rule: 'label-content-name-mismatch', outcome: 'incomplete', target: 'button[data-unchecked=""]:nth-child(2)', reasons: ['Text inside the element may be value text rather than a label'] }]);
     }),
 );
 
