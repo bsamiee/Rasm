@@ -244,7 +244,7 @@ actor VectorPreparation {
         switch bins[scene.tiles] {
         case let cached?: tiles = cached
         case nil:
-            let pipeline = try await library.computePipeline(functionName: "vector_tile_bins", reflection: PipelineLibrary.bindingReflection)
+            let pipeline = try await library.pipeline(for: ComputeRequest("vector_tile_bins"))
             tiles = try bins.value(forKey: scene.tiles) { () throws(RenderingError) in try scene.tiles.build(uniforms: geometry.uniforms, pipeline: pipeline) }
         }
         return VectorSceneBuffers(geometry: geometry, tiles: tiles, scene: scene, owner: owner)

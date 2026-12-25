@@ -20,7 +20,7 @@ struct BackgroundRenderSnapshot<State: Equatable & Sendable>: Sendable {
     let visibleExtent: CGSize?
     let drawnExtent: CGSize
     let pixels: PixelContract
-    let prepared: (renderer: Renderer, library: PipelineLibrary?)?
+    let prepared: Renderer?
     let nominalInterval: TimeInterval?
     let observePresentation: (@Sendable (State, any CAMetalDrawable, SurfaceAttempt) -> Void)?
 
@@ -184,10 +184,10 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
             do throws(RenderingError) {
                 let validate = { [requests] () throws(RenderingError) in try attempt.validate(for: active.cadence, requests: requests) }
                 func submitFrame(_ encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) {
-                    let ticket = try tick.submit(on: frameRing, library: active.prepared?.library, label: active.configuration.label, validate: validate, encode: encode)
+                    let ticket = try tick.submit(on: frameRing, label: active.configuration.label, validate: validate, encode: encode)
                     finishSubmission(ticket, active: active, tick: tick, clock: nextClock, attempt: attempt)
                 }
-                switch (active.program, active.prepared?.renderer) {
+                switch (active.program, active.prepared) {
                 case (.encoder(let encode), _):
                     try submitFrame { graph throws(RenderingError) in try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.state, context, active.budget) }
                 case (.session(let encode), _):

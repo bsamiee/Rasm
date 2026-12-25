@@ -17,7 +17,6 @@ public enum EffectLibrary: Sendable {
 
     public static let bundle = ShaderBundle(.module, digest: shaderInterfaceDigest)
     internal static let shaderLibrary = ShaderLibrary.bundle(bundle.resources)
-    @TaskLocal internal static var prepared: PipelineLibrary?
 
     private static let families: [any EffectFunction.Type] = [
         CoverageFunction.self, MediaFunction.self, ColorFunction.self, MaterialFunction.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self,
@@ -26,13 +25,7 @@ public enum EffectLibrary: Sendable {
 
     // --- [PIPELINES]
 
-    public static func pipelineLibrary(on device: any MTLDevice) throws(RenderingError) -> PipelineLibrary {
-        switch prepared {
-        case let library? where library.device === device: library
-        case .some: throw .unmet(.sameDevice)
-        case nil: try Renderer.shared(for: device).pipelineLibrary(bundle: bundle)
-        }
-    }
+    public static func pipelineLibrary(on device: any MTLDevice) throws(RenderingError) -> PipelineLibrary { try Renderer.shared(for: device).pipelineLibrary(bundle: bundle) }
 
     @concurrent public static func prewarm(maxConcurrent: Int, passes: [InlinePass]? = nil) async -> [RenderingError] {
         let shaders = (passes ?? stitchablePasses).compactMap(\.configuration)
@@ -72,35 +65,28 @@ public enum EffectLibrary: Sendable {
             + effects.map { effect in effect.inlinePass(in: bounds.size, context: .idle, budget: .full) }
     }
 
-    @concurrent internal static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat) async throws(RenderingError) -> (renderer: Renderer, library: PipelineLibrary?)
-    {
+    @concurrent internal static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat) async throws(RenderingError) -> Renderer {
         let renderer = try Renderer.shared(for: device)
-        switch pipelines.first {
-        case nil: return (renderer, nil)
-        case .some:
-            let library = try renderer.pipelineLibrary(bundle: bundle)
-            _ = try await pipelines.concurrentMap(maxConcurrent: device.maximumConcurrentCompilationTaskCount) { pipeline async throws(RenderingError) in
-                try RenderingError.checkCancellation()
-                switch pipeline {
-                case .compute(let function, let constants): _ = try await library.computePipeline(functionName: function, constantValues: constants, reflection: PipelineLibrary.bindingReflection)
-                case .render(let vertex, let fragment, let blend, let constants):
-                    _ = try await library.renderPipeline(
-                        vertexFunction: vertex, fragmentFunction: fragment, colorPixelFormats: [format], blendModes: [blend], vertexConstants: constants, reflection: PipelineLibrary.bindingReflection)
-                }
+        let library = try pipelines.isEmpty ? nil : pipelineLibrary(on: device)
+        _ = try await pipelines.concurrentMap(maxConcurrent: device.maximumConcurrentCompilationTaskCount) { pipeline async throws(RenderingError) in
+            try RenderingError.checkCancellation()
+            switch pipeline {
+            case .compute(let function, let constants): _ = try await library?.pipeline(for: ComputeRequest(function, constants: constants))
+            case .render(let vertex, let fragment, let blend, let constants):
+                _ = try await library?.pipeline(for: RenderRequest(.vertex(vertex), fragment: fragment, attachments: [.init(format, blend: blend)], geometryConstants: constants))
             }
-            return (renderer, library)
         }
+        return renderer
     }
 
     internal static func computePipeline(_ kernel: String, device: any MTLDevice, constants: FunctionConstants = [:]) throws(RenderingError) -> any MTLComputePipelineState {
-        try pipelineLibrary(on: device).directComputePipeline(functionName: kernel, constants: constants, reflection: PipelineLibrary.bindingReflection, prepared: prepared != nil)
+        try pipelineLibrary(on: device).prepared(ComputeRequest(kernel, constants: constants))
     }
 
     internal static func additivePipeline(
         vertex: String, fragment: String, pixelFormat: MTLPixelFormat, device: any MTLDevice, constants: FunctionConstants = [:]
     ) throws(RenderingError) -> any MTLRenderPipelineState {
-        try pipelineLibrary(on: device).directRenderPipeline(
-            vertex: vertex, fragment: fragment, format: pixelFormat, blend: .additive, vertexConstants: constants, reflection: PipelineLibrary.bindingReflection, prepared: prepared != nil)
+        try pipelineLibrary(on: device).prepared(RenderRequest(.vertex(vertex), fragment: fragment, attachments: [.init(pixelFormat, blend: .additive)], geometryConstants: constants))
     }
 
     // --- [ENCODING]
@@ -137,6 +123,6 @@ public enum EffectLibrary: Sendable {
                 Pass.fill(arguments, range: offset..<(offset + 3 * MemoryLayout<UInt32>.stride), value: 0)
             }
         }
-        try graph.encode(passes + trailingCopies + (retirements ?? []), using: owner, preparedOnly: prepared != nil, label: label)
+        try graph.encode(passes + trailingCopies + (retirements ?? []), using: owner, label: label)
     }
 }

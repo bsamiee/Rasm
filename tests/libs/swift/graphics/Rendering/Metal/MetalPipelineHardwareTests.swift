@@ -33,7 +33,7 @@ private struct GrownColor: BitwiseCopyable {
 @Suite(.gpu, .serialized) struct MetalPipelineHardwareTests {
     @Test func refusesARecordGrownByOneFieldBeforeItsShaderReadsIt() async throws {
         let device = try GPU.current.device
-        let pipeline = try await PipelineLibrary(device: device).computePipeline(functionName: "signal_color", reflection: PipelineLibrary.bindingReflection)
+        let pipeline = try await PipelineLibrary(device: device).pipeline(for: ComputeRequest("signal_color"))
         let bindings = try #require(pipeline.reflection?.bindings)
         #expect(zip(bindings, pipeline.reflection?.bindings ?? []).allSatisfy { first, second in first === second }, "Metal makes new bindings per read, so no layout is ever found again")
         let grown = GrownColor(color: SignalColor(color: .zero), seed: 0)
@@ -51,7 +51,7 @@ private struct GrownColor: BitwiseCopyable {
     @Test func aFunctionIsUnusedUntilAPipelineIsMadeOfIt() async throws {
         let library = try PipelineLibrary(device: GPU.current.device)
         #expect(library.unusedFunctionNames.contains("signal_color"))
-        _ = try await library.computePipeline(functionName: "signal_color")
+        _ = try await library.pipeline(for: ComputeRequest("signal_color"))
         #expect(!library.unusedFunctionNames.contains("signal_color"))
     }
 
@@ -226,7 +226,7 @@ private struct GrownColor: BitwiseCopyable {
         let pipelineLibrary = try PipelineLibrary(device: device)
         let ring = try FrameRing(device: device, depth: .double)
 
-        let vectorPipeline = try await pipelineLibrary.computePipeline(functionName: "vector_resolve_compute")
+        let vectorPipeline = try await pipelineLibrary.pipeline(for: ComputeRequest("vector_resolve_compute"))
         let primer = try await pipelineLibrary.makeTimestampPrimer()
         let heapPool = CounterHeapPool(device: device)
         let counterHeap = try heapPool.acquire()
@@ -337,7 +337,7 @@ private struct GrownColor: BitwiseCopyable {
         let device = try GPU.current.device
         let library = try PipelineLibrary(device: device)
         let ring = try FrameRing(device: device)
-        let pipeline = try await library.computePipeline(functionName: "vector_resolve_compute")
+        let pipeline = try await library.pipeline(for: ComputeRequest("vector_resolve_compute"))
         let width = 43
         let height = 29
         let scene = VectorGeometry.buildScene(
@@ -382,55 +382,34 @@ private struct GrownColor: BitwiseCopyable {
         let pipelineLibrary = try PipelineLibrary(device: device, capture: .captureBinaries)
 
         let concurrentCompute: [any MTLComputePipelineState] = try await withThrowingTaskGroup(of: (any MTLComputePipelineState).self) { group in
-            (0..<8).forEach { _ in group.addTask { try await pipelineLibrary.computePipeline(functionName: "vector_resolve_compute") } }
+            (0..<8).forEach { _ in group.addTask { try await pipelineLibrary.pipeline(for: ComputeRequest("vector_resolve_compute")) } }
             return try await group.reduce(into: []) { collected, state in collected.append(state) }
         }
         let firstCompute = concurrentCompute[0]
         concurrentCompute.forEach { state in #expect(state === firstCompute) }
 
-        let directParticles = try await pipelineLibrary.computePipeline(functionName: "vector_tile_bins", supportIndirectCommandBuffers: false)
-        let indirectParticles = try await pipelineLibrary.computePipeline(functionName: "vector_tile_bins", supportIndirectCommandBuffers: true)
+        let directParticles = try await pipelineLibrary.pipeline(for: ComputeRequest("vector_tile_bins", supportsIndirectCommands: false))
+        let indirectParticles = try await pipelineLibrary.pipeline(for: ComputeRequest("vector_tile_bins", supportsIndirectCommands: true))
         #expect(directParticles !== indirectParticles)
 
+        func present(_ attachment: RenderRequest.Attachment) -> RenderRequest { RenderRequest(.vertex("present_vertex"), fragment: "present_fragment", attachments: [attachment]) }
         let concurrentRender: [any MTLRenderPipelineState] = try await withThrowingTaskGroup(of: (any MTLRenderPipelineState).self) { group in
-            (0..<8).forEach { _ in
-                group.addTask {
-                    try await pipelineLibrary.renderPipeline(
-                        vertexFunction: "present_vertex", fragmentFunction: "present_fragment", colorPixelFormats: [.bgra8Unorm], blendModes: [.premultipliedAlpha], unspecialized: true)
-                }
-            }
+            (0..<8).forEach { _ in group.addTask { try await pipelineLibrary.pipeline(for: present(.unspecialized)) } }
             return try await group.reduce(into: []) { collected, state in collected.append(state) }
         }
         let unspecialized = concurrentRender[0]
         concurrentRender.forEach { state in #expect(state === unspecialized) }
 
-        let specializedDescriptor = MTL4RenderPipelineDescriptor()
-        let attachment = try #require(specializedDescriptor.colorAttachments[0])
-        attachment.pixelFormat = .bgra8Unorm
-        attachment.blendingState = .enabled
-        attachment.sourceRGBBlendFactor = .one
-        attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
-        attachment.rgbBlendOperation = .add
-        let specialized = try await pipelineLibrary.specializeRenderPipeline(unspecialized, descriptor: specializedDescriptor)
-        let repeatedDescriptor = MTL4RenderPipelineDescriptor()
-        let repeatedAttachment = try #require(repeatedDescriptor.colorAttachments[0])
-        repeatedAttachment.pixelFormat = .bgra8Unorm
-        repeatedAttachment.blendingState = .enabled
-        repeatedAttachment.sourceRGBBlendFactor = .one
-        repeatedAttachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
-        repeatedAttachment.rgbBlendOperation = .add
-        let specializedCached = try await pipelineLibrary.specializeRenderPipeline(unspecialized, descriptor: repeatedDescriptor)
-        #expect(specialized === specializedCached)
+        let premultiplied = present(.init(.bgra8Unorm, blend: .premultipliedAlpha))
+        let specialized = try await pipelineLibrary.pipeline(for: premultiplied, specializing: unspecialized)
+        #expect(try await pipelineLibrary.pipeline(for: premultiplied, specializing: unspecialized) === specialized)
+        let additive = try await pipelineLibrary.pipeline(for: present(.init(.bgra8Unorm, blend: .additive, writeMask: .red)))
+        #expect(try await pipelineLibrary.pipeline(for: present(.init(.bgra8Unorm, blend: .max))) !== additive)
 
-        let additiveRender = try await pipelineLibrary.renderPipeline(
-            vertexFunction: "present_vertex", fragmentFunction: "present_fragment", colorPixelFormats: [.bgra8Unorm], blendModes: [.additive], writeMasks: [.red])
-        let maxBlendRender = try await pipelineLibrary.renderPipeline(vertexFunction: "present_vertex", fragmentFunction: "present_fragment", colorPixelFormats: [.bgra8Unorm], blendModes: [.max])
-        #expect(additiveRender !== maxBlendRender)
-
-        await #expect(throws: RenderingError.functionNotFound(["missing_kernel"])) { _ = try await pipelineLibrary.computePipeline(functionName: "missing_kernel") }
+        await #expect(throws: RenderingError.functionNotFound(["missing_kernel"])) { _ = try await pipelineLibrary.pipeline(for: ComputeRequest("missing_kernel")) }
         await #expect(throws: RenderingError.functionNotFound(["missing_ml"])) { _ = try await pipelineLibrary.machineLearningPipeline(functionName: "missing_ml") }
 
-        _ = try await pipelineLibrary.computePipeline(functionName: "signal_color")
+        _ = try await pipelineLibrary.pipeline(for: ComputeRequest("signal_color"))
         let archiveURL = try TemporaryFolder.current.url.appending(path: "captured.metallib")
         try await pipelineLibrary.serializeArchive(to: archiveURL)
         let archive = try device.makeArchive(url: archiveURL)
@@ -440,7 +419,7 @@ private struct GrownColor: BitwiseCopyable {
             function.name = name
             let descriptor = MTL4ComputePipelineDescriptor()
             descriptor.computeFunctionDescriptor = function
-            descriptor.options = MTL4PipelineOptions(reflection: [])
+            descriptor.options = MTL4PipelineOptions(reflection: PipelineLibrary.bindingReflection)
             return try archive.makeComputePipelineState(descriptor: descriptor)
         }
         #expect(throws: Never.self) { try stored("signal_color") }
@@ -451,7 +430,7 @@ private struct GrownColor: BitwiseCopyable {
         let url = try TemporaryFolder.current.url.appending(path: "stale.metallib")
         try Data("no archive".utf8).write(to: url)
         let library = try Renderer(device: GPU.current.device, pipelineArchive: url).pipelineLibrary()
-        _ = try await library.computePipeline(functionName: "signal_color")
+        _ = try await library.pipeline(for: ComputeRequest("signal_color"))
     }
 
     @Test func refusesTheSubmissionOfAnotherRing() async throws {

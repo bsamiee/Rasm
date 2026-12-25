@@ -137,12 +137,14 @@ public struct ShardTransition: Equatable, Sendable {
         try RenderingError.require(!draws.isEmpty, .parameters)
         let mesh = triangulate(draws)
         let constants: FunctionConstants = [0: .bool(!library.device.supports32BitFloatFiltering)]
-        let formats = [pixelFormat, Prepared.workingFormat]
-        let pipeline = try await library.renderPipeline(
-            vertexFunction: "transition_shard_vertex", fragmentFunction: "transition_shard_fragment", colorPixelFormats: formats, blendModes: [.disabled, .premultipliedAlpha], writeMasks: [[], .all],
-            functionConstants: constants)
-        let resolvePipeline = try await library.renderPipeline(
-            vertexFunction: "transition_shard_resolve_vertex", fragmentFunction: "transition_shard_resolve", colorPixelFormats: formats, writeMasks: [.all, []], functionConstants: constants)
+        let pipeline = try await library.pipeline(
+            for: RenderRequest(
+                .vertex("transition_shard_vertex"), fragment: "transition_shard_fragment",
+                attachments: [.init(pixelFormat, writeMask: []), .init(Prepared.workingFormat, blend: .premultipliedAlpha)], constants: constants))
+        let resolvePipeline = try await library.pipeline(
+            for: RenderRequest(
+                .vertex("transition_shard_resolve_vertex"), fragment: "transition_shard_resolve", attachments: [.init(pixelFormat), .init(Prepared.workingFormat, writeMask: [])],
+                constants: constants))
         let buffer = try library.device.buffer(copying: mesh.span)
         return Prepared(settings: self, pipeline: pipeline, resolvePipeline: resolvePipeline, pixelFormat: pixelFormat, vertices: buffer, vertexCount: mesh.count)
     }

@@ -82,20 +82,21 @@ struct SurfaceTick: Sendable {
     }
 
     func submit(
-        on ring: FrameRing, library: PipelineLibrary?, label: String, validate: () throws(RenderingError) -> Void, encode: (inout PassGraph) throws(RenderingError) -> Void
+        on ring: FrameRing, label: String, validate: () throws(RenderingError) -> Void, encode: (inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) -> GPUSubmission? {
         let nextDrawable = { drawable }
-        return try ring.trySubmit(drawable: nextDrawable, presentation: .manual, label: label) { graph throws(RenderingError) in
-            try validate()
-            let result = EffectLibrary.$prepared.withValue(library) { Result { () throws(RenderingError) in try encode(&graph) } }
-            try result.get()
-            try validate()
-        }
+        do throws(RenderingError) {
+            return try ring.trySubmit(drawable: nextDrawable, presentation: .manual, label: label) { graph throws(RenderingError) in
+                try validate()
+                try encode(&graph)
+                try validate()
+            }
+        } catch .unmet(.preparedPipeline) { return nil }
     }
 
     func clear(on ring: FrameRing, validate: () throws(RenderingError) -> Void) throws(RenderingError) -> GPUSubmission? {
         let label = "Clear drawable"
-        return try submit(on: ring, library: nil, label: label, validate: validate) { graph throws(RenderingError) in
+        return try submit(on: ring, label: label, validate: validate) { graph throws(RenderingError) in
             try graph.renderPass(descriptor: .color(drawable.texture, load: .clear), label: label) { _ in }
         }
     }

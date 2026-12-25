@@ -26,7 +26,7 @@ extension HUDPipelineRegistry.Entry {
         .windowProxy(mode: .genie)
     ]) func compiledBindingsMatchOverlayLayout(pass: HUDShaderPass) async throws {
         let device = try GPU.current.device
-        let pipeline = try await HUDPipelineRegistry.shared.entry(for: pass, pixelFormat: .bgra8Unorm, device: device, reflection: [.bindingInfo, .bufferTypeInfo]).completed()
+        let pipeline = try await HUDPipelineRegistry.shared.entry(for: pass, pixelFormat: .bgra8Unorm, device: device, reflects: true).completed()
         let reflection = try #require(pipeline.reflection)
         let vertex = reflection.vertexBindings
         let fragment = reflection.fragmentBindings
@@ -77,17 +77,15 @@ extension HUDPipelineRegistry.Entry {
         let device = try GPU.current.device
         let library = try PipelineLibrary(device: device, bundle: HUDPipelineRegistry.bundle)
         let shader = HUDShaderPass.focusBorder(style: .rotatingGradient, glowEnabled: false)
-        func pipeline(_ constants: FunctionConstants?) async throws -> any MTLRenderPipelineState {
-            try await library.renderPipeline(
-                vertexFunction: shader.entryPoints.vertex, fragmentFunction: shader.entryPoints.fragment, colorPixelFormats: [.rgba8Unorm], blendModes: [.premultipliedAlpha],
-                functionConstants: constants)
+        func pipeline(_ constants: FunctionConstants) async throws -> any MTLRenderPipelineState {
+            try await library.pipeline(
+                for: RenderRequest(
+                    .vertex(shader.entryPoints.vertex), fragment: shader.entryPoints.fragment, attachments: [.init(.rgba8Unorm, blend: .premultipliedAlpha)], constants: constants))
         }
         let ordered = try await pipeline(shader.functionConstants)
         let reversed = try await pipeline(FunctionConstants([1: .bool(false), 0: .uint32(FocusBorderStyle.rotatingGradient.shaderValue.rawValue)]))
-        let unspecified = try await pipeline(nil)
-        let empty = try await pipeline(FunctionConstants())
+        let unspecified = try await pipeline([:])
         #expect(ordered === reversed)
-        #expect(unspecified === empty)
         #expect(ordered !== unspecified)
     }
 }

@@ -53,12 +53,12 @@ private struct SurfaceHostState: Sendable {
 @MainActor public final class MetalSurfaceView<State: Equatable & Sendable>: NSView, CAMetalDisplayLinkDelegate {
     private enum Preparation {
         case pending(key: PreparationKey, task: Task<Void, Never>)
-        case ready(key: PreparationKey, renderer: Renderer, library: PipelineLibrary?)
+        case ready(key: PreparationKey, renderer: Renderer)
         case failed(key: PreparationKey, error: RenderingError)
 
         var key: PreparationKey {
             switch self {
-            case .pending(let key, _), .ready(let key, _, _), .failed(let key, _): key
+            case .pending(let key, _), .ready(let key, _), .failed(let key, _): key
             }
         }
     }
@@ -172,9 +172,9 @@ private struct SurfaceHostState: Sendable {
         }
     }
 
-    private var prepared: (renderer: Renderer, library: PipelineLibrary?)? {
+    private var prepared: Renderer? {
         switch (preparation, desiredPreparationKey) {
-        case (.ready(let key, let renderer, let library), let desired?) where key == desired: (renderer, library)
+        case (.ready(let key, let renderer), let desired?) where key == desired: renderer
         default: nil
         }
     }
@@ -636,7 +636,7 @@ private struct SurfaceHostState: Sendable {
                     let result = await Result { () async throws(RenderingError) in try await EffectLibrary.prepare(pipelines, device: device, format: format) }
                     switch (self, Task.isCancelled, result) {
                     case (let surface?, false, .success(let prepared)) where surface.desiredPreparationKey == key:
-                        surface.preparation = .ready(key: key, renderer: prepared.renderer, library: prepared.library)
+                        surface.preparation = .ready(key: key, renderer: prepared)
                         surface.syncScheduling(invalidatingDemand: true)
                     case (let surface?, false, .failure(let error)) where surface.desiredPreparationKey == key:
                         surface.preparation = .failed(key: key, error: error)
@@ -790,14 +790,14 @@ private struct SurfaceHostState: Sendable {
                     @MainActor func submitFrame(session: ComputeEffectSession? = nil, encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) {
                         let validate = { [requests] () throws(RenderingError) in try attempt.validate(for: content.cadence, requests: requests) }
                         let ticket = try tick.submit(
-                            on: ring, library: prepared?.library, label: configuration.label, validate: validate,
+                            on: ring, label: configuration.label, validate: validate,
                             encode: { graph throws(RenderingError) in
                                 try session?.useResidency(in: graph)
                                 try encode(&graph)
                             })
                         finishSubmission(ticket, content: content, tick: tick, ring: ring, session: session, clock: nextClock, configuration: configuration, attempt: attempt)
                     }
-                    switch (content.program, prepared?.renderer) {
+                    switch (content.program, prepared) {
                     case (.main(.encoder(let encode)), _):
                         try submitFrame { graph throws(RenderingError) in try encode(&graph, tick.drawable, tick.extent, tick.presentation, content.state, context, budget) }
                     case (.main(.session(let encode)), _):

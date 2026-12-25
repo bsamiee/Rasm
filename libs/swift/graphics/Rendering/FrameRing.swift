@@ -213,8 +213,12 @@ public final class FrameRing: Sendable {
     ) async throws(RenderingError) -> GPUSubmission {
         try await GPUSubmission.awaitSuccess(of: producers)
         try await waitForEvents(waitingFor)
-        return try await inTurn { () async throws(RenderingError) in
-            try await submit(drawable: drawable, presentation: presentation, label: label, signaling: signaling, validate: {}, ended: { _ in }, encode: encode)
+        return try await PipelineWaits.retrying { compiling async throws(RenderingError) in
+            try await inTurn { () async throws(RenderingError) in
+                try await submit(drawable: drawable, presentation: presentation, label: label, signaling: signaling, validate: {}, ended: { _ in }) { graph throws(RenderingError) in
+                    try compiling.collecting { () throws(RenderingError) in try encode(&graph) }
+                }
+            }
         }
     }
 

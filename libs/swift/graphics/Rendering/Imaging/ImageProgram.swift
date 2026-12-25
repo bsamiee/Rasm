@@ -42,7 +42,7 @@ public struct ImageColorProgram: Sendable {
         let functions = encoded.map(\.function)
         let linked: (pipeline: any MTLComputePipelineState, calls: [Pass.Argument]) =
             switch linkage {
-            case .stitched: (try await library.colorPrograms.value(for: functions) { Task { await Result { () async throws(RenderingError) in try await Self.link(functions, using: library) } } }, [])
+            case .stitched: (try await library.colorPrograms.value(for: functions) { () async throws(RenderingError) in try await Self.link(functions, using: library) }, [])
             case .table: try await Self.tabulate(functions, using: library)
             }
         let records = try renderer.device.buffer(copying: encoded.flatMap(\.record.bytes).span)
@@ -81,7 +81,7 @@ public struct ImageColorProgram: Sendable {
 
     private static func tabulate(_ functions: [String], using library: PipelineLibrary) async throws(RenderingError) -> (pipeline: any MTLComputePipelineState, calls: [Pass.Argument]) {
         let entries = Set(functions).sorted()
-        let pipeline = try await library.computePipeline(functionName: "color_program_table", linkage: .staticFunctions(entries), reflection: PipelineLibrary.bindingReflection)
+        let pipeline = try await library.pipeline(for: ComputeRequest("color_program_table", linkage: .staticFunctions(entries)))
         let descriptor = MTLVisibleFunctionTableDescriptor()
         descriptor.functionCount = entries.count
         switch pipeline.makeVisibleFunctionTable(descriptor: descriptor) {

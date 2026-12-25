@@ -31,7 +31,7 @@ struct EffectsOracleTests {
         let source = try device.texture(.rgba8, columns.count, rows.count) { x, y in SIMD4(columns[x], rows[y], 101, 255) }
         let target = try device.output(.rgba8, source.width, source.height)
         let library = try renderer.pipelineLibrary(bundle: EffectLibrary.bundle)
-        let pipeline = try await library.computePipeline(functionName: "field_copy", reflection: PipelineLibrary.bindingReflection)
+        let pipeline = try await library.pipeline(for: ComputeRequest("field_copy"))
         let input = try #require(pipeline.reflection?.bindings.first { $0.access == .readOnly && $0.type == .texture })
         let key = Pass.Binding.named(input.name)
         let copy = Pass(pipeline: pipeline, bindings: [.texture(0): .textures([target]), key: .texture(source)])
