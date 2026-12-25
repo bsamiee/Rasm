@@ -49,7 +49,7 @@ const decoration = (
         };
         return Line.Run.$is('Shaped')(run) ? described(run.shaped) : [];
     });
-    const crossed = Region.of(Path.concat(...runs.filter(({ shaped }) => centering !== 0 && SKIPS[skipInk](shaped)).map(({ shaped, left }) => shaped.outline(Point.of(left, 0))))).components();
+    const crossed = Region.of(Path.concat(...runs.filter(({ shaped }) => centering !== 0 && SKIPS[skipInk](shaped)).map(({ shaped, left }) => shaped.drawing.place(Point.of(left, 0)).outline()))).components();
     return runs.flatMap((run) => {
         const pooled = Array.prepend(
             runs.filter((other) => other !== run && (centering !== 0 || other.shaped.size === run.shaped.size)),

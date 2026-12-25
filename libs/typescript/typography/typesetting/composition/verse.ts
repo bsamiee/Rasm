@@ -1,8 +1,8 @@
-import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Array, Data, Effect, Number, Order, type Record, Schema, Struct } from 'effect';
 import { Line } from '#/composition/line';
+import { Drawing } from '#/drawing';
 import { Paragraph } from '#/paragraph';
 import { ParagraphStyle } from '#/style/paragraph';
 import { TextDirection } from '#/text/direction';
@@ -43,8 +43,8 @@ class Verse extends Data.Class<{ readonly width: number; readonly hemistichs: Ar
         return new Verse({ width, hemistichs: Array.flatten(stacked) });
     };
 
-    outline() {
-        return Path.concat(...this.hemistichs.map(({ line, baseline }) => line.outline().map(({ x, y }) => Point.of(x, baseline - y))));
+    get drawing() {
+        return Drawing.concat(...this.hemistichs.map(({ line, baseline }) => line.drawing.place(Point.of(0, baseline), 'down')));
     }
 }
 

@@ -1,8 +1,8 @@
-import { Path } from '@rasm/vector/path';
 import { Point } from '@rasm/vector/primitives/point';
 import { Array, Data, Function, Number, Option, type Record, Struct } from 'effect';
 import { Script } from 'icu';
 import { Line } from '#/composition/line';
+import { Drawing } from '#/drawing';
 import type { Paragraph } from '#/paragraph';
 import type { BidiLevels } from '#/text/bidi-levels';
 import { TextDirection } from '#/text/direction';
@@ -62,9 +62,16 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
             .flatMap(({ annotations, align: own }) =>
                 annotations.map((paragraph, index) => {
                     const line = single(paragraph);
+                    const upright = Line.Run.$match({
+                        Shaped: ({ shaped }) => {
+                            const turned = shaped.reshape({ vertical: true });
+                            return { length: turned.advance(), drawing: turned.drawing };
+                        },
+                        Inline: ({ box: { ascent, descent, drawing = Drawing.empty } }) => ({ length: ascent + descent, drawing }),
+                    });
                     const [height, stack] = Array.mapAccum(line.runs, 0, (depth, run) => {
-                        const turned = Line.Run.$is('Shaped')(run) ? { ...run, shaped: run.shaped.reshape({ vertical: true }) } : run;
-                        return [depth + Line.Run.$match(turned, { Shaped: ({ shaped }) => shaped.advance(), Inline: ({ box }) => box.ascent + box.descent }), { run: turned, depth }] as const;
+                        const { length, drawing } = upright(run);
+                        return [depth + length, { drawing, depth }] as const;
                     });
                     return { align: own, width: sized(line), column: annotations.length === 1 && count > 1 ? Array.lastNonEmpty(visual) : index, height, stack };
                 }),
@@ -113,20 +120,12 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
         const hung = (offset: number, hang: number, allowed: boolean) => (allowed && Option.exists(Option.fromUndefinedOr(context.text.codePointAt(offset)), (point) => !UNHUNG.test(String.fromCodePoint(point))) ? Math.min(hang, half) : 0);
         const overhang = { start: hung(at - 1, start, ALIGNS[align].hangs.start), end: hung(at + 1, end, ALIGNS[align].hangs.end) };
         const [left, right] = TextDirection.toVisual(direction, overhang.start, overhang.end);
-        const runs = [
-            ...[...settled.flatMap((held, column) => Option.toArray(held).flatMap(({ placed }) => placed.map((piece) => ({ ...piece, x: Array.getUnsafe(lefts, column) + piece.x, y: 0 })))), ...stacked.flat()].flatMap(({ line, x, y }) =>
-                line.placed().map((placed) => ({ run: placed.run, x: x + placed.left - left, y })),
-            ),
-            ...beside.flatMap(({ stack, x, y }) => stack.map(({ run, depth }) => ({ run, x: x - left, y: y - depth }))),
-        ];
+        const level = settled.flatMap((held, column) => Option.toArray(held).flatMap(({ placed }) => placed.map((piece) => ({ ...piece, x: Array.getUnsafe(lefts, column) + piece.x, y: 0 }))));
         return {
             width: Math.sumPrecise([...widths, ...interCharacterWidths]) - left - right,
             ...Line.tallest.combineAll([{ ascent: reach.over, descent: reach.under }, ...Array.getSomes(based)]),
             overhang,
-            runs,
-            get outline() {
-                return Path.concat(...runs.map(({ run, x, y }) => Line.outline(run, Point.of(x, y))));
-            },
+            drawing: Drawing.concat(...[...level, ...stacked.flat()].map(({ line, x, y }) => line.drawing.place(Point.of(x - left, y))), ...beside.flatMap(({ stack, x, y }) => stack.map(({ drawing, depth }) => drawing.place(Point.of(x - left, y - depth))))),
         };
     }
 }

@@ -1,6 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Formula } from '@rasm/typography/composition/formula';
+import { formula } from '@rasm/typography/composition/formula';
+import { Drawing } from '@rasm/typography/drawing';
 import { Fonts } from '@rasm/typography/fonts';
 import { Box } from '@rasm/vector/primitives/box';
 import { Array, Effect, Order, Record } from 'effect';
@@ -54,7 +55,7 @@ const POSITION_ORDER = Order.Struct({ x: Order.Number, y: Order.Number });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Fonts.layer, { excludeTestServices: true })('Formula', (methods) => {
+it.layer(Fonts.layer, { excludeTestServices: true })('formula', (methods) => {
     methods.effect.each([
         {
             layout: 'a display fraction',
@@ -214,8 +215,9 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Formula', (methods) => {
     ])(
         'lays out $layout from the MATH table constants',
         Effect.fnUntraced(function* ({ mathml, display = 'block' as const, size = 8, expected }, testContext) {
-            const { width, ascent, descent, rules, glyphs } = yield* Formula.of(mathml, yield* MATH_FACE, { character: { size }, display });
-
+            const { width, ascent, descent, drawing } = yield* formula(mathml, yield* MATH_FACE, { character: { size }, display });
+            const glyphs = drawing.items.filter(Drawing.Item.$is('Glyphs')).flatMap((item) => item.glyphs.map(({ glyph, x, y, scale }) => ({ glyph, x, y, size: scale.x })));
+            const rules = drawing.items.filter(Drawing.Item.$is('Rule')).map(({ box }) => box);
             testContext.expect({ width, ascent, descent, rules, glyphs: Array.sort(glyphs, POSITION_ORDER) }).toStrictEqual({ rules: [], ...expected });
         }),
     );
@@ -223,9 +225,21 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Formula', (methods) => {
     methods.effect(
         'refuses a formula holding characters the face lacks and names each one once',
         Effect.fnUntraced(function* () {
-            const failure = yield* Effect.flip(Formula.of('<mrow><mtext>\u{10FFFD}</mtext><mi>x</mi><mtext>\u{10FFFC}\u{10FFFD}</mtext></mrow>', yield* MATH_FACE));
+            const failure = yield* Effect.flip(formula('<mrow><mtext>\u{10FFFD}</mtext><mi>x</mi><mtext>\u{10FFFC}\u{10FFFD}</mtext></mrow>', yield* MATH_FACE));
 
             assert.deepStrictEqual(failure.reason, { _tag: 'Unmapped', characters: ['\u{10FFFD}', '\u{10FFFC}'] });
+        }),
+    );
+
+    methods.effect.each([
+        { refused: 'an unknown element', mathml: '<mrow><mi>x</mi><mfraction><mn>1</mn><mn>2</mn></mfraction></mrow>', named: '<mfraction> of 2 children' },
+        { refused: 'a fraction of one part', mathml: '<mfrac><mn>1</mn></mfrac>', named: '<mfrac> of 1 children' },
+        { refused: 'a length without a unit', mathml: '<mspace width="wide"/>', named: 'width="wide" of <mspace>' },
+    ])(
+        'refuses $refused by name in place of drawing something else',
+        Effect.fnUntraced(function* ({ mathml, named }) {
+            const failure = yield* Effect.flip(formula(mathml, yield* MATH_FACE));
+            assert.deepStrictEqual([failure.reason._tag, failure.subject], ['Unsupported', named]);
         }),
     );
 });

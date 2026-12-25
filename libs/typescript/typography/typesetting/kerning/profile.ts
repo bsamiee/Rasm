@@ -16,7 +16,7 @@ class KerningProfile extends Data.Class<{ readonly left: ReadonlyMap<number, num
     static readonly of = (shaped: ShapedText, { bandsPerEm = shaped.font.face.unitsPerEm, scale = 1 }: { readonly bandsPerEm?: number; readonly scale?: number } = {}) => {
         const bandsPerUnit = (scale * bandsPerEm) / shaped.size;
         const inked = Map.groupBy(
-            shaped
+            shaped.drawing
                 .outline()
                 .transform(Transform.make({ a: bandsPerUnit, b: 0, c: -shaped.font.font.style(StyleTag.SLANT_RATIO) * bandsPerUnit, d: bandsPerUnit, e: 0, f: 1 / 2 }))
                 .flatten(1)

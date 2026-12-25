@@ -5,6 +5,7 @@ import { Region } from '@rasm/vector/region';
 import { Array, Data, Effect, Match, Number, Option, Order, Predicate, Schema, Struct } from 'effect';
 import { lineWidthAt } from 'justif/core';
 import { Line } from '#/composition/line';
+import { Drawing } from '#/drawing';
 import type { FontInstance } from '#/font/instance';
 import type { Paragraph } from '#/paragraph';
 import type { ParagraphStyle } from '#/style/paragraph';
@@ -104,8 +105,8 @@ class TextFrame extends Data.Class<{
         return { rows: tops, height };
     };
 
-    outline() {
-        return Path.concat(...this.columns.flatMap(({ box, lines }) => lines.map(({ line, baseline }) => line.outline().map((point) => Point.of(box.x + point.x, baseline - point.y)))));
+    get drawing() {
+        return Drawing.concat(...this.columns.flatMap(({ box, lines }) => lines.map(({ line, baseline }) => line.drawing.place(Point.of(box.x, baseline), 'down'))));
     }
     hit({ x, y }: Point) {
         const beyond = (at: number, low: number, high: number) => Math.max(low - at, 0, at - high);

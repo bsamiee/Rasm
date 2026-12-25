@@ -366,7 +366,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('ShapedText', (methods) => 
         'places each glyph outline of $text at its pen, offset, and scale: the kerned B, the synthesized small capital, the synthesized superscript',
         Effect.fnUntraced(function* ({ text, character, bounds }) {
             const face = yield* Fonts.use((fonts) => fonts.open(FONT));
-            assert.deepStrictEqual(face.at(character).shape(text).outline(), Path.fromPolygons(bounds.map(rectangle)));
+            assert.deepStrictEqual(face.at(character).shape(text).drawing.outline(), Path.fromPolygons(bounds.map(rectangle)));
         }),
     );
 

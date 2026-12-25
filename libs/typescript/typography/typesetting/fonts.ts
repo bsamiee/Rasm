@@ -1,7 +1,7 @@
 import { SearchError } from '@rasm/search/errors';
 import { lookup } from '@rasm/search/lookup';
 import { SearchMatcher } from '@rasm/search/matcher';
-import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Hash, Layer, Number, Option, Order, Record, Schema, Struct } from 'effect';
+import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Hash, Layer, Number, Option, Order, Record, Schema, Scope, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { AxisFlags, StyleTag } from 'harfbuzzjs/engine/types';
 import { woff2Decode, woffDecode } from 'woff-lib/decode';
@@ -101,9 +101,11 @@ const read = Effect.fnUntraced(function* ({ bytes, selection: { postscriptName, 
 class Fonts extends Context.Service<Fonts>()('@rasm/typography/fonts', {
     make: Effect.gen(function* () {
         const digest = yield* Digest.Digest;
+        const scope = yield* Scope.Scope;
         const faces = yield* Cache.makeWith((request: Request) => read(request).pipe(Effect.provideService(Digest.Digest, digest)), { capacity: yield* Capacity, timeToLive: lifetime });
         const subsetter = yield* Effect.promise(() => import('#/font/subset')).pipe(
             Effect.flatMap(({ FontSubset }) => FontSubset),
+            Scope.provide(scope),
             Effect.cachedWithTTL(lifetime),
         );
         return {

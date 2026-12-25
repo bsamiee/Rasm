@@ -29,7 +29,7 @@ const UNKERNED = ['kern', 'vkrn'].map((tag) => ({ tag, value: 0 }));
 
 type Options = Parameters<typeof ShapedText.of>[2];
 
-class FontInstance extends Data.Class<{ readonly face: FontFace; readonly character: CharacterStyle; readonly synthesis: { readonly bold: boolean; readonly slant: number }; readonly font: Font; readonly metrics: FontMetrics }> {
+class FontInstance extends Data.Class<{ readonly face: FontFace; readonly character: CharacterStyle; readonly synthesis: { readonly bold: boolean; readonly slant: number }; readonly coordinates: Record.ReadonlyRecord<string, number>; readonly font: Font; readonly metrics: FontMetrics }> {
     readonly #glyphs = GLYPHS(this.font);
 
     fromPosition(position: number) {

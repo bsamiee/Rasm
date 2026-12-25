@@ -1,9 +1,10 @@
 import { it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { Line } from '@rasm/typography/composition/line';
+import { Drawing } from '@rasm/typography/drawing';
 import { Fonts } from '@rasm/typography/fonts';
 import { Paragraph } from '@rasm/typography/paragraph';
-import { Array, Effect, Order, Struct } from 'effect';
+import { Array, Effect, Order } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -15,7 +16,7 @@ const RUBY_FONT = sampleFont({
     ],
 });
 const RUBY_FACE = Fonts.use((fonts) => fonts.open(RUBY_FONT));
-const POSITION_ORDER = Order.Struct({ x: Order.Number, y: Order.Number });
+const RUN_ORDER = Order.mapInput(Order.Struct({ x: Order.Number, y: Order.Number }), ({ xs, y }: { readonly xs: readonly number[]; readonly y: number }) => ({ x: xs[0] ?? 0, y }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -30,10 +31,10 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
                 ascent: 36,
                 descent: 14,
                 runs: [
-                    { x: 0, y: 0, advances: [10] },
-                    { x: 2.5, y: -12, advances: [5] },
-                    { x: 2.5, y: 18, advances: [5] },
-                    { x: 2.5, y: 28, advances: [5] },
+                    { y: 0, xs: [0] },
+                    { y: -12, xs: [2.5] },
+                    { y: 18, xs: [2.5] },
+                    { y: 28, xs: [2.5] },
                 ],
             },
         },
@@ -47,8 +48,8 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
                 width: 10,
                 overhang: { start: 2.5, end: 2.5 },
                 runs: [
-                    { x: -2.5, y: 18, advances: [5, 5, 5] },
-                    { x: 0, y: 0, advances: [10] },
+                    { y: 18, xs: [-2.5, 2.5, 7.5] },
+                    { y: 0, xs: [0] },
                 ],
             },
         },
@@ -59,8 +60,8 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
             expected: {
                 width: 15,
                 runs: [
-                    { x: 0, y: 18, advances: [5, 5, 5] },
-                    { x: 2.5, y: 0, advances: [10] },
+                    { y: 18, xs: [0, 5, 10] },
+                    { y: 0, xs: [2.5] },
                 ],
             },
         },
@@ -74,8 +75,8 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
                 width: 12.5,
                 overhang: { start: 0, end: 2.5 },
                 runs: [
-                    { x: 0, y: 18, advances: [5, 5, 5] },
-                    { x: 2.5, y: 0, advances: [10] },
+                    { y: 18, xs: [0, 5, 10] },
+                    { y: 0, xs: [2.5] },
                 ],
             },
         },
@@ -86,8 +87,8 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
             expected: {
                 width: 40,
                 runs: [
-                    { x: 0, y: 0, advances: [20, 20] },
-                    { x: 0, y: 18, advances: [10, 10] },
+                    { y: 0, xs: [0, 20] },
+                    { y: 18, xs: [0, 10] },
                 ],
             },
         },
@@ -98,8 +99,8 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
             expected: {
                 width: 40,
                 runs: [
-                    { x: 0, y: 0, advances: [20, 20] },
-                    { x: 10, y: 18, advances: [10, 10] },
+                    { y: 0, xs: [0, 20] },
+                    { y: 18, xs: [10, 20] },
                 ],
             },
         },
@@ -110,8 +111,8 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
             expected: {
                 width: 40,
                 runs: [
-                    { x: 0, y: 0, advances: [20, 20] },
-                    { x: 0, y: 18, advances: [30, 10] },
+                    { y: 0, xs: [0, 20] },
+                    { y: 18, xs: [0, 30] },
                 ],
             },
         },
@@ -122,8 +123,8 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
             expected: {
                 width: 40,
                 runs: [
-                    { x: 0, y: 0, advances: [20, 20] },
-                    { x: 5, y: 18, advances: [20, 10] },
+                    { y: 0, xs: [0, 20] },
+                    { y: 18, xs: [5, 25] },
                 ],
             },
         },
@@ -134,9 +135,9 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
             expected: {
                 width: 30,
                 runs: [
-                    { x: 0, y: 0, advances: [10] },
-                    { x: 10, y: 0, advances: [10, 10] },
-                    { x: 12.5, y: 18, advances: [5] },
+                    { y: 0, xs: [0] },
+                    { y: 0, xs: [10, 20] },
+                    { y: 18, xs: [12.5] },
                 ],
             },
         },
@@ -147,10 +148,10 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
             expected: {
                 width: 30,
                 runs: [
-                    { x: 0, y: 0, advances: [10] },
-                    { x: 2.5, y: 18, advances: [5] },
-                    { x: 10, y: 0, advances: [10, 10] },
-                    { x: 15, y: 18, advances: [5, 5] },
+                    { y: 0, xs: [0] },
+                    { y: 18, xs: [2.5] },
+                    { y: 0, xs: [10, 20] },
+                    { y: 18, xs: [15, 20] },
                 ],
             },
         },
@@ -162,10 +163,10 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
             expected: {
                 width: 30,
                 runs: [
-                    { x: 0, y: 0, advances: [10, 10] },
-                    { x: 5, y: 18, advances: [5, 5] },
-                    { x: 20, y: 0, advances: [10] },
-                    { x: 22.5, y: 18, advances: [5] },
+                    { y: 0, xs: [0, 10] },
+                    { y: 18, xs: [5, 10] },
+                    { y: 0, xs: [20] },
+                    { y: 18, xs: [22.5] },
                 ],
             },
         },
@@ -177,8 +178,8 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
                 width: 30,
                 ascent: 16,
                 runs: [
-                    { x: 0, y: 0, advances: [20] },
-                    { x: 25, y: 11, advances: [0] },
+                    { y: 0, xs: [0] },
+                    { y: 2.5, xs: [20] },
                 ],
             },
         },
@@ -186,26 +187,19 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
         'lays out $layout',
         Effect.fnUntraced(function* ({ bases, levels, before = '', after = '', direction = 'LTR' as const, expected }, testContext) {
             const paragraph = yield* Paragraph.of([before, { _tag: 'Ruby', bases, levels }, after], { families: [[yield* RUBY_FACE]], character: { size: 20 }, paragraph: { direction } });
-            const placed = paragraph.compose()[0].runs.flatMap(Line.Run.$match({ Shaped: () => [], Inline: ({ box }) => [box] }));
+            const boxes = paragraph.compose()[0].runs.flatMap(Line.Run.$match({ Shaped: () => [], Inline: ({ box: { drawing, ...box } }) => (drawing === undefined ? [] : [{ ...box, drawing }]) }));
             testContext
                 .expect(
-                    placed.flatMap(({ runs = [], width, ascent, descent, overhang }) =>
-                        Array.match(runs, {
-                            onEmpty: Array.empty,
-                            onNonEmpty: (held) => [
-                                {
-                                    width,
-                                    ascent,
-                                    descent,
-                                    overhang,
-                                    runs: Array.sort(
-                                        held.map(({ run, x, y }) => ({ x, y, advances: Line.Run.$match(run, { Shaped: ({ shaped }) => shaped.glyphs.map(Struct.get('xAdvance')), Inline: () => [] }) })),
-                                        POSITION_ORDER,
-                                    ),
-                                },
-                            ],
-                        }),
-                    ),
+                    boxes.map(({ width, ascent, descent, overhang, drawing }) => ({
+                        width,
+                        ascent,
+                        descent,
+                        overhang,
+                        runs: Array.sort(
+                            drawing.items.filter(Drawing.Item.$is('Glyphs')).map(({ glyphs }) => ({ y: glyphs[0]?.y ?? 0, xs: glyphs.map(({ x }) => x) })),
+                            RUN_ORDER,
+                        ),
+                    })),
                 )
                 .toStrictEqual([{ ascent: 26, descent: 4, overhang: { start: 0, end: 0 }, ...expected }]);
         }),

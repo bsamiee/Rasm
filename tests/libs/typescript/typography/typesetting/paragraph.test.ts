@@ -148,7 +148,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Paragraph', (methods) => {
             const justified = yield* makeParagraph(PROSE, flex, { paragraph: { alignment: { _tag: 'Justified', last: 'start', single: 'justified' }, spacing: { word: { min: 0.75, desired: 1, max: 1.5 }, letter: { min: -0.02, desired: 0, max: 0.05 }, glyph: { min: 0.9, desired: 1, max: 1.1 } } } });
             const [first] = justified.compose(200);
 
-            assert.closeTo(first.advance(), 200, 4);
+            assert.closeTo(first.advance(), 200, 1e-6);
         }),
     );
 
@@ -263,6 +263,26 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Paragraph', (methods) => {
             const held = Array.makeBy(20, (step) => paragraph.compose(90 + step * 20).flatMap(({ runs }) => runs.filter(Line.Run.$is('Inline')).map(({ span }) => span.slice(paragraph.source))));
             assert.deepStrictEqual(held, Array.replicate([box.text], 20));
             assert.isTrue(Schema.isSchemaError(yield* Effect.flip(Paragraph.of([{ ...box, ascent: -5 }], settings))));
+        }),
+    );
+
+    methods.effect(
+        'gives the quote after a hung opening quote the optical offset it takes at a line start of its own',
+        Effect.fnUntraced(function* () {
+            const inter = yield* INTER;
+            const hungBy = (text: string, hangingPunctuation: 'none' | 'all-line-edges') =>
+                Effect.map(Paragraph.of(text, { families: [[inter]], character: { size: 16, kerning: { _tag: 'None' } }, paragraph: { marginAlignment: { _tag: 'Optical', hangingPunctuation } } }), (paragraph) => paragraph.compose(400)[0].hang.start);
+            const alone = yield* hungBy('\u{2018}Twas', 'none');
+            assert.isAbove(alone, 0);
+            assert.closeTo(yield* hungBy('\u{201C}\u{2018}Twas', 'all-line-edges'), inter.at({ size: 16, kerning: { _tag: 'None' } }).advance(0x20_1c) + alone, 1e-6);
+        }),
+    );
+
+    methods.effect(
+        'refuses vertical lines, which it cannot set, in place of answering horizontal ones',
+        Effect.fnUntraced(function* () {
+            const refused = yield* Effect.flip(makeParagraph('縦書き', yield* INTER, { paragraph: { writingMode: 'vertical-rl' } }));
+            assert.strictEqual(refused._tag === 'TypographyError' ? refused.reason._tag : refused._tag, 'Unsupported');
         }),
     );
 });
