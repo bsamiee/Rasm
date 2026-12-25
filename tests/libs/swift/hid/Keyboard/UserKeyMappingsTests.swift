@@ -17,6 +17,10 @@ private func entry(_ source: UInt64, _ destination: UInt64?) -> NSDictionary {
     [kIOHIDKeyboardModifierMappingSrcKey: source, kIOHIDKeyboardModifierMappingDstKey: destination].compactMapValues(\.self) as NSDictionary
 }
 
+private let unfinished: [(beforeWrite: [HIDUsage], afterWrite: [HIDUsage], isAccepted: Bool, refusal: KeyboardError, writes: Int)] = [
+    ([f18], [], true, .mappingConflict(f18), 0), ([], [f18], true, .mappingConflict(f18), 1), ([], [], false, .mappingRefused, 1)
+]
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct UserKeyMappingsTests {
@@ -55,29 +59,23 @@ struct UserKeyMappingsTests {
         expectNoDifference(Set(entries), Set(mapped))
     }
 
-    @Test func tellsAnotherWritersChangeFromARefusal() throws {
-        let changes = [capsLock: UserKeyMappings.Change(expected: [escape], replacement: [f18])]
-        let foreign = [entry(0x7_0000_0004, 0x7_0000_0005)]
-        let outcome = { (reads: [[NSDictionary]], accepted: Bool) in
-            var (remaining, written) = (reads[...], [[NSDictionary]]())
-            let result = Result { () throws(KeyboardError) in
-                try UserKeyMappings.apply(
-                    changes, read: { remaining.removeFirst() },
-                    write: { entries in
-                        written.append(entries)
-                        return accepted
-                    })
-            }
-            return (result: result, written: written)
+    @Test(arguments: unfinished) func tellsAnotherWritersChangeFromARefusal(beforeWrite: [HIDUsage], afterWrite: [HIDUsage], isAccepted: Bool, refusal: KeyboardError, writes: Int) {
+        var (entries, foreign, written) = (mapped, beforeWrite, 0)
+        let added = { (sources: [HIDUsage]) in sources.map { source in entry(source.mapping, escape.mapping) } }
+        #expect(throws: refusal) {
+            try UserKeyMappings.apply(
+                [capsLock: .init(expected: [escape], replacement: [f19])],
+                read: { () throws(KeyboardError) in
+                    defer { entries += added(exchange(&foreign, with: [])) }
+                    return entries
+                },
+                write: { edited in
+                    written += 1
+                    entries = isAccepted ? edited + added(afterWrite) : entries
+                    return isAccepted
+                })
         }
-        let edited = try UserKeyMappings.entries(mapped, applying: changes)
-        let (applied, before) = (outcome([mapped, mapped, edited], true), outcome([mapped, mapped + foreign], true))
-        expectNoDifference(try applied.result.get(), [capsLock: [escape]])
-        expectNoDifference(applied.written, [edited])
-        expectNoDifference(#expect(throws: KeyboardError.self) { try before.result.get() }?[case: \.mappingConflict], HIDUsage(mapping: 0x7_0000_0004))
-        expectNoDifference(before.written, [])
-        expectNoDifference(#expect(throws: KeyboardError.self) { try outcome([mapped, mapped, mapped], true).result.get() }?.is(\.mappingConflict), true)
-        expectNoDifference(#expect(throws: KeyboardError.self) { try outcome([mapped, mapped], false).result.get() }?.is(\.mappingRefused), true)
+        expectNoDifference(written, writes)
     }
 
     @Test(arguments: [UInt64(0x7_0000_0039), 0x1_0007_0000_0039, 0x7_0001_0039]) func readsAUsageWhosePageAndIdentifierFit(mapping: UInt64) {
