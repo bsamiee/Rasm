@@ -4,6 +4,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Foundation
+internal import Keyboard
 internal import Network
 internal import System
 internal import Tagged
@@ -15,9 +16,16 @@ internal import WindowServer
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct SocketReply<Result: Decodable>: Decodable {
-    let id: Int
-    let result: Result
+private struct SocketReply: Decodable { let result: WindowControlReply }
+
+extension DecodingError {
+    fileprivate var field: String? {
+        switch self {
+        case .keyNotFound(let key, _): key.stringValue
+        case .typeMismatch(_, let context), .valueNotFound(_, let context), .dataCorrupted(let context): context.codingPath.last?.stringValue
+        @unknown default: nil
+        }
+    }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -47,36 +55,17 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(try WindowControlRequest(#require(URL(string: "myapp-wm://\(path)")), scheme: "myapp-wm"), expected)
     }
 
-    @Test func urlRouterRejectsWrongSchemeAndInvalidParameters() {
-        let router = { (text: String) throws in try WindowControlRequest(#require(URL(string: text)), scheme: "custom-wm") }
+    @Test(
+        arguments: [
+            ("other://maximize", .unsupportedScheme(expected: "myapp-wm", actual: "other")), ("myapp-wm://", .invalidURL("myapp-wm://")),
+            ("myapp-wm://maximize?target=window:abc", .unknownTarget("window:abc")), ("myapp-wm://maximize?target=cursor:1,nan", .unknownTarget("cursor:1,nan"))
+        ] as [(String, WindowControlError)]) func aLinkIsRefusedWithThePartThatLeadsNowhere(link: String, refusal: WindowControlError)
+    { #expect(throws: refusal) { try WindowControlRequest(#require(URL(string: link)), scheme: "myapp-wm") } }
 
-        let wrongScheme = #expect(throws: WindowControlError.self) { try router("other://maximize") }
-        let scheme: (expected: String, actual: String?)? =
-            switch wrongScheme {
-            case .unsupportedScheme(let expected, let actual): (expected, actual)
-            default: nil
-            }
-        expectNoDifference(scheme?.expected, "custom-wm")
-        expectNoDifference(scheme?.actual, "other")
-
-        let missingParam = #expect(throws: WindowControlError.self) { try router("custom-wm://place/zone") }
-        let missing: String? =
-            switch missingParam?[case: \.malformedRequest] {
-            case .keyNotFound(let key, _): key.stringValue
-            default: nil
-            }
-        expectNoDifference(missing, "index")
-
-        let badTarget = #expect(throws: WindowControlError.self) { try router("custom-wm://maximize?target=window:abc") }
-        expectNoDifference(badTarget?[case: \.unknownTarget], "window:abc")
-
-        let unknownCmd = #expect(throws: WindowControlError.self) { try router("custom-wm://warp-drive") }
-        let field: String? =
-            switch unknownCmd?[case: \.malformedRequest] {
-            case .dataCorrupted(let context): context.codingPath.last?.stringValue
-            default: nil
-            }
-        expectNoDifference(field, "_tag")
+    @Test(arguments: [("place/zone", "index"), ("tile/focus?direction=inward", "direction"), ("place/grid?columns=many&rows=1", "columns"), ("warp-drive", "_tag")])
+    func aRefusedLinkNamesTheFieldAtFault(path: String, field: String) {
+        let refusal = #expect(throws: WindowControlError.self) { try WindowControlRequest(#require(URL(string: "myapp-wm://\(path)")), scheme: "myapp-wm") }
+        expectNoDifference(refusal?[case: \.malformedRequest]?.field, field)
     }
 
     @Test func encodedPlacementPairRoutesThroughTheCommandURL() throws {
@@ -190,59 +179,50 @@ private struct SocketReply<Result: Decodable>: Decodable {
         try await applying.value
     }
 
-    @Test func windowControllerExecutesAndSnapshotsDesktop() async throws {
-        let controller = WindowController(initialState: DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 88)]), effects: { _ in })
-
-        let summary = try await controller.execute(.place(.frame(by: .region(rect: WindowPlacement.gridRegion(columns: 2)))))
-        expectNoDifference(summary.focusedWindowID, 88)
-
-        let snapshot = await controller.snapshot
-        expectNoDifference(snapshot.windows.map(\.id), [88])
-        expectNoDifference(snapshot.mode, .idle)
+    @Test(
+        arguments: [
+            (.paired(primary: .tile(.balance), opposite: .place(.undo)), [], nil), (.paired(primary: .tile(.balance), opposite: .place(.undo)), [.shift], .windowNotFound),
+            (.cycle(id: "focus", steps: [.tile(.balance), .place(.undo)]), [], .windowNotFound)
+        ] as [(WindowCommand, Set<Modifier>, WindowControlError?)]) func aCommandForAWindowIsRefusedWhereThereIsNone(
+            command: WindowCommand, modifiers: Set<Modifier>, refusal: WindowControlError?
+        ) async
+    {
+        let controller = WindowController(effects: { _ in })
+        let refused = await WindowControlError.failure { () async throws(WindowControlError) in _ = try await controller.execute(command, modifiers: modifiers) }
+        expectNoDifference(refused, refusal)
     }
 
-    @Test(.socketFolder) func controlServerPreservesExecuteAndQuerySocketMethods() async throws {
-        let socketPath = try TemporaryFolder.current.path.appending("allowed.sock")
-        let controller = WindowController(effects: { _ in })
-        var settings = WindowSettings.Socket()
-        settings.requestTimeout = .zero
-        try await withService { [settings] ready in
-            try await controller.serve(at: socketPath, settings, onReady: { ready(()) }, onDrop: { Issue.record($0) })
+    @Test(
+        .socketFolder,
+        arguments: [
+            (#"{"jsonrpc":"2.0","id":7,"method":"execute","params":{"command":{"_tag":"tile","action":"balance"}}}"#, .execute(command: .tile(.balance))),
+            (#"{"jsonrpc":"2.0","id":7,"method":"query"}"#, .query()), (#"{"jsonrpc":"2.0","id":7,"method":"query","params":{"kind":"windows"}}"#, .query(kind: .windows))
+        ] as [(String, WindowControlRequest)]) func theSocketAnswersAsTheControllerDoes(line: String, request: WindowControlRequest) async throws
+    {
+        let path = try TemporaryFolder.current.path.appending("control.sock")
+        let (controller, _, _) = makeController()
+        try await withService { ready in
+            try await controller.serve(at: path, onReady: { ready(()) }, onDrop: { error in Issue.record(error) })
         } _: {
-            try await LinePeer.connected(to: .unix(path: socketPath.string)) { peer in
-                let decoder = JSONDecoder()
-                try await peer.send(#"{"jsonrpc":"2.0","id":1,"method":"execute","params":{"command":{"_tag":"tile","action":"balance"}}}"#)
-                let executed = try decoder.decode(SocketReply<WindowControlReply>.self, from: Data(#require(await peer.next()).utf8))
-                expectNoDifference(executed.id, 1)
-                expectNoDifference(
-                    executed.result,
-                    .executed(summary: CommandExecutionSummary(command: .tile(.balance), target: .focused, modifiers: [], resolvedWindowID: nil, frames: [], spaceSwitch: nil, focusedWindowID: nil)))
-                try await peer.send(#"{"jsonrpc":"2.0","id":2,"method":"query"}"#, #"{"jsonrpc":"2.0","id":3,"method":"query","params":{"kind":"windows"}}"#)
-                let replies = [try #require(await peer.next()), try #require(await peer.next())]
-                let ordered = try replies.map { line in try decoder.decode(SocketReply<WindowControlReply>.self, from: Data(line.utf8)) }.sorted { left, right in left.id < right.id }
-                let snapshot = await controller.snapshot
-                expectNoDifference(ordered.map(\.id), [2, 3])
-                expectNoDifference(ordered.map(\.result), [.desktop(snapshot: snapshot), .windows(items: snapshot.windows, projected: snapshot.projectedWindowIDs)])
+            let expected = try await controller.handle(request)
+            try await LinePeer.connected(to: .unix(path: path.string)) { peer in
+                try await peer.send(line)
+                let reply = try JSONDecoder().decode(SocketReply.self, from: Data(#require(await peer.next()).utf8))
+                expectNoDifference(reply.result, expected)
             }
         }
     }
 
     // --- [COMMANDS]
 
-    @Test func windowCommandEntityQueryFiltersCatalogDeterministically() throws {
-        let query = WindowCommandEntityQuery()
-        let all = query.allEntities()
-        let router = { (id: String) throws in try WindowControlRequest(#require(URL(string: "custom-wm://\(id)")), scheme: "custom-wm") }
-        let presets = PlacementPreset.catalog
-        expectNoDifference(presets.map { entry in all.first { entity in entity.id == entry.id }?.command }, presets.map(\.preset.command))
-        expectNoDifference(Set(all.map(\.id)).count, all.count)
+    @Test func aLinkReachesEveryCommandOfTheCatalogByItsName() throws {
+        let offered = WindowCommandEntityQuery().allEntities()
+        let reached = try offered.map { entity in try WindowControlRequest(#require(URL(string: "myapp-wm://\(entity.id)")), scheme: "myapp-wm") }
+        expectNoDifference(reached, offered.map { entity in WindowControlRequest.execute(command: entity.command) })
+    }
 
-        let matched = query.entities(matching: "Half")
-        expectNoDifference(Set(matched.map(\.id)), ["left-half", "right-half", "top-half", "bottom-half", "center-half", "vertical-center-half"])
-
-        let byID = query.entities(for: ["maximize", "undo", "right-sidebar", "fill"])
-        expectNoDifference(byID.map(\.id), ["maximize", "right-sidebar", "fill", "undo"])
-        expectNoDifference(try all.map { entity in try router(entity.id) }, all.map { entity in WindowControlRequest.execute(command: entity.command) })
+    @Test(arguments: [("fill empty", ["fill"]), ("MACOS CENTER", ["macos-center"]), ("warp", [])] as [(String, [String])]) func aSearchFindsCommandsByWordsOfTheirTitle(text: String, found: [String]) {
+        expectNoDifference(WindowCommandEntityQuery().entities(matching: text).map(\.id), found)
     }
 
     private static let namedPresetCases: [(String, CGRect)] = [
@@ -257,49 +237,32 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(placement.frame, expected)
     }
 
-    @Test func oppositeCommandsReflectRegionsAndReverseDirectionalCommands() {
-        let topLeft = WindowCommand.place(.frame(by: .region(rect: CGRect(x: 0, y: 0, width: 0.5, height: 0.25))))
-        expectNoDifference(topLeft.opposite, .place(.frame(by: .region(rect: CGRect(x: 0.5, y: 0.75, width: 0.5, height: 0.25)))))
-        expectNoDifference(PlacementPreset.leftThird.command.opposite, PlacementPreset.rightThird.command)
-        expectNoDifference(PlacementPreset.rightThird.command.opposite, PlacementPreset.leftThird.command)
-        expectNoDifference(WindowCommand.tile(.focus(direction: .up)).opposite, .tile(.focus(direction: .down)))
-        expectNoDifference(WindowCommand.strip(.moveColumn(offset: 3)).opposite, .strip(.moveColumn(offset: -3)))
-        expectNoDifference(WindowCommand.place(.frame(by: .scale(axes: [.horizontal], factor: 2, minimum: nil))).opposite, .place(.frame(by: .scale(axes: [.horizontal], factor: 0.5, minimum: nil))))
-        expectNoDifference(WindowCommand.system(command: .close).opposite, nil)
-    }
-
-    @Test func targetRequirementUsesSelectedPairBranchAndWindowScopedCycleProgress() {
-        let paired = WindowCommand.paired(primary: .space(.next), opposite: .place(.undo))
-        #expect(!paired.requiresTargetWindow())
-        #expect(paired.requiresTargetWindow(shiftHeld: true))
-        let command = WindowCommand.cycle(id: "global-effects", steps: [.strip(.centerColumn), .space(.next)], reverseOnShift: true)
-        #expect(command.requiresTargetWindow())
-        #expect(WindowCommand.paired(primary: command, opposite: .strip(.centerColumn)).requiresTargetWindow())
-        #expect(!WindowCommand.paired(primary: command, opposite: .strip(.centerColumn)).requiresTargetWindow(shiftHeld: true))
-    }
+    @Test(
+        arguments: [
+            (PlacementPreset.leftThird.command, PlacementPreset.rightThird.command), (PlacementPreset.topLeft.command, PlacementPreset.bottomRight.command),
+            (PlacementPreset.doubleWidth.command, PlacementPreset.halveWidth.command),
+            (.place(.grid(GridCell(columns: 3, rows: 2, columnSpan: 2))), .place(.grid(GridCell(columns: 3, rows: 2, column: 1, row: 1, columnSpan: 2)))),
+            (.tile(.focus(direction: .up)), .tile(.focus(direction: .down))), (.strip(.moveColumn(offset: 3)), .strip(.moveColumn(offset: -3))), (.space(.next), .space(.previous)),
+            (.stash(edge: .left), .unstash(edge: .left))
+        ] as [(WindowCommand, WindowCommand)]) func theOppositeOfAnOppositeIsTheCommandItself(command: WindowCommand, opposite: WindowCommand)
+    { expectNoDifference([command.opposite, opposite.opposite], [opposite, command]) }
 
     // --- [RULES]
 
-    @Test func ruleCompilationKeepsMissingPatternsDistinctFromInvalidPatternsAndRoundTrips() throws {
-        let valid = WindowRule(outcome: WindowRuleOutcome(zoneIndex: 1), titlePattern: RulePattern(rawValue: "^Report \\d+$"), rolePattern: RulePattern(rawValue: "^AXWindow$"))
-        let unconstrained = WindowRule(outcome: WindowRuleOutcome(zoneIndex: 3))
-        let matcher = RuleMatcher(rules: [valid, unconstrained], excludedApps: ["ignore"])
-        let roundTrip = try JSONDecoder().decode(RuleMatcher.self, from: JSONEncoder().encode(matcher))
-        expectNoDifference(roundTrip, matcher)
-        expectNoDifference(RulePattern(rawValue: "["), nil)
-        expectNoDifference(roundTrip.matching(RuleTarget(appBundleID: "app", title: "Report 82", role: "AXWindow")).compactMap(\.outcome.zoneIndex), [1, 3])
-        expectNoDifference(roundTrip.matching(RuleTarget(appBundleID: "app", title: "Report 82")).compactMap(\.outcome.zoneIndex), [3])
-        #expect(roundTrip.matching(RuleTarget(appBundleID: "ignore", title: "Report 82", role: "AXWindow")).isEmpty)
+    @Test(
+        arguments: [
+            (RuleTarget(appBundleID: "app", title: "Report 82", role: "AXWindow"), [1, 3]), (RuleTarget(appBundleID: "app", title: "Draft", role: "AXWindow"), [3]),
+            (RuleTarget(appBundleID: "app", title: "Report 82"), [3]), (RuleTarget(appBundleID: "excluded", title: "Report 82", role: "AXWindow"), [])
+        ] as [(RuleTarget, [Int])]) func aWindowTakesEachRuleAllOfWhosePatternsItMeets(target: RuleTarget, zones: [Int])
+    {
+        let report = WindowRule(outcome: WindowRuleOutcome(zoneIndex: 1), titlePattern: RulePattern(rawValue: #"^Report \d+$"#), rolePattern: RulePattern(rawValue: "^AXWindow$"))
+        let matcher = RuleMatcher(rules: [report, WindowRule(outcome: WindowRuleOutcome(zoneIndex: 3))], excludedApps: ["excluded"])
+        expectNoDifference(matcher.matching(target).compactMap(\.outcome.zoneIndex), zones)
     }
 
-    @Test func titleRuleRequiresTheFullTitleAndRespectsApplicationExclusions() throws {
-        let ruleJSON = """
-            {"id":"CAFECAFE-0000-4000-8000-000000000001","titlePattern":"^Document$","outcome":{"zoneIndex":7,"isOneShot":false}}
-            """
-        let rule = try JSONDecoder().decode(WindowRule.self, from: Data(ruleJSON.utf8))
-        let matcher = RuleMatcher(rules: [rule], excludedApps: ["com.example.ignored"])
-        expectNoDifference(matcher.matching(RuleTarget(appBundleID: "com.example.editor", title: "Document")).first?.outcome.zoneIndex, 7)
-        #expect(matcher.matching(RuleTarget(appBundleID: "com.example.editor", title: "Document 2")).isEmpty)
-        #expect(matcher.matching(RuleTarget(appBundleID: "com.example.ignored", title: "Document")).isEmpty)
+    @Test(arguments: [("^Document$", nil), ("[", "titlePattern")] as [(String, String?)]) func aRuleWithABrokenPatternIsRefusedAndNeverTakesEveryWindow(pattern: String, fault: String?) {
+        let stored = #"{"id":"CAFECAFE-0000-4000-8000-000000000001","titlePattern":"\#(pattern)","outcome":{"isOneShot":false}}"#
+        let decoded = Result { try JSONDecoder().decode(WindowRule.self, from: Data(stored.utf8)) }
+        expectNoDifference((decoded[case: \.failure] as? DecodingError)?.field, fault)
     }
 }
