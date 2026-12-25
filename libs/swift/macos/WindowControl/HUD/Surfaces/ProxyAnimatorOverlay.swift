@@ -1,6 +1,6 @@
 internal import Algorithms
 internal import AppKit
-internal import AsyncAlgorithms
+internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
 internal import Effects
@@ -101,25 +101,19 @@ struct ProxyAnimationItem: Identifiable, Equatable {
                     }
                 }
             let density = (budget / area).squareRoot()
-            return await withTaskGroup(of: (CGWindowID, (any MTLTexture)?).self) { group in
-                requests.forEach { item in
-                    let bounds = item.proxy.bounds.applying(.quartzToAppKit)
-                    let maximumSide = max(1, Int(exactly: (max(bounds.width, bounds.height) * density).rounded(.down)) ?? 1)
-                    group.addTask {
-                        let texture = await Result { () async throws(WindowServerError) -> (any MTLTexture)? in
-                            let image = try await capture.captureWindow(item.id, region: bounds, options: CaptureOptions(longestSide: maximumSide), catalog: catalog, ownerPID: item.ownerPID)
-                            return image.bounds == bounds ? try await capture.makeTexture(from: image) : nil
-                        }
-                        let matched: (any MTLTexture)? =
-                            switch texture {
-                            case .success(let sample?) where sample.device === device: sample
-                            case .success, .failure: nil
-                            }
-                        return (item.id, matched)
-                    }
+            let samples = await requests.concurrentMap(maxConcurrent: 4) { item async -> (id: CGWindowID, texture: (any MTLTexture)?) in
+                let bounds = item.proxy.bounds.applying(.quartzToAppKit)
+                let maximumSide = max(1, Int(exactly: (max(bounds.width, bounds.height) * density).rounded(.down)) ?? 1)
+                let texture = await Result { () async throws(WindowServerError) -> (any MTLTexture)? in
+                    let image = try await capture.captureWindow(item.id, region: bounds, options: CaptureOptions(longestSide: maximumSide), catalog: catalog, ownerPID: item.ownerPID)
+                    return image.bounds == bounds ? try await capture.makeTexture(from: image) : nil
                 }
-                return await Dictionary(uniqueKeysWithValues: group).compactMapValues(\.self)
+                return switch texture {
+                case .success(let sample?) where sample.device === device: (item.id, sample)
+                case .success, .failure: (item.id, nil)
+                }
             }
+            return Dictionary(uniqueKeysWithValues: samples.compactMap { id, texture in texture.map { texture in (id, texture) } })
         default: return [:]
         }
     }

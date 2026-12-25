@@ -166,8 +166,8 @@ struct WorkspaceNavigationView: View {
                     case let target?: focusedColumn = target
                     case nil: ()
                     }
-                }.onHoverIntent { admitted in hovered = admitted ? peek.id : hovered == peek.id ? nil : hovered }.position(x: hit.midX, y: hit.midY).accessibilityLabel(
-                    "Center off-screen column \(peek.item.index + 1)")
+                }.onHoverIntent { admitted in hovered = admitted ? peek.id : hovered == peek.id ? nil : hovered }.position(x: hit.midX, y: hit.midY).help(peek.item.titles.formatted())
+                    .accessibilityLabel("Center \(peek.item.titles.formatted())")
             }
             ForEach(tabs) { tab in
                 let group = tab.group

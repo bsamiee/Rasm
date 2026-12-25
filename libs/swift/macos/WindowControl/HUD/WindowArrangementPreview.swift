@@ -130,8 +130,8 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
                 ).contentShape([.interaction, .focusEffect], outline)
             case let tier?: tile.surface(tier, in: outline)
             }
-        }.buttonStyle(.plain).onHover { hovering in hoveredID = hovering ? item.id : (hoveredID == item.id ? nil : hoveredID) }.accessibilityLabel(Text(item.title)).accessibilityValue(
-            Text(item.accessibilityDimensionsLabel(within: displayFrame))
-        ).accessibilityAddTraits(isSelected ? .isSelected : [])
+        }.buttonStyle(.plain).onHoverIntent(in: theme.surfaceShape(.control)) { hovering in hoveredID = hovering ? item.id : (hoveredID == item.id ? nil : hoveredID) }.accessibilityLabel(
+            Text(item.title)
+        ).accessibilityValue(Text(item.accessibilityDimensionsLabel(within: displayFrame))).accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

@@ -17,6 +17,12 @@ internal import SwiftUI
 }
 
 @MemberwiseInit(.public) public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
+    public enum Labels: String, CaseIterable, Codable, Sendable {
+        case none
+        case symbols
+        case symbolsAndTitle
+    }
+
     static let minimumSegments: UInt32 = 3
 
     public var size: CGSize = .zero
@@ -34,6 +40,7 @@ internal import SwiftUI
     public var center: RadialMenuSlotDescriptor? = nil
     public var isHidden: Bool = false
     public var lighting: OverlayLighting? = nil
+    public var labels: Labels = Labels.symbolsAndTitle
 
     var clamped: Self {
         var value = self
@@ -59,8 +66,10 @@ internal import SwiftUI
     private var configuration: RadialMenuConfiguration
     private let onTap: @MainActor () -> Void
     private let panel: SurfacePanel<RadialMenuOverlayView?>
-    private var invocation: (state: RadialState, selection: WindowCommand?, metrics: RadialMetrics, canAdvance: Bool, accent: AdaptiveColor?)?
+    private var invocation: (state: RadialState, selection: WindowCommand?, metrics: RadialMetrics, canAdvance: Bool, accent: AdaptiveColor?, commands: [Int: WindowCommand])?
     private var appeared: CFTimeInterval?
+    private var placed: (origin: CGPoint, metrics: RadialMetrics, canAdvance: Bool)?
+    private var label: (selection: WindowCommand?, slot: Int?, title: String, icon: RadialIcon)?
 
     init(
         configuration: RadialMenuConfiguration = RadialMenuConfiguration(), makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
@@ -75,8 +84,8 @@ internal import SwiftUI
         ) { RadialMenuOverlayView?.none }
     }
 
-    func show(_ state: RadialState, selection: WindowCommand?, metrics: RadialMetrics, canAdvance: Bool = false, accent: AdaptiveColor? = nil) {
-        invocation = (state, selection, metrics, canAdvance, accent)
+    func show(_ state: RadialState, selection: WindowCommand?, metrics: RadialMetrics, canAdvance: Bool = false, accent: AdaptiveColor? = nil, commands: [Int: WindowCommand] = [:]) {
+        invocation = (state, selection, metrics, canAdvance, accent, commands)
         refresh()
     }
 
@@ -87,44 +96,53 @@ internal import SwiftUI
 
     func configure(_ configuration: RadialMenuConfiguration) {
         self.configuration = configuration.clamped
+        (placed, label) = (nil, nil)
         refresh()
     }
 
     private func refresh() {
         switch (invocation, configuration.isHidden) {
         case (let invocation?, false):
-            let (state, selection, metrics, canAdvance, accent) = invocation
+            let (state, selection, metrics, canAdvance, accent, commands) = invocation
             let time = appeared ?? CACurrentMediaTime()
             appeared = time
-            let descriptor = selection.flatMap { _ in
-                switch state.currentSlot {
-                case let slot?: configuration.slots[slot]
-                case nil: configuration.center
-                }
-            }
-            let icon =
-                descriptor.flatMap { slot in NSImage(systemSymbolName: slot.systemImage, accessibilityDescription: nil).map { _ in RadialIcon.symbol(slot.systemImage) } } ?? RadialIcon(selection)
-            let title = descriptor?.title ?? selection.map { Self.titles[$0] ?? $0.radialTitle } ?? String(localized: "No Window Action")
-            let origin = state.origin.applying(.quartzToAppKit)
-            let screen = NSScreen.screens.first { $0.frame.contains(origin) }
-            let size = configuration.canvasSize(for: metrics, pixelScale: screen?.backingScaleFactor ?? 1)
-            let diameter = metrics.commitRadius * 2
-            let profile = PanelProfile.hudOverlay(level: .statusBar, glassStyle: .clear, cornerPolicy: .fixed(configuration.cornerRadius), interactive: canAdvance)
-            switch panel.profile {
-            case let current where current == profile: ()
-            default: panel.applyProfile(profile)
-            }
-            panel.setHitRegion { point, bounds in canAdvance && hypot(point.x - bounds.midX, point.y - bounds.midY) <= diameter / 2 }
+            let current = label.flatMap { label in label.selection == selection && label.slot == state.currentSlot ? label : nil } ?? describe(selection, in: state.currentSlot)
+            label = current
+            let slots = configuration.labels == .none ? [:] : commands.filter { slot, _ in slot < state.slotCount }.mapValues { command in RadialIcon(command) }
             panel.updateContent(
                 RadialMenuOverlayView(
-                    state: state, metrics: metrics, selected: selection != nil, title: title, icon: icon, configuration: configuration, appeared: time, accent: accent, actionDiameter: diameter,
-                    onTap: canAdvance ? onTap : nil))
-            panel.show(at: .frame(CGRect(origin: origin, size: .zero).insetBy(dx: -size.width / 2, dy: -size.height / 2)), referenceScreen: screen)
+                    state: state, metrics: metrics, selected: selection != nil, title: current.title, icon: current.icon, slots: slots, configuration: configuration, appeared: time, accent: accent,
+                    actionDiameter: metrics.commitRadius * 2, onTap: canAdvance ? onTap : nil))
+            switch placed {
+            case let placed? where placed == (state.origin, metrics, canAdvance) && panel.isPresented: ()
+            case .some, nil:
+                placed = (state.origin, metrics, canAdvance)
+                place(at: state.origin.applying(.quartzToAppKit), metrics: metrics, canAdvance: canAdvance)
+            }
         case (nil, _), (_, true):
-            appeared = nil
+            (appeared, placed, label) = (nil, nil, nil)
             panel.dismiss(animated: false)
             panel.updateContent(nil)
         }
+    }
+
+    private func describe(_ selection: WindowCommand?, in slot: Int?) -> (selection: WindowCommand?, slot: Int?, title: String, icon: RadialIcon) {
+        let authored = selection.flatMap { _ in slot.map { slot in configuration.slots[slot] } ?? configuration.center }
+        let icon = authored.flatMap { authored in NSImage(systemSymbolName: authored.systemImage, accessibilityDescription: nil).map { _ in RadialIcon.symbol(authored.systemImage) } }
+        let title = authored?.title ?? selection.map { command in Self.titles[command] ?? command.radialTitle } ?? String(localized: "No Window Action")
+        return (selection, slot, title, icon ?? RadialIcon(selection))
+    }
+
+    private func place(at origin: CGPoint, metrics: RadialMetrics, canAdvance: Bool) {
+        let screen = NSScreen.screens.first { screen in screen.frame.contains(origin) }
+        let size = configuration.canvasSize(for: metrics, pixelScale: screen?.backingScaleFactor ?? 1)
+        let profile = PanelProfile.hudOverlay(level: .statusBar, glassStyle: .clear, cornerPolicy: .fixed(configuration.cornerRadius), interactive: canAdvance)
+        switch panel.profile {
+        case let current where current == profile: ()
+        default: panel.applyProfile(profile)
+        }
+        panel.setHitRegion { point, bounds in canAdvance && hypot(point.x - bounds.midX, point.y - bounds.midY) <= metrics.commitRadius }
+        panel.show(at: .frame(CGRect(origin: origin, size: .zero).insetBy(dx: -size.width / 2, dy: -size.height / 2)), referenceScreen: screen)
     }
 }
 
@@ -139,7 +157,7 @@ enum RadialIcon: Equatable {
             case .paired(let primary, _): Self(primary)
             case .place(.maximizeAxis(.horizontal)): .symbol("arrow.left.and.right")
             case .place(.maximizeAxis(.vertical)): .symbol("arrow.up.and.down")
-            case .place(.move), .tileMove, .stripMove, .display, .space: .symbol("arrow.up.and.down.and.arrow.left.and.right")
+            case .place(.move), .tileMove, .stripMove: .symbol("arrow.up.and.down.and.arrow.left.and.right")
             case .undo, .initial: .symbol("arrow.uturn.backward")
             case .zone, .zoneSpan, .zones, .editZones, .tileAll, .tileLayout: .symbol("square.grid.2x2")
             case .switcherOpen, .switcherMove, .switcherAction: .symbol("macwindow.on.rectangle")
@@ -148,9 +166,24 @@ enum RadialIcon: Equatable {
             case .system(.close), .system(.quit): .symbol("xmark")
             case .system(.minimize), .system(.minimizeOthers), .system(.hide): .symbol("minus")
             case .system(.fullscreen): .symbol("arrow.up.left.and.arrow.down.right")
-            case .place, .custom, .cycle, .snapEdge, .tileFocus, .tileSwap, .tilePromote, .tileToggleFloat, .tileBalance, .tileFlatten, .cascadeAll, .stripResize, .stripCenter, .stripToggleTabbed,
-                .stripConsume, .stripExpel, .workspace, nil:
-                .symbol("macwindow")
+            case .display: .symbol("display")
+            case .space: .symbol("rectangle.3.group")
+            case .workspace: .symbol("square.3.layers.3d")
+            case .cycle: .symbol("arrow.triangle.2.circlepath")
+            case .snapEdge: .symbol("rectangle.lefthalf.inset.filled")
+            case .tileFocus: .symbol("scope")
+            case .tileSwap: .symbol("arrow.left.arrow.right")
+            case .tilePromote: .symbol("arrow.up.to.line")
+            case .tileToggleFloat: .symbol("square.on.square")
+            case .tileBalance: .symbol("equal.square")
+            case .tileFlatten: .symbol("rectangle.compress.vertical")
+            case .cascadeAll: .symbol("square.stack")
+            case .stripResize: .symbol("arrow.left.and.right.square")
+            case .stripCenter: .symbol("align.horizontal.center")
+            case .stripToggleTabbed: .symbol("rectangle.stack")
+            case .stripConsume: .symbol("square.and.arrow.down")
+            case .stripExpel: .symbol("square.and.arrow.up")
+            case .place, .custom, nil: .symbol("macwindow")
             }
     }
 }
@@ -164,17 +197,20 @@ struct RadialMenuOverlayView: View {
     let selected: Bool
     let title: String
     let icon: RadialIcon
+    let slots: [Int: RadialIcon]
     let configuration: RadialMenuConfiguration
     let appeared: CFTimeInterval
     let accent: AdaptiveColor?
     let actionDiameter: CGFloat
     let onTap: (@MainActor () -> Void)?
 
+    @State private var hasEntered = false
+
     var body: some View {
         let spatial = motionPolicy.permitsMotion
         let spring = theme.motion.snappy
         ZStack {
-            HUDMetalCanvas(cadence: spatial ? .display : .demand, accent: accent) { viewport, context, budget in
+            HUDMetalCanvas(cadence: spatial && (!hasEntered || configuration.rippleAmplitude > 0) ? .display : .demand, accent: accent) { viewport, context, budget in
                 let elapsed = context.frameTiming.map { max(0, $0.presentationTimestamp - appeared) } ?? context.time
                 let entry: Float? = (spatial && !budget.isPaused ? spring : nil).map { spring in
                     let progress: Double = spring.value(target: 1, time: elapsed)
@@ -182,37 +218,56 @@ struct RadialMenuOverlayView: View {
                 }
                 return [.radialMenu(state.uniforms(metrics: metrics, selected: selected, configuration: configuration, viewport: viewport, context: context, entry: entry))]
             }.allowsHitTesting(false).accessibilityHidden(true)
+            ring.allowsHitTesting(false).accessibilityHidden(true)
             switch onTap {
             case let advance?:
                 Button(action: advance) { glyph.frame(width: actionDiameter, height: actionDiameter).contentShape(Circle()) }.buttonStyle(.plain).accessibilityLabel(Text("Advance Window Action"))
                     .accessibilityValue(Text(title))
             case nil: glyph.accessibilityLabel(Text(title)).allowsHitTesting(false)
             }
+        }.task(id: appeared) {
+            do {
+                try await Task.sleep(for: .seconds(spring.settlingDuration))
+                hasEntered = true
+            } catch {}
         }
     }
 
-    @ViewBuilder private var glyph: some View {
-        let scale = min(theme.spacing.xl, metrics.outerRadius * 2)
-        let ratio = configuration.glyphScaleRatio
-        let centered = selected && state.currentSlot == nil
-        Group {
-            switch icon {
-            case .symbol(let name):
-                Image(systemName: name).font(.system(size: scale * ratio, weight: .semibold)).contentTransition(.symbolEffect(.replace)).symbolEffect(
-                    .drawOn, isActive: centered && motionPolicy.permitsMotion
-                ).accessibilityLabel(Text(title))
-            case .region(let region):
-                Canvas { context, size in
-                    let stroke = theme.spacing.xxs / 2
-                    let bounds = CGRect(origin: .zero, size: size).insetBy(dx: stroke, dy: stroke)
-                    let outline = Path(roundedRect: bounds, cornerRadius: theme.radii.control / 2)
-                    let rect = CGRect(
-                        x: bounds.minX + region.minX * bounds.width, y: bounds.minY + region.minY * bounds.height, width: region.width * bounds.width, height: region.height * bounds.height)
-                    context.fill(Path { $0.addRect(rect.intersection(bounds)) }, with: .foreground)
-                    context.stroke(outline, with: .foreground, lineWidth: stroke)
-                }.frame(width: scale, height: scale * ratio)
+    private var ring: some View {
+        let radius: CGFloat = CGFloat(metrics.outerRadius) - configuration.thickness / 2
+        return ZStack {
+            ForEach(slots.keys.sorted(), id: \.self) { slot in
+                let angle = metrics.sector(at: slot, count: state.slotCount).angle * (.pi / 180)
+                slots[slot].map { icon in symbol(icon, side: configuration.thickness * configuration.glyphScaleRatio) }?.foregroundStyle(
+                    selected && state.currentSlot == slot ? theme.colors.primary : theme.colors.secondary
+                ).offset(x: sin(angle) * radius, y: -cos(angle) * radius)
             }
-        }.foregroundStyle(theme.colors.primary)
+            selected && configuration.labels == .symbolsAndTitle
+                ? Text(title).font(theme.typography.caption.weight(.medium)).foregroundStyle(theme.colors.primary).lineLimit(1).minimumScaleFactor(0.7).frame(
+                    maxWidth: 2 * radius - configuration.thickness
+                ).offset(y: actionDiameter / 2 + theme.spacing.xs) : nil
+        }
+    }
+
+    private var glyph: some View {
+        let side = min(theme.spacing.xl, metrics.outerRadius * 2)
+        let isCentered = selected && state.currentSlot == nil
+        return symbol(icon, side: side).contentTransition(.symbolEffect(.replace)).symbolEffect(.drawOn, isActive: isCentered && motionPolicy.permitsMotion).foregroundStyle(theme.colors.primary)
+            .accessibilityLabel(Text(title))
+    }
+
+    @ViewBuilder private func symbol(_ icon: RadialIcon, side: CGFloat) -> some View {
+        switch icon {
+        case .symbol(let name): Image(systemName: name).font(.system(size: side * configuration.glyphScaleRatio, weight: .semibold))
+        case .region(let region):
+            Canvas { context, size in
+                let stroke = theme.spacing.xxs / 2
+                let bounds = CGRect(origin: .zero, size: size).insetBy(dx: stroke, dy: stroke)
+                let outline = Path(roundedRect: bounds, cornerRadius: theme.radii.control / 2)
+                context.fill(Path { path in path.addRect(region.denormalized(in: bounds).intersection(bounds)) }, with: .foreground)
+                context.stroke(outline, with: .foreground, lineWidth: stroke)
+            }.frame(width: side, height: side * configuration.glyphScaleRatio)
+        }
     }
 }
 

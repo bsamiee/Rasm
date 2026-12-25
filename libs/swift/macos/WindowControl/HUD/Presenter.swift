@@ -148,6 +148,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case (false, false): ()
         default: managedPanels.allObjects.forEach { $0.refreshGlass() }
         }
+        HUDPipelineRegistry.shared.prepare(next.shaders)
         switch previous.radial {
         case let prior where prior == next.radial: ()
         default: radial.configure(next.radial)
@@ -240,7 +241,8 @@ final class ActiveGlassPanel: GlassVariantPanel {
 
     private func present(_ panel: DesktopOverlays.Panel?, policy: DesktopPolicy, on connection: ServerConnection, accent: AdaptiveColor?) {
         switch panel {
-        case .radial(let state, let selection, let canAdvance): radial.show(state, selection: selection, metrics: policy.radialMetrics, canAdvance: canAdvance, accent: accent)
+        case .radial(let state, let selection, let canAdvance):
+            radial.show(state, selection: selection, metrics: policy.radialMetrics, canAdvance: canAdvance, accent: accent, commands: policy.radialSlotCommands)
         case .switcher(let state): present(state, policy: policy, on: connection)
         case .zoneEditor(let edit):
             let editor = EditorPanel(source: ZoneEditorModel(layout: edit.layout, referenceSize: edit.displayBounds.size), title: "Apply") { [send] edited in

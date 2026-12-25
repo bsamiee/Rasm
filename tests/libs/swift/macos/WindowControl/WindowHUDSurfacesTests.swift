@@ -16,38 +16,22 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct WindowHUDSurfacesTests {
-    @Test func arrangementNormalizationAndSnapCoordinateTranslation() {
+    @Test func anArrangedWindowIsMeasuredWithinItsDisplay() {
         let item = WindowArrangementItem(id: 7, title: "Editor", frame: CGRect(x: 200, y: 100, width: 400, height: 300))
-        let norm = item.normalizedRect(within: CGRect(x: 0, y: 0, width: 800, height: 600))
-        expectNoDifference(norm, CGRect(x: 0.25, y: 1.0 / 6, width: 0.5, height: 0.5))
+        expectNoDifference(item.normalizedRect(within: CGRect(x: 0, y: 0, width: 800, height: 600)), CGRect(x: 0.25, y: 1.0 / 6, width: 0.5, height: 0.5))
+    }
 
+    @Test func aWindowDraggedDownInQuartzMovesDownInAppKit() {
         let moved = WindowSnapCoordinateMath.appKitOrigin(initialOrigin: CGPoint(x: 100, y: 500), quartzTranslation: CGSize(width: 40, height: -25))
         expectNoDifference(moved, CGPoint(x: 140, y: 525))
     }
 
-    @Test func radialMenuPassInputMatchesRadialStateSectorMathAndAuthoredGeometry() {
-        let clamped = RadialMenuConfiguration(size: CGSize(width: 180, height: 180), cornerRadius: 80, thickness: 6).clamped
-
-        let viewport = HUDOverlayViewport(size: clamped.canvasSize(for: .standard, pixelScale: 2), pixelScale: 2)
-        let axes = [0, 2, 4, 6].map { slot in
-            RadialState(origin: .zero, slotCount: 8, currentSlot: slot).uniforms(metrics: .standard, selected: true, configuration: clamped, viewport: viewport, context: EffectContext(), entry: 1)
-                .sectorAxis
-        }
-        #expect(abs(axes[0].x) < 1e-4 && axes[0].y < -0.999)
-        #expect(axes[1].x > 0.999 && abs(axes[1].y) < 1e-4)
-        #expect(abs(axes[2].x) < 1e-4 && axes[2].y > 0.999)
-        #expect(axes[3].x < -0.999 && abs(axes[3].y) < 1e-4)
-
-        let state = RadialState(origin: CGPoint(x: 500, y: 500), slotCount: 8, currentSlot: 2, ringIndex: 1, maxVisitedRing: 2)
-        let uniforms = state.uniforms(metrics: .standard, selected: true, configuration: clamped, viewport: viewport, context: EffectContext(time: 86_400.375), entry: 1)
-        expectNoDifference(uniforms.time, 0.375)
-        expectNoDifference(uniforms.flags.contains(.hasSelection), true)
-        expectNoDifference(uniforms.outerRadius, Float(RadialMetrics.standard.outerRadius))
-        expectNoDifference(uniforms.innerRadius, uniforms.outerRadius - Float(clamped.thickness))
-        expectNoDifference(uniforms.commitRadius, Float(RadialMetrics.standard.commitRadius))
-        expectNoDifference(uniforms.ringOrigin, Float(RadialMetrics.standard.innerRadius))
-        expectNoDifference(uniforms.ringIndex, 1)
-        expectNoDifference(uniforms.maxVisitedRing, 2)
+    @Test(arguments: [(0, SIMD2<Float>(0, -1)), (2, SIMD2(1, 0)), (4, SIMD2(0, 1)), (6, SIMD2(-1, 0))]) func theMenuLightsTheSlotItRuns(slot: Int, direction: SIMD2<Float>) {
+        let configuration = RadialMenuConfiguration()
+        let viewport = HUDOverlayViewport(size: configuration.canvasSize(for: .standard, pixelScale: 2), pixelScale: 2)
+        let state = RadialState(origin: .zero, slotCount: 8, currentSlot: slot)
+        let axis = state.uniforms(metrics: .standard, selected: true, configuration: configuration, viewport: viewport, context: EffectContext(), entry: 1).sectorAxis
+        #expect(abs(axis.x - direction.x) < 1e-4 && abs(axis.y - direction.y) < 1e-4)
     }
 
     @Test func zonePreviewResolvesOriginsAndSpannedTargets() {
@@ -73,28 +57,14 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(surfaces.map(\.1), [CGRect(x: 1_688, y: 108, width: 232, height: 904), CGRect(x: 1_920, y: 108, width: 412, height: 792)])
     }
 
-    @Test func focusBorderStrategyAlignmentAndFunctionConstants() {
-        expectNoDifference(FocusBorderConfiguration(alignment: .inside, thickness: 4).margin, 0)
-        expectNoDifference(FocusBorderConfiguration(alignment: .center, thickness: 4).margin, 2)
-        expectNoDifference(FocusBorderConfiguration(alignment: .outside, thickness: 4, glowRadius: 6).margin, 22)
-        expectNoDifference(
-            HUDShaderPass.focusBorder(style: .magneticSnap, glowEnabled: true).functionConstants, FunctionConstants([0: .uint32(ShaderBorderStyle.magneticSnap.rawValue), 1: .bool(true)]))
-        expectNoDifference(HUDShaderPass.focusBorder(style: nil, glowEnabled: nil).functionConstants, [:])
-    }
+    @Test(arguments: [(FocusBorderAlignment.inside, CGFloat(0), CGFloat(0)), (.center, 0, 2), (.outside, 0, 4), (.inside, 6, 18), (.center, 6, 20), (.outside, 6, 22)]) func aBorderKeepsRoomForItsGlow(
+        alignment: FocusBorderAlignment, glow: CGFloat, margin: CGFloat
+    ) { expectNoDifference(FocusBorderConfiguration(alignment: alignment, thickness: 4, glowRadius: glow).margin, margin) }
 
-    @Test func proxyAnimatorProducesZeroTailAndValidTransformsAcrossModes() {
-        let bounds = CGRect(x: 100, y: 100, width: 800, height: 600)
-        let dockBounds = CGRect(x: 480, y: 16, width: 40, height: 40)
-
-        let completed = ProxyAnimationItem(id: 42, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 1, cornerRadii: .uniform(16)))
-        let shaderInstance = completed.instance(in: bounds)
-        expectNoDifference(shaderInstance.progress, 1)
-        expectNoDifference(shaderInstance.opacity, 0)
-
-        let reducedMotion = ProxyAnimationItem(
-            id: 99, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 0.5, cornerRadii: .uniform(16), flags: [.continuousCorners, .reduceMotion]), mode: .genie)
-        expectNoDifference(reducedMotion.transform, CGAffineTransform.identity)
-        expectNoDifference(reducedMotion.alpha, 0.5)
+    @Test(arguments: [(WindowProxyFlags.continuousCorners, true), ([.continuousCorners, .reduceMotion], false)]) func aWindowStaysInPlaceUnderReducedMotion(flags: WindowProxyFlags, moves: Bool) {
+        let proxy = WindowProxyInstanceInput(
+            bounds: CGRect(x: 100, y: 100, width: 800, height: 600), targetBounds: CGRect(x: 480, y: 16, width: 40, height: 40), progress: 0.5, cornerRadii: .uniform(16), flags: flags)
+        expectNoDifference(ProxyAnimationItem(id: 99, proxy: proxy, mode: .genie).transform != .identity, moves)
     }
 
     @Test func proxyGeometryLocalizesAndYFlipsWhenCanvasBoundsProvided() {

@@ -1,3 +1,4 @@
+internal import Effects
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Observation
@@ -54,6 +55,10 @@ internal import Rendering
         }
     }
 
+    func prepare(_ shaders: [HUDShaderPass], pixelFormat: MTLPixelFormat = MetalSurfaceConfiguration().pixels.drawablePixelFormat) {
+        MTLCreateSystemDefaultDevice().map { device in shaders.forEach { shader in _ = entry(for: shader, pixelFormat: pixelFormat, device: device) } }
+    }
+
     private func compile(_ key: Key, device: any MTLDevice, failedAttempts: Int) -> Entry {
         let policy = retryPolicy
         let entry = Entry.compiling(
@@ -96,6 +101,15 @@ internal import Rendering
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension WindowSettings.Overlays {
+    var shaders: [HUDShaderPass] {
+        let menu: [HUDShaderPass] = radial.isHidden ? [] : [.radialMenu]
+        let preview: [HUDShaderPass] = zones.visibility == .hidden ? [] : [.zoneQuad(appearance: zones.appearance), .zoneField(appearance: zones.appearance)]
+        let border: [HUDShaderPass] = focusBorder.fitsLayer ? [] : [.focusBorder(style: focusBorder.style, glowEnabled: focusBorder.halo > 0)]
+        return menu + preview + border
+    }
+}
 
 extension RenderingError {
     fileprivate var isRetryableHUDCompilationFailure: Bool {

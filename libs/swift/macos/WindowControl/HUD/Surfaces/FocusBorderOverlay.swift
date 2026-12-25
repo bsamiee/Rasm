@@ -101,6 +101,8 @@ internal import os
         return railSpan > 0 && railWidth > 0 ? requested : []
     }
 
+    var fitsLayer: Bool { prefersLayer && style == .solid && halo == 0 && rails.isEmpty }
+
     fileprivate var transition: SurfaceTransitionConfiguration { SurfaceTransitionConfiguration(openDuration: fadeDuration, closeDuration: fadeDuration, closedScale: 1, curve: .easeInOut) }
 
     fileprivate func resolved(for window: WindowSnapshot) -> Self {
@@ -188,7 +190,7 @@ internal import os
             let scale = screen?.backingScaleFactor ?? 1
             let tint = configuration.primaryColor ?? accent ?? PerceptualColor(cgColor: NSColor.controlAccentColor.cgColor)
             let level = connection?.window(id: window.id.rawValue, reading: [])?.level
-            let drawsAsLayer = configuration.prefersLayer && capabilities.contains(.layerContext) && configuration.style == .solid && configuration.halo == 0 && configuration.rails.isEmpty
+            let drawsAsLayer = configuration.fitsLayer && capabilities.contains(.layerContext)
             let previous = surfaceDisplay == window.displayID ? surface : nil
             surface = drawsAsLayer ? claimSurface(previous, covering: outline, scale: scale, on: connection) : nil
             surfaceDisplay = surface == nil ? nil : window.displayID

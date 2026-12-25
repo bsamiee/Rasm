@@ -150,8 +150,14 @@ struct ZonePreviewEntrance {
     }
 
     func present(_ snapshot: ZonePreviewSnapshot, cursor: CGPoint?, accent: AdaptiveColor? = nil) {
-        preview = (snapshot, cursor, accent)
-        refresh()
+        var next = snapshot
+        next.cursor = snapshot.guide == nil ? nil : cursor
+        switch preview {
+        case let current? where current.snapshot == next && current.accent == accent: ()
+        case .some, nil:
+            preview = (next, cursor, accent)
+            refresh()
+        }
     }
 
     private func refresh() {

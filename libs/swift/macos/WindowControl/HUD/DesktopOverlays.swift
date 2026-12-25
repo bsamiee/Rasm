@@ -57,6 +57,7 @@ struct StripEdgePeek: Hashable, Sendable {
     let column: UUID
     let index: Int
     let edge: DisplayDirection
+    var titles: [String] = []
 }
 
 struct WorkspaceNavigation: Equatable, Sendable {
@@ -85,7 +86,15 @@ struct WorkspaceNavigation: Equatable, Sendable {
             workspaces = desktop.workspaceKeys.filter { $0.surface == key.surface }.sorted { lhs, rhs in lhs.slot < rhs.slot }
             display = shown.display
             let settings = desktop.settings.overlays.navigation
-            peeks = settings.peekSize > 0 && settings.marginRatio < 0.5 ? shown.strip?.edgePeeks(parked: shown.offscreen) ?? [] : []
+            peeks =
+                settings.peekSize > 0 && settings.marginRatio < 0.5
+                ? shown.strip.map { strip in
+                    strip.edgePeeks(parked: shown.offscreen).map { peek in
+                        var named = peek
+                        named.titles = strip.columns[peek.index].members.compactMap { id in desktop.windows[id] }.map { window in window.title.isEmpty ? window.appName : window.title }
+                        return named
+                    }
+                } ?? [] : []
             let order = shown.strip?.columns.flatMap(\.members) ?? shown.tree?.windowIDs ?? []
             let tiled = Dictionary(grouping: order) { shown.backgroundTabs[$0] ?? $0 }.compactMap { owner, ids -> Tabs? in
                 let members = ids.compactMap { desktop.windows[$0] }
