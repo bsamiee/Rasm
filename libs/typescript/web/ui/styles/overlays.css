@@ -242,6 +242,7 @@
     :is([part~='Popover-popup'], [part~='PreviewCard-popup']) {
         display: grid;
         gap: var(--space-2xs);
+        inline-size: max-content;
         max-inline-size: min(var(--available-width, 100dvi), var(--measure));
         max-block-size: calc(var(--available-height, 100dvb) - 2 * var(--space-3xs));
         padding: var(--space-s);

@@ -1,12 +1,21 @@
-import type { Format } from '@rasm/intl/format';
+import { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
+import { NumericScale } from '@rasm/web-interaction/scrubbing/numeric-scale';
 import { UndoHistory } from '@rasm/web-interaction/undo-history';
 import { Array, Cause, Effect, Equal, Function, Option, Record, Result, Schema, Stream } from 'effect';
 import { Command, Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
+import { RotateCcw } from 'lucide';
 import { ThemeDocument } from '#/appearance/theme-document';
 import { decorate } from '#/decorate';
+import { Icon } from '#/display/icon';
+import { InputColor } from '#/input/color';
+import { InputCombobox } from '#/input/combobox';
+import { InputSelect } from '#/input/select';
+import { InputSlider } from '#/input/slider';
+import { InputText } from '#/input/text';
 import { LocaleProvider } from '#/localization';
+import { OverlayPopover } from '#/overlays/popover';
 import { Theme } from '#/theme';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -102,6 +111,8 @@ const colors = { accent: ['color', 'tones', 'accent'], light: ['color', 'canvas'
 
 const corners = { control: ['radius', 'control'], popup: ['radius', 'popup'], surface: ['radius', 'surface'] } as const;
 
+const cornerScale = NumericScale.make({ minimum: 0, maximum: 2, step: 0.0625 });
+
 const fonts = { body: ['fonts', 'body', 'families'], heading: ['fonts', 'heading', 'families'], code: ['fonts', 'code', 'families'] } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -114,7 +125,6 @@ const Families = Schema.Array(Schema.String);
 
 const Message = UiSchema.TaggedEnum({
     Edited: { path: Schema.Array(Schema.String), value: Schema.optionalKey(Schema.Json) },
-    FamiliesTyped: { field: Schema.String, text: Schema.String },
     Renamed: { name: Schema.String },
     ParentSelected: { parent: Schema.String },
     EditCommitted: {},
@@ -205,22 +215,21 @@ const resolveTheme = (documents: readonly ThemeDocument[], id: string, site: Sch
 const ThemeEditor = Html.component({
     name: 'ThemeEditor',
     props: Schema.Struct({ value: ThemeDocument, documents: Schema.Array(ThemeDocument), site: Schema.optionalKey(Schema.JsonObject), fonts: Schema.optionalKey(Schema.Array(Schema.String)) }),
-    model: Schema.Struct({ history: UndoHistory.of(ThemeDocument), typed: Schema.Option(Schema.Struct({ field: Schema.String, text: Schema.String })), missing: Families, suggestedFonts: Families, listing: Schema.Literals(['unavailable', 'offered', 'listed', 'refused']) }),
+    model: Schema.Struct({ history: UndoHistory.of(ThemeDocument), missing: Families, suggestedFonts: Families, listing: Schema.Literals(['unavailable', 'offered', 'listed', 'refused']) }),
     message: Message,
     events: Events,
     reads: { locale: { provider: LocaleProvider, optional: true } },
     slots: ['preview'],
 }).make({
-    init: ({ props }) => ({ history: UndoHistory.start(props.value), typed: Option.none(), missing: [], suggestedFonts: [], listing: 'unavailable' }),
+    init: ({ props }) => ({ history: UndoHistory.start(props.value), missing: [], suggestedFonts: [], listing: 'unavailable' }),
     update: {
-        Edited: ($, { path, value }) => $.evolve({ typed: Option.none(), history: (history) => UndoHistory.commit(history, ThemeDocument.make({ ...history.present, rules: setRule(history.present.rules, path, value) }), { step: { kind: path.join('.'), time: 0 } }) }),
-        FamiliesTyped: ($, { field, text }) => $.evolve({ typed: Option.some({ field, text }) }),
+        Edited: ($, { path, value }) => $.evolve({ history: (history) => UndoHistory.commit(history, ThemeDocument.make({ ...history.present, rules: setRule(history.present.rules, path, value) }), { step: { kind: path.join('.'), time: 0 } }) }),
         Renamed: ($, { name }) => (name.trim() === '' ? $.model : $.evolve({ history: (history) => UndoHistory.commit(history, ThemeDocument.make({ ...history.present, name }), { step: { kind: 'name', time: 0 } }) })),
         ParentSelected: ($, { parent }) => {
             const { parent: _, ...document } = $.model.history.present;
             return $.evolve({ history: (history) => UndoHistory.commit(history, ThemeDocument.make({ ...document, ...(parent !== '' && { parent }) })) });
         },
-        EditCommitted: ($) => $.evolve({ typed: Option.none(), history: (history) => UndoHistory.replace(history, history.present) }),
+        EditCommitted: ($) => $.evolve({ history: (history) => UndoHistory.replace(history, history.present) }),
         Undone: ($) => $.evolve({ history: (history) => UndoHistory.undo(history) }),
         Redone: ($) => $.evolve({ history: (history) => UndoHistory.redo(history) }),
         Discarded: ($) => $.evolve({ history: (history) => UndoHistory.commit(history, $.props.value) }),
@@ -230,102 +239,78 @@ const ThemeEditor = Html.component({
         FontsListed: ($, { families }) => $.evolve({ suggestedFonts: families, listing: 'listed' }),
         FontsRefused: ($) => $.evolve({ listing: 'refused' }),
     },
-    view: (h, { history: { past, present, future }, typed, missing, suggestedFonts, listing }) => {
+    view: (h, { history: { past, present, future }, missing, suggestedFonts, listing }) => {
         const { value, site = {}, fonts: offered = [] } = h.props;
         const text = texts(h.reads.locale);
         const documents = [...h.props.documents.filter(({ id }) => id !== present.id), present];
         const theme = resolveTheme(documents, present.id, site);
-        const field = (path: readonly string[], label: string, renderControl: (id: string) => View.Input<typeof Message.Type>) => {
-            const id = h.id('field', path.join('-'));
-            return decorate(h.div.key(id), 'stack', { axis: 'inline' }).children(
-                h.label.attr('for', id).children(label),
-                decorate(h.div, 'inputGroup').children(renderControl(id)),
-                Option.isNone(getRule(present.rules, path)) ? undefined : decorate(h.button.attrs({ type: 'button', 'aria-label': text.reset({ field: label }) }).on('click', Message.Edited({ path })), 'button', { size: 's', variant: 'ghost', shape: 'square' }).children('↺'),
-            );
-        };
+        const format = Format.of(h.reads.locale ?? text.locale);
+        const resolved = Option.getOrUndefined(theme);
+        const describeField = (path: readonly string[], label: string) => ({
+            key: path.join('-'),
+            label,
+            trailing: Option.isNone(getRule(present.rules, path)) ? undefined : decorate(h.button.attrs({ type: 'button', 'aria-label': text.reset({ field: label }) }).on('click', Message.Edited({ path })), 'button', { size: 's', variant: 'ghost', shape: 'square' }).children(Icon(h, RotateCcw)),
+        });
         const group = <const Rows extends View.Children<typeof Message.Type, never>>(legend: string, rows: Rows) => decorate(h.fieldset.key(legend), 'stack').children(h.legend(legend), rows);
-        const fieldValues = Option.map(theme, ({ color, radius, fonts: { body, heading, code } }) => ({
-            accent: color.tones.accent.toHex(),
-            light: color.canvas.light.toHex(),
-            dark: color.canvas.dark.toHex(),
-            ...radius,
-            body: body.families.join(', '),
-            heading: heading.families.join(', '),
-            code: code.families.join(', '),
-        }));
-        const formatValue = (key: 'accent' | 'light' | 'dark' | 'control' | 'popup' | 'surface' | 'body' | 'heading' | 'code') => Option.match(fieldValues, { onNone: () => '', onSome: (values) => `${values[key]}` });
-        const list = h.id('fonts');
+        const colorValues = { accent: resolved?.color.tones.accent, light: resolved?.color.canvas.light, dark: resolved?.color.canvas.dark };
         return decorate(h.form, 'stack')
             .on('submit', Message.SaveRequested(), { preventDefault: true })
             .children(
-                group(text.name, [
-                    decorate(h.div.key('name'), 'inputGroup').children(
-                        h.input
-                            .attrs({ required: '', 'aria-label': text.name })
-                            .value(present.name)
-                            .on('input', ({ value: name }) => Message.Renamed({ name }))
-                            .on('change', Message.EditCommitted()),
-                    ),
-                    decorate(h.div.key('parent'), 'stack', { axis: 'inline' }).children(
-                        h.label.attr('for', h.id('parent')).children(text.parent),
-                        h.select
-                            .attr('id', h.id('parent'))
-                            .value(present.parent ?? '')
-                            .on('change', ({ value: parent }) => Message.ParentSelected({ parent }))
-                            .children(
-                                h.option.key('').attr('value', '').children(text.site),
-                                ThemeDocument.parentsFor(documents, present).map(({ id, name }) => h.option.key(id).attr('value', id).children(name)),
-                            ),
-                    ),
-                ]),
+                InputText(h, { key: 'name', label: text.name, required: true, value: present.name, onUpdate: (name) => Message.Renamed({ name }), onCommit: () => Message.EditCommitted() }),
+                InputSelect(h, {
+                    key: 'parent',
+                    label: text.parent,
+                    placeholder: text.site,
+                    value: present.parent ?? null,
+                    options: ThemeDocument.parentsFor(documents, present).map(({ id, name }) => ({ value: id, label: name })),
+                    onCommit: (parent) => Message.ParentSelected({ parent }),
+                    onClear: Message.ParentSelected({ parent: '' }),
+                }),
                 group(
                     text.colors,
-                    Record.collect(colors, (key, path) =>
-                        field(path, text[key], (id) =>
-                            h.input
-                                .attrs({ id, type: 'color' })
-                                .value(formatValue(key))
-                                .on('input', ({ value: color }) => Message.Edited({ path, value: color }))
-                                .on('change', Message.EditCommitted()),
-                        ),
-                    ),
+                    Record.collect(colors, (key, path) => {
+                        const { trailing, ...field } = describeField(path, text[key]);
+                        const color = colorValues[key] ?? null;
+                        const swatch = h.span.attrs({ part: 'swatch', 'aria-hidden': 'true' }).style({ '--swatch': color?.toCss() });
+                        return decorate(h.div.key(field.key), 'stack', { axis: 'inline' }).children(
+                            OverlayPopover(h, {
+                                key: field.key,
+                                title: field.label,
+                                trigger: decorate(h.button.attr('type', 'button'), 'button').children(swatch, field.label),
+                                children: () => InputColor(h, { ...field, labelHidden: true, gamuts: ['P3', 'sRGB'], value: color, onUpdate: (next) => Message.Edited({ path, value: next.toCss() }), onCommit: () => Message.EditCommitted() }),
+                            }),
+                            trailing,
+                        );
+                    }),
                 ),
                 group(
                     text.corners,
                     Record.collect(corners, (key, path) =>
-                        field(path, text[key], (id) =>
-                            h.input
-                                .attrs({ id, type: 'range', min: '0', max: '2', step: '0.0625' })
-                                .value(formatValue(key))
-                                .on('input', ({ value: length }) => Message.Edited({ path, value: Number(length) }))
-                                .on('change', Message.EditCommitted()),
-                        ),
+                        InputSlider(h, {
+                            ...describeField(path, text[key]),
+                            scale: cornerScale,
+                            format: (length) => `${format.number(length, { maximumFractionDigits: 4 })} rem`,
+                            value: resolved?.radius[key] ?? null,
+                            onUpdate: (length) => Message.Edited({ path, value: length }),
+                            onCommit: () => Message.EditCommitted(),
+                        }),
                     ),
                 ),
                 group(text.fonts, [
-                    ...Record.collect(fonts, (key, path) =>
-                        field(path, text[key], (id) =>
-                            h.input
-                                .attrs({ id, list, ...(missing.length > 0 && { 'aria-describedby': h.id('missing') }) })
-                                .value(
-                                    typed.pipe(
-                                        Option.filter((entry) => entry.field === key),
-                                        Option.match({ onNone: () => formatValue(key), onSome: (entry) => entry.text }),
-                                    ),
-                                )
-                                .on('input', ({ value: entered }) => Message.FamiliesTyped({ field: key, text: entered }))
-                                .on('blur', Message.EditCommitted())
-                                .on('change', ({ value: entered }) => {
-                                    const families = entered
-                                        .split(',')
-                                        .map((family) => family.trim())
-                                        .filter((family) => family !== '');
-                                    return Message.Edited({ path, ...(families.length > 0 && { value: families }) });
-                                }),
-                        ),
-                    ),
-                    h.div.key('installed').children(h.datalist.attr('id', list).children(Array.union(offered, suggestedFonts).map((family) => h.option.key(family).attr('value', family)))),
-                    missing.length > 0 ? h.p.key('missing').attr('id', h.id('missing')).children(text.missing(missing)) : undefined,
+                    ...Record.collect(fonts, (key, path) => {
+                        const families = resolved?.fonts[key].families ?? [];
+                        const missingFamilies = families.filter((family) => missing.includes(family));
+                        const editFamilies = (next: readonly string[]) => Message.Edited({ path, ...(next.length > 0 && { value: next }) });
+                        return InputCombobox(h, {
+                            ...describeField(path, text[key]),
+                            multiple: true,
+                            value: families,
+                            options: Array.dedupe([...offered, ...suggestedFonts, ...families, ...Theme.genericFamilies]).map((family) => ({ value: family, label: family })),
+                            warnings: missingFamilies.length === 0 ? [] : [text.missing(missingFamilies)],
+                            creatable: (family) => editFamilies([...families, family.trim()]),
+                            onCommit: editFamilies,
+                        });
+                    }),
                     listing === 'offered' ? decorate(h.button.key('list').attr('type', 'button').on('click', Message.FontsRequested()), 'button', { variant: 'ghost' }).children(text.listFonts) : undefined,
                     listing === 'refused' ? h.p.key('refused').attr('role', 'status').children(text.fontsRefused) : undefined,
                 ]),

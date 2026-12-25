@@ -582,6 +582,8 @@
 
     :is([part~='InputColor-editor'], [part~='InputGradient-editor']) { display: grid; gap: var(--space-2xs); min-inline-size: 0; }
 
+    [part~='popup'] :is([part~='InputColor-editor'], [part~='InputGradient-editor']) { inline-size: 18rem; max-inline-size: 100%; }
+
     [part~='InputColor-gamutEdge'] { mix-blend-mode: difference; stroke: var(--color-canvas); stroke-width: 1px; }
 
     [part~='InputColor-editor'] [part~='InputXyPad-handle'] { outline: var(--border-width) solid var(--color-neutral-text); background: var(--swatch, transparent); border-color: var(--color-canvas); }
@@ -610,6 +612,8 @@
 
         &[aria-pressed='true'] { outline: var(--focus-ring) solid var(--color-accent-fill); outline-offset: var(--border-width); }
     }
+
+    [part~='button'] > [part~='swatch'] { inline-size: 1.25em; block-size: 1.25em; }
 
     /* --- [GRADIENT] */
 
