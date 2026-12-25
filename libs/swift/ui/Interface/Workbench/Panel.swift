@@ -10,15 +10,17 @@ public struct PanelSize: Equatable, Sendable {
     let minimum: CGFloat
     let maximum: CGFloat
     let isCollapsible: Bool
+    let collapsesWithWindow: Bool?
     let holdingPriority: Float?
 
-    public static func range(_ range: ClosedRange<CGFloat>, isCollapsible: Bool = false, keepsWidth: Bool = false, holdingPriority: Float? = nil) -> Self {
+    public static func range(_ range: ClosedRange<CGFloat>, isCollapsible: Bool = false, collapsesWithWindow: Bool? = nil, keepsWidth: Bool = false, holdingPriority: Float? = nil) -> Self {
         let priority =
             holdingPriority.flatMap { priority in priority.isFinite ? min(max(1, priority), NSLayoutConstraint.Priority.required.rawValue) : nil }
             ?? (keepsWidth ? Self.keepsWidthHoldingPriority : nil)
         return Self(
             minimum: range.lowerBound.isFinite ? max(0, range.lowerBound) : NSSplitViewItem.unspecifiedDimension,
-            maximum: range.upperBound.isFinite ? max(0, range.upperBound) : NSSplitViewItem.unspecifiedDimension, isCollapsible: isCollapsible, holdingPriority: priority)
+            maximum: range.upperBound.isFinite ? max(0, range.upperBound) : NSSplitViewItem.unspecifiedDimension, isCollapsible: isCollapsible, collapsesWithWindow: collapsesWithWindow,
+            holdingPriority: priority)
     }
 }
 

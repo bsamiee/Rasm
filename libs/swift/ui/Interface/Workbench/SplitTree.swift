@@ -293,7 +293,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         return firstPane != secondPane && contains(firstPane) && contains(secondPane) ? Self(admitted: swapped, zoomedPane: zoomedPane) : self
     }
 
-    public func equalized() -> Self {
+    public func equalized(_ splitID: UUID? = nil) -> Self {
         let equalized = root.fold(
             empty: (node: Node.empty, weight: CGSize.zero), leaf: { pane in (.leaf(pane), CGSize(width: 1, height: 1)) },
             split: { split, first, second in
@@ -303,7 +303,9 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
                 let length = firstLength + second.weight[keyPath: axis]
                 let breadth = max(first.weight[keyPath: crossAxis], second.weight[keyPath: crossAxis])
                 let weight = split.axis == .horizontal ? CGSize(width: length, height: breadth) : CGSize(width: breadth, height: length)
-                return (split.joining(first.node, second.node, ratio: Double(firstLength / length)), weight)
+                let isAsked = splitID == nil || split.id == splitID
+                let share = splitID == nil ? Double(firstLength / length) : 0.5
+                return (split.joining(first.node, second.node, ratio: isAsked ? share : nil), weight)
             })
         return Self(admitted: equalized.node, zoomedPane: zoomedPane)
     }

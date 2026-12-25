@@ -34,9 +34,11 @@ private final class WorkbenchDividerSplitView: NSSplitView, NSGestureRecognizerD
         setAccessibilityCustomActions([NSAccessibilityCustomAction(name: String(localized: "Reset split", bundle: .module)) { [weak self] in self?.onReset?() ?? false }])
     }
 
-    func gestureRecognizer(_: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
-        unsafe superview.map { hitTest($0.convert(event.locationInWindow, from: nil)) === self } ?? false
-    }
+    func gestureRecognizer(_: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool { ownsDivider(at: event.locationInWindow) }
+
+    func gestureRecognizer(_: NSGestureRecognizer, shouldReceive touch: NSTouch) -> Bool { ownsDivider(at: convert(touch.location(in: self), to: nil)) }
+
+    private func ownsDivider(at location: NSPoint) -> Bool { unsafe superview.map { hitTest($0.convert(location, from: nil)) === self } ?? false }
 
     func gestureRecognizer(_: NSGestureRecognizer, shouldRecognizeSimultaneouslyWith other: NSGestureRecognizer) -> Bool { other.view === self }
 
@@ -287,7 +289,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         controller.divider.onReset = { [weak self] in
             switch self {
             case let host?:
-                host.equalizeSplitSizes()
+                host.equalizeSplitSizes(split.id)
                 return true
             case nil: return false
             }
@@ -505,8 +507,8 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         }
     }
 
-    func equalizeSplitSizes(animated: Bool = true) {
-        let next = tree.equalized()
+    func equalizeSplitSizes(_ splitID: UUID? = nil, animated: Bool = true) {
+        let next = tree.equalized(splitID)
         switch next == tree {
         case false:
             applyTree(next, motionPolicy: motionPolicy, animated: animated)
@@ -523,7 +525,10 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
             applySplitPositions()
         default: break
         }
-        scheduleFocus()
+        switch pendingFocus {
+        case .some: scheduleFocus()
+        case nil: break
+        }
     }
 
     fileprivate func updateActivity(_ activity: RenderActivity) {
@@ -619,6 +624,8 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         item.maximumThickness = size?.maximum ?? NSSplitViewItem.unspecifiedDimension
         item.holdingPriority = size?.holdingPriority.map(NSLayoutConstraint.Priority.init(rawValue:)) ?? .defaultLow
         item.canCollapse = size?.isCollapsible ?? false
+        item.canCollapseFromWindowResize = size?.collapsesWithWindow ?? item.canCollapse
+        item.isSpringLoaded = item.canCollapse
     }
 
     private func commitDivider(splitID: UUID, state: WorkbenchDividerSplitView.DividerState, available: CGFloat) {

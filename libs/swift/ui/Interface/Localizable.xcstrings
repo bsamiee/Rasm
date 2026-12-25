@@ -13280,7 +13280,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Drag to resize panes. Double-click or press Return to equalize."
+            "value": "Drag to resize panes. Double-click to give both sides the same space."
           }
         }
       }
