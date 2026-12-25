@@ -30,7 +30,7 @@ export default serveApp(hosting, ({ QUEUE, TAILSCALE_WEBHOOK_SECRET: { path, sec
                     }),
                     { discard: true },
                 ).pipe(Effect.annotateLogs({ 'webhook.sender': 'tailscale', 'webhook.id': id, 'webhook.attempt': attempts }), Effect.withSpan('tailscale delivery')),
-            { idle: '5 seconds' },
+            { idle: '1 second' },
         );
         yield* schedules.drain(drain);
         return Tailscale.layerReceiver({ path, secrets: [secret], handle: ({ id, event }) => queue.offer(event, { id }).pipe(Effect.andThen(WebHost.use(({ waitUntil }) => waitUntil(drain)))) });
