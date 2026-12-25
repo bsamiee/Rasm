@@ -3,6 +3,7 @@ internal import Carbon.OpenScripting
 public import CasePaths
 internal import CasePathsCore
 public import CoreServices.AE
+internal import Darwin
 internal import Encoding
 internal import Files
 public import Foundation
@@ -175,6 +176,15 @@ public struct ScriptingDictionary: Encodable, Sendable {
                 parameters: [.direct(([.primitive(.specifier)], false)), Term(name: "to", code: AEKeyword(keyAEData), types: [.primitive(.any)])])
         ]
 
+        fileprivate static let required: [Self] = [
+            Self(name: "open", eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEOpenDocuments), parameters: [.direct(([.primitive(.file)], true))]),
+            Self(name: "print", eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEPrintDocuments), parameters: [.direct(([.primitive(.file)], true))]),
+            Self(name: "reopen", eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication), parameters: []),
+            Self(
+                name: "quit", eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEQuitApplication),
+                parameters: [Term(name: "saving", code: AEKeyword(keyAESaveOptions), types: [.primitive(.any)], isOptional: true)])
+        ]
+
         public let name: String
         public let eventClass: AEEventClass
         public let eventID: AEEventID
@@ -215,7 +225,10 @@ public struct ScriptingDictionary: Encodable, Sendable {
         }
     }
 
+    static let undeclared = Result { () throws(ApplicationError) in try Self(XMLDocument(rootElement: XMLElement(name: Kind.dictionary.rawValue))) }
+
     public let commands: [Command]
+    var isDynamic = false
     let types: Scope
     let properties: Scope
     let enumerators: Scope
@@ -378,11 +391,11 @@ extension ScriptingDictionary {
     // --- [COMMANDS]
 
     public func command(_ query: Command.Query, taking arguments: Set<String> = []) throws(ApplicationError) -> Command {
+        let tiers = [Command.language, commands, Command.required]
         let (named, kind, text): ([[Command]], String, String?) =
             switch query {
-            case .name(let name): ([Command.language, commands].map { $0.filter { command in command.name == name || command.synonyms.contains(name) } }, "command", query.description)
-            case .event(let eventClass, let eventID):
-                ([Command.language, commands].map { $0.filter { command in command.eventClass == eventClass && command.eventID == eventID } }, "command", query.description)
+            case .name(let name): (tiers.map { $0.filter { command in command.name == name || command.synonyms.contains(name) } }, "command", query.description)
+            case .event(let eventClass, let eventID): (tiers.map { $0.filter { command in command.eventClass == eventClass && command.eventID == eventID } }, "command", query.description)
             case .script: (scripts, query.description, nil)
             }
         let takes = { (command: Command) -> Bool in
@@ -398,41 +411,40 @@ extension ScriptingDictionary {
         return try SearchError.single(
             found, subject: subject, query: text,
             candidates: named.joined().isEmpty
-                ? OrderedSet((Command.language + commands).filter { command in takes(command) && !command.isHidden }.map(\.name)).elements : Scope(named.joined().flatMap(\.parameters)).visibleNames,
+                ? OrderedSet(tiers.joined().filter { command in takes(command) && !command.isHidden }.map(\.name)).elements : Scope(named.joined().flatMap(\.parameters)).visibleNames,
             named: \.code.codeString
         ).mapError(ApplicationError.unmatched).get()
     }
 
-    public func send(
-        _ query: Command.Query, arguments: [String: AppleEventValue], target: sending NSAppleEventDescriptor, within deadline: Duration? = nil, activation: Activation = .preserveForeground
-    ) async throws(ApplicationError) -> AppleEventValue { try await send(command(query, taking: Set(arguments.keys)), arguments: arguments, target: target, within: deadline, activation: activation) }
-
-    public func send(
-        _ resolved: Command, arguments: [String: AppleEventValue], target: sending NSAppleEventDescriptor, within deadline: Duration? = nil, activation: Activation = .preserveForeground
+    func send(
+        _ resolved: Command, _ arguments: [String: AppleEventValue], to pid: pid_t, by deadline: ContinuousClock.Instant?, activation: Activation
     ) async throws(ApplicationError) -> AppleEventValue {
-        let scopes = [Scope(resolved.parameters)]
-        let parameters: [(AEKeyword, NSAppleEventDescriptor)] = try arguments.sorted { left, right in left.key < right.key }.mapCollectingErrors { key, value throws(ApplicationError) in
-            let term = try Self.resolve(key, in: scopes).get()
-            return (term.code, try value.descriptor(as: term.types, in: self))
-        }
-        let event = NSAppleEventDescriptor.event(class: resolved.eventClass, id: resolved.eventID, target: target, parameters: parameters, attributes: [(AEKeyword(keySubjectAttr), .null())])
-        let direct = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))
-        let permitted =
-            switch (activation, resolved.eventClass, resolved.eventID, direct?.forKeyword(AEKeyword(keyAEKeyForm))?.enumCodeValue, direct?.forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue) {
-            case (.preserveForeground, AEEventClass(kAEMiscStandards), AEEventID(kAEActivate), _, _),
-                (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pIsFrontProcess)),
-                (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pProperties))
-            where event.paramDescriptor(forKeyword: AEKeyword(keyAEData))?.forKeyword(FourCharCode(pIsFrontProcess)) != nil: throw .activating
-            default: event
-            }
-        return try await NSAppleEventDescriptor.send(
-            permitted, within: deadline,
+        try await NSAppleEventDescriptor.send(
+            event(resolved, arguments, to: pid, activation: activation), within: deadline.map { instant in ContinuousClock.now.duration(to: instant) },
             formatOffending: { object in
                 switch Result(catching: { try JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601).encode(AppleEventValue(object, in: self)) }) {
                 case .success(let data): String(validating: data, as: UTF8.self)
                 case .failure(let error): error.localizedDescription
                 }
             }, reading: { reply in AppleEventValue(reply, in: self) })
+    }
+
+    func event(_ resolved: Command, _ arguments: [String: AppleEventValue], to pid: pid_t, activation: Activation) throws(ApplicationError) -> sending NSAppleEventDescriptor {
+        let scopes = [Scope(resolved.parameters)]
+        let parameters: [(AEKeyword, NSAppleEventDescriptor)] = try arguments.sorted { left, right in left.key < right.key }.mapCollectingErrors { key, value throws(ApplicationError) in
+            let term = try Self.resolve(key, in: scopes).get()
+            return (term.code, try value.descriptor(as: term.types, in: self))
+        }
+        let event = NSAppleEventDescriptor.event(
+            class: resolved.eventClass, id: resolved.eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters, attributes: [(AEKeyword(keySubjectAttr), .null())])
+        let direct = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))
+        return switch (activation, resolved.eventClass, resolved.eventID, direct?.forKeyword(AEKeyword(keyAEKeyForm))?.enumCodeValue, direct?.forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue) {
+        case (.preserveForeground, AEEventClass(kAEMiscStandards), AEEventID(kAEActivate), _, _),
+            (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pIsFrontProcess)),
+            (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pProperties))
+        where event.paramDescriptor(forKeyword: AEKeyword(keyAEData))?.forKeyword(FourCharCode(pIsFrontProcess)) != nil: throw .activating
+        default: event
+        }
     }
 }
 

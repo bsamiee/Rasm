@@ -40,14 +40,6 @@ public struct ApplicationIdentity: Codable, Hashable, Sendable {
     public func encode(to encoder: any Encoder) throws(any Error) { try process.encode(to: encoder) }
 }
 
-struct ScriptingDictionaries: Sendable {
-    let cache: DictionaryCache
-
-    func dictionary(of installation: Installation) async throws(AutomationError) -> ScriptingDictionary {
-        do throws(ApplicationError) { return try await cache.dictionary(of: installation) } catch { throw .event(error) }
-    }
-}
-
 public actor SessionRegistry {
     struct Notice: Sendable {
         let notification: WindowNotification
@@ -229,7 +221,6 @@ public actor SessionRegistry {
                         value: Double(policy.windowFrameMatchTolerance)
                     ), (name: "geometry debounce", invalid: policy.geometryDebounce < .zero, value: policy.geometryDebounce / .seconds(1)),
                     (name: "AX messaging timeout", invalid: policy.messagingTimeout <= .zero, value: policy.messagingTimeout / .seconds(1)),
-                    (name: "dictionary limit", invalid: policy.dictionaryLimit < 1, value: Double(policy.dictionaryLimit)),
                     (name: "observation rest", invalid: !policy.observationRest.isFinite || policy.observationRest < 0, value: policy.observationRest),
                     (name: "foreground hold limit", invalid: policy.foregroundHoldLimit <= .zero, value: policy.foregroundHoldLimit / .seconds(1)),
                     (name: "recording timeout", invalid: policy.recordingTimeout <= .zero, value: policy.recordingTimeout / .seconds(1))
@@ -242,8 +233,7 @@ public actor SessionRegistry {
                 case .success: try AutomationError.catching { try ServerConnection() }
                 case let refused: throw AutomationError(refused, process: nil)
                 }
-            }, tables: tables, foregroundGrant: grant, dictionaries: ScriptingDictionaries(cache: DictionaryCache(policy.scriptingDiscovery, capacity: policy.dictionaryLimit)), policy: policy,
-            refused: missing + recovered)
+            }, tables: tables, foregroundGrant: grant, dictionaries: policy.dictionaries, policy: policy, refused: missing + recovered)
         let stop = AsyncStream<Void>.makeStream()
         async let managing: Void = withTaskCancellationShield { await registry.run(until: stop.stream) }
         let outcome = await withTaskCancellationHandler {
@@ -370,7 +360,9 @@ public actor SessionRegistry {
 
     // --- [SCRIPTING]
 
-    public nonisolated func scriptingDictionary(of installation: Installation) async throws(AutomationError) -> ScriptingDictionary { try await dictionaries.dictionary(of: installation) }
+    public nonisolated func scriptingDictionary(of installation: Installation) async throws(AutomationError) -> ScriptingDictionary {
+        try await AutomationError.catching { try await dictionaries.dictionary(of: installation) }
+    }
 
     // --- [SESSIONS]
 

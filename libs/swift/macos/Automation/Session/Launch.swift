@@ -152,16 +152,13 @@ extension SessionRegistry {
             case (.success(let session?), let arguments?):
                 await Task.race { () async -> [LaunchEvent] in
                     let sent = await Result { () async throws(AutomationError) -> Result<AppleEventValue, ApplicationError> in
-                        let dictionary = try await self.scriptingDictionary(of: installation)
                         let left = expires.map { end in clock.now.duration(to: end) }
                         switch (left, expired) {
                         case (let left?, let expired?) where left <= .zero: throw expired
                         default: try AutomationError.checkCancellation()
                         }
                         return await Result { () async throws(ApplicationError) -> AppleEventValue in
-                            try await dictionary.send(
-                                .event(class: AEEventClass(kCoreEventClass), id: AEEventID(kAEOpenDocuments)), arguments: arguments,
-                                target: NSAppleEventDescriptor(processIdentifier: session.instance.process.pid), within: left)
+                            try await session.instance.send(.event(class: AEEventClass(kCoreEventClass), id: AEEventID(kAEOpenDocuments)), arguments, within: left, dictionaries: self.dictionaries)
                         }
                     }
                     return switch sent {

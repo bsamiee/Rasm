@@ -62,9 +62,7 @@ public struct SessionPolicy: Sendable {
     public var crashReportBackoff: [Duration] = InstanceState.defaultReportBackoff
     public var recognition = Recognition.Policy.standard
     public var stateDirectory: URL?
-    public var dictionaryLimit = 64
-    public var scriptingDiscovery = ScriptingDictionary.Discovery(
-        cacheDirectory: Bundle.main.bundleIdentifier.map { identifier in URL.cachesDirectory.appending(component: identifier, directoryHint: .isDirectory) })
+    public var dictionaries = ScriptingDictionaries.shared
 
     public init() {}
 }

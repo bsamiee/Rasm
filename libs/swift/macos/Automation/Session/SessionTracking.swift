@@ -604,15 +604,14 @@ extension ApplicationSession {
     }
 
     @concurrent public nonisolated func scriptingDictionary() async throws(AutomationError) -> ScriptingDictionary {
-        try await dictionaries.dictionary(of: AutomationError.catching { try instance.installation })
+        try await AutomationError.catching { try await dictionaries.dictionary(of: instance) }
     }
 
     @concurrent public nonisolated func execute(
         _ query: ScriptingDictionary.Command.Query = .script, arguments: [String: AppleEventValue] = [:], within deadline: Duration? = nil
     ) async throws(AutomationError) -> (reply: AppleEventValue, written: Result<[URL], AutomationError>, released: AutomationError?) {
         let pid = instance.process.pid
-        let dictionary = try await scriptingDictionary()
-        let command = try AutomationError.catching { try dictionary.command(query, taking: Set(arguments.keys)) }
+        let command = try await AutomationError.catching { try await dictionaries.command(query, taking: Set(arguments.keys), of: instance).command }
         let status = { [instance] (prompting: Bool) async -> Result<Permission.Status, ApplicationError> in
             await Result { () async throws(ApplicationError) in try await instance.automationStatus(eventClass: command.eventClass, eventID: command.eventID, prompting: prompting) }
         }
@@ -624,7 +623,7 @@ extension ApplicationSession {
         }
         let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(AutomationError) in
             try await foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }) { () async throws(ApplicationError) in
-                try await dictionary.send(command, arguments: arguments, target: NSAppleEventDescriptor(processIdentifier: pid), within: deadline)
+                try await instance.send(query, arguments, within: deadline, dictionaries: dictionaries)
             }
         }
         return (try hold.value.mapError(AutomationError.init).get(), written.mapError { error in AutomationError.file(error) }, hold.released)

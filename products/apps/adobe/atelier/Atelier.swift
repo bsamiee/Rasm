@@ -7,7 +7,7 @@ internal import Foundation
 @main enum Atelier {
     @MainActor static func main() {
         var configuration = AutomationServer.Configuration()
-        configuration.sessionPolicy.scriptingDiscovery.fallbackDefinition = cachedDefinition
+        configuration.sessionPolicy.dictionaries = ScriptingDictionaries(.init(fallbackDefinition: cachedDefinition))
         AutomationServer.main(configuration: configuration)
     }
 

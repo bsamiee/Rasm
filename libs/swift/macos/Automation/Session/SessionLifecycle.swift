@@ -169,7 +169,7 @@ extension ApplicationSession {
         }
         let commands: [ScriptingDictionary.Command] =
             switch scripted {
-            case let scripted?: try await dictionaries.dictionary(of: scripted).commands
+            case .some: try await scriptingDictionary().commands
             case nil: []
             }
         let accepts = { (eventClass: AEEventClass, eventID: AEEventID) in

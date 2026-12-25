@@ -3,7 +3,7 @@ internal import Concurrency
 public import CoreServices.AE
 internal import Dispatch
 internal import Encoding
-public import Foundation
+package import Foundation
 public import Privacy
 internal import Processes
 
@@ -90,31 +90,23 @@ extension NSAppleEventDescriptor {
         outcome.onTermination = { _ in worker.cancel() }
         return try await (outcomes.first { _ in true } ?? .failure(.cancelled)).get()
     }
-
-    @concurrent public func automationStatus(
-        eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompting: Bool = false
-    ) async throws(ApplicationError) -> Permission.Status {
-        try await withTaskExecutorPreference(blockingCalls) { () throws(ApplicationError) -> Permission.Status in
-            try ApplicationError.checkCancellation()
-            let access: Permission.Status =
-                switch unsafe AEDeterminePermissionToAutomateTarget(aeDesc, eventClass, eventID, prompting) {
-                case noErr: .granted
-                case OSStatus(errAEEventNotPermitted): .denied
-                case OSStatus(errAEEventWouldRequireUserConsent): .notDetermined
-                case let status: throw ApplicationError(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))
-                }
-            return Permission.appleEvents.restricting(access)
-        }
-    }
 }
 
 extension RunningApplication {
     public func automationStatus(
         eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompting: Bool = false
     ) async throws(ApplicationError) -> Permission.Status {
-        switch isAlive {
-        case true: try await NSAppleEventDescriptor(processIdentifier: process.pid).automationStatus(eventClass: eventClass, eventID: eventID, prompting: prompting)
-        case false: throw .notRunning
+        try await blocking { () throws(ApplicationError) in
+            let target = isAlive ? NSAppleEventDescriptor(processIdentifier: process.pid) : nil
+            let access: Permission.Status =
+                switch target.map({ target in unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompting) }) {
+                case noErr?: .granted
+                case OSStatus(errAEEventNotPermitted)?: .denied
+                case OSStatus(errAEEventWouldRequireUserConsent)?: .notDetermined
+                case let status?: throw ApplicationError(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))
+                case nil: throw .notRunning
+                }
+            return Permission.appleEvents.restricting(access)
         }
     }
 }
