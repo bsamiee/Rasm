@@ -1,5 +1,5 @@
 import { Digits } from '@rasm/intl/digits';
-import { Array, type Cause, Deferred, Duration, Effect, Exit, FiberSet, Function, Match, Number, Option, Predicate, Queue, Record, Result, Schema, Scope, Stream, String, Struct, SubscriptionRef, type Types, UndefinedOr } from 'effect';
+import { Array, type Cause, Deferred, Duration, Effect, Exit, FiberSet, Match, Number, Option, Predicate, Queue, Record, Result, Schema, Scope, Stream, String, Struct, type Types, UndefinedOr } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { HtmlMount } from 'effect/ui/html';
 import { AnnotationEditorType, getDocument, InvalidPDFException, PasswordException, PasswordResponses, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -31,10 +31,6 @@ const KAF_AND_YEH = [
 const arabicDigits = ['arabext', 'arab'].flatMap((system) => Option.toArray(Digits.of(system)));
 
 const EDITORS = { DISABLE: 'Disabled', NONE: 'None', FREETEXT: 'Text', HIGHLIGHT: 'Highlight', STAMP: 'Image', INK: 'Drawing', POPUP: 'Popup', SIGNATURE: 'Signature', COMMENT: 'Comment' } as const satisfies Record<keyof typeof AnnotationEditorType, string>;
-
-const VIEW_CHANGED_EVENTS = ['pagechanging', 'scalechanging', 'annotationeditormodechanged'] as const;
-
-const FIND_EVENTS = ['updatefindmatchescount', 'updatefindcontrolstate'] as const;
 
 const worker = Atom.make(
     Effect.acquireRelease(
@@ -78,7 +74,7 @@ const Event = Schema.TaggedUnion({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeSnapshot = Schema.decodeUnknownOption(Snapshot);
-const encodeEditor = Schema.encodeEffect(Editor);
+const encodeEditor = Schema.encodeSync(Editor);
 
 const classifyOpenError = Match.type<unknown>().pipe(
     Match.when(
@@ -190,7 +186,7 @@ const Pdfjs = {
             Effect.orElseSucceed(() => null),
         );
         const pageLabels = Array.makeBy(document.numPages, (index) => pageLabel(labels, index).pipe(Option.getOrElse(() => `${index + 1}`)));
-        const panning = yield* SubscriptionRef.make(pan);
+        const panChanges = yield* Queue.sliding<boolean>(1);
         const eventBus = new components.EventBus();
         const linkService = new components.PDFLinkService({ eventBus, externalLinkTarget: components.LinkTarget.BLANK });
         const signal = yield* Effect.abortSignal;
@@ -201,7 +197,7 @@ const Pdfjs = {
         ).pipe(Scope.provide(session));
         const ready = yield* Deferred.make<void>();
         const clampPage = (page: number) => Number.clamp(page, { minimum: 1, maximum: document.numPages });
-        const begin = () =>
+        const showInitialView = () =>
             Queue.offerAllUnsafe(
                 updates,
                 Result.try({
@@ -213,8 +209,8 @@ const Pdfjs = {
                     catch: WebMediaError.from({ _tag: 'Unsupported' }, 'PDF viewer view'),
                 }).pipe(Result.getOrElse(({ reason, message }) => [Event.cases.Failed.make({ reason, message })])),
             );
-        const arrange = () => container.checkVisibility() && (Predicate.isNullish(viewer.currentScaleValue) ? begin() : Object.assign(viewer, { currentScaleValue: viewer.currentScaleValue }).update());
-        yield* Deferred.await(ready).pipe(Effect.andThen(HtmlMount.size(container).pipe(Stream.runForEach(() => Effect.sync(arrange)))), Effect.forkScoped);
+        const updateLayout = () => container.checkVisibility() && (Predicate.isNullish(viewer.currentScaleValue) ? showInitialView() : Object.assign(viewer, { currentScaleValue: viewer.currentScaleValue }).update());
+        yield* Deferred.await(ready).pipe(Effect.andThen(HtmlMount.size(container).pipe(Stream.runForEach(() => Effect.sync(updateLayout)))), Effect.forkScoped);
         yield* Option.fromUndefinedOr(gestures).pipe(
             Option.map(({ bounds = DEFAULTS.bounds, drawingDelay, ...gesture }) => {
                 const delay = UndefinedOr.map(drawingDelay, Duration.toMillis);
@@ -225,9 +221,9 @@ const Pdfjs = {
                 };
                 return Effect.tryPromise({ try: () => import('@rasm/web-motion/gestures/pan-zoom'), catch: unavailable }).pipe(
                     Effect.flatMap(({ PanZoom }) =>
-                        PanZoom.stream(container, { ...gesture, pan }, SubscriptionRef.changes(panning).pipe(Stream.map((isPanning) => ({ ...gesture, pan: isPanning })))).pipe(
+                        PanZoom.stream(container, { ...gesture, pan }, Stream.fromQueue(panChanges).pipe(Stream.map((isPanning) => ({ ...gesture, pan: isPanning })))).pipe(
                             Stream.runFoldEffect(
-                                () => ({ start: Option.none<{ readonly left: number; readonly top: number }>(), zoom: Option.none<{ readonly target: number; readonly landed: number }>() }),
+                                () => ({ start: Option.none<{ readonly left: number; readonly top: number }>(), zoom: Option.none<{ readonly target: number; readonly applied: number }>() }),
                                 (state, event) =>
                                     Effect.sync(() =>
                                         PanZoom.Event.match(event, {
@@ -240,13 +236,13 @@ const Pdfjs = {
                                             Committed: ({ change: { origin, factor, delta } }) => {
                                                 scroll(state.start, delta);
                                                 const current = viewer.currentScale;
-                                                const baseScale = Option.filter(state.zoom, ({ landed }) => landed === current).pipe(
+                                                const baseScale = Option.filter(state.zoom, ({ applied }) => applied === current).pipe(
                                                     Option.map(({ target }) => target),
                                                     Option.getOrElse(() => current),
                                                 );
                                                 const target = factor === 1 ? current : Number.clamp(baseScale * factor, bounds);
                                                 viewer.updateScale({ scaleFactor: target / current, origin: Array.zipWith(viewer.containerTopLeft.toReversed(), [origin.x + delta.x, origin.y + delta.y], Number.sum), drawingDelay: delay });
-                                                return { start: Option.none(), zoom: factor === 1 ? state.zoom : Option.some({ target, landed: viewer.currentScale }) };
+                                                return { start: Option.none(), zoom: factor === 1 ? state.zoom : Option.some({ target, applied: viewer.currentScale }) };
                                             },
                                         }),
                                     ),
@@ -258,75 +254,47 @@ const Pdfjs = {
             }),
             Effect.transposeOption,
         );
-        eventBus.on(
-            'pagesinit',
-            () => {
-                Deferred.doneUnsafe(ready, Exit.void);
-                arrange();
-            },
-            { signal },
-        );
-        yield* Effect.forEach(
-            VIEW_CHANGED_EVENTS,
-            (name) =>
-                Effect.sync(() =>
-                    eventBus.on(
-                        name,
-                        () =>
-                            Queue.offerAllUnsafe(
-                                updates,
-                                Option.toArray(decodeSnapshot(viewer)).map((snapshot) => Event.cases.ViewChanged.make({ snapshot })),
-                            ),
-                        { signal },
-                    ),
-                ),
-            { discard: true },
-        );
         const statuses = new Map(Struct.keys(FIND_STATUSES).map((key) => [components.FindState[key], FIND_STATUSES[key]] as const));
-        yield* Effect.forEach(
-            FIND_EVENTS,
-            (name) =>
-                Effect.sync(() =>
-                    eventBus.on(
-                        name,
-                        ({ matchesCount, state, rawQuery }: { readonly matchesCount: typeof MatchesCount.Type; readonly state?: number; readonly rawQuery?: string | readonly string[] | null }) => {
-                            const [query = ''] = Array.ensure(rawQuery ?? '');
-                            const status = statuses.get(state ?? -1);
-                            Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.FindUpdated.makeOption({ matchesCount, ...(status !== undefined && { progress: { query, status } }) })));
-                        },
-                        { signal },
-                    ),
-                ),
-            { discard: true },
-        );
-        eventBus.on('pagerendered', ({ pageNumber, error }: { readonly pageNumber: number; readonly error: unknown }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.PageRendered.makeOption({ pageNumber, failed: !Predicate.isNullish(error) }))), { signal });
+        const offer = (event: Option.Option<typeof Event.Type>) => Queue.offerAllUnsafe(updates, Option.toArray(event));
+        const offerView = () => offer(Option.map(decodeSnapshot(viewer), (snapshot) => Event.cases.ViewChanged.make({ snapshot })));
+        const offerMatches = ({ matchesCount, state = -1, rawQuery }: { readonly matchesCount: typeof MatchesCount.Type; readonly state?: number; readonly rawQuery?: string | readonly string[] | null }) => {
+            const [query = ''] = Array.ensure(rawQuery ?? '');
+            const status = statuses.get(state);
+            return offer(Event.cases.FindUpdated.makeOption({ matchesCount, ...(status !== undefined && { progress: { query, status } }) }));
+        };
+        Record.toEntries({
+            pagesinit: () => {
+                Deferred.doneUnsafe(ready, Exit.void);
+                updateLayout();
+            },
+            pagechanging: offerView,
+            scalechanging: offerView,
+            annotationeditormodechanged: offerView,
+            updatefindmatchescount: offerMatches,
+            updatefindcontrolstate: offerMatches,
+            pagerendered: ({ pageNumber, error }: { readonly pageNumber: number; readonly error: unknown }) => offer(Event.cases.PageRendered.makeOption({ pageNumber, failed: !Predicate.isNullish(error) })),
+        }).forEach(([name, listener]) => {
+            eventBus.on(name, listener, { signal });
+        });
         linkService.setViewer(viewer);
         linkService.setDocument(document);
         viewer.setDocument(document);
         return {
             events: Stream.fromQueue(updates),
-            dispatch: Function.flow(
-                Action.match({
-                    StepScale: ({ delta }) => Effect.sync(() => viewer.updateScale({ steps: delta })),
-                    SetScale: ({ value }) => Effect.sync(() => Object.assign(viewer, { currentScaleValue: value })),
-                    StepPage: ({ delta }) => Effect.sync(() => (delta > 0 ? viewer.nextPage() : viewer.previousPage())),
-                    GoToPage: ({ page }) => Effect.sync(() => Object.assign(viewer, { currentPageNumber: clampPage(page) })),
-                    Rotate: () => Effect.sync(() => Object.assign(viewer, { pagesRotation: viewer.pagesRotation + 90 })),
-                    SetPan: (action) => SubscriptionRef.set(panning, action.pan),
-                    SetEditor: ({ editor }) =>
-                        encodeEditor(editor).pipe(
-                            Effect.orDie,
-                            Effect.flatMap((mode) => Effect.sync(() => Object.assign(viewer, { annotationEditorMode: { mode } }))),
-                        ),
-                    Find: ({ query, options: conditions, kind, previous }) =>
-                        Effect.sync(() => {
-                            const forms = spellings(query);
-                            viewer.eventBus.dispatch('find', { source: viewer, query: forms.length === 1 ? query : forms, type: FIND_TYPES[kind], highlightAll: true, findPrevious: previous, ...conditions });
-                        }),
-                    CloseFind: () => Effect.sync(() => viewer.eventBus.dispatch('findbarclose', { source: viewer })),
+            dispatch: (action: typeof Action.Type) =>
+                Effect.sync(() => {
+                    Action.match(action, {
+                        StepScale: ({ delta }) => viewer.updateScale({ steps: delta }),
+                        SetScale: ({ value }) => Object.assign(viewer, { currentScaleValue: value }),
+                        StepPage: ({ delta }) => (delta > 0 ? viewer.nextPage() : viewer.previousPage()),
+                        GoToPage: ({ page }) => Object.assign(viewer, { currentPageNumber: clampPage(page) }),
+                        Rotate: () => Object.assign(viewer, { pagesRotation: viewer.pagesRotation + 90 }),
+                        SetPan: ({ pan: isPanning }) => Queue.offerUnsafe(panChanges, isPanning),
+                        SetEditor: ({ editor }) => Object.assign(viewer, { annotationEditorMode: { mode: encodeEditor(editor) } }),
+                        Find: ({ query, options: conditions, kind, previous }) => eventBus.dispatch('find', { source: viewer, query: spellings(query), type: FIND_TYPES[kind], highlightAll: true, findPrevious: previous, ...conditions }),
+                        CloseFind: () => eventBus.dispatch('findbarclose', { source: viewer }),
+                    });
                 }),
-                Effect.asVoid,
-            ),
             save: Effect.tryPromise({ try: () => (document.annotationStorage.size > 0 ? document.saveDocument() : document.getData()).then((bytes) => new Uint8Array(bytes)), catch: WebMediaError.from({ _tag: 'Unavailable' }, url) }),
         };
     }),

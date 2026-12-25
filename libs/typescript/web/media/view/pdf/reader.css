@@ -19,7 +19,7 @@
             .textLayer { pointer-events: none; }
         }
 
-        [part~='PdfReader-root'][data-mode='preview'] & { overflow: clip; }
+        [part~='PdfReader-root'][inert] & { overflow: clip; }
     }
 
     [part~='PdfReader-header'] { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; justify-content: center; }

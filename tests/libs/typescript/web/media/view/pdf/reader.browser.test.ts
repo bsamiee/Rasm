@@ -8,10 +8,11 @@ import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Pdfjs } from '@rasm/web-media/view/pdf/pdfjs';
 import { PdfReader } from '@rasm/web-media/view/pdf/reader';
-import { Effect, Fiber, Predicate, Schema, Stream } from 'effect';
+import { Effect, Fiber, Layer, Predicate, Schema, Stream } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
-import { Component, UiSchema } from 'effect/ui';
+import { Component, Route, Router, UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
+import { BrowserCase } from 'effect/ui/html/testing';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { onTestFinished, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -36,37 +37,49 @@ const enter = (text: string) => act(() => userEvent.fill(field, text).then(() =>
 
 const isDocument = (value: object | null): value is PDFDocumentProxy => Predicate.hasProperty(value, 'getData');
 
-const documents = Effect.map(Pdfjs.open({ url: samplePdf({ pages: ['Any'] }) }, 'sample'), (opened) => Reflect.getPrototypeOf(opened)).pipe(Effect.filterOrFail(isDocument), Effect.orDie, Effect.scoped, Effect.provide(AtomRegistry.layer));
+const longPdf = await samplePdf({ pages: ['First document', 'Its second page', 'Its third page'] });
+
+const shortPdf = await samplePdf({ pages: ['Second document'] });
+
+const documentPrototype = Effect.map(Pdfjs.open({ url: shortPdf }, 'sample'), (opened) => Reflect.getPrototypeOf(opened)).pipe(Effect.filterOrFail(isDocument), Effect.orDie, Effect.scoped, Effect.provide(AtomRegistry.layer));
 
 const LibraryMessage = UiSchema.TaggedEnum({ Chosen: {}, Toggled: { shown: Schema.Boolean } });
 
 const Library = Html.component({ name: 'Library', model: Schema.Struct({ url: Schema.String, shown: Schema.Boolean }), message: LibraryMessage }).make({
-    init: () => ({ url: samplePdf({ pages: ['First document', 'Its second page', 'Its third page'] }), shown: true }),
-    update: { Chosen: ($) => $.evolve({ url: samplePdf({ pages: ['Second document'] }) }), Toggled: ($, { shown }) => $.evolve({ shown }) },
+    init: () => ({ url: longPdf, shown: true }),
+    update: { Chosen: ($) => $.evolve({ url: shortPdf }), Toggled: ($, { shown }) => $.evolve({ shown }) },
     view: (h, model) => h.div.style({ display: 'flex', blockSize: '600px' }).children(h.button.on('click', LibraryMessage.Chosen()).children('Next document'), model.shown ? PdfReader(h, { props: { source: { url: model.url }, page: 2, mode: PdfReader.Mode.cases.Full.make({}) } }) : undefined),
 });
 
-const overhear = Effect.sync(() => {
-    const said = new Set<string>();
-    const note = (text: string) => {
-        said.add(text);
-    };
+const PageRoute = Route.union({ Document: Route.make('/'), Index: Route.make('/index') });
+
+const RoutedMessage = UiSchema.TaggedEnum({ Navigated: { route: PageRoute } });
+
+const RoutedLibrary = Html.component({ name: 'RoutedLibrary', model: Schema.Struct({ route: PageRoute }), message: RoutedMessage }).make({
+    init: () => ({ route: PageRoute.Document() }),
+    subscriptions: ({ model }) => [Router.subscription(PageRoute, model.route, (route) => RoutedMessage.Navigated({ route }))],
+    update: { Navigated: ($, { route }) => $.set({ route }) },
+    view: (h, { route }) => PageRoute.match(route, { Document: () => h.div.style({ display: 'flex', blockSize: '600px' }).children(PdfReader(h, { props: { source: { url: longPdf }, page: 1, mode: PdfReader.Mode.cases.Full.make({}) } })), Index: () => h.h1.children('Index') }),
+});
+
+const recordConsole = Effect.sync(() => {
+    const lines = new Set<string>();
     const spies = (['error', 'warn'] as const).map((level) =>
         vi.spyOn(console, level).mockImplementation((...parts) => {
-            note(parts.join(' '));
+            lines.add(parts.join(' '));
         }),
     );
-    const hear = ({ reason }: PromiseRejectionEvent) => {
-        note(`unhandled ${reason}`);
+    const recordRejection = ({ reason }: PromiseRejectionEvent) => {
+        lines.add(`unhandled ${reason}`);
     };
-    globalThis.addEventListener('unhandledrejection', hear);
+    globalThis.addEventListener('unhandledrejection', recordRejection);
     onTestFinished(() => {
         spies.forEach((spy) => {
             spy.mockRestore();
         });
-        globalThis.removeEventListener('unhandledrejection', hear);
+        globalThis.removeEventListener('unhandledrejection', recordRejection);
     });
-    return said;
+    return lines;
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -75,7 +88,7 @@ it.live(
     'answers the toolbar while a save runs, says that it runs or failed, and saves at the next press',
     Effect.fnUntraced(function* () {
         const saving = Promise.withResolvers<Uint8Array>();
-        const saved = vi.spyOn(yield* documents, 'getData').mockReturnValueOnce(saving.promise);
+        const saved = vi.spyOn(yield* documentPrototype, 'getData').mockReturnValueOnce(saving.promise);
         const names = new Set<string>();
         const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function click(this: HTMLAnchorElement) {
             names.add(this.download);
@@ -105,7 +118,7 @@ it.live(
     'opens its search by the key of F under any layout, and takes the field and its text at each further press',
     Effect.fnUntraced(function* () {
         const { mod } = yield* open(PdfReaderCases.open);
-        const strike = (key: string) =>
+        const pressFind = (key: string) =>
             ['keydown', 'keyup'].forEach((type) => {
                 region.element().dispatchEvent(new KeyboardEvent(type, { key, code: 'KeyF', ctrlKey: mod === 'Control', metaKey: mod === 'Meta', bubbles: true, cancelable: true }));
             });
@@ -114,7 +127,7 @@ it.live(
         yield* act(() =>
             expect
                 .poll(() => {
-                    strike('ب');
+                    pressFind('ب');
                     return document.activeElement;
                 })
                 .toBeInstanceOf(HTMLInputElement),
@@ -122,7 +135,7 @@ it.live(
         yield* act(() => userEvent.keyboard('section'));
         yield* sees('1 of 1');
         yield* act(() => region.click());
-        yield* Effect.sync(() => strike('f'));
+        yield* Effect.sync(() => pressFind('f'));
         yield* act(() => expect.element(query).toHaveFocus());
         yield* act(() => expect.poll(() => getSelection()?.toString()).toBe('section'));
         yield* act(() => userEvent.keyboard('schedule'));
@@ -141,10 +154,10 @@ it.live(
     Effect.fnUntraced(function* () {
         const { container } = yield* open(PdfReaderCases.open);
         yield* act(() => button('Find').click());
-        const told = new Set<string>();
+        const statusTexts = new Set<string>();
         const status = container.querySelector('search output');
         const observer = new MutationObserver(() => {
-            told.add(status?.textContent ?? '');
+            statusTexts.add(status?.textContent ?? '');
         });
         observer.observe(container, { subtree: true, childList: true, characterData: true });
         onTestFinished(() => {
@@ -160,8 +173,8 @@ it.live(
         yield* act(() => button('Match case').click());
         yield* sees('1 of 1');
 
-        assert.include([...told], 'Searching…');
-        assert.isEmpty([...told].filter((text) => text.startsWith('0')));
+        assert.include([...statusTexts], 'Searching…');
+        assert.isEmpty([...statusTexts].filter((text) => text.startsWith('0')));
 
         expect(yield* act(() => scanAccessibility(container, { exclude: ['.textLayer'] }))).toStrictEqual([]);
     }),
@@ -186,14 +199,14 @@ it.live(
     'goes to a page by its label, its place or digits of any script, and says when there is none',
     Effect.fnUntraced(function* () {
         yield* open(PdfReaderCases.open);
-        const at = (current: string) => act(() => expect.element(field).toHaveAttribute('aria-valuenow', current));
+        const seesPage = (current: string) => act(() => expect.element(field).toHaveAttribute('aria-valuenow', current));
         yield* act(() => field.click());
         yield* act(() => userEvent.keyboard('a-3{Enter}'));
-        yield* at('3');
+        yield* seesPage('3');
         yield* enter('2');
-        yield* at('2');
+        yield* seesPage('2');
         yield* enter('۱');
-        yield* at('1');
+        yield* seesPage('1');
 
         yield* enter('9');
         yield* sees('No such page');
@@ -201,6 +214,38 @@ it.live(
         yield* act(() => userEvent.keyboard('{Escape}'));
         yield* act(() => expect.element(field).toHaveValue('A-1'));
         yield* act(() => expect.element(field).toHaveFocus());
+    }),
+);
+
+it.live(
+    'stays at its page when Enter follows no typing, where every page has one label',
+    Effect.fnUntraced(function* () {
+        yield* open(PdfReaderCases.repeated);
+        yield* act(() => field.click());
+        yield* act(() => userEvent.keyboard('{ArrowUp}'));
+        yield* act(() => expect.element(field).toHaveAttribute('aria-valuenow', '2'));
+
+        yield* act(() => userEvent.keyboard('{Enter}'));
+        yield* act(() => button('Zoom out').click());
+        yield* act(() => expect.element(button('Fit page')).toHaveAttribute('aria-pressed', 'false'));
+
+        assert.strictEqual(field.element().getAttribute('aria-valuenow'), '2');
+    }),
+);
+
+it.live(
+    'opens the document again with text to select once its preview becomes full',
+    Effect.fnUntraced(function* () {
+        const container = yield* attachElement('main');
+        container.style.cssText = style;
+        const root = yield* BrowserCase.mount(PdfReaderCases.preview, container);
+        yield* act(() => expect.poll(() => container.querySelector('.page canvas')).toBeInstanceOf(HTMLCanvasElement));
+        assert.isNull(container.querySelector('.textLayer'));
+
+        root.send({ _tag: 'Expanded' });
+
+        yield* sees('Wall section');
+        yield* act(() => expect.element(button('Zoom in')).toBeVisible());
     }),
 );
 
@@ -246,9 +291,28 @@ it.live(
 );
 
 it.live(
+    'answers its toolbar after the reader goes to another page and back',
+    Effect.fnUntraced(
+        function* () {
+            const container = yield* attachElement('main');
+            yield* BrowserHost.mountEffect(RoutedLibrary, {}, container, { head: false });
+            const { navigate, back } = yield* Router.Router;
+            yield* sees('First document');
+            yield* navigate(PageRoute.Index.href());
+            yield* sees('Index');
+            yield* back;
+
+            yield* enter('3');
+            yield* act(() => expect.element(field).toHaveAttribute('aria-valuenow', '3'));
+        },
+        Effect.provide(Layer.merge(Router.memory({ routes: PageRoute }), AtomRegistry.layer)),
+    ),
+);
+
+it.live(
     'says nothing when it is closed at any step of its start',
     Effect.fnUntraced(function* () {
-        const said = yield* overhear;
+        const consoleLines = yield* recordConsole;
         const received = new EventTarget();
         const original = globalThis.Worker;
         vi.stubGlobal(
@@ -284,25 +348,25 @@ it.live(
                 Effect.forkChild({ startImmediately: true }),
             );
             root.send(LibraryMessage.Toggled({ shown: true }));
-            const reached = yield* Fiber.join(closed);
+            const hasReached = yield* Fiber.join(closed);
             yield* close;
-            return reached;
+            return hasReached;
         });
         const steps = yield* Stream.range(1, 200).pipe(
             Stream.mapEffect(closeAt),
-            Stream.takeWhile((reached) => reached),
+            Stream.takeWhile((hasReached) => hasReached),
             Stream.runCount,
         );
 
         assert.isAbove(steps, 5);
-        assert.deepStrictEqual([...said], []);
+        assert.deepStrictEqual([...consoleLines], []);
     }),
 );
 
 it.live(
     'starts at the page asked for once it is shown, and says nothing while it is not',
     Effect.fnUntraced(function* () {
-        const said = yield* overhear;
+        const consoleLines = yield* recordConsole;
         const container = yield* attachElement('main', { hidden: true });
         yield* BrowserHost.mountEffect(Component.provide(Library, AtomRegistry.layer), {}, container, { head: false });
         yield* act(() => expect.poll(() => container.querySelectorAll('.page').length).toBe(3));
@@ -310,6 +374,6 @@ it.live(
 
         yield* act(() => expect.element(field).toHaveAttribute('aria-valuenow', '2'));
         yield* sees('Its second page');
-        assert.deepStrictEqual([...said], []);
+        assert.deepStrictEqual([...consoleLines], []);
     }),
 );
