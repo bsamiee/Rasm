@@ -54,7 +54,12 @@ struct DragSession: Equatable, Sendable {
                 }
             }
         }
-        let tile = event.dropTarget.flatMap { target in state.tileDrop(target, dragging: windowID).map { plan in Target.tile(plan, guide: target) } }
+        let tile = event.dropTarget.flatMap { next -> Target? in
+            switch (target, event.phase) {
+            case (.tile(let plan, let guide)?, .changed) where guide == next && state.layoutWorkspaces[plan.workspace]?.layout == plan.previous: target
+            case (_, _): state.tileDrop(next, dragging: windowID).map { plan in .tile(plan, guide: next) }
+            }
+        }
         let drop = event.multiZoneSpanningRequested ? zone ?? tile : tile ?? zone
         let resolved = kind == .move ? stashed.map(Target.stash) ?? drop ?? snap : nil
         var session = self

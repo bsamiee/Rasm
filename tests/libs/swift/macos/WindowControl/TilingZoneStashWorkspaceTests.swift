@@ -80,6 +80,28 @@ struct TilingZoneStashWorkspaceTests {
         }
     }
 
+    @Test func aDropIsPlannedAgainOnceTheLayoutChangedUnderAStillPointer() throws {
+        var state = DesktopFixtures.makeState(windows: (1...3).map { id in DesktopFixtures.makeWindow(id: id) })
+        _ = state.reduce(.execute(command: .workspace(action: .setLayoutMode(on: .space(id: 10), mode: .bsp))))
+        let bounds = try #require(state.windows[1]?.frame)
+        let guide = DragDropTarget(WindowRecord(id: 1, ownerPID: 100, bounds: bounds), at: CGPoint(x: bounds.minX, y: bounds.midY), using: .default)
+        let hover = { (phase: InputTriggerPhase) in DesktopEvent.input(.dragHover(DragHoverEvent(windowID: 2, cursor: CGPoint(x: bounds.minX, y: bounds.midY), phase: phase, dropTarget: guide))) }
+        _ = [.began, .changed].map { phase in state.reduce(hover(phase)) }
+        let key = try #require(state.workspaceKey(for: 10))
+        let planned = try #require(state.interactionMode[case: \.dragging]?.target?.tile?.0)
+        expectNoDifference(planned.previous, state.layoutWorkspaces[key]?.layout)
+
+        state.layoutWorkspaces[key] = state.layoutWorkspaces[key].map { workspace in
+            var next = workspace
+            next.tiling = workspace.tiling.settingState(.floating, for: 3)
+            return next
+        }
+        _ = state.reduce(hover(.changed))
+        let replanned = try #require(state.interactionMode[case: \.dragging]?.target?.tile?.0)
+        #expect(replanned.previous != planned.previous)
+        expectNoDifference(replanned.previous, state.layoutWorkspaces[key]?.layout)
+    }
+
     // --- [VISIBILITY]
 
     @Test func rulesApplyOpacityOnceAndParkScratchpadsInTheirWorkspace() {
