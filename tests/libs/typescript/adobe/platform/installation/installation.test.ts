@@ -14,16 +14,16 @@ const Version = Schema.NonEmptyArray(Schema.Int.check(Schema.isBetween({ minimum
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const listProducts = Effect.fnUntraced(function* (registered: Parameters<typeof writeRegistry>[1], offered: readonly Installation[]) {
+const listProducts = Effect.fnUntraced(function* (registration: Parameters<typeof writeRegistry>[1], installations: readonly Installation[]) {
     const path = yield* Path.Path;
     const registry = path.join(yield* temporaryFolder({}), 'hdpim.db');
-    yield* Effect.sync(() => writeRegistry(registry, registered));
-    return yield* (yield* AdobeInstallation.make({ registry })).identify(offered);
+    yield* Effect.sync(() => writeRegistry(registry, registration));
+    return yield* (yield* AdobeInstallation.make({ registry })).identify(installations);
 }, Effect.provide(layer));
 const readLogs = Effect.fnUntraced(function* (application: { readonly name: string; readonly version: string }, folders: readonly string[]) {
     const library = yield* temporaryFolder(Record.fromIterableWith(folders, (folder) => [`Logs/Adobe/${folder}/UXPLogs_1.log`, '']));
     const { logs } = yield* AdobeInstallation.make({ library });
-    return { found: yield* logs({ name: application.name, version: Option.some(application.version) }), at: (folder: string) => pathToFileURL(`${library}/Logs/Adobe/${folder}`) };
+    return { logs: yield* logs({ name: application.name, version: Option.some(application.version) }), urlOf: (folder: string) => pathToFileURL(`${library}/Logs/Adobe/${folder}`) };
 }, Effect.provide(layer));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -76,27 +76,27 @@ const CATALOGS = [
 
 const UNVERSIONED = { version: Option.none<string>(), build: Option.none<string>() };
 const installCatalogs = Effect.gen(function* () {
-    const encoded = yield* Effect.forEach(CATALOGS, (catalog) => Schema.encodeEffect(Json)(catalog));
+    const encodedCatalogs = yield* Effect.forEach(CATALOGS, (catalog) => Schema.encodeEffect(Json)(catalog));
     const persian = yield* Schema.encodeEffect(Json)({ meta: { host: 'phxs' }, items: [{ name: 'ابزار قلم‌مو', itemId: 'paintbrushTool', context: { trigger: 'tool_technique' } }] });
-    const folder = yield* temporaryFolder({ ...Record.fromIterableWith(encoded.entries(), ([index, catalog]) => [`${UNIFIED_PANEL}/en/${index}/curatedContent.json`, catalog]), [`${UNIFIED_PANEL}/fa/0/curatedContent.json`]: persian });
+    const folder = yield* temporaryFolder({ ...Record.fromIterableWith(encodedCatalogs.entries(), ([index, catalog]) => [`${UNIFIED_PANEL}/en/${index}/curatedContent.json`, catalog]), [`${UNIFIED_PANEL}/fa/0/curatedContent.json`]: persian });
     return pathToFileURL(`${folder}/Adobe Sketch.app/`);
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('AdobeInstallation.identify', () => {
-    const unregistered = { product: 'com.adobe.sketch', channel: Option.none(), build: Option.some('30.0') };
+    const unregisteredProduct = { product: 'com.adobe.sketch', channel: Option.none(), build: Option.some('30.0') };
 
     it.effect.each([
-        { registered: 'a release', code: 'ILST', properties: DRAWING, expected: { product: 'ILST', channel: Option.some('release'), build: Option.some('30.0.0.12') } },
-        { registered: 'a beta', code: 'ILSTBETA', properties: DRAWING, expected: { product: 'ILST', channel: Option.some('beta'), build: Option.some('30.0.0.12') } },
-        { registered: 'a product coded BETA', code: 'BETA', properties: DRAWING, expected: { product: 'BETA', channel: Option.some('release'), build: Option.some('30.0.0.12') } },
-        { registered: 'an empty build', code: 'ILST', properties: { ...DRAWING, BuildVersion: '' }, expected: { product: 'ILST', channel: Option.some('release'), build: Option.some('30.0') } },
-        { registered: 'a folder ending in a slash', code: 'ILST', properties: { ...DRAWING, InstallDir: `${DRAWING.InstallDir}/` }, expected: { product: 'ILST', channel: Option.some('release'), build: Option.some('30.0.0.12') } },
-        { registered: 'no executable', code: 'ILST', properties: { ...DRAWING, AppLaunch: '' }, expected: unregistered },
-        { registered: 'another folder', code: 'ILST', properties: PAINTING, expected: unregistered },
+        { registration: 'a release', code: 'ILST', properties: DRAWING, expected: { product: 'ILST', channel: Option.some('release'), build: Option.some('30.0.0.12') } },
+        { registration: 'a beta', code: 'ILSTBETA', properties: DRAWING, expected: { product: 'ILST', channel: Option.some('beta'), build: Option.some('30.0.0.12') } },
+        { registration: 'a product coded BETA', code: 'BETA', properties: DRAWING, expected: { product: 'BETA', channel: Option.some('release'), build: Option.some('30.0.0.12') } },
+        { registration: 'an empty build', code: 'ILST', properties: { ...DRAWING, BuildVersion: '' }, expected: { product: 'ILST', channel: Option.some('release'), build: Option.some('30.0') } },
+        { registration: 'a folder ending in a slash', code: 'ILST', properties: { ...DRAWING, InstallDir: `${DRAWING.InstallDir}/` }, expected: { product: 'ILST', channel: Option.some('release'), build: Option.some('30.0.0.12') } },
+        { registration: 'no executable', code: 'ILST', properties: { ...DRAWING, AppLaunch: '' }, expected: unregisteredProduct },
+        { registration: 'another folder', code: 'ILST', properties: PAINTING, expected: unregisteredProduct },
     ])(
-        'reads $expected for an installation whose registry holds $registered',
+        'reads $expected for an installation whose registry holds $registration',
         Effect.fnUntraced(function* ({ code, properties, expected }) {
             const products = yield* listProducts([{ code, properties }], [makeInstallation(DRAWING.InstallDir)]);
             assert.deepStrictEqual(products.map(Struct.pick(['product', 'channel', 'build'])), [expected]);
@@ -109,7 +109,7 @@ describe('AdobeInstallation.identify', () => {
             const path = yield* Path.Path;
             const { identify } = yield* AdobeInstallation.make({ registry: path.join(yield* temporaryFolder({}), 'hdpim.db') });
             const products = yield* identify([makeInstallation(DRAWING.InstallDir)]);
-            assert.deepStrictEqual(products.map(Struct.pick(['product', 'channel', 'build'])), [unregistered]);
+            assert.deepStrictEqual(products.map(Struct.pick(['product', 'channel', 'build'])), [unregisteredProduct]);
         }, Effect.provide(layer)),
     );
 
@@ -122,14 +122,14 @@ describe('AdobeInstallation.identify', () => {
     ] as const)(
         'lists $earlier before $later',
         Effect.fnUntraced(function* ({ codes, fields: [later, earlier] }) {
-            const offered = [makeInstallation(PAINTING.InstallDir, later), makeInstallation(DRAWING.InstallDir, earlier)];
+            const installations = [makeInstallation(PAINTING.InstallDir, later), makeInstallation(DRAWING.InstallDir, earlier)];
             const products = yield* listProducts(
                 codes.map((code, index) => ({ code, properties: { ...(index === 0 ? PAINTING : DRAWING), BuildVersion: '' } })),
-                offered,
+                installations,
             );
             assert.deepStrictEqual(
                 products.map(({ url }) => url.pathname),
-                offered.toReversed().map(({ url }) => url.pathname),
+                installations.toReversed().map(({ url }) => url.pathname),
             );
         }),
     );
@@ -160,9 +160,9 @@ describe('AdobeInstallation.settings', () => {
             const path = yield* Path.Path;
             const library = yield* temporaryFolder(Record.fromIterableWith(SETTINGS, (file) => [`Preferences/${file}`, '{}']));
             const { settings } = yield* AdobeInstallation.make({ library });
-            const listed = yield* settings({ url: pathToFileURL(`/Applications/${bundle}.app/`), channel }, '**/.runConfig');
+            const entries = yield* settings({ url: pathToFileURL(`/Applications/${bundle}.app/`), channel }, '**/.runConfig');
             assert.deepStrictEqual(
-                listed.map((file) => path.relative(path.join(library, 'Preferences'), file)),
+                entries.map((file) => path.relative(path.join(library, 'Preferences'), file)),
                 expected,
             );
         }, Effect.provide(layer)),
@@ -195,13 +195,13 @@ describe('AdobeInstallation.tools', () => {
         'joins what settings state of a tool to what the application ships of it, the first of two shortcuts kept',
         Effect.fnUntraced(function* () {
             const [{ tools }, url] = yield* Effect.all([AdobeInstallation.make(), installCatalogs]);
-            const stated = [
+            const overrides = [
                 ['Adobe Brush Tool', { shortcut: { key: 'b', modifiers: [] } }],
                 ['Adobe Brush Tool', { shortcut: { key: 'x', modifiers: ['shift'] } }],
                 ['Adobe Lens Tool', { label: 'Lens Tool' }],
             ] as const;
             assert.sameDeepMembers<unknown>(
-                [...(yield* tools({ ...UNVERSIONED, url, urlSchemes: Option.some(['adobe+ilst']) }, { stated })).tools],
+                [...(yield* tools({ ...UNVERSIONED, url, urlSchemes: Option.some(['adobe+ilst']) }, { overrides })).tools],
                 [
                     ['Adobe Brush Tool', { label: 'Paintbrush Tool', help: 'https://helpx.adobe.com/illustrator/using/tool-techniques/paintbrush-tool.html', shortcut: { key: 'b', modifiers: [] } }],
                     ['Adobe Lens Tool', { label: 'Lens Tool' }],
@@ -214,13 +214,15 @@ describe('AdobeInstallation.tools', () => {
         'reads what a release ships once, what settings state at each call, and an updated release anew',
         Effect.fnUntraced(function* () {
             const [{ tools }, url, files, path] = yield* Effect.all([AdobeInstallation.make(), installCatalogs, FileSystem.FileSystem, Path.Path]);
-            const listed = (build: string, key: 'b' | 'x') =>
-                Effect.map(tools({ url, urlSchemes: Option.some(['adobe+ilst']), version: Option.some('31.0'), build: Option.some(build) }, { stated: [['Adobe Brush Tool', { shortcut: { key, modifiers: [] } }]] }), (read) => [...read.tools.pipe(HashMap.values)].map(({ label, shortcut }) => [label, shortcut?.key]));
-            assert.deepStrictEqual(yield* listed('31.0.1', 'b'), [['Paintbrush Tool', 'b']]);
+            const readShortcuts = (build: string, key: 'b' | 'x') =>
+                Effect.map(tools({ url, urlSchemes: Option.some(['adobe+ilst']), version: Option.some('31.0'), build: Option.some(build) }, { overrides: [['Adobe Brush Tool', { shortcut: { key, modifiers: [] } }]] }), (result) =>
+                    [...result.tools.pipe(HashMap.values)].map(({ label, shortcut }) => [label, shortcut?.key]),
+                );
+            assert.deepStrictEqual(yield* readShortcuts('31.0.1', 'b'), [['Paintbrush Tool', 'b']]);
             const renamed = yield* Schema.encodeEffect(Json)({ meta: { host: 'ilst' }, items: [{ name: 'Ink Brush Tool', itemId: 'Adobe Brush Tool', context: { trigger: 'tool_technique' } }] });
             yield* files.writeFileString(path.join(path.dirname(yield* path.fromFileUrl(url)), UNIFIED_PANEL, 'en', '1', 'curatedContent.json'), renamed);
-            assert.deepStrictEqual(yield* listed('31.0.1', 'x'), [['Paintbrush Tool', 'x']]);
-            assert.deepStrictEqual(yield* listed('31.0.2', 'x'), [['Ink Brush Tool', 'x']]);
+            assert.deepStrictEqual(yield* readShortcuts('31.0.1', 'x'), [['Paintbrush Tool', 'x']]);
+            assert.deepStrictEqual(yield* readShortcuts('31.0.2', 'x'), [['Ink Brush Tool', 'x']]);
         }, Effect.provide(layer)),
     );
 });
@@ -232,8 +234,8 @@ describe('AdobeInstallation.logs', () => {
     ])(
         'reads the longest whole-word folder of the application name, inside its version folder when one exists: $expected',
         Effect.fnUntraced(function* ({ version, expected }) {
-            const { found, at } = yield* readLogs({ name: 'Adobe Photoshop 2026', version: '27.11.3' }, ['Adobe', 'Photoshop', 'Adobe Photos', 'Adobe Photoshop Legacy', '---', `Adobe Photoshop/${version}`]);
-            assert.deepStrictEqual(found, Option.some({ url: at(expected), glob: 'UXPLogs_*.log' }));
+            const { logs, urlOf } = yield* readLogs({ name: 'Adobe Photoshop 2026', version: '27.11.3' }, ['Adobe', 'Photoshop', 'Adobe Photos', 'Adobe Photoshop Legacy', '---', `Adobe Photoshop/${version}`]);
+            assert.deepStrictEqual(logs, Option.some({ url: urlOf(expected), glob: 'UXPLogs_*.log' }));
         }),
     );
 
@@ -243,8 +245,8 @@ describe('AdobeInstallation.logs', () => {
     ])(
         'finds no logs for $partition',
         Effect.fnUntraced(function* ({ folders }) {
-            const { found } = yield* readLogs({ name: 'AdobeIllustrator', version: '29.2.0' }, folders);
-            assert.deepStrictEqual(found, Option.none());
+            const { logs } = yield* readLogs({ name: 'AdobeIllustrator', version: '29.2.0' }, folders);
+            assert.deepStrictEqual(logs, Option.none());
         }),
     );
 });

@@ -29,12 +29,12 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
     }: { readonly registry?: string | undefined; readonly library?: string | undefined; readonly dictionaries?: string | undefined } = {}) {
         const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const bundleOf = (application: Pick<Installation, 'url'>) => Effect.map(path.fromFileUrl(application.url), (folder) => ({ folder, name: path.basename(folder, '.app') }));
-        const shipped = yield* Cache.makeWith(
+        const shippedTools = yield* Cache.makeWith(
             Effect.fnUntraced(function* ({ href, urlSchemes, locale }: { readonly href: string; readonly release: Option.Option<string>; readonly urlSchemes: Installation['urlSchemes']; readonly locale: string }) {
                 const schemes = new Set(Option.getOrElse(urlSchemes, Array.empty).map(String.toLowerCase));
                 const root = path.join((yield* bundleOf({ url: new URL(href) })).folder, 'Contents', 'Required', 'UXP');
-                const listed = yield* schemes.size === 0 ? Effect.succeed([]) : files.glob(PathFilter.select(`**/com.adobe.unifiedpanel/locale/${Glob.escape(locale)}/*/curatedContent.json`, { dot: true }), { root });
-                const catalogs = yield* Effect.forEach(listed, (file) => files.readFileString(path.join(root, file)).pipe(Effect.flatMap(decodeCatalog)), { concurrency: 'unbounded' });
+                const catalogFiles = yield* schemes.size === 0 ? Effect.succeed([]) : files.glob(PathFilter.select(`**/com.adobe.unifiedpanel/locale/${Glob.escape(locale)}/*/curatedContent.json`, { dot: true }), { root });
+                const catalogs = yield* Effect.forEach(catalogFiles, (file) => files.readFileString(path.join(root, file)).pipe(Effect.flatMap(decodeCatalog)), { concurrency: 'unbounded' });
                 const tools: Tools = HashMap.fromIterable(
                     catalogs
                         .filter(({ meta: { host } }) => schemes.has(String.toLowerCase(`adobe+${host}`)))
@@ -53,11 +53,11 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
             { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },
         );
         return {
-            identify: Effect.fn('AdobeInstallation.identify')(function* (offered: readonly Installation[]) {
+            identify: Effect.fn('AdobeInstallation.identify')(function* (installations: readonly Installation[]) {
                 const rows = yield* findProducts().pipe(Effect.provide(SqliteNode.layer({ filename: registry, readonly: true })), Effect.when(files.exists(registry)));
                 const registered = rows.pipe(Option.toArray, Array.flatten, Record.fromIterableBy(Struct.get('executable')));
-                const listed = yield* Effect.forEach(
-                    offered,
+                const products = yield* Effect.forEach(
+                    installations,
                     Effect.fnUntraced(function* (installation) {
                         const executable = yield* installation.executable.pipe(Option.map(path.fromFileUrl), Effect.transposeOption);
                         const row = Option.flatMap(executable, (key) => Record.get(registered, key));
@@ -65,11 +65,11 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
                     }),
                 );
                 return pipe(
-                    listed,
+                    products,
                     Array.sort(Order.flip(Order.Struct({ channel: Order.mapInput(Order.Boolean, Option.contains('beta')), version: Option.makeOrder(VersionOrder), build: Option.makeOrder(VersionOrder) }))),
                     Array.groupBy(Struct.get('product')),
                     Record.values,
-                    Array.sortWith((forms) => Array.headNonEmpty(forms).name, Order.String),
+                    Array.sortWith((releases) => Array.headNonEmpty(releases).name, Order.String),
                     Array.flatten,
                 );
             }),
@@ -82,10 +82,10 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
             }),
             tools: Effect.fn('AdobeInstallation.tools')(function* (
                 { url: { href }, urlSchemes, version, build }: Pick<Installation, 'url' | 'urlSchemes' | 'version' | 'build'>,
-                { locale = 'en', stated = [] }: { readonly locale?: string | undefined; readonly stated?: readonly (readonly [id: string, tool: HashMap.HashMap.Value<Tools>])[] | undefined } = {},
+                { locale = 'en', overrides = [] }: { readonly locale?: string | undefined; readonly overrides?: readonly (readonly [id: string, tool: HashMap.HashMap.Value<Tools>])[] | undefined } = {},
             ) {
-                const known = yield* Cache.get(shipped, { href, release: Option.firstSomeOf([build, version]), urlSchemes, locale });
-                return { tools: Array.reduceRight(stated, known, (tools, [id, tool]) => HashMap.modifyAt(tools, id, (held) => Option.some({ ...Option.getOrUndefined(held), ...tool }))) };
+                const shipped = yield* Cache.get(shippedTools, { href, release: Option.firstSomeOf([build, version]), urlSchemes, locale });
+                return { tools: Array.reduceRight(overrides, shipped, (tools, [id, tool]) => HashMap.modifyAt(tools, id, (current) => Option.some({ ...Option.getOrUndefined(current), ...tool }))) };
             }),
             dictionary: Effect.fn('AdobeInstallation.dictionary')(function* (application: string) {
                 const releases = Array.filter(yield* files.readDirectory(dictionaries), String.startsWith(application));
@@ -95,19 +95,13 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
             logs: Effect.fn('AdobeInstallation.logs')(function* ({ name, version }: Pick<Installation, 'name' | 'version'>) {
                 const root = path.join(library, 'Logs', 'Adobe');
                 const entries = yield* files.readDirectory(root).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
-                const named = wordsOf(name);
+                const nameWords = wordsOf(name);
                 const matches = entries.filter((entry) => {
                     const words = wordsOf(entry);
-                    return words.size > 0 && words.isSubsetOf(named);
+                    return words.size > 0 && words.isSubsetOf(nameWords);
                 });
-                const nested = [
-                    ...version.pipe(
-                        Option.map((release) => release.split('.', 2).join('.')),
-                        Option.toArray,
-                    ),
-                    '',
-                ];
-                const candidates = Array.match(matches, { onEmpty: Array.empty<string>, onNonEmpty: (found) => nested.map((folder) => path.join(root, Array.max(found, Order.mapInput(Order.Number, String.length)), folder)) });
+                const releaseFolders = [...Array.map(Option.toArray(version), (release) => release.split('.', 2).join('.')), ''];
+                const candidates = Array.match(matches, { onEmpty: Array.empty<string>, onNonEmpty: (folders) => releaseFolders.map((release) => path.join(root, Array.max(folders, Order.mapInput(Order.Number, String.length)), release)) });
                 const folder = yield* Effect.findFirst(candidates, files.exists);
                 return yield* folder.pipe(Option.map(path.toFileUrl), Effect.transposeOption, Effect.map(Option.map((url) => ({ url, glob: 'UXPLogs_*.log' }))));
             }),
