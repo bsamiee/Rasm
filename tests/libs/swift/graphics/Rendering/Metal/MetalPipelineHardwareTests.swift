@@ -29,11 +29,6 @@ private struct GrownColor: BitwiseCopyable {
     let seed: UInt32
 }
 
-private func withoutShaderValidation(_ body: @escaping @Sendable (any MTLDevice, URL) async throws -> Void) async throws {
-    _ = unsafe unsetenv("MTL_SHADER_VALIDATION")
-    try await GPU.provide(.metal4) { gpu in try await TemporaryFolder.provide(.temporaryDirectory) { folder in try await body(gpu.device, folder.url) } }
-}
-
 private func expectArchiveHoldsWhatWasMade(on device: any MTLDevice, in folder: URL) async throws {
     let library = try PipelineLibrary(device: device, capture: .captureBinaries)
     _ = try await library.pipeline(for: ComputeRequest("signal_color"))
@@ -276,20 +271,28 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
     }
 
     @Test func anArchiveHoldsThePipelinesThatWereMade() async {
-        await #expect(processExitsWith: .success) { try await withoutShaderValidation(expectArchiveHoldsWhatWasMade) }
+        await #expect(processExitsWith: .success) {
+            try await GPU.withoutShaderValidation { gpu in
+                try await TemporaryFolder.provide(.temporaryDirectory) { folder in try await expectArchiveHoldsWhatWasMade(on: gpu.device, in: folder.url) }
+            }
+        }
     }
 
-    @Test(.temporaryFolder) func drawsWhenItsPipelineArchiveCannotBeRead() async throws {
+    @Test(.temporaryFolder, arguments: [Array("no archive".utf8), [], [0xCB, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2]] as [[UInt8]]) func drawsWhenItsPipelineArchiveCannotBeRead(_ content: [UInt8]) async throws {
         let folder = try TemporaryFolder.current.url
         let stale = try PipelineArchives(of: .rendering, in: folder).next()
-        try Data("no archive".utf8).write(to: stale)
+        try Data(content).write(to: stale)
         let library = try Renderer(device: GPU.current.device, pipelineArchive: folder).pipelineLibrary()
         _ = try await library.pipeline(for: ComputeRequest("signal_color"))
         #expect(!FileManager.default.fileExists(atPath: stale.path(percentEncoded: false)))
     }
 
     @Test func eachRunAddsItsPipelinesToTheArchivesOfTheRunsBefore() async {
-        await #expect(processExitsWith: .success) { try await withoutShaderValidation(expectArchiveOfEachRun) }
+        await #expect(processExitsWith: .success) {
+            try await GPU.withoutShaderValidation { gpu in
+                try await TemporaryFolder.provide(.temporaryDirectory) { folder in try await expectArchiveOfEachRun(on: gpu.device, in: folder.url) }
+            }
+        }
     }
 
     @Test(.gpu("ray tracing", isMet: { $0.supportsRaytracing })) func buildsAndRefitsAStructureInOneSubmissionAndCompactsIt() async throws {
