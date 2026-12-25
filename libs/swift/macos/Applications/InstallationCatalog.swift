@@ -48,6 +48,13 @@ private struct Held: Sendable {
     let read: Result<Installation, ApplicationError>
 }
 
+extension Held {
+    fileprivate init(reading bundle: URL, at stamp: (directory: Duration, information: Duration)) {
+        read = Result { () throws(ApplicationError) in try Installation(resolvedDirectory: bundle) }
+        self.stamp = read[case: \.success].map { _ in stamp }
+    }
+}
+
 private let catalog = Mutex<[URL: Held]>([:])
 
 private struct DidUpdateMessage<Subject>: NotificationCenter.AsyncMessage {
@@ -194,7 +201,7 @@ extension Installation {
             return switch (stamp, kept[bundle]) {
             case (.success(nil), _): nil
             case (.success(let stamp?), let reused?) where reused.stamp.map({ $0 == stamp }) == true: (bundle, reused)
-            case (.success(let stamp?), _): (bundle, Held(stamp: stamp, read: Result { () throws(ApplicationError) in try Self(resolvedDirectory: bundle) }))
+            case (.success(let stamp?), _): (bundle, Held(reading: bundle, at: stamp))
             case (.failure(let failure), _): (bundle, Held(stamp: nil, read: .failure(failure)))
             }
         }.compacted()
