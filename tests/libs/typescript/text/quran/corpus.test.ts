@@ -31,7 +31,7 @@ const csv = (overrides: Partial<Extract<typeof Corpus.Source.Type, { readonly _t
         }),
     );
 const hafs = Corpus.decode({ _tag: 'Mushaf' }).pipe(Effect.cached, Effect.runSync);
-const edited = Effect.fnUntraced(function* (edit: (document: typeof MushafJson.Type) => typeof MushafJson.Type) {
+const editMushaf = Effect.fnUntraced(function* (edit: (document: typeof MushafJson.Type) => typeof MushafJson.Type) {
     const json = yield* Effect.promise((signal) => readFile(new URL('./data/hafs.json', import.meta.resolve('@quran.ws/text')), { encoding: 'utf-8', signal }));
     return yield* Schema.encodeEffect(MushafJson)(edit(yield* Schema.decodeEffect(MushafJson)(json)));
 });
@@ -67,7 +67,7 @@ it.effect.each(['البقرة', 'Al-Baqarah', '2'])(
 it.effect(
     'reads a supplied mushaf document with the pause marks and line breaks asked for',
     Effect.fnUntraced(function* () {
-        const json = yield* edited((document) => ({ ...document, words: ['edited', ...document.words.slice(1)] }));
+        const json = yield* editMushaf((document) => ({ ...document, words: ['edited', ...document.words.slice(1)] }));
         const corpus = yield* Corpus.decode({ _tag: 'Mushaf', json, render: { marks: ['waqf'], lines: true } });
         assert.strictEqual((yield* corpus.ayah([1, 1])).text.normalize(), 'edited ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ');
         assert.strictEqual((yield* corpus.ayah([2, 2])).text.normalize(), 'ذَٰلِكَ ٱلۡكِتَٰبُ لَا رَيۡبَۛ فِيهِۛ هُدࣰى\nلِّلۡمُتَّقِينَ');
@@ -88,7 +88,7 @@ it.effect(
 it.effect(
     'refuses a mushaf document of an unknown riwayah',
     Effect.fnUntraced(function* () {
-        const json = yield* edited((document) => ({ ...document, mushaf: { ...document.mushaf, key: 'khalaf' } }));
+        const json = yield* editMushaf((document) => ({ ...document, mushaf: { ...document.mushaf, key: 'khalaf' } }));
         const failure = yield* Effect.flip(Corpus.decode({ _tag: 'Mushaf', json }));
         assert.instanceOf(failure, SearchError);
         assert.deepInclude(failure, { reason: { _tag: 'Missing' }, subject: 'mushaf key', query: 'khalaf' });
@@ -137,15 +137,15 @@ it.effect(
 );
 
 it.effect.each([
-    { riwayah: 'Hafs' as const, surah: 115, verse: 1, refused: '115' },
-    { riwayah: 'Hafs' as const, surah: 1, verse: 8, refused: '1:8' },
-    { riwayah: 'Warsh' as const, surah: 2, verse: 286, refused: '2:286' },
+    { riwayah: 'Hafs' as const, surah: 115, verse: 1, uncounted: '115' },
+    { riwayah: 'Hafs' as const, surah: 1, verse: 8, uncounted: '1:8' },
+    { riwayah: 'Warsh' as const, surah: 2, verse: 286, uncounted: '2:286' },
 ])(
-    'refuses $refused, which $riwayah does not count',
-    Effect.fnUntraced(function* ({ riwayah, surah, verse, refused }) {
+    'refuses $uncounted, which $riwayah does not count',
+    Effect.fnUntraced(function* ({ riwayah, surah, verse, uncounted }) {
         const failure = yield* Effect.flip(csv({ surahs: `chapter,title\n${surah},Title`, ayahs: `chapter,verse,content\n${surah},${verse},Text`, riwayah }));
         assert.instanceOf(failure, Schema.SchemaError);
-        assert.include(failure.message, `${riwayah} counts no ${refused}`);
+        assert.include(failure.message, `${riwayah} counts no ${uncounted}`);
     }),
 );
 
@@ -156,14 +156,14 @@ it.effect(
     Effect.fnUntraced(function* () {
         const [corpus, mushaf] = yield* Effect.all([hafs, Effect.promise(() => Mushaf.hafs())]);
         const pages = yield* Effect.forEach(corpus.pages, (_, index) => corpus.page(index + 1));
-        const printed = mushaf.pages.map(({ lines }) => lines.map((line) => line.render({ ayahMarks: true })));
+        const printedLines = mushaf.pages.map(({ lines }) => lines.map((line) => line.render({ ayahMarks: true })));
         assert.deepStrictEqual(
             pages.map(({ lines }) => lines.map(({ text }) => text)),
-            printed,
+            printedLines,
         );
         assert.deepStrictEqual(
             pages.map(({ text, lines }) => [text, lines.map(({ start, end }) => text.slice(start, end))]),
-            printed.map((lines) => [lines.join(' '), lines]),
+            printedLines.map((lines) => [lines.join(' '), lines]),
         );
     }),
 );
@@ -171,7 +171,7 @@ it.effect(
 it.effect(
     'keeps an unnumbered basmalah apart from the first verse, in the text and on its page',
     Effect.fnUntraced(function* () {
-        const json = yield* edited(({ ayah_starts, surahs: [first, ...others], ...document }) => ({ ...document, ayah_starts: ayah_starts.slice(1), surahs: [{ ...first, ayah_count: 6, first_ayah: 0 }, ...others.map((surah) => ({ ...surah, first_ayah: surah.first_ayah - 1 }))] }));
+        const json = yield* editMushaf(({ ayah_starts, surahs: [first, ...others], ...document }) => ({ ...document, ayah_starts: ayah_starts.slice(1), surahs: [{ ...first, ayah_count: 6, first_ayah: 0 }, ...others.map((surah) => ({ ...surah, first_ayah: surah.first_ayah - 1 }))] }));
         const corpus = yield* Corpus.decode({ _tag: 'Mushaf', json });
         const { text, lines } = yield* corpus.page(1);
         assert.deepStrictEqual(
@@ -192,20 +192,20 @@ it.effect(
         const { text, lines } = yield* corpus.page(604);
         const first = yield* corpus.ayah([112, 1]);
         const last = yield* corpus.ayah([114, 6]);
-        const placed = lines.flatMap(({ ayahs }) => ayahs.map(({ reference, start, end }) => [reference.join(':'), text.slice(start, end)] as const));
+        const positionedAyahs = lines.flatMap(({ ayahs }) => ayahs.map(({ reference, start, end }) => [reference.join(':'), text.slice(start, end)] as const));
         assert.deepStrictEqual(
-            [placed[0], placed.at(-1)],
+            [positionedAyahs[0], positionedAyahs.at(-1)],
             [
                 ['112:1', `${first.text} ۝١`],
                 ['114:6', `${last.text} ۝٦`],
             ],
         );
-        const printed = Array.groupBy(
+        const printedAyahs = Array.groupBy(
             yield* Effect.forEach(corpus.pages, (_, index) => corpus.page(index + 1)).pipe(Effect.map((pages) => pages.flatMap((page) => page.lines.flatMap(({ ayahs }) => ayahs.map(({ reference, start, end }) => ({ key: reference.join(':'), text: page.text.slice(start, end) })))))),
             ({ key }) => key,
         );
         assert.deepStrictEqual(
-            corpus.ayahs.filter(({ reference, text: held }) => printed[reference.join(':')]?.map((part) => part.text).join(' ') !== `${held} ۝${reference[1].toLocaleString('ar-EG', { useGrouping: false })}`),
+            corpus.ayahs.filter(({ reference, text: verse }) => printedAyahs[reference.join(':')]?.map((part) => part.text).join(' ') !== `${verse} ۝${reference[1].toLocaleString('ar-EG', { useGrouping: false })}`),
             [],
         );
     }),
@@ -233,8 +233,8 @@ it.effect(
     'selects the verses a corpus of no riwayah holds between two numbers',
     Effect.fnUntraced(function* () {
         const corpus = yield* csv();
-        const selected = yield* corpus.select({ _tag: 'Surah', surah: 'Custom One', from: 2, to: 3 });
-        assert.deepStrictEqual(selected.map(Struct.pick(['reference', 'text', 'basmalah'])), [{ reference: [1, 3], text: 'Gamma', basmalah: Option.none() }]);
+        const selectedAyahs = yield* corpus.select({ _tag: 'Surah', surah: 'Custom One', from: 2, to: 3 });
+        assert.deepStrictEqual(selectedAyahs.map(Struct.pick(['reference', 'text', 'basmalah'])), [{ reference: [1, 3], text: 'Gamma', basmalah: Option.none() }]);
     }),
 );
 
@@ -252,29 +252,29 @@ it.effect.each([
 );
 
 it.effect.each([
-    { selected: { _tag: 'Surah' as const, surah: '2', from: 255, to: 256 }, name: 'verses of a surah', first: [2, 255] as const, last: [2, 256] as const, count: 2 },
-    { selected: { _tag: 'Part' as const, part: 'hizb' as const, number: 2 }, name: 'a hizb', first: [2, 75] as const, last: [2, 141] as const, count: 67 },
-    { selected: { _tag: 'Range' as const, from: [2, 285] as const, to: [3, 2] as const }, name: 'a range across surahs', first: [2, 285] as const, last: [3, 2] as const, count: 4 },
-    { selected: { _tag: 'Part' as const, part: 'page' as const, number: 604, from: 4, to: 6 }, name: 'verses of a page across surahs', first: [112, 4] as const, last: [113, 2] as const, count: 3 },
+    { selection: { _tag: 'Surah' as const, surah: '2', from: 255, to: 256 }, name: 'verses of a surah', first: [2, 255] as const, last: [2, 256] as const, count: 2 },
+    { selection: { _tag: 'Part' as const, part: 'hizb' as const, number: 2 }, name: 'a hizb', first: [2, 75] as const, last: [2, 141] as const, count: 67 },
+    { selection: { _tag: 'Range' as const, from: [2, 285] as const, to: [3, 2] as const }, name: 'a range across surahs', first: [2, 285] as const, last: [3, 2] as const, count: 4 },
+    { selection: { _tag: 'Part' as const, part: 'page' as const, number: 604, from: 4, to: 6 }, name: 'verses of a page across surahs', first: [112, 4] as const, last: [113, 2] as const, count: 3 },
 ])(
     'selects $name as $count verses from $first to $last',
-    Effect.fnUntraced(function* ({ selected, first, last, count }) {
+    Effect.fnUntraced(function* ({ selection, first, last, count }) {
         const corpus = yield* hafs;
-        const ayahs = yield* corpus.select(selected);
+        const ayahs = yield* corpus.select(selection);
         assert.strictEqual(ayahs.length, count);
         assert.deepStrictEqual([ayahs[0], ayahs.at(-1)], [yield* corpus.ayah(first), yield* corpus.ayah(last)]);
     }),
 );
 
 it.effect.each([
-    { selected: { _tag: 'Surah' as const, surah: '1', to: 8 }, query: '1:1-8', candidates: Array.makeBy(7, (at) => `1:${at + 1}`) },
-    { selected: { _tag: 'Part' as const, part: 'juz' as const, number: 31 }, query: '31', candidates: Array.makeBy(30, (at) => `${at + 1}`) },
-    { selected: { _tag: 'Range' as const, from: [114, 2] as const, to: [113, 5] as const }, query: '114:2-113:5', candidates: Array.makeBy(6, (at) => `114:${at + 1}`) },
+    { selection: { _tag: 'Surah' as const, surah: '1', to: 8 }, query: '1:1-8', candidates: Array.makeBy(7, (index) => `1:${index + 1}`) },
+    { selection: { _tag: 'Part' as const, part: 'juz' as const, number: 31 }, query: '31', candidates: Array.makeBy(30, (index) => `${index + 1}`) },
+    { selection: { _tag: 'Range' as const, from: [114, 2] as const, to: [113, 5] as const }, query: '114:2-113:5', candidates: Array.makeBy(6, (index) => `114:${index + 1}`) },
 ])(
     'refuses $query, past the last verse or division counted, or reversed',
-    Effect.fnUntraced(function* ({ selected, query, candidates }) {
+    Effect.fnUntraced(function* ({ selection, query, candidates }) {
         const corpus = yield* hafs;
-        const failure = yield* Effect.flip(corpus.select(selected));
+        const failure = yield* Effect.flip(corpus.select(selection));
         assert.deepInclude(failure, { reason: { _tag: 'Missing' }, query, candidates });
     }),
 );
@@ -298,17 +298,17 @@ it.effect(
 );
 
 it.effect.each([
-    { typed: '112', first: [112, 1] as const, count: 4 },
-    { typed: 'البقرة ٢٥٥', first: [2, 255] as const, count: 1 },
-    { typed: 'Al-Baqarah:284-', first: [2, 284] as const, count: 3 },
-    { typed: 'JUZ30', first: [78, 1] as const, count: 564 },
-    { typed: 'page 604 : 4 – 6', first: [112, 4] as const, count: 3 },
-    { typed: '2:285-3:2', first: [2, 285] as const, count: 4 },
+    { input: '112', first: [112, 1] as const, count: 4 },
+    { input: 'البقرة ٢٥٥', first: [2, 255] as const, count: 1 },
+    { input: 'Al-Baqarah:284-', first: [2, 284] as const, count: 3 },
+    { input: 'JUZ30', first: [78, 1] as const, count: 564 },
+    { input: 'page 604 : 4 – 6', first: [112, 4] as const, count: 3 },
+    { input: '2:285-3:2', first: [2, 285] as const, count: 4 },
 ])(
-    'selects $count verses from $first by the typed selection $typed',
-    Effect.fnUntraced(function* ({ typed, first, count }) {
+    'selects $count verses from $first by the typed selection $input',
+    Effect.fnUntraced(function* ({ input, first, count }) {
         const corpus = yield* hafs;
-        const ayahs = yield* corpus.select(yield* Schema.decodeEffect(Corpus.SelectionFromString)(typed));
+        const ayahs = yield* corpus.select(yield* Schema.decodeEffect(Corpus.SelectionFromString)(input));
         assert.deepStrictEqual([ayahs.length, ayahs[0]?.reference], [count, [...first]]);
     }),
 );
@@ -323,45 +323,45 @@ it.effect.prop(
         upper: Schema.Boolean,
         digits: Arbitrary.schema(Schema.Literals(['latn', 'arab', 'arabext'])),
     },
-    Effect.fnUntraced(function* ({ head, bounds: [from, ...rest], blanks: [before, inner, ...around], dash, upper, digits }) {
+    Effect.fnUntraced(function* ({ head, bounds: [from, ...rest], blanks: [outerBlank, partBlank, ...boundBlanks], dash, upper, digits }) {
         const isOpen = rest.length > 0;
         const to = isOpen ? rest[0] : from;
-        const [start, middle, afterColon, beforeDash, afterDash] = around;
-        const label = 'surah' in head ? head.surah : `${upper ? head.part.toUpperCase() : head.part}${inner}${head.number}`;
-        const typed = [before, label, ...(from === undefined ? [] : [start, ':', middle, afterColon, from]), ...(isOpen ? [beforeDash, dash, afterDash, to ?? ''] : []), before].join('');
-        const written = Option.match(Digits.of(digits), { onNone: () => typed, onSome: (system) => system.format(typed) });
+        const [start, middle, afterColon, beforeDash, afterDash] = boundBlanks;
+        const label = 'surah' in head ? head.surah : `${upper ? head.part.toUpperCase() : head.part}${partBlank}${head.number}`;
+        const input = [outerBlank, label, ...(from === undefined ? [] : [start, ':', middle, afterColon, from]), ...(isOpen ? [beforeDash, dash, afterDash, to ?? ''] : []), outerBlank].join('');
+        const localizedInput = Option.match(Digits.of(digits), { onNone: () => input, onSome: (system) => system.format(input) });
         const expected = 'surah' in head ? { _tag: 'Surah' as const, ...head, from, to } : { _tag: 'Part' as const, ...head, from, to };
-        const read = yield* Schema.decodeEffect(Corpus.SelectionFromString)(written);
-        assert.deepStrictEqual(read, expected);
-        assert.deepStrictEqual(yield* Schema.decodeEffect(Corpus.SelectionFromString)(yield* Schema.encodeEffect(Corpus.SelectionFromString)(read)), expected);
+        const decoded = yield* Schema.decodeEffect(Corpus.SelectionFromString)(localizedInput);
+        assert.deepStrictEqual(decoded, expected);
+        assert.deepStrictEqual(yield* Schema.decodeEffect(Corpus.SelectionFromString)(yield* Schema.encodeEffect(Corpus.SelectionFromString)(decoded)), expected);
     }),
 );
 
 it.effect.each([
-    { typed: 'الحمد لله رب العالمين', verse: [1, 2] as const, rule: 'modern spelling without diacritics' },
-    { typed: 'ٱللَّهُ ٱلصَّمَدُ', verse: [112, 2] as const, rule: 'the spelling of the mushaf' },
-    { typed: 'الرحمن على العرش استوى', verse: [20, 5] as const, rule: 'words of a verse in their order' },
+    { input: 'الحمد لله رب العالمين', verse: [1, 2] as const, rule: 'modern spelling without diacritics' },
+    { input: 'ٱللَّهُ ٱلصَّمَدُ', verse: [112, 2] as const, rule: 'the spelling of the mushaf' },
+    { input: 'الرحمن على العرش استوى', verse: [20, 5] as const, rule: 'words of a verse in their order' },
 ])(
-    'finds verse $verse first for $typed, $rule',
-    Effect.fnUntraced(function* ({ typed, verse }) {
+    'finds verse $verse first for $input, $rule',
+    Effect.fnUntraced(function* ({ input, verse }) {
         const corpus = yield* hafs;
-        assert.deepStrictEqual(corpus.search(typed)[0]?.ayah.reference, [...verse]);
+        assert.deepStrictEqual(corpus.search(input)[0]?.ayah.reference, [...verse]);
     }),
 );
 
 it.effect.prop(
     'finds a verse by any words of it in either spelling, and marks those words in its text',
-    { at: Schema.Natural, from: Schema.Natural, length: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4 })), modern: Schema.Boolean },
-    Effect.fnUntraced(function* ({ at, from, length, modern }) {
+    { ayahIndex: Schema.Natural, from: Schema.Natural, length: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4 })), modern: Schema.Boolean },
+    Effect.fnUntraced(function* ({ ayahIndex, from, length, modern }) {
         const corpus = yield* hafs;
-        const ayah = Array.getUnsafe(corpus.ayahs, at % corpus.ayahs.length);
+        const ayah = Array.getUnsafe(corpus.ayahs, ayahIndex % corpus.ayahs.length);
         const words = ayah.text.split(' ');
         const start = from % words.length;
-        const asked = modern ? Option.getOrElse(ayah.modern, () => words) : words;
-        const found = corpus.search(asked.slice(start, start + length).join(' ')).find((held) => held.ayah === ayah);
-        const marked = found?.ranges().map(([first, last]) => ayah.text.slice(first, last)) ?? [];
+        const searchedWords = modern ? Option.getOrElse(ayah.modern, () => words) : words;
+        const match = corpus.search(searchedWords.slice(start, start + length).join(' ')).find((result) => result.ayah === ayah);
+        const highlightedWords = match?.ranges().map(([first, last]) => ayah.text.slice(first, last)) ?? [];
         assert.deepStrictEqual(
-            words.slice(start, start + length).filter((word) => !marked.some((text) => text.includes(word) || word.includes(text))),
+            words.slice(start, start + length).filter((word) => !highlightedWords.some((text) => text.includes(word) || word.includes(text))),
             [],
         );
     }),
@@ -439,14 +439,14 @@ it.effect(
 // --- [MARKS]
 
 it.effect.each([
-    { covered: ['۝٣', '﴿٣﴾'], digits: undefined, mark: '۝٣' },
-    { covered: ['﴿٣﴾'], digits: undefined, mark: '﴿٣﴾' },
-    { covered: ['﴿3﴾'], digits: LATIN, mark: '﴿3﴾' },
+    { coveredMarks: ['۝٣', '﴿٣﴾'], digits: undefined, mark: '۝٣' },
+    { coveredMarks: ['﴿٣﴾'], digits: undefined, mark: '﴿٣﴾' },
+    { coveredMarks: ['﴿3﴾'], digits: LATIN, mark: '﴿3﴾' },
 ])(
-    'marks a verse $mark in a face covering $covered',
-    Effect.fnUntraced(function* ({ covered, digits, mark }) {
+    'marks a verse $mark in a face covering $coveredMarks',
+    Effect.fnUntraced(function* ({ coveredMarks, digits, mark }) {
         const corpus = yield* csv();
-        const text = yield* corpus.text({ _tag: 'Surah', surah: '1', from: 3 }, { digits, covers: (marks) => Effect.succeed((candidate) => marks.includes(candidate) && covered.includes(candidate)) });
+        const text = yield* corpus.text({ _tag: 'Surah', surah: '1', from: 3 }, { digits, covers: (marks) => Effect.succeed((candidate) => marks.includes(candidate) && coveredMarks.includes(candidate)) });
         assert.strictEqual(text, `Gamma\u{A0}${mark}`);
     }),
 );
@@ -483,10 +483,10 @@ it.effect(
     Effect.fnUntraced(function* () {
         const corpus = yield* hafs;
         const { text } = yield* corpus.ayah([112, 1]);
-        const [found, ...others] = yield* corpus.tajweed([112, 1], { only: ['qalqalah'] });
-        assert.deepStrictEqual(others, []);
-        assert.deepInclude(found, { ruleId: 'qalqalah-kubra.1', topicId: 'qalqalah', label: { ar: 'القلقلة الكبرى' } });
-        assert.deepStrictEqual([text.slice(found?.start, found?.end), text.slice(found?.focusStart, found?.focusEnd)], ['دٌ', 'د']);
+        const [ruling, ...otherRulings] = yield* corpus.tajweed([112, 1], { only: ['qalqalah'] });
+        assert.deepStrictEqual(otherRulings, []);
+        assert.deepInclude(ruling, { ruleId: 'qalqalah-kubra.1', topicId: 'qalqalah', label: { ar: 'القلقلة الكبرى' } });
+        assert.deepStrictEqual([text.slice(ruling?.start, ruling?.end), text.slice(ruling?.focusStart, ruling?.focusEnd)], ['دٌ', 'د']);
     }),
 );
 
@@ -498,9 +498,9 @@ it.effect(
             const { text } = yield* corpus.ayah([2, 255]);
             return (yield* corpus.tajweed([2, 255])).map(({ ruleId, focusStart, focusEnd }) => [ruleId, text.slice(focusStart, focusEnd).replaceAll(/[\s\u{6D6}-\u{6DC}]/gv, '')]);
         });
-        const [found, others] = yield* Effect.all([rulings(plain), rulings(marked)]);
-        assert.lengthOf(found, 91);
-        assert.sameDeepMembers(others, found);
+        const [plainRulings, markedRulings] = yield* Effect.all([rulings(plain), rulings(marked)]);
+        assert.lengthOf(plainRulings, 91);
+        assert.sameDeepMembers(markedRulings, plainRulings);
     }),
 );
 
@@ -509,7 +509,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const corpus = yield* hafs;
         const label = { ar: '' };
-        const drawn = yield* corpus.tajweed([112, 1], {
+        const spans = yield* corpus.tajweed([112, 1], {
             scheme: {
                 id: 'two',
                 name: label,
@@ -527,7 +527,7 @@ it.effect(
         });
         const { text } = yield* corpus.ayah([112, 1]);
         assert.deepStrictEqual(
-            drawn.map(({ start, end, classId, color, label: name }) => [text.slice(start, end), classId, color, name?.ar]),
+            spans.map(({ start, end, classId, color, label: name }) => [text.slice(start, end), classId, color, name?.ar]),
             [['دٌ', 'echo', '#00f', 'القلقلة الكبرى']],
         );
     }),
