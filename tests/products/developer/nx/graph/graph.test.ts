@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { workspaceRoot } from '@nx/devkit';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Duration, Schema } from 'effect';
+import { Schema } from 'effect';
 import { nxFileMap } from 'nx/src/project-graph/nx-deps-cache';
 import { expect, inject } from 'vitest';
 import { TraceEvent } from '#/trace-event';
@@ -46,7 +46,7 @@ const it = Workspace.it
         return graph();
     });
 
-it.beforeAll(({ inferred }) => inferred, Duration.toMillis('2 minutes'));
+it.beforeAll(({ inferred }) => inferred);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

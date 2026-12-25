@@ -37,7 +37,7 @@ describe('a call handed back to the system of its caller', () => {
         { call: ['run-many', '-t', 'check', '--exclude=reader,near'], selected: ['far'] },
         { call: ['run-many', '-t', 'check', '--exclude', '!far'], selected: ['far'] },
         { call: ['run', 'far:check'], selected: ['far'] },
-    ])('selects $selected of what $call named', { timeout: 120_000 }, ({ call, selected }, { workspace }) => {
+    ])('selects $selected of what $call named', ({ call, selected }, { workspace }) => {
         const commands = join(workspace.root, 'hand-back');
         workspace
             .install(import.meta.resolve('nx/package.json'), import.meta.resolve('@rasm/nx/package.json'), import.meta.resolve('@rasm/nx-workspace/package.json'))

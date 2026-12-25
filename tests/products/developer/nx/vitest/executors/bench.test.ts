@@ -15,7 +15,7 @@ const OUTPUT = { outputPath: '.artifacts/vitest/{projectName}' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-test('runs the benchmarks of the selected package alone, named by their file and test, under a shared configuration', { timeout: 120_000 }, async ({ workspace }) => {
+test('runs the benchmarks of the selected package alone, named by their file and test, under a shared configuration', async ({ workspace }) => {
     const graph = await workspace
         .install(import.meta.resolve('@rasm/bench/package.json'))
         .write({
