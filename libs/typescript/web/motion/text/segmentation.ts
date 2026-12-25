@@ -95,9 +95,9 @@ const segmentersOf = (locale: string) =>
                 Option.getOrElse(() => []),
             );
             const decimals = [{}, { numberingSystem: 'latn' }].flatMap((options) => new Intl.NumberFormat(locales, options).formatToParts(0.1).filter(({ type }) => type === 'decimal'));
-            const made = { word: new Intl.Segmenter(locales, { granularity: 'word' }), grapheme: new Intl.Segmenter(locales, { granularity: 'grapheme' }), decimals: new Set(decimals.map(({ value }) => value)) };
-            MutableHashMap.set(segmenters, locale, made);
-            return made;
+            const localeSegmenters = { word: new Intl.Segmenter(locales, { granularity: 'word' }), grapheme: new Intl.Segmenter(locales, { granularity: 'grapheme' }), decimals: new Set(decimals.map(({ value }) => value)) };
+            MutableHashMap.set(segmenters, locale, localeSegmenters);
+            return localeSegmenters;
         }),
     );
 

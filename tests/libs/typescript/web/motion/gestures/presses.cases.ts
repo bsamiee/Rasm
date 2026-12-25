@@ -39,7 +39,7 @@ const PressesCases = Case.make(Pad, {
     few: { props: { presses: { limit: 3 } } },
     everywhere: { props: { presses: { ignore: '' } } },
     trail: { props: { presses: { limit: 7, trail: { spacing: 50, strength: 0.3 } } } },
-    pulse: { props: Options.make({ presses: { lifetime: Duration.minutes(1), repeat: { interval: Duration.seconds(2), at: [0, -1], strength: 0.5 } } }) },
+    pulse: { props: Options.make({ presses: { lifetime: Duration.minutes(1), repeat: { interval: Duration.seconds(2), position: [0, -1], strength: 0.5 } } }) },
     chance: { props: { presses: { lifetime: Duration.minutes(1), repeat: { interval: Duration.seconds(2) } } } },
     progress: { props: { presses: { progress: Duration.seconds(1) } } },
     reduced: { props: Options.make({ motion: 'reduced', presses: { trail: { spacing: 50 }, repeat: { interval: Duration.seconds(2) } } }) },

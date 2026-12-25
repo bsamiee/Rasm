@@ -8,10 +8,10 @@ const limits = { minimum: 0, maximum: 95 };
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
-    { rule: 'nearest detent', snap: Snap.cases.Detents.make({ at: [0, 40, 90] }), landing: 60, place: 40 },
-    { rule: 'detent held inside the limits', snap: Snap.cases.Detents.make({ at: [0, 400] }), landing: 70, place: 95 },
-    { rule: 'landing where no detent is near enough', snap: Snap.cases.Detents.make({ at: [0, 40], tolerance: 10 }), landing: 60, place: 60 },
-    { rule: 'landing inside the limits where there is no detent', snap: Snap.cases.Detents.make({ at: [] }), landing: 300, place: 95 },
+    { rule: 'nearest detent', snap: Snap.cases.Detents.make({ positions: [0, 40, 90] }), landing: 60, place: 40 },
+    { rule: 'detent held inside the limits', snap: Snap.cases.Detents.make({ positions: [0, 400] }), landing: 70, place: 95 },
+    { rule: 'landing where no detent is near enough', snap: Snap.cases.Detents.make({ positions: [0, 40], tolerance: 10 }), landing: 60, place: 60 },
+    { rule: 'landing inside the limits where there is no detent', snap: Snap.cases.Detents.make({ positions: [] }), landing: 300, place: 95 },
     { rule: 'nearest multiple of a step', snap: Snap.cases.Stride.make({ step: 20, offset: 5 }), landing: 52, place: 45 },
     { rule: 'limit past the last multiple', snap: Snap.cases.Stride.make({ step: 40 }), landing: 94, place: 80 },
     { rule: 'nearest edge', snap: Snap.cases.Edges.make({}), landing: 50, place: 95 },

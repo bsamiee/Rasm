@@ -259,7 +259,7 @@ const Host = Html.component({
         const { position: { block = 'end', inline = 'end' } = {}, limit = 3 } = h.props;
         const inlineDirection = h.reads.direction?.direction === 'rtl' ? -1 : 1;
         const limits = { positive: { minimum: 0 }, negative: { maximum: 0 } };
-        const origin = Snap.cases.Detents.make({ at: [0], tolerance: SWIPE_THRESHOLD });
+        const origin = Snap.cases.Detents.make({ positions: [0], tolerance: SWIPE_THRESHOLD });
         const drag = {
             axis: inline === 'center' ? ('y' as const) : ('dominant' as const),
             handle: `[part~='Toasts-swipe-area']`,

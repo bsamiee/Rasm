@@ -9,9 +9,9 @@ class RubberBand extends Schema.Class<RubberBand, { readonly brand: unique symbo
 
     clamp(pull: number, limits: typeof Limits.Type, extent: number): { readonly value: number; readonly derivative: number } {
         const edge = Number.clamp(pull, { minimum: -Infinity, maximum: Infinity, ...limits });
-        const given = this.resistance * (pull - edge);
-        const tired = 1 + Math.abs(given) / extent;
-        return pull === edge ? { value: edge, derivative: 1 } : { value: edge + given / tired, derivative: this.resistance / tired ** 2 };
+        const resistedPull = this.resistance * (pull - edge);
+        const falloff = 1 + Math.abs(resistedPull) / extent;
+        return pull === edge ? { value: edge, derivative: 1 } : { value: edge + resistedPull / falloff, derivative: this.resistance / falloff ** 2 };
     }
 
     invert(value: number, limits: typeof Limits.Type, extent: number): number {

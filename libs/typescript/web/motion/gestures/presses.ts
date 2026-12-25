@@ -18,11 +18,11 @@ const Args = Schema.Struct({
     lifetime: Schema.optionalKey(Schema.Duration),
     progress: Schema.optionalKey(Schema.Duration),
     trail: Schema.optionalKey(Schema.Struct({ spacing: Positive, strength: Schema.optionalKey(Positive) })),
-    repeat: Schema.optionalKey(Schema.Struct({ interval: Schema.Duration, at: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])), strength: Schema.optionalKey(Positive) })),
+    repeat: Schema.optionalKey(Schema.Struct({ interval: Schema.Duration, position: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])), strength: Schema.optionalKey(Positive) })),
 });
 
 interface Press {
-    readonly at: readonly [x: number, y: number];
+    readonly position: readonly [x: number, y: number];
     readonly startTime: number;
     readonly endTime: number;
     readonly strength: number;
@@ -38,19 +38,19 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
             const schedule = yield* FiberSet.makeRuntime();
             const page = node.ownerDocument;
             const latest = MutableRef.make(args);
-            const recorded = MutableRef.make<readonly Press[]>([]);
-            const trails = MutableHashMap.empty<number, Press['at']>();
+            const currentPresses = MutableRef.make<readonly Press[]>([]);
+            const trails = MutableHashMap.empty<number, Press['position']>();
             const change = (step: (presses: readonly Press[]) => readonly Press[], until = Infinity) => {
                 const { limit = 8, lifetime = Duration.seconds(4) } = MutableRef.get(latest);
                 const presses = MutableRef.updateAndGet(
-                    recorded,
+                    currentPresses,
                     flow(
                         step,
                         Array.sortWith(({ endTime }) => endTime, Number.Order),
                         Array.takeRight(limit),
                     ),
                 );
-                const numbers = presses.flatMap(({ at, startTime, endTime, strength }) => [...at, startTime / 1000, endTime === Infinity ? -1 : endTime / 1000, strength]);
+                const numbers = presses.flatMap(({ position, startTime, endTime, strength }) => [...position, startTime / 1000, endTime === Infinity ? -1 : endTime / 1000, strength]);
                 node.style.setProperty('--presses', numbers.join(' ') || REST['--presses']);
                 Object.assign(node.dataset, { pressHeld: presses.some(({ endTime }) => endTime === Infinity) });
                 schedule(
@@ -62,11 +62,11 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                         : Effect.void,
                 );
             };
-            const record = (places: Array.NonEmptyReadonlyArray<Press['at']>, startTime: number, { endTime = startTime, strength = 1, pointerId = -1 }: Partial<Press> = {}) => {
+            const record = (positions: Array.NonEmptyReadonlyArray<Press['position']>, startTime: number, { endTime = startTime, strength = 1, pointerId = -1 }: Partial<Press> = {}) => {
                 if (node.checkVisibility() && MotionToken.hasTravel(node)) {
                     const { progress } = MutableRef.get(latest);
-                    const [x, y] = Array.lastNonEmpty(places);
-                    change(Array.appendAll(places.map((at) => ({ at, startTime, endTime, strength, pointerId }))), endTime);
+                    const [x, y] = Array.lastNonEmpty(positions);
+                    change(Array.appendAll(positions.map((position) => ({ position, startTime, endTime, strength, pointerId }))), endTime);
                     node.style.setProperty('--press-x', `${x}`);
                     node.style.setProperty('--press-y', `${y}`);
                     if (progress !== undefined) {
@@ -74,16 +74,16 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                     }
                 }
             };
-            const lift = (event: Event) => {
+            const release = (event: Event) => {
                 const isReleased = ({ endTime, pointerId }: Press) => endTime === Infinity && (!(event instanceof PointerEvent) || event.pointerId === pointerId);
-                if (MutableRef.get(recorded).some(isReleased)) {
+                if (MutableRef.get(currentPresses).some(isReleased)) {
                     change(
                         Array.map((press) => (isReleased(press) ? { ...press, endTime: event.timeStamp } : press)),
                         event.timeStamp,
                     );
                 }
             };
-            const toLocalPoints = (points: Array.NonEmptyReadonlyArray<Press['at']>) => {
+            const toLocalPoints = (points: Array.NonEmptyReadonlyArray<Press['position']>) => {
                 const { left, top, width, height } = node.getBoundingClientRect();
                 return Array.map(points, ([x, y]) => [(2 * (x - left)) / width - 1, (2 * (y - top)) / height - 1] as const);
             };
@@ -109,12 +109,12 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                 }
             };
             const recordRepeats = (repeat: NonNullable<(typeof Args.Type)['repeat']>) => {
-                const { interval, at } = repeat;
+                const { interval, position } = repeat;
                 const randomCoordinate = Random.nextBetween(-1, 1);
-                const [place, clock] = at === undefined ? [Effect.all([randomCoordinate, randomCoordinate]), Schedule.jittered(Schedule.spaced(interval))] : [Effect.succeed(at), Schedule.spaced(interval)];
-                return Stream.fromEffectSchedule(place, clock).pipe(
+                const [nextPosition, clock] = position === undefined ? [Effect.all([randomCoordinate, randomCoordinate]), Schedule.jittered(Schedule.spaced(interval))] : [Effect.succeed(position), Schedule.spaced(interval)];
+                return Stream.fromEffectSchedule(nextPosition, clock).pipe(
                     Stream.filter(() => getComputedStyle(node).getPropertyValue('--motion-ambient') !== 'paused'),
-                    Stream.mapEffect((found) => Effect.sync(() => record([found], performance.now(), repeat))),
+                    Stream.mapEffect((pressPosition) => Effect.sync(() => record([pressPosition], performance.now(), repeat))),
                 );
             };
             const listen = <K extends keyof DocumentEventMap>(type: K, listener: (event: DocumentEventMap[K]) => void) => page.addEventListener(type, listener, { signal, capture: true, passive: true });
@@ -129,7 +129,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
             Record.toEntries(REST).forEach(([name, value]) => node.style.setProperty(name, value));
             change(identity);
             listen('pointerdown', (event) => {
-                lift(event);
+                release(event);
                 if (event.button === 0 && canRecord(event)) {
                     record(toLocalPoints([[event.clientX, event.clientY]]), event.timeStamp, { endTime: Infinity, pointerId: event.pointerId });
                 }
@@ -152,14 +152,14 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                     MutableHashMap.remove(trails, pointerId);
                 }
             });
-            listen('pointerup', lift);
-            listen('pointercancel', lift);
-            listen('contextmenu', lift);
-            page.defaultView?.addEventListener('blur', lift, { signal });
+            listen('pointerup', release);
+            listen('pointercancel', release);
+            listen('contextmenu', release);
+            page.defaultView?.addEventListener('blur', release, { signal });
             yield* changes.pipe(
                 Stream.map((next) => MutableRef.setAndGet(latest, next).repeat),
                 Stream.changes,
-                Stream.switchMap((repeat) => (repeat === undefined ? Stream.empty : Stream.switchMap(HtmlMount.onScreen(node, {}), (seen) => (seen ? recordRepeats(repeat) : Stream.empty)))),
+                Stream.switchMap((repeat) => (repeat === undefined ? Stream.empty : Stream.switchMap(HtmlMount.onScreen(node, {}), (isVisible) => (isVisible ? recordRepeats(repeat) : Stream.empty)))),
                 Stream.runDrain,
                 Effect.forkScoped({ startImmediately: true }),
             );

@@ -98,8 +98,8 @@ const stream = attach<typeof Args.Type, never>(
             const place = { x: (2 * (clientX - left)) / width - 1, y: (2 * (clientY - top)) / height - 1 };
             const { presence } = MutableRef.get(values);
             const isEntering = wanders === undefined && presence.sample(now).value === 0;
-            MutableRef.update(pace, (held) => (Option.isNone(MutableRef.get(drawing)) ? MotionToken.transition(node, 'spatial') : held));
-            MutableRef.update(values, (held) => (isEntering ? { ...held, ...Record.map(place, MotionValue.rest) } : held));
+            MutableRef.update(pace, (previousTransition) => (Option.isNone(MutableRef.get(drawing)) ? MotionToken.transition(node, 'spatial') : previousTransition));
+            MutableRef.update(values, (previousValues) => (isEntering ? { ...previousValues, ...Record.map(place, MotionValue.rest) } : previousValues));
             retarget(now, { ...place, proximity: Math.max(0, 1 - Math.hypot(place.x * width, place.y * height) / (2 * range)), presence: 1 });
             scheduleWander();
         };

@@ -44,7 +44,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
         const playOnce = (options: typeof Args.Type) =>
             Effect.map(Clock.currentTimeMillis, (now) => {
                 const animation = now >= MutableRef.get(nextAllowedTime) ? play(node, options) : Option.none();
-                return nextAllowedTime.pipe(MutableRef.update((held) => (Option.isSome(animation) ? now + Duration.toMillis(options.cooldown ?? Duration.zero) : held)));
+                return nextAllowedTime.pipe(MutableRef.update((previousTime) => (Option.isSome(animation) ? now + Duration.toMillis(options.cooldown ?? Duration.zero) : previousTime)));
             });
         const playContinuously = (options: typeof Args.Type) =>
             Effect.suspend(() =>
@@ -52,8 +52,8 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                     onNone: () => Effect.sleep(options.interval ?? Duration.seconds(1)),
                     onSome: (animation) =>
                         Effect.callback<void>((resume) => {
-                            ['finish', 'cancel'].forEach((ended) => {
-                                animation.addEventListener(ended, () => resume(Effect.void));
+                            ['finish', 'cancel'].forEach((type) => {
+                                animation.addEventListener(type, () => resume(Effect.void));
                             });
                         }),
                 }),
@@ -62,8 +62,8 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
             Stream.changesWith((left, right) => left.trigger === right.trigger),
             Stream.zipWithIndex,
             Stream.switchMap(([options, index]) => {
-                const changed = index > 0 && options.trigger !== false ? Stream.fromEffectDrain(playOnce(options)) : Stream.empty;
-                return options.trigger === true ? Stream.drain(Stream.fromEffectRepeat(playContinuously(options))) : changed;
+                const playOnChange = index > 0 && options.trigger !== false ? Stream.fromEffectDrain(playOnce(options)) : Stream.empty;
+                return options.trigger === true ? Stream.drain(Stream.fromEffectRepeat(playContinuously(options))) : playOnChange;
             }),
         );
     });

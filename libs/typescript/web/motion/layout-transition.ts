@@ -24,32 +24,32 @@ const Args = Schema.Struct({
     arc: Schema.optionalKey(Schema.Struct({ strength: Schema.Finite, peak: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))) })),
 });
 
-type Place = Readonly<Record<'left' | 'right' | 'top' | 'width' | 'height' | 'shown', number>> & { readonly element: HTMLElement };
+type Place = Readonly<Record<'left' | 'right' | 'top' | 'width' | 'height' | 'visibleHeight', number>> & { readonly element: HTMLElement };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const measure = (node: HTMLElement, selector = ':scope > *'): ReadonlyMap<string | HTMLElement, Place> => {
     const origin = node.getBoundingClientRect();
     const panels = [...node.querySelectorAll<HTMLElement>('[data-collapse]')].filter(({ parentElement }) => parentElement?.closest('[data-layout-transition]') === node);
-    const lifted = new Set(node.querySelectorAll(':scope [popover], :scope [popover] *'));
-    const shown = [...new Set([...node.querySelectorAll<HTMLElement>(selector), ...panels])].filter((element) => element.checkVisibility() && !lifted.has(element));
-    const stays = (element: HTMLElement) => element.closest('[data-ending-style]') === null;
+    const popoverElements = new Set(node.querySelectorAll(':scope [popover], :scope [popover] *'));
+    const visibleElements = [...new Set([...node.querySelectorAll<HTMLElement>(selector), ...panels])].filter((element) => element.checkVisibility() && !popoverElements.has(element));
+    const isStaying = (element: HTMLElement) => element.closest('[data-ending-style]') === null;
     return new Map(
-        Array.sortWith(shown, stays, Order.Boolean).map((element) => {
-            const drawn = element.getBoundingClientRect();
-            const { width, height } = element.matches(`[${SIZE}='surface']`) ? { width: element.offsetWidth, height: element.offsetHeight } : drawn;
-            return [element.dataset['layoutId'] ?? element, { element, left: drawn.left - origin.left, right: drawn.right - origin.right, top: drawn.top - origin.top, width, height, shown: element.matches('[data-collapse][data-layout-pinned]') ? 0 : height }];
+        Array.sortWith(visibleElements, isStaying, Order.Boolean).map((element) => {
+            const rect = element.getBoundingClientRect();
+            const { width, height } = element.matches(`[${SIZE}='surface']`) ? { width: element.offsetWidth, height: element.offsetHeight } : rect;
+            return [element.dataset['layoutId'] ?? element, { element, left: rect.left - origin.left, right: rect.right - origin.right, top: rect.top - origin.top, width, height, visibleHeight: element.matches('[data-collapse][data-layout-pinned]') ? 0 : height }];
         }),
     );
 };
 
 const pin = (node: HTMLElement, { element, left, top, width, height }: Place) => {
-    const held = (x: number, y: number) => ({ position: 'absolute', margin: '0px', inset: `${y}px auto auto ${x}px`, inlineSize: `${width}px`, blockSize: `${height}px` });
-    const effect = new KeyframeEffect(element, held(0, 0), { fill: 'forwards' });
+    const keyframeAt = (x: number, y: number) => ({ position: 'absolute', margin: '0px', inset: `${y}px auto auto ${x}px`, inlineSize: `${width}px`, blockSize: `${height}px` });
+    const effect = new KeyframeEffect(element, keyframeAt(0, 0), { fill: 'forwards' });
     Object.assign(new Animation(effect), { id: PIN }).finish();
     const origin = node.getBoundingClientRect();
     const current = element.getBoundingClientRect();
-    effect.setKeyframes(held(left + origin.left - current.left, top + origin.top - current.top));
+    effect.setKeyframes(keyframeAt(left + origin.left - current.left, top + origin.top - current.top));
     element.toggleAttribute('data-layout-pinned', true);
     if (element.matches('[data-collapse]')) {
         element.style.setProperty('--layout-cut', `${height}px`);
@@ -59,7 +59,7 @@ const pin = (node: HTMLElement, { element, left, top, width, height }: Place) =>
 
 const unpin = (element: HTMLElement) => {
     const pins = element.getAnimations().filter(({ id }) => id === PIN);
-    pins.forEach((held) => held.cancel());
+    pins.forEach((animation) => animation.cancel());
     element.toggleAttribute('data-layout-pinned', false);
     element.toggleAttribute(SIZE, false);
 };
@@ -77,19 +77,19 @@ const path = ({ x, y }: typeof Pan.Point.Type, { strength, peak = 0.5 }: NonNull
 const resize = (from: Place, to: Place, { size, feather, isRightToLeft, precision, timing }: { readonly size: 'clip' | 'surface'; readonly feather: number; readonly isRightToLeft: boolean; readonly precision: number; readonly timing: KeyframeAnimationOptions }) => {
     const { element } = to;
     const { borderRadius, borderTopLeftRadius } = getComputedStyle(element);
-    const clipInsets = { [`--layout-clip-${isRightToLeft ? 'left' : 'right'}`]: to.width - from.width, '--layout-clip-bottom': to.shown - from.shown };
-    const { changes, unit, drawn } = {
-        clip: { changes: clipInsets, unit: 'px', drawn: { '--layout-radius': borderRadius, '--layout-feather': `${feather}px` } },
+    const clipInsets = { [`--layout-clip-${isRightToLeft ? 'left' : 'right'}`]: to.width - from.width, '--layout-clip-bottom': to.visibleHeight - from.visibleHeight };
+    const { changes, unit, variables } = {
+        clip: { changes: clipInsets, unit: 'px', variables: { '--layout-radius': borderRadius, '--layout-feather': `${feather}px` } },
         surface: {
             changes: { '--layout-grow-x': from.width - to.width, '--layout-grow-y': from.height - to.height },
             unit: '',
-            drawn: { '--layout-radius': element.matches(`[${SIZE}='surface']`) ? element.style.getPropertyValue('--layout-radius') : borderTopLeftRadius, '--layout-origin': isRightToLeft ? '100% 0' : '0 0', '--layout-width': `${to.width}`, '--layout-height': `${to.height}` },
+            variables: { '--layout-radius': element.matches(`[${SIZE}='surface']`) ? element.style.getPropertyValue('--layout-radius') : borderTopLeftRadius, '--layout-origin': isRightToLeft ? '100% 0' : '0 0', '--layout-width': `${to.width}`, '--layout-height': `${to.height}` },
         },
     }[size];
     if (Object.values(changes).some((change) => Math.abs(change) > precision)) {
         const frames = Record.map(changes, (change) => [`${change}${unit}`, `0${unit}`]);
         element.setAttribute(SIZE, size === 'clip' && feather > 0 ? 'clip feather' : size);
-        Object.entries(drawn).forEach(([name, value]) => {
+        Object.entries(variables).forEach(([name, value]) => {
             element.style.setProperty(name, value);
         });
         element.animate(frames, { ...timing, id: RESIZE, composite: 'add' }).addEventListener('finish', () => {
@@ -101,10 +101,10 @@ const resize = (from: Place, to: Place, { size, feather, isRightToLeft, precisio
 
 const stream = attach<typeof Args.Type, never>(
     Effect.fnUntraced(function* ({ node, latest }) {
-        const before = MutableRef.make<{ readonly places: ReturnType<typeof measure>; readonly canTravel: boolean }>({ places: new Map(), canTravel: false });
+        const snapshot = MutableRef.make<{ readonly places: ReturnType<typeof measure>; readonly canTravel: boolean }>({ places: new Map(), canTravel: false });
         const settle = () => {
             const { transition = 'spatial', size = 'instant', feather = 0, selector, when = '*', pin: isPinning = false, arc } = latest();
-            const { places, canTravel } = MutableRef.get(before);
+            const { places, canTravel } = MutableRef.get(snapshot);
             const isRightToLeft = node.matches(':dir(rtl)');
             const edge = isRightToLeft ? 'right' : 'left';
             const precision = 0.5 / (node.ownerDocument.defaultView?.devicePixelRatio ?? 1);
@@ -114,9 +114,9 @@ const stream = attach<typeof Args.Type, never>(
                 .values()
                 .filter(({ element }) => element.isConnected && element.matches(`${isPinning ? '' : '[data-collapse]'}[data-ending-style]:not([data-layout-pinned])`))
                 .forEach((place) => pin(node, place));
-            const after = canTravel && node.matches(when) && MotionToken.hasTravel(node) ? [...measure(node, selector)] : [];
-            const startOf = (id: string | HTMLElement, to: Place) => places.get(id) ?? (to.element.matches('[data-collapse]:is([data-starting-style], [data-presence="added"])') ? { ...to, shown: 0 } : undefined);
-            const moves = new Map<Element, { readonly from: Place; readonly to: Place; readonly x: number; readonly y: number }>(after.flatMap(([id, to]) => Array.fromNullishOr(startOf(id, to)).map((from) => [to.element, { from, to, x: from[edge] - to[edge], y: from.top - to.top }])));
+            const currentPlaces = canTravel && node.matches(when) && MotionToken.hasTravel(node) ? [...measure(node, selector)] : [];
+            const startOf = (id: string | HTMLElement, to: Place) => places.get(id) ?? (to.element.matches('[data-collapse]:is([data-starting-style], [data-presence="added"])') ? { ...to, visibleHeight: 0 } : undefined);
+            const moves = new Map<Element, { readonly from: Place; readonly to: Place; readonly x: number; readonly y: number }>(currentPlaces.flatMap(([id, to]) => Array.fromNullishOr(startOf(id, to)).map((from) => [to.element, { from, to, x: from[edge] - to[edge], y: from.top - to.top }])));
             const shiftOf = (element: Element | null): typeof Pan.Point.Type => (element === null || element === node ? { x: 0, y: 0 } : (moves.get(element) ?? shiftOf(element.parentElement)));
             moves.forEach(({ from, to, x, y }, element) => {
                 const ancestor = shiftOf(element.parentElement);
@@ -134,7 +134,7 @@ const stream = attach<typeof Args.Type, never>(
         yield* Renderer.onFlush({
             before: () => {
                 const { selector, when = '*' } = latest();
-                MutableRef.set(before, { places: measure(node, selector), canTravel: node.matches(when) });
+                MutableRef.set(snapshot, { places: measure(node, selector), canTravel: node.matches(when) });
             },
             after: settle,
         });

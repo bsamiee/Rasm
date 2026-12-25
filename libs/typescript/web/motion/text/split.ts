@@ -42,7 +42,7 @@ const SplitText = Object.assign(
                 const units = words[0].kind === 'space' ? [] : letters;
                 return [start + units.length, { run, start, units }] as const;
             });
-            const drawn = runs.map(({ run, start, units }) =>
+            const runViews = runs.map(({ run, start, units }) =>
                 units.length === 0
                     ? run
                     : h.span
@@ -58,7 +58,7 @@ const SplitText = Object.assign(
                               ),
                           ),
             );
-            const root = h.span.attr('part', 'root SplitText-root').children(h.span.attr('data-visually-hidden', '').children(text), h.span.attr('aria-hidden', 'true').children(drawn));
+            const root = h.span.attr('part', 'root SplitText-root').children(h.span.attr('data-visually-hidden', '').children(text), h.span.attr('aria-hidden', 'true').children(runViews));
             return unit === 'line' ? root.onMount(Lines()) : root;
         },
     }),
