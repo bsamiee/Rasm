@@ -14,6 +14,6 @@ struct CallbackRegistryTests {
         first = nil
         #expect(unsafe registry[late] == nil)
         #expect(unsafe registry[second.context] == "second")
-        #expect(registry[nil] == nil)
+        #expect(unsafe registry[nil] == nil)
     }
 }
