@@ -1,3 +1,4 @@
+import { Color } from '@rasm/color/color';
 import type { Bitmap } from '@rasm/color/image/bitmap';
 import type { Box } from '@rasm/vector/primitives/box';
 import { type Config, Context, Effect, Layer, type Option, Schema } from 'effect';
@@ -10,7 +11,7 @@ import type { Master } from '#/source/master';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Rendition = Schema.Struct({ theme: Schema.optionalKey(IconTheme), mode: Schema.optionalKey(IconTheme.Mode), frame: Schema.optionalKey(Frame), opacity: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))), dpi: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) });
+const Rendition = Schema.Struct({ theme: Schema.optionalKey(IconTheme), mode: Schema.optionalKey(IconTheme.Mode), frame: Schema.optionalKey(Frame), opacity: Schema.optionalKey(Color.UnitInterval), dpi: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) });
 
 class Renderer extends Context.Service<
     Renderer,
@@ -23,6 +24,9 @@ class Renderer extends Context.Service<
     }
 >()('@rasm/iconography/rendering/renderer') {
     static readonly Rendition = Rendition;
+
+    static readonly pngs = <const Sizes extends readonly number[]>(icon: IconFamily, sizes: Sizes, { frame = (width) => Frame.cases.Square.make({ width }), ...rendition }: Omit<typeof Rendition.Type, 'frame'> & { readonly frame?: (size: number) => Frame } = {}) =>
+        Renderer.use(({ png }) => Effect.forEach(sizes, (size: number) => Effect.map(png(icon, { ...rendition, frame: frame(size) }), (bytes) => ({ size, bytes })), { concurrency: 'unbounded' }));
 
     static readonly driver = <Options extends readonly [options?: unknown], E, R>(make: ((...options: Options) => Effect.Effect<Renderer['Service'], E, R>) & ((options: Options[0]) => Effect.Effect<Renderer['Service'], E, R>)) => ({
         layer: (...options: Options) => Layer.effect(Renderer, make(...options)),

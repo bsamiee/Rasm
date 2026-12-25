@@ -28,7 +28,7 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: Adapti
             const invalid = HostingError.from({ _tag: 'Invalid' }, icon);
             const { base } = config;
             const [{ IconFamily }, { Resvg }, { IconTheme }, { webIcons }] = yield* Effect.tryPromise({
-                try: () => Promise.all([import('@rasm/iconography/family'), import('@rasm/iconography/rendering/resvg.node'), import('@rasm/iconography/rendering/theme'), import('@rasm/iconography/platforms/web')]),
+                try: () => Promise.all([import('@rasm/iconography/family'), import('@rasm/iconography/rendering/resvg.node'), import('@rasm/iconography/rendering/theme'), import('@rasm/iconography/web')]),
                 catch: HostingError.from({ _tag: 'Unavailable' }, icon),
             });
             const family = yield* Effect.mapError(IconFamily.load(resolve(config.root, icon)), invalid);

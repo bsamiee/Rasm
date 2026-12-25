@@ -20,9 +20,8 @@ const SHAPES = { circles: ['watchOS'], squares: ['iOS', 'macOS'] } as const;
 
 const Weight = Schema.Finite.check(Schema.isGreaterThan(0));
 const Options = Schema.Struct({ extent: Weight, stroke: Weight, theme: Schema.optionalKey(IconTheme.Input), background: Schema.optionalKey(AdaptiveColor.Input) });
-const Alpha = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const DocumentColor = Schema.Union([
-    Schema.TemplateLiteralParser([Schema.Literals(Struct.keys(SPACES)), ':', Schema.Finite, ',', Schema.Finite, ',', Schema.Finite, ',', Alpha]).pipe(
+    Schema.TemplateLiteralParser([Schema.Literals(Struct.keys(SPACES)), ':', Schema.Finite, ',', Schema.Finite, ',', Schema.Finite, ',', Color.UnitInterval]).pipe(
         Schema.decodeTo(
             Schema.toType(Color),
             SchemaTransformation.transform({
@@ -39,7 +38,7 @@ const DocumentColor = Schema.Union([
             }),
         ),
     ),
-    Schema.TemplateLiteralParser([Schema.Literals(['gray', 'extended-gray']), ':', Schema.Finite, ',', Alpha]).pipe(Schema.decodeTo(Schema.toType(Color), { decode: SchemaGetter.transform((parts) => Color.of(SPACES.srgb, [parts[2], parts[2], parts[2]], parts[4])), encode: SchemaGetter.forbiddenEncoding })),
+    Schema.TemplateLiteralParser([Schema.Literals(['gray', 'extended-gray']), ':', Schema.Finite, ',', Color.UnitInterval]).pipe(Schema.decodeTo(Schema.toType(Color), { decode: SchemaGetter.transform((parts) => Color.of(SPACES.srgb, [parts[2], parts[2], parts[2]], parts[4])), encode: SchemaGetter.forbiddenEncoding })),
 ]);
 const Appearance = Schema.Literals(['light', 'dark', 'tinted']);
 const Idiom = Schema.Literals(['square', ...Record.values(SHAPES).flat()]);
@@ -115,10 +114,10 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
 
     static readonly decode = (files: Record.ReadonlyRecord<string, Uint8Array>): Result.Result<IconComposer, IconographyError> =>
         Result.gen(function* () {
-            const malformed = IconographyError.from({ _tag: 'Malformed', format: 'icon' }, DOCUMENT);
+            const malformedError = IconographyError.from({ _tag: 'Malformed', format: 'icon' }, DOCUMENT);
             const json = yield* Result.fromOption(Record.get(files, DOCUMENT), IconographyError.from({ _tag: 'Missing', names: [DOCUMENT] }, DOCUMENT));
-            const text = yield* Result.try({ try: () => new TextDecoder('utf-8', { fatal: true }).decode(json), catch: malformed });
-            const document = yield* Result.mapError(decodeDocument(text), malformed);
+            const text = yield* Result.try({ try: () => new TextDecoder('utf-8', { fatal: true }).decode(json), catch: malformedError });
+            const document = yield* Result.mapError(decodeDocument(text), malformedError);
             const assets = Record.fromEntries(Array.filterMap(Record.toEntries(files), ([path, bytes]) => Result.map(decodeAssetPath(path), ([, name]) => [name, bytes] as const)));
             const imageNames = document.groups.flatMap(({ layers }) => layers.flatMap((layer) => [...Array.fromNullishOr(layer['image-name']), ...(layer['image-name-specializations'] ?? []).map(Struct.get('value'))]));
             const missingAssets = Array.difference(Array.dedupe(imageNames), Record.keys(assets));

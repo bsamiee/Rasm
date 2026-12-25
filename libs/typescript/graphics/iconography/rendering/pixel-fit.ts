@@ -3,23 +3,29 @@ import type { Path } from '@rasm/vector/path';
 import type { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
-import { Array, Match, Number, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Match, Number, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { Ink } from '#/rendering/ink';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const AXES = { x: { along: 'y', bounds: ['minX', 'maxX'] }, y: { along: 'x', bounds: ['minY', 'maxY'] } } as const satisfies Record<keyof Point, { readonly along: keyof Point; readonly bounds: readonly [keyof Box, keyof Box] }>;
+const AXES = { x: { direction: 'y', bounds: ['minX', 'maxX'] }, y: { direction: 'x', bounds: ['minY', 'maxY'] } } as const satisfies Record<keyof Point, { readonly direction: keyof Point; readonly bounds: readonly [keyof Box, keyof Box] }>;
+
+const CAP_REACH = { butt: 0, round: 1, square: 1 } as const satisfies Record<typeof Path.Cap.Type, number>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Axis = keyof typeof AXES;
-type Line = { readonly axis: Axis; readonly start: Point; readonly end: Point; readonly opens: boolean; readonly closes: boolean };
+type Line = { readonly axis: Axis; readonly start: Point; readonly end: Point; readonly isFirst: boolean; readonly isLast: boolean };
 type Edge = { readonly axis: Axis; readonly position: number; readonly span: readonly [number, number]; readonly inward: number };
 type Knot = { readonly axis: Axis; readonly position: number; readonly target: number };
 
 const Offset = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 / 2 }));
 
-class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>('PixelFit')({ scale: Schema.Finite.check(Schema.isGreaterThan(0)), origin: Point, minimumStemWidth: Schema.Int.check(Schema.isGreaterThan(0)) }) {
+class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>('PixelFit')({
+    scale: Schema.Finite.check(Schema.isGreaterThan(0)),
+    origin: Point,
+    minimumStemWidth: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)), Schema.withConstructorDefault(Effect.succeed(1))),
+}) {
     static readonly Crispness = Schema.Struct({ edges: Offset, stems: Offset, aligned: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) });
 
     crispness(ink: Ink, { tolerance = 2 ** -6 }: { readonly tolerance?: number } = {}): typeof PixelFit.Crispness.Type {
@@ -43,7 +49,7 @@ class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>
                 .mapStrokes((stroke) => Stroke.make({ ...stroke, width: this.#stem(stroke.width) / this.scale }))
                 .layers.map((layer) =>
                     Match.value(layer).pipe(
-                        Match.tag('Stroke', (stroked) => ({ ...stroked, path: stroked.path.map(move) })),
+                        Match.tag('Stroke', (strokeLayer) => ({ ...strokeLayer, path: strokeLayer.path.map(move) })),
                         Match.orElse((surface) => ({ ...surface, region: Region.of(surface.region.path.map(move), surface.region.fillRule) })),
                     ),
                 ),
@@ -58,12 +64,12 @@ class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>
         return Math.max(this.minimumStemWidth, Math.round(width * this.scale));
     }
 
-    #penKnots({ axis, start, end, opens, closes }: Line, { width, cap }: Stroke): readonly Knot[] {
-        const { along } = AXES[axis];
+    #penKnots({ axis, start, end, isFirst, isLast }: Line, { width, cap }: Stroke): readonly Knot[] {
+        const { direction } = AXES[axis];
         const half = this.#stem(width) / 2;
-        const reach = cap === 'butt' ? 0 : Math.sign(end[along] - start[along]) * half;
-        const knot = (on: Axis, position: number, offset: number): Knot => ({ axis: on, position, target: snap(this.#pixel(on, position), offset) });
-        return [knot(axis, start[axis], -half), ...(opens ? [knot(along, start[along], -reach)] : []), ...(closes ? [knot(along, end[along], reach)] : [])];
+        const reach = CAP_REACH[cap] * Math.sign(end[direction] - start[direction]) * half;
+        const knot = (knotAxis: Axis, position: number, offset: number): Knot => ({ axis: knotAxis, position, target: snap(this.#pixel(knotAxis, position), offset) });
+        return [knot(axis, start[axis], -half), ...(isFirst ? [knot(direction, start[direction], -reach)] : []), ...(isLast ? [knot(direction, end[direction], reach)] : [])];
     }
 
     #stemKnots(low: Edge, high: Edge): readonly Knot[] {
@@ -79,8 +85,8 @@ class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>
         const anchors = AXES[axis].bounds.map((bound): Knot => ({ axis, position: canvas[bound], target: this.#pixel(axis, canvas[bound]) }));
         const axisKnots = Array.dedupeWith([...anchors, ...knots.filter((knot) => knot.axis === axis)], (a, b) => Math.abs(a.position - b.position) <= roundoff);
         const [, offsets] = Array.mapAccum(Array.sort(axisKnots, BY_POSITION), -Infinity, (floor, { position, target }) => {
-            const placed = Number.clamp(target, { minimum: floor, maximum: anchors.find((anchor) => position <= anchor.position)?.target ?? Infinity });
-            return [placed, { position, offset: (placed - this.#pixel(axis, position)) / this.scale }] as const;
+            const pixel = Number.clamp(target, { minimum: floor, maximum: anchors.find((anchor) => position <= anchor.position)?.target ?? Infinity });
+            return [pixel, { position, offset: (pixel - this.#pixel(axis, position)) / this.scale }] as const;
         });
         const spans = Array.window(offsets, 2);
         return (value) =>
@@ -94,15 +100,15 @@ class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const BY_POSITION = Order.mapInput(Order.Number, ({ position }: { readonly position: number }) => position);
+const BY_POSITION = Order.Struct({ position: Order.Number });
 
 const snap = (position: number, reach: number): number => Math.round(position + reach) - reach;
 
 const offGrid = (position: number): number => Math.abs(position - Math.round(position));
 
-const mean = (weighted: readonly (readonly [weight: number, value: number])[]): number | undefined => {
-    const total = Number.sumAll(weighted.map(([weight]) => weight));
-    return total > 0 ? Number.sumAll(weighted.map(([weight, value]) => weight * value)) / total : undefined;
+const mean = (samples: readonly (readonly [weight: number, value: number])[]): number | undefined => {
+    const total = Number.sumAll(samples.map(([weight]) => weight));
+    return total > 0 ? Number.sumAll(samples.map(([weight, value]) => weight * value)) / total : undefined;
 };
 
 const surfaceOf = (ink: Ink): Region => Ink.make({ ...ink, layers: ink.layers.filter(Ink.Layer.isAnyOf(['Fill', 'Text'])) }).outline();
@@ -115,8 +121,8 @@ const linesOf = (path: Path, roundoff: number): readonly Line[] =>
                 onNonEmpty: (points) => {
                     const start = Array.headNonEmpty(points);
                     const end = Array.lastNonEmpty(points);
-                    const aligned = Struct.keys(AXES).filter((axis) => points.every((point) => Math.abs(point[axis] - start[axis]) <= roundoff) && Math.abs(end[AXES[axis].along] - start[AXES[axis].along]) > roundoff);
-                    return aligned.map((axis) => ({ axis, start, end, opens: !closed && index === 0, closes: !closed && index === curves.length - 1 }));
+                    const axes = Struct.keys(AXES).filter((axis) => points.every((point) => Math.abs(point[axis] - start[axis]) <= roundoff) && Math.abs(end[AXES[axis].direction] - start[AXES[axis].direction]) > roundoff);
+                    return axes.map((axis) => ({ axis, start, end, isFirst: !closed && index === 0, isLast: !closed && index === curves.length - 1 }));
                 },
             }),
         ),
@@ -125,8 +131,8 @@ const linesOf = (path: Path, roundoff: number): readonly Line[] =>
 const edgesOf = (region: Region, roundoff: number): readonly Edge[] => {
     const orientation = Math.sign(region.path.signedArea());
     return linesOf(region.path, roundoff).map(({ axis, start, end }) => {
-        const { along } = AXES[axis];
-        return { axis, position: start[axis], span: [Math.min(start[along], end[along]), Math.max(start[along], end[along])], inward: Math.sign(Point.perpendicular(Point.subtract(end, start))[axis]) * orientation };
+        const { direction } = AXES[axis];
+        return { axis, position: start[axis], span: [Math.min(start[direction], end[direction]), Math.max(start[direction], end[direction])], inward: Math.sign(Point.perpendicular(Point.subtract(end, start))[axis]) * orientation };
     });
 };
 
@@ -135,8 +141,8 @@ const stemsOf = (edges: readonly Edge[], roundoff: number): readonly { readonly 
         edges
             .filter(({ inward }) => inward > 0)
             .flatMap((low) => {
-                const facing = edges.filter((high) => high.axis === low.axis && high.inward < 0 && high.position - low.position > roundoff && Math.min(low.span[1], high.span[1]) - Math.max(low.span[0], high.span[0]) > roundoff);
-                return Array.isArrayNonEmpty(facing) ? [{ low, high: Array.min(facing, BY_POSITION) }] : [];
+                const opposites = edges.filter((high) => high.axis === low.axis && high.inward < 0 && high.position - low.position > roundoff && Math.min(low.span[1], high.span[1]) - Math.max(low.span[0], high.span[0]) > roundoff);
+                return Array.isArrayNonEmpty(opposites) ? [{ low, high: Array.min(opposites, BY_POSITION) }] : [];
             }),
         (a, b) => a.low.axis === b.low.axis && Math.abs(a.low.position - b.low.position) <= roundoff && Math.abs(a.high.position - b.high.position) <= roundoff,
     );

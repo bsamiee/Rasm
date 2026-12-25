@@ -39,11 +39,11 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
         { x: Offset, y: Offset, width: Side, height: Side, scale: Side, alignment: Schema.Literals(['none', 'xMinYMax meet', 'xMidYMid slice']) },
         Effect.fnUntraced(function* ({ x, y, width, height, scale, alignment }) {
             const icon = yield* iconOf(`<rect x="${x + width / 4}" y="${y}" width="${width / 2}" height="${height / 4}"/>`, `viewBox="${x} ${y} ${width} ${height}" width="${scale}" height="24" preserveAspectRatio="${alignment}"`);
-            const measured = yield* Effect.flatMap((yield* Renderer).measure(icon), Effect.fromOption);
+            const bounds = yield* Effect.flatMap((yield* Renderer).measure(icon), Effect.fromOption);
             const expected = { x: x + width / 4, y, width: width / 2, height: height / 4 };
             const { roundoff } = yield* (yield* Renderer).ink(icon);
             const slack = ROUNDINGS * roundoff * Math.max(1, width / scale, height / 24);
-            Struct.keys(expected).forEach((key) => assert.approximately(measured[key], expected[key], slack, key));
+            Struct.keys(expected).forEach((key) => assert.approximately(bounds[key], expected[key], slack, key));
         }),
     );
 
@@ -90,8 +90,8 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
     ] as const)(
         'keeps colors $colors in the styles of an SVG',
         Effect.fnUntraced(function* ({ drawing, mode, rules }) {
-            const drawn = yield* (yield* Renderer).svg(yield* half, { theme: drawing, ...(mode !== undefined && { mode }) });
-            const styles = drawn.elements().filter(({ localName }) => localName === 'style');
+            const master = yield* (yield* Renderer).svg(yield* half, { theme: drawing, ...(mode !== undefined && { mode }) });
+            const styles = master.elements().filter(({ localName }) => localName === 'style');
             assert.includeMembers(
                 styles.flatMap((element) => parse(Xml.text(element)).nodes.map(String)),
                 [...rules],
@@ -103,10 +103,10 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
         'bakes one theme into an SVG that renders alone',
         Effect.fnUntraced(function* () {
             const renderer = yield* Renderer;
-            const baked = yield* renderer.svg(yield* half, { theme });
-            const { data } = yield* renderer.bitmap(IconFamily.of(baked), { frame: Frame.cases.PixelGrid.make({ width: 2 }) });
-            assert.notInclude(baked.source, '<style');
-            assert.notInclude(baked.source, 'currentColor');
+            const master = yield* renderer.svg(yield* half, { theme });
+            const { data } = yield* renderer.bitmap(IconFamily.of(master), { frame: Frame.cases.PixelGrid.make({ width: 2 }) });
+            assert.notInclude(master.source, '<style');
+            assert.notInclude(master.source, 'currentColor');
             assert.deepStrictEqual([...data.subarray(0, 8)], [0x11, 0x22, 0x33, 0xff, 0, 0, 0, 0]);
         }),
     );
@@ -118,8 +118,8 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
         'fades strokes that cross as one drawing over a full background, $art',
         Effect.fnUntraced(function* ({ snap }) {
             const cross = yield* iconOf('<path d="M4 12H20M12 4V20" stroke="currentColor" stroke-width="4"/><path d="M4 12H20" stroke="currentColor" stroke-width="4"/>');
-            const drawnOver = (background?: Color) => Renderer.use((renderer) => renderer.bitmap(cross, { theme, opacity: 0.65, frame: Frame.cases.PixelGrid.make({ width: 48, ...(snap !== undefined && { snap }), ...(background !== undefined && { background }) }) }));
-            const [clear, full] = yield* Effect.all([drawnOver(), drawnOver(Color.white)]);
+            const bitmapOver = (background?: Color) => Renderer.use((renderer) => renderer.bitmap(cross, { theme, opacity: 0.65, frame: Frame.cases.PixelGrid.make({ width: 48, ...(snap !== undefined && { snap }), ...(background !== undefined && { background }) }) }));
+            const [clear, full] = yield* Effect.all([bitmapOver(), bitmapOver(Color.white)]);
             const alphasOf = (data: Iterable<number>) => Array.fromIterable(data).filter((_, index) => index % 4 === 3);
             assert.approximately(Number.ReducerMax.combineAll(alphasOf(clear.data)), 0.65 * 0xff, 1);
             assert.deepStrictEqual(Array.dedupe(alphasOf(full.data)), [0xff]);
@@ -147,9 +147,9 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
             const parts = yield* Schema.decodeEffect(IconTheme)({ color: { light: '#112233', dark: '#ffffff' }, parts: { accent: { fill: { light: '#ff0000', dark: '#ffff00' } }, line: { stroke: '#00ff0080' }, faint: { opacity: 0.5 } } });
             const pixelsOf = Effect.fnUntraced(function* (mode: 'light' | 'dark', snap: { readonly minimumStemWidth: number } | undefined) {
                 const rendition = { theme: parts, mode, frame: Frame.cases.PixelGrid.make({ width: 24, ...(snap !== undefined && { snap }) }) };
-                const baked = yield* renderer.svg(icon, rendition);
-                const drawn = yield* Effect.all([renderer.bitmap(icon, rendition), renderer.bitmap(IconFamily.of(baked))]);
-                return drawn.map(({ data }) => Uint8Array.from(data).toHex());
+                const master = yield* renderer.svg(icon, rendition);
+                const bitmaps = yield* Effect.all([renderer.bitmap(icon, rendition), renderer.bitmap(IconFamily.of(master))]);
+                return bitmaps.map(({ data }) => Uint8Array.from(data).toHex());
             });
             const [light, dark] = yield* Effect.all([pixelsOf('light', undefined), pixelsOf('dark', undefined)]);
             assert.deepStrictEqual(yield* Effect.all([pixelsOf('light', { minimumStemWidth: 1 }), pixelsOf('dark', { minimumStemWidth: 1 })]), [light, dark]);
@@ -160,9 +160,9 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
         'follows the page in the color of a part, fitted to pixels or not',
         Effect.fnUntraced(function* () {
             const parts = yield* Schema.decodeEffect(IconTheme)({ color: '#112233', parts: { accent: { fill: { light: '#ff0000', dark: '#ffff00' } } } });
-            const drawn = yield* (yield* Renderer).svg(yield* iconOf('<rect class="accent" width="24" height="24" fill="#339af0"/>'), { theme: parts, frame: Frame.cases.PixelGrid.make({ width: 24, snap: { minimumStemWidth: 1 } }) });
-            const shape = drawn.elements().find(({ localName }) => localName === 'path');
-            const style = drawn.elements().find(({ localName }) => localName === 'style');
+            const master = yield* (yield* Renderer).svg(yield* iconOf('<rect class="accent" width="24" height="24" fill="#339af0"/>'), { theme: parts, frame: Frame.cases.PixelGrid.make({ width: 24, snap: { minimumStemWidth: 1 } }) });
+            const shape = master.elements().find(({ localName }) => localName === 'path');
+            const style = master.elements().find(({ localName }) => localName === 'style');
             assert.include(style === undefined ? '' : Xml.text(style), `.${shape?.attributes['class']}{color:light-dark(rgba(255, 0, 0), rgba(255, 255, 0))}`);
         }),
     );
@@ -268,8 +268,8 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
     suite.effect.each([-72, 0])(
         'names a rendition of %d DPI in place of ignoring it',
         Effect.fnUntraced(function* (dpi) {
-            const refused = yield* Effect.flip((yield* Renderer).png(yield* half, { dpi }));
-            assert.deepStrictEqual(refused.reason, { _tag: 'Attribute', name: 'rendition' });
+            const error = yield* Effect.flip((yield* Renderer).png(yield* half, { dpi }));
+            assert.deepStrictEqual(error.reason, { _tag: 'Attribute', name: 'rendition' });
         }),
     );
 
@@ -277,9 +277,9 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
         'refuses an image of more pixels than its layer allows',
         Effect.fnUntraced(function* () {
             const icon = yield* half;
-            const drawnAt = (width: number) => Renderer.use((renderer) => renderer.png(icon, { frame: Frame.cases.PixelGrid.make({ width }) })).pipe(Effect.provide(Resvg.layer({ maxPixels: 32 * 32 })));
-            assert.strictEqual(decode(yield* drawnAt(32)).width, 32);
-            assert.strictEqual((yield* Effect.flip(drawnAt(33))).reason._tag, 'Render');
+            const renderAt = (width: number) => Renderer.use((renderer) => renderer.png(icon, { frame: Frame.cases.PixelGrid.make({ width }) })).pipe(Effect.provide(Resvg.layer({ maxPixels: 32 * 32 })));
+            assert.strictEqual(decode(yield* renderAt(32)).width, 32);
+            assert.strictEqual((yield* Effect.flip(renderAt(33))).reason._tag, 'Render');
         }),
     );
 });

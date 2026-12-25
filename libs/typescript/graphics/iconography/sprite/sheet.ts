@@ -25,8 +25,8 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
         const symbols = yield* Effect.forEach(
             Array.sortWith(Record.toEntries(icons), ([name]) => name, Order.String),
             Effect.fnUntraced(function* ([name, icon]: readonly [string, IconFamily]) {
-                const selected = icon.select(targetWidth);
-                const master = optimize === undefined ? selected : yield* Effect.fromResult(selected.optimize(optimize));
+                const opticalMaster = icon.select(targetWidth);
+                const master = optimize === undefined ? opticalMaster : yield* Effect.fromResult(opticalMaster.optimize(optimize));
                 const { x, y, width, height } = master.viewBox;
                 const id = `${prefix}${name}`;
                 const symbol = yield* Effect.mapError(SpriteSymbol.makeEffect({ id, viewBox: [x, y, width, height], ...(url !== undefined && { sheet: url }) }), IconographyError.from({ _tag: 'Attribute', name: 'id', value: id }, name));
@@ -42,18 +42,18 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
 class SymbolScope extends Data.Class<{ readonly symbol: string; readonly namespace: string | undefined; readonly ids: ReadonlyMap<string, string>; readonly keyframes: ReadonlyMap<string, string> }> {
     static readonly of = (master: Master, symbol: string): SymbolScope => {
         const { namespace, attributes } = master.root;
-        const escaped = symbol.replaceAll(/[\-._]/gv, (character) => `_${character.charCodeAt(0).toString(16)}`);
+        const scopeName = symbol.replaceAll(/[\-._]/gv, (character) => `_${character.charCodeAt(0).toString(16)}`);
         const elements = master.elements();
         const styles = elements.filter((element) => element.namespace === namespace && element.localName === 'style');
         return new SymbolScope({
             symbol,
             namespace,
-            ids: new Map(elements.flatMap(({ attributes: { id } }) => Array.fromNullishOr(id)).map((id) => [id, id === attributes['id'] ? symbol : `${escaped}:${id}`])),
+            ids: new Map(elements.flatMap(({ attributes: { id } }) => Array.fromNullishOr(id)).map((id) => [id, id === attributes['id'] ? symbol : `${scopeName}:${id}`])),
             keyframes: new Map(
                 styles
                     .flatMap((style) => findAll(parse(Xml.text(style)), Function.constTrue))
                     .flatMap((node) => (node.type === 'Atrule' && isKeyframes(node.name) && node.prelude?.type === 'AtrulePrelude' ? node.prelude.children.toArray().filter(isName).map(readName) : []))
-                    .map((name) => [name, `${escaped}:${name}`]),
+                    .map((name) => [name, `${scopeName}:${name}`]),
             ),
         });
     };
@@ -114,9 +114,9 @@ class SymbolScope extends Data.Class<{ readonly symbol: string; readonly namespa
             Url: (url) => ({ ...url, value: this.#reference(url.value) }),
             Declaration: (declaration) => {
                 const { value } = declaration;
-                const matched = lexer.matchDeclaration(declaration);
+                const match = lexer.matchDeclaration(declaration);
                 const isAnimation = /^animation(?:-name)?$/v.test(property(declaration.property).basename);
-                const namesKeyframes = (node: CssNode) => matched.error !== null || matched.isType(node, 'keyframes-name');
+                const namesKeyframes = (node: CssNode) => match.error !== null || match.isType(node, 'keyframes-name');
                 return isAnimation && value.type === 'Value' ? { ...declaration, value: { ...value, children: value.children.map((node) => (namesKeyframes(node) ? this.#keyframesName(node) : node)) } } : declaration;
             },
         }),

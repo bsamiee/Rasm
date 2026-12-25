@@ -75,10 +75,10 @@ describe(IconTheme, () => {
     });
 
     it.each([
-        { output: 'no mode, as pairs beside the paints both modes share', mode: undefined, declared: ['svg:root color-scheme: light dark', 'svg color: light-dark(rgba(0, 0, 0), rgba(255, 255, 255))', '.steady fill: rgba(255, 255, 255)'] },
-        { output: 'the dark mode alone', mode: 'dark', declared: ['svg color: rgba(255, 255, 255)', '.steady fill: rgba(255, 255, 255)'] },
-    ] as const)('declares an adaptive theme for $output', ({ mode, declared }) => {
-        assert.deepStrictEqual(declarations(parse(IconTheme.of(INVERTED, { steady: { fill: WHITE } }).toCss(mode)).nodes), declared);
+        { output: 'no mode, as pairs beside the paints both modes share', mode: undefined, expected: ['svg:root color-scheme: light dark', 'svg color: light-dark(rgba(0, 0, 0), rgba(255, 255, 255))', '.steady fill: rgba(255, 255, 255)'] },
+        { output: 'the dark mode alone', mode: 'dark', expected: ['svg color: rgba(255, 255, 255)', '.steady fill: rgba(255, 255, 255)'] },
+    ] as const)('declares an adaptive theme for $output', ({ mode, expected }) => {
+        assert.deepStrictEqual(declarations(parse(IconTheme.of(INVERTED, { steady: { fill: WHITE } }).toCss(mode)).nodes), expected);
     });
 
     it('finds a paint too faint in the one mode where it is', () => {
@@ -106,8 +106,8 @@ describe(IconTheme, () => {
     });
 
     it.prop('draws each missing component of a color as zero', { red: Channel, green: Channel, blue: Channel, alpha: Channel }, (components) => {
-        const drawn = ({ red, green, blue, alpha }: Readonly<Record<keyof typeof components, string>>) => Schema.decodeSync(IconTheme.Input)(`rgb(${red} ${green} ${blue} / ${alpha})`).toCss();
-        assert.strictEqual(drawn(components), drawn(Record.map(components, (component) => component.replace('none', '0%'))));
+        const cssOf = ({ red, green, blue, alpha }: Readonly<Record<keyof typeof components, string>>) => Schema.decodeSync(IconTheme.Input)(`rgb(${red} ${green} ${blue} / ${alpha})`).toCss();
+        assert.strictEqual(cssOf(components), cssOf(Record.map(components, (component) => component.replace('none', '0%'))));
     });
 
     it.effect.each([
@@ -117,8 +117,8 @@ describe(IconTheme, () => {
     ])(
         'names $fault',
         Effect.fnUntraced(function* ({ parts, issues }) {
-            const refused = yield* Effect.flip(Schema.decodeEffect(IconTheme)({ color: '#000', parts }));
-            assert.deepStrictEqual(SchemaIssue.makeFormatterStandardSchemaV1()(refused.issue).issues, issues);
+            const error = yield* Effect.flip(Schema.decodeEffect(IconTheme)({ color: '#000', parts }));
+            assert.deepStrictEqual(SchemaIssue.makeFormatterStandardSchemaV1()(error.issue).issues, issues);
         }),
     );
 });

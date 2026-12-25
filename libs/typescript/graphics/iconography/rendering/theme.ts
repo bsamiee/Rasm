@@ -11,9 +11,8 @@ const RGBA = { format: 'rgba_number' } as const;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Mode = Schema.Literals(Struct.keys(AdaptiveColor.fields));
-const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const PartName = Schema.String.check(Schema.isPattern(/^-?[A-Z_a-z][\w\-]*$/v, { expected: 'a name an unescaped ASCII class selector reads' }));
-const Part = Schema.Struct({ ...Struct.Record(Struct.keys(PAINTS), Schema.optionalKey(AdaptiveColor.Input)), ...Struct.Record(OPACITIES, Schema.optionalKey(Unit)) }).check(Schema.isMinProperties(1));
+const Part = Schema.Struct({ ...Struct.Record(Struct.keys(PAINTS), Schema.optionalKey(AdaptiveColor.Input)), ...Struct.Record(OPACITIES, Schema.optionalKey(Color.UnitInterval)) }).check(Schema.isMinProperties(1));
 const Finding = Schema.TaggedUnion({
     Contrast: { mode: Mode, part: Schema.Option(PartName), property: Schema.Literals(Struct.keys(PAINTS)), backdrop: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), algorithm: Schema.Literals(Struct.keys(Color.ContrastRequirement.fields)), contrast: Schema.Finite, minimum: Schema.Finite },
 });

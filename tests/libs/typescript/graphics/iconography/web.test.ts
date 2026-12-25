@@ -4,9 +4,9 @@ import { Color } from '@rasm/color/color';
 import { AdaptiveColor } from '@rasm/color/theme/adaptive';
 import { IconFamily } from '@rasm/iconography/family';
 import { Ico } from '@rasm/iconography/formats/ico';
-import { webIcons } from '@rasm/iconography/platforms/web';
 import { Resvg } from '@rasm/iconography/rendering/resvg.node';
 import { IconTheme } from '@rasm/iconography/rendering/theme';
+import { webIcons } from '@rasm/iconography/web';
 import { Array, Effect, Layer, Option, Record, Result } from 'effect';
 import { decode } from 'fast-png';
 
@@ -61,16 +61,16 @@ layer(Layer.provide(Resvg.layer(), layerPosix), { excludeTestServices: true })('
     it.effect.each([0, 257])(
         'refuses a favicon of %d pixels a side, which no ICO states',
         Effect.fnUntraced(function* (size) {
-            const refused = yield* Effect.flip(webIcons(yield* MARK, { ...REQUEST, sizes: { favicon: [256, size] } }));
-            assert.deepStrictEqual(refused.reason, { _tag: 'Bounds', quantity: 'width', received: size, minimum: 1, maximum: 256 });
+            const error = yield* Effect.flip(webIcons(yield* MARK, { ...REQUEST, sizes: { favicon: [256, size] } }));
+            assert.deepStrictEqual(error.reason, { _tag: 'Bounds', quantity: 'width', received: size, minimum: 1, maximum: 256 });
         }),
     );
 
     it.effect(
         'names its sizes where one is no whole pixel',
         Effect.fnUntraced(function* () {
-            const refused = yield* Effect.flip(webIcons(yield* MARK, { ...REQUEST, sizes: { any: [64.5] } }));
-            assert.deepStrictEqual(refused.reason, { _tag: 'Attribute', name: 'sizes' });
+            const error = yield* Effect.flip(webIcons(yield* MARK, { ...REQUEST, sizes: { any: [64.5] } }));
+            assert.deepStrictEqual(error.reason, { _tag: 'Attribute', name: 'sizes' });
         }),
     );
 

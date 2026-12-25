@@ -4,7 +4,6 @@ import { encode, hasPngSignature } from 'fast-png';
 import { IconographyError } from '#/errors';
 import type { IconFamily } from '#/family';
 import { Png } from '#/formats/png';
-import { Frame } from '#/rendering/frame';
 import { Renderer } from '#/rendering/renderer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -53,23 +52,22 @@ class Ico extends Schema.Class<Ico, { readonly brand: unique symbol }>('Ico')({ 
     static readonly of = (pngs: Array.NonEmptyReadonlyArray<Uint8Array>, subject: string = 'ico'): Result.Result<Ico, IconographyError> =>
         Result.all(pngs.map((png) => Result.flatMap(Png.decode(png, subject), (image) => Result.map(validateSides([image.width, image.height], subject), () => image)))).pipe(Result.map((images) => Ico.make({ images })));
 
-    static readonly render = Effect.fn('Ico.render')(function* (icon: IconFamily, { sizes, frame = (width) => Frame.cases.Square.make({ width }), ...rendition }: Omit<typeof Renderer.Rendition.Type, 'frame'> & { readonly sizes: Array.NonEmptyReadonlyArray<number>; readonly frame?: (size: number) => Frame }) {
+    static readonly render = Effect.fn('Ico.render')(function* (icon: IconFamily, { sizes, ...options }: NonNullable<Parameters<typeof Renderer.pngs>[2]> & { readonly sizes: Array.NonEmptyReadonlyArray<number> }) {
         const { subject } = icon.select();
         yield* Effect.fromResult(validateSides(sizes, subject));
-        const { png } = yield* Renderer;
-        const pngs = yield* Effect.forEach(Array.dedupe(sizes), (size) => png(icon, { ...rendition, frame: frame(size) }), { concurrency: 'unbounded' });
-        return yield* Effect.fromResult(Ico.of(pngs, subject));
+        const pngs = yield* Renderer.pngs(icon, Array.dedupe(sizes), options);
+        return yield* Effect.fromResult(Ico.of(Array.map(pngs, Struct.get('bytes')), subject));
     });
 
     static readonly decode = (bytes: Uint8Array, subject: string = 'ico'): Result.Result<Ico, IconographyError> => {
-        const malformed = IconographyError.from({ _tag: 'Malformed', format: 'ico' }, subject);
-        return Result.try({ try: () => Directory.decode(bytes), catch: malformed }).pipe(
+        const malformedError = IconographyError.from({ _tag: 'Malformed', format: 'ico' }, subject);
+        return Result.try({ try: () => Directory.decode(bytes), catch: malformedError }).pipe(
             Result.filterOrFail(
                 (entries) => {
                     const sections = [{ offset: 0, size: directoryEnd(entries.length) }, ...Array.sortWith(entries, Struct.get('offset'), Order.Number), { offset: bytes.byteLength, size: 0 }];
                     return Array.window(sections, 2).every(([left, right]) => left.offset + left.size <= right.offset);
                 },
-                () => malformed(),
+                () => malformedError(),
             ),
             Result.flatMap((entries) =>
                 Result.all(
@@ -79,7 +77,7 @@ class Ico extends Schema.Class<Ico, { readonly brand: unique symbol }>('Ico')({ 
                     }),
                 ),
             ),
-            Result.flatMap((images) => Result.try({ try: () => Ico.make({ images }), catch: malformed })),
+            Result.flatMap((images) => Result.try({ try: () => Ico.make({ images }), catch: malformedError })),
         );
     };
 
@@ -100,33 +98,33 @@ const directoryEnd = (images: number): number => Directory.encode([]).byteLength
 
 const bitmap = (data: Uint8Array, subject: string): Result.Result<Uint8Array, IconographyError> =>
     Result.gen(function* () {
-        const malformed = IconographyError.from({ _tag: 'Malformed', format: 'bmp' }, subject);
-        const { headerSize, width, rawHeight, bitCount, compression, colorsUsed } = yield* Result.try({ try: () => DibHeader.decode(data), catch: malformed });
+        const malformedError = IconographyError.from({ _tag: 'Malformed', format: 'bmp' }, subject);
+        const { headerSize, width, rawHeight, bitCount, compression, colorsUsed } = yield* Result.try({ try: () => DibHeader.decode(data), catch: malformedError });
         const bits = yield* Result.fromOption(Option.fromUndefinedOr(compression === 0 ? CHANNEL_BITS[bitCount] : undefined), IconographyError.from({ _tag: 'Unsupported', format: 'bmp', variant: compression === 0 ? `${bitCount} bpp` : `compression ${compression}` }, subject));
         const height = Math.abs(rawHeight) / 2;
-        const indexed = bitCount <= 8;
-        const colors = colorsUsed > 0 || !indexed ? colorsUsed : 2 ** bitCount;
+        const isIndexed = bitCount <= 8;
+        const colors = colorsUsed > 0 || !isIndexed ? colorsUsed : 2 ** bitCount;
         const stride = (bitsPerPixel: number) => Math.ceil((width * bitsPerPixel) / 32) * 4;
-        const pixelsAt = headerSize + colors * Dword.fixedSize;
-        const maskAt = pixelsAt + stride(bitCount) * height;
-        yield* headerSize < DibHeader.fixedSize || !isSide(width) || !isSide(height) || maskAt > data.byteLength ? Result.fail(malformed()) : Result.void;
-        const bitsAt = (start: number, count: number) => ((data[start >>> 3] ?? 0) >>> (8 - count - (start & 7))) & (2 ** count - 1);
-        const littleEndian = (start: number, count: number) => Number.sumAll(Array.makeBy(count, (index) => (data[start + index] ?? 0) * 256 ** index));
-        const swatch = (index: number) => (index < colors ? Option.some(littleEndian(headerSize + index * Dword.fixedSize, Dword.fixedSize)) : Option.none());
+        const pixelOffset = headerSize + colors * Dword.fixedSize;
+        const maskOffset = pixelOffset + stride(bitCount) * height;
+        yield* headerSize < DibHeader.fixedSize || !isSide(width) || !isSide(height) || maskOffset > data.byteLength ? Result.fail(malformedError()) : Result.void;
+        const readBits = (start: number, count: number) => ((data[start >>> 3] ?? 0) >>> (8 - count - (start & 7))) & (2 ** count - 1);
+        const readLittleEndian = (start: number, count: number) => Number.sumAll(Array.makeBy(count, (index) => (data[start + index] ?? 0) * 256 ** index));
+        const paletteColor = (index: number) => (index < colors ? Option.some(readLittleEndian(headerSize + index * Dword.fixedSize, Dword.fixedSize)) : Option.none());
         const channel = (color: number, place: number) => Math.round((((color >>> (place * bits)) & (2 ** bits - 1)) * 255) / (2 ** bits - 1));
         const pixels = yield* Result.fromOption(
             Option.all(
                 Array.makeBy(height, (y) => (rawHeight < 0 ? y : height - 1 - y)).flatMap((row) =>
                     Array.makeBy(width, (x) => {
-                        const start = (pixelsAt + row * stride(bitCount)) * 8 + x * bitCount;
-                        return Option.map(indexed ? swatch(bitsAt(start, bitCount)) : Option.some(littleEndian(start / 8, bitCount / 8)), (color) => ({ color, masked: bitsAt((maskAt + row * stride(1)) * 8 + x, 1) === 1 }));
+                        const start = (pixelOffset + row * stride(bitCount)) * 8 + x * bitCount;
+                        return Option.map(isIndexed ? paletteColor(readBits(start, bitCount)) : Option.some(readLittleEndian(start / 8, bitCount / 8)), (color) => ({ color, isMasked: readBits((maskOffset + row * stride(1)) * 8 + x, 1) === 1 }));
                     }),
                 ),
             ),
-            malformed,
+            malformedError,
         );
-        const translucent = bitCount === 4 * bits && pixels.some(({ color }) => channel(color, 3) > 0);
-        const opacity = translucent ? ({ color }: (typeof pixels)[number]) => channel(color, 3) : ({ masked }: (typeof pixels)[number]) => (masked ? 0 : 255);
+        const hasAlpha = bitCount === 4 * bits && pixels.some(({ color }) => channel(color, 3) > 0);
+        const opacity = hasAlpha ? ({ color }: (typeof pixels)[number]) => channel(color, 3) : ({ isMasked }: (typeof pixels)[number]) => (isMasked ? 0 : 255);
         return encode({ width, height, depth: 8, channels: 4, data: Uint8Array.from(pixels.flatMap((pixel) => [channel(pixel.color, 2), channel(pixel.color, 1), channel(pixel.color, 0), opacity(pixel)])) });
     });
 

@@ -41,9 +41,9 @@ const webIcons = Effect.fn('webIcons')(function* (icon: IconFamily, { theme, bac
             touch: Effect.map(renderer.png(icon, { theme, frame: frameFor.touch(sizes.touch) }), (png) => file('apple-touch-icon.png', 'image/png', png)),
             images: Effect.forEach(
                 Record.values(Array.groupBy(uses, Struct.get('name'))),
-                (shared) => {
-                    const { name, purpose, size } = Array.headNonEmpty(shared);
-                    return Effect.map(renderer.png(icon, { theme, frame: frameFor[purpose](size) }), (png) => ({ ...file(name, 'image/png', png), shared }));
+                (fileUses) => {
+                    const { name, purpose, size } = Array.headNonEmpty(fileUses);
+                    return Effect.map(renderer.png(icon, { theme, frame: frameFor[purpose](size) }), (png) => ({ ...file(name, 'image/png', png), fileUses }));
                 },
                 { concurrency: 'unbounded' },
             ),
@@ -57,7 +57,7 @@ const webIcons = Effect.fn('webIcons')(function* (icon: IconFamily, { theme, bac
             { rel: 'icon', href: vector.href, type: vector.type, sizes: 'any' },
             { rel: 'apple-touch-icon', href: touch.href },
         ],
-        manifestIcons: images.flatMap(({ href, type, shared }) => shared.map(({ purpose, size }) => ({ src: href, sizes: dimensions(size), type, purpose }))),
+        manifestIcons: images.flatMap(({ href, type, fileUses }) => fileUses.map(({ purpose, size }) => ({ src: href, sizes: dimensions(size), type, purpose }))),
     };
 });
 

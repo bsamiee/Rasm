@@ -4,7 +4,6 @@ import { hasPngSignature } from 'fast-png';
 import { IconographyError } from '#/errors';
 import type { IconFamily } from '#/family';
 import { Png } from '#/formats/png';
-import { Frame } from '#/rendering/frame';
 import { Renderer } from '#/rendering/renderer';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -96,13 +95,10 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
             return Icns.make({ chunks }, { disableChecks: true });
         });
 
-    static readonly render = Effect.fn('Icns.render')(function* (
-        icon: IconFamily,
-        { types: requested = Struct.keys(types), frame = (width) => Frame.cases.Square.make({ width }), ...rendition }: Omit<typeof Renderer.Rendition.Type, 'frame'> & { readonly types?: readonly (keyof typeof types)[]; readonly frame?: (size: number) => Frame } = {},
-    ) {
-        const { png } = yield* Renderer;
-        const images = yield* Effect.forEach(Map.groupBy(requested, Icns.pixelWidth), ([size, group]) => Effect.map(png(icon, { ...rendition, frame: frame(size) }), (bytes) => group.map((type) => [type, bytes] as const)), { concurrency: 'unbounded' });
-        return yield* Effect.fromResult(Icns.of(Record.fromEntries(images.flat()), icon.select().subject));
+    static readonly render = Effect.fn('Icns.render')(function* (icon: IconFamily, { types: selectedTypes = Struct.keys(types), ...options }: NonNullable<Parameters<typeof Renderer.pngs>[2]> & { readonly types?: readonly (keyof typeof types)[] } = {}) {
+        const groups = Map.groupBy(selectedTypes, Icns.pixelWidth);
+        const pngs = yield* Renderer.pngs(icon, [...groups.keys()], options);
+        return yield* Effect.fromResult(Icns.of(Record.fromEntries(pngs.flatMap(({ size, bytes }) => (groups.get(size) ?? []).map((type) => [type, bytes] as const))), icon.select().subject));
     });
 
     static readonly decode = (bytes: Uint8Array, subject: string = 'icns'): Result.Result<Icns, IconographyError> =>

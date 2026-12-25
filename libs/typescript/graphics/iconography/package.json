@@ -27,7 +27,6 @@
         "./formats/icon-composer": "./formats/icon-composer.ts",
         "./formats/icon-font": "./formats/icon-font.ts",
         "./formats/png": "./formats/png.ts",
-        "./platforms/web": "./platforms/web.ts",
         "./rendering/frame": "./rendering/frame.ts",
         "./rendering/grid": "./rendering/grid.ts",
         "./rendering/ink": "./rendering/ink.ts",
@@ -38,6 +37,7 @@
         "./source/master": "./source/master.ts",
         "./sprite/sheet": "./sprite/sheet.ts",
         "./sprite/symbol": "./sprite/symbol.ts",
+        "./web": "./web.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

@@ -33,15 +33,15 @@ const iconFont = (
         const sortedGlyphs = Array.sortWith(Record.toEntries(glyphs), ([name]) => name, Order.String);
         const icons = yield* Result.all(sortedGlyphs.map(([name, ink]) => iconOf(name, ink, codepoints[name])));
         const points = icons.flatMap(({ codepoint }) => Option.toArray(codepoint));
-        const shared = points.filter((point, index) => points.indexOf(point) !== index);
-        yield* Array.isArrayNonEmpty(shared) ? Result.fail(IconographyError.of({ _tag: 'Conflict', key: `${shared[0]}` }, family)) : Result.void;
+        const duplicates = points.filter((point, index) => points.indexOf(point) !== index);
+        yield* Array.isArrayNonEmpty(duplicates) ? Result.fail(IconographyError.of({ _tag: 'Conflict', key: `${duplicates[0]}` }, family)) : Result.void;
         const characters = Array.sort(Array.dedupe(icons.flatMap(({ name }) => codePoints(name))), Order.Number);
-        const used = Array.dedupe(icons.flatMap(({ groups }) => groups.flatMap(({ entry }) => Option.toArray(entry))));
-        const entries = [...Array.sort(used.filter(Entry.$is('Part')), Order.Struct({ name: Order.String, role: Order.String, opacity: Order.Number })), ...used.filter(Entry.$is('Fixed'))];
+        const layerEntries = Array.dedupe(icons.flatMap(({ groups }) => groups.flatMap(({ entry }) => Option.toArray(entry))));
+        const entries = [...Array.sort(layerEntries.filter(Entry.$is('Part')), Order.Struct({ name: Order.String, role: Order.String, opacity: Order.Number })), ...layerEntries.filter(Entry.$is('Fixed'))];
         const base = 1 + characters.length;
         const [count, iconGlyphs] = Array.mapAccum(icons, base + icons.length, (next, icon, index) => {
             const layerGroups = Predicate.isTupleOf(icon.groups, 1) ? [] : icon.groups;
-            const layers = icon.groups.map(({ entry }, layer) => ({ glyph: Array.isReadonlyArrayEmpty(layerGroups) ? base + index : next + layer, paletteIndex: Option.match(entry, { onNone: () => 0xff_ff, onSome: (painted) => entries.findIndex((candidate) => Equal.equals(candidate, painted)) }) }));
+            const layers = icon.groups.map(({ entry }, layer) => ({ glyph: Array.isReadonlyArrayEmpty(layerGroups) ? base + index : next + layer, paletteIndex: Option.match(entry, { onNone: () => 0xff_ff, onSome: (layerEntry) => entries.findIndex((candidate) => Equal.equals(candidate, layerEntry)) }) }));
             return [next + layerGroups.length, { ...icon, glyph: base + index, layerGroups, layers }] as const;
         });
         yield* count > MAX_GLYPHS ? Result.fail(IconographyError.of({ _tag: 'Bounds', quantity: 'glyphs', received: count, minimum: 1, maximum: MAX_GLYPHS }, family)) : Result.void;

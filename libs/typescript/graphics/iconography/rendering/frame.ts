@@ -2,6 +2,7 @@ import { Color } from '@rasm/color/color';
 import { Box } from '@rasm/vector/primitives/box';
 import { Effect, Option, Result, Schema } from 'effect';
 import type { Ink } from '#/rendering/ink';
+import { PixelFit } from '#/rendering/pixel-fit';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -9,14 +10,14 @@ type Canvas = { readonly viewBox: Box; readonly size: Box['size'] };
 type Layout = { readonly artwork: number; readonly place: <E>(canvas: Canvas, ink: () => Result.Result<Option.Option<typeof Ink.Metrics.Type>, E>) => Result.Result<Canvas, E> };
 
 const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
-const Padding = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThan(1 / 2));
-const Surface = { background: Schema.optionalKey(Color.Input), snap: Schema.optionalKey(Schema.Struct({ minimumStemWidth: Pixels.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)), Schema.withConstructorDefault(Effect.succeed(1))) })) };
+const Padding = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThan(1 / 2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0)));
+const Surface = { background: Schema.optionalKey(Color.Input), snap: Schema.optionalKey(Schema.Struct({ minimumStemWidth: PixelFit.fields.minimumStemWidth })) };
 const Frames = Schema.TaggedUnion({
     Intrinsic: Surface,
     PixelGrid: { ...Surface, width: Pixels },
     Square: { ...Surface, width: Pixels },
     OpticalPad: { ...Surface, width: Pixels, padding: Padding },
-    Contain: { ...Surface, width: Pixels, height: Pixels, padding: Padding.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))) },
+    Contain: { ...Surface, width: Pixels, height: Pixels, padding: Padding },
     Region: { ...Surface, width: Pixels, box: Schema.optionalKey(Box.NonEmpty) },
     Inscribed: { ...Surface, width: Pixels, radius: Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(1 / 2)) },
 });
@@ -69,8 +70,8 @@ const square = (side: number): Box['size'] => ({ width: side, height: side });
 const centerOnCentroid =
     (width: number, sideOf: (metrics: typeof Ink.Metrics.Type) => number): Layout['place'] =>
     ({ viewBox }, ink) =>
-        Result.map(ink(), (measured) => {
-            const metrics = Option.getOrElse(measured, () => ({ bounds: viewBox, centroid: viewBox.center, radius: Math.hypot(viewBox.width, viewBox.height) / 2 }));
+        Result.map(ink(), (inkMetrics) => {
+            const metrics = Option.getOrElse(inkMetrics, () => ({ bounds: viewBox, centroid: viewBox.center, radius: Math.hypot(viewBox.width, viewBox.height) / 2 }));
             return { viewBox: Box.around(metrics.centroid, sideOf(metrics)), size: square(width) };
         });
 
