@@ -10,7 +10,7 @@ import { assert, type BenchFnOptions, type BenchRunOptions, describe, expect, it
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const samplesOf = ({ task }: TestContext, name: string, metric: string) => task.meta.benchmarks?.[name]?.metrics[metric]?.samples ?? [];
+const samplesOf = ({ task }: TestContext, name: string, metric: string) => Array.fromNullishOr(task.meta.benchmarks?.[name]?.metrics[metric]).flatMap((reading) => ('samples' in reading ? reading.samples : reading.rounds.flat()));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

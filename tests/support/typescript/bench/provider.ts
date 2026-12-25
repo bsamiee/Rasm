@@ -17,7 +17,7 @@ const Batches = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Int.ch
 
 const decodeBatches = Schema.decodeEffect(Batches);
 
-const nodeProvider = (instructions: Option.Option<() => number | Promise<number>>, probe = async ({ measure }: Pass): Promise<Awaited<ReturnType<Pass['measure']>> & { readonly metrics: Suite['benchmarks'][number]['metrics'] }> => ({ ...(await measure()), metrics: {} })) => {
+const nodeProvider = (instructions: Option.Option<() => number | Promise<number>>, probe = async ({ measure }: Pass): Promise<Awaited<ReturnType<Pass['measure']>> & { readonly metrics: (typeof Suite.Case.Type)['metrics'] }> => ({ ...(await measure()), metrics: {} })) => {
     const retired = Option.getOrElse(instructions, () => () => 0);
     return {
         run: (group: Parameters<typeof sample>[0]) =>

@@ -1,6 +1,5 @@
 import { platform } from 'node:process';
-import { BenchGate } from '@rasm/benchmark/gate';
-import { checkouts } from '@rasm/nx/checkouts';
+import { benchmarkExecutor } from '@rasm/benchmark/executor';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -27,26 +26,28 @@ const flagged = (flag: string, value: string | number | undefined) => UndefinedO
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const testHost = executor(
-    Schema.Struct({
-        manifest: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to blender_manifest.toml of the extension under test' }),
-        workspace: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root of the pytest harness' }),
-        mode: Schema.Literals(Record.keys(MODES)).annotate({ description: 'Runs headless tests, visible UI tests, background benchmarks, or non-focused viewport benchmarks' }),
-        testSupport: NxWorkspace.Root.annotate({ description: 'Workspace-relative path to the Blender pytest support package, whose one project script runs pytest inside Blender' }),
-        testDependencies: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Expose harness dependencies before enabling a test probe extension' })),
-        environmentPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path of the locked environment the pytest harness installs once and later launches reuse' }),
-        suitePackage: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Owning uv workspace package of a host suite, whose dependencies include the support package' })),
-        sessions: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: 'Blender sessions a test run divides the test files of its suite among, all running at once, one per sessionThreads of the target weight where unset' })),
-        sessionThreads: executor.defaulted(Schema.Int.check(Schema.isGreaterThan(0)), 1, 'Threads of the target weight one Blender session takes'),
-        blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender on PATH' })),
-        artifactsPath: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Directory keeping the logs and evidence of the last test run, defaulting to BLENDER_TEST_ARTIFACTS, else removed as the run ends' })),
-        gpuBackend: Schema.optionalKey(Schema.Literals(['auto', 'metal', 'vulkan', 'opengl']).annotate({ description: 'Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)' })),
-        timeout: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: 'Session timeout in seconds passed to the script of the support package' })),
-        debugCycles: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Capture Blender Cycles timing and render progress logs' })),
-        ...checkouts.options,
-        ...BenchGate.options({ instructionMinDeltaRatio: 0.01, allocTolerance: 0.05 }),
-    }).annotate({ description: 'Runs native in-Blender pytest suites against the packed extension archive via the script of the support package and verifies session verdict and JUnit XML, or measures benchmark sessions of the workspace and of its merge base in interleaved rounds' }),
-    function* ({ manifest, workspace, mode, testSupport, testDependencies, environmentPath, suitePackage, sessions, sessionThreads, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, base, __unparsed__: words, ...thresholds }, context) {
+const testHost = benchmarkExecutor(
+    {
+        description: 'Runs native in-Blender pytest suites against the packed extension archive via the script of the support package and verifies session verdict and JUnit XML, or measures benchmark sessions of the workspace and of its merge base in interleaved rounds',
+        options: {
+            manifest: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to blender_manifest.toml of the extension under test' }),
+            workspace: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root of the pytest harness' }),
+            mode: Schema.Literals(Record.keys(MODES)).annotate({ description: 'Runs headless tests, visible UI tests, background benchmarks, or non-focused viewport benchmarks' }),
+            testSupport: NxWorkspace.Root.annotate({ description: 'Workspace-relative path to the Blender pytest support package, whose one project script runs pytest inside Blender' }),
+            testDependencies: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Expose harness dependencies before enabling a test probe extension' })),
+            environmentPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path of the locked environment the pytest harness installs once and later launches reuse' }),
+            suitePackage: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Owning uv workspace package of a host suite, whose dependencies include the support package' })),
+            sessions: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: 'Blender sessions a test run divides the test files of its suite among, all running at once, one per sessionThreads of the target weight where unset' })),
+            sessionThreads: executor.defaulted(Schema.Int.check(Schema.isGreaterThan(0)), 1, 'Threads of the target weight one Blender session takes'),
+            blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender on PATH' })),
+            artifactsPath: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Directory keeping the logs and evidence of the last test run, defaulting to BLENDER_TEST_ARTIFACTS, else removed as the run ends' })),
+            gpuBackend: Schema.optionalKey(Schema.Literals(['auto', 'metal', 'vulkan', 'opengl']).annotate({ description: 'Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)' })),
+            timeout: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: 'Session timeout in seconds passed to the script of the support package' })),
+            debugCycles: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Capture Blender Cycles timing and render progress logs' })),
+        },
+        thresholds: { minDeltaRatio: 0.08, instructionMinDeltaRatio: 0.01, noiseFloorNs: 1_000_000, tailRatio: 0.15 },
+    },
+    function* ({ manifest, workspace, mode, testSupport, testDependencies, environmentPath, suitePackage, sessions, sessionThreads, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, __unparsed__: words }, context) {
         const { files, project, root, targetName = 'test-host' } = context;
         const [fs, path, environment, workspaceArtifacts] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('BLENDER_TEST_ARTIFACTS')), Config.NonEmptyString('ARTIFACTS_DIR').pipe(Config.withDefault('.artifacts'))]);
         const subject = `${project.name}:${targetName}`;
@@ -54,9 +55,6 @@ const testHost = executor(
         const glob = `${group}_*.py`;
         const benchmark = group === 'bench';
         const resolvedGpu = yield* gpuBackend === 'auto' ? Effect.fromNullishOr(GPU_BACKENDS[platform]).pipe(Effect.mapError(() => NxError.of({ _tag: 'Refused', detail: `no automatic GPU backend for ${platform}` }, subject))) : Effect.succeed(gpuBackend);
-        const gpu = resolvedGpu ?? 'cpu';
-        const suiteName = mode === 'viewport' ? `${project.name}-viewport` : project.name;
-        const floors = resolvedGpu !== undefined || mode === 'viewport' ? { minDeltaRatio: 0.1, noiseFloorNs: 50_000, tailRatio: 0.2 } : { minDeltaRatio: 0.08, noiseFloorNs: 1_000_000, tailRatio: 0.15 };
         const [built, declared] = yield* Effect.all(
             [files, NxWorkspace.decodeFile(Manifest, manifest, { root, ...Manifest.decoding }), fs.glob(glob, { root: path.resolve(root, project.data.root) }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.resolve(root, project.data.root, glob) }, subject)))],
             { concurrency: 'unbounded' },
@@ -125,40 +123,45 @@ const testHost = executor(
                         ([{ refusal }]) => refusal,
                     ),
                 );
-            const measure = Effect.fnUntraced(function* () {
-                const artifacts = yield* fs.makeTempDirectoryScoped();
-                const [{ verdict, timings, metrics }] = yield* divided(artifacts, 1);
-                const texts = yield* Effect.all(Record.map({ benchmarkText: timings, verdictText: verdict, metricsText: metrics }, read), { concurrency: 'unbounded' });
-                return yield* decodeBlenderBenchmark({ ...texts, suiteName, subject: artifacts, gpu }).pipe(Effect.tap(({ host }) => BenchGate.resident([{ name: suiteName, shares: Array.fromNullishOr(host?.pCoreRatio) }], subject)));
-            }, Effect.scoped);
             const kept = fs.remove(directory, { recursive: true, force: true }).pipe(Effect.andThen(fs.makeDirectory(directory, { recursive: true })), Effect.as(directory));
-            return { sync, measure, test: () => Effect.flatMap(requestedArtifacts === undefined ? fs.makeTempDirectoryScoped() : kept, (folder) => divided(folder, sessions ?? Math.max(1, Math.trunc((project.data.targets?.[targetName]?.weight ?? 1) / sessionThreads)))).pipe(Effect.scoped) };
+            return {
+                sync,
+                measure: (artifacts: string) => Effect.andThen(divided(artifacts, 1), decodeBlenderBenchmark(artifacts, resolvedGpu)),
+                test: () => Effect.flatMap(requestedArtifacts === undefined ? fs.makeTempDirectoryScoped() : kept, (folder) => divided(folder, sessions ?? Math.max(1, Math.trunc((project.data.targets?.[targetName]?.weight ?? 1) / sessionThreads)))).pipe(Effect.scoped),
+            };
         });
-        const head = yield* launcher({ root, environment: {} }, archive);
-        yield* benchmark
-            ? Effect.gen(function* () {
-                  const [gate, { base: prior }] = yield* Effect.all([BenchGate.open({ ecosystem: 'blender', suite: suiteName, gpu, artifact: path.join(directory, 'suite.json'), ...floors, ...thresholds }), checkouts(context, { base })], { concurrency: 'unbounded' });
-                  const [listed, priorDeclared] = yield* Effect.all(
-                      [
-                          Effect.forEach(
-                              Array.dedupe(built.map((file) => path.dirname(file))),
-                              (folder) =>
-                                  Effect.map(
-                                      NxWorkspace.list(path.join(prior.root, folder)),
-                                      Array.map((name) => path.join(folder, name)),
-                                  ),
-                              { concurrency: 'unbounded' },
-                          ),
-                          NxWorkspace.decodeFile(Manifest, manifest, { root: prior.root, ...Manifest.decoding }),
-                      ],
-                      { concurrency: 'unbounded' },
-                  );
-                  const packed = yield* priorDeclared.archive(prior.root, listed.flat(), subject);
-                  const priorLauncher = yield* launcher(prior, packed);
-                  yield* Effect.forEach([priorLauncher, head], ({ sync }) => sync, { concurrency: 'unbounded', discard: true });
-                  return yield* gate.paired({ base: { ...priorLauncher, sha: prior.sha }, head, measure: ({ measure }) => measure() });
-              })
-            : head.test();
+        const packed = Effect.fnUntraced(function* (tree: string) {
+            const [listed, prior] = yield* Effect.all(
+                [
+                    Effect.forEach(
+                        Array.dedupe(built.map((file) => path.dirname(file))),
+                        (folder) =>
+                            Effect.map(
+                                NxWorkspace.list(path.join(tree, folder)),
+                                Array.map((name) => path.join(folder, name)),
+                            ),
+                        { concurrency: 'unbounded' },
+                    ),
+                    NxWorkspace.decodeFile(Manifest, manifest, { root: tree, ...Manifest.decoding }),
+                ],
+                { concurrency: 'unbounded' },
+            );
+            return yield* prior.archive(tree, listed.flat(), subject);
+        });
+        yield* benchmark ? Effect.void : Effect.flatMap(launcher({ root, environment: {} }, archive), ({ test }) => test());
+        return benchmark
+            ? {
+                  ecosystem: 'blender',
+                  suites: Array.of(mode === 'viewport' ? `${project.name}-viewport` : project.name),
+                  outputDir: directory,
+                  prepare: (checkout) =>
+                      (checkout.root === root ? Effect.succeed(archive) : packed(checkout.root)).pipe(
+                          Effect.flatMap((extension) => launcher(checkout, extension)),
+                          Effect.tap(({ sync }) => sync),
+                      ),
+                  measure: ({ measure }, { folder }) => measure(folder),
+              }
+            : undefined;
     },
 );
 

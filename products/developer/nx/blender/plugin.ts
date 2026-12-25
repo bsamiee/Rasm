@@ -13,9 +13,10 @@ import { Pyproject } from '#/pyproject';
 
 const ARCHIVE_OUTPUTS = '**/[!.]*.zip';
 const THREADS = { suite: 11, session: 2 } as const;
+const RENDERED = { gpuBackend: 'auto', minDeltaRatio: 0.1, noiseFloorNs: 50_000, tailRatio: 0.2 } as const;
 const SUITES = {
     test: { verb: 'test-host', mode: 'headless', runs: 'tests', configurations: {}, ui: { ui: { mode: 'ui', sessions: 1, channels: ['gpu', 'display'] } } },
-    bench: { mode: 'bench', runs: 'benchmarks', configurations: { gpu: { gpuBackend: 'auto', debugCycles: true, channels: ['gpu'] } }, ui: { viewport: { mode: 'viewport', gpuBackend: 'auto', channels: ['gpu', 'display'] } } },
+    bench: { mode: 'bench', runs: 'benchmarks', configurations: { gpu: { ...RENDERED, debugCycles: true, channels: ['gpu'] } }, ui: { viewport: { ...RENDERED, mode: 'viewport', channels: ['gpu', 'display'] } } },
 } as const;
 const PATTERNS = `{${Struct.keys(SUITES).join(',')}}_*.py`;
 

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const rounded = Number.round(12);
-const compared = (baseline: readonly number[], candidate: readonly number[]) => Sample.of(baseline).compare(Sample.of(candidate));
+const compared = (base: readonly number[], head: readonly number[]) => Sample.of(base).rankSum(Sample.of(head));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -22,26 +22,17 @@ describe(Sample, () => {
             [[1, -1, 1, 1, -1, 1, 1, 1], { pValue: 74 / 256 }],
         ] as const;
 
-        expect(cases.map(([differences]) => Sample.signedRank(differences, 0.05))).toMatchObject(cases.map(([, expected]) => expected));
+        expect(cases.map(([differences]) => Sample.of(differences).signedRank(0.05))).toMatchObject(cases.map(([, expected]) => expected));
     });
 
     it('obeys signed-rank shift, scale, and sign-flip laws, zero-difference rules, and large-sample normal approximation', () => {
         const base = [1.5, -0.5, 4, 7.5, 11, 13, 19, 25];
-        const ref = Sample.signedRank(base, 0.05);
-        const flipped = Sample.signedRank(
-            base.map((value) => -value),
-            0.05,
-        );
-        const scaled = Sample.signedRank(
-            base.map((value) => value * 3),
-            0.05,
-        );
-        const shifted = Sample.signedRank(
-            base.map((value) => value + 100),
-            0.05,
-        );
-        const withZeros = Sample.signedRank([0, 0, 1, 2, 3, 4, 5, 6], 0.05);
-        const large = Sample.signedRank(Array.makeBy(60, Number.increment), 0.05);
+        const ref = Sample.of(base).signedRank(0.05);
+        const flipped = Sample.of(base.map((value) => -value)).signedRank(0.05);
+        const scaled = Sample.of(base.map((value) => value * 3)).signedRank(0.05);
+        const shifted = Sample.of(base.map((value) => value + 100)).signedRank(0.05);
+        const withZeros = Sample.of([0, 0, 1, 2, 3, 4, 5, 6]).signedRank(0.05);
+        const large = Sample.of(Array.makeBy(60, Number.increment)).signedRank(0.05);
 
         expect({
             flip: [flipped.shift, flipped.lower, flipped.upper, flipped.pValue],
@@ -119,8 +110,8 @@ describe(Sample, () => {
             singletonSame: Struct.pick(compared([5], [5]), facts),
             singletonOrdered: Struct.pick(compared([1], [2]), facts),
             allTied: Struct.pick(compared([7, 7, 7, 7, 7], [7, 7, 7, 7, 7]), facts),
-            emptyBaseline: Struct.pick(compared([], [1, 2, 3]), facts),
-            signedRankClean: Sample.signedRank([nan, infinity, -0, -0], 0.05),
+            emptyBase: Struct.pick(compared([], [1, 2, 3]), facts),
+            signedRankClean: Sample.of([nan, infinity, -0, -0]).signedRank(0.05),
             positiveZero: [Object.is(Sample.of([-0]).median, 0), Object.is(negZeroCompare.deltaRatio, 0)],
             fromZero: compared([0, 0, 0, 0], [5, 5, 5, 5]).deltaRatio,
             belowZero: rounded(compared([-100, -100, -100, -100], [-120, -120, -120, -120]).deltaRatio),
@@ -131,7 +122,7 @@ describe(Sample, () => {
             singletonSame: { pValue: 1, shift: 0, deltaRatio: 0, exact: false },
             singletonOrdered: { pValue: 1, shift: 1, deltaRatio: 1, exact: true },
             allTied: { pValue: 1, shift: 0, deltaRatio: 0, exact: false },
-            emptyBaseline: { pValue: 1, shift: 0, deltaRatio: 0, exact: false },
+            emptyBase: { pValue: 1, shift: 0, deltaRatio: 0, exact: false },
             signedRankClean: { shift: 0, pValue: 1, resolution: 0.5, lower: 0, upper: 0 },
             positiveZero: [true, true],
             fromZero: 1,

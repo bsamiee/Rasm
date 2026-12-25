@@ -62,7 +62,7 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 |  [02]   | `viewport`      | Windowed Blender                                      | Rows with `ui: true` |
 
 - Executor pins `PYTHONHASHSEED`, and `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, and `VECLIB_MAXIMUM_THREADS` at 1
-- Reports replace `<benchmarkPath>/<member>.suite.json`, or `suite.json` under the Blender suite's artifact folder
+- Reports go to `<benchmarkPath>/<member>.bench.json`, or to the mode's folder under the Blender suite's artifact folder
 - `rasm-blender-pytest` installs the packed extension and runs pytest inside Blender with `--python-use-system-env`, so the hash seed holds
 - Blender sessions add a `__session__` entry with resident, undo, and footprint memory, and refuse a round under 98% of its time on performance cores
 - Cases rendering through Cycles under `gpu` add `render_ns`, `render_sample_ns`, and `render_peak_bytes` of each measured render

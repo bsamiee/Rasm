@@ -17,26 +17,10 @@ class Sample {
     }
 
     static readonly of = (values: readonly number[]): Sample => new Sample(numericSort(finite(values)));
-    static readonly roundsFloor = (base: number, candidate: number): number => {
-        const size = Number.min(base, candidate);
-        return size > 0 ? Number.min(1, 2 / Array.makeBy(size, Number.increment).reduce((ways, index) => (ways * (base + candidate - index + 1)) / index, 1)) : 1;
+    static readonly resolution = (base: number, head: number): number => {
+        const size = Number.min(base, head);
+        return size > 0 ? Number.min(1, 2 / Array.makeBy(size, Number.increment).reduce((ways, index) => (ways * (base + head - index + 1)) / index, 1)) : 1;
     };
-    static readonly signedRank = (differences: readonly number[], alpha: number) => {
-        const clean = finite(differences);
-        const changed = clean.filter((delta) => delta !== 0);
-        const ordered = changed.toSorted((left, right) => Math.abs(left) - Math.abs(right));
-        const ranks = doubledRanks(ordered, Math.abs);
-        const weight = Number.sumAll(ranks);
-        const above = Number.sumAll(Array.zipWith(ranks, ordered, (rank, delta) => (delta > 0 ? rank : 0)));
-        const tail = Number.min(above, weight - above);
-        const pValue = ranks.length <= EXACT_SIGNED_RANK_MAX ? Number.min(1, (2 * Number.sumAll(subsetSums(ranks, tail))) / 2 ** ranks.length) : normalTail(Number.max(0, Math.abs(2 * above - weight) - 2) / Math.sqrt(Number.sumAll(ranks.values().map((rank) => rank ** 2))));
-        const walsh = numericSort(clean.flatMap((left, index) => clean.slice(index).map((right) => (left + right) / 2)));
-        const n = clean.length;
-        const count = walsh.length;
-        const critical = criticalRank(count, Math.sqrt((n * (n + 1) * (2 * n + 1)) / 24), n <= EXACT_SIGNED_RANK_MAX ? Option.some(subsetSums(Array.makeBy(n, Number.increment).slice(0, n))) : Option.none(), alpha);
-        return { shift: count === 0 ? 0 : medianSorted(walsh), pValue, resolution: Number.min(1, 2 ** (1 - (changed.length === 0 ? n : changed.length))), lower: walsh[critical] ?? 0, upper: walsh[count - critical - 1] ?? 0 };
-    };
-
     get median(): number {
         return this.sorted.length === 0 ? 0 : medianSorted(this.sorted);
     }
@@ -57,26 +41,41 @@ class Sample {
         });
     }
 
-    ratioTo(candidate: Sample, alpha: number) {
-        return Option.all([Option.liftPredicate(this.sorted, positive), Option.liftPredicate(candidate.sorted, positive)]).pipe(
-            Option.filter(([baseline, measured]) => Sample.roundsFloor(baseline.length, measured.length) < alpha && alpha < 1),
-            Option.map(([baseline, measured]) => {
-                const size = Number.min(baseline.length, measured.length);
-                const ranks = baseline.length + measured.length;
-                const total = baseline.length * measured.length;
+    signedRank(alpha: number) {
+        const changed = this.sorted.filter((delta) => delta !== 0);
+        const ordered = changed.toSorted((left, right) => Math.abs(left) - Math.abs(right));
+        const ranks = doubledRanks(ordered, Math.abs);
+        const weight = Number.sumAll(ranks);
+        const above = Number.sumAll(Array.zipWith(ranks, ordered, (rank, delta) => (delta > 0 ? rank : 0)));
+        const tail = Number.min(above, weight - above);
+        const pValue = ranks.length <= EXACT_SIGNED_RANK_MAX ? Number.min(1, (2 * Number.sumAll(subsetSums(ranks, tail))) / 2 ** ranks.length) : normalTail(Number.max(0, Math.abs(2 * above - weight) - 2) / Math.sqrt(Number.sumAll(ranks.values().map((rank) => rank ** 2))));
+        const walsh = numericSort(this.sorted.flatMap((left, index) => this.sorted.slice(index).map((right) => (left + right) / 2)));
+        const n = this.sorted.length;
+        const count = walsh.length;
+        const critical = criticalRank(count, Math.sqrt((n * (n + 1) * (2 * n + 1)) / 24), n <= EXACT_SIGNED_RANK_MAX ? Option.some(subsetSums(Array.makeBy(n, Number.increment).slice(0, n))) : Option.none(), alpha);
+        return { shift: count === 0 ? 0 : medianSorted(walsh), pValue, resolution: Number.min(1, 2 ** (1 - (changed.length === 0 ? n : changed.length))), lower: walsh[critical] ?? 0, upper: walsh[count - critical - 1] ?? 0 };
+    }
+
+    ratioTo(head: Sample, alpha: number) {
+        return Option.all([Option.liftPredicate(this.sorted, positive), Option.liftPredicate(head.sorted, positive)]).pipe(
+            Option.filter(([base, latest]) => Sample.resolution(base.length, latest.length) < alpha && alpha < 1),
+            Option.map(([base, latest]) => {
+                const size = Number.min(base.length, latest.length);
+                const ranks = base.length + latest.length;
+                const total = base.length * latest.length;
                 const critical = criticalRank(total, Math.sqrt((total * (ranks + 1)) / 12), total <= EXACT_MANN_WHITNEY_MAX_PAIRS ? Option.some(rankSums(Array.makeBy(ranks, Number.increment), size).slice((size * (size + 1)) / 2)) : Option.none(), alpha);
                 const orderAt =
                     total <= DIRECT_RATIO_MAX_PAIRS
-                        ? pipe(numericSort(baseline.flatMap((x) => measured.map((y) => y / x))), (ratios) => (index: number) => ratios[index] ?? 0)
+                        ? pipe(numericSort(base.flatMap((x) => latest.map((y) => y / x))), (ratios) => (index: number) => ratios[index] ?? 0)
                         : (index: number) =>
                               Math.exp(
                                   Array.makeBy(BISECTION_STEPS, Function.identity).reduce<readonly [low: number, high: number]>(
                                       ([low, high]) => {
                                           const mid = (low + high) / 2;
                                           const threshold = Math.exp(mid);
-                                          return Number.sumAll(baseline.map((x) => upperBound(measured, threshold * x))) > index ? [low, mid] : [mid, high];
+                                          return Number.sumAll(base.map((x) => upperBound(latest, threshold * x))) > index ? [low, mid] : [mid, high];
                                       },
-                                      [Math.log(Array.headNonEmpty(measured) / Array.lastNonEmpty(baseline)), Math.log(Array.lastNonEmpty(measured) / Array.headNonEmpty(baseline))],
+                                      [Math.log(Array.headNonEmpty(latest) / Array.lastNonEmpty(base)), Math.log(Array.lastNonEmpty(latest) / Array.headNonEmpty(base))],
                                   )[1],
                               );
                 return { ratio: total % 2 === 1 ? orderAt((total - 1) / 2) : Math.sqrt(orderAt(total / 2 - 1) * orderAt(total / 2)), lower: orderAt(critical), upper: orderAt(total - 1 - critical) };
@@ -84,17 +83,17 @@ class Sample {
         );
     }
 
-    compare(candidate: Sample) {
-        const baselineMedian = this.median;
-        const candidateMedian = candidate.median;
-        return Option.match(Option.all([Option.liftPredicate(this.sorted, Array.isReadonlyArrayNonEmpty), Option.liftPredicate(candidate.sorted, Array.isReadonlyArrayNonEmpty)]), {
-            onNone: () => ({ u: 0, u1: 0, z: 0, pValue: 1, exact: false, baselineMedian, candidateMedian, deltaRatio: 0, shift: 0 }),
-            onSome: ([baseline, measured]) => {
-                const n1 = baseline.length;
-                const n2 = measured.length;
+    rankSum(head: Sample) {
+        const deltaRatio = this.median === 0 ? Math.sign(head.median) : (head.median - this.median) / Math.abs(this.median);
+        const resolution = Sample.resolution(this.sorted.length, head.sorted.length);
+        return Option.match(Option.all([Option.liftPredicate(this.sorted, Array.isReadonlyArrayNonEmpty), Option.liftPredicate(head.sorted, Array.isReadonlyArrayNonEmpty)]), {
+            onNone: () => ({ u: 0, u1: 0, z: 0, pValue: 1, resolution, exact: false, deltaRatio: 0, shift: 0 }),
+            onSome: ([base, latest]) => {
+                const n1 = base.length;
+                const n2 = latest.length;
                 const total = n1 + n2;
-                const u1 = wilcoxonRankSum(baseline, measured) - (n1 * (n1 + 1)) / 2;
-                const pooled = Array.sort(Array.appendAll(baseline, measured), Number.Order);
+                const u1 = wilcoxonRankSum(base, latest) - (n1 * (n1 + 1)) / 2;
+                const pooled = Array.sort(Array.appendAll(base, latest), Number.Order);
                 const tieSum = Number.sumAll(Array.groupWith(pooled, Equal.equals).map(({ length }) => length ** 3 - length));
                 const u = Number.min(u1, n1 * n2 - u1);
                 const mu = (n1 * n2) / 2;
@@ -110,7 +109,7 @@ class Sample {
                           return Number.sumAll(counts.filter((_, sum) => Math.abs(sum - center) >= distance)) / Number.sumAll(counts);
                       })
                     : normalTail(z);
-                return { u, u1, z, pValue, exact, baselineMedian, candidateMedian, deltaRatio: baselineMedian === 0 ? Math.sign(candidateMedian) : (candidateMedian - baselineMedian) / Math.abs(baselineMedian), shift: mu === u1 ? 0 : Math.sign(mu - u1) };
+                return { u, u1, z, pValue, resolution, exact, deltaRatio, shift: mu === u1 ? 0 : Math.sign(mu - u1) };
             },
         });
     }

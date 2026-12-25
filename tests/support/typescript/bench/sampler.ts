@@ -30,8 +30,8 @@ const REST = {
 
 declare module 'vitest' {
     interface TaskMeta {
-        host?: NonNullable<Suite['host']>;
-        benchmarks?: Readonly<Record<string, Pick<Suite['benchmarks'][number], 'digest' | 'metrics'>>>;
+        host?: Partial<Suite['host']>;
+        benchmarks?: Readonly<Record<string, Pick<typeof Suite.Case.Type, 'digest' | 'metrics'>>>;
     }
 }
 
@@ -65,7 +65,7 @@ const sample = async <Cost extends string>(
     }: {
         readonly batchMs: number;
         readonly batches: Readonly<Record<string, number>>;
-        readonly host?: NonNullable<Suite['host']>;
+        readonly host?: Partial<Suite['host']>;
         readonly digest: (value: unknown) => string | Promise<string>;
         readonly counters: () => Readonly<Record<Cost, number>> | Promise<Readonly<Record<Cost, number>>>;
         readonly allocated?: () => number;
@@ -73,7 +73,7 @@ const sample = async <Cost extends string>(
             readonly cold: boolean;
             readonly isolated: boolean;
             readonly measure: () => Promise<{ readonly result: BenchResult; readonly costs: readonly [Readonly<Record<Cost, number>>, ...Readonly<Record<Cost, number>>[]]; readonly allocation: number }>;
-        }) => Promise<{ readonly result: BenchResult; readonly metrics: Suite['benchmarks'][number]['metrics'] }>;
+        }) => Promise<{ readonly result: BenchResult; readonly metrics: (typeof Suite.Case.Type)['metrics'] }>;
     },
 ) => {
     const measured = await Array.fromAsync(registrations, async ({ name, fn, fnOpts }) => {

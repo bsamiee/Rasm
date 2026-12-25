@@ -66,7 +66,7 @@ Harness validators refuse uncategorized benchmarks and jobs with duplicate argum
 |  [04]   | `trace`                 | CPU sampling through `EventPipeProfiler`           | All             |
 |  [05]   | `headless`, `interface` | Compared run of one Rhino `Configurations` row     | Rhino           |
 
-Runs on macOS hold the machine awake through `caffeinate`, and each report replaces `.artifacts/dotnet/bench/<project>/suite.json`:
+Runs on macOS hold the machine awake through `caffeinate`, and each report replaces `.artifacts/dotnet/bench/<project>/<suite>.bench.json`:
 
 | [INDEX] | [METRIC]                                                | [SOURCE]                                                     |
 | :-----: | :------------------------------------------------------ | :----------------------------------------------------------- |

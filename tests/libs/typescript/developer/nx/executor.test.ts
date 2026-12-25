@@ -48,8 +48,8 @@ describe('executor.batch', () => {
     const batched = executor.batch(Schema.Struct({ label: Schema.String }), (tasks) => Stream.fromIterable(tasks.map(({ id, options, project }) => ({ task: id, result: { success: options.label !== 'refused', terminalOutput: `${project.name} ${options.label}` } }))));
     const labelled = (name: string, label: string) => ({ [`${name}/project.json`]: Formatter.formatJson({ name, targets: { check: { executor: 'nx:noop', options: { label } } } }) });
 
-    test('answers one task and each task of a batch with its own options and outcome', async ({ workspace }) => {
-        vi.spyOn(console, 'log').mockReturnValue(undefined);
+    test('answers one task and each task of a batch with its own options and outcome, printing the output of a task run alone', async ({ workspace }) => {
+        const printed = vi.spyOn(console, 'log').mockReturnValue(undefined);
         const graph = await workspace.write({ ...labelled('a', 'alpha'), ...labelled('b', 'refused') }).graph({});
 
         const single = await workspace.execute(batched, { graph, project: 'a', target: 'check' });
@@ -57,5 +57,6 @@ describe('executor.batch', () => {
 
         expect(single).toMatchObject({ success: true, task: 'a:check', result: { success: true, terminalOutput: 'a alpha' } });
         expect(batch).toStrictEqual({ 'a:check': { success: true, terminalOutput: 'a alpha' }, 'b:check': { success: false, terminalOutput: 'b refused' } });
+        expect(printed.mock.calls).toStrictEqual([['a alpha']]);
     });
 });

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { platform } from 'node:process';
-import { Suite } from '@rasm/benchmark/suite';
+import { Comparison } from '@rasm/benchmark/comparison';
 import rust from '@rasm/nx-rust';
 import { bench } from '@rasm/nx-rust/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -12,7 +12,7 @@ import { test } from '#/cargo-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeReport = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) })));
+const decodeReport = Schema.decodeSync(Schema.fromJsonString(Comparison));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -38,11 +38,11 @@ const it = test.extend('measured', async ({ workspace, cargo }) => {
     const task = { graph, project: 'kernels', target: 'bench' };
     const git = workspace.nested(task).committed();
     const { outputDir } = await workspace.targetOptions(bench.options, task);
-    const reports = join(workspace.root, outputDir);
+    const reports = join(workspace.root, outputDir ?? '');
     return {
         sha: git('rev-parse', 'HEAD').toString().trim(),
         reports: () => readdirSync(reports).toSorted(),
-        report: (name: string) => decodeReport(readFileSync(join(reports, `${name}.json`), 'utf-8')),
+        report: (name: string) => decodeReport(readFileSync(join(reports, `kernels-${name}.bench.json`), 'utf-8')),
         run: (configuration?: string, overrides: object = {}) => workspace.execute(bench, { ...task, ...(configuration !== undefined && { configuration }) }, { base: 'main', ...overrides }),
     };
 });
@@ -56,7 +56,7 @@ describe('bench executor', () => {
 
         await measured.run('timing');
 
-        expect([counted, measured.reports()]).toStrictEqual([['counters.json'], ['timing.json']]);
+        expect([counted, measured.reports()]).toStrictEqual([['kernels-counters.bench.json'], ['kernels-timing.bench.json']]);
     });
 
     it('divides each tree’s own Criterion measurements by their iteration counts', async ({ workspace, measured }) => {
@@ -65,7 +65,7 @@ describe('bench executor', () => {
 
         const { base, head } = measured.report('timing');
 
-        expect([base?.host?.commit, ...[base, head].flatMap((suite) => suite?.benchmarks.map(({ name, metrics }) => [name, new Set(metrics['wall_ns']?.rounds?.map(String))]))]).toStrictEqual([measured.sha, ['kernel/easy', new Set(['10,11,12'])], ['kernel/easy', new Set(['8,11,13'])]]);
+        expect([base?.host.commit, ...[base, head].flatMap((suite) => suite?.benchmarks.map(({ name, metrics }) => [name, new Set(metrics['wall_ns']?.rounds.map(String))]))]).toStrictEqual([measured.sha, ['kernel/easy', new Set(['10,11,12'])], ['kernel/easy', new Set(['8,11,13'])]]);
     });
 
     it.for([
@@ -84,11 +84,11 @@ describe('bench executor', () => {
         const { base, head } = measured.report('counters');
 
         expect(result).toMatchObject({ success: true });
-        expect([base, head].map((side) => side?.benchmarks.map(({ metrics }) => new Set(metrics['p_core_ratio']?.samples)))).toStrictEqual([[new Set([0.98])], [new Set([0.5])]]);
+        expect([base, head].map((side) => side?.benchmarks.map(({ metrics }) => new Set(metrics['p_core_ratio']?.rounds.flat())))).toStrictEqual([[new Set([0.98])], [new Set([0.5])]]);
     });
 
     it('compares Criterion timing of the head with the merge base by default', async ({ measured }) => {
         await expect(measured.run()).resolves.toMatchObject({ success: true });
-        expect(measured.report('timing').base?.host?.commit).toBe(measured.sha);
+        expect(measured.report('timing').base?.host.commit).toBe(measured.sha);
     });
 });

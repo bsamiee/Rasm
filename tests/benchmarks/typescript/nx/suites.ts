@@ -3,12 +3,12 @@ import { cp } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import process, { execPath, platform } from 'node:process';
 import type { ProjectFileMap, ProjectGraph } from '@nx/devkit';
-import { Hyperfine } from '@rasm/benchmark/hyperfine';
+import { hyperfine } from '@rasm/benchmark/hyperfine';
 import type { Suite } from '@rasm/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { run } from '@rasm/process/child/run';
 import { serveRemoteCache } from '@rasm/testing-nx/remote-cache';
-import { Array, Effect, FileSystem, Function, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Function, Number, Option, Order, Record, Result, Schema, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { hashFile } from 'nx/src/native';
 import { openNxSession } from '#/session';
@@ -271,11 +271,11 @@ const suites = {
                 const stateDir = join(scratch, lane, 'state');
                 const laneEnv = { ...env, HK_CACHE_DIR: cacheDir, HK_STATE_DIR: stateDir };
                 const hkArgv = ['hk', 'check', '--format=json', '--no-progress', ...files] as const;
-                const restore = yield* Effect.fromResult(CommandLine.join(['git', 'restore', '--worktree', '--', ...files]));
-                const clearCache = yield* Effect.fromResult(CommandLine.join([execPath, '--eval', RM_SCRIPT, cacheDir]));
-                const measureHk = Effect.fnUntraced(function* (name: string, prepare: string) {
+                const restore = ['git', 'restore', '--worktree', '--', ...files] as const;
+                const restoreCold = yield* Effect.fromResult(Result.all([CommandLine.join(restore), CommandLine.join([execPath, '--eval', RM_SCRIPT, cacheDir])]));
+                const measureHk = Effect.fnUntraced(function* (name: string, prepare: readonly [string, ...string[]]) {
                     const output = join(scratch, `${name.replaceAll(':', '-')}.json`);
-                    const processed = yield* Hyperfine.measure(hkArgv, { name, runs: 1, output, prepare, cwd: workspace, env: laneEnv });
+                    const processed = yield* hyperfine(hkArgv, { name, runs: 1, output, prepare, cwd: workspace, env: laneEnv });
                     const parsed = yield* fs.readFileString(output).pipe(Effect.flatMap(Schema.decodeEffect(HkRun)));
                     const ran = parsed.steps.filter(({ status }) => status !== 'skipped');
                     const diagnosticCount = Number.sumAll(ran.map(({ diagnostics }) => diagnostics.length));
@@ -288,9 +288,9 @@ const suites = {
                             ...Record.fromIterableWith(ran, ({ name: step, duration_ms }) => [`step_${step}_ns`, { samples: [duration_ms * 1e6] as const, unit: 'ns', budget: 'latency' as const, sampling: 'context' as const }]),
                         },
                         ...(failures.length > 0 && { error: failures.join('; ') }),
-                    } satisfies (typeof Suite.Encoded)['benchmarks'][number];
+                    } satisfies (typeof Suite.Case)['Encoded'];
                 });
-                return yield* Effect.all([measureHk(`hk:cold:${lane}`, `${restore} && ${clearCache}`), measureHk(`hk:warm:${lane}`, restore)]);
+                return yield* Effect.all([measureHk(`hk:cold:${lane}`, ['sh', '-c', restoreCold.join(' && ')]), measureHk(`hk:warm:${lane}`, restore)]);
             }),
         ).pipe(Effect.map(Array.flatten));
     }, Effect.scoped),

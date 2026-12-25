@@ -22,15 +22,14 @@ const Options = Schema.Struct({
     attachmentsDir: Schema.optionalKey(Schema.String).annotate({ description: 'Folder of test attachments, relative to the workspace root' }),
     benchmark: Schema.Boolean.annotate({ description: 'Runs matching benchmark files instead of test files', default: false }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 }).annotate({ description: 'Runs each Nx task in its own Vitest process, on as many workers as its weight' });
-const Entry = Suite.fields.benchmarks.value;
 const Request = Schema.Struct({ ...Options.fields, root: Schema.String, words: Schema.Array(Schema.String), maxWorkers: Schema.Int.check(Schema.isGreaterThan(0)) });
-const Outcome = Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, ...Struct.Record(['startTime', 'endTime'], Schema.optionalKey(Schema.Finite)), benchmarks: Entry.pipe(Schema.Array, Schema.optionalKey), host: Suite.fields.host });
+const Outcome = Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, ...Struct.Record(['startTime', 'endTime'], Schema.optionalKey(Schema.Finite)), benchmarks: Suite.Case.pipe(Schema.Array, Schema.optionalKey), host: Suite.Measurement.fields.host });
 const encodeRequest = Schema.encodeEffect(Request);
 const decodeRequest = Schema.decodeUnknownEffect(Request);
 const decodeOutcome = Schema.decodeUnknownEffect(Outcome);
-const decodeHostMeta = Schema.decodeUnknownOption(Schema.Struct({ host: Suite.fields.host }));
-const decodeBenchMeta = Schema.decodeUnknownResult(Schema.Struct({ benchmarks: Schema.optionalKey(Schema.Record(Schema.String, Entry.mapFields(Struct.pick(['metrics', 'digest'])))) }));
-const decodeEntry = Schema.decodeUnknownResult(Entry);
+const decodeHostMeta = Schema.decodeUnknownOption(Schema.Struct({ host: Suite.Measurement.fields.host }));
+const decodeBenchMeta = Schema.decodeUnknownResult(Schema.Struct({ benchmarks: Schema.optionalKey(Schema.Record(Schema.String, Suite.Case.mapFields(Struct.pick(['metrics', 'digest'])))) }));
+const decodeEntry = Schema.decodeUnknownResult(Suite.Case);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -134,13 +133,13 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
     const span = UndefinedOr.makeReducer(Struct.makeCombiner({ startTime: Number.ReducerMin, endTime: Number.ReducerMax }));
     const times = cases.values().map((testCase) => UndefinedOr.map(testCase.diagnostic(), ({ startTime, duration }) => ({ startTime: Math.round(startTime), endTime: Math.round(startTime + duration) })));
     const measuredTests = benchmark ? cases : [];
-    const benchmarks = measuredTests.flatMap((testCase): Suite['benchmarks'] => {
+    const benchmarks = measuredTests.flatMap((testCase): readonly (typeof Suite.Case.Type)[] => {
         const prefix = `${testCase.module.relativeModuleId} > ${testCase.fullName}`;
         const failed = (error: string) => [{ name: prefix, metrics: {}, error }];
         return Match.value(testCase.result()).pipe(
-            Match.withReturnType<Suite['benchmarks']>(),
+            Match.withReturnType<readonly (typeof Suite.Case.Type)[]>(),
             Match.when({ state: 'failed' }, ({ errors }) => failed(errors.map((error) => Array.dedupe(causes(error).map(Struct.get('message'))).join(': ')).join('; ') || 'benchmark failed')),
-            Match.when({ state: 'skipped' }, ({ note }) => [{ name: prefix, metrics: {}, skipped: true, ...(note !== undefined && { skipReason: note }) }]),
+            Match.when({ state: 'skipped' }, ({ note }) => failed(note ?? 'benchmark was skipped')),
             Match.when({ state: 'pending' }, () => failed('benchmark did not finish')),
             Match.orElse(() =>
                 Result.match(decodeBenchMeta(testCase.meta()), {

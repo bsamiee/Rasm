@@ -1,13 +1,11 @@
 import { dirname, join, resolve } from 'node:path';
 import { arch, platform } from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
-import { BenchGate } from '@rasm/benchmark/gate';
-import { checkouts } from '@rasm/nx/checkouts';
+import { benchmarkExecutor } from '@rasm/benchmark/executor';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Order, Schema } from 'effect';
+import { Array, Effect, FileSystem, Order, type Record, Schema } from 'effect';
 import { decodeBdnFullJson } from '#/executors/bench/decode';
-
 import { restore } from '#/executors/restore/executor';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -26,39 +24,36 @@ const runnable = (host?: string) => ({ ecosystem: host ?? 'dotnet', profiles: PR
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const bench = Object.assign(
-    executor(
-        Schema.Struct({
-            project: Schema.NonEmptyString.annotate({ description: 'MSBuild project file relative to the workspace root' }),
-            configuration: Schema.NonEmptyString.annotate({ description: 'Optimized MSBuild configuration the benchmarks build and run in' }),
-            frameworks: Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'MSBuild target frameworks runnable on the current host' }),
-            arguments: executor.defaulted(Schema.Array(Schema.NonEmptyString), [], 'BenchmarkDotNet arguments the configuration states through MSBuild NxBenchArguments'),
-            suite: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Suite name, the project name qualified by MSBuild NxBenchSuite' }),
-            outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root where BenchmarkDotNet artifacts are written' }),
-            benchHost: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Optional host runtime declared via MSBuild BenchHost property' }),
-            profile: executor.defaulted(Schema.Literals(PROFILES), 'default', 'BenchmarkDotNet execution profile'),
-            ...checkouts.options,
-            ...BenchGate.options({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 50, tailRatio: 0.1, allocTolerance: 0.01, allocToleranceBytes: 64 }),
-        }).annotate({ description: 'Runs BenchmarkDotNet with full reports and iteration samples, comparing the default profile with the merge base in interleaved rounds' }),
-        function* ({ project, configuration, frameworks, arguments: stated, suite, outputDir, benchHost, profile, base, __unparsed__: words, ...gating }, context) {
-            const { root, project: node } = context;
+    benchmarkExecutor(
+        {
+            description: 'Runs BenchmarkDotNet with full reports and iteration samples, comparing the default profile with the merge base in interleaved rounds',
+            options: {
+                project: Schema.NonEmptyString.annotate({ description: 'MSBuild project file relative to the workspace root' }),
+                configuration: Schema.NonEmptyString.annotate({ description: 'Optimized MSBuild configuration the benchmarks build and run in' }),
+                frameworks: Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'MSBuild target frameworks runnable on the current host' }),
+                arguments: executor.defaulted(Schema.Array(Schema.NonEmptyString), [], 'BenchmarkDotNet arguments the configuration states through MSBuild NxBenchArguments'),
+                benchHost: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Optional host runtime declared via MSBuild BenchHost property' }),
+                profile: executor.defaulted(Schema.Literals(PROFILES), 'default', 'BenchmarkDotNet execution profile'),
+            },
+            thresholds: { noiseFloorNs: 50, allocTolerance: 0.01, allocToleranceBytes: 64 },
+        },
+        function* ({ project, configuration, frameworks, arguments: stated, benchHost, profile, __unparsed__: words }, context) {
+            const node = context.project;
             yield* restore.prepare(context);
             const fs = yield* FileSystem.FileSystem;
             const { ecosystem, profiles } = runnable(benchHost);
             yield* profiles.includes(profile) ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${profile} profile runs on headless dotnet benchmarks alone` }, node.name);
-            const suiteName = suite ?? node.name;
-            const output = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-dotnet-' });
-            const gate = yield* BenchGate.open({ ecosystem, suite: suiteName, artifact: join(resolve(root, outputDir), 'suite.json'), ...gating });
-            const measure = Effect.fnUntraced(function* ({ root: at, environment }: Effect.Success<ReturnType<typeof checkouts>>['head'], label: string) {
-                const directory = join(output, label);
+            const required = REQUIRED[profile] ?? [];
+            const measure = Effect.fnUntraced(function* ({ root, environment }: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }, { folder: directory }: { readonly folder: string }) {
                 const reports = yield* Effect.forEach(
                     frameworks,
                     Effect.fnUntraced(function* (framework) {
                         const folder = join(directory, framework);
                         yield* fs.makeDirectory(folder, { recursive: true });
-                        const manifest = resolve(at, project);
+                        const manifest = resolve(root, project);
                         const program = ['dotnet', 'run', '--no-build', '--project', manifest, '--configuration', configuration, '--framework', framework, '--', '--artifacts', folder, '--exporters', 'fulljson', ...stated, ...words] as const;
                         const invocation = platform === 'darwin' ? (['caffeinate', '-dims', ...program] as const) : program;
-                        yield* run(invocation, { cwd: dirname(manifest), env: { ...environment, NX_WORKSPACE_ROOT: at, ARTIFACTS_DIR: folder, BENCH_PROFILE: profile }, ...STDIO });
+                        yield* run(invocation, { cwd: dirname(manifest), env: { ...environment, NX_WORKSPACE_ROOT: root, ARTIFACTS_DIR: folder, BENCH_PROFILE: profile }, ...STDIO });
                         const paths = yield* fs.glob(`**/{*${FULL_REPORT},*${SAMPLE_MARKER}*.json}`, { root: folder });
                         const grouped = Map.groupBy(
                             paths.values().map((path) => join(folder, path)),
@@ -84,8 +79,7 @@ const bench = Object.assign(
                         );
                     }),
                 );
-                const required = REQUIRED[profile] ?? [];
-                const measured = yield* decodeBdnFullJson(reports.flat(), { ecosystem, suiteName, includeJob: profile === 'simd', required });
+                const measured = yield* decodeBdnFullJson(reports.flat(), { includeJob: profile === 'simd', required });
                 yield* required.length === 0
                     ? Effect.void
                     : Effect.forEach(
@@ -99,7 +93,7 @@ const bench = Object.assign(
                       );
                 return measured;
             });
-            return yield* profile === 'default' ? Effect.flatMap(checkouts(context, { base }), (sides) => gate.paired({ ...sides, measure })) : Effect.flatMap(measure({ root, environment: {} }, profile), gate.publish);
+            return { ecosystem, compared: profile === 'default', prepare: Effect.succeed, measure };
         },
     ),
     { runnable },

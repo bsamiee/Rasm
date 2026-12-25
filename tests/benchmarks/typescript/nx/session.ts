@@ -3,12 +3,11 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import process, { execPath, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { Hyperfine } from '@rasm/benchmark/hyperfine';
+import { hyperfine } from '@rasm/benchmark/hyperfine';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Option, Record, Schema } from 'effect';
-import { CommandLine } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -38,16 +37,15 @@ const openNxSession = Effect.fnUntraced(function* ({ workspace, mode, profiles }
         dataDirectory: variables.NX_WORKSPACE_DATA_DIRECTORY,
         cacheDirectory: variables.NX_CACHE_DIRECTORY,
         run: (args: readonly string[], added: Record.ReadonlyRecord<string, string> = {}) => run([...nx, ...args], { cwd: workspace, env: { ...variables, ...added }, extendEnv: false }),
-        measure: Effect.fnUntraced(function* ({ name, args, prepare, variables: added = {} }: { readonly name: string; readonly args: readonly string[]; readonly prepare?: readonly string[]; readonly variables?: Record.ReadonlyRecord<string, string> }) {
+        measure: Effect.fnUntraced(function* ({ name, args, prepare, variables: added = {} }: { readonly name: string; readonly args: readonly string[]; readonly prepare?: readonly [string, ...string[]]; readonly variables?: Record.ReadonlyRecord<string, string> }) {
             const directory = join(reportsRoot, name.replaceAll(/[^\w\-.]+/gv, '-'));
             const output = join(directory, 'output.txt');
             yield* fs.remove(directory, { recursive: true, force: true }).pipe(Effect.andThen(fs.makeDirectory(directory, { recursive: true })));
-            const prepared = yield* prepare === undefined ? Effect.succeedNone : CommandLine.join(prepare).pipe(Effect.fromResult, Effect.asSome);
-            const processed = yield* Hyperfine.measure([...nx, ...args], {
+            const processed = yield* hyperfine([...nx, ...args], {
                 name,
                 runs: 1,
                 output,
-                prepare: Option.getOrUndefined(prepared),
+                prepare,
                 cwd: workspace,
                 env: { ...variables, ...added, NX_PERF_LOGGING: directory, ...(profiling && { NX_PROFILE: join(directory, 'tasks.json'), NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--cpu-prof', `--cpu-prof-dir=${directory}`].join(' ') }) },
             });

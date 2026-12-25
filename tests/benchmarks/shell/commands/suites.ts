@@ -24,12 +24,10 @@ const Listed = Schema.Struct({ tools: Schema.NonEmptyArray(Schema.Struct({ name:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const answered = <S extends Schema.Top & { readonly DecodingServices: never }>(output: string, { id, schema, name }: { readonly id: number; readonly schema: S; readonly name: string }) =>
-    BenchmarkError.decode(
-        Messages,
-        name,
-    )(output.split('\n').filter(String.isNonEmpty)).pipe(
-        Effect.flatMap((messages) => Array.findFirst(messages, (message) => message.id === id).pipe(Effect.fromOption(() => BenchmarkError.of({ _tag: 'Missing', expected: `JSON-RPC response ${id}` }, name)))),
-        Effect.flatMap(({ result }) => BenchmarkError.decode(schema, name)(result)),
+    Schema.decodeEffect(Messages)(output.split('\n').filter(String.isNonEmpty)).pipe(
+        Effect.flatMap((messages) => Effect.fromOption(Array.findFirst(messages, (message) => message.id === id))),
+        Effect.flatMap(({ result }) => Schema.decodeUnknownEffect(schema)(result)),
+        Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: `JSON-RPC response ${id}` }, name)),
     );
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
@@ -63,13 +61,13 @@ const suites = {
                 yield* Schema.encodeEffect(Invocation)({ ...invocation, artifactDirectoryPath: scratch }).pipe(Effect.flatMap((text) => fs.writeFileString(input, text)));
                 const binary = join(metadata.target_directory, DERANG.profile, derang.name);
                 const guarded = {
-                    prepare: 'rm -rf scratch',
+                    prepare: ['rm', '-rf', 'scratch'] as const,
                     input,
                     runs: RUNS,
                     verify: (_: string, name: string) =>
                         fs.readFileString(join(scratch, 'scratch/.orchestrate_guard', `model_${invocation.conversationId}.json`)).pipe(
                             Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: `state file of conversation ${invocation.conversationId}` }, name)),
-                            Effect.flatMap(BenchmarkError.decode(GuardState, name)),
+                            Effect.flatMap(Schema.decodeEffect(GuardState)),
                             Effect.filterOrFail(
                                 ({ initial }) => initial === invocation.modelName,
                                 ({ initial }) => BenchmarkError.of({ _tag: 'Mismatch', field: 'initial model', expected: invocation.modelName, actual: initial }, name),

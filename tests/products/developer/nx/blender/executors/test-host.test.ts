@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { platform } from 'node:process';
-import { Suite } from '@rasm/benchmark/suite';
+import { Comparison } from '@rasm/benchmark/comparison';
 import blender from '@rasm/nx-blender';
 import { testHost } from '@rasm/nx-blender/executors/test-host/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -13,7 +13,7 @@ import { hostPlatform } from '#/host-platform';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeComparison = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Suite })));
+const decodeComparison = Schema.decodeSync(Schema.fromJsonString(Comparison));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -175,7 +175,7 @@ describe('benchmark', () => {
     test('fails a measured round with less than 98% of its time on performance cores', async ({ workspace, suites }) => {
         workspace.write(measured(0.979)).committed();
 
-        await expect(suites.run('bench', undefined, { base: 'HEAD' })).rejects.toSatisfy(matchError(/P-core residency below 98%/v));
+        await expect(suites.run('bench', undefined, { base: 'HEAD' })).rejects.toSatisfy(matchError(/P-core residency below 0\.98/v));
     });
 
     test('compares measured rounds with exactly 98% of their time on performance cores', async ({ workspace, suites }) => {
@@ -184,10 +184,10 @@ describe('benchmark', () => {
 
         await expect(suites.run('bench', undefined, { base: 'HEAD' })).resolves.toStrictEqual({ success: true });
 
-        const { head, base } = decodeComparison(readFileSync(join(workspace.root, '.artifacts/blender/marker-suite/bench/suite.json'), 'utf-8'));
+        const { head, base } = decodeComparison(readFileSync(join(workspace.root, '.artifacts/blender/marker-suite/bench/marker-suite.bench.json'), 'utf-8'));
 
-        expect(head.host?.pCoreRatio).toBe(0.98);
-        expect([base, head].map(({ benchmarks }) => benchmarks.find(({ name }) => name === CASE)?.metrics['render_peak_bytes']?.samples[0])).toStrictEqual([134_742_016, 67_108_864]);
+        expect(head.host.pCoreRatio).toBe(0.98);
+        expect([base, head].map((side) => side?.benchmarks.find(({ name }) => name === CASE)?.metrics['render_peak_bytes']?.rounds[0])).toStrictEqual([[134_742_016], [67_108_864]]);
         expect(suites.received().pytest).toContain('--benchmark-min-rounds=10');
     });
 });
