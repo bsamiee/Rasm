@@ -56,21 +56,25 @@ import Testing
         let positions = try await effect.sampledPositions(width: 128, height: 64)
         let (width, height) = (positions.width, positions.height)
         #expect(positions.farthest { _, _ in true } > 1)
-        let uneven = (0..<height).flatMap { y in (0..<width).map { x in (x: x, y: y) } }.filter { at in
-            let here = positions[at.x, at.y]
-            let across = positions[width - 1 - at.x, at.y]
-            let down = positions[at.x, height - 1 - at.y]
-            let sums: SIMD4<Float> = SIMD4(here.x + across.x - Float(width), here.y - across.y, here.x - down.x, here.y + down.y - Float(height))
-            return max(sums.max(), -sums.min()) > 0.5
+        let uneven = positions.values.indices.filter { index in
+            let (y, x) = index.quotientAndRemainder(dividingBy: width)
+            let here = positions.values[index]
+            let across = positions[width - 1 - x, y]
+            let down = positions[x, height - 1 - y]
+            let sideways = SIMD2<Float>(here.x + across.x - Float(width), here.y - across.y)
+            let upright = SIMD2<Float>(here.x - down.x, here.y + down.y - Float(height))
+            return max(hypot(sideways.x, sideways.y), hypot(upright.x, upright.y)) > 0.5
         }
         #expect(uneven.isEmpty)
     }
 
     @Test(arguments: [GlassEffect.Refraction.dome(dispersion: 0), .rim()]) func aLongBarNeverShowsItsOtherHalf(_ refraction: GlassEffect.Refraction) async throws {
         let positions = try await Self.pane(refraction: refraction).sampledPositions(width: 512, height: 16)
-        let crossed = (0..<positions.height).flatMap { y in (0..<positions.width).map { x in (x: x, y: y) } }.filter { at -> Bool in
-            let (drawn, sampled): (Float, Float) = (Float(at.y) + 0.5 - 8, positions[at.x, at.y].y - 8)
-            return drawn * sampled < 0
+        let middle: Float = 8
+        let crossed = positions.values.indices.filter { index in
+            let row = Float(index / positions.width) + 0.5
+            let read = positions.values[index].y
+            return (row < middle) != (read < middle)
         }
         #expect(crossed.isEmpty)
     }
