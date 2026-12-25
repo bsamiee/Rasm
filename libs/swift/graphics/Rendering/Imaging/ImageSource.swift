@@ -83,7 +83,7 @@ public enum ImageSource: Hashable, Sendable {
             case .data(let data): CGImageSourceCreateWithData(data as CFData, reading)
             case .movie: nil
             }
-        return try read(source)
+        return try read(source.flatMap { source in CGImageSourceGetCount(source) > 0 ? source : nil })
     }
 
     private func isDocument(_ source: CGImageSource) -> Bool { CGImageSourceGetType(source) as String? == UTType.pdf.identifier }
