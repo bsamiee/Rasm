@@ -441,12 +441,35 @@ const drags = Effect.fnUntraced(function* (host: Host, changes: Stream.Stream<ty
 
 // --- [KEYS]
 
+const drawnPlaces = (host: Host): readonly Place[] => {
+    const { lists, zones = {} } = host.args();
+    return query(host, zone)
+        .map((element) => element.getAttribute(zone) ?? '')
+        .filter((id) => !Record.has(lists, id) && !Record.has(zones, id))
+        .map((id) => DragPlacement.Place.cases.On.make({ id, side: 'center' }));
+};
+
+const drawnOrigin = (host: Host, id: string): Option.Option<Place> => {
+    const { areaOf: findArea } = elementsIn(host);
+    return Option.flatMap(Option.fromUndefinedOr(elementOf(host, item, id)), (row) => {
+        const { left, top, right } = row.getBoundingClientRect();
+        const x = getComputedStyle(row).direction === 'rtl' ? right - 1 : left + 1;
+        const corner = { left: x, top: top + 1, right: x, bottom: top + 1 };
+        return Array.findFirst(drawnPlaces(host), (place) => {
+            const area = findArea(containerOf(place));
+            return area !== undefined && Boxes.intersects(corner, area.getBoundingClientRect());
+        });
+    });
+};
+
 const groupsOf = (source: Host, payload: Payload, operation: Operation) =>
-    hostsOf(source).flatMap((host) =>
-        rulesOf(host.args())
-            .places(payload, operation)
-            .map((places) => ({ host, places })),
-    );
+    hostsOf(source).flatMap((host) => {
+        const rules = rulesOf(host.args());
+        const drawnGroups = drawnPlaces(host)
+            .filter((place) => Option.isNone(rules.refusal(payload, place, operation)))
+            .map((place) => Array.of(place));
+        return [...rules.places(payload, operation), ...drawnGroups].map((places) => ({ host, places }));
+    });
 
 const includesPlace = ({ host, places }: ReturnType<typeof groupsOf>[number], position: Pick<Aim, 'host'>, place: Place): boolean => host === position.host && places.some((other) => Equal.equals(other, place) || (DragPlacement.Place.guards.At(place) && DragPlacement.Place.guards.At(other) && other.id === place.id));
 
@@ -556,7 +579,9 @@ const presses = (host: Host, changes: Stream.Stream<typeof Args.Type>): Stream.S
         const rules = rulesOf(host.args());
         return Option.getOrUndefined(
             Option.map(rules.payload(id), (payload) => {
-                const aim = { host, place: Option.orElse(rules.origin(payload, id), () => cornerIn(host, id)), refusal: Option.none(), operation: rules.operations(payload)[0] ?? 'move' };
+                const origin = rules.origin(payload, id);
+                const place = Option.firstSomeOf([Option.filter(origin, (listed) => Option.isNone(rules.refusal(payload, listed))), drawnOrigin(host, id), origin, cornerIn(host, id)]);
+                const aim = { host, place, refusal: Option.none(), operation: rules.operations(payload)[0] ?? 'move' };
                 return {
                     state: Turn.Lifted({ payload, ...aim }),
                     consume: true,

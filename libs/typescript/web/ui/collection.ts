@@ -85,6 +85,7 @@ interface CollectionParts<Item, Msg, R = never> {
 interface CollectionLayout<Item, Msg, R = never> {
     readonly roles: typeof Roles.Type;
     readonly isEmptyVisible?: boolean;
+    readonly labelList?: (id: string, locale: Intl.Locale) => string;
     readonly draw: (h: Localized<Msg>, collection: CollectionParts<Item, Msg, R>) => View.Input<Msg, R>;
 }
 
@@ -171,7 +172,7 @@ interface Arrangement<Item> {
 
 const Refused = Schema.Array(Schema.Struct({ place: DragPlacement.Place, refusal: DragPlacement.Refusal }));
 
-const Drag = Schema.Struct({ step: Schema.Literals(['lifted', 'moved', 'refused', 'dropped', 'cancelled']), ids: Schema.Array(Schema.String), list: Schema.String, position: Schema.Int, count: Schema.Int, refusal: Schema.UndefinedOr(DragPlacement.Refusal) });
+const Drag = Schema.Struct({ step: Schema.Literals(['lifted', 'moved', 'refused', 'dropped', 'cancelled']), ids: Schema.Array(Schema.String), list: Schema.String, position: Schema.Int, count: Schema.Int, refusal: Schema.UndefinedOr(DragPlacement.Refusal), origin: Schema.UndefinedOr(DragPlacement.Place) });
 
 const State = Schema.Struct({ query: CollectionQuery, selection: ListSelection, isAllMatching: Schema.Boolean, current: Schema.NullOr(Schema.String), focus: Schema.UndefinedOr(Schema.Struct({ id: Schema.String, request: Schema.Int })), drag: Schema.UndefinedOr(Drag), refused: Refused });
 
@@ -194,9 +195,7 @@ const Message = UiSchema.TaggedEnum({
 
 interface Moving {
     readonly labels: readonly string[];
-    readonly list: string;
-    readonly position: number;
-    readonly count: number;
+    readonly place: string;
 }
 
 const texts = translate(
@@ -223,11 +222,12 @@ const texts = translate(
         moveEarlier: 'Move earlier',
         moveLater: 'Move later',
         moveTo: 'Move to position',
-        lifted: ({ labels, position, count }: Moving, format: Format) => `${format.list(labels)} picked up, position ${format.number(position)} of ${format.number(count)}. Use arrow keys to move, press again to drop, or Escape to cancel.`,
-        moved: ({ labels, list, position, count }: Moving, format: Format) => `${format.list(labels)} moved to ${list === '' ? '' : `${list}, `}position ${format.number(position)} of ${format.number(count)}.`,
-        dropped: ({ labels, list, position, count }: Moving, format: Format) => `${format.list(labels)} dropped at ${list === '' ? '' : `${list}, `}position ${format.number(position)} of ${format.number(count)}.`,
+        position: ({ list, position, count }: { readonly list: string; readonly position: number; readonly count: number }, format: Format) => `${list === '' ? '' : `${list}, `}position ${format.number(position)} of ${format.number(count)}`,
+        lifted: ({ labels, place }: Moving, format: Format) => `${format.list(labels)} picked up, ${place}. Use arrow keys to move, press again to drop, or Escape to cancel.`,
+        moved: ({ labels, place }: Moving, format: Format) => `${format.list(labels)} moved to ${place}.`,
+        dropped: ({ labels, place }: Moving, format: Format) => `${format.list(labels)} dropped at ${place}.`,
         cancelled: ({ labels }: Moving, format: Format) => `${format.list(labels)} move canceled.`,
-        refused: ({ labels, list }: Moving, format: Format) => `${format.list(labels)} cannot go ${list === '' ? 'there' : `to ${list}`}.`,
+        refused: ({ labels, list }: { readonly labels: readonly string[]; readonly list: string }, format: Format) => `${format.list(labels)} cannot go ${list === '' ? 'there' : `to ${list}`}.`,
     },
     {
         ar: {
@@ -252,9 +252,10 @@ const texts = translate(
             moveEarlier: 'نقل إلى الأمام',
             moveLater: 'نقل إلى الخلف',
             moveTo: 'نقل إلى الموضع',
-            lifted: ({ labels, position, count }, format) => `تم التقاط ${format.list(labels)}، الموضع ${format.number(position)} من ${format.number(count)}. استخدم مفاتيح الأسهم للنقل، واضغط مرة أخرى للإفلات، أو Escape للإلغاء.`,
-            moved: ({ labels, list, position, count }, format) => `نُقل ${format.list(labels)} إلى ${list === '' ? '' : `${list}، `}الموضع ${format.number(position)} من ${format.number(count)}.`,
-            dropped: ({ labels, list, position, count }, format) => `أُفلت ${format.list(labels)} في ${list === '' ? '' : `${list}، `}الموضع ${format.number(position)} من ${format.number(count)}.`,
+            position: ({ list, position, count }, format) => `${list === '' ? '' : `${list}، `}الموضع ${format.number(position)} من ${format.number(count)}`,
+            lifted: ({ labels, place }, format) => `تم التقاط ${format.list(labels)}، ${place}. استخدم مفاتيح الأسهم للنقل، واضغط مرة أخرى للإفلات، أو Escape للإلغاء.`,
+            moved: ({ labels, place }, format) => `نُقل ${format.list(labels)} إلى ${place}.`,
+            dropped: ({ labels, place }, format) => `أُفلت ${format.list(labels)} في ${place}.`,
             cancelled: ({ labels }, format) => `أُلغي نقل ${format.list(labels)}.`,
             refused: ({ labels, list }, format) => `لا يمكن نقل ${format.list(labels)} إلى ${list === '' ? 'هناك' : list}.`,
         },
@@ -280,9 +281,10 @@ const texts = translate(
             moveEarlier: 'انتقال به قبل',
             moveLater: 'انتقال به بعد',
             moveTo: 'انتقال به جایگاه',
-            lifted: ({ labels, position, count }, format) => `${format.list(labels)} برداشته شد، جایگاه ${format.number(position)} از ${format.number(count)}. با کلیدهای جهت‌نما جابه‌جا کنید، برای رها کردن دوباره فشار دهید، یا برای لغو Escape را بزنید.`,
-            moved: ({ labels, list, position, count }, format) => `${format.list(labels)} به ${list === '' ? '' : `${list}، `}جایگاه ${format.number(position)} از ${format.number(count)} منتقل شد.`,
-            dropped: ({ labels, list, position, count }, format) => `${format.list(labels)} در ${list === '' ? '' : `${list}، `}جایگاه ${format.number(position)} از ${format.number(count)} رها شد.`,
+            position: ({ list, position, count }, format) => `${list === '' ? '' : `${list}، `}جایگاه ${format.number(position)} از ${format.number(count)}`,
+            lifted: ({ labels, place }, format) => `${format.list(labels)} برداشته شد، ${place}. با کلیدهای جهت‌نما جابه‌جا کنید، برای رها کردن دوباره فشار دهید، یا برای لغو Escape را بزنید.`,
+            moved: ({ labels, place }, format) => `${format.list(labels)} به ${place} منتقل شد.`,
+            dropped: ({ labels, place }, format) => `${format.list(labels)} در ${place} رها شد.`,
             cancelled: ({ labels }, format) => `جابه‌جایی ${format.list(labels)} لغو شد.`,
             refused: ({ labels, list }, format) => `${format.list(labels)} را نمی‌توان به ${list === '' ? 'آنجا' : list} برد.`,
         },
@@ -512,11 +514,18 @@ const Collection = {
 
         const readBoard = (
             { entriesById, idsByList, query }: Arrangement<Item>,
-            { accept, capacity, dragType, refused, selected }: { readonly accept?: readonly string[] | undefined; readonly capacity?: number | Record.ReadonlyRecord<string, number> | undefined; readonly dragType?: string | undefined; readonly refused?: typeof Refused.Type; readonly selected: HashSet.HashSet<string> },
+            {
+                accept,
+                capacity,
+                dragType,
+                hasOwnLists,
+                refused,
+                selected,
+            }: { readonly accept?: readonly string[] | undefined; readonly hasOwnLists: boolean; readonly capacity?: number | Record.ReadonlyRecord<string, number> | undefined; readonly dragType?: string | undefined; readonly refused?: typeof Refused.Type; readonly selected: HashSet.HashSet<string> },
         ): typeof DragPlacement.Board.Type => {
             const lists = query.group === null ? idsByList : Record.remove(idsByList, '');
             const limit = (id: string) => (Predicate.isNumber(capacity) ? capacity : capacity?.[id]);
-            const shared = { operations: ['move'] as const, ...(accept !== undefined && { accept }) };
+            const shared = { operations: ['move'] as const, ...(accept !== undefined && { accept }), ...(hasOwnLists && { accept: [] }) };
             return {
                 lists,
                 selected,
@@ -580,6 +589,7 @@ const Collection = {
                 hasItemAction: Schema.Boolean,
                 hasLinks: Schema.Boolean,
                 isMovable: Schema.Boolean,
+                hasOwnLists: Schema.Boolean,
                 capacity: Schema.UndefinedOr(Schema.Union([Schema.Int, Schema.Record(Schema.String, Schema.Int)])),
                 dragType: Schema.UndefinedOr(Schema.String),
                 accept: Schema.UndefinedOr(Schema.Array(Schema.String)),
@@ -626,16 +636,16 @@ const Collection = {
                     return changeQuery(query.page === null || number === null ? expandedQuery : expandedQuery.with({ page: { ...query.page, number } }), { current: id, ...changes });
                 };
                 const board = readBoard(arrangement, { ...props, refused: model.refused, selected: selection.selected });
+                const findDestination = (place: typeof DragPlacement.Place.Type): Option.Option<Pick<CollectionMove<Item>, 'list' | 'before'>> =>
+                    DragPlacement.Place.match(place, { Between: ({ list, before }) => Option.some({ list, before }), On: ({ id }) => Option.some({ list: id, before: null }).pipe(Option.filter(({ list }) => !arrangement.entriesById.has(list))), At: () => Option.none() });
                 const describeDrag = (step: (typeof Drag.Type)['step'], payload: typeof DragPlacement.Payload.Type, place: Option.Option<typeof DragPlacement.Place.Type>, refusal?: typeof DragPlacement.Refusal.Type): typeof Drag.Type => {
                     const target = Option.filter(place, DragPlacement.Place.guards.Between);
                     const { position, count } = Option.getOrElse(
                         Option.flatMap(target, (between) => DragPlacement.position(board.lists, { payload, place: between, operation: 'move' })),
                         () => ({ position: 0, count: 0 }),
                     );
-                    return { step, ids: payload.ids, list: Option.match(target, { onNone: () => payload.from ?? '', onSome: ({ list }) => list }), position, count, refusal };
+                    return { step, ids: payload.ids, list: Option.match(Option.flatMap(place, findDestination), { onNone: () => payload.from ?? '', onSome: ({ list }) => list }), position, count, refusal, origin: model.drag?.origin };
                 };
-                const findDestination = (place: typeof DragPlacement.Place.Type): Option.Option<Pick<CollectionMove<Item>, 'list' | 'before'>> =>
-                    DragPlacement.Place.match(place, { Between: ({ list, before }) => Option.some({ list, before }), On: ({ id }) => Option.some({ list: id, before: null }).pipe(Option.filter(({ list }) => !arrangement.entriesById.has(list))), At: () => Option.none() });
                 const checkDrop = (payload: typeof DragPlacement.Payload.Type, list: string): Option.Option<boolean | string> => {
                     const items = payload.ids.flatMap((id) => Array.fromNullishOr(arrangement.entriesById.get(id))).map(({ item }) => item);
                     return Array.findFirst(
@@ -646,24 +656,25 @@ const Collection = {
                 const drop = (payload: typeof DragPlacement.Payload.Type, place: typeof DragPlacement.Place.Type) => {
                     const rules = DragPlacement.of(board);
                     const isUnchanged = Option.exists(
-                        Option.flatMap(Array.head(payload.ids), (id) => rules.origin(payload, id)),
+                        Option.orElse(Option.fromUndefinedOr(model.drag?.origin), () => Option.flatMap(Array.head(payload.ids), (id) => rules.origin(payload, id))),
                         Equal.equals(place),
                     );
                     const destination = Option.filter(findDestination(place), ({ list }) => !isUnchanged && Option.isNone(checkDrop(payload, list)) && Option.isNone(rules.refusal(payload, place)));
                     return Option.match(destination, {
                         onNone: () => $.evolve({ drag: undefined, refused: [] }),
                         onSome: ({ list, before }) =>
-                            $.evolve({ drag: Record.has(board.lists, list) ? describeDrag('dropped', payload, Option.some(place)) : undefined, refused: [] }).emit(
+                            $.evolve({ drag: props.hasOwnLists || Record.has(board.lists, list) ? { ...describeDrag('dropped', payload, Option.some(place)), origin: undefined } : undefined, refused: [] }).emit(
                                 Events.Moved({ move: { ids: payload.ids, from: payload.from, list, before, items: Record.has(board.lists, list) ? moveItems(props.items, arrangement, { ids: payload.ids, list, before }) : props.items } }),
                             ),
                     });
                 };
+                const findRefusal = (payload: typeof DragPlacement.Payload.Type, list: string) => Option.map(checkDrop(payload, list), (answer) => DragPlacement.Refusal.cases.Refused.make({ reason: Predicate.isString(answer) ? answer : '' }));
                 const refuse = (payload: typeof DragPlacement.Payload.Type): typeof Refused.Type =>
                     DragPlacement.of(board)
                         .places(payload)
                         .flat()
                         .filter(DragPlacement.Place.guards.Between)
-                        .flatMap((place) => Option.toArray(Option.map(checkDrop(payload, place.list), (answer) => ({ place, refusal: DragPlacement.Refusal.cases.Refused.make({ reason: Predicate.isString(answer) ? answer : '' }) }))));
+                        .flatMap((place) => Option.toArray(Option.map(findRefusal(payload, place.list), (refusal) => ({ place, refusal }))));
                 const reportCurrent = (id: string) => (id === model.current ? [] : [Events.ChangedCurrent({ id })]);
                 const activate = (id: string) =>
                     Option.match(
@@ -688,25 +699,31 @@ const Collection = {
                     RequestedFocus: ({ id }) => showRow(id, { focus: { id, request: (model.focus?.request ?? 0) + 1 } }).emit(...reportCurrent(id)),
                     Dragged: ({ event }) =>
                         DragDrop.Event.match(event, {
-                            Lifted: ({ payload }) =>
-                                $.evolve({
-                                    refused: refuse(payload),
-                                    drag: describeDrag(
-                                        'lifted',
-                                        payload,
-                                        Option.flatMap(Array.head(payload.ids), (id) => DragPlacement.of(board).origin(payload, id)),
-                                    ),
-                                }),
+                            Lifted: ({ payload }) => {
+                                const origin = props.hasOwnLists ? Option.none() : Option.flatMap(Array.head(payload.ids), (id) => DragPlacement.of(board).origin(payload, id));
+                                return $.evolve({ refused: refuse(payload), drag: { ...describeDrag('lifted', payload, origin), origin: Option.getOrUndefined(origin) } });
+                            },
                             Targeted: ({ payload, place, refusal }) => {
-                                const next = Option.match(refusal, { onNone: () => (Option.exists(place, DragPlacement.Place.guards.Between) ? describeDrag('moved', payload, place) : model.drag), onSome: (reason) => describeDrag('refused', payload, place, reason) });
-                                const isAtOrigin = model.drag?.step === 'lifted' && Option.isNone(refusal) && next?.list === model.drag.list && next.position === model.drag.position;
-                                return isAtOrigin ? $.model : $.evolve({ drag: next });
+                                const drawnList = Option.filter(place, DragPlacement.Place.guards.On).pipe(
+                                    Option.filter(({ id }) => props.hasOwnLists && !arrangement.entriesById.has(id)),
+                                    Option.map(({ id }) => id),
+                                );
+                                const isDescribed = Option.isSome(drawnList) || Option.exists(place, DragPlacement.Place.guards.Between);
+                                const next = Option.match(
+                                    Option.orElse(refusal, () => Option.flatMap(drawnList, (list) => findRefusal(payload, list))),
+                                    { onNone: () => (isDescribed ? describeDrag('moved', payload, place) : model.drag), onSome: (reason) => describeDrag('refused', payload, place, reason) },
+                                );
+                                const lifted = Option.filter(Option.fromUndefinedOr(model.drag), ({ step }) => step === 'lifted' && Option.isNone(refusal));
+                                const isAtOrigin = Option.exists(lifted, ({ list, position }) => next?.list === list && next.position === position);
+                                const isFirstPlace = Option.isSome(drawnList) && Option.exists(lifted, ({ origin }) => origin === undefined);
+                                const changed = isFirstPlace ? { ...describeDrag('lifted', payload, place), origin: Option.getOrUndefined(place) } : next;
+                                return isAtOrigin ? $.model : $.evolve({ drag: changed });
                             },
                             Rested: ({ place }) => (DragPlacement.Place.guards.Between(place) && query.isCollapsed(place.list) ? changeQuery(query.toggleCollapsed(place.list, false)) : $.model),
                             Dropped: ({ payload, place }) => drop(payload, place),
                             Received: () => $.evolve({ drag: undefined, refused: [] }),
                             Exited: () => $.evolve({ drag: undefined, refused: [] }),
-                            Cancelled: () => $.evolve({ drag: model.drag && { ...model.drag, step: 'cancelled' }, refused: [] }),
+                            Cancelled: () => $.evolve({ drag: model.drag && { ...model.drag, step: 'cancelled', origin: undefined }, refused: [] }),
                         }),
                     MovedSelection: ({ index }) =>
                         Option.match(
@@ -750,7 +767,7 @@ const Collection = {
                     const leave = row !== undefined && row.depth > 0 ? Message.RequestedFocus({ id: row.list }) : undefined;
                     return Record.get({ [inward]: expand ?? enter, [outward]: collapse ?? leave }, event.key).pipe(Option.getOrUndefined);
                 };
-                const canReorder = props.isMovable && !arrangement.isFiltered && query.sort.length === 0;
+                const canReorder = props.isMovable && !props.hasOwnLists && !arrangement.isFiltered && query.sort.length === 0;
                 const movable = canReorder
                     ? Array.findFirst(arrangement.rows, ({ id }) => isSelected(id)).pipe(
                           Option.flatMap(({ id }) => DragPlacement.of(readBoard(arrangement, { ...props, selected })).payload(id)),
@@ -788,7 +805,7 @@ const Collection = {
                     drag: model.drag,
                     container: p.part('div', (b) => {
                         const element = b.attr('data-interactive', isInteractive ? '' : undefined).style({ '--indent': `${treeIndent}px` });
-                        return props.isMovable ? element.onMount(DragDrop({ ...readBoard(arrangement, { ...props, refused: model.refused, selected }), disabled: !canReorder }).pipe(Mount.map((event) => Message.Dragged({ event })))) : element;
+                        return props.isMovable ? element.onMount(DragDrop({ ...readBoard(arrangement, { ...props, refused: model.refused, selected }), disabled: !canReorder && !props.hasOwnLists }).pipe(Mount.map((event) => Message.Dragged({ event })))) : element;
                     }),
                     dragHandle: p.part('button', (b, id: string) => b.attrs({ type: 'button', 'aria-label': messages.move({ label: getLabel(id) }), [DragDrop.handle]: '', [RovingFocus.widget]: 'inner' })),
                     moveTrigger: p.part('button', (b, index: number) => b.on('click', Message.MovedSelection({ index }))),
@@ -796,7 +813,7 @@ const Collection = {
                     root: p.part(containerTags, (b) =>
                         b
                             .attrs({
-                                [DragDrop.zone]: props.isMovable && query.group === null ? '' : undefined,
+                                [DragDrop.zone]: props.isMovable && !props.hasOwnLists && query.group === null ? '' : undefined,
                                 role: props.roles.root === 'list' && query.group !== null ? 'group' : props.roles.root,
                                 'aria-label': props.label,
                                 'aria-multiselectable': props.isSelectable && choosableRoles.has(props.roles.row) ? 'true' : undefined,
@@ -807,7 +824,7 @@ const Collection = {
                                 ),
                             ),
                     ),
-                    list: p.part(containerTags, (b, id: string) => b.attrs({ role: props.roles.list, [DragDrop.zone]: props.isMovable ? id : undefined, 'aria-label': getLabel(id) === '' ? undefined : getLabel(id) })),
+                    list: p.part(containerTags, (b, id: string) => b.attrs({ role: props.roles.list, [DragDrop.zone]: props.isMovable ? id : undefined, 'data-drop': model.drag?.step === 'moved' && model.drag.list === id ? '' : undefined, 'aria-label': getLabel(id) === '' ? undefined : getLabel(id) })),
                     row: p.part(rowTags, (b, id: string) => {
                         const row = rows.get(id);
                         const isDisabled = UndefinedOr.map(row, ({ item }) => readDisabled(item)) ?? false;
@@ -881,6 +898,7 @@ const Collection = {
                     hasLinks: source.rows.some((item) => Option.isSome(readHref(item))),
                     isSelectable,
                     isMovable: onMove !== undefined,
+                    hasOwnLists: layout?.labelList !== undefined,
                     capacity,
                     dragType,
                     accept,
@@ -948,7 +966,9 @@ const Collection = {
                         onUndefined: () => '',
                         onDefined: ({ step, ids, list, position, count: total, refusal }) => {
                             const reason = refusal !== undefined && DragPlacement.Refusal.guards.Refused(refusal) ? refusal.reason : '';
-                            return reason === '' ? messages[step]({ labels: ids.map(parts.getLabel), list: parts.getLabel(list), position, count: total }) : reason;
+                            const listLabel = layout?.labelList === undefined || list === '' ? parts.getLabel(list) : layout.labelList(list, messages.locale);
+                            const place = total === 0 ? listLabel : messages.position({ list: listLabel, position, count: total });
+                            return reason === '' ? messages[step]({ labels: ids.map(parts.getLabel), list: listLabel, place }) : reason;
                         },
                     });
                     const count = selection.count ?? 0;

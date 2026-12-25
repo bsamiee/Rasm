@@ -143,3 +143,34 @@ it.live(
         yield* expectStatus('call moved to 2026-12-24T09:30:00.000Z');
     }),
 );
+
+it.effect.each([
+    { name: 'weekMovable', handle: 'Move Call', nextDay: 'ArrowRight', heard: [/^Call picked up, Tuesday, December 22.*10:30/v, /moved to Tuesday, December 22.*11:00/v, /moved to Wednesday, December 23.*11:00/v, /dropped at Wednesday, December 23.*11:00/v, /^Call move canceled/v] },
+    { name: 'weekMovablePersian', handle: 'جابه‌جایی Call', nextDay: 'ArrowLeft', heard: [/^Call برداشته شد، سه\u{200C}شنبه ۱ دی.*۱۰:۳۰/v, /سه\u{200C}شنبه ۱ دی.*۱۱:۰۰ منتقل شد/v, /چهارشنبه ۲ دی.*۱۱:۰۰ منتقل شد/v, /چهارشنبه ۲ دی.*۱۱:۰۰ رها شد/v, /^جابه\u{200C}جایی Call لغو شد/v] },
+] as const)(
+    'moves a meeting by keys to a later time and the next day, says each place, and gives it back on Escape: $name',
+    Effect.fnUntraced(function* ({ name, handle, nextDay, heard: [lifted, later, nextDayLater, dropped, canceled] }) {
+        const { container, keys } = yield* openCase(CalendarCases[name], { width: 1024, height: 900 });
+        const hears = (text: RegExp) => Effect.promise(() => expect.poll(() => container.querySelector(`[aria-live='assertive']`)?.textContent).toMatch(text));
+        const lift = Effect.suspend(() => {
+            page.getByRole('button', { name: handle, exact: true }).element().focus();
+
+            return keys('{Enter}');
+        });
+        yield* lift;
+        yield* hears(lifted);
+        yield* keys('{ArrowDown}');
+        yield* hears(later);
+        yield* keys(`{${nextDay}}`);
+        yield* hears(nextDayLater);
+        yield* keys('{Escape}');
+        yield* hears(canceled);
+
+        expect(page.getByRole('status', { name: 'Status' }).element().textContent).toBe('');
+
+        yield* lift;
+        yield* keys(`{ArrowDown}{${nextDay}}{Enter}`);
+        yield* hears(dropped);
+        yield* expectStatus('call moved to 2026-12-23T10:00:00.000Z');
+    }),
+);

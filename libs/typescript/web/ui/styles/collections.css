@@ -371,6 +371,12 @@
         &[data-continues-after] { border-start-end-radius: 0; border-end-end-radius: 0; }
 
         &[data-past] { border-inline-start-color: var(--color-separator-strong); }
+
+        > :is([part~='Collection-dragHandle'], [part~='Collection-checkbox']) { position: absolute; inset-block-start: 0; inset-inline-end: 0; z-index: var(--z-index-raised); outline-offset: -2px; background: inherit; }
+
+        > [part~='Collection-dragHandle'] ~ [part~='Collection-checkbox'] { inset-inline-end: var(--target-minimum); }
+
+        &:not(:hover, :focus-within, [data-selected]) > :is([part~='Collection-dragHandle'], [part~='Collection-checkbox']) { pointer-events: none; opacity: 0; }
     }
 
     [part~='CollectionCalendar-more'] { grid-row: calc(var(--lane, 0) + 1); justify-self: start; }
@@ -427,6 +433,8 @@
 
 @layer states {
     [part~='Collection-container'][data-dragging] { z-index: auto; box-shadow: none; opacity: 1; }
+
+    [part~='Collection-container'] [data-drop] { outline: 2px solid var(--color-accent-border); outline-offset: -2px; }
 
     [part~='Collection-container'][data-interactive] [part~='Collection-row'] {
         cursor: default;

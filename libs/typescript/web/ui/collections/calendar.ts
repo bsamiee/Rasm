@@ -119,6 +119,8 @@ const moveSpan = ({ start, end = start }: Span, target: string, timeZone: string
     return { start: toUtc(nextStart), end: toUtc(nextStart.add(previousStart.until(toZoned(end, timeZone, 'iso8601'), { largestUnit: 'days' }))) };
 };
 
+const labelTarget = (target: string, locale: Intl.Locale) => (target.includes('T') ? Format.of(locale).date(Temporal.ZonedDateTime.from(target).toPlainDateTime(), { ...dateFormat, ...timeFormat }) : Format.of(locale).date(Temporal.PlainDate.from(target), dateFormat));
+
 // --- [LANES]
 
 const assignLanes = <A extends { readonly start: number; readonly end: number }>(segments: readonly A[]) =>
@@ -276,7 +278,11 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                                         .key(isRepeated ? `${event.id}-${weekIndex}` : event.id)
                                         .attrs({ ...getAttributes(event), 'data-continues-before': continuesBefore ? '' : undefined, 'data-continues-after': continuesAfter ? '' : undefined })
                                         .style({ '--lane': `${lane}`, '--day-count': `${end - start}` });
-                                    return (isRepeated ? element.attr('aria-hidden', 'true') : collection.row(element, event.id)).children(collection.item(event.id), isMultiDay(event) ? undefined : h.span.key('time').attr('part', 'CollectionCalendar-time').children(format.date(event.start.toPlainTime(), timeFormat)));
+                                    return (isRepeated ? element.attr('aria-hidden', 'true') : collection.row(element, event.id)).children(
+                                        isRepeated ? undefined : collection.controls(event.id),
+                                        collection.item(event.id),
+                                        isMultiDay(event) ? undefined : h.span.key('time').attr('part', 'CollectionCalendar-time').children(format.date(event.start.toPlainTime(), timeFormat)),
+                                    );
                                 }),
                             hiddenCount === 0
                                 ? undefined
@@ -323,7 +329,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                     const handle = h.button.key('end').attrs({ part: 'CollectionCalendar-resize-handle', 'aria-label': messages.endTime, 'aria-valuetext': format.date(endTime, timeFormat) });
                     return continuesBefore
                         ? element.attr('aria-hidden', 'true').children(collection.item(event.id), time)
-                        : collection.row(element, event.id).children(collection.item(event.id), time, onSpan === undefined ? undefined : resizeHandle(handle, { id: event.id, start: toUtc(event.start), end: toUtc(event.end) }));
+                        : collection.row(element, event.id).children(collection.controls(event.id), collection.item(event.id), time, onSpan === undefined ? undefined : resizeHandle(handle, { id: event.id, start: toUtc(event.start), end: toUtc(event.end) }));
                 });
             const drawWeek = () => [
                 h.span.key('all-day').attr('part', 'CollectionCalendar-weekday').children(messages.allDay),
@@ -393,7 +399,10 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
     });
 };
 
-const CollectionCalendar = Object.assign(<Item, Msg, R = never>(options: CollectionCalendar<Item, Msg>): CollectionLayout<Item, Msg, R> => ({ roles: { root: 'group', list: 'list', row: 'listitem' }, isEmptyVisible: true, draw: (h, collection) => draw(h, options, collection) }), { View, moveSpan });
+const CollectionCalendar = Object.assign(<Item, Msg, R = never>(options: CollectionCalendar<Item, Msg>): CollectionLayout<Item, Msg, R> => ({ roles: { root: 'group', list: 'list', row: 'listitem' }, isEmptyVisible: true, labelList: labelTarget, draw: (h, collection) => draw(h, options, collection) }), {
+    View,
+    moveSpan,
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

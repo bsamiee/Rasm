@@ -83,6 +83,8 @@ const CalendarCases = Case.make(SchedulePage, {
     month: { props: { meetings: crowded, period: 'month' as const } },
     monthPersian: { props: { meetings: crowded, period: 'month' as const, locale: 'fa' } },
     monthMovable: { props: { meetings, period: 'month' as const, movable: true } },
+    weekMovable: { props: { meetings, period: 'week' as const, movable: true } },
+    weekMovablePersian: { props: { meetings, period: 'week' as const, movable: true, locale: 'fa' } },
     monthBritish: { props: { meetings, period: 'month' as const, locale: 'en-GB' } },
 });
 
