@@ -35,7 +35,7 @@ internal import Tracing
     private(set) var accounts: IdentifiedArrayOf<AccountModel> = []
     private(set) var signIn: SignInAttempt?
     private(set) var phase = Phase.restored
-    private(set) var signInsCheckedAt = Date.now
+    private(set) var signInsCheckedAt: Date
     @ObservationIgnored private var clients: [Provider: any ProviderClient] = [:]
     @ObservationIgnored private var unreadProviders = Set(Provider.allCases)
     @ObservationIgnored private var schedule = RefreshSchedule()
@@ -47,10 +47,11 @@ internal import Tracing
     private let writes = AsyncLock()
     private let saves = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let locations: FileLocations
+    private let now: () -> Date
     private let logger = Logger(label: String(reflecting: AccountStore.self))
 
-    init(state: URL, concurrentReads: Int = 2) {
-        (locations, readers) = (FileLocations(state: state), AsyncLock(width: concurrentReads))
+    init(state: URL, concurrentReads: Int = 2, now: @escaping () -> Date = { .now }) {
+        (locations, readers, self.now, signInsCheckedAt) = (FileLocations(state: state), AsyncLock(width: concurrentReads), now, now())
         let file = locations.accountsFile
         do throws(AccountError) {
             let data = try file.contents()
@@ -67,7 +68,7 @@ internal import Tracing
 
     var canReorderAccounts: Bool { phase.is(\.ready) && accounts.count > 1 }
     var canAddAccount: Bool { phase.is(\.ready) && signIn?.isRunning != true }
-    func canActivate(_ model: AccountModel) -> Bool { phase.is(\.ready) && model.canActivate }
+    func canActivate(_ model: AccountModel) -> Bool { phase.is(\.ready) && model.canActivate(at: now()) }
     func canSignIn(_ model: AccountModel) -> Bool { canAddAccount && model.acceptsOperation }
     func canRemove(_ model: AccountModel) -> Bool { phase.is(\.ready) && model.acceptsOperation }
     func canCheckUsage(_ model: AccountModel) -> Bool { phase.is(\.ready) && model.running == nil && !unreadProviders.contains(model.provider) }
@@ -243,7 +244,7 @@ internal import Tracing
 
     func activate(_ model: AccountModel) {
         switch phase {
-        case .ready where model.canActivate:
+        case .ready where model.canActivate(at: now()):
             models(model.provider).filter { other in other !== model && other.running?.kind == .activate }.forEach { other in other.running?.task.cancel() }
             launch(.activate, of: model, id: model.id, provider: model.provider) { [self] token in
                 switch await readUsage(of: model, token: token) {
@@ -482,7 +483,7 @@ internal import Tracing
     // --- [USAGE]
 
     private func refresh(_ candidates: some Sequence<AccountModel>) {
-        let now = Date.now
+        let now = now()
         candidates.filter { model in schedule.canRefresh && !Task.isCancelled && model.needsUsage(at: now) }.forEach(checkUsage)
     }
 
@@ -517,7 +518,7 @@ internal import Tracing
         do throws(AccountError) {
             let (identity, usage) = try result.get()
             try model.update(identity)
-            model.recordUsage(usage, at: .now)
+            model.recordUsage(usage, at: now())
             mark(model, signIn: nil)
             switch model.failure?.operation {
             case .activate: ()
@@ -533,7 +534,7 @@ internal import Tracing
             case .cancelled: ()
             case .activeAccountChanged where !model.isActive, .unmanagedActiveLogin where !model.isActive: ()
             default:
-                model.recordRefusedUsage(at: .now)
+                model.recordRefusedUsage(at: now())
                 record(error, of: .refresh, for: model)
             }
         }
@@ -561,7 +562,7 @@ internal import Tracing
     // --- [SCHEDULING]
 
     func menuOpened() {
-        schedule.openMenu(at: .now)
+        schedule.openMenu(at: now())
         reschedule()
     }
 
@@ -581,7 +582,7 @@ internal import Tracing
         schedule.beginRead()
         await readActiveAccounts()
         refresh(accounts)
-        schedule.endRead(at: .now)
+        schedule.endRead(at: now())
     }
 
     func reschedule() { wake?.yield() }
@@ -589,10 +590,10 @@ internal import Tracing
     private func nextTurn(on clock: any Clock<Duration>) async -> Bool? {
         let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         self.wake = wake
-        let now = Date.now
+        let now = now()
         signInsCheckedAt = now
         let hasReader = !accounts.isEmpty || schedule.isOverdue
-        let next = hasReader ? schedule.next(resets: accounts.compactMap(\.usage?.nextReset), signInEnds: accounts.compactMap(\.knownSignInExpiry), now: (now, .now)) : nil
+        let next = hasReader ? schedule.next(resets: accounts.compactMap(\.usage?.nextReset), signInEnds: accounts.compactMap(\.knownSignInExpiry), now: now) : nil
         let wakesEarly: Bool? =
             switch next {
             case let next?: await Task.withDeadline(in: next.wait, clock: clock) { await wakes.contains { @Sendable _ in true } }

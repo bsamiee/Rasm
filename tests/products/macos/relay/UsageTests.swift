@@ -62,7 +62,7 @@ struct UsageTests {
 
     @Test(arguments: [(-0.1, false), (0, true), (100, true), (100.1, false)]) func percentageStaysWithinItsScale(percent: Double, isAccepted: Bool) throws {
         let refusal = Result { () throws(AccountError) in try RateLimitWindow(kind: .weekly, percent: percent, resetsAt: nil) }[case: \.failure]
-        expectNoDifference(refusal, isAccepted ? nil : .outOfRange(.weekly, percent: percent))
+        expectNoDifference(refusal?[case: \.outOfRange]?.percent, isAccepted ? nil : percent)
     }
 
     @Test func oneKindReportedTwiceKeepsItsTighterWindow() throws {
@@ -118,8 +118,8 @@ struct UsageTests {
             let limits = try JSONDecoder().decode(CodexProtocol.AccountRateLimits.self, from: Data(reply.utf8))
             return Result { () throws(AccountError) in try limits.usage(identity: identity, observedAt: .testEpoch) }[case: \.failure]
         }
-        expectNoDifference(try refusal(#"{"accountId":"org-other"}"#), .usageWorkspaceMismatch(reported: "org-other"))
-        expectNoDifference(try refusal(#"{"accountId":"org-1"}"#), .usageUnavailable(.openAI))
+        expectNoDifference(try refusal(#"{"accountId":"org-other"}"#)?[case: \.usageWorkspaceMismatch], "org-other")
+        expectNoDifference(try refusal(#"{"accountId":"org-1"}"#)?[case: \.usageUnavailable], .openAI)
     }
 
     @Test func antigravityReplyShowsOneWindowPerGroup() throws {

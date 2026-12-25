@@ -31,9 +31,9 @@ internal import Observation
 
     var provider: Provider { account.provider }
     var loginStore: LoginStore { isActive ? .active : .saved(id) }
-    var isConnected: Bool { signInPresentation(at: .now).cause == nil }
+    func isConnected(at now: Date) -> Bool { signInPresentation(at: now).cause == nil }
     var acceptsOperation: Bool { running == nil || running?.kind == .refresh }
-    var canActivate: Bool { isConnected && acceptsOperation && !isActive }
+    func canActivate(at now: Date) -> Bool { isConnected(at: now) && acceptsOperation && !isActive }
 
     var knownSignInExpiry: Date? { (signIn == nil ? usage?.signInExpiresAt : nil).flatMap { expiry in expiry.timeIntervalSinceReferenceDate.isFinite ? expiry : nil } }
 
@@ -98,7 +98,7 @@ struct FailureRecord {
         (self.operation, self.cause) = (operation, cause)
         repeats =
             switch previous {
-            case let previous? where previous.operation == operation && (previous.cause == cause || previous.cause.isTransient && cause.isTransient): previous.repeats + 1
+            case let previous? where previous.operation == operation && (previous.cause.reason == cause.reason || previous.cause.isTransient && cause.isTransient): previous.repeats + 1
             case .some, nil: 0
             }
     }
