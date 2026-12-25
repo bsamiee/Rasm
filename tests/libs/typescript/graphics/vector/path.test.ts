@@ -29,8 +29,8 @@ describe(Path, () => {
                 segments: [
                     Path.Command.Line({ to: Point.of(10, 0) }),
                     Path.Command.Line({ to: Point.of(10, 5) }),
-                    Path.Command.Quad({ control: Point.of(15, 5), to: Point.of(15, 10) }),
-                    Path.Command.Quad({ control: Point.of(15, 15), to: Point.of(20, 15) }),
+                    Path.Command.Quadratic({ control: Point.of(15, 5), to: Point.of(15, 10) }),
+                    Path.Command.Quadratic({ control: Point.of(15, 15), to: Point.of(20, 15) }),
                     Path.Command.Cubic({ control1: Point.of(20, 20), control2: Point.of(25, 20), to: Point.of(25, 15) }),
                     Path.Command.Cubic({ control1: Point.of(25, 10), control2: Point.of(30, 10), to: Point.of(30, 15) }),
                 ],
@@ -51,12 +51,12 @@ describe(Path, () => {
             Path.Command.Move({ to: Point.zero }),
             Path.Command.Line({ to: Point.of(10, 0) }),
             Path.Command.Cubic({ control1: Point.of(15, 0), control2: Point.of(15, 10), to: Point.of(10, 10) }),
-            Path.Command.Quad({ control: Point.of(5, 15), to: Point.of(0, 1 / 3) }),
+            Path.Command.Quadratic({ control: Point.of(5, 15), to: Point.of(0, 1 / 3) }),
             Path.Command.Close(),
         ]);
         assert.deepStrictEqual(Schema.decodeSync(Path.Svg)(drawn.toSvg()), drawn);
         assert.deepStrictEqual(Schema.decodeSync(Path.Svg)(drawn.toSvg(3)).contours, [
-            { start: Point.zero, segments: [Path.Command.Line({ to: Point.of(10, 0) }), Path.Command.Cubic({ control1: Point.of(15, 0), control2: Point.of(15, 10), to: Point.of(10, 10) }), Path.Command.Quad({ control: Point.of(5, 15), to: Point.of(0, 0.333) })], closed: true },
+            { start: Point.zero, segments: [Path.Command.Line({ to: Point.of(10, 0) }), Path.Command.Cubic({ control1: Point.of(15, 0), control2: Point.of(15, 10), to: Point.of(10, 10) }), Path.Command.Quadratic({ control: Point.of(5, 15), to: Point.of(0, 0.333) })], closed: true },
         ]);
     });
 
@@ -84,7 +84,7 @@ describe(Path, () => {
 
     it.each([
         { curve: 'a cubic that turns back twice', segment: Path.Command.Cubic({ control1: Point.of(10, 0), control2: Point.of(-10, 0), to: Point.zero }), minX: -5 / Math.sqrt(3), maxX: 5 / Math.sqrt(3), length: 20 / Math.sqrt(3), turns: 2 },
-        { curve: 'a quadratic that turns back once', segment: Path.Command.Quad({ control: Point.of(10, 0), to: Point.of(5, 0) }), minX: 0, maxX: 20 / 3, length: 25 / 3, turns: 1 },
+        { curve: 'a quadratic that turns back once', segment: Path.Command.Quadratic({ control: Point.of(10, 0), to: Point.of(5, 0) }), minX: 0, maxX: 20 / 3, length: 25 / 3, turns: 1 },
     ])('keeps every reversal of $curve along one line', ({ segment, minX, maxX, length, turns }) => {
         const flat = Path.fromCommands([Path.Command.Move({ to: Point.zero }), segment]).flatten(Path.Tolerance.make(1e-5));
         const bounds = Option.getOrThrow(flat.bounds());
@@ -137,9 +137,9 @@ describe(Path, () => {
     });
 
     it('moves ends and controls of like paths by the fraction of the way to the second', () => {
-        const from = Path.fromCommands([Path.Command.Move({ to: Point.of(0, 4) }), Path.Command.Quad({ control: Point.of(4, 8), to: Point.of(8, 16) })]);
-        const to = Path.fromCommands([Path.Command.Move({ to: Point.of(8, 0) }), Path.Command.Quad({ control: Point.of(0, 4), to: Point.of(16, 8) })]);
-        assert.deepStrictEqual(Result.getOrThrow(Path.morph(from, to))(0.25).contours, [{ start: Point.of(2, 3), segments: [Path.Command.Quad({ control: Point.of(3, 7), to: Point.of(10, 14) })], closed: false }]);
+        const from = Path.fromCommands([Path.Command.Move({ to: Point.of(0, 4) }), Path.Command.Quadratic({ control: Point.of(4, 8), to: Point.of(8, 16) })]);
+        const to = Path.fromCommands([Path.Command.Move({ to: Point.of(8, 0) }), Path.Command.Quadratic({ control: Point.of(0, 4), to: Point.of(16, 8) })]);
+        assert.deepStrictEqual(Result.getOrThrow(Path.morph(from, to))(0.25).contours, [{ start: Point.of(2, 3), segments: [Path.Command.Quadratic({ control: Point.of(3, 7), to: Point.of(10, 14) })], closed: false }]);
     });
 
     it('keeps the first and last point of open lines, whichever way each bulges', () => {

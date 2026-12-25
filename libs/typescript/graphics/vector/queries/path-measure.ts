@@ -12,7 +12,8 @@ const SMOOTH = Math.sqrt(globalThis.Number.EPSILON);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Span = { readonly points: number[][]; readonly segment: number; readonly start: number; readonly end: number };
+type Span = ReturnType<Path['curves']>[number][number] & { readonly start: number; readonly end: number };
+type Entry = { readonly contour: ContourMeasure; readonly start: number; readonly end: number };
 
 class ContourMeasure {
     readonly index: number;
@@ -20,20 +21,19 @@ class ContourMeasure {
     readonly length: number;
     readonly bounds: Box;
     readonly #spans: Array.NonEmptyReadonlyArray<Span>;
-    readonly #tree: SpatialIndex;
+    readonly #tree: SpatialIndex<Span>;
 
     constructor(curves: ReturnType<Path['curves']>[number], closed: boolean, index: number) {
-        const [total, spans] = Array.mapAccum(curves, 0, (start, { points, segment }) => {
-            const end = start + totalLength(points);
-            return [end, { points, segment, start, end }];
+        const [total, spans] = Array.mapAccum(curves, 0, (start, curve) => {
+            const end = start + totalLength(curve.points);
+            return [end, { ...curve, start, end }];
         });
-        const boxes = Array.map(curves, Struct.get('box'));
         this.index = index;
         this.closed = closed;
         this.length = total;
-        this.bounds = Box.unionAll(boxes).value;
+        this.bounds = Box.unionAll(Array.map(curves, Struct.get('box'))).value;
         this.#spans = spans;
-        this.#tree = SpatialIndex.of(boxes);
+        this.#tree = SpatialIndex.of(spans, Struct.get('box'));
     }
 
     get corners(): readonly number[] {
@@ -48,10 +48,9 @@ class ContourMeasure {
     closest(target: Point): typeof PathMeasure.Closest.Type {
         const point = Point.toTuple(target);
         const { span, t, distance } = Option.getOrThrow(
-            this.#tree.closest(target, (item) => {
-                const nearest = Array.getUnsafe(this.#spans, item);
-                const { t: at, d } = closestPointOnBezier(nearest.points, point);
-                return { span: nearest, t: at, distance: d };
+            this.#tree.closest(target, (candidate) => {
+                const { t: at, d } = closestPointOnBezier(candidate.points, point);
+                return { span: candidate, t: at, distance: d };
             }),
         );
         return { ...sample(span, t, this.index), distance, offset: span.start + length([0, t], span.points) };
@@ -75,15 +74,15 @@ class ContourMeasure {
 class PathMeasure {
     readonly length: number;
     readonly contours: readonly ContourMeasure[];
-    readonly #entries: readonly { readonly contour: ContourMeasure; readonly start: number; readonly end: number }[];
-    readonly #tree: SpatialIndex;
+    readonly #entries: readonly Entry[];
+    readonly #tree: SpatialIndex<Entry>;
 
     private constructor(path: Path) {
         this.contours = Array.zip(path.curves(), path.contours).map(([curves, { closed }], index) => new ContourMeasure(curves, closed, index));
         const [total, entries] = Array.mapAccum(this.contours, 0, (start, contour) => [start + contour.length, { contour, start, end: start + contour.length }]);
         this.length = total;
         this.#entries = entries;
-        this.#tree = SpatialIndex.of(this.contours.map(Struct.get('bounds')));
+        this.#tree = SpatialIndex.of(entries, ({ contour }) => contour.bounds);
     }
 
     static readonly Sample = Schema.Struct({ point: Point, tangent: Schema.Option(Point), normal: Schema.Option(Point), curvature: Schema.Option(Schema.Finite), t: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), contour: Schema.Natural, segment: Schema.Natural });
@@ -96,8 +95,7 @@ class PathMeasure {
         return Option.map(Array.get(this.#entries, BY_END.left(this.#entries, local, 0, this.#entries.length - 1)), ({ contour, start }) => contour.at(Number.clamp(local - start, { minimum: 0, maximum: contour.length })));
     }
     closest(target: Point): Option.Option<typeof PathMeasure.Closest.Type> {
-        return this.#tree.closest(target, (item) => {
-            const { contour, start } = Array.getUnsafe(this.#entries, item);
+        return this.#tree.closest(target, ({ contour, start }) => {
             const hit = contour.closest(target);
             return { ...hit, offset: start + hit.offset };
         });

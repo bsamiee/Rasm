@@ -1,8 +1,7 @@
 import { path } from 'd3-path';
 import { arc, type CurveFactory, type CurveFactoryLineOnly, type CurveGeneratorLineOnly, curveLinear } from 'd3-shape';
 import { Array, Data, Effect, Equal, Function, Match, Number, Option, Order, Predicate, Result, Schema, SchemaIssue, SchemaTransformation, String, Struct } from 'effect';
-import { area, closestPointOnBezier, evalDeCasteljau, furthestPointOnBezier, hausdorffDistanceOneSidedBounds, isReallyPoint } from 'flo-bezier3';
-import { grahamScan } from 'flo-graham-scan';
+import { area, closestPointOnBezier, evalDeCasteljau, furthestPointOnBezier, getBoundingHull, hausdorffDistanceOneSidedBounds, isReallyPoint } from 'flo-bezier3';
 import { type PathValues, simplify, smooth } from 'paper/smoothing';
 import type { EqualizeOptions, NormalSegment, PathArray, PathSegment } from 'svg-path-commander';
 import { arcTools, cubicTools, equalize, getPathBBox, lineTools, normalizePath, parsePathString, pathToString, quadTools, resamplePath, reversePath, shapeToPathArray } from 'svg-path-commander/util';
@@ -24,7 +23,7 @@ type Contour = typeof Contour.Type;
 type Command = Segment | Data.TaggedEnum<{ Move: { readonly to: Point }; Arc: { readonly rx: number; readonly ry: number; readonly rotation: number; readonly largeArc: boolean; readonly sweep: boolean; readonly to: Point }; Close: object }>;
 type Pen = { readonly subpath: { readonly start: Point }; readonly segments: readonly Segment[]; readonly cursor: Point; readonly closed: boolean };
 
-const Segment = Schema.TaggedUnion({ Line: { to: Point }, Quad: { control: Point, to: Point }, Cubic: { control1: Point, control2: Point, to: Point } });
+const Segment = Schema.TaggedUnion({ Line: { to: Point }, Quadratic: { control: Point, to: Point }, Cubic: { control1: Point, control2: Point, to: Point } });
 
 const Contour = Schema.Struct({ start: Point, segments: Schema.Array(Segment), closed: Schema.Boolean });
 
@@ -42,7 +41,7 @@ const Shape = Schema.TaggedUnion({
     Sector: { cx: Schema.Finite, cy: Schema.Finite, innerRadius: Schema.optionalKey(Box.Extent), outerRadius: Box.Extent, startAngle: Schema.Finite, endAngle: Schema.Finite, cornerRadius: Schema.optionalKey(Box.Extent), padAngle: Schema.optionalKey(Box.Extent) },
 });
 
-const Tolerance = Object.assign(Schema.Finite.check(Schema.isGreaterThan(0)), { binary32: (reach: number): number => reach * 2 ** -24 });
+const Tolerance = Object.assign(Schema.Finite.check(Schema.isGreaterThan(0)), { binary32: (magnitude: number): number => magnitude * 2 ** -24 });
 
 class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')({ contours: Schema.Array(Contour) }) {
     static readonly Segment = Segment;
@@ -108,7 +107,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             plot(generator, second.toReversed());
             generator.areaEnd();
         });
-    static readonly convexHull = (points: Iterable<Point>): Path => Path.fromPolygons([(grahamScan(Array.fromIterable(points).map(Point.toTuple), false) ?? []).map(Point.fromTuple)]);
+    static readonly convexHull = (points: Iterable<Point>): Path => Path.fromPolygons([(getBoundingHull(Array.fromIterable(points).map(Point.toTuple), false) ?? []).map(Point.fromTuple)]);
     static readonly concat = (...paths: readonly Path[]): Path => Path.make({ contours: paths.flatMap(Struct.get('contours')) });
     static readonly morph = (from: Path, to: Path, options?: EqualizeOptions): Result.Result<(factor: number) => Path, VectorError> => {
         const start = grown(from, to);
@@ -151,10 +150,10 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         );
     }
     farthest(from: Point): Option.Option<{ readonly point: Point; readonly distance: number }> {
-        const reaches = this.curves()
+        const candidates = this.curves()
             .flat()
             .map((curve) => furthestPointOnBezier(curve.points, Point.toTuple(from)));
-        return Array.match(reaches, { onEmpty: Option.none, onNonEmpty: (found) => Option.some(Array.max(found, BY_REACH)).pipe(Option.map(({ p, d }) => ({ point: Point.fromTuple(p), distance: d }))) });
+        return Array.match(candidates, { onEmpty: Option.none, onNonEmpty: (found) => Option.some(Array.max(found, BY_DISTANCE)).pipe(Option.map(({ p, d }) => ({ point: Point.fromTuple(p), distance: d }))) });
     }
     curves(): readonly Array.NonEmptyReadonlyArray<{ readonly points: number[][]; readonly segment: number; readonly box: Box }>[] {
         return this.contours.map((contour) => {
@@ -224,7 +223,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             const arms = edges({ ...contour, closed: false }).map(({ from, segment }): { readonly out: Point; readonly into: Point } =>
                 Segment.match(segment, {
                     Line: () => ({ out: Point.zero, into: Point.zero }),
-                    Quad: ({ control, to }) => ({ out: Point.scale(Point.subtract(control, from), 2 / 3), into: Point.scale(Point.subtract(control, to), 2 / 3) }),
+                    Quadratic: ({ control, to }) => ({ out: Point.scale(Point.subtract(control, from), 2 / 3), into: Point.scale(Point.subtract(control, to), 2 / 3) }),
                     Cubic: ({ control1, control2, to }) => ({ out: Point.subtract(control1, from), into: Point.subtract(control2, to) }),
                 }),
             );
@@ -249,7 +248,7 @@ const drawing = ({ closed, cursor, subpath }: Pen, segments: readonly Segment[],
 
 const advance = Match.fn((_: Pen, command: Command) => command).pipe(
     Match.withReturnType<Pen>(),
-    Match.tag('Line', 'Quad', 'Cubic', (segment, pen) => drawing(pen, [segment], segment.to)),
+    Match.tag('Line', 'Quadratic', 'Cubic', (segment, pen) => drawing(pen, [segment], segment.to)),
     Match.tagsExhaustive({
         Move: ({ to }) => ({ subpath: { start: to }, segments: [], cursor: to, closed: false }),
         Arc: ({ rx, ry, rotation, largeArc, sweep, to }, pen) => {
@@ -274,7 +273,7 @@ const fromPathSegment = Match.type<NormalSegment>().pipe(
     Match.discriminatorsExhaustive('0')({
         M: ([, x, y]) => Command.Move({ to: Point.of(x, y) }),
         L: ([, x, y]) => Command.Line({ to: Point.of(x, y) }),
-        Q: ([, cx, cy, x, y]) => Command.Quad({ control: Point.of(cx, cy), to: Point.of(x, y) }),
+        Q: ([, cx, cy, x, y]) => Command.Quadratic({ control: Point.of(cx, cy), to: Point.of(x, y) }),
         C: ([, c1x, c1y, c2x, c2y, x, y]) => Command.Cubic({ control1: Point.of(c1x, c1y), control2: Point.of(c2x, c2y), to: Point.of(x, y) }),
         A: ([, rx, ry, rotation, largeArc, sweep, x, y]) => Command.Arc({ rx, ry, rotation: rotation * DEGREE, largeArc: largeArc !== 0, sweep: sweep !== 0, to: Point.of(x, y) }),
         Z: () => Command.Close(),
@@ -312,19 +311,19 @@ const plot = (generator: CurveGeneratorLineOnly, through: Iterable<Point>): void
 
 // --- [SEGMENTS]
 
-const BY_REACH = Order.mapInput(Number.Order, ({ d }: ReturnType<typeof furthestPointOnBezier>) => d);
+const BY_DISTANCE = Order.mapInput(Number.Order, ({ d }: ReturnType<typeof furthestPointOnBezier>) => d);
 
-const points = Segment.match({ Line: ({ to }) => [to], Quad: ({ control, to }) => [control, to], Cubic: ({ control1, control2, to }) => [control1, control2, to] });
+const points = Segment.match({ Line: ({ to }) => [to], Quadratic: ({ control, to }) => [control, to], Cubic: ({ control1, control2, to }) => [control1, control2, to] });
 
 const toSegment = ([first = Point.zero, second, third]: readonly Point[]): Segment => {
-    const bent = second === undefined ? Command.Line({ to: first }) : Command.Quad({ control: first, to: second });
+    const bent = second === undefined ? Command.Line({ to: first }) : Command.Quadratic({ control: first, to: second });
     return second !== undefined && third !== undefined ? Command.Cubic({ control1: first, control2: second, to: third }) : bent;
 };
 
 const toPathArray = (contours: readonly Contour[]): PathArray => {
     const [first, ...rest] = contours.flatMap(({ start, segments, closed }): PathSegment[] => [
         ['M', start.x, start.y],
-        ...segments.map(Segment.match({ Line: ({ to }): PathSegment => ['L', to.x, to.y], Quad: ({ control, to }): PathSegment => ['Q', control.x, control.y, to.x, to.y], Cubic: ({ control1, control2, to }): PathSegment => ['C', control1.x, control1.y, control2.x, control2.y, to.x, to.y] })),
+        ...segments.map(Segment.match({ Line: ({ to }): PathSegment => ['L', to.x, to.y], Quadratic: ({ control, to }): PathSegment => ['Q', control.x, control.y, to.x, to.y], Cubic: ({ control1, control2, to }): PathSegment => ['C', control1.x, control1.y, control2.x, control2.y, to.x, to.y] })),
         ...(closed ? [['Z'] satisfies PathSegment] : []),
     ]);
     return first?.[0] === 'M' ? [first, ...rest] : parsePathString('');
@@ -338,7 +337,7 @@ const edges = ({ start, segments, closed }: Contour): readonly { readonly from: 
 const extent = (from: Point, segment: Segment): Box => {
     const [minX, minY, maxX, maxY] = Segment.match(segment, {
         Line: ({ to }) => lineTools.getLineBBox(from.x, from.y, to.x, to.y),
-        Quad: ({ control, to }) => quadTools.getQuadBBox(from.x, from.y, control.x, control.y, to.x, to.y),
+        Quadratic: ({ control, to }) => quadTools.getQuadBBox(from.x, from.y, control.x, control.y, to.x, to.y),
         Cubic: ({ control1, control2, to }) => cubicTools.getCubicBBox(from.x, from.y, control1.x, control1.y, control2.x, control2.y, to.x, to.y),
     });
     return Box.fromBounds({ minX, minY, maxX, maxY });

@@ -34,7 +34,7 @@ class Grid extends Schema.Class<Grid, { readonly brand: unique symbol }>('Grid')
     static readonly Finding = Finding;
 
     audit(ink: Ink): readonly (typeof Finding.Type)[] {
-        const roundoff = Path.Tolerance.binary32(ink.canvas.reach);
+        const roundoff = Path.Tolerance.binary32(ink.canvas.magnitude);
         const near = (received: number, stated: number, slack = roundoff) => Math.abs(received - stated) <= slack;
         const strokes = ink.layers.filter(Ink.Layer.guards.Stroke);
         const outline = ink.outline();

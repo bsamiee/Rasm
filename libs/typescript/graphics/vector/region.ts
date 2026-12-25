@@ -6,6 +6,7 @@ import { offset } from 'paper/offset';
 import { Path } from '#/path';
 import type { Box } from '#/primitives/box';
 import { Point } from '#/primitives/point';
+import type { Transform } from '#/primitives/transform';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -15,7 +16,7 @@ const COMBINE = { union: (region, others) => unite([region, ...others]), interse
 
 class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Region')({ path: Path, fillRule: Path.FillRule }) {
     static readonly Operation = Schema.Literals(Struct.keys(COMBINE));
-    static readonly Moments = Schema.Struct({ area: Schema.Finite, centroid: Point, ixx: Schema.Finite, iyy: Schema.Finite, ixy: Schema.Finite, principalAxes: Schema.Struct({ eigenValues: Schema.Tuple([Schema.Finite, Schema.Finite]), eigenVectors: Schema.Tuple([Point, Point]) }) });
+    static readonly Moments = Schema.Struct({ area: Schema.Finite, centroid: Point, ixx: Schema.Finite, iyy: Schema.Finite, ixy: Schema.Finite, principalAxes: Schema.Struct({ eigenvalues: Schema.Tuple([Schema.Finite, Schema.Finite]), eigenvectors: Schema.Tuple([Point, Point]) }) });
 
     static readonly of = (path: Path, fillRule: typeof Path.FillRule.Type = 'nonzero'): Region => Region.make({ path: path.close(), fillRule });
 
@@ -62,13 +63,16 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
                 const mean = (ixx + iyy) / 2;
                 const radius = Math.hypot((ixx - iyy) / 2, ixy);
                 const axis = Point.polar(Math.atan2(2 * ixy, iyy - ixx) / 2, 1);
-                return { area: Math.abs(total), centroid: Point.fromTuple(centroid), ixx, iyy, ixy, principalAxes: { eigenValues: Tuple.make(mean - radius, mean + radius), eigenVectors: Tuple.make(axis, Point.perpendicular(axis)) } };
+                return { area: Math.abs(total), centroid: Point.fromTuple(centroid), ixx, iyy, ixy, principalAxes: { eigenvalues: Tuple.make(mean - radius, mean + radius), eigenvectors: Tuple.make(axis, Point.perpendicular(axis)) } };
             }),
         );
     }
 
     // --- [TRANSFORMS]
 
+    transform(matrix: Transform): Region {
+        return Region.make({ path: this.path.transform(matrix), fillRule: this.fillRule });
+    }
     combine(others: Region | Array.NonEmptyReadonlyArray<Region>, operation: typeof Region.Operation.Type): Region {
         return Region.of(Path.fromHandles(COMBINE[operation](values(this), Array.ensure(others).map(values)).paths));
     }

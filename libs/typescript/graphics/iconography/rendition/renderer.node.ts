@@ -239,7 +239,7 @@ const measure = (master: Master, options: ParseOptions) => {
                         Result.fromOption(() => IconographyError.of({ _tag: 'Render' }, subject)),
                     ),
                 ),
-                Result.map((design) => ({ canvas: { viewBox: design.applyBox(Box.make({ x: 0, y: 0, ...size })), size }, ink: Option.map(Option.fromNullOr(nodeExtent({ kind: 'group', value: root })), (extent) => Box.make(extent)), colors: new Set(solidKeys(root)) })),
+                Result.map((design) => ({ canvas: { viewBox: Box.make({ x: 0, y: 0, ...size }).transform(design), size }, ink: Option.map(Option.fromNullOr(nodeExtent({ kind: 'group', value: root })), (extent) => Box.make(extent)), colors: new Set(solidKeys(root)) })),
             );
         }),
     );

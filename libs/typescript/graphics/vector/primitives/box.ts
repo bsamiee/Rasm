@@ -1,5 +1,6 @@
 import { Array, Effect, Function, Iterable, Number, Option, Schema, SchemaIssue, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { Point } from '#/primitives/point';
+import type { Transform } from '#/primitives/transform';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -34,6 +35,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({ 
         ),
     );
 
+    static readonly fromTuple = ([minX, minY, maxX, maxY]: readonly [minX: number, minY: number, maxX: number, maxY: number]): Box => Box.fromBounds({ minX, minY, maxX, maxY });
     static readonly zero = Box.make({ x: 0, y: 0, width: 0, height: 0 });
     static readonly fromBounds = ({ minX, minY, maxX, maxY }: Extents): Box => Box.make({ x: Math.min(minX, maxX), y: Math.min(minY, maxY), width: Math.abs(maxX - minX), height: Math.abs(maxY - minY) });
     static readonly centered = (box: Box, width: number, height = width): Box => Box.make({ x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height });
@@ -72,7 +74,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({ 
     get isEmpty(): boolean {
         return this.width === 0 || this.height === 0;
     }
-    get reach(): number {
+    get magnitude(): number {
         return Math.max(Math.abs(this.minX), Math.abs(this.minY), Math.abs(this.maxX), Math.abs(this.maxY));
     }
 
@@ -96,6 +98,16 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({ 
     }
     inset(horizontal: number, vertical = horizontal): Option.Option<Box> {
         return decodeBox({ x: this.x + horizontal, y: this.y + vertical, width: this.width - 2 * horizontal, height: this.height - 2 * vertical });
+    }
+    translate({ x, y }: Point): Box {
+        return Box.make({ ...this, x: this.x + x, y: this.y + y });
+    }
+    transform(matrix: Transform): Box {
+        const corner = (x: number, y: number) => matrix.apply(Point.of(x, y));
+        return Box.fromPoints([corner(this.minX, this.minY), corner(this.maxX, this.minY), corner(this.minX, this.maxY), corner(this.maxX, this.maxY)]).value;
+    }
+    toTuple(): [minX: number, minY: number, maxX: number, maxY: number] {
+        return [this.minX, this.minY, this.maxX, this.maxY];
     }
     toViewBox(): string {
         return viewBoxText(this);

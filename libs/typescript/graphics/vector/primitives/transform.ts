@@ -1,8 +1,7 @@
-import { Array, Effect, Option, Result, Schema, SchemaIssue, SchemaParser, SchemaTransformation, Struct } from 'effect';
-import { applyToPoint, compose, fromDefinition, fromTransformAttribute, identity, inverse, scale, toSVG, translate } from 'transformation-matrix';
+import { Effect, Number, Option, Predicate, Result, Schema, SchemaIssue, SchemaParser, SchemaTransformation, Struct } from 'effect';
+import { applyToPoint, compose, fromDefinition, fromTransformAttribute, identity, inverse, scale, skew, toSVG, translate } from 'transformation-matrix';
 import { Box } from '#/primitives/box';
 import { Point } from '#/primitives/point';
-import { Quad } from '#/primitives/quad';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -41,6 +40,19 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
         ),
     );
 
+    static readonly identity = Transform.make(identity());
+    static readonly fromTuple = ([a, b, c, d, e, f]: readonly [a: number, b: number, c: number, d: number, e: number, f: number]): Transform => Transform.make({ a, b, c, d, e, f });
+    static readonly translate = ({ x, y }: Point): Transform => Transform.make(translate(x, y));
+    static readonly scale = (factor: number | Point, about = Point.zero): Transform => {
+        const { x, y } = Predicate.isNumber(factor) ? Point.of(factor, factor) : factor;
+        return Transform.make(scale(x, y, about.x, about.y));
+    };
+    static readonly rotate = (angle: number, about = Point.zero): Transform => {
+        const x = snapped(Math.cos(angle));
+        const y = snapped(Math.sin(angle));
+        return Transform.make({ a: x, b: y, c: 0 - y, d: x, e: about.x - about.x * x + about.y * y, f: about.y - about.x * y - about.y * x });
+    };
+    static readonly skew = (x: number, y: number): Transform => Transform.make(skew(x, y));
     static readonly between = <const Points extends readonly [Point, Point] | readonly [Point, Point, Point]>(from: Points, to: Points): Option.Option<Transform> => decodeTransform(compose(frame(to), inverse(frame(from))));
     static readonly viewport = (viewBox: Box, viewport: Box | Box['size'], alignment: typeof Alignment.Type = Alignment.cases.Uniform.make({ x: 'Mid', y: 'Mid', fit: 'meet' })): Option.Option<Transform> =>
         Option.liftPredicate(viewBox, (box) => !box.isEmpty).pipe(
@@ -52,18 +64,32 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
             }),
         );
 
+    get determinant(): number {
+        return this.a * this.d - this.b * this.c;
+    }
+
+    compose(next: Transform): Transform {
+        return Transform.make(compose(next, this));
+    }
+    decompose(): { readonly scale: Point; readonly skew: number; readonly rotation: number; readonly translation: Point } {
+        const { a, b, c, d, e, f, determinant } = this;
+        const stretch = Math.hypot(a, b);
+        return { scale: Point.of(stretch, Option.getOrElse(Number.divide(determinant, stretch), () => Math.hypot(c, d))), skew: Math.atan2((a * c + b * d) * Math.sign(determinant), Math.abs(determinant)), rotation: stretch === 0 ? Math.atan2(-c, d) : Math.atan2(b, a), translation: Point.of(e, f) };
+    }
     inverse(): Option.Option<Transform> {
         return decodeTransform(inverse(this));
     }
     apply(point: Point): Point {
         return applyToPoint(this, point);
     }
-    applyBox(box: Box): Box {
-        return Box.fromPoints(Array.map(Quad.fromBox(box).corners, (corner) => this.apply(corner))).value;
+    toTuple(): [a: number, b: number, c: number, d: number, e: number, f: number] {
+        return [this.a, this.b, this.c, this.d, this.e, this.f];
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const snapped = (ratio: number): number => (Math.abs(ratio) < 4 * Number.Number.EPSILON ? 0 : ratio);
 
 const frame = ([origin, along, across]: readonly [Point, Point, Point?]) => {
     const u = Point.subtract(along, origin);

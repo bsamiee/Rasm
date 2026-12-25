@@ -25,7 +25,7 @@ const commandOf = Match.type<tiny_skia.PathSegment>().pipe(
     Match.discriminatorsExhaustive('type')({
         moveTo: ({ value }) => Path.Command.Move({ to: value }),
         lineTo: ({ value }) => Path.Command.Line({ to: value }),
-        quadTo: ({ value: [control, to] }) => Path.Command.Quad({ control, to }),
+        quadTo: ({ value: [control, to] }) => Path.Command.Quadratic({ control, to }),
         cubicTo: ({ value: [control1, control2, to] }) => Path.Command.Cubic({ control1, control2, to }),
         close: () => Path.Command.Close(),
     }),

@@ -25,7 +25,7 @@ class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>
     static readonly Crispness = Schema.Struct({ edges: Offset, stems: Offset, aligned: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) });
 
     crispness(ink: Ink): typeof PixelFit.Crispness.Type {
-        const roundoff = Path.Tolerance.binary32(ink.canvas.reach);
+        const roundoff = Path.Tolerance.binary32(ink.canvas.magnitude);
         const edges = edgesOf(ink.outline(), roundoff).map(({ axis, at, span: [from, to] }) => ({ length: to - from, offset: offGrid(pixel(this, axis, at)) }));
         const stems = [...ink.layers.filter(Ink.Layer.guards.Stroke).map(({ stroke }) => stroke.width), ...stemsOf(edgesOf(surfaceOf(ink), roundoff), roundoff).map(({ low, high }) => high.at - low.at)];
         return {
@@ -36,7 +36,7 @@ class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>
     }
 
     apply(ink: Ink): Ink {
-        const roundoff = Path.Tolerance.binary32(ink.canvas.reach);
+        const roundoff = Path.Tolerance.binary32(ink.canvas.magnitude);
         const edges = edgesOf(surfaceOf(ink), roundoff);
         const knots: readonly Knot[] = [
             ...ink.layers.filter(Ink.Layer.guards.Stroke).flatMap(({ path, stroke }) => {

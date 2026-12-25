@@ -170,7 +170,24 @@ describe('@rasm/vector', () => {
                 const selected = boxes.flatMap(({ x, y, width, height }, id) => (Math.max(x, 400) <= Math.min(x + width, 600) && Math.max(y, 400) <= Math.min(y + height, 600) ? [id] : []));
                 return [count, { boxes, selected }] as const;
             }),
-            (workload) => [workload('SpatialIndex.of boxes', { work: ({ boxes }) => SpatialIndex.of(boxes), verify: (built, { selected }) => assert.deepStrictEqual([...built.search(query)].toSorted(Number.Order), selected), digest: (built) => [...built.search(query)].toSorted(Number.Order) })],
+            (workload) => [
+                workload('SpatialIndex.of boxes', {
+                    work: ({ boxes }) => SpatialIndex.of([...boxes.entries()], ([, box]) => box),
+                    verify: (built, { selected }) =>
+                        assert.deepStrictEqual(
+                            built
+                                .search(query)
+                                .map(([id]) => id)
+                                .toSorted(Number.Order),
+                            selected,
+                        ),
+                    digest: (built) =>
+                        built
+                            .search(query)
+                            .map(([id]) => id)
+                            .toSorted(Number.Order),
+                }),
+            ],
         );
     });
 });

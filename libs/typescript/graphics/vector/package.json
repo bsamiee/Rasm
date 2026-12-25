@@ -1,7 +1,7 @@
 {
     "name": "@rasm/vector",
     "version": "0.1.0",
-    "description": "Isomorphic 2D vector geometry: Bezier paths and SVG path data, curves and bands through points, sectors, rounded corners, morphing, affine and projective transforms, curve-preserving booleans and offsets, stroke outlines, hatches, arc-length measures, hit testing, intersections, Minkowski sums, tessellation, medial axes, and spatial indexing",
+    "description": "Isomorphic 2D vector geometry: Bezier paths and SVG path data, curves and bands through points, sectors, rounded corners, morphing, affine and projective transforms, curve-preserving booleans and offsets, stroke outlines, hatches, arc-length measures, hit testing, intersections, Minkowski sums, constrained Delaunay triangulation, medial axes, and spatial indexing",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -44,7 +44,6 @@
         "flatbush": "catalog:",
         "flo-bezier3": "catalog:",
         "flo-boolean": "catalog:",
-        "flo-graham-scan": "catalog:",
         "flo-mat": "catalog:",
         "flo-vector2d": "catalog:",
         "paper": "catalog:",

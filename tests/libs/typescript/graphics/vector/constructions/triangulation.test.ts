@@ -4,7 +4,7 @@ import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
-import { Array, Number, Predicate } from 'effect';
+import { Array, Number, Predicate, Result } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,7 +35,7 @@ describe(Triangulation, () => {
         const hole = Box.make({ x: 10, y: 10, width: 20, height: 20 });
         const island = Box.make({ x: 16, y: 16, width: 8, height: 8 });
         const region = Region.of(Path.concat(Path.fromShape({ _tag: 'Rect', ...outer }), Path.fromShape({ _tag: 'Rect', ...hole }).reverse(), Path.fromShape({ _tag: 'Rect', ...island })));
-        const mesh = Triangulation.of(region, Path.Tolerance.make(1)).refine({ maxArea: 25 });
+        const mesh = Triangulation.of(region, Path.Tolerance.make(1)).refine({ maxArea: 25 }).pipe(Result.getOrThrow);
         assert.strictEqual(mesh.indices.length % 3, 0);
         const triangles = trianglesOf(mesh);
         assert.closeTo(Number.sumAll(triangles.map(({ area }) => area)), 40 ** 2 - 20 ** 2 + 8 ** 2, 1e-6);
@@ -56,7 +56,7 @@ describe(Triangulation, () => {
 
     it('raises every angle in an elongated rectangle to the smallest allowed', () => {
         const rectangle = Region.of(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 6 }));
-        const triangles = trianglesOf(Triangulation.of(rectangle, Path.Tolerance.make(0.5)).refine({ minAngle: 0.3 }));
+        const triangles = Triangulation.of(rectangle, Path.Tolerance.make(0.5)).refine({ minAngle: 0.3 }).pipe(Result.getOrThrow, trianglesOf);
         assert.closeTo(Number.sumAll(triangles.map(({ area }) => area)), 40 * 6, 1e-6);
         assert.deepStrictEqual(
             triangles.filter(({ angles }) => angles.some((angle) => angle < 0.3 - 1e-9)),
@@ -64,9 +64,17 @@ describe(Triangulation, () => {
         );
     });
 
+    it('refuses an angle past the largest refinement reaches', () => {
+        const mesh = Triangulation.of(Region.of(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 4, height: 6 })), Path.Tolerance.make(0.5));
+        assert.deepStrictEqual(
+            [20.7, 20.8].map((degrees) => Result.isSuccess(mesh.refine({ minAngle: (degrees * Math.PI) / 180 }))),
+            [true, false],
+        );
+    });
+
     it('stops at a corner of the region sharper than the angle it refines to', () => {
         const sliver = Region.of(Path.fromPolygons([[Point.zero, Point.of(40, 0), Point.of(40, 3)]]));
-        const mesh = Triangulation.of(sliver, Path.Tolerance.make(0.5)).refine();
+        const mesh = Triangulation.of(sliver, Path.Tolerance.make(0.5)).refine().pipe(Result.getOrThrow);
         assert.closeTo(Number.sumAll(trianglesOf(mesh).map(({ area }) => area)), (40 * 3) / 2, 1e-6);
         assert.isBelow(mesh.deviation, 1e-6);
     });

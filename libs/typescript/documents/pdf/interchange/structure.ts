@@ -617,7 +617,7 @@ const Structure = {
                 const scale = Length.to({ _tag: 'Absolute', value: 1 / resolution, unit: 'in' }, 'pt');
                 const { x, y } = Document.boundaries(yield* Document.page(document, index)).CropBox;
                 const placed = Transform.make({ a: scale, b: 0, c: 0, d: scale, e: x, f: y });
-                return { index, bytes, spans, blocks, recognition, regions: recognition.blocks.flatMap((block) => leaves(block).map((box) => ({ block, box: Option.map(box, (bounds) => placed.applyBox(bounds)) }))) };
+                return { index, bytes, spans, blocks, recognition, regions: recognition.blocks.flatMap((block) => leaves(block).map((box) => ({ block, box: Option.map(box, (bounds) => bounds.transform(placed)) }))) };
             }, Effect.scoped),
         );
         const units = targets.flatMap(({ index, spans }) => spans.map((_, local) => ({ index, local })));

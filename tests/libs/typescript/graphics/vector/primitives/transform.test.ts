@@ -2,12 +2,14 @@ import { assert, describe, it } from '@effect/vitest';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { flow, Option, Result, Schema } from 'effect';
+import { Array, flow, Number, Option, Result, Schema } from 'effect';
 import { compose, rotate, scale, translate } from 'transformation-matrix';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Coordinate = Schema.Finite.check(Schema.isBetween({ minimum: -100, maximum: 100 }));
+const Side = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }));
+const Tenths = Schema.Int.check(Schema.isBetween({ minimum: -30, maximum: 30 }));
 const Factor = Schema.Finite.check(Schema.isBetween({ minimum: 0.25, maximum: 4 }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -38,6 +40,26 @@ describe(Transform, () => {
         assert.deepStrictEqual(Transform.between([Point.zero, Point.zero], [Point.zero, Point.of(1, 0)]), Option.none());
     });
 
+    it.prop(
+        'parts into the scale, skew, turn, and move it was composed of',
+        { width: Side, height: Side, flipped: Schema.Boolean, slant: Tenths, turn: Tenths, x: Tenths, y: Tenths },
+        ({ width, height, flipped, slant, turn, x, y }) => {
+            const parts = [width, flipped ? -height : height, slant / 20, turn / 10, x, y];
+            const composed = Transform.scale(Point.of(width, flipped ? -height : height))
+                .compose(Transform.skew(slant / 20, 0))
+                .compose(Transform.rotate(turn / 10))
+                .compose(Transform.translate(Point.of(x, y)));
+            const { scale: factor, skew, rotation, translation } = composed.decompose();
+            assert.isBelow(Number.ReducerMax.combineAll(Array.zipWith([factor.x, factor.y, skew, rotation, translation.x, translation.y], parts, (part, expected) => Math.abs(part - expected))), 1e-9);
+        },
+        { arbitrary: { seed: 42 } },
+    );
+
+    it('turns and scales about a point that stays in place, a quarter turn exactly', () => {
+        const pivot = Point.of(3, 1);
+        assert.deepStrictEqual([Transform.rotate(Math.PI / 2, pivot).apply(Point.of(5, 1)), Transform.rotate(Math.PI, pivot).apply(Point.of(5, 1)), Transform.scale(3, pivot).apply(Point.of(5, 2))], [Point.of(3, 3), Point.of(1, 1), Point.of(9, 4)]);
+    });
+
     it('has no inverse once it flattens an axis', () => {
         assert.deepStrictEqual(Transform.make(scale(0, 1)).inverse(), Option.none());
     });
@@ -48,11 +70,14 @@ describe(Transform, () => {
     });
 
     it('bounds the corners of a turned box', () => {
-        const { minX, minY, maxX, maxY } = Schema.decodeSync(Transform.Svg)('translate(10, 20) rotate(90)').applyBox(Box.make({ x: 0, y: 0, width: 10, height: 4 }));
+        const { minX, minY, maxX, maxY } = Box.make({ x: 0, y: 0, width: 10, height: 4 }).transform(Schema.decodeSync(Transform.Svg)('translate(10, 20) rotate(90)'));
         assert.closeTo(minX, 6, 1e-9);
         assert.closeTo(minY, 20, 1e-9);
         assert.closeTo(maxX, 10, 1e-9);
         assert.closeTo(maxY, 30, 1e-9);
+        const { width, height } = Box.make({ x: 5, y: 5, width: 10, height: 4 }).transform(Transform.rotate(Math.PI / 6));
+        assert.closeTo(width, 10 * Math.cos(Math.PI / 6) + 4 * Math.sin(Math.PI / 6), 1e-9);
+        assert.closeTo(height, 10 * Math.sin(Math.PI / 6) + 4 * Math.cos(Math.PI / 6), 1e-9);
     });
 
     it.each([

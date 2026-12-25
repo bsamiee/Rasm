@@ -1,8 +1,9 @@
 import { booleanOpWithPolyTree, ClipType, FillRule, type PolyPath64, PolyTree64 } from 'clipper2-ts';
 import earcut, { flatten, refine } from 'earcut';
-import { Array, Effect, Graph, Number, Option, Order, Predicate, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Graph, Number, Option, Order, Predicate, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { circumCenter } from 'flo-vector2d';
 import { IntegerGrid } from '#/constructions/integer-grid';
+import { VectorError } from '#/errors';
 import type { Path } from '#/path';
 import { Point } from '#/primitives/point';
 import type { Region } from '#/region';
@@ -19,7 +20,7 @@ type Face = readonly [number, number, number];
 type Mesh = Pick<Triangulation, 'vertices' | 'indices' | 'constraints'>;
 type Edit = { readonly at: Point; readonly cuts: readonly number[]; readonly faces: readonly number[] };
 
-const Quality = Schema.Struct({ minAngle: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: RUPPERT })).pipe(Schema.withDecodingDefaultKey(Effect.succeed(RUPPERT)), Schema.withConstructorDefault(Effect.succeed(RUPPERT))), maxArea: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) });
+const Quality = Schema.Struct({ minAngle: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: RUPPERT })).pipe(Schema.withDecodingDefaultKey(Effect.succeed(RUPPERT))), maxArea: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) });
 
 class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique symbol }>('Triangulation')({ vertices: Schema.Array(Point), indices: Schema.Array(Schema.Int), constraints: Schema.Int.pipe(Schema.Array, Schema.Array), deviation: Schema.Finite }) {
     static readonly Quality = Quality;
@@ -38,12 +39,17 @@ class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique
         return seal(legalize(conform({ vertices: rings.flat(), indices: indices.flat(), constraints })));
     };
 
-    refine(quality: Parameters<typeof Quality.make>[0] = {}): Triangulation {
-        return seal(insert(this, Quality.make(quality)));
+    refine(quality: typeof Quality.Encoded = {}): Result.Result<Triangulation, VectorError> {
+        return decodeQuality(quality).pipe(
+            Result.map((decoded) => seal(insert(this, decoded))),
+            Result.mapError(VectorError.from({ _tag: 'Refused' }, 'triangulation quality')),
+        );
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeQuality = Schema.decodeResult(Quality);
 
 const BY_ANGLE = Order.Struct({ angle: Number.Order });
 const BY_DEPTH = Order.Struct({ depth: Number.Order });
@@ -67,7 +73,7 @@ const topology = ({ vertices, indices, constraints }: Mesh) => {
     return { point: (index: number) => Array.getUnsafe(vertices, index), key, triangles, directed, boundary, constrained };
 };
 
-const twice = (a: Point, b: Point, c: Point): number => Point.cross(Point.subtract(b, a), Point.subtract(c, a));
+const orient2d = (a: Point, b: Point, c: Point): number => Point.cross(Point.subtract(b, a), Point.subtract(c, a));
 
 const collinear = (a: Point, b: Point, point: Point): boolean => {
     const left = (a.x - point.x) * (b.y - point.y);
@@ -124,9 +130,9 @@ const insert = (mesh: Mesh, quality: typeof Quality.Type): Mesh => {
     const boundary = new Map(segments.flatMap((segment) => segment.cuts.map((cut) => [cut, segment] as const)));
     const locate = (index: number, at: Point): Edit | undefined => {
         const face = Array.getUnsafe(triangles, index);
-        const area = twice(point(face[0]), point(face[1]), point(face[2]));
+        const area = orient2d(point(face[0]), point(face[1]), point(face[2]));
         const exit = Array.min(
-            Array.map(turns(face), ([u, w]) => ({ u, w, depth: (u < w ? twice(point(u), point(w), at) : -twice(point(w), point(u), at)) / area })),
+            Array.map(turns(face), ([u, w]) => ({ u, w, depth: (u < w ? orient2d(point(u), point(w), at) : -orient2d(point(w), point(u), at)) / area })),
             BY_DEPTH,
         );
         return exit.depth >= 0
@@ -201,7 +207,7 @@ const legalize = (mesh: Mesh): Mesh => {
 const seal = (mesh: Mesh): Triangulation => {
     const point = (index: number) => Array.getUnsafe(mesh.vertices, index);
     const region = Math.abs(Number.sumAll(mesh.constraints.flatMap(sides).map(([a, b]) => Point.cross(point(a), point(b)))));
-    const covered = Number.sumAll(faces(mesh.indices).map(([a, b, c]) => Math.abs(twice(point(a), point(b), point(c)))));
+    const covered = Number.sumAll(faces(mesh.indices).map(([a, b, c]) => Math.abs(orient2d(point(a), point(b), point(c)))));
     return Triangulation.make({ ...mesh, deviation: Option.getOrElse(Number.divide(Math.abs(covered - region), region), () => 0) });
 };
 

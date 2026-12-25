@@ -11,17 +11,16 @@ import { SpatialIndex } from '#/queries/spatial-index';
 const Mark = Schema.TaggedUnion({ Fill: { path: Path, fillRule: Path.FillRule.pipe(Schema.withConstructorDefault(Effect.succeed('nonzero' as const))) }, Stroke: { path: Path, width: Box.Extent }, Disk: { center: Point, radius: Box.Extent } });
 
 class HitTest {
-    readonly #marks: readonly { readonly mark: number; readonly box: Box; readonly measure: (target: Point) => Pick<typeof HitTest.Hit.Type, 'point' | 'distance'> }[];
-    readonly #tree: SpatialIndex;
+    readonly #tree: SpatialIndex<{ readonly mark: number; readonly box: Box; readonly measure: (target: Point) => { readonly point: Point; readonly distance: number } }>;
 
     private constructor(marks: readonly (typeof Mark.Type)[]) {
-        this.#marks = marks.flatMap((mark, index) =>
+        const drawn = marks.flatMap((mark, index) =>
             measured(mark).pipe(
-                Option.map((drawn) => ({ mark: index, ...drawn })),
+                Option.map((outline) => ({ mark: index, ...outline })),
                 Option.toArray,
             ),
         );
-        this.#tree = SpatialIndex.of(this.#marks.map(Struct.get('box')));
+        this.#tree = SpatialIndex.of(drawn, Struct.get('box'));
     }
 
     static readonly Mark = Mark;
@@ -30,30 +29,22 @@ class HitTest {
     static readonly of = Function.memoize((marks: readonly (typeof Mark.Type)[]): HitTest => new HitTest(marks));
 
     at(target: Point, tolerance = 0): readonly (typeof HitTest.Hit.Type)[] {
-        return Array.sortWith(
-            this.#tree
-                .nearest(target, { maxDistance: tolerance })
-                .map((item) => this.#hit(item, target))
-                .filter(({ distance }) => distance <= tolerance),
-            ({ mark }) => -mark,
-            Number.Order,
-        );
+        const hits = this.#tree
+            .nearest(target, { maxDistance: tolerance })
+            .map(({ mark, measure }) => ({ mark, ...measure(target) }))
+            .filter(({ distance }) => distance <= tolerance);
+        return Array.sortWith(hits, ({ mark }) => -mark, Number.Order);
     }
     nearest(target: Point, maxDistance?: number): Option.Option<typeof HitTest.Hit.Type> {
-        return Option.orElse(Array.head(this.at(target)), () => this.#tree.closest(target, (item) => this.#hit(item, target), maxDistance));
-    }
-
-    #hit(item: number, target: Point): typeof HitTest.Hit.Type {
-        const { mark, measure } = Array.getUnsafe(this.#marks, item);
-        return { mark, ...measure(target) };
+        return Option.orElse(Array.head(this.at(target)), () => this.#tree.closest(target, ({ mark, measure }) => ({ mark, ...measure(target) }), maxDistance));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const boundary = (path: Path, target: Point, reach: number) => {
+const boundary = (path: Path, target: Point, halfWidth: number) => {
     const { point, distance } = Option.getOrElse(PathMeasure.of(path).closest(target), () => ({ point: target, distance: Infinity }));
-    return { point, distance: Math.max(0, distance - reach) };
+    return { point, distance: Math.max(0, distance - halfWidth) };
 };
 
 const measured = Mark.match({

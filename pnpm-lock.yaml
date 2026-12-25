@@ -708,9 +708,6 @@ catalogs:
     flo-boolean:
       specifier: 6.0.5
       version: 6.0.5
-    flo-graham-scan:
-      specifier: 4.0.2
-      version: 4.0.2
     flo-mat:
       specifier: 5.0.7
       version: 5.0.7
@@ -2303,9 +2300,6 @@ importers:
       flo-boolean:
         specifier: 'catalog:'
         version: 6.0.5
-      flo-graham-scan:
-        specifier: 'catalog:'
-        version: 4.0.2
       flo-mat:
         specifier: 'catalog:'
         version: 5.0.7

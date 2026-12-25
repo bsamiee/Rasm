@@ -9,8 +9,8 @@ class IntegerGrid {
     readonly #scale: number;
 
     constructor(...paths: readonly Path[]) {
-        const reach = Number.sumAll(paths.map((path) => Option.match(path.bounds(), { onNone: () => 0, onSome: Struct.get('reach') })));
-        this.#scale = reach > 0 ? 10 ** Math.floor(Math.log10(InternalClipper.maxCoordForSafeAreaProduct / reach)) : 1;
+        const magnitude = Number.sumAll(paths.map((path) => Option.match(path.bounds(), { onNone: () => 0, onSome: Struct.get('magnitude') })));
+        this.#scale = magnitude > 0 ? 10 ** Math.floor(Math.log10(InternalClipper.maxCoordForSafeAreaProduct / magnitude)) : 1;
     }
 
     toInteger(polygons: Path): Paths64 {

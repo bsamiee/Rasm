@@ -92,13 +92,13 @@ class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatc
                     ...this.families.map(({ angle, origin, offset, dashes }) => {
                         const along = Point.polar(angle, 1);
                         const across = Point.perpendicular(along);
-                        const reach = (axis: Point) => {
+                        const projected = (axis: Point) => {
                             const middle = Point.dot(Point.subtract(box.center, origin), axis);
                             const half = (Math.abs(axis.x) * box.width + Math.abs(axis.y) * box.height) / 2;
                             return { low: middle - half, high: middle + half };
                         };
-                        const extent = reach(along);
-                        const spread = reach(across);
+                        const extent = projected(along);
+                        const spread = projected(across);
                         const steps: readonly [number, number] = [spread.low / offset.y, spread.high / offset.y];
                         const first = Math.ceil(Array.min(steps, Number.Order));
                         const last = Math.floor(Array.max(steps, Number.Order));

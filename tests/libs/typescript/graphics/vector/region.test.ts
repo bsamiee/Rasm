@@ -132,22 +132,22 @@ describe(Region, () => {
 
     it('integrates the second moments of a rectangle about its centroid', () => {
         const { centroid, ixx, iyy, ixy, principalAxes } = Option.getOrThrow(Region.of(rectangle(0, 0, 20, 10)).moments());
-        const [minor, major] = principalAxes.eigenVectors;
+        const [minor, major] = principalAxes.eigenvectors;
         assert.closeTo(Point.distance(centroid, Point.of(10, 5)), 0, 1e-6);
         assert.closeTo(ixx, (20 * 10 ** 3) / 12, 1e-4);
         assert.closeTo(iyy, (10 * 20 ** 3) / 12, 1e-4);
         assert.closeTo(ixy, 0, 1e-6);
-        assert.closeTo(principalAxes.eigenValues[0], ixx, 1e-4);
-        assert.closeTo(principalAxes.eigenValues[1], iyy, 1e-4);
+        assert.closeTo(principalAxes.eigenvalues[0], ixx, 1e-4);
+        assert.closeTo(principalAxes.eigenvalues[1], iyy, 1e-4);
         assert.closeTo(Math.abs(minor.x), 1, 1e-9);
         assert.closeTo(Math.abs(major.y), 1, 1e-9);
     });
 
     it('turns the principal axes with a rotated rectangle', () => {
         const { principalAxes } = Option.getOrThrow(Region.of(Path.fromPolygons([[Point.zero, Point.of(16, 12), Point.of(10, 20), Point.of(-6, 8)]])).moments());
-        assert.closeTo(principalAxes.eigenValues[0], (20 * 10 ** 3) / 12, 1e-4);
-        assert.closeTo(principalAxes.eigenValues[1], (10 * 20 ** 3) / 12, 1e-4);
-        assert.closeTo(Math.abs(Point.dot(principalAxes.eigenVectors[0], Point.of(0.8, 0.6))), 1, 1e-9);
+        assert.closeTo(principalAxes.eigenvalues[0], (20 * 10 ** 3) / 12, 1e-4);
+        assert.closeTo(principalAxes.eigenvalues[1], (10 * 20 ** 3) / 12, 1e-4);
+        assert.closeTo(Math.abs(Point.dot(principalAxes.eigenvectors[0], Point.of(0.8, 0.6))), 1, 1e-9);
     });
 
     it('weighs the centroid of disjoint components by their areas', () => {
