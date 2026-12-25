@@ -122,7 +122,7 @@ extension View {
     public func overlay<Card: View>(
         _ overlay: Overlay, isPresented: Binding<Bool>, in controller: OverlayController? = nil, onEnd: (@MainActor (Overlay.EndReason) -> Void)? = nil,
         @ContentBuilder content: @escaping @MainActor () -> Card
-    ) -> some View { self.overlay(overlay, item: isPresented.presented, id: { $0 }, in: controller, onEnd: onEnd) { _ in content() } }
+    ) -> some View { self.overlay(overlay, item: isPresented.presented, id: { shown in shown }, in: controller, onEnd: onEnd, content: { _ in content() }) }
 
     public func overlay<Item: Identifiable & Sendable, Card: View>(
         _ overlay: Overlay, item: Binding<Item?>, in controller: OverlayController? = nil, onEnd: (@MainActor (Overlay.EndReason) -> Void)? = nil,

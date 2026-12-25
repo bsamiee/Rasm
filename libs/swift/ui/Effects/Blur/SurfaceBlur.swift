@@ -248,7 +248,9 @@ extension BlurEffect {
                 switch records.first {
                 case _ where reach < 0.25: .copy
                 case let gaussian? where axis == .both && reach > 2 * gaussian.taps * Float(context.pixelLength):
-                    .single(.init(.field, FieldBlurRecord(radius: Varying(Double(2 * gaussian.sigma)).record(at: context.time), direction: .zero, taps: gaussian.taps, edge: gaussian.edge)), support: gaussian.sigma)
+                    .single(
+                        .init(.field, FieldBlurRecord(radius: Varying(Double(2 * gaussian.sigma)).record(at: context.time), direction: .zero, taps: gaussian.taps, edge: gaussian.edge)),
+                        support: gaussian.sigma)
                 default: .gaussian(records)
                 }
             return SurfaceBlurRecipe(passes: passes, scalars: [reach] + records.map(\.sigma))

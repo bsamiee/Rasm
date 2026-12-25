@@ -205,9 +205,9 @@ struct ColorPanel: View {
     }
 
     private var point: EditSession<SIMD2<Double>> {
-        $color.map({ SIMD2($0.oklch.chroma, $0.oklch.lightness) }) { point, current in
-            options.admitted(PerceptualColor(oklch: .init(lightness: point.y, chroma: point.x, hue: current.oklch.hue ?? retainedHue, alpha: current.alpha)), in: gamut)
-        }
+        $color.map(
+            { SIMD2($0.oklch.chroma, $0.oklch.lightness) },
+            { point, current in options.admitted(PerceptualColor(oklch: .init(lightness: point.y, chroma: point.x, hue: current.oklch.hue ?? retainedHue, alpha: current.alpha)), in: gamut) })
     }
 
     private var plane: some View {
@@ -241,11 +241,13 @@ struct ColorPanel: View {
     }
 
     private var hue: EditSession<SIMD2<Double>> {
-        $color.map({ SIMD2($0.oklch.hue ?? retainedHue, 0) }) { hue, current in
-            let base = ($color.origin ?? current).oklch
-            let chroma = max(base.chroma, theme.colorEditor.leastHueChroma)
-            return options.admitted(PerceptualColor(oklch: .init(lightness: base.lightness, chroma: chroma, hue: hue.x, alpha: current.alpha)), in: gamut)
-        }
+        $color.map(
+            { SIMD2($0.oklch.hue ?? retainedHue, 0) },
+            { hue, current in
+                let base = ($color.origin ?? current).oklch
+                let chroma = max(base.chroma, theme.colorEditor.leastHueChroma)
+                return options.admitted(PerceptualColor(oklch: .init(lightness: base.lightness, chroma: chroma, hue: hue.x, alpha: current.alpha)), in: gamut)
+            })
     }
 }
 

@@ -93,8 +93,8 @@ public struct MarkdownView<Picture: View>: View {
         LazyVStack(alignment: .leading, spacing: theme.spacing.sm) {
             ForEach(sections) { section in
                 MarkdownNodesView(
-                    nodes: section.nodes, spacing: theme.spacing.sm, syntax: syntax, highlight: highlight, toggle: onToggle.map { _ in { @MainActor box, isOn in toggle(at: section.offset + box, isOn) } },
-                    picture: picture)
+                    nodes: section.nodes, spacing: theme.spacing.sm, syntax: syntax, highlight: highlight,
+                    toggle: onToggle.map { _ in { @MainActor box, isOn in toggle(at: section.offset + box, isOn) } }, picture: picture)
             }
         }.font(theme.typography.body).foregroundStyle(theme.colors.primary).textSelection(.enabled).onChange(of: request, initial: true) { _, request in rendering.show(request) }
     }
@@ -192,19 +192,21 @@ private struct MarkdownNodesView<Picture: View>: View {
                     isHeader: line.kind == .tableHeaderRow)
             }
         }
-        let widest = columns.indices.compactMap { column in
-            cells.filter { cell in cell.id % columns.count == column }.max { left, right in left.longestWord.count < right.longestWord.count }
-        }
+        let widest = columns.indices.compactMap { column in cells.filter { cell in cell.id % columns.count == column }.max { left, right in left.longestWord.count < right.longestWord.count } }
         return ScrollView(.horizontal) {
             MarkdownTableLayout(columns: columns.count, room: room, spacing: CGSize(width: theme.spacing.md, height: theme.spacing.xs)) {
                 ForEach(widest) { cell in Text(verbatim: cell.longestWord).font(theme.typography.headline).fixedSize().hidden().accessibilityHidden(true) }
                 Divider()
                 ForEach(cells) { cell in
-                    content(of: cell).frame(maxWidth: .infinity, alignment: Alignment(horizontal: cell.alignment, vertical: .top)).font(cell.isHeader ? theme.typography.headline : theme.typography.body)
+                    content(of: cell).frame(maxWidth: .infinity, alignment: Alignment(horizontal: cell.alignment, vertical: .top)).font(
+                        cell.isHeader ? theme.typography.headline : theme.typography.body)
                 }
             }
-        }.scrollBounceBehavior(.basedOnSize, axes: .horizontal).onGeometryChange(for: CGFloat.self) { geometry in geometry.size.width } action: { width in room = width }.padding(theme.spacing.sm)
-            .surface(.opaque(.surface), in: theme.surfaceShape(.control))
+        }.scrollBounceBehavior(.basedOnSize, axes: .horizontal).onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.size.width
+        } action: { width in
+            room = width
+        }.padding(theme.spacing.sm).surface(.opaque(.surface), in: theme.surfaceShape(.control))
     }
 
     @ContentBuilder private func content(of cell: MarkdownTableCell) -> some View {

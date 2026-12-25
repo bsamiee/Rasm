@@ -9,11 +9,11 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct MarkdownTests {
-    @Test(arguments: [
-        ([40, 60], [100, 300], 1_000, [100, 300]), ([40, 60], [100, 300], 100, [40, 60]), ([40, 60], [100, 300], 20, [40, 60]), ([40, 60], [140, 260], 250, [90, 160]), ([50], [30], 10, [50])
-    ] as [([CGFloat], [CGFloat], CGFloat, [CGFloat])]) func aColumnKeepsItsLongestWordAndSharesTheRoomLeft(least: [CGFloat], ideal: [CGFloat], room: CGFloat, widths: [CGFloat]) {
-        expectNoDifference(MarkdownTableLayout.widths(least: least, ideal: ideal, room: room), widths)
-    }
+    @Test(
+        arguments: [
+            ([40, 60], [100, 300], 1_000, [100, 300]), ([40, 60], [100, 300], 100, [40, 60]), ([40, 60], [100, 300], 20, [40, 60]), ([40, 60], [140, 260], 250, [90, 160]), ([50], [30], 10, [50])
+        ] as [([CGFloat], [CGFloat], CGFloat, [CGFloat])]) func aColumnKeepsItsLongestWordAndSharesTheRoomLeft(least: [CGFloat], ideal: [CGFloat], room: CGFloat, widths: [CGFloat])
+    { expectNoDifference(MarkdownTableLayout.widths(least: least, ideal: ideal, room: room), widths) }
 
     @Test(arguments: [
         ("a **b** [c](https://a.example)\n", ["**", "** [", "](https://a.example)"]), ("- [ ] a `b`\n", ["`", "`"]), ("---\n", []), ("[a]: https://a.example\n", []), ("| a | b |\n| - | - |\n", []),

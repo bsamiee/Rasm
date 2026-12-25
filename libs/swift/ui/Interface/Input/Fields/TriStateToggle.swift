@@ -77,8 +77,8 @@ private struct CardToggleBody: View {
         let shape = theme.surfaceShape(.card)
         Toggle(configuration).toggleStyle(.checkbox).frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.sm).contentShape(shape).onTapGesture {
             configuration.isOn = selection != .selected
-        }.background { Color.clear.surface(selection == .unselected ? .control() : .wash(.selected), in: shape).opacity(isEnabled ? 1 : theme.controls.disabledOpacity) }
-            .motionAnimation(.micro, value: selection)
+        }.background { Color.clear.surface(selection == .unselected ? .control() : .wash(.selected), in: shape).opacity(isEnabled ? 1 : theme.controls.disabledOpacity) }.motionAnimation(
+            .micro, value: selection)
     }
 }
 

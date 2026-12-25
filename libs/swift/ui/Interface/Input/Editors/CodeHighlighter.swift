@@ -65,7 +65,8 @@ private actor HighlightScript {
 
     private static func span(_ fields: ArraySlice<Any>) -> CodeSyntaxSpan? {
         let (scope, start, length) = (fields.first as? String, fields.dropFirst().first as? Int, fields.last as? Int)
-        return scope.flatMap(SyntaxRole.init(scope:)).flatMap { role in start.flatMap { start in length.map { length in CodeSyntaxSpan(range: NSRange(location: start, length: length), role: role) } } }
+        return scope.flatMap(SyntaxRole.init(scope:)).flatMap { role in start.flatMap { start in length.map { length in CodeSyntaxSpan(range: NSRange(location: start, length: length), role: role) } }
+        }
     }
 }
 

@@ -406,10 +406,10 @@ public struct Pass: Sendable {
                     render,
                     commands.map { command in
                         RenderCommand(
-                            invocation: command.invocation, stageArguments: command.stageArguments.mapValues(bound), sharedArguments: bound(command.sharedArguments), depthStencil: command.depthStencil)
+                            invocation: command.invocation, stageArguments: command.stageArguments.mapValues(bound), sharedArguments: bound(command.sharedArguments), depthStencil: command.depthStencil
+                        )
                     }))
-        case .fillTransient(let transient, let value):
-            buffers[ObjectIdentifier(transient)].map { buffer in Self(.fill(buffer: buffer, range: 0..<transient.bytes, value: value)) } ?? self
+        case .fillTransient(let transient, let value): buffers[ObjectIdentifier(transient)].map { buffer in Self(.fill(buffer: buffer, range: 0..<transient.bytes, value: value)) } ?? self
         default: self
         }
     }

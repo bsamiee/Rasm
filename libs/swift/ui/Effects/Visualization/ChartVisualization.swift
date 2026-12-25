@@ -134,8 +134,7 @@ public enum ChartVisualization: Sendable {
         return try samples.plot(range, into: target, load: load) { columns, count throws(RenderingError) in
             Pass(
                 vertex: "viewport_fullscreen_vertex", fragment: "series_line", into: target, vertexCount: 3, primitive: .triangle, blend: .premultipliedAlpha, load: load,
-                library: .bundle(EffectLibrary.bundle),
-                fragmentBindings: Pass.bindings(buffers: [columns, .value(uniforms), .array(fill.stops, accesses: []), .value(SIMD2(count, fill.count))]))
+                library: .bundle(EffectLibrary.bundle), fragmentBindings: Pass.bindings(buffers: [columns, .value(uniforms), .array(fill.stops, accesses: []), .value(SIMD2(count, fill.count))]))
         }
     }
 
@@ -175,9 +174,7 @@ public enum ChartVisualization: Sendable {
         let uniforms = DensityStyleRecord(grid: grid.packed, view: viewport.packed, style: SIMD4(referenceCount, gap, sizing, corner))
         let render = EffectLibrary.pass(
             "density_resolve", textures: [target],
-            buffers: [
-                reduced.bins, .value(uniforms), .value(SIMD4(grid.dimensions.x, grid.dimensions.y, ramp.count, scale.rawValue)), .array(ramp.stops, accesses: [])
-            ])
+            buffers: [reduced.bins, .value(uniforms), .value(SIMD4(grid.dimensions.x, grid.dimensions.y, ramp.count, scale.rawValue)), .array(ramp.stops, accesses: [])])
         return reduced.passes + [render]
     }
 
@@ -200,9 +197,7 @@ public enum ChartVisualization: Sendable {
                 let render = Pass(
                     vertex: "scatter_vertex", fragment: "scatter_marks", into: target, vertexCount: 4, primitive: .triangleStrip, instances: packed.count, blend: .premultipliedAlpha, load: load,
                     library: .bundle(EffectLibrary.bundle),
-                    vertexBindings: Pass.bindings(buffers: [
-                        .buffer(buffer), .value(uniforms), .array(palette.stops, accesses: []), reduced.bins, .value(grid.dimensions)
-                    ]))
+                    vertexBindings: Pass.bindings(buffers: [.buffer(buffer), .value(uniforms), .array(palette.stops, accesses: []), reduced.bins, .value(grid.dimensions)]))
                 return reduced.passes + [render]
             }()
         }

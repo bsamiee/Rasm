@@ -242,7 +242,9 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
             [EffectLibrary.pass(function.generator, textures: [output], buffers: [.value(frame), .bytes(Array(record), accesses: [])])], into: &graph, label: "Effects.\(function.generator)")
     }
 
-    @MainActor public func view(configuration: MetalSurfaceConfiguration = .init()) -> some View { Color.clear.surfaceEffect(BackdropSurface(effect: self, configuration: configuration.with { $0.drawableAccess = .shaderReadWrite })) }
+    @MainActor public func view(configuration: MetalSurfaceConfiguration = .init()) -> some View {
+        Color.clear.surfaceEffect(BackdropSurface(effect: self, configuration: configuration.with { $0.drawableAccess = .shaderReadWrite }))
+    }
 }
 
 private struct BackdropSurface: FiniteSurfaceEffect {

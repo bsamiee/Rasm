@@ -363,10 +363,8 @@ struct FocusBorderShaderView: View {
         let moves = motionPolicy.permitsMotion && configuration.animationSpeed > 0 && configuration.cycleRate > 0
         let ramp = configuration.rampSamples
         let rate = CAFrameRateRange(minimum: min(15, configuration.framesPerSecond), maximum: configuration.framesPerSecond, preferred: configuration.framesPerSecond)
-        HUDMetalCanvas(
-            configuration: MetalSurfaceConfiguration(preferredFrameRateRange: rate), cadence: moves ? .display : .demand,
-            accent: tint.map(AdaptiveColor.init(uniform:))
-        ) { _, context, budget in
+        HUDMetalCanvas(configuration: MetalSurfaceConfiguration(preferredFrameRateRange: rate), cadence: moves ? .display : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) {
+            _, context, budget in
             let primary = tint?.linearRGBA(.displayP3) ?? context.theme.accent
             let motion: BorderFlags = motionPolicy.permitsMotion && !budget.isPaused ? [] : .reduceMotion
             let transparency: BorderFlags = context.reduceTransparency ? .reduceTransparency : []

@@ -49,10 +49,12 @@ import Testing
 
     @Test func aFieldTellsItsOwnerWhichValueAnEditReplaces() {
         var asked: [[String]] = []
-        let field = EditableField<String, String>(id: "name", read: { _ in "newer" }) { _, expected, proposed, _ in
-            asked.append([expected, proposed])
-            return proposed
-        }
+        let field = EditableField<String, String>(
+            id: "name", read: { _ in "newer" },
+            { _, expected, proposed, _ in
+                asked.append([expected, proposed])
+                return proposed
+            })
         field.commit("typed", replacing: "older")
         field.binding(fallback: "").wrappedValue = "chosen"
         expectNoDifference(asked, [["older", "typed"], ["newer", "chosen"]])

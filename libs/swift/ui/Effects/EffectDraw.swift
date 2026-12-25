@@ -26,8 +26,8 @@ public protocol DrawnEffect: InlineSurfaceEffect, ComputeEffect {
     func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw
 
     func encode(
-        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError)
+        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph)
+        throws(RenderingError)
 }
 
 extension DrawnEffect {

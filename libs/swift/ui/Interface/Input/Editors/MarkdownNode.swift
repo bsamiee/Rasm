@@ -49,7 +49,8 @@ struct MarkdownNode: Identifiable, Sendable {
             }
             let id = intent.map { ID.intent($0.identity) } ?? .text(offset)
             return Self(
-                id: id, kind: intent?.kind, task: isCompleted.map { isCompleted in (isCompleted, box) }, text: text, picture: nil, children: nested.isEmpty ? parts(of: text) : nodes(nested, in: source))
+                id: id, kind: intent?.kind, task: isCompleted.map { isCompleted in (isCompleted, box) }, text: text, picture: nil,
+                children: nested.isEmpty ? parts(of: text) : nodes(nested, in: source))
         }
     }
 

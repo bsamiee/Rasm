@@ -40,9 +40,7 @@ struct MarkdownTableLayout: Layout {
         subviews[columns].place(
             at: CGPoint(x: bounds.minX, y: bounds.minY + (cache.heights.first ?? 0) + spacing.height / 2), anchor: .leading, proposal: ProposedViewSize(width: bounds.width, height: nil))
         zip(rows(of: subviews), zip(tops, cache.heights)).forEach { row, line in
-            zip(row, zip(lefts, cache.widths)).forEach { cell, column in
-                cell.place(at: CGPoint(x: column.0, y: line.0), proposal: ProposedViewSize(width: column.1, height: line.1))
-            }
+            zip(row, zip(lefts, cache.widths)).forEach { cell, column in cell.place(at: CGPoint(x: column.0, y: line.0), proposal: ProposedViewSize(width: column.1, height: line.1)) }
         }
     }
 

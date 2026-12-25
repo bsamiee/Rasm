@@ -235,8 +235,8 @@ public struct Drawer<Content: View>: View {
     private let content: Content
 
     public init(
-        detents: [Extent], selection: Binding<Extent>, gripLabel: Text, edge: Edge = .bottom, crossExtent: Extent = .fraction(1), gripDepth: CGFloat? = nil,
-        allowsScrollHandoff: Bool = true, onDimmingChange: (@MainActor (Double) -> Void)? = nil, @ContentBuilder content: () -> Content
+        detents: [Extent], selection: Binding<Extent>, gripLabel: Text, edge: Edge = .bottom, crossExtent: Extent = .fraction(1), gripDepth: CGFloat? = nil, allowsScrollHandoff: Bool = true,
+        onDimmingChange: (@MainActor (Double) -> Void)? = nil, @ContentBuilder content: () -> Content
     ) {
         self.edge = edge
         self.detents = detents

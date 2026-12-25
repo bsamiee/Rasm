@@ -27,7 +27,7 @@ public final class OffscreenWindow: NSWindow {
 
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
-    public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    public override func constrainFrameRect(_ frameRect: NSRect, to _: NSScreen?) -> NSRect { frameRect }
     public override func setFrame(_ frameRect: NSRect, display flag: Bool) { super.setFrame(Self.parked(frameRect), display: flag) }
 
     private static func parked(_ frame: CGRect) -> CGRect { CGRect(origin: CGPoint(x: -frame.width - 100_000, y: -frame.height - 100_000), size: frame.size) }

@@ -72,11 +72,13 @@ public enum EditCommit: Hashable, CaseIterable, Sendable {
     }
 
     func part<Part: Equatable>(_ path: WritableKeyPath<Value, Part>) -> EditSession<Part> {
-        map({ $0[keyPath: path] }) { part, current in
-            var next = current
-            next[keyPath: path] = part
-            return next
-        }
+        map(
+            { $0[keyPath: path] },
+            { part, current in
+                var next = current
+                next[keyPath: path] = part
+                return next
+            })
     }
 }
 

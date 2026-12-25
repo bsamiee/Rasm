@@ -103,11 +103,13 @@ public struct GradientEditor: View {
     }
 
     private func point(_ index: Int, of mesh: ColorMesh) -> EditSession<ColorMesh.Point> {
-        $fill.map({ fill in fill.geometry.mesh.flatMap { $0.points.indices.contains(index) ? $0.points[index] : nil } ?? mesh.points[index] }) { point, current in
-            var next = current
-            next.geometry.mesh?[index] = point
-            return next
-        }
+        $fill.map(
+            { fill in fill.geometry.mesh.flatMap { $0.points.indices.contains(index) ? $0.points[index] : nil } ?? mesh.points[index] },
+            { point, current in
+                var next = current
+                next.geometry.mesh?[index] = point
+                return next
+            })
     }
 
     // --- [CONTROLS]
@@ -228,11 +230,13 @@ private struct GradientBar: View {
     }
 
     private func handle(_ stop: ColorGradient.Stop, length: Double) -> some View {
-        let session = gradient.map({ gradient in SIMD2<Double>(gradient[stop].location * length, 0) }) { place, current in
-            var next = current
-            next[stop].location = place.x / length
-            return next
-        }
+        let session = gradient.map(
+            { gradient in SIMD2<Double>(gradient[stop].location * length, 0) },
+            { place, current in
+                var next = current
+                next[stop].location = place.x / length
+                return next
+            })
         return GradientHandle(title: Text("Gradient stop", bundle: .module), color: stop.color, isSelected: selection == stop.id, session: session, lengths: [length]) { selection = stop.id }
             .environment(\.layoutDirection, layoutDirection).onDeleteCommand(perform: stops.count < 3 ? nil : { remove(stop.id) })
     }

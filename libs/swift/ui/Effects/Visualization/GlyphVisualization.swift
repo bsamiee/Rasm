@@ -450,7 +450,9 @@ public enum GlyphVisualization: Sendable {
         switch (UInt32(exactly: area.width), UInt32(exactly: area.height), space) {
         case (let width?, let height?, let space?) where width > 0 && height > 0 && width <= UInt32.max / height:
             let format = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order16Little)
-            switch unsafe CGContext(data: nil, width: Int(width), height: Int(height), bitsPerComponent: MemoryLayout<Float16>.size * UInt8.bitWidth, bytesPerRow: Int(width) * stride, space: space, bitmapInfo: format) {
+            switch unsafe CGContext(
+                data: nil, width: Int(width), height: Int(height), bitsPerComponent: MemoryLayout<Float16>.size * UInt8.bitWidth, bytesPerRow: Int(width) * stride, space: space, bitmapInfo: format)
+            {
             case let context?:
                 context.clear(CGRect(x: 0, y: 0, width: Int(width), height: Int(height)))
                 context.translateBy(x: -area.minX, y: -area.minY)

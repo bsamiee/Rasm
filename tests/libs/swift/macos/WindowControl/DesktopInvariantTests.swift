@@ -90,7 +90,7 @@ private func event(_ code: Int, _ value: Int) -> DesktopEvent {
     case 19: .windowServer(.window(CGWindowID(id), .destroyed))
     case 20: .focusObserved(.init(rawValue: CGWindowID(id)))
     case 21: .execute(command: value.isMultiple(of: 2) ? .stash(edge: .left) : .unstash(edge: .left))
-    case 22: .windowServer(.application(pid_t(100 + id), isResponsive: value % 2 != 0))
+    case 22: .windowServer(.application(pid_t(100 + id), isResponsive: !value.isMultiple(of: 2)))
     case 23: .windowServer(.activeSpaceChanged)
     case 24: .execute(command: .tileFocus(direction: DisplayDirection.allCases[value % 4]))
     default: .windowServer(.secureInputChanged(enabled: value.isMultiple(of: 2)))

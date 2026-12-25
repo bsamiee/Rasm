@@ -130,7 +130,8 @@ extension ResolvedSyntaxTheme {
     func applyTraits(to line: NSMutableAttributedString, at range: NSRange, spans: [CodeSyntaxSpan], font: Font, in context: Font.Context) {
         let start = spans.partitioningIndex { span in span.range.upperBound > range.location }
         let shown = traits.isEmpty ? [] : spans[start...].prefix { span in span.range.location < range.upperBound }
-        let styled = shown.compactMap { span in traits[span.role].map { intent in (range: NSIntersectionRange(range, span.range), font: font.formatted(intent).resolve(in: context).ctFont as NSFont) } }
+        let styled = shown.compactMap { span in traits[span.role].map { intent in (range: NSIntersectionRange(range, span.range), font: font.formatted(intent).resolve(in: context).ctFont as NSFont) }
+        }
         styled.forEach { entry in line.addAttribute(.font, value: entry.font, range: NSRange(location: entry.range.location - range.location, length: entry.range.length)) }
     }
 }

@@ -46,8 +46,7 @@ struct KeyTests {
     }
 
     @Test func findsAShortcutOnTheFirstLayoutThatTypesItsLetter() throws {
-        let layouts = [["л": 40, "[": 33], ["k": 5, "[": 30]].map { (keys: [Character: CGKeyCode]) in
-            { (character: Character, _: Set<Modifier>) in keys[character].map { code in Stroke(code: code) } }
+        let layouts = [["л": 40, "[": 33], ["k": 5, "[": 30]].map { (keys: [Character: CGKeyCode]) in { (character: Character, _: Set<Modifier>) in keys[character].map { code in Stroke(code: code) } }
         }
         let letters: [Character] = ["k", "[", "л"]
         let resolved = try letters.map { letter throws(KeyboardError) in try KeyChord(.character(letter), [.control]).shortcut(typedBy: layouts).keyCode }

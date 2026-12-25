@@ -172,7 +172,9 @@ internal import Synchronization
     private func follow(tell handler: @MainActor @Sendable (Phase) -> Void) {
         let (next, former) = (trigger.shortcut, availability)
         switch (next, former) {
-        case (_, .cancelled), (nil, .unmapped), (.some, _) where next == shortcut: ()
+        case (_, .cancelled), (nil, .unmapped),
+            (.some, _) where next == shortcut:
+            ()
         case (.some, _), (nil, _):
             leave(for: .unmapped)
             placement =
