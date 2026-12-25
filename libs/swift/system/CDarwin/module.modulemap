@@ -2,6 +2,17 @@ module CDarwin {
 
     // --- [MODULES] ---------------------------------------------------------------------
 
+    module Backtrace {
+
+        // --- [HEADERS]
+
+        header "backtrace.h"
+
+        // --- [EXPORTS]
+
+        export *
+    }
+
     module IOMessage {
 
         // --- [HEADERS]

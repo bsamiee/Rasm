@@ -83,29 +83,8 @@ public import UnixSignals
         }
     }
 
-    public struct WatchdogConfiguration: Equatable, Sendable {
-        public static let defaultInterval: Duration = .milliseconds(250)
-        public static let defaultThreshold: Duration = .milliseconds(500)
-        public static let defaultSampleBufferCapacity = 8
-        public static let defaultMaxFrames = 64
-
-        public var interval: Duration
-        public var threshold: Duration
-        public var sampleBufferCapacity: Int
-        public var maxFrames: Int
-
-        public init(
-            interval: Duration = Self.defaultInterval, threshold: Duration = Self.defaultThreshold, sampleBufferCapacity: Int = Self.defaultSampleBufferCapacity, maxFrames: Int = Self.defaultMaxFrames
-        ) {
-            self.interval = max(.nanoseconds(1), interval)
-            self.threshold = max(.zero, threshold)
-            self.sampleBufferCapacity = max(1, sampleBufferCapacity)
-            self.maxFrames = max(0, maxFrames)
-        }
-    }
-
     public enum Observability: Sendable {
-        case process(logRetention: Duration = LoggingConfiguration.defaultRetention, logging: LoggingConfiguration = .init(), watchdog: WatchdogConfiguration = .init())
+        case process(logRetention: Duration = LoggingConfiguration.defaultRetention, logging: LoggingConfiguration = .init(), watchdog: MainThreadWatchdog.Configuration? = .init())
         case inherited
     }
 
@@ -192,7 +171,7 @@ public import UnixSignals
         try await HostingError.catching { try await InstrumentationContext.withValue(context) { try await ServiceGroup(configuration: configuration).run() } }
     }
 
-    private static func installTelemetry(observability: Observability, scopes: [Any.Type]) throws(HostingError) -> (telemetry: any Service, watchdog: WatchdogConfiguration)? {
+    private static func installTelemetry(observability: Observability, scopes: [Any.Type]) throws(HostingError) -> (telemetry: any Service, watchdog: MainThreadWatchdog.Configuration?)? {
         switch observability {
         case .process where processObservabilityInstalled: throw HostingError.observabilityInstalled
         case .process(let logRetention, let logging, let watchdog):
@@ -218,18 +197,19 @@ public import UnixSignals
         _ = try result.mapCollectingErrors { outcome throws(HostingError) in try outcome.get() }
     }
 
-    private static func diagnostics(to logger: Logger, watchdog configuration: WatchdogConfiguration) -> ClosureService {
-        let watchdog = MainThreadWatchdog(configuration)
+    private static func diagnostics(to logger: Logger, watchdog configuration: MainThreadWatchdog.Configuration?) -> ClosureService {
+        let watchdog = configuration.map(MainThreadWatchdog.init)
         return ClosureService {
             logCrashReports(to: logger)
-            await watchdog.stalls().cancelOnGracefulShutdown().forEach { stall in
+            await watchdog?.stalls().cancelOnGracefulShutdown().forEach { stall in
                 let (message, stack): (Logger.Message, Logger.MetadataValue?) =
                     switch stall.phase {
                     case .blocked(let frames): ("Main thread stalled", "\(frames.map(\.description).joined(separator: "\n"), privacy: .public)")
-                    case .answered: ("Main thread recovered", nil)
+                    case .ended: ("Main thread recovered", nil)
                     }
-                let metadata: Logger.Metadata = ["duration": "\(stall.latency, privacy: .public)", "threshold": "\(configuration.threshold, privacy: .public)", OTelAttribute.code.stacktrace: stack]
-                    .compactMapValues(\.self)
+                let metadata: Logger.Metadata = [
+                    "duration": "\(stall.duration, privacy: .public)", "threshold": configuration.map { limits in "\(limits.threshold, privacy: .public)" }, OTelAttribute.code.stacktrace: stack
+                ].compactMapValues(\.self)
                 logger.warning(message, metadata: metadata)
             }
             try await gracefulShutdown()
