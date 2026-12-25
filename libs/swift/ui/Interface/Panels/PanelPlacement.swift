@@ -1,6 +1,7 @@
 public import AppKit
 public import Desktop
 public import SwiftUI
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

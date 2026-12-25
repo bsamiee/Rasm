@@ -2,6 +2,7 @@ public import AppKit
 internal import Concurrency
 public import Desktop
 public import SwiftUI
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -372,7 +373,7 @@ public struct NotchBehaviorState: Equatable, Sendable {
 extension View {
     public func notchSlot(_ slot: NotchCompanionSlot) -> some View { layoutValue(key: NotchSlotKey.self, value: slot) }
 
-    public func notchFadeMask() -> some View { mask(NotchFadeMask()) }
+    public func notchFadeMask() -> some View { mask { NotchFadeMask() } }
 
     public func notchExteriorShadow(shape: NotchIslandShape, radius: CGFloat? = nil, color: Color? = nil, isVisible: Bool = true) -> some View {
         modifier(NotchExteriorShadowModifier(shape: shape, radius: radius, isVisible: isVisible, color: color))

@@ -150,21 +150,24 @@ private struct OverlayGroup: Hashable {
 
 private struct PlacedStack: Layout {
     let placement: UnitPoint
-    private let stack = VStackLayout()
+    private let stack: AnyLayout
 
-    init(placement: UnitPoint) { self.placement = placement }
+    init(placement: UnitPoint) {
+        self.placement = placement
+        stack = AnyLayout(VStackLayout(alignment: placement.x < 0.5 ? .leading : placement.x > 0.5 ? .trailing : .center))
+    }
 
-    func makeCache(subviews: Subviews) -> VStackLayout.Cache { stack.makeCache(subviews: subviews) }
+    func makeCache(subviews: Subviews) -> AnyLayout.Cache { stack.makeCache(subviews: subviews) }
 
-    func updateCache(_ cache: inout VStackLayout.Cache, subviews: Subviews) { stack.updateCache(&cache, subviews: subviews) }
+    func updateCache(_ cache: inout AnyLayout.Cache, subviews: Subviews) { stack.updateCache(&cache, subviews: subviews) }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout VStackLayout.Cache) -> CGSize { proposal.replacingUnspecifiedDimensions() }
+    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout AnyLayout.Cache) -> CGSize { proposal.replacingUnspecifiedDimensions() }
 
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache: inout VStackLayout.Cache) {
-        let aligned = VStackLayout(alignment: placement.x < 0.5 ? .leading : placement.x > 0.5 ? .trailing : .center)
-        let size = aligned.sizeThatFits(proposal: ProposedViewSize(bounds.size), subviews: subviews, cache: &cache)
-        let origin = CGPoint(x: bounds.minX + (bounds.width - size.width) * placement.x, y: bounds.minY + (bounds.height - size.height) * placement.y)
-        aligned.placeSubviews(in: CGRect(origin: origin, size: size), proposal: ProposedViewSize(bounds.size), subviews: subviews, cache: &cache)
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache: inout AnyLayout.Cache) {
+        let room = ProposedViewSize(bounds.size)
+        let size: CGSize = stack.sizeThatFits(proposal: room, subviews: subviews, cache: &cache)
+        let frame = CGRect(x: bounds.minX + (bounds.width - size.width) * placement.x, y: bounds.minY + (bounds.height - size.height) * placement.y, width: size.width, height: size.height)
+        stack.placeSubviews(in: frame, proposal: room, subviews: subviews, cache: &cache)
     }
 }
 
@@ -221,7 +224,9 @@ private struct OverlayCard: View {
         let isExposed = controller.host.exposure.isVisible && !card.isBlocked
         let isInteractive = isExposed && overlay.interaction.acceptsInput && controller.host.exposure.acceptsInput
         let isFront = isInteractive && isModal && controller.modal == card.id
-        let transition = overlay.transition.map { motionPolicy == .system ? $0() : motionPolicy == .reduced ? .opacity : .identity } ?? .identity
+        let transition =
+            overlay.transition.map { motionPolicy == .system ? $0() : motionPolicy == .reduced ? AnyTransition(OpacityTransition()) : AnyTransition(IdentityTransition()) }
+            ?? AnyTransition(IdentityTransition())
 
         OverlayBody(presentation: presentation, isInteractive: isInteractive).background { Color.clear.contentShape(.rect).onTapGesture {}.allowsHitTesting(isModal).accessibilityHidden(true) }
             .accessibilityElement(children: .contain).accessibilityAddTraits(isModal ? .isModal : []).accessibilityFocused($hasVoiceOver).focusable(isFront && takesKeys).focusEffectDisabled().focused(

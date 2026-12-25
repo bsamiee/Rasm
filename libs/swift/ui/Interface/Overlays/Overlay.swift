@@ -40,7 +40,7 @@ public struct Overlay: Sendable {
     public var swipe: Swipe?
     public var shouldClose: (@MainActor @Sendable (DismissReason) async -> Bool)?
 
-    public var transition: (@MainActor @Sendable () -> AnyTransition)? = { .opacity }
+    public var transition: (@MainActor @Sendable () -> AnyTransition)? = { AnyTransition(OpacityTransition()) }
     public var animation: Animation?
     public var announcement: AttributedString?
 

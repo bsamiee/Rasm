@@ -568,7 +568,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         let currentPID = ProcessInfo.processInfo.processIdentifier
         switch reason {
         case .outsideClick, .resignedKey: return nil
-        case .closed, .programmatic, .escape:
+        case .programmatic, .escape, .backdrop, .gesture, .closed:
             return previous.flatMap { application in
                 let ownsActivation = NSWorkspace.shared.frontmostApplication?.processIdentifier == currentPID && (NSApp.keyWindow == nil || NSApp.keyWindow === window)
                 return ownsActivation && window.isOnActiveSpace && application.processIdentifier != currentPID && !application.isTerminated ? application : nil
@@ -611,7 +611,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
             presenter.dismiss(panelWindow)
             switch reason {
             case .closed: releaseWindow()
-            case .programmatic, .resignedKey, .outsideClick, .escape: break
+            case .programmatic, .escape, .backdrop, .gesture, .outsideClick, .resignedKey: break
             }
             onDismiss?(reason)
         default: break

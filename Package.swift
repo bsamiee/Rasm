@@ -200,8 +200,8 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "ServiceLifecycle", "Subprocess", "Tagged", "VisionRecognition"
             ]),
         [
-            "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore", "Clocks",
-            "OrderedCollections", "PropertyBased", "Subprocess", "Tagged"
+            "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore",
+            "Clocks", "OrderedCollections", "PropertyBased", "Subprocess", "Tagged"
         ]
     ),
     (
@@ -238,8 +238,8 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "WindowServer", "libs/swift/macos/WindowServer",
             [
-                "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "MacOSSPI", "Privacy", "Processes", "Rendering", "Algorithms", "AsyncAlgorithms", "CasePaths",
-                "CasePathsCore", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
+                "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "MacOSSPI", "Privacy", "Processes", "Rendering", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
+                "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
             ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]), Suite(["Desktop", "AsyncAlgorithms", "CasePathsCore", "Tagged"], metal: ["Encoding", "Rendering"])
     ),
 
@@ -299,7 +299,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             "Interface", "libs/swift/ui/Interface",
             [
                 "Color", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "Keyboard", "Pointer", "Search", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Clocks",
-                "ConcurrencyExtras", "HashTreeCollections", "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "_RopeModule"
+                "ConcurrencyExtras", "HashTreeCollections", "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "Tagged", "_RopeModule"
             ], swift: resourceSwiftSettings),
         [
             "Color", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "Algorithms", "AsyncAlgorithms", "CasePathsCore", "Clocks", "IdentifiedCollections",
