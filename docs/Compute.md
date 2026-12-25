@@ -97,16 +97,16 @@ Placement follows where capacity, state and credentials are:
 
 Work only one system or machine can do reaches it inside the same call:
 
-| [INDEX] | [WORK]                                              | [BOUND_BY]                               | [REACHED_BY]                           |
-| :-----: | :-------------------------------------------------- | :--------------------------------------- | :------------------------------------- |
-|  [01]   | Swift, Metal and Xcode targets, benchmarks included | Apple toolchain and GPU of a Mac         | Mac caller, or `run-on` from Linux     |
-|  [02]   | `test-host` of a host Linux lacks                   | Host application installed there         | Caller of that system, or `run-on`     |
-|  [03]   | Effect of `install`                                 | Applications and services of one machine | Sandbox build, then `boatparty fetch`  |
+| [INDEX] | [WORK]                                              | [BOUND_BY]                               | [REACHED_BY]                          |
+| :-----: | :-------------------------------------------------- | :--------------------------------------- | :------------------------------------ |
+|  [01]   | Swift, Metal and Xcode targets, benchmarks included | Apple toolchain and GPU of a Mac         | Mac caller, or `run-on` from Linux    |
+|  [02]   | `test-host` of a host Linux lacks                   | Host application installed there         | Caller of that system, or `run-on`    |
+|  [03]   | Effect of `install`                                 | Applications and services of one machine | Sandbox build, then `boatparty fetch` |
 
 - Targets only some systems run stay in every system's graph, and other systems end each without running it
 - Sandbox runs hand targets of their caller's system back as the original call, run on that caller once file changes return
 - Runs fail only where every named target is one no system of that run takes, and each run lists targets it did not run
-- Sandbox runs hand targets only a Mac runs to `run-on darwin nx run-many`, where their call names both project and target and `REMOTE_PLATFORMS` holds `darwin`
+- Sandbox runs hand Mac-only targets to `run-on darwin nx run-many`, where a call names project and target and `REMOTE_PLATFORMS` holds `darwin`
 - `run-on` sends its checkout's files to the Mac over Git, runs the command in a checkout kept there, and brings tracked edits back
 - One build, suite or install of agents runs on a Mac at a time, and others print `build-lock: waiting for` its command until it ends
 - Stopping a `run-on` call ends its command on the Mac
@@ -213,7 +213,7 @@ Files cross by Git's rules:
 - Step text holds x86-64 Linux store paths on every caller, so a Mac and a Linux machine write one definition and name one base
 - Sandboxes created from a base record each `[[ensure]]` key on a passing `check` and skip the step
 - Sandboxes keep the disk of their creation, so a need of every sandbox is an `[[ensure]]` step, reaching old ones at their next command
-- Steps running `dev-setup` name the shell's profile in their text in place of `flake.lock`, so a Forge move reruns them only where a tool of that shell moved
+- Steps running `dev-setup` name their shell's profile in place of `flake.lock`, so a Forge move reruns them only where a tool of that shell moved
 - Step `machine-id` binds a sandbox's first machine id over each later machine's, as Nx names its task database by that id
 - Setup applies `kernel.perf_event_paranoid` for counters `nx bench` reads and `kernel.yama.ptrace_scope` for tests attaching to a process
 - `[run.env]` sets `XDG_CACHE_HOME` to `$HOME/.local/cache`, as a snapshot drops `~/.cache`, `/tmp`, `/var/tmp` and `/var/cache`
@@ -341,9 +341,14 @@ Boat offers fixed sizes and no custom image, so capacity has one rule per key of
 - Sandboxes keep their creation size, and `[sandbox] machine` of a definition sets the size of sandboxes created after a change
 - One cold task runs slower in a sandbox than on a machine with more threads
 - Speed comes from shared stores, a sandbox kept between commands and sandboxes side by side
-- Calls opening with a `[run.shards]` prefix run once per argument list of that row, each on a sandbox of its own
+- Calls opening with a `[run.shards]` prefix run as shards, each on a sandbox of its own
+- Rows of one argument list holding `<index>` and `<count>` split a call only where its records show a gain
+- Such calls split once the last whole run of a like command took twice a sandbox's start, into at most `spares` and 1 shards
+- Calls stay whole once a split took longer than their last whole run, and rows listing one argument list per shard split every call
 - Shard output lines open `[<index>/<count>]`, and a call exits with its shards' highest status after one more run of a shard ending 125
-- Argument lists hold a runner's own shard flag (Vitest `--shard=<index>/<count>`), hashed into each task's key, so no shard passes for its suite
+- `nx run-many --shard` and `nx affected --shard` keep one part of a call's tasks with their dependencies, each task under its usual key
+- Vitest `--shard` and nextest `--partition` split one suite, hashed into that task's key, so no shard passes for its suite
+- Parts of an Nx call build the dependencies they share once each, so a split costs more machine time than its whole run
 
 ## [08]-[MEASURES]
 
@@ -384,7 +389,7 @@ Each change has one owner:
 - Caller variable a command reads -> name in `[run] pass_env`
 - Tool store -> shared store where its tool offers one, image in a base otherwise
 - Credential -> item in 1Password and its name under `shared` or `own` of `sandbox` in `infra/repositories.ts`, then `nx deploy @rasm/infra`
-- Command split across sandboxes -> row of `[run.shards]` with one argument list per sandbox
+- Command split across sandboxes -> row of `[run.shards]`, one argument list holding `<index>` and `<count>` or one list per sandbox
 - Target with an effect on its caller's machine -> `local` on its plugin row, with one command line handed back
 - Engine release -> Forge package and each repository's Forge pin in one step, as a checkout's links and its machine write one state folder
 - Linux jobs on Boat runners -> runner label in Forge, then `nx deploy @rasm/infra`
