@@ -63,3 +63,23 @@ it.effect.each([{ expiresIn: Duration.sum(Duration.days(7), Duration.seconds(1))
         assert.strictEqual(error.reason._tag, 'ExpiryOutOfRange');
     }),
 );
+
+it.effect.each(['a/../../other/x', 'a/./b'])(
+    'refuses to sign key %s, which a URL resolves to another object',
+    Effect.fnUntraced(function* (key) {
+        const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.sign(Presigned.Request.cases.GetObject.make({ key })))).pipe(Effect.provide(S3.layer(CONFIG)));
+        assert.deepStrictEqual([error.operation, error.reason._tag, error.key], ['sign', 'InvalidKey', Option.some(key)]);
+    }),
+);
+
+it.effect.each([
+    { key: '/lead', expected: '/base/media//lead' },
+    { key: 'a//b', expected: '/base/media/a//b' },
+    { key: "p/a!b'c(d)*.txt", expected: '/base/media/p/a%21b%27c%28d%29%2A.txt' },
+])(
+    'signs key $key at $expected',
+    Effect.fnUntraced(function* ({ key, expected }) {
+        const { url } = yield* ObjectStorage.use((storage) => storage.sign(Presigned.Request.cases.GetObject.make({ key }))).pipe(Effect.provide(S3.layer(CONFIG)));
+        assert.strictEqual(new URL(url).pathname, expected);
+    }),
+);

@@ -1,6 +1,8 @@
 import { AwsClient } from 'aws4fetch';
 import { ByteSize, type Config, Duration, Effect, Option, pipe, Record, Redacted } from 'effect';
+import { Hex } from 'effect/encoding';
 import { HttpServerRequest, Url } from 'effect/http';
+import { encodeKeyPath } from 'partial-content/http';
 import { ObjectStorageError } from '#/errors';
 import { Presigned } from '#/presigned';
 import { Provider } from '#/providers/provider';
@@ -49,11 +51,8 @@ const SigV4 = {
                     ListParts: ({ uploadId, partNumberMarker }) => ({ query: { uploadId, ...Record.getSomes({ 'part-number-marker': Option.map(Option.fromUndefinedOr(partNumberMarker), (marker) => `${marker}`) }) } }),
                     AbortMultipartUpload: ({ uploadId }) => ({ query: { uploadId } }),
                 });
-                const path = [bucket, ...target.key.split('/')]
-                    .map(encodeURIComponent)
-                    .join('/')
-                    .replaceAll(/[!'\(\)*]/gv, (char) => `%${(char.codePointAt(0) ?? 0).toString(16).toUpperCase()}`);
-                const location = pipe(at, Url.setPathname(`${at.pathname.replace(/\/?$/v, '/')}${path}`), Url.setUrlParams({ ...query, 'X-Amz-Expires': `${Math.floor(Duration.toSeconds(duration))}` }));
+                const path = yield* Effect.try({ try: () => encodeKeyPath(`${bucket}/${target.key}`, { keys: 'verbatim' }), catch: ObjectStorageError.of({ _tag: 'InvalidKey' }, 'sign', target.key) });
+                const location = pipe(at, Url.setPathname(`${at.pathname.replace(/\/?$/v, '/')}${path.replaceAll(/[!'\(\)*]/gv, (char) => `%${Hex.encode(char).toUpperCase()}`)}`), Url.setUrlParams({ ...query, 'X-Amz-Expires': `${Math.floor(Duration.toSeconds(duration))}` }));
                 const { url } = yield* Effect.tryPromise({ try: () => signer.sign(location, { method: target.method, headers: { ...headers, ...signed }, aws: { signQuery: true, allHeaders: true } }), catch: ObjectStorageError.of({ _tag: 'Unavailable' }, 'sign', target.key) });
                 return Presigned.make({ url, headers });
             }),
