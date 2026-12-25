@@ -227,6 +227,23 @@ it.effect(
     }),
 );
 
+it.effect(
+    'puts tiles in their new places at once while the list is busy, and lets them travel once it is not',
+    Effect.fnUntraced(function* () {
+        const { list, box, tile, moves } = yield* open(LayoutTransitionCases.idle, 'system');
+        list.setAttribute('aria-busy', 'true');
+        yield* press('Reverse');
+        const [busy] = box(tile('Plan'));
+        list.setAttribute('aria-busy', 'false');
+        yield* press('Reverse');
+        yield* moves.seek({ elapsed: 0 });
+        const [idle] = box(tile('Plan'));
+        yield* moves.finish;
+
+        assert.deepStrictEqual([busy, idle, box(tile('Plan'))[0]], [360, 360, 0]);
+    }),
+);
+
 // --- [COLLAPSE]
 
 const disclose = Effect.fnUntraced(function* (policy: string) {

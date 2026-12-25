@@ -61,6 +61,7 @@ const LayoutTransitionCases = Case.make(Board, {
     clip: { props: LayoutTransition.Args.make({ size: 'clip' }) },
     soft: { props: LayoutTransition.Args.make({ size: 'clip', soft: 20 }) },
     arc: { props: { arc: { strength: 0.4 } } },
+    idle: { props: LayoutTransition.Args.make({ when: ':not([aria-busy="true"])' }) },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
