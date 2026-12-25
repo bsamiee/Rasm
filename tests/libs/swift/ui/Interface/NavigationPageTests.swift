@@ -47,19 +47,24 @@ private enum Section: Hashable, Sendable {
         expectNoDifference(received, ["second 4"])
     }
 
-    @Test func nearestCheckpointOfAValueTakesItAndClosesWhatLiesAboveIt() {
-        let routes = NavigationRoutes(NavigationPlan(path: ["details"]))
-        let details = routes.entries[0].page
+    @Test(arguments: [([2, 1], 2, .init(path: ["a", "b"])), ([0], 0, .init()), ([0, 3], 3, .init(path: ["a", "b"], presentation: "sheet"))] as [([Int], Int, NavigationPlan<String>)])
+    func aValueReturnsToTheNearestPageThatTakesItAndClosesThoseAbove(takers: [Int], nearest: Int, plan: NavigationPlan<String>) {
+        let routes = NavigationRoutes(NavigationPlan(path: ["a", "b"], presentation: "sheet"))
+        let place = NavigationCheckpoint<String>("place")
         var received: [String] = []
-        let (number, text) = (NavigationCheckpoint<Int>("place"), NavigationCheckpoint<String>("place"))
-        routes.root.register(number, by: UUID()) { received.append("root \($0)") }
-        routes.root.register(text, by: UUID()) { received.append("root \($0)") }
-        details.register(number, by: UUID()) { received.append("details \($0)") }
-        #expect(details.returnTo(number, value: 3).refusal == nil)
-        expectNoDifference(routes.plan.path, ["details"])
-        #expect(details.returnTo(text, value: "ok").refusal == nil)
-        expectNoDifference(routes.plan.path, [])
-        expectNoDifference(received, ["details 3", "root ok"])
+        takers.forEach { depth in routes.pages[depth].register(place, by: UUID()) { received.append("\($0) at \(depth)") } }
+        routes.sheet?.returnTo(place, value: "color")
+        expectNoDifference(received, ["color at \(nearest)"])
+        expectNoDifference(routes.plan, plan)
+    }
+
+    @Test func oneNameForTwoTypesOfValueIsTwoCheckpoints() {
+        let routes = NavigationRoutes(NavigationPlan(path: ["details"]))
+        var received: [String] = []
+        routes.root.register(NavigationCheckpoint<String>("place"), by: UUID()) { received.append($0) }
+        routes.top.register(NavigationCheckpoint<Int>("place"), by: UUID()) { received.append("number \($0)") }
+        routes.top.returnTo(NavigationCheckpoint<String>("place"), value: "color")
+        expectNoDifference(received, ["color"])
     }
 
     @Test func aPageOpenedAgainIsNotThePageThatWasLeft() {
@@ -85,37 +90,35 @@ private enum Section: Hashable, Sendable {
         expectNoDifference(received, [5])
     }
 
-    @Test func checkpointCanBeReachedOnceItIsRegisteredAndUnlessAPageIsLocked() {
+    @Test(arguments: [(false, false, false, .checkpointNotFound), (true, false, false, nil), (true, true, false, .locked), (true, true, true, nil)] as [(Bool, Bool, Bool, NavigationError?)])
+    func aPageKnowsBeforehandWhetherItCanReturn(isTaken: Bool, isLocked: Bool, ignoringLocks: Bool, refusal: NavigationError?) {
         let routes = NavigationRoutes(NavigationPlan(path: ["form"]))
-        let form = routes.entries[0].page
-        let home = NavigationCheckpoint<Void>("home")
-        #expect(!form.canReturn(to: home))
-        routes.root.register(home, by: UUID()) { _ in }
-        #expect(form.canReturn(to: home))
-        form.lock(true, by: UUID())
-        #expect(!form.canReturn(to: home))
-        #expect(form.canReturn(to: home, ignoringLocks: true))
+        let (form, home) = (routes.top, NavigationCheckpoint<Void>("home"))
+        routes.root.register(isTaken ? home : NavigationCheckpoint(), by: UUID()) { _ in }
+        form.lock(isLocked, by: UUID())
+        #expect(form.canReturn(to: home, ignoringLocks: ignoringLocks) == (refusal == nil))
+        expectNoDifference(form.returnTo(home, ignoringLocks: ignoringLocks).refusal, refusal)
     }
 
-    @Test func lockInAStackBelowHoldsEveryPageItStandsOn() throws {
-        let routes = NavigationRoutes(NavigationPlan(path: ["details"], presentation: "editor"))
-        let editor = try #require(routes.sheet)
-        let child = NavigationRoutes(NavigationPlan(path: [42]))
-        child.attach(to: editor, by: UUID())
-        let page = child.entries[0].page
-        let (done, saved) = (NavigationCheckpoint<Void>("done"), NavigationCheckpoint<Void>("saved"))
-        routes.root.register(done, by: UUID()) { _ in }
-        editor.register(saved, by: UUID()) { _ in }
-        page.lock(true, by: UUID())
-        #expect(routes.step(.back).refusal == .locked)
-        #expect(page.returnTo(done).refusal == .locked)
-        #expect(page.returnTo(saved).refusal == .locked)
-        expectNoDifference(routes.plan, NavigationPlan(path: ["details"], presentation: "editor"))
-        #expect(page.returnTo(saved, ignoringLocks: true).refusal == nil)
-        expectNoDifference(child.plan.path, [])
-        expectNoDifference(routes.plan.presentation, "editor")
-        #expect(editor.returnTo(done).refusal == nil)
-        expectNoDifference(routes.plan, NavigationPlan<String>())
+    @Test(arguments: [0, 1]) func aLockInANestedStackHoldsEachPageBelowIt(depth: Int) {
+        let (browser, place) = (Browser(), NavigationCheckpoint<Void>("place"))
+        browser.library.pages[depth].register(place, by: UUID()) { _ in }
+        browser.billing.attach(to: browser.library.top, by: browser.owner)
+        browser.billing.push(42)
+        browser.billing.top.lock(true, by: UUID())
+        expectNoDifference(browser.billing.top.returnTo(place).refusal, .locked)
+        expectNoDifference(browser.library.plan.path, ["album"])
+        expectNoDifference(browser.billing.plan.path, [42])
+    }
+
+    @Test func returningToThePageUnderANestedStackClosesThePagesOfThatStackAlone() {
+        let (browser, place) = (Browser(), NavigationCheckpoint<Void>("place"))
+        browser.library.top.register(place, by: UUID()) { _ in }
+        browser.billing.attach(to: browser.library.top, by: browser.owner)
+        browser.billing.push(42)
+        browser.billing.top.returnTo(place)
+        expectNoDifference(browser.library.plan.path, ["album"])
+        expectNoDifference(browser.billing.plan.path, [])
     }
 
     @Test func aStackThatLeftItsWindowIsHeldByNothingInIt() {
