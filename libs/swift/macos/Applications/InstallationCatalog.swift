@@ -7,6 +7,7 @@ internal import Encoding
 internal import Files
 public import Foundation
 internal import Search
+internal import Synchronization
 internal import System
 internal import UniformTypeIdentifiers
 
@@ -158,23 +159,27 @@ extension Installation {
         }
     }
 
-    @concurrent private static func applicationsOnDisk(in roots: [URL]) async -> [Result<URL, Listing.Unreadable>] {
+    @concurrent static func applicationsOnDisk(in roots: [URL]) async -> [Result<URL, Listing.Unreadable>] {
         roots.flatMap { root -> [Result<URL, Listing.Unreadable>] in
-            let keys: [URLResourceKey] = [.contentTypeKey]
-            switch FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .skipsPackageDescendants]) {
-            case let entries?:
-                return Array(
+            let keys: Set<URLResourceKey> = [.contentTypeKey]
+            let refused = Mutex<[Listing.Unreadable]>([])
+            let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles, .skipsPackageDescendants]) { url, error in
+                refused.withLock { failures in failures.append(Listing.Unreadable(url: url, failure: ApplicationError(error))) }
+                return true
+            }
+            let found: [Result<URL, Listing.Unreadable>]? = entries.map { entries in
+                Array(
                     entries.lazy.prefix { _ in !Task.isCancelled }.compactMap { entry -> Result<URL, Listing.Unreadable>? in
                         (entry as? URL).flatMap { candidate in
-                            switch Result(catching: { try candidate.resourceValues(forKeys: Set(keys)).contentType }) {
+                            switch Result(catching: { try candidate.resourceValues(forKeys: keys).contentType }) {
                             case .success(let type) where type?.conforms(to: .applicationBundle) == true: .success(candidate)
                             case .success: nil
                             case .failure(let error): .failure(Listing.Unreadable(url: candidate, failure: ApplicationError(error)))
                             }
                         }
                     })
-            case nil: return [.failure(Listing.Unreadable(url: root, failure: .refused))]
             }
+            return (found ?? [.failure(Listing.Unreadable(url: root, failure: .refused))]) + refused.withLock(\.self).map(Result.failure)
         }
     }
 
