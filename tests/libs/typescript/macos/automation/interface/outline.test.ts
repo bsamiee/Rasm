@@ -48,10 +48,11 @@ it.effect('falls back to the owning container when resolving by a control sectio
 );
 
 it.each([
-    { query: 'afe', label: 'Cafés' },
-    { query: 'strasse', label: 'Hauptstraße' },
-])('finds $label by the letters $query inside it', ({ query, label }) => {
-    const held = index([container(1, 'main', { title: 'Canvas', children: [control(2, 'other', { text: 'Safari' }), control(3, 'wanted', { text: label })] })]);
+    { query: 'afe', shape: { text: 'Cafés' } },
+    { query: 'strasse', shape: { text: 'Hauptstraße' } },
+    { query: 'medium', shape: { text: 'Quality', value: { _tag: 'real', value: 0.5 }, valueDescription: 'Medium' } },
+] as const)('finds a control by $query inside $shape', ({ query, shape }) => {
+    const held = index([container(1, 'main', { title: 'Canvas', children: [control(2, 'other', { text: 'Safari' }), control(3, 'wanted', shape)] })]);
     assert.deepStrictEqual(
         held.find({ query }).map(({ element }) => locator(element)),
         ['wanted'],

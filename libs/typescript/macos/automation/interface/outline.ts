@@ -393,9 +393,9 @@ const firstOf = <A>(tiers: readonly (() => readonly A[])[]) =>
 const label = flow(Option.fromUndefinedOr<string | undefined>, Option.map(flow(String.replaceAll(/\s+/gv, ' '), String.trim, String.replace(/ ?[:：]$/v, ''))), Option.filter(String.isNonEmpty));
 const captionOf = ({ kind, title, ref }: Pick<Container, 'kind'> & { readonly title?: string | undefined; readonly ref?: Ref }) => [kind, ...Option.toArray(label(title)), ...Array.fromNullishOr(ref)].join(' ');
 const texts = ({ name, element }: Node) => {
-    const { help, labels = [], value } = { labels: undefined, value: undefined, ...element };
+    const { help, labels = [], value, valueDescription } = { labels: undefined, value: undefined, valueDescription: undefined, ...element };
     const scalar = Predicate.hasProperty(value, 'value') ? value.value : value;
-    return [...Option.toArray(name), ...(Predicate.isString(scalar) ? [scalar] : []), ...Array.fromNullishOr(help), ...labels];
+    return [...Option.toArray(name), ...(Predicate.isString(scalar) ? [scalar] : []), ...Array.fromNullishOr(valueDescription), ...Array.fromNullishOr(help), ...labels];
 };
 const rankNodes = SearchMatcher.default.rank({ fields: { text: { value: texts, initials: false } } });
 const rankStarts = SearchMatcher.default.rank({ fields: { text: { value: texts, bound: 'start', initials: false } } });

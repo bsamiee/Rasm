@@ -279,7 +279,9 @@
                                 "enabled": true,
                                 "actions": ["AXPress"],
                                 "children": [{ "_tag": "option", "ref": 3, "label": "Fast", "help": "Fast save" }]
-                            }
+                            },
+                            { "_tag": "control", "ref": 4, "locator": "win:0/slider:quality", "kind": "number", "value": { "_tag": "real", "value": 0.5 }, "valueDescription": "Medium", "orientation": "horizontal" },
+                            { "_tag": "control", "ref": 5, "locator": "win:0/field:name", "kind": "text", "value": { "_tag": "text", "value": "かな" }, "composing": { "location": 0, "length": 2 } }
                         ]
                     }
                 ],
