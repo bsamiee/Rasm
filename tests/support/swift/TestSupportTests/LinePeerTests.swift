@@ -1,3 +1,4 @@
+internal import CustomDump
 internal import Foundation
 internal import Network
 internal import TestSupport
@@ -29,7 +30,7 @@ internal import Testing
         try await answering("fir", "st\nsecond\n") { peer in
             try await peer.send("go")
             let lines = [try await peer.next(), try await peer.next(), try await peer.next()]
-            #expect(lines == ["first", "second", nil])
+            expectNoDifference(lines, ["first", "second", nil])
         }
     }
 
@@ -38,7 +39,7 @@ internal import Testing
             try await peer.send("go")
             let whole = try await peer.next()
             let cut = await Result { try await peer.next() }
-            #expect(whole == "whole")
+            expectNoDifference(whole, "whole")
             #expect(throws: LinePeer.Truncated.self) { try cut.get() }
         }
     }

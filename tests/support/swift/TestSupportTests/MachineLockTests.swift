@@ -1,3 +1,4 @@
+internal import CustomDump
 internal import Foundation
 internal import Synchronization
 internal import TestSupport
@@ -25,8 +26,7 @@ internal import Testing
             }
             try await group.waitForAll()
         }
-        let counted = count.withLock(\.self)
-        #expect(counted == 64)
+        expectNoDifference(count.withLock(\.self), 64)
     }
 
     @Test func aHolderThatDiedMakesTheNextOneRecoverFirst() async throws {

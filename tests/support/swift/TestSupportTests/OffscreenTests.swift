@@ -1,4 +1,5 @@
 internal import AppKit
+internal import CustomDump
 internal import Fixtures
 internal import SwiftUI
 internal import TestSupport
@@ -23,6 +24,6 @@ struct OffscreenTests {
         }
         let expected = Raster(width: 18, height: 8) { x, _ in x < 9 ? ink : .zero }
         let rasters = try captures.map { capture in try capture.get() }
-        #expect(rasters == [expected, expected])
+        expectNoDifference(rasters, [expected, expected])
     }
 }

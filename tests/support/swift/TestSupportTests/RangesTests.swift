@@ -1,3 +1,4 @@
+internal import CustomDump
 internal import Fixtures
 internal import Testing
 
@@ -5,11 +6,9 @@ internal import Testing
 
 struct RangesTests {
     @Test func integersOutsideStopAtTheEndsOfTheirType() {
-        let outside: [Int] = [.min, 0, 257, .max]
-        let pastBytes: [UInt8] = [8, .max]
-        #expect((1...256).valuesOutside == outside)
-        #expect((UInt8.min...7).valuesOutside == pastBytes)
-        #expect((UInt8.min ... .max).valuesOutside.isEmpty)
+        expectNoDifference((1...256).valuesOutside, [.min, 0, 257, .max])
+        expectNoDifference((UInt8.min...7).valuesOutside, [8, .max])
+        expectNoDifference((UInt8.min ... .max).valuesOutside, [])
     }
 
     @Test func numbersOutsideHoldTheNearestTheLargestAndNone() {

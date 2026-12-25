@@ -284,7 +284,8 @@ private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) 
         let painted = scene.painted { _, _ in (.init(image: field), .init(.zero), .normal) }
         let compute = try device.output(.rgba16, 24, 8, usage: [.shaderRead, .shaderWrite])
         let raster = try device.output(.rgba16, 24, 8, usage: [.shaderRead, .renderTarget])
-        try #require([compute, raster].map(painted.prefersRaster) == [false, true])
+        try #require(!painted.prefersRaster(compute))
+        try #require(painted.prefersRaster(raster))
         await #expect(throws: RenderingError.unmet(.disjointStorage)) { _ = try await renderer.run([.vector(painted, into: field)]) }
         _ = try await renderer.run([.vector(painted, into: compute), .vector(painted, into: raster)])
         let bounds = try #require(scene.primitives.first).bounds

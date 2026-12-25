@@ -12,11 +12,13 @@ private enum Hang: CaseIterable, Codable {
     func start() async {
         switch self {
         case .endlessLoop: sequence(first: 0) { round in round &+ 1 }.forEach { _ in }
-        case .blockedPool: await withTaskGroup { group in (0..<2 * ProcessInfo.processInfo.activeProcessorCount).forEach { _ in group.addTask { DispatchSemaphore(value: 0).wait() } } }
-        case .blockedMainThread: await MainActor.run { DispatchSemaphore(value: 0).wait() }
+        case .blockedPool: await withTaskGroup { group in (0..<2 * ProcessInfo.processInfo.activeProcessorCount).forEach { _ in group.addTask { block() } } }
+        case .blockedMainThread: await MainActor.run { block() }
         }
     }
 }
+
+private func block() { DispatchSemaphore(value: 0).wait() }
 
 private func expectOverdue(_ work: String, _ body: () async -> Void) async {
     await withKnownIssue {
@@ -49,7 +51,7 @@ struct WatchdogTests {
 
     @Test func aProcessStuckInItsOwnExitIsEnded() async {
         await #expect(processExitsWith: .signal(SIGALRM)) {
-            atexit { DispatchSemaphore(value: 0).wait() }
+            atexit { block() }
             await Watchdog(limit: .seconds(60)).run {}
         }
     }
