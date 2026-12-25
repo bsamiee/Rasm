@@ -220,9 +220,9 @@ struct EditorsTests {
             let edit = EditorSourceEdit([.init(range: NSRange(0..<0), text: "two ")])
             document.commit("two one", edit: edit, selection: .init(), in: EditorSession(document: document), at: document.version)
             view.unmarkText()
+            expectNoDifference(document.text, "two one")
+            expectNoDifference(view.string, "two one")
         }
-        expectNoDifference(document.text, "two one")
-        expectNoDifference(view.string, "two one")
     }
 
     @MainActor @Test func completingAWordAfterATriggerReplacesTheTriggerToo() {
