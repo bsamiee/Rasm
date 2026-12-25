@@ -60,7 +60,7 @@ public enum FieldImageEffect: ComputeEffect {
         let grid = longest >= Float(occupancyPage) && coverageLevels > 1 ? SIMD2((scene.width - 1) / occupancyTile + 1, (scene.height - 1) / occupancyTile + 1) : SIMD2<Int>.zero
         let wide = scene.device.supports32BitFloatFiltering && (scene.pixelFormat == .rgba32Float || output.pixelFormat == .rgba32Float)
         let format: MTLPixelFormat = wide ? .rgba32Float : .rgba16Float
-        let (cascades, tiles) = try session.resources(of: Self.self, for: (baseProbes, coverageLevels, grid, format), in: graph) { allocator throws(RenderingError) in
+        let (cascades, tiles) = try session.resources(of: Self.self, for: (scene.width, scene.height, baseProbes, coverageLevels, grid, format), in: graph) { allocator throws(RenderingError) in
             let maps = grid == .zero ? nil : try allocator.pyramid(width: max(1, scene.width >> reductionBits), height: max(1, scene.height >> reductionBits), pixelFormat: .r8Unorm, levels: mipCount)
             let probes = try (0..<coverageLevels).reversed().map { level throws(RenderingError) in
                 let side = 2 << level
@@ -70,18 +70,19 @@ public enum FieldImageEffect: ComputeEffect {
             return (probes, maps)
         }
         let filling = (name: "field_radiance_occupancy", library: Pass.Library.bundle(EffectLibrary.bundle), settings: [Pass.Argument]())
-        let occupancy =
-            try tiles.map { maps throws(RenderingError) in
-                let finer: [(any MTLTexture)?] = Array(repeating: nil, count: reductionBits)
-                return try ImagePyramid.passes(of: scene, into: finer + maps.levels.map(Optional.some), reduction: .maximum, by: filling)
-            } ?? []
-        let passes = cascades.indices.map { index in
+        let occupancy: [Pass]? = try tiles.map { maps throws(RenderingError) -> [Pass] in
+            let finer: [(any MTLTexture)?] = Array(repeating: nil, count: reductionBits)
+            let coarser: [(any MTLTexture)?] = maps.levels.map(Optional.some)
+            return try ImagePyramid.passes(of: scene, into: finer + coarser, reduction: .maximum, by: filling)
+        }
+        let passes: [Pass] = cascades.indices.map { index -> Pass in
             let upper = cascades[..<index].last?.atlas
             return EffectLibrary.pass(
                 "field_radiance_trace", textures: [cascades[index].atlas, scene, upper, cascades[index].level > 0 ? tiles?.texture : nil],
                 buffers: [.value(cascades[index].level), .value(interval), .value(falloff)], constants: [0: .bool(upper != nil), 1: .bool(!wide)])
         }
-        try EffectLibrary.encode(occupancy + passes + [EffectLibrary.pass("field_radiance_resolve", textures: [output, cascades[coverageLevels - 1].atlas])], into: &graph)
+        let resolve = EffectLibrary.pass("field_radiance_resolve", textures: [output, cascades[coverageLevels - 1].atlas])
+        try EffectLibrary.encode((occupancy ?? []) + passes + [resolve], into: &graph)
     }
 }
 

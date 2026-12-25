@@ -20,8 +20,8 @@ static inline auto groove_turns(const shader_foil_relief relief, const float2 po
     const float2 turned = point * rotation(relief.angle);
     const auto wavy = [&](const auto phase, const auto rate) { return metal::cos(phase) * wave_response(pixel * rate / math_tau); };
     const auto waved = [&] {
-        const float around = relief.arms * metal::precise::atan2(point.y, point.x) + relief.winding * metal::log2(metal::max(radius, FLT_MIN)) + math_tau * relief.rings * radius;
-        const float along = metal::length(float2(relief.arms, relief.winding * M_LOG2E_F + math_tau * relief.rings * radius)) / metal::max(radius, pixel);
+        const float around = relief.arms * metal::precise::atan2(point.y, point.x) + relief.winding * metal::log2(metal::max(radius, FLT_MIN)) + math_tau * relief.circles * radius;
+        const float along = metal::length(float2(relief.arms, relief.winding * M_LOG2E_F + math_tau * relief.circles * radius)) / metal::max(radius, pixel);
         const float3 wave = wavy(float3(turned * float2(relief.lines), around), float3(float2(relief.lines), along));
         return wave.x * wave.y * wave.z * metal::exp(-relief.fading * radius) * metal::saturate(safe_div(radius, relief.core, 1.0F));
     };

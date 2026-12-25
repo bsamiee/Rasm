@@ -29,7 +29,7 @@ typedef struct shader_foil_relief {
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the lines and the lozenges") USUAL(-1.5707963F, 1.5707963F);
     float arms MEANING("Waves around the middle");
     float winding MEANING("Radians those arms turn for each doubling of the distance from the middle");
-    float rings MEANING("Waves of those arms from the middle over a short side outward, whole circles without arms");
+    float circles MEANING("Waves of those arms from the middle over a short side outward, whole circles without arms");
     float core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance from the middle over which the waves set in");
     float fading PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rate at which the waves die away outward") USUAL(0.0F, 8.0F);
     float waves MEANING("Turns the crossed waves and arms give the grooves");
@@ -62,7 +62,7 @@ PRESET shader_foil_relief shader_foil_relief_etched = {.lines = {36.0F, 36.0F}, 
 PRESET shader_foil_relief shader_foil_relief_liquid = {.clouds = 0.35F, .grain = 9.0F};
 PRESET shader_foil_relief shader_foil_relief_cracked_ice = {.facets = 1.0F, .grain = 7.5F};
 PRESET shader_foil_relief shader_foil_relief_spiral = {.arms = 3.0F, .winding = 3.0F, .core = 0.015F, .fading = 3.0F, .waves = 0.3F, .grain = 1.0F};
-PRESET shader_foil_relief shader_foil_relief_rings = {.arms = -2.0F, .rings = 20.0F, .waves = 0.3F, .grain = 1.0F};
+PRESET shader_foil_relief shader_foil_relief_rings = {.arms = -2.0F, .circles = 20.0F, .waves = 0.3F, .grain = 1.0F};
 PRESET shader_foil_relief shader_foil_relief_lattice = {.grain = 1.0F, .tiles = {24.0F, 40.0F}, .tiled = 0.6F};
 PRESET shader_foil_relief shader_foil_relief_sunburst = {.arms = 24.0F, .core = 0.1F, .waves = 0.44F, .grain = 1.0F};
 

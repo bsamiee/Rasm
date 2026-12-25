@@ -258,7 +258,7 @@ extension FoilRelief {
 
     fileprivate func scaled(_ scale: Float, depth: Float) -> Self {
         var relief = self
-        (relief.lines, relief.crossLines, relief.winding, relief.rings) = (lines * scale, crossLines * scale, winding * scale, rings * scale)
+        (relief.lines, relief.crossLines, relief.winding, relief.circles) = (lines * scale, crossLines * scale, winding * scale, circles * scale)
         (relief.grain, relief.tiles) = (grain * scale, tiles * scale)
         (relief.waves, relief.crossed, relief.clouds, relief.facets, relief.tiled) = (waves * depth, crossed * depth, clouds * depth, facets * depth, tiled * depth)
         return relief
