@@ -1,3 +1,7 @@
+#if !WINDOWS
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+#endif
 using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
@@ -106,6 +110,7 @@ public sealed class DocumentSourceTests(Fixtures fixtures) {
 #if !WINDOWS
     [Fact(Timeout = 30000)]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.OSX))]
     public async Task AWindowOwnsOnlyTheNewDocumentAndNeverClosesItForANestedBorrower() {
         FilePath path = FilePath.From(await fixtures.PathAsync("window.3dm")).ThrowIfFail();
         using File3dm model = new();
