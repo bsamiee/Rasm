@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { diagnose } from '@rasm/nx-cpp/executors/clangd/executor';
+import { clangdExecutor } from '@rasm/nx-cpp/executors/clangd/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { expect, vi } from 'vitest';
 import { test } from '#/tree';
@@ -23,7 +23,7 @@ const it = test.extend('reading', ({ workspace, graphed }) => {
         const graph = await graphed({ ...TREE, ...files }, LINT);
         workspace.committed();
         const logged = vi.spyOn(console, 'log').mockReturnValue(undefined);
-        await workspace.execute(diagnose, { graph, project: 'kit', target: 'check--cpp-clangd' });
+        await workspace.execute(clangdExecutor, { graph, project: 'kit', target: 'check--cpp-clangd' });
         return logged.mock.calls.flat().join('\n');
     };
 });

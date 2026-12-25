@@ -2,7 +2,7 @@
     "executors": {
         "analyze": {
             "implementation": "./dist/executors/analyze/executor#analyzeExecutor",
-            "batchImplementation": "./dist/executors/analyze/executor#analyze",
+            "batchImplementation": "./dist/executors/analyze/executor#analyzeExecutor",
             "preferBatch": true,
             "schema": "./executors/analyze/schema.json",
             "description": "Compiles changed shaders, then checks LLVM AIR for recursion and instruction limits and runs Metal static analysis over those that compile"

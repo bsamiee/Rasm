@@ -8,7 +8,7 @@ import { ContentStore } from '#/content-store';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const diagnose = executor(
+const clangdExecutor = executor(
     Schema.Struct({}).annotate({ description: 'Prints every finding clangd shows in an editor, hints included, for C, C++ and Objective-C files whose content or includes changed, and refuses any. Workspace-relative files or folders after the target select the files below them' }),
     function* ({ __unparsed__: words }, { root }) {
         const named = words.map((word) => relative(root, resolve(root, word)));
@@ -25,4 +25,4 @@ const diagnose = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { diagnose };
+export { clangdExecutor };
