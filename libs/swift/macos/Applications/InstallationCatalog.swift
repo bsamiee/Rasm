@@ -48,6 +48,8 @@ private struct Held: Sendable {
     let read: Result<Installation, ApplicationError>
 }
 
+private let catalog = Mutex<[URL: Held]>([:])
+
 private struct DidUpdateMessage<Subject>: NotificationCenter.AsyncMessage {
     static var name: Notification.Name { .NSMetadataQueryDidUpdate }
 
@@ -108,21 +110,20 @@ extension Installation {
                     }
                 })
             let initial = roots.isEmpty ? [(filesChanged: true, failures: [Listing.Unreadable]())] : []
-            let cache = (catalog: [URL: Held](), disk: Optional<[Result<URL, Listing.Unreadable>]>.none)
-            _ = await chain(initial.async, deliveries).reduce(into: cache) { @MainActor @Sendable held, change in
-                held.disk = change.filesChanged ? await applicationsOnDisk(in: roots) : held.disk
-                switch held.disk {
+            let unread: [Result<URL, Listing.Unreadable>]? = nil
+            _ = await chain(initial.async, deliveries).reduce(into: unread) { @MainActor @Sendable held, change in
+                held = change.filesChanged ? await applicationsOnDisk(in: roots) : held
+                switch held {
                 case let disk?:
                     let indexed = started == true ? indexedApplications(in: query) : []
                     let running: [URL] = (configuration.includesRunningApplications ? NSWorkspace.shared.runningApplications : []).filter { application in
                         !application.isTerminated && application.activationPolicy == .regular && application.bundleIdentifier != nil
                     }.compactMap(\.bundleURL)
-                    let (listing, reads) = await read(indexed + disk.compactMap { $0[case: \.success] } + running, reusing: held.catalog)
+                    let listing = await read(indexed + disk.compactMap { $0[case: \.success] } + running)
                     continuation.yield(
                         Listing(
                             installations: listing.installations.filter { installation in name.map(installation.isNamed) ?? true },
                             unreadable: initialFailures + change.failures + disk.compactMap { $0[case: \.failure] } + listing.unreadable))
-                    held.catalog = reads
                 case nil: ()
                 }
             }
@@ -163,9 +164,9 @@ extension Installation {
         }
     }
 
-    public static func copies(ofBundleIdentifier identifier: String) async -> Listing { await read(NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier)).listing }
+    public static func copies(ofBundleIdentifier identifier: String) async -> Listing { await read(NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier)) }
 
-    public static func opening(_ contentType: UTType) async -> Listing { await read(NSWorkspace.shared.urlsForApplications(toOpen: contentType)).listing }
+    public static func opening(_ contentType: UTType) async -> Listing { await read(NSWorkspace.shared.urlsForApplications(toOpen: contentType)) }
 
     public func makeDefault(for contentType: UTType) async throws(ApplicationError) {
         try await ApplicationError.catching { try await NSWorkspace.shared.setDefaultApplication(at: url, toOpen: contentType) }
@@ -177,14 +178,15 @@ extension Installation {
 
     public static func opening(_ document: URL) async throws(ApplicationError) -> Listing {
         _ = try document.isFileURL ? ApplicationError.catching { try document.checkResourceIsReachable() } : true
-        return await read([NSWorkspace.shared.urlForApplication(toOpen: document)].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document)).listing
+        return await read([NSWorkspace.shared.urlForApplication(toOpen: document)].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document))
     }
 
-    @concurrent private static func read(_ candidates: [URL], reusing kept: [URL: Held] = [:]) async -> (listing: Listing, held: [URL: Held]) {
+    @concurrent private static func read(_ candidates: [URL]) async -> Listing {
         let resolved: [Result<URL, Listing.Unreadable>] = candidates.uniqued().map { candidate in
             Result { () throws(ApplicationError) in try resolvedBundle(candidate) }.mapError { failure in Listing.Unreadable(url: candidate, failure: failure) }
         }
         let bundles = Array(resolved.compactMap { $0[case: \.success] }.uniqued())
+        let kept = catalog.withLock(\.self)
         let reads = await bundles.concurrentMap { bundle -> (bundle: URL, held: Held)? in
             let stamp = Result { () throws(ApplicationError) -> (directory: Duration, information: Duration)? in
                 try ApplicationError.catching { try bundle.ifPresent { try (Duration(bundle.filePath.stat().st_ctim), Duration(infoPlist(in: bundle).filePath.stat().st_mtim)) } }
@@ -196,10 +198,13 @@ extension Installation {
             case (.failure(let failure), _): (bundle, Held(stamp: nil, read: .failure(failure)))
             }
         }.compacted()
-        let listing = Listing(
+        catalog.withLock { held in
+            bundles.forEach { bundle in held[bundle] = nil }
+            held.merge(reads.map { read in (read.bundle, read.held) }) { _, latest in latest }
+        }
+        return Listing(
             installations: reads.compactMap { read in read.held.read[case: \.success] },
             unreadable: resolved.compactMap { $0[case: \.failure] }
                 + reads.compactMap { read in read.held.read[case: \.failure].map { failure in Listing.Unreadable(url: read.bundle, failure: failure) } })
-        return (listing, Dictionary(reads.map { read in (read.bundle, read.held) }) { _, latest in latest })
     }
 }
