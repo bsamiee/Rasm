@@ -100,17 +100,16 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     @State private var unfilteredTop: ID?
     @State private var cache = LogOutputCache<ID>()
 
-    public init(
-        _ lines: [LogOutputLine<ID>], title: LocalizedStringResource? = nil, maxFittedHeight: CGFloat? = PanelMetrics().fallbackSize.height, wrapsLines: Bool = true, isExpanded: Binding<Bool>? = nil
-    ) {
+    public init(_ lines: [LogOutputLine<ID>], title: LocalizedStringResource? = nil, maxFittedHeight: CGFloat? = nil, wrapsLines: Bool = true, isExpanded: Binding<Bool>? = nil) {
         self.lines = lines
         self.title = title ?? LocalizedStringResource("Output", bundle: .module)
-        self.maxFittedHeight = maxFittedHeight.flatMap { height in height.isFinite && height > 0 ? height : nil }
+        self.maxFittedHeight = maxFittedHeight
         self.wrapsLines = wrapsLines
         self.isExpanded = isExpanded
     }
 
     public var body: some View {
+        let limit = maxFittedHeight ?? theme.panels.fallbackSize.height
         let expansion = isExpanded ?? $localExpanded
         let timeFormat = cache.timeFormat(locale: locale, calendar: calendar, timeZone: timeZone)
         let axes: Axis.Set = wrapsLines ? .vertical : [.vertical, .horizontal]
@@ -158,15 +157,16 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                         }
                     }.scrollTargetLayout().textSelection(.enabled).font(theme.typography.code).padding(theme.spacing.sm).frame(maxWidth: .infinity, alignment: .leading).onGeometryChange(
                         for: CGFloat?.self
-                    ) { [maxFittedHeight] proxy in
-                        maxFittedHeight.map { min($0, proxy.size.height) }
+                    ) { [limit] proxy in
+                        min(limit, proxy.size.height)
                     } action: { height in
                         contentHeight = height
                     }
                 }.scrollEdgeEffectStyle(.soft, for: wrapsLines ? .vertical : .all).concentricScrollIndicators(edges: wrapsLines ? .vertical : .all).scrollBounceBehavior(.basedOnSize, axes: axes)
-                    .scrollPosition($scrollPosition).defaultScrollAnchor(.bottom, for: .initialOffset).frame(maxHeight: maxFittedHeight.map { min($0, contentHeight ?? $0) })
-                    .onScrollTargetVisibilityChange(idType: ID.self) { ids in firstVisible = ids.first }.background(theme.colors.canvas, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape)
-                    .onScrollPhaseChange { previous, phase, context in
+                    .scrollPosition($scrollPosition).defaultScrollAnchor(.bottom, for: .initialOffset).frame(maxHeight: min(limit, contentHeight ?? limit)).onScrollTargetVisibilityChange(
+                        idType: ID.self
+                    ) { ids in firstVisible = ids.first }.background(theme.colors.canvas, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape).onScrollPhaseChange {
+                        previous, phase, context in
                         followsTail =
                             switch (matches, phase) {
                             case (nil, .tracking), (nil, .interacting), (nil, .decelerating): false

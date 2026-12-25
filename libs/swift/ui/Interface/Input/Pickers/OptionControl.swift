@@ -108,9 +108,9 @@ public enum OptionPresentation: Hashable, Sendable {
     case menu
     case segmented
     case radioGroup
-    case inlineList(searchable: Bool = false, maxHeight: CGFloat = PanelMetrics().fallbackSize.height)
-    case popover(searchable: Bool = true, maxHeight: CGFloat = PanelMetrics().choiceMaxHeight)
-    case comboBox(maxHeight: CGFloat = PanelMetrics().fallbackSize.height)
+    case inlineList(searchable: Bool = false, maxHeight: CGFloat? = nil)
+    case popover(searchable: Bool = true, maxHeight: CGFloat? = nil)
+    case comboBox(maxHeight: CGFloat? = nil)
 }
 
 public struct OptionItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
@@ -211,8 +211,9 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                 }.buttonStyle(.plain).focused($triggerFocused).focusEffectDisabled().focusVisibleRing(isFocused: triggerFocused, in: shape).surface(.control(), in: shape).accessibilityLabel(
                     Text(title)
                 ).accessibilityValue(selectedSummary(selectedItems)).popover(isPresented: dropdownPresentation, arrowEdge: .bottom) {
-                    list(searchable: searchable, maxHeight: maxHeight, dismiss: true).frame(minWidth: theme.panels.popoverMinWidth, idealWidth: theme.panels.popoverIdealWidth).padding(
-                        theme.spacing.xs)
+                    list(searchable: searchable, maxHeight: maxHeight ?? theme.panels.choiceMaxHeight, dismiss: true).frame(
+                        minWidth: theme.panels.popoverMinWidth, idealWidth: theme.panels.popoverIdealWidth
+                    ).padding(theme.spacing.xs)
                 }
             case .comboBox(let maxHeight): comboBox(maxHeight: maxHeight)
             }
@@ -324,7 +325,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
         }
     }
 
-    private func comboBox(maxHeight: CGFloat) -> some View {
+    private func comboBox(maxHeight: CGFloat?) -> some View {
         let text = Binding(
             get: { draft ?? (selection.allowsMultiple ? "" : selectedItems.first?.title.resolved(in: locale) ?? "") },
             set: { typed in
@@ -382,7 +383,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
         }
     }
 
-    private func list(searchable: Bool, maxHeight: CGFloat, dismiss: Bool, showsTokens: Bool = true) -> some View {
+    private func list(searchable: Bool, maxHeight: CGFloat?, dismiss: Bool, showsTokens: Bool = true) -> some View {
         let query = Binding(get: { draft ?? "" }, set: { draft = $0 })
         let matches = matching(query.wrappedValue)
         let available = bulkOptionIDs(matching: matches)
@@ -411,7 +412,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
 
             SelectableList(
                 matches ?? items, selection: .activation(selected: selected), selectionKey: \.id, children: matches == nil ? \.children : nil, expanded: $expanded, isSelectable: canActivate,
-                isExpandable: isEnabledInHierarchy, maxFittedHeight: maxHeight, highlightedID: $highlightedID, onActivate: { activate($0.id, dismiss: dismiss) },
+                isExpandable: isEnabledInHierarchy, maxFittedHeight: maxHeight ?? theme.panels.fallbackSize.height, highlightedID: $highlightedID, onActivate: { activate($0.id, dismiss: dismiss) },
                 onSelectAll: selection.allowsMultiple ? { @MainActor @Sendable in selection.applyBulkSelection(in: bulkOptionIDs(matching: matching(query.wrappedValue)), selectOnly: true) } : nil
             ) { item, selected, highlighted in
                 CollectionRow(Text(item.title), subtitle: item.subtitle.map { Text($0) }, isSelected: selected, isHighlighted: highlighted) {

@@ -72,7 +72,7 @@ private struct SettingsSelection: Equatable {
 
 public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View {
     private let selection: Binding<Selection>?
-    private let sidebarWidth: CGFloat
+    private let sidebarWidth: CGFloat?
     private let isSearchable: Bool
     private let content: Content
 
@@ -84,14 +84,14 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
     @State private var reveal: SettingsReveal?
     @State private var routes = NavigationRoutes<SettingsPane.ID>()
 
-    public init(selection: Binding<Selection>?, sidebarWidth: CGFloat = PanelMetrics().sidebarWidth, isSearchable: Bool = true, @ContentBuilder content: () -> Content) {
+    public init(selection: Binding<Selection>?, sidebarWidth: CGFloat? = nil, isSearchable: Bool = true, @ContentBuilder content: () -> Content) {
         self.selection = selection
-        self.sidebarWidth = sidebarWidth.isFinite && sidebarWidth > 0 ? sidebarWidth : PanelMetrics().sidebarWidth
+        self.sidebarWidth = sidebarWidth
         self.isSearchable = isSearchable
         self.content = content()
     }
 
-    public init(sidebarWidth: CGFloat = PanelMetrics().sidebarWidth, isSearchable: Bool = true, @ContentBuilder content: () -> Content) where Selection == String {
+    public init(sidebarWidth: CGFloat? = nil, isSearchable: Bool = true, @ContentBuilder content: () -> Content) where Selection == String {
         self.init(selection: nil, sidebarWidth: sidebarWidth, isSearchable: isSearchable, content: content)
     }
 
@@ -115,7 +115,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
             )
 
             NavigationSplitView {
-                sidebar(panes, sections: groups, activeID: activeID).navigationSplitViewColumnWidth(sidebarWidth)
+                sidebar(panes, sections: groups, activeID: activeID).navigationSplitViewColumnWidth(sidebarWidth ?? theme.panels.sidebarWidth)
             } detail: {
                 RoutedStack(routes, showsNativeBackButton: false) {
                     SettingsPage(item: root.flatMap { entries[$0] }.map { entry in (entry.pane, entry.subview) }, query: query, reveal: reveal)

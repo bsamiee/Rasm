@@ -73,6 +73,27 @@ extension Theme {
     public let pixelScale: Float
 }
 
+@MainActor final class ChangedTheme {
+    private var kept: Theme?
+
+    func applying(_ change: (inout Theme) -> Void, to inherited: Theme) -> Theme {
+        var changed = inherited
+        change(&changed)
+        let current = kept.flatMap { $0 == changed ? $0 : nil } ?? changed
+        kept = current
+        return current
+    }
+}
+
+private struct ThemeChange: ViewModifier {
+    @Environment(\.configuredTheme) private var inherited
+    @State private var theme = ChangedTheme()
+
+    let change: (inout Theme) -> Void
+
+    func body(content: Content) -> some View { content.environment(\.configuredTheme, theme.applying(change, to: inherited)) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
@@ -105,7 +126,7 @@ extension EnvironmentValues {
     public var focusRingWidth: CGFloat { configuredTheme.controls.focusRingWidth(for: effectiveColorSchemeContrast) }
 }
 
-extension View { public func theme(_ change: @escaping (inout Theme) -> Void) -> some View { transformEnvironment(\.configuredTheme, transform: change) } }
+extension View { public func theme(_ change: @escaping (inout Theme) -> Void) -> some View { modifier(ThemeChange(change: change)) } }
 
 extension Palette.Role: ShapeStyle { public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR { environment.resolvedPalette[self].resolved } }
 

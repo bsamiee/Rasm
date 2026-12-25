@@ -8,15 +8,15 @@ public import SwiftUI
 public struct CommandPaletteConfiguration: Sendable {
     public var shortcut: KeyboardShortcut?
     public var placeholder: LocalizedStringResource?
-    public var maxWidth: CGFloat
-    public var maxHeight: CGFloat
+    public var maxWidth: CGFloat?
+    public var maxHeight: CGFloat?
     public var recentLimit: Int
     public var recentStorageKey: String?
     public var onFailure: (@MainActor @Sendable (any Error) -> Void)?
 
     public init(
-        shortcut: KeyboardShortcut? = KeyboardShortcut("p", modifiers: [.command, .shift]), placeholder: LocalizedStringResource? = nil, maxWidth: CGFloat = PanelMetrics().commandPaletteSize.width,
-        maxHeight: CGFloat = PanelMetrics().commandPaletteSize.height, recentLimit: Int = 12, recentStorageKey: String? = nil, onFailure: (@MainActor @Sendable (any Error) -> Void)? = nil
+        shortcut: KeyboardShortcut? = KeyboardShortcut("p", modifiers: [.command, .shift]), placeholder: LocalizedStringResource? = nil, maxWidth: CGFloat? = nil, maxHeight: CGFloat? = nil,
+        recentLimit: Int = 12, recentStorageKey: String? = nil, onFailure: (@MainActor @Sendable (any Error) -> Void)? = nil
     ) {
         self.shortcut = shortcut
         self.placeholder = placeholder
@@ -70,9 +70,9 @@ private struct WindowCommandPalette: ViewModifier {
     func body(content: Content) -> some View {
         let isAttached = overlays.isAttached
         let installation = Installation(isAttached: isAttached, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, modal: overlays.modal)
-        let scale = theme.motion.scaleFadeFactor
+        let (scale, commandPaletteSize) = (theme.motion.scaleFadeFactor, theme.panels.commandPaletteSize)
         let palette = Overlay(.palette) { palette in
-            palette.maxWidth = configuration.maxWidth
+            palette.maxWidth = configuration.maxWidth ?? commandPaletteSize.width
             palette.transition = { AnyTransition(ScaleTransition(scale, anchor: .top).combined(with: .opacity)) }
         }
 
@@ -118,8 +118,7 @@ struct CommandPaletteView: View {
         let order = matches.compactMap { command in center.canSubmit(command.id) ? command.id : nil }
         let eligible = Set(order)
         let activeID = activeHighlight(in: order, eligible: eligible)
-        let height = configuration.maxHeight
-        let fittedHeight = height.isFinite && height > 0 ? height : theme.panels.commandPaletteSize.height
+        let fittedHeight = configuration.maxHeight ?? theme.panels.commandPaletteSize.height
 
         PanelSections {
             searchField(eligibleIDs: order, eligible: eligible)

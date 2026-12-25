@@ -47,6 +47,12 @@ struct TokensTests {
         expectNoDifference(ControlMetrics().hairlineWidth(pixelLength: 0.5, contrast: contrast), width)
     }
 
+    @MainActor @Test func aChangeOfTheThemeSolvesItsPaletteOnceHoweverOftenItsViewUpdates() {
+        let changed = ChangedTheme()
+        let revisions = (0..<3).map { _ in changed.applying({ $0.colors.accentSource = .fixed(AdaptiveColor(.orange)) }, to: .default).colors.resolved(for: .dark).revision }
+        expectNoDifference(Set(revisions).count, 1)
+    }
+
     @Test func aStoredDensityReplacesSpacingAndRadiiAheadOfStatedLengths() {
         var theme = Theme(spacing: .comfortable, radii: .comfortable)
         theme.apply(MetricsOverride(density: .compact, itemSpacing: 7, cornerRadius: 3))

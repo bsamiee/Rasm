@@ -24,18 +24,19 @@ public struct PolicyTransition<Base: Transition>: Transition {
 extension PolicyTransition: Sendable where Base: Sendable {}
 
 public struct SlideTransition: Transition, Sendable {
-    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.configuredTheme.motion.slideFadeOffset) private var themeDistance
 
     fileprivate let edge: Edge
-    fileprivate let distance: CGFloat
+    fileprivate let distance: CGFloat?
 
     public func body(content: Content, phase: TransitionPhase) -> some View {
+        let distance = distance ?? themeDistance
         let outward: CGSize =
-            switch (edge, layoutDirection) {
-            case (.top, _): CGSize(width: 0, height: -distance)
-            case (.bottom, _): CGSize(width: 0, height: distance)
-            case (.leading, .rightToLeft), (.trailing, _): CGSize(width: distance, height: 0)
-            case (.leading, _): CGSize(width: -distance, height: 0)
+            switch edge {
+            case .top: CGSize(width: 0, height: -distance)
+            case .bottom: CGSize(width: 0, height: distance)
+            case .leading: CGSize(width: -distance, height: 0)
+            case .trailing: CGSize(width: distance, height: 0)
             }
         content.offset(phase.isIdentity ? .zero : outward)
     }
@@ -47,4 +48,4 @@ extension Transition {
     public func respectingPolicy(atLeast limit: Motion.Policy = .system, fallback: Motion.Fallback = .fade) -> PolicyTransition<Self> { PolicyTransition(base: self, limit: limit, fallback: fallback) }
 }
 
-extension Transition where Self == SlideTransition { public static func slide(toward edge: Edge, distance: CGFloat = Motion().slideFadeOffset) -> Self { Self(edge: edge, distance: distance) } }
+extension Transition where Self == SlideTransition { public static func slide(toward edge: Edge, distance: CGFloat? = nil) -> Self { Self(edge: edge, distance: distance) } }
