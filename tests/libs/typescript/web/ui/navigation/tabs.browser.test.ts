@@ -1,6 +1,7 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
+import { actWhenDrawn } from '@rasm/testing/web/act-when-drawn';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Effect } from 'effect';
@@ -32,6 +33,19 @@ it.live(
         yield* isSelected('Detail');
         yield* expectStatus('Reports', 'Section Detail');
         assert.deepStrictEqual(yield* Effect.promise(() => scanAccessibility(container)), []);
+    }),
+);
+
+it.live(
+    'draws the contents of a tab in their place at once, while the last ones still fade above them',
+    Effect.fnUntraced(function* () {
+        yield* openCase(NavigationTabsCases.three);
+        const measureTops = () => [page.getByRole('button', { name: 'Close Section' }), page.getByText('Below the tabs')].map((locator) => locator.element().getBoundingClientRect().top);
+        const { answer } = yield* actWhenDrawn('[role="tabpanel"][data-ending-style]', measureTops);
+        yield* Effect.promise(() => userEvent.click(findTab('Section')));
+        const tops = yield* answer;
+        yield* Effect.promise(() => expect.poll(() => document.querySelector('[role="tabpanel"][data-ending-style]')).toBeNull());
+        assert.deepStrictEqual(measureTops(), tops);
     }),
 );
 
