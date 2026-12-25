@@ -3,6 +3,7 @@ import { assertSome } from '@effect/vitest/utils';
 import { MediaEncoder } from '@rasm/mediaencoder/application';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
+import { mediaEncoderContract } from '@rasm/testing-adobe/contracts/media-encoder';
 import { Effect, Fiber, Option, Queue, Stream, Struct } from 'effect';
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
@@ -31,7 +32,7 @@ FakeMediaEncoder.suite('MediaEncoder', (it) => {
             yield* MediaEncoder.encode(FILM, OUTPUT_FILE, { preset: PRESET, started: false });
             const [{ containment }, { presets, progressItems }, job] = yield* Effect.all([MediaEncoder, FakeMediaEncoder, FakeMediaEncoder.job]);
             const [[, item], [, preset]] = [progressItems, presets];
-            const addressed = Option.getOrThrow(Option.all([job, item, preset].map((held) => Option.flatMap(Option.fromUndefinedOr(held), (value) => containment.reference(value)))));
+            const addressed = Option.getOrThrow(Option.all([job, item, preset].map((object) => Option.flatMap(Option.fromUndefinedOr(object), (value) => containment.reference(value)))));
             progressItems.shift();
             presets.shift();
             assert.deepStrictEqual<readonly unknown[]>(yield* Effect.forEach(addressed, ({ specifier }) => Effect.flatMap(Specifier.parse(specifier), containment.resolve)), [job, item, preset]);
@@ -117,18 +118,18 @@ FakeMediaEncoder.suite('MediaEncoder', (it) => {
         Effect.fnUntraced(function* () {
             const project = { nativePath: '/media/cut.prproj' };
             const [{ id } = { id: '' }] = yield* MediaEncoder.listProjectItems(project);
-            const { jobs } = yield* FakeMediaEncoder;
+            const { RenderJob, jobs } = yield* FakeMediaEncoder;
             const answers = yield* Effect.all([
                 MediaEncoder.encode(FILM, OUTPUT_FILE, { preset: PRESET, rotation: 90, overwriteOutputFile: true, workArea: ['500 millis', '2 seconds'] }),
                 MediaEncoder.encode(project, OUTPUT_FILE, { preset: PRESET, projectItem: id, workArea: 'IN_TO_OUT_POINTS', includeSourceXMP: undefined }),
                 MediaEncoder.encode([FILM, { nativePath: '/media/titles.mov' }], OUTPUT_FILE, { preset: PRESET }),
             ]);
             assert.deepStrictEqual(
-                jobs.map(({ given, state: { status } }) => [given, status]),
+                jobs.map(({ request, state: { status } }) => [request, status === RenderJob.STATUS_DONE]),
                 [
-                    [{ source: FILM.nativePath, preset: PRESET, output: OUTPUT_FILE.nativePath, options: { rotation: 90, overwriteOutputFile: true, customInPoint: 0.5, customOutPoint: 2 } }, 2],
-                    [{ source: project.nativePath, projectItem: 's1', preset: PRESET, output: OUTPUT_FILE.nativePath, options: { workAreaType: 1 } }, 2],
-                    [{ source: [FILM.nativePath, '/media/titles.mov'], preset: PRESET, output: OUTPUT_FILE.nativePath }, 2],
+                    [{ source: FILM.nativePath, preset: PRESET, output: OUTPUT_FILE.nativePath, options: { rotation: 90, overwriteOutputFile: true, customInPoint: 0.5, customOutPoint: 2 } }, true],
+                    [{ source: project.nativePath, projectItem: 's1', preset: PRESET, output: OUTPUT_FILE.nativePath, options: { workAreaType: 1 } }, true],
+                    [{ source: [FILM.nativePath, '/media/titles.mov'], preset: PRESET, output: OUTPUT_FILE.nativePath }, true],
                 ],
             );
             const { containment } = yield* MediaEncoder;
@@ -173,20 +174,20 @@ FakeMediaEncoder.suite('MediaEncoder', (it) => {
     it.effect(
         'follows a job from the wait for its turn to its written file, then stops listening',
         Effect.fnUntraced(function* () {
-            const { overall, queue } = yield* FakeMediaEncoder;
+            const { RenderJob, overall, queue } = yield* FakeMediaEncoder;
             const { job } = yield* MediaEncoder.encode(FILM, OUTPUT_FILE, { preset: PRESET, started: false });
-            const held = yield* FakeMediaEncoder.job;
+            const renderJob = yield* FakeMediaEncoder.job;
             const reports = yield* Queue.unbounded<Stream.Success<ReturnType<typeof MediaEncoder.progress>>>();
             const following = yield* MediaEncoder.progress(job).pipe(
                 Stream.runForEach((report) => Queue.offer(reports, report)),
                 Effect.forkScoped,
             );
             assert.deepStrictEqual(yield* Queue.take(reports), { status: 'STATUS_WAITING', message: '', completed: 0 });
-            held.advance({ status: held.STATUS_ENCODING, percent: 25, message: 'Analyzing audio...' });
+            renderJob.advance({ status: RenderJob.STATUS_ENCODING, percent: 25, message: 'Analyzing audio...' });
             assert.deepStrictEqual(yield* Queue.take(reports), { status: 'STATUS_ENCODING', message: 'Analyzing audio...', completed: 0.25 });
-            held.advance({});
+            renderJob.advance({});
             yield* TestClock.adjust(0);
-            held.advance({ status: held.STATUS_DONE_WARNING, percent: 100, message: '' });
+            renderJob.advance({ status: RenderJob.STATUS_DONE_WARNING, percent: 100, message: '' });
             assert.deepStrictEqual(yield* Queue.take(reports), { status: 'STATUS_DONE_WARNING', message: '', completed: 1 });
             yield* Fiber.join(following);
             assert.strictEqual(overall.listenerCount() + queue.listenerCount(), 0);
@@ -205,11 +206,15 @@ FakeMediaEncoder.suite('MediaEncoder', (it) => {
         'fails with the error text of a job that could not be encoded',
         Effect.fnUntraced(function* () {
             const { job } = yield* MediaEncoder.encode(FILM, OUTPUT_FILE, { preset: PRESET, started: false });
-            const held = yield* FakeMediaEncoder.job;
-            held.advance({ status: held.STATUS_FAILED, error: 'Codec missing or unavailable' });
+            const [{ RenderJob }, renderJob] = yield* Effect.all([FakeMediaEncoder, FakeMediaEncoder.job]);
+            renderJob.advance({ status: RenderJob.STATUS_FAILED, error: 'Codec missing or unavailable' });
             const failed = yield* Effect.flip(Stream.runDrain(MediaEncoder.progress(job)));
             assert.instanceOf(failed, ObjectModelError);
             assert.deepStrictEqual([failed.reason._tag, failed.cause], ['Refused', 'Codec missing or unavailable']);
         }),
     );
 });
+
+// --- [CONTRACT]
+
+mediaEncoderContract.onFake(FakeMediaEncoder.layer, { execute: MediaEncoder.execute, state: Effect.succeed({ format: 'H.264', preset: '/presets/H.264.epr', source: '/media/film.mov', output: '/media/film.mp4' }) });

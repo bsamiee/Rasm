@@ -12,7 +12,7 @@ import { Array, Context, Duration, Effect, Function, flow, Layer, Option, Predic
 
 const JOB_EVENTS = ['RENDER_QUEUE_STATUS_CHANGED', 'NEXT_JOB_ENCODING_EVENT', 'MEDIA_ITEM_CREATED_EVENT', 'ENCODE_COMPLETE_EVENT'] as const;
 const STATUS_ENDS = { STATUS_WAITING: false, STATUS_ENCODING: false, STATUS_PAUSED: false, STATUS_DONE: true, STATUS_DONE_WARNING: true } as const;
-const PRESET_READERS = { id: 'getID', name: 'getDisplayName', format: 'getFormatName', type: 'getPresetType', folder: 'getFolderDisplayPath', path: 'getFilePath', summary: 'getSummaryJSON' } as const;
+const PRESET_READERS = { id: 'getID', name: 'getDisplayName', type: 'getPresetType', folder: 'getFolderDisplayPath', path: 'getFilePath', summary: 'getSummaryJSON' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ interface Rendering {
     readonly overwriteOutputFile?: boolean | undefined;
     readonly importSequencesNatively?: boolean | undefined;
 }
-interface Heard {
+interface NamedEvent {
     readonly name: string;
     readonly event: Event;
 }
@@ -43,6 +43,7 @@ const Module = Schema.Struct({
         },
         Predicate.isFunction,
     ),
+    RenderJob: HostObject(Struct.Record(Struct.keys(STATUS_ENDS), Schema.Int), Predicate.isFunction),
     RenderOptions: HostObject(Struct.Record(['WORKAREATYPE_DEFAULT', 'WORKAREATYPE_ENTIRE_SEQUENCE', 'WORKAREATYPE_IN_TO_OUT_POINTS', 'WORKAREATYPE_WORKAREA'], Schema.Int), (value): value is new () => object => Predicate.isFunction(value)),
     TickTime: HostObject({ createWithSeconds: HostObject.Callable }, Predicate.isFunction),
     WatchFolder: HostObject({ getInstance: HostObject.Callable, WATCH_FOLDER_ENCODER_STATUS_CHANGED: Schema.String }, Predicate.isFunction),
@@ -50,7 +51,7 @@ const Module = Schema.Struct({
     ProgressItem: HostObject({ EVENT_PROGRESS_ITEM_VALUE_CHANGED: Schema.String }, Predicate.isFunction),
     PresetManager: HostObject(Struct.Record(['getFormatNameList', 'getPresetsForFormat', 'findPresetByID'], HostObject.Callable), Predicate.isFunction),
 });
-const Job = HostObject({ ...Struct.Record(['getStatus', 'getEncodeProgress', 'getEncodeProgressMessage', 'getErrorText'], HostObject.Callable), ...Struct.Record(Struct.keys(STATUS_ENDS), Schema.Int) });
+const Job = HostObject(Struct.Record(['getStatus', 'getEncodeProgress', 'getEncodeProgressMessage', 'getErrorText'], HostObject.Callable));
 const Category = HostObject({ id: Schema.String, ...Struct.Record(['getProgressItems', 'getProgressItemFromReferenceID'], HostObject.Callable) });
 const Preset = HostObject(Struct.Record(Record.values(PRESET_READERS), HostObject.Callable));
 
@@ -70,7 +71,7 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
                     is: isProgressItem<object>,
                     owner: ({ referenceId }) => listCategories().find((category) => Predicate.isNotNullish(category.getProgressItemFromReferenceID(referenceId))),
                 }),
-                preset: Containment.kind({ items: () => readPresets(PresetManager), key: { id: (preset) => preset.getID() }, by: { id: (_, id) => PresetManager.findPresetByID(`${id}`) }, is: Schema.is(Preset)<object> }),
+                preset: Containment.kind({ items: () => readPresets(PresetManager).map(({ preset }) => preset), key: { id: (preset) => preset.getID() }, by: { id: (_, id) => PresetManager.findPresetByID(`${id}`) }, is: Schema.is(Preset)<object> }),
             }),
         };
     }),
@@ -80,7 +81,9 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
     // --- [ENCODING]
 
     static readonly listPresets = (format?: string) =>
-        MediaEncoder.use(({ PresetManager }) => Effect.try({ try: () => readPresets(PresetManager, Array.fromNullishOr(format)).map((preset) => Record.map(PRESET_READERS, (reader) => preset[reader]())), catch: ObjectModelError.refused(`presets of ${format ?? 'every format'}`) })).pipe(Effect.flatMap(decodePresetRows));
+        MediaEncoder.use(({ PresetManager }) =>
+            Effect.try({ try: () => readPresets(PresetManager, format === undefined ? undefined : [format]).map(({ preset, ...row }) => ({ ...row, ...Record.map(PRESET_READERS, (reader) => preset[reader]()) })), catch: ObjectModelError.refused(`presets of ${format ?? 'every format'}`) }),
+        ).pipe(Effect.flatMap(decodePresetRows));
     static readonly listProjectItems = ({ nativePath }: Media) => MediaEncoder.use(({ RenderQueue }) => Effect.tryPromise({ try: () => Promise.resolve(RenderQueue.getProjectItems(nativePath)), catch: ObjectModelError.refused(`project items of ${nativePath}`) })).pipe(Effect.flatMap(decodeProjectItems));
     static readonly encode = Effect.fnUntraced(function* (
         ...[source, output, { preset, started = true, projectItem, ...rendering }]: [source: Media, output: Media, options: Destination & Rendering] | [sources: readonly Media[], output: Media, options: Destination & Partial<Record.ReadonlyRecord<keyof Rendering, undefined>>]
@@ -106,18 +109,18 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
     });
     static readonly progress: (target: Specifier) => Stream.Stream<{ readonly status: keyof typeof STATUS_ENDS; readonly message: string; readonly completed: number }, ObjectModelError | Schema.SchemaError | SearchError, MediaEncoder> = flow(
         Effect.fnUntraced(function* (target: Specifier) {
-            const { containment, ProgressCategoryContainer, ProgressItem, RenderQueue } = yield* MediaEncoder;
+            const { containment, ProgressCategoryContainer, ProgressItem, RenderJob, RenderQueue } = yield* MediaEncoder;
             const job = yield* Effect.flatMap(containment.resolve(target), decodeJob);
             const refused = ObjectModelError.refused(`encode of ${target.leaf}`);
             const read = Effect.gen(function* () {
                 const { status, percent, message, error } = yield* Effect.try({ try: () => decodeJobState({ status: job.getStatus(), percent: job.getEncodeProgress(), message: job.getEncodeProgressMessage(), error: job.getErrorText() }), catch: refused });
                 const name = yield* Effect.fromOption(
-                    Array.findFirst(Struct.keys(STATUS_ENDS), (each) => job[each] === status),
+                    Array.findFirst(Struct.keys(STATUS_ENDS), (each) => RenderJob[each] === status),
                     () => refused(error),
                 );
                 return { status: name, message, completed: percent / 100 };
             });
-            const changes = yield* Queue.sliding<Heard>(1);
+            const changes = yield* Queue.sliding<NamedEvent>(1);
             yield* attach(changes, () => decodeQueueCategory(decodeContainer(ProgressCategoryContainer.getContainer()).getOrCreateProgressCategory(RenderQueue.PROGRESS_CATEGORY_ID)).getOverallProgressItem(), [ProgressItem.EVENT_PROGRESS_ITEM_VALUE_CHANGED]);
             yield* attach(changes, () => RenderQueue.getInstance(), [RenderQueue.AUDIO_PREPROGRESS_VALUE_CHANGED, ...JOB_EVENTS.map((name) => RenderQueue[name])]);
             return Stream.fromQueue(changes).pipe(
@@ -134,9 +137,9 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
 
     static readonly listen = flow(
         Effect.fnUntraced(function* (source: 'RenderQueue' | 'WatchFolder' | object, names: readonly string[]) {
-            const [host, heard] = yield* Effect.all([MediaEncoder, Queue.unbounded<Heard>()]);
-            yield* attach(heard, () => (Predicate.isString(source) ? host[source].getInstance() : source), names);
-            return Stream.fromQueue(heard);
+            const [host, events] = yield* Effect.all([MediaEncoder, Queue.unbounded<NamedEvent>()]);
+            yield* attach(events, () => (Predicate.isString(source) ? host[source].getInstance() : source), names);
+            return Stream.fromQueue(events);
         }),
         Stream.unwrap,
     );
@@ -188,7 +191,7 @@ const decodeProjectItems = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct
 const decodeReply = Schema.decodeUnknownEffect(Schema.Struct({ ...Struct.Record(['jobGroupId', 'jobId', 'message', 'outputPath'], Schema.String), result: Schema.Int }));
 const decodePayload = Schema.decodeUnknownEffect(Schema.Struct({ jobId: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Int), isOkToMoveFile: Schema.optionalKey(Schema.Boolean) }));
 
-const readPresets = (manager: (typeof Module.Type)['PresetManager'], formats: readonly string[] = []) => Array.match(formats, { onEmpty: () => decodeFormats(manager.getFormatNameList()), onNonEmpty: Function.identity }).flatMap((format) => decodePresets(manager.getPresetsForFormat(format)));
+const readPresets = (manager: (typeof Module.Type)['PresetManager'], formats: readonly string[] = decodeFormats(manager.getFormatNameList())) => formats.flatMap((format) => decodePresets(manager.getPresetsForFormat(format)).map((preset) => ({ format, preset })));
 const makeRenderOptions = ({ RenderOptions, TickTime }: Pick<typeof Module.Type, 'RenderOptions' | 'TickTime'>, { workArea, ...settings }: Omit<Rendering, 'projectItem'>) => {
     const options = decodeRenderOptions(new RenderOptions());
     Struct.keys(settings)
@@ -199,7 +202,7 @@ const makeRenderOptions = ({ RenderOptions, TickTime }: Pick<typeof Module.Type,
     UndefinedOr.map(workArea, (area) => (Predicate.isString(area) ? options.setWorkAreaType(RenderOptions[`WORKAREATYPE_${area}`]) : options.setCustomInAndOutPoints(...area.map((time) => TickTime.createWithSeconds(Duration.toSeconds(time))))));
     return options;
 };
-const attach = Effect.fnUntraced(function* (heard: Queue.Queue<Heard>, locate: () => unknown, names: readonly string[]) {
+const attach = Effect.fnUntraced(function* (events: Queue.Queue<NamedEvent>, locate: () => unknown, names: readonly string[]) {
     const emitter = yield* Effect.try({ try: () => decodeEmitter(locate()), catch: ObjectModelError.refused(`source of ${names.join(', ')}`) });
     yield* Effect.forEach(
         names,
@@ -207,7 +210,7 @@ const attach = Effect.fnUntraced(function* (heard: Queue.Queue<Heard>, locate: (
             const refused = ObjectModelError.refused(`listener of ${name}`);
             const call = (run: () => unknown) => Effect.try({ try: run, catch: refused });
             const listener = (event: Event) => {
-                Queue.offerUnsafe(heard, { name, event });
+                Queue.offerUnsafe(events, { name, event });
             };
             return Effect.acquireRelease(
                 Effect.andThen(
