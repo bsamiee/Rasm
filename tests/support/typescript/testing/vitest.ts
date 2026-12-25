@@ -61,7 +61,7 @@ const vitestConfig = (
                       ...((suites.browser !== undefined || suites.workers !== undefined) && { node: {} }),
                       ...(suites.workers !== undefined && { workers: { plugins: [suites.workers], test: { include: ['**/*.workers.test.ts'] } } }),
                       ...(suites.browser !== undefined && {
-                          browser: mergeConfig(Struct.omit(suites.browser, ['engines']), { optimizeDeps: { entries: ['**/*.browser.test.ts'] }, test: { include: ['**/*.browser.test.ts'], browser: { enabled: true, instances: (suites.browser.engines ?? ENGINES).map((browser) => ({ browser })) } } }),
+                          browser: mergeConfig(Struct.omit(suites.browser, ['engines']), { optimizeDeps: { entries: ['**/*.browser.test.ts'], force: true }, test: { include: ['**/*.browser.test.ts'], browser: { enabled: true, instances: (suites.browser.engines ?? ENGINES).map((browser) => ({ browser })) } } }),
                       }),
                   },
                   suites.parts ?? {},
