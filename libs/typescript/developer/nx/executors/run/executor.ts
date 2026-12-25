@@ -10,13 +10,13 @@ const FILE_TOKEN = '{args.file}';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const runCommands = executor(
+const runExecutor = executor(
     Schema.Struct({
-        commands: executor.defaulted(Schema.Array(ExecutorCommand.Entry), [], 'Commands run in order or concurrently as parallel states, past a failure as keepGoing states, a command holding {args.file} running once per dependency output the task hashes, as its absolute path'),
-        cwd: executor.defaulted(Schema.String, '.', 'Default working directory relative to the workspace root'),
+        commands: executor.withDefault(Schema.Array(ExecutorCommand.Entry), [], 'Commands run in order or concurrently as parallel states, past a failure as keepGoing states, a command holding {args.file} running once per dependency output the task hashes, as its absolute path'),
+        cwd: executor.withDefault(Schema.String, '.', 'Default working directory relative to the workspace root'),
         env: executor.env.annotate({ description: 'Default environment variables applied to every command' }),
-        parallel: executor.defaulted(Schema.Boolean, false, 'Runs entries concurrently when true, or in order when false'),
-        keepGoing: executor.defaulted(Schema.Boolean, false, 'Runs every entry past a failure and fails with each failure once all finish when true, or stops at the first failure when false'),
+        parallel: executor.withDefault(Schema.Boolean, false, 'Runs entries concurrently when true, or in order when false'),
+        keepGoing: executor.withDefault(Schema.Boolean, false, 'Runs every entry past a failure and fails with each failure once all finish when true, or stops at the first failure when false'),
     }).annotate({ description: 'Runs lists of commands with per-command cwd and env' }),
     function* ({ commands, parallel, keepGoing, ...options }, { files, host, launch, root }) {
         const readsFile = ({ command }: ExecutorCommand) => command.some((word) => word.includes(FILE_TOKEN));
@@ -30,4 +30,4 @@ const runCommands = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { runCommands };
+export { runExecutor };

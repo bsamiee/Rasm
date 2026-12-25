@@ -8,13 +8,13 @@ import { Workspace } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const stated = () => Record.filter({ ...process.env }, (_, name) => name.startsWith('CASE_'));
+const caseVariables = () => Record.filter({ ...process.env }, (_, name) => name.startsWith('CASE_'));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
 const STORED = { CASE_NUMBER: '1', CASE_UNDEFINED: 'undefined' };
-const beside = Promise.withResolvers<undefined>();
+const sibling = Promise.withResolvers<undefined>();
 const restored = Promise.withResolvers<undefined>();
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -24,12 +24,12 @@ describe.concurrent('variables of a case', () => {
         Object.assign(process.env, { CASE_NUMBER: 1, CASE_UNDEFINED: undefined, CASE_KEPT: 'kept', CASE_REMOVED: 'removed' });
 
         vi.stubEnv('CASE_KEPT', 'one').stubEnv('CASE_KEPT', 'two').stubEnv('CASE_REMOVED', undefined).stubEnv('CASE_ADDED', 'added');
-        const stubbed = stated();
-        await beside.promise;
+        const stubbed = caseVariables();
+        await sibling.promise;
         vi.unstubAllEnvs();
         restored.resolve(undefined);
 
-        expect([stubbed, stated()]).toStrictEqual([
+        expect([stubbed, caseVariables()]).toStrictEqual([
             { ...STORED, CASE_KEPT: 'two', CASE_ADDED: 'added' },
             { ...STORED, CASE_KEPT: 'kept', CASE_REMOVED: 'removed' },
         ]);
@@ -37,7 +37,7 @@ describe.concurrent('variables of a case', () => {
 
     it('stay stubbed while a case beside it gives its own back', async () => {
         vi.stubEnv('CASE_KEPT', 'beside');
-        beside.resolve(undefined);
+        sibling.resolve(undefined);
         await restored.promise;
 
         expect(process.env['CASE_KEPT']).toBe('beside');

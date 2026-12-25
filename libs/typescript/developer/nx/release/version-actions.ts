@@ -29,6 +29,7 @@ type Release<O, A> = {
     readonly readText: (file: string) => Effect.Effect<string, Cause.NoSuchElementError>;
     readonly tag: (version: string) => string;
     readonly assetUrl: (version: string, asset: string) => Effect.Effect<string, NxError>;
+    readonly outsideRange: (range: { readonly collection: string; readonly current: string; readonly version: string }, file: string) => NxError;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -47,7 +48,7 @@ const commit = (tree: Tree, edits: readonly Edit[]) =>
 const versionActions = <O, E, A>({
     options,
     manifests,
-    manifest: stated,
+    manifest: manifestReader,
     stable = false,
 }: {
     readonly options: Schema.Codec<O, E>;
@@ -56,12 +57,12 @@ const versionActions = <O, E, A>({
     readonly stable?: boolean | undefined;
 }) => {
     const decodeOptions = Schema.decodeUnknownSync(options);
-    const decode = Schema.isSchema(stated) ? ({ file, text }: Edit) => NxWorkspace.decode<typeof stated, unknown>(stated, file)(text) : stated;
+    const decode = Schema.isSchema(manifestReader) ? ({ file, text }: Edit) => NxWorkspace.decode<typeof manifestReader, unknown>(manifestReader, file)(text) : manifestReader;
     const parsed = new Map<string, Manifest<A>>();
     const parse = (edit: Edit): Effect.Effect<Manifest<A>, NxError, NxRuntime['Services']> => {
-        const held = parsed.get(edit.file);
-        return held?.text === edit.text
-            ? Effect.succeed(held)
+        const cached = parsed.get(edit.file);
+        return cached?.text === edit.text
+            ? Effect.succeed(cached)
             : decode(edit).pipe(
                   Effect.mapBoth({ onFailure: (cause) => (isNxError(cause) ? cause : NxError.undecodable(edit.file)(cause)), onSuccess: (manifest) => ({ ...edit, manifest }) }),
                   Effect.tap((read) => Effect.sync(() => parsed.set(edit.file, read))),
@@ -103,6 +104,7 @@ const versionActions = <O, E, A>({
                     preserved: new Set(Predicate.isBoolean(preserveMatchingDependencyRanges) ? Struct.keys(NxWorkspace.dependencyFields).filter(() => preserveMatchingDependencyRanges) : preserveMatchingDependencyRanges),
                     readText,
                     tag,
+                    outsideRange: ({ collection, current, version }, file) => NxError.of({ _tag: 'Refused', detail: `"preserveMatchingDependencyRanges" is enabled for "${collection}" and the new version "${version}" is outside the current range "${current}". Update the range before releasing.` }, file),
                     read: (file = this.manifestsToUpdate[0]?.manifestPath ?? joinPathFragments(data.root, this.validManifestFilenames[0] ?? '')) => Effect.flatMap(readText(file), (text) => parse({ file, text })),
                     assetUrl: (version, asset) => {
                         const created = changelog !== false && Predicate.isObject(changelog.createRelease) && changelog.createRelease;
@@ -150,8 +152,8 @@ const versionActions = <O, E, A>({
             }
             override readCurrentVersionFromRegistry(tree: Tree, metadata: Record<string, unknown> = {}) {
                 return NxRuntime(
-                    Effect.map(settle(readRegistry?.(this.#release(tree), metadata) ?? null), (found) =>
-                        found !== null && 'versions' in found ? { currentVersion: Array.match(Array.filterMap(found.versions, SemVer.parse), { onEmpty: () => null, onNonEmpty: flow(Array.max(SemVer.Order), SemVer.format) }), logText: found.logText } : found,
+                    Effect.map(settle(readRegistry?.(this.#release(tree), metadata) ?? null), (registryVersion) =>
+                        registryVersion !== null && 'versions' in registryVersion ? { currentVersion: Array.match(Array.filterMap(registryVersion.versions, SemVer.parse), { onEmpty: () => null, onNonEmpty: flow(Array.max(SemVer.Order), SemVer.format) }), logText: registryVersion.logText } : registryVersion,
                     ),
                 );
             }
@@ -165,8 +167,8 @@ const versionActions = <O, E, A>({
                         const { file } = release;
                         const refuse = (expected: string, actual: string) => (expected === actual ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'version', expected, actual }, file)));
                         yield* refuse(stable && !parsesTo(version, Predicate.not(Predicate.or(SemVer.isPrerelease, SemVer.hasBuild))) ? 'major.minor.patch' : version, version);
-                        const written = writeVersion === undefined ? [] : [{ file, text: yield* settle(writeVersion(release, version)) }];
-                        const edits = [...written, ...(yield* settle(updateVersion?.(release, version) ?? []))];
+                        const versionEdits = writeVersion === undefined ? [] : [{ file, text: yield* settle(writeVersion(release, version)) }];
+                        const edits = [...versionEdits, ...(yield* settle(updateVersion?.(release, version) ?? []))];
                         const own = edits.find((edit) => edit.file === file);
                         const read = own === undefined || readVersion === undefined ? version : yield* Effect.flatMap(parse(own), (source) => settle(readVersion({ ...release, ...source })));
                         yield* refuse(version, Predicate.isString(read) ? read : read.currentVersion);

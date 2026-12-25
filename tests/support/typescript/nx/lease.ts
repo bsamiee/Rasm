@@ -15,10 +15,10 @@ const {
     positionals: [program, ...args],
 } = parseArgs({ allowPositionals: true, options: { remove: { type: 'string', multiple: true, default: [] } } });
 const folder = realpathSync(mkdtempSync(join(tmpdir(), 'nx-')));
-const held = UndefinedOr.map(program, (name) => spawn(name, args, { cwd: folder, stdio: 'ignore', env: { ...process.env, TMPDIR: folder } }));
+const child = UndefinedOr.map(program, (name) => spawn(name, args, { cwd: folder, stdio: 'ignore', env: { ...process.env, TMPDIR: folder } }));
 process.send?.(folder);
 await once(process, 'disconnect');
-held?.kill();
+child?.kill();
 const { status } = spawnSync('pkill', ['-KILL', '-f', '--', join(folder, '/')]);
 await Promise.all([folder, ...remove].map((path) => rm(path, { recursive: true, force: true, maxRetries: 20 })));
 process.exitCode = Number(status === 0);

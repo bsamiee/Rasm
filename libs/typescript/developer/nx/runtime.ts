@@ -150,8 +150,8 @@ const NxRuntime = Object.assign(run, {
         const reported = Effect.logWarning(`waits for ${path}, which another task holds`).pipe(Effect.delay(QUIET), Effect.andThen(Effect.never));
         yield* Effect.uninterruptibleMask((restore) =>
             Effect.sync(() => lock.tryLock()).pipe(
-                Effect.tap((held) => (held ? Effect.void : restore(Effect.promise(() => lock.wait())))),
-                Effect.repeat({ until: (held) => held }),
+                Effect.tap((isAcquired) => (isAcquired ? Effect.void : restore(Effect.promise(() => lock.wait())))),
+                Effect.repeat({ until: (isAcquired) => isAcquired }),
                 Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
             ),
         ).pipe(Effect.raceFirst(reported));

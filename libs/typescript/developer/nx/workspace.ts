@@ -79,7 +79,7 @@ const spelled =
         );
 const isContained = (rel: string): boolean => win32.parse(rel).root === '' && isContainedRelativePath(rel);
 const normalizeRoot = (root: string): string => posix.normalize(normalizePath(root)).replace(/\/$/v, '') || '.';
-const ancestors = (at: string): readonly string[] => Array.unfold(isAbsolute(at) ? at : normalizeRoot(at), (p) => Option.liftPredicate((isAbsolute(p) ? dirname : posix.dirname)(p), (parent) => parent !== p).pipe(Option.map((parent) => [parent, parent] as const)));
+const ancestors = (path: string): readonly string[] => Array.unfold(isAbsolute(path) ? path : normalizeRoot(path), (p) => Option.liftPredicate((isAbsolute(p) ? dirname : posix.dirname)(p), (parent) => parent !== p).pipe(Option.map((parent) => [parent, parent] as const)));
 const decode = <S extends Schema.Top, I = S['Encoded']>(schema: S, file: string, { parse = Result.succeed, options }: { readonly parse?: (input: I) => Result.Result<unknown, unknown>; readonly options?: SchemaAST.ParseOptions } = {}) => {
     const decodeValue = Schema.decodeUnknownEffect(schema);
     return (input: I): Effect.Effect<S['Type'], NxError, S['DecodingServices']> => Result.match(parse(input), { onFailure: (e) => Effect.fail(NxError.undecodable(file)(e)), onSuccess: (parsed) => decodeValue(parsed, options).pipe(Effect.mapError(NxError.undecodable(file))) });
@@ -96,7 +96,7 @@ const NxWorkspace = {
     ownManifest: readPackageManifest(import.meta.url),
     listOf: <S extends Schema.Constraint>(item: S) => Schema.Array(item).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     dependencyFields,
-    dependencyNames: (held: Schema.Struct.Type<typeof dependencyFields>, sections: readonly PackageJsonDependencySection[] = Struct.keys(dependencyFields)): readonly string[] => Array.dedupe(sections.flatMap((section) => Record.keys(held[section]))),
+    dependencyNames: (manifest: Schema.Struct.Type<typeof dependencyFields>, sections: readonly PackageJsonDependencySection[] = Struct.keys(dependencyFields)): readonly string[] => Array.dedupe(sections.flatMap((section) => Record.keys(manifest[section]))),
     findManifest,
     isContained,
     isWorkspacePath: (rel: string): boolean => isContained(rel) && !normalizePath(rel).split('/').includes('node_modules'),
@@ -109,11 +109,11 @@ const NxWorkspace = {
     decode,
     dataDirectory: (root: string, ...segments: readonly string[]): string => join(workspaceDataDirectoryForWorkspace(root), ...segments),
     isolatedDirectories: (root: string) => ({ NX_WORKSPACE_DATA_DIRECTORY: join(root, 'workspace-data'), NX_CACHE_DIRECTORY: join(root, 'cache') }),
-    ancestorsOrSelf: (at: string): readonly string[] => [at, ...ancestors(at)],
+    ancestorsOrSelf: (path: string): readonly string[] => [path, ...ancestors(path)],
     fileset: (path: string, ...globs: readonly string[]): string => posix.join('{workspaceRoot}', escapeGlob(path), ...globs),
     exclusion: (root: string, glob: string): string => {
-        const within = posix.relative(escapeGlob(root), glob);
-        return `!${isContained(within) ? posix.join('{projectRoot}', within) : posix.join('{workspaceRoot}', glob)}`;
+        const relativeGlob = posix.relative(escapeGlob(root), glob);
+        return `!${isContained(relativeGlob) ? posix.join('{projectRoot}', relativeGlob) : posix.join('{workspaceRoot}', glob)}`;
     },
     filesIn: (folder: string): readonly [files: string, markdown: string] => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`],
     cacheRoot: (root: string, { pluginsConfig }: Pick<NxJsonConfiguration, 'pluginsConfig'>): string => NxWorkspace.relativize(root, resolve(root, decodeSettings(pluginsConfig?.[NxWorkspace.ownManifest.name] ?? {}).cacheDirectory ?? process.env['CACHE_DIR'] ?? '.cache')),
@@ -128,10 +128,10 @@ const NxWorkspace = {
     caller: (root: string) =>
         Option.map(calling(), ({ system, remote, commands }) => {
             const handBack = (line: string) => FileSystem.FileSystem.use((fs) => fs.writeFileString(commands, `${line} || exit; `, { flag: 'a' }));
-            const words = (stated: readonly string[]) =>
+            const words = (argv: readonly string[]) =>
                 Result.map(
                     Result.all(
-                        stated.map((each) =>
+                        argv.map((each) =>
                             Option.match(
                                 Array.findFirst(
                                     isAbsolute(each)
@@ -140,9 +140,9 @@ const NxWorkspace = {
                                               ['"$HOME"', relative(homedir(), each)],
                                           ] as const)
                                         : [],
-                                    ([, within]) => isContained(within),
+                                    ([, relativePath]) => isContained(relativePath),
                                 ),
-                                { onNone: () => CommandLine.quote(each), onSome: ([base, within]) => Result.map(CommandLine.quote(within), (rest) => `${base}/${rest}`) },
+                                { onNone: () => CommandLine.quote(each), onSome: ([base, relativePath]) => Result.map(CommandLine.quote(relativePath), (rest) => `${base}/${rest}`) },
                             ),
                         ),
                     ),
@@ -152,7 +152,7 @@ const NxWorkspace = {
             const hand = (steps: readonly ReturnType<typeof words>[]) =>
                 Result.all(steps).pipe(
                     Effect.fromResult,
-                    Effect.flatMap((held) => handBack(`(cd "$(git rev-parse --show-toplevel)" && top=$PWD && ${held.join(' && ')})`)),
+                    Effect.flatMap((lines) => handBack(`(cd "$(git rev-parse --show-toplevel)" && top=$PWD && ${lines.join(' && ')})`)),
                 );
             return {
                 platform: system,
@@ -161,10 +161,10 @@ const NxWorkspace = {
                 fetch: (file: string, destination: string) => hand([fetched(file, destination)]),
                 run: Effect.fnUntraced(function* ({ command, cwd = '.', env = {}, when }: { readonly command: Array.NonEmptyReadonlyArray<string>; readonly cwd?: string; readonly env?: Record.ReadonlyRecord<string, string>; readonly when?: Array.NonEmptyReadonlyArray<string> | undefined }) {
                     const fs = yield* FileSystem.FileSystem;
-                    const built = yield* Effect.filter(Array.dedupe(command.filter((stated) => isAbsolute(stated) && isContained(relative(root, stated)))), (at) => fs.exists(at));
+                    const files = yield* Effect.filter(Array.dedupe(command.filter((word) => isAbsolute(word) && isContained(relative(root, word)))), (path) => fs.exists(path));
                     const environment = ['env', ...Record.collect(env, (name, value) => `${name}=${value}`)];
                     yield* hand([
-                        ...built.map((at) => Result.map(Result.all([words(['git', 'check-ignore', '-q', '--', at]), words(['rm', '-rf', '--', at]), fetched(at, at)]), ([ignored, emptied, placed]) => `{ ! ${ignored} || { ${emptied} && ${placed}; }; }`)),
+                        ...files.map((path) => Result.map(Result.all([words(['git', 'check-ignore', '-q', '--', path]), words(['rm', '-rf', '--', path]), fetched(path, path)]), ([ignored, emptied, fetchCommand]) => `{ ! ${ignored} || { ${emptied} && ${fetchCommand}; }; }`)),
                         words(['cd', resolve(root, cwd)]),
                         ...Array.fromNullishOr(when).map((probe) => Result.map(words([...environment, ...probe]), (test) => `{ ${test} >/dev/null 2>&1 || exit 0; }`)),
                         words([...environment, ...command]),
@@ -182,17 +182,17 @@ const NxWorkspace = {
             Option.map(Struct.get('platforms')),
             Option.getOrElse(() => platforms),
         );
-        const stated = Array.match(selected, { onEmpty: () => Platform.literals, onNonEmpty: Function.identity });
-        const systems = local && caller.length > 0 ? Array.intersection(stated, caller) : stated;
-        const taking = Record.findFirst({ own: [platform], caller, remote: called.flatMap(Struct.get('remote')) }, (held) => held.some((system) => systems.some((taken) => taken === system)));
-        return { local, systems, on: Option.match(taking, { onNone: () => 'none' as const, onSome: ([machine]) => machine }) };
+        const supported = Array.match(selected, { onEmpty: () => Platform.literals, onNonEmpty: Function.identity });
+        const eligible = local && caller.length > 0 ? Array.intersection(supported, caller) : supported;
+        const runner = Record.findFirst({ own: [platform], caller, remote: called.flatMap(Struct.get('remote')) }, (systems) => systems.some((system) => eligible.some((candidate) => candidate === system)));
+        return { local, platforms: eligible, runsOn: Option.match(runner, { onNone: () => 'none' as const, onSome: ([machine]) => machine }) };
     },
-    readOptional: (at: string) =>
-        FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(
+    readOptional: (path: string) =>
+        FileSystem.FileSystem.use((fs) => fs.readFileString(path)).pipe(
             Effect.asSome,
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Option.none<string>())),
         ),
-    listOptional: (at: string) => FileSystem.FileSystem.use((fs) => fs.readDirectory(at)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))),
+    listOptional: (path: string) => FileSystem.FileSystem.use((fs) => fs.readDirectory(path)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))),
     decodeFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, file))).pipe(Effect.flatMap(decode<S, string>(schema, file, decoding))),
     decodeOptionalFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) =>
         NxWorkspace.readOptional(join(root, file)).pipe(Effect.flatMap(flow(Option.map(decode<S, string>(schema, file, decoding)), Effect.transposeOption))),

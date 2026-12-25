@@ -8,13 +8,13 @@ import { describe, expect, vi } from 'vitest';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it.extend('decode', ({ workspace }) => async (raw: object) => {
-    const seen = MutableRef.make(Option.none<{ readonly dryRun: boolean; readonly __unparsed__: readonly string[]; readonly outputMode?: string; readonly strictMode?: boolean }>());
+    const optionsRef = MutableRef.make(Option.none<{ readonly dryRun: boolean; readonly __unparsed__: readonly string[]; readonly outputMode?: string; readonly strictMode?: boolean }>());
     const read = executor(Schema.Struct({ dryRun: executor.dryRun, outputMode: Schema.optionalKey(Schema.String), strictMode: Schema.optionalKey(Schema.Boolean) }), function* (options) {
-        yield* Effect.sync(() => MutableRef.set(seen, Option.some(options)));
+        yield* Effect.sync(() => MutableRef.set(optionsRef, Option.some(options)));
     });
     const graph = await workspace.write({ 'app/project.json': '{ "name": "app", "targets": { "check": { "executor": "nx:noop" } } }' }).graph({});
     await read(raw, workspace.context({ graph, project: 'app', target: 'check' }));
-    return seen.pipe(MutableRef.get, Option.getOrThrow);
+    return optionsRef.pipe(MutableRef.get, Option.getOrThrow);
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -31,14 +31,14 @@ describe('executor', () => {
     });
 
     test.for([
-        { variable: 'true', stated: {}, dryRun: true },
-        { variable: 'true', stated: { dryRun: false }, dryRun: false },
-        { variable: 'false', stated: { dryRun: true }, dryRun: true },
-        { variable: undefined, stated: {}, dryRun: false },
-    ])('previews ($dryRun) where NX_DRY_RUN is $variable and options state $stated', async ({ variable, stated, dryRun }, { decode }) => {
+        { variable: 'true', options: {}, dryRun: true },
+        { variable: 'true', options: { dryRun: false }, dryRun: false },
+        { variable: 'false', options: { dryRun: true }, dryRun: true },
+        { variable: undefined, options: {}, dryRun: false },
+    ])('previews ($dryRun) where NX_DRY_RUN is $variable and options state $options', async ({ variable, options, dryRun }, { decode }) => {
         vi.stubEnv('NX_DRY_RUN', variable);
 
-        await expect(decode(stated)).resolves.toHaveProperty('dryRun', dryRun);
+        await expect(decode(options)).resolves.toHaveProperty('dryRun', dryRun);
     });
 });
 
@@ -61,8 +61,8 @@ describe('executor.batch', () => {
     test('runs a task in one shard alone, a task its runner splits in every shard, and a task of another system in none, keeping the word from each tool', async ({ workspace }) => {
         const splitting = executor.batch(Schema.Struct({ splits: Schema.Boolean }), (tasks) => Stream.fromIterable(tasks.map(({ id, launch, options }) => ({ task: id, result: { success: true, terminalOutput: `ran ${launch.shard.join('')} ${options.__unparsed__.join(' ')}` } }))), Struct.get('splits'));
         const whole = Array.makeBy(8, (index) => `whole${index}`);
-        const stated = { ...Record.fromIterableWith(whole, (name) => [name, {}]), split: { options: { splits: true } }, elsewhere: { metadata: { platforms: NxWorkspace.Platform.literals.filter((system) => system !== process.platform) } } };
-        const graph = await workspace.write(Record.mapEntries(stated, (target, name) => [`${name}/project.json`, Formatter.formatJson({ name, targets: { check: { executor: 'nx:noop', options: { splits: false }, ...target } } })])).graph({});
+        const targetsByProject = { ...Record.fromIterableWith(whole, (name) => [name, {}]), split: { options: { splits: true } }, elsewhere: { metadata: { platforms: NxWorkspace.Platform.literals.filter((system) => system !== process.platform) } } };
+        const graph = await workspace.write(Record.mapEntries(targetsByProject, (target, name) => [`${name}/project.json`, Formatter.formatJson({ name, targets: { check: { executor: 'nx:noop', options: { splits: false }, ...target } } })])).graph({});
 
         const shards = await globalThis.Array.fromAsync(['1/3', '2/3', '3/3'], (shard) => workspace.batch(splitting, { graph, projects: ['split', 'elsewhere', ...whole], target: 'check' }, { shard, __unparsed__: [`--shard=${shard}`, '--bail'] }));
         const ran = (name: string) => shards.flatMap((results) => [results[`${name}:check`]?.terminalOutput ?? 'absent']).filter((output) => !output.startsWith('row: '));

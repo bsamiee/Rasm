@@ -100,7 +100,7 @@ describe('NxRuntime.lock', () => {
         const other = new FileLock(path);
         other.lock();
 
-        const taken = Effect.gen(function* () {
+        const acquisition = Effect.gen(function* () {
             const waiting = yield* NxRuntime.lock(path).pipe(Effect.andThen(Effect.sync(() => new FileLock(path).check())), Effect.scoped, Effect.forkChild);
             yield* TestClock.testClockWith((clock) => Effect.sync(() => clock.stateUnsafe().sleeps.length)).pipe(Effect.repeat({ until: (sleeping) => sleeping > 0 }));
             yield* TestClock.adjust(waited);
@@ -108,7 +108,7 @@ describe('NxRuntime.lock', () => {
             return yield* Fiber.join(waiting);
         }).pipe(Effect.provide(TestClock.layer()));
 
-        await expect(NxRuntime(taken)).resolves.toBe(true);
+        await expect(NxRuntime(acquisition)).resolves.toBe(true);
         expect({ warned: warned.mock.calls, held: new FileLock(path).check() }).toStrictEqual({ warned: Array.take([[`waits for ${path}, which another task holds`]], warnings), held: false });
     });
 });

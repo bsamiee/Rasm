@@ -8,6 +8,10 @@ import { combineOptionsForExecutor } from 'nx/src/devkit-internals';
 import { executor } from '#/executor';
 import { ExecutorCommand } from '#/executor-command';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const VARIABLE = /^(?<name>[^=]+)=(?<value>.*)$/sv;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Record(Schema.String, Schema.Unknown);
@@ -27,7 +31,7 @@ const isMove = Schema.is(Move);
 
 const enter = Effect.fnUntraced(function* (command: typeof Move.Type.apply, cwd: string) {
     const { stdout } = yield* runProcess(command, { cwd });
-    Object.assign(process.env, Object.fromEntries(stdout.split('\0').flatMap((entry) => (entry.includes('=') ? [[entry.slice(0, entry.indexOf('=')), entry.slice(entry.indexOf('=') + 1)] as const] : []))));
+    Object.assign(process.env, Object.fromEntries(stdout.split('\0').flatMap((entry) => Array.fromNullishOr(VARIABLE.exec(entry)?.groups).map(({ name = '', value = '' }) => [name, value] as const))));
 });
 
 const move = Effect.fnUntraced(function* ({ apply, preview, environment, ...entry }: typeof Move.Type, dryRun: boolean, root: string) {
@@ -37,11 +41,11 @@ const move = Effect.fnUntraced(function* ({ apply, preview, environment, ...entr
 
 const step = Effect.fnUntraced(function* ({ executor: name, options }: typeof Step.Type, dryRun: boolean, context: ExecutorContext) {
     const { implementationFactory, schema } = getExecutorInformation(...parseExecutor(name), context.root, context.projectsConfigurations.projects);
-    const stated = yield* decodeStepOptions(combineOptionsForExecutor(dryRun ? { dryRun } : {}, undefined, { options }, schema, context.projectName ?? null, relative(context.root, context.cwd), context.isVerbose));
+    const stepOptions = yield* decodeStepOptions(combineOptionsForExecutor(dryRun ? { dryRun } : {}, undefined, { options }, schema, context.projectName ?? null, relative(context.root, context.cwd), context.isVerbose));
     const failed = (cause?: unknown) => new Cause.UnknownError(cause, `${name} failed for ${context.projectName ?? context.root}`);
     const outcomes = Effect.try({
         try: () => {
-            const produced = implementationFactory()(stated, { ...context, target: { ...context.target, executor: name, options: stated } });
+            const produced = implementationFactory()(stepOptions, { ...context, target: { ...context.target, executor: name, options: stepOptions } });
             return Symbol.asyncIterator in produced ? Stream.fromAsyncIterable(produced, failed) : Stream.fromEffect(Effect.tryPromise({ try: () => produced, catch: failed }));
         },
         catch: failed,
@@ -57,7 +61,7 @@ const step = Effect.fnUntraced(function* ({ executor: name, options }: typeof St
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const upgrade = executor(
+const upgradeExecutor = executor(
     Schema.Struct({
         dryRun: executor.dryRun,
         commands: Schema.NonEmptyArray(Schema.Union([Move, Step])).annotate({ description: 'Argument lists and executor steps of every tool run in order up to the first failure, a dry run running preview in place of apply, printing apply where no preview is given, and passing dryRun to each executor step' }),
@@ -75,4 +79,4 @@ const upgrade = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { upgrade };
+export { upgradeExecutor };

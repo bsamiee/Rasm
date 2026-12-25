@@ -65,9 +65,9 @@ class Workspace {
     readonly root;
 
     constructor() {
-        using held = new DisposableStack();
-        this.root = held.use(mkdtempDisposableSync(join(TEMP_ROOT, 'w-'))).path;
-        this.#temporary = held.use(mkdtempDisposableSync(join(TEMP_ROOT, 't-'))).path;
+        using resources = new DisposableStack();
+        this.root = resources.use(mkdtempDisposableSync(join(TEMP_ROOT, 'w-'))).path;
+        this.#temporary = resources.use(mkdtempDisposableSync(join(TEMP_ROOT, 't-'))).path;
         this.#environment = {
             NX_DAEMON: 'false',
             NX_WORKSPACE_ROOT: this.root,
@@ -86,7 +86,7 @@ class Workspace {
             TEMP: this.#temporary,
             ...TOOLS?.variables,
         };
-        this.#folders = held.move();
+        this.#folders = resources.move();
     }
 
     get #scope() {
@@ -109,9 +109,9 @@ class Workspace {
 
     write(files: Readonly<Record<string, string | Uint8Array | null>>) {
         Record.toEntries(files).forEach(([path, content]) => {
-            const at = join(this.root, path);
-            mkdirSync(dirname(at), { recursive: true });
-            Option.match(Option.fromNullOr(content), { onNone: () => rmSync(at), onSome: (written) => writeFileSync(at, written) });
+            const file = join(this.root, path);
+            mkdirSync(dirname(file), { recursive: true });
+            Option.match(Option.fromNullOr(content), { onNone: () => rmSync(file), onSome: (text) => writeFileSync(file, text) });
         });
         return this;
     }
@@ -130,26 +130,26 @@ class Workspace {
         const bins = join(this.root, 'node_modules/.bin');
         mkdirSync(bins, { recursive: true });
         manifests.forEach((entry) => {
-            const [named, manifest] = Predicate.isString(entry) ? [undefined, fileURLToPath(entry)] : [entry[0], fileURLToPath(entry[1])];
+            const [linkName, manifest] = Predicate.isString(entry) ? [undefined, fileURLToPath(entry)] : [entry[0], fileURLToPath(entry[1])];
             const { name, bin = {} } = decodeManifest(readJsonFile(manifest));
-            const at = join(modules, named ?? name);
-            mkdirSync(dirname(at), { recursive: true });
-            symlinkSync(dirname(manifest), at, 'dir');
-            Record.toEntries(Predicate.isString(bin) ? { [basename(name)]: bin } : bin).forEach(([command, path]) => symlinkSync(relative(bins, join(at, path)), join(bins, command)));
+            const linkPath = join(modules, linkName ?? name);
+            mkdirSync(dirname(linkPath), { recursive: true });
+            symlinkSync(dirname(manifest), linkPath, 'dir');
+            Record.toEntries(Predicate.isString(bin) ? { [basename(name)]: bin } : bin).forEach(([command, path]) => symlinkSync(relative(bins, join(linkPath, path)), join(bins, command)));
         });
         return this;
     }
     files(...ignored: readonly string[]) {
         const omitted = new Set(ignored.map((path) => resolve(this.root, path)));
-        const within = (folder: string): readonly string[] =>
+        const listFiles = (folder: string): readonly string[] =>
             readdirSync(folder, { withFileTypes: true })
                 .filter((entry) => !omitted.has(join(folder, entry.name)))
                 .flatMap((entry) => {
                     const path = join(folder, entry.name);
                     const own = entry.isFile() ? [relative(this.root, path)] : [];
-                    return entry.isDirectory() ? within(path) : own;
+                    return entry.isDirectory() ? listFiles(path) : own;
                 });
-        return new Set(within(this.root));
+        return new Set(listFiles(this.root));
     }
     committed(...tags: readonly string[]) {
         const git = (...args: readonly string[]) => execFileSync(...this.spawned('git', args, { env: { GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Suite', GIT_AUTHOR_EMAIL: 'suite@example.com', GIT_COMMITTER_NAME: 'Suite', GIT_COMMITTER_EMAIL: 'suite@example.com' } }));
@@ -165,12 +165,12 @@ class Workspace {
     // --- [PROCESSES]
 
     commands(scripts: Readonly<Record<string, string>>, { folder = '.bin', path = process.env['PATH'] ?? '' }: { readonly folder?: string; readonly path?: string } = {}) {
-        const at = resolve(this.root, folder);
-        mkdirSync(at, { recursive: true });
-        Record.toEntries(scripts).forEach(([name, body]) => writeFileSync(join(at, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 }));
+        const binFolder = resolve(this.root, folder);
+        mkdirSync(binFolder, { recursive: true });
+        Record.toEntries(scripts).forEach(([name, body]) => writeFileSync(join(binFolder, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 }));
         vi.stubEnv(
             'PATH',
-            Array.dedupe([at, ...path.split(delimiter)])
+            Array.dedupe([binFolder, ...path.split(delimiter)])
                 .filter(String.isNonEmpty)
                 .join(delimiter),
         );
@@ -201,8 +201,8 @@ class Workspace {
             Option.liftPredicate((timeout > 0 ? timeout : Duration.toMillis(FILE_HOOK_TIMEOUT)) - elapsed - reserve, (span) => span > 0),
             () => new Cause.TimeoutError(`${basename(file)} would start ${elapsed} ms into a test limited to ${timeout} ms`),
         );
-        const placed = { cwd: this.root };
-        return [file, [...(reports ? [`--process-timeout=${left}ms`, '--process-timeout-worker-stacks'] : []), ...args], Object.assign(placed, options, { env: this.environment(options?.env), timeout: left + reserve })] as const;
+        const defaults = { cwd: this.root };
+        return [file, [...(reports ? [`--process-timeout=${left}ms`, '--process-timeout-worker-stacks'] : []), ...args], Object.assign(defaults, options, { env: this.environment(options?.env), timeout: left + reserve })] as const;
     }
 
     run(...call: Parameters<Workspace['spawned']>) {
@@ -217,12 +217,12 @@ class Workspace {
             Effect.tryPromise({
                 try: step,
                 catch: (error) => {
-                    const stated = Option.match(decodeFailure(error), { onNone: () => [globalThis.String(error)], onSome: ({ message, errors }) => [message, ...errors.map(Struct.get('message'))] });
+                    const messages = Option.match(decodeFailure(error), { onNone: () => [globalThis.String(error)], onSome: ({ message, errors }) => [message, ...errors.map(Struct.get('message'))] });
                     const processes = matchError
                         .causes(error)
                         .filter(isExit)
                         .flatMap(({ subject, cwd = '.', reason, stdout, stderr }) => [`process: ${subject}`, `cwd: ${cwd}`, `status: ${Formatter.format(reason)}`, `stdout: ${stdout.trim()}`, `stderr: ${stderr.trim()}`]);
-                    return new Cause.UnknownError(error, [...stated, ...processes].join('\n').replaceAll(this.root, '.'));
+                    return new Cause.UnknownError(error, [...messages, ...processes].join('\n').replaceAll(this.root, '.'));
                 },
             });
         const inferred = Effect.gen({ self: this }, function* () {
@@ -249,11 +249,11 @@ class Workspace {
         return { ...graph, externalNodes: { ...graph.externalNodes, ...packageNodes(versions) } };
     }
     static unportable(graph: ProjectGraph) {
-        const stated = Record.values(graph.nodes).flatMap(({ name, data: { root, namedInputs, targets = {} } }) => [
+        const paths = Record.values(graph.nodes).flatMap(({ name, data: { root, namedInputs, targets = {} } }) => [
             ...strings({ root, namedInputs }, name),
             ...Record.collect(targets, (target, { inputs, outputs, ...rest }) => [...strings({ inputs, outputs }, `${name}:${target}`), ...strings(rest, `${name}:${target}`).filter(({ field }) => field.endsWith('.cwd'))]).flat(),
         ]);
-        return Array.match(stated, {
+        return Array.match(paths, {
             onEmpty: () => {
                 throw new Cause.NoSuchElementError('The graph holds no project to read paths from');
             },
@@ -280,11 +280,11 @@ class Workspace {
         );
     }
     #stamp(graph: ProjectGraph, tasks: TaskGraph, rows: readonly TaskGraph['tasks'][string][]) {
-        const needed = rows.filter(({ target }) => {
+        const unstamped = rows.filter(({ target }) => {
             const launch: unknown = graph.nodes[target.project]?.data.targets?.[target.target]?.metadata?.['launch'];
             return Predicate.hasProperty(launch, 'randomSeed') && !Predicate.hasProperty(launch, 'freshSeed');
         });
-        return Array.match(needed, {
+        return Array.match(unstamped, {
             onEmpty: () => Promise.resolve(tasks),
             onNonEmpty: (items) =>
                 this.#hash(graph, tasks, items).then((hashes) => {

@@ -7,7 +7,7 @@ import type { NxRuntime } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Maker = Schema.declare((held): held is (sources: Record.ReadonlyRecord<string, string>, stage: string) => Effect.Effect<string | Uint8Array | Record.ReadonlyRecord<string, string | Uint8Array> | void, Error, NxRuntime['Services']> => Predicate.isFunction(held));
+const Maker = Schema.declare((value): value is (sources: Record.ReadonlyRecord<string, string>, stage: string) => Effect.Effect<string | Uint8Array | Record.ReadonlyRecord<string, string | Uint8Array> | void, Error, NxRuntime['Services']> => Predicate.isFunction(value));
 const Source = Schema.Union([
     Schema.Struct({ package: Schema.NonEmptyString, inputs: Schema.NonEmptyArray(Schema.NonEmptyString), system: Schema.optionalKey(Schema.NonEmptyString) }),
     Schema.Struct({ file: Schema.NonEmptyString }),
@@ -24,7 +24,7 @@ const isPath = (output: string) => {
     const path = output.replaceAll(/\{(?:projectName|projectRoot|workspaceRoot)\}/gv, '');
     return path.length > 0 && escapeGlob(path) === path;
 };
-const decodeModule = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.Union([Schema.declare((held): held is (options: object) => unknown => Predicate.isFunction(held)), Schema.Record(Schema.String, Schema.Unknown)]) }));
+const decodeModule = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.Union([Schema.declare((value): value is (options: object) => unknown => Predicate.isFunction(value)), Schema.Record(Schema.String, Schema.Unknown)]) }));
 const decodeProducers = Schema.decodeUnknownEffect(
     Schema.Record(Schema.String, Producer).check(
         Schema.makeFilter((producers) => !Record.isEmptyRecord(producers) || 'at least one output, as a generator of none would succeed at nothing'),
@@ -38,7 +38,7 @@ const load = Effect.fnUntraced(function* (workspaceRoot: string, generators: rea
     const loaded = yield* Effect.forEach(generators, ({ module, options = {} }) =>
         Effect.tryPromise({ try: (): Promise<unknown> => import(pathToFileURL(resolve(workspaceRoot, module)).href), catch: (cause) => new Cause.UnknownError(cause, Error.isError(cause) ? cause.message : `${module} does not load`) }).pipe(
             Effect.flatMap(decodeModule),
-            Effect.flatMap(({ default: stated }) => decodeProducers(Predicate.isFunction(stated) ? stated(options) : stated)),
+            Effect.flatMap(({ default: definition }) => decodeProducers(Predicate.isFunction(definition) ? definition(options) : definition)),
         ),
     );
     return Record.fromEntries(loaded.flatMap(Record.toEntries));

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
-import { upgrade } from '@rasm/nx/executors/upgrade/executor';
+import { upgradeExecutor } from '@rasm/nx/executors/upgrade/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { CommandLine } from 'effect/process';
@@ -9,10 +9,10 @@ import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const test = Workspace.it.extend('runUpgrade', ({ workspace }) => async (stated: (recorded: (file: string, ...words: readonly string[]) => readonly [string, ...string[]]) => object) => {
+const test = Workspace.it.extend('runUpgrade', ({ workspace }) => async (makeOptions: (recorded: (file: string, ...words: readonly string[]) => readonly [string, ...string[]]) => object) => {
     const graph = await workspace.write({ 'package.json': '{ "name": "repo", "nx": {} }', 'sub/kept.txt': '', 'record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], `${process.env.SCOPE ?? 'unset'}|${process.argv.slice(3).join(',')}`);\n" }).graph({});
-    const options = stated((file, ...words) => [execPath, join(workspace.root, 'record.mjs'), file, ...words]);
-    return upgrade(options, workspace.context({ graph, project: 'repo', target: 'upgrade' }))
+    const options = makeOptions((file, ...words) => [execPath, join(workspace.root, 'record.mjs'), file, ...words]);
+    return upgradeExecutor(options, workspace.context({ graph, project: 'repo', target: 'upgrade' }))
         .then(() => undefined)
         .catch((error: unknown) => error);
 });

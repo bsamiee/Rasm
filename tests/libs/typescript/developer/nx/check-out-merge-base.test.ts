@@ -40,7 +40,7 @@ const it = Workspace.it.extend('history', async ({ workspace }) => {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('checkouts', () => {
+describe('checkOutMergeBase', () => {
     it('checks out the merge base of HEAD and the ref, its variables below the workspace pointing into it, beside the workspace as it is', async ({ workspace, history: { fork, read, checkOut } }) => {
         const observed = await checkOut('upstream', (tree, { base, head }) => ({ sha: base.sha, inputs: [base, head].map(({ root }) => read(root, 'input.txt')), cache: base.environment['CACHE_DIR'] === join(tree, '.cache'), head }));
 
@@ -52,7 +52,7 @@ describe('checkouts', () => {
         const tree = join(root, '.cache', 'merge-base');
         vi.stubEnv('PATH', [join(root, 'node_modules', '.bin'), join(tree, 'tools'), dirname(root), `${root}-beside`].join(delimiter));
 
-        expect([tree, root].map((at) => checkOutMergeBase.environmentIn({ root, tree: at })['PATH'])).toStrictEqual([[join(tree, 'node_modules', '.bin'), join(tree, 'tools'), dirname(root), `${root}-beside`].join(delimiter), undefined]);
+        expect([tree, root].map((checkout) => checkOutMergeBase.environmentIn({ root, tree: checkout })['PATH'])).toStrictEqual([[join(tree, 'node_modules', '.bin'), join(tree, 'tools'), dirname(root), `${root}-beside`].join(delimiter), undefined]);
     });
 
     it('moves the one tree of the repository between merge bases, keeping what a run built, dropping what it left untracked, and reading the root files Git ignores from the workspace', async ({ workspace, history: { commit, read, checkOut } }) => {

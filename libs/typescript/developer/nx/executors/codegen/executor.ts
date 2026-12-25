@@ -14,21 +14,21 @@ import { ExecutorCommand } from '#/executor-command';
 
 const attributeOf = ({ package: name, system }: Extract<typeof CodegenModule.Source.Type, { readonly package: string }>) => (system === undefined ? name : `packages.${system}.${name}`);
 
-const outputs = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ outputs: Schema.Struct({ out: Schema.NonEmptyString }) }))));
+const decodeBuild = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ outputs: Schema.Struct({ out: Schema.NonEmptyString }) }))));
 
-const realize = Effect.fnUntraced(function* (root: string, attributes: readonly string[]) {
+const buildPackages = Effect.fnUntraced(function* (root: string, attributes: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
-    const build = Effect.fnUntraced(function* (chosen: readonly string[]) {
+    const build = Effect.fnUntraced(function* (subset: readonly string[]) {
         const link = join(yield* fs.makeTempDirectoryScoped(), 'package');
         const flake = `git+${pathToFileURL(root).href}`;
-        const built = yield* chosen.length === 0 ? Effect.succeed([]) : runProcess(['nix', 'build', '--json', '--no-update-lock-file', '--out-link', link, ...chosen.map((attribute) => `${flake}#${attribute}`)], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => outputs(stdout)));
-        return yield* Effect.all(Record.fromIterableWith(chosen.entries(), ([index, attribute]) => [attribute, Effect.fromNullishOr(built[index]?.outputs.out)]));
+        const results = yield* subset.length === 0 ? Effect.succeed([]) : runProcess(['nix', 'build', '--json', '--no-update-lock-file', '--out-link', link, ...subset.map((attribute) => `${flake}#${attribute}`)], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => decodeBuild(stdout)));
+        return yield* Effect.all(Record.fromIterableWith(subset.entries(), ([index, attribute]) => [attribute, Effect.fromNullishOr(results[index]?.outputs.out)]));
     });
     return yield* build(attributes).pipe(
         Effect.map(Record.map(Effect.succeed)),
         Effect.catch((error) =>
             Effect.forEach(attributes, (attribute) =>
-                (attributes.length === 1 ? Effect.fail(error) : build([attribute]).pipe(Effect.flatMap((built) => Effect.fromNullishOr(built[attribute])))).pipe(
+                (attributes.length === 1 ? Effect.fail(error) : build([attribute]).pipe(Effect.flatMap((packages) => Effect.fromNullishOr(packages[attribute])))).pipe(
                     Effect.exit,
                     Effect.map((exit) => [attribute, exit] as const),
                 ),
@@ -39,7 +39,7 @@ const realize = Effect.fnUntraced(function* (root: string, attributes: readonly 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const codegen = executor.batch(
+const codegenExecutor = executor.batch(
     Schema.Struct({ generators: Schema.NonEmptyArray(CodegenModule.Module).annotate({ description: 'Modules whose default export maps each output to its producer, or takes the options beside it and returns that map' }) }).annotate({
         description: 'Produces every output of the generator modules in private folders, building the flake packages of a batch in one evaluation, and publishes the outputs of a task together',
     }),
@@ -55,7 +55,7 @@ const codegen = executor.batch(
                     ),
                 { concurrency: 'unbounded' },
             );
-            const packages = yield* realize(root, Array.dedupe(loaded.flatMap(({ producers }) => Exit.match(producers, { onFailure: Array.empty<string>, onSuccess: (held) => CodegenModule.sources(held).flatMap((source) => ('package' in source ? [attributeOf(source)] : [])) }))));
+            const packages = yield* buildPackages(root, Array.dedupe(loaded.flatMap(({ producers }) => Exit.match(producers, { onFailure: Array.empty<string>, onSuccess: (producerMap) => CodegenModule.sources(producerMap).flatMap((source) => ('package' in source ? [attributeOf(source)] : [])) }))));
             const generate = Effect.fnUntraced(function* ({ project, producers }: (typeof loaded)[number]) {
                 const fs = yield* FileSystem.FileSystem;
                 const home = project.data.root;
@@ -66,31 +66,35 @@ const codegen = executor.batch(
                     Match.when({ target: Match.string }, ({ project: name, target, output }) =>
                         Effect.flatMap(node(name), ({ data }) => {
                             const configuration = data.targets?.[target]?.defaultConfiguration;
-                            const written = getOutputs(projectGraph.nodes, { project: name, target, ...(configuration !== undefined && { configuration }) }, {}).filter((at) => output === undefined || basename(at) === output);
-                            return Effect.map(NxError.single(written, output ?? 'output', `${name}:${target}`), (file) => join(root, file));
+                            const outputFiles = getOutputs(projectGraph.nodes, { project: name, target, ...(configuration !== undefined && { configuration }) }, {}).filter((path) => output === undefined || basename(path) === output);
+                            return Effect.map(NxError.single(outputFiles, output ?? 'output', `${name}:${target}`), (file) => join(root, file));
                         }),
                     ),
                     Match.orElse(({ project: name }) => Effect.map(node(name), ({ data }) => join(root, data.root))),
                 );
-                const installed = yield* Effect.filter(Array.dedupe(Array.scan(home.split('/'), '.', (at, name) => join(at, name)).map((at) => join(at, 'node_modules'))), (at) => fs.exists(join(root, at)));
-                const placed = yield* Effect.forEach(
+                const installed = yield* Effect.filter(Array.dedupe(Array.scan(home.split('/'), '.', (folder, name) => join(folder, name)).map((folder) => join(folder, 'node_modules'))), (folder) => fs.exists(join(root, folder)));
+                const placements = yield* Effect.forEach(
                     Record.toEntries(yield* producers),
                     ([output, producer]) =>
                         Effect.gen(function* () {
-                            const at = interpolate(CodegenModule.template(output), { projectRoot: home, projectName: project.name });
+                            const destination = interpolate(CodegenModule.template(output), { projectRoot: home, projectName: project.name });
                             const workspace = join(yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath), 'workspace');
                             const stage = join(workspace, home);
                             const link = Effect.forEach(
                                 installed,
-                                (held) => Effect.andThen(fs.makeDirectory(dirname(join(workspace, held)), { recursive: true }), Effect.promise(() => symlink(join(root, held), join(workspace, held), 'junction')).pipe(Effect.when(Effect.map(fs.exists(join(workspace, held)), Boolean.not)))),
+                                (folder) => Effect.andThen(fs.makeDirectory(dirname(join(workspace, folder)), { recursive: true }), Effect.promise(() => symlink(join(root, folder), join(workspace, folder), 'junction')).pipe(Effect.when(Effect.map(fs.exists(join(workspace, folder)), Boolean.not)))),
                                 { discard: true },
                             );
-                            const made = yield* 'source' in producer
+                            const artifact = yield* 'source' in producer
                                 ? Effect.flatMap(locate(producer.source), (tree) =>
                                       Array.match(producer.commands, {
                                           onEmpty: () => Effect.succeed(join(tree, output)),
                                           onNonEmpty: (commands) =>
-                                              install([[tree, stage]], install.writable).pipe(Effect.andThen(link), Effect.andThen(Effect.forEach(commands, (command) => ExecutorCommand.run(ExecutorCommand.make({ command }), { root: stage, __unparsed__: [] }), { discard: true })), Effect.as(join(workspace, at))),
+                                              install([[tree, stage]], install.writable).pipe(
+                                                  Effect.andThen(link),
+                                                  Effect.andThen(Effect.forEach(commands, (command) => ExecutorCommand.run(ExecutorCommand.make({ command }), { root: stage, __unparsed__: [] }), { discard: true })),
+                                                  Effect.as(join(workspace, destination)),
+                                              ),
                                       }),
                                   )
                                 : Effect.gen(function* () {
@@ -100,19 +104,19 @@ const codegen = executor.batch(
                                       const files = Predicate.isString(contents) || contents instanceof Uint8Array ? { '.': contents } : (contents ?? {});
                                       yield* Effect.forEach(
                                           Record.toEntries<string, string | Uint8Array>(files),
-                                          ([name, held]) => {
-                                              const file = join(workspace, at, name);
-                                              return Effect.andThen(fs.makeDirectory(dirname(file), { recursive: true }), Predicate.isString(held) ? fs.writeFileString(file, held) : fs.writeFile(file, held));
+                                          ([name, content]) => {
+                                              const file = join(workspace, destination, name);
+                                              return Effect.andThen(fs.makeDirectory(dirname(file), { recursive: true }), Predicate.isString(content) ? fs.writeFileString(file, content) : fs.writeFile(file, content));
                                           },
                                           { concurrency: 'unbounded', discard: true },
                                       );
-                                      return join(workspace, at);
+                                      return join(workspace, destination);
                                   });
-                            return [made, resolve(root, at)] as const;
+                            return [artifact, resolve(root, destination)] as const;
                         }).pipe(slots.withPermit),
                     { concurrency: 'unbounded' },
                 );
-                yield* install(placed);
+                yield* install(placements);
             }, Effect.scoped);
             const attempts = new Map<string, Effect.Effect<readonly BatchExecutorTaskResult[], never, Effect.Services<ReturnType<typeof generate>>>>();
             yield* Effect.forEach(
@@ -141,4 +145,4 @@ const codegen = executor.batch(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { codegen };
+export { codegenExecutor };

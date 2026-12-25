@@ -49,31 +49,31 @@ describe('ZipArchive.isFinished', () => {
 
 describe('ZipArchive.write', () => {
     it('writes each file under its entry name in name order with its mode, skipping folders, and the same bytes on every write', async ({ workspace }) => {
-        const at = (path: string) => join(workspace.root, path);
+        const pathOf = (path: string) => join(workspace.root, path);
         workspace.write({ 'src/run.sh': '#!/bin/sh\n', 'src/lib/index.js': 'export {};\n' });
-        chmodSync(at('src/run.sh'), 0o751);
-        chmodSync(at('src/lib/index.js'), 0o640);
+        chmodSync(pathOf('src/run.sh'), 0o751);
+        chmodSync(pathOf('src/lib/index.js'), 0o640);
         const entries = [
-            ['z/run.sh', at('src/run.sh')],
-            ['lib', at('src/lib')],
-            ['a/index.js', at('src/lib/index.js')],
+            ['z/run.sh', pathOf('src/run.sh')],
+            ['lib', pathOf('src/lib')],
+            ['a/index.js', pathOf('src/lib/index.js')],
         ] as const;
 
-        await NxRuntime(ZipArchive.write(at('first.zip'), entries));
-        utimesSync(at('src/run.sh'), 1000, 1000);
-        await NxRuntime(ZipArchive.write(at('second.zip'), entries));
-        await using zip = await ZipFile.open(at('first.zip'));
-        const written = await Promise.all(
+        await NxRuntime(ZipArchive.write(pathOf('first.zip'), entries));
+        utimesSync(pathOf('src/run.sh'), 1000, 1000);
+        await NxRuntime(ZipArchive.write(pathOf('second.zip'), entries));
+        await using zip = await ZipFile.open(pathOf('first.zip'));
+        const archived = await Promise.all(
             [...zip.keys()].map(async (name) => {
                 const entry = await zip.get(name);
                 return [name, entry.mode & 0o777, new TextDecoder().decode(await entry.content())];
             }),
         );
 
-        expect(written).toStrictEqual([
+        expect(archived).toStrictEqual([
             ['a/index.js', 0o640, 'export {};\n'],
             ['z/run.sh', 0o751, '#!/bin/sh\n'],
         ]);
-        expect(readFileSync(at('second.zip'))).toStrictEqual(readFileSync(at('first.zip')));
+        expect(readFileSync(pathOf('second.zip'))).toStrictEqual(readFileSync(pathOf('first.zip')));
     });
 });

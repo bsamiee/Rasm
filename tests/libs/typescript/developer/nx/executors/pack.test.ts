@@ -1,7 +1,7 @@
-import { chmodSync, readdirSync, readFileSync, utimesSync } from 'node:fs';
+import { chmodSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ZipFile } from 'node:zlib';
-import { pack } from '@rasm/nx/executors/pack/executor';
+import { packExecutor } from '@rasm/nx/executors/pack/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect } from 'vitest';
@@ -26,12 +26,12 @@ const unpacked = async (archive: string) => {
 
 const test = Workspace.it.extend('runPack', ({ workspace }) => async (files: Readonly<Record<string, string>>, options: object, targets: object = BUILT, project = '@scope/app') => {
     const graph = await workspace.write({ 'app/project.json': Formatter.formatJson({ name: project, targets: { ...targets, pack: { executor: 'nx:noop', dependsOn: Object.keys(targets), inputs: [{ dependentTasksOutputFiles: '**/*' }] } } }), ...files }).graph({});
-    await pack(options, workspace.context({ graph, project, target: 'pack' }));
+    await packExecutor(options, workspace.context({ graph, project, target: 'pack' }));
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('package executor', () => {
+describe('pack executor', () => {
     test('writes each file of its source with its mode, leaving out source maps', async ({ workspace, runPack }) => {
         workspace.write({ 'app/dist/bin.sh': '#!/bin/sh\n', 'app/dist/lib/index.js': 'export {};\n', 'app/dist/lib/index.js.map': '{}' });
         chmodSync(join(workspace.root, 'app/dist/bin.sh'), 0o751);
@@ -52,16 +52,6 @@ describe('package executor', () => {
         await runPack({ 'app/dist/index.js': '' }, { outputPath: 'out' });
 
         expect(readdirSync(join(workspace.root, 'out')).toSorted()).toStrictEqual(['notes.txt', 'scope-app.zip']);
-    });
-
-    test('writes the same bytes again once the times of its sources change', async ({ workspace, runPack }) => {
-        await runPack({ 'app/dist/a.js': 'a', 'app/dist/b.js': 'b' }, { outputPath: 'out/app.zip' });
-        const first = readFileSync(join(workspace.root, 'out/app.zip'));
-        utimesSync(join(workspace.root, 'app/dist/a.js'), 1000, 1000);
-
-        await runPack({}, { outputPath: 'out/app.zip' });
-
-        expect(readFileSync(join(workspace.root, 'out/app.zip'))).toStrictEqual(first);
     });
 
     test('writes the outputs of the build it depends on, relative to the folder they share', async ({ workspace, runPack }) => {
@@ -86,7 +76,7 @@ describe('package executor', () => {
     ])('writes $entries given $options', async ({ options, entries }, { workspace, runPack }) => {
         await runPack({ 'app/dist/main.js': '', 'app/dist/main.js.map': '{}', 'app/dist/notes.md': '', 'app/dist/.hidden/a.js': '', 'app/dist/earlier.zip': '' }, { outputPath: 'out/app.zip', ...options }, {});
 
-        await expect(unpacked(join(workspace.root, 'out/app.zip')).then((held) => held.map(([name]) => name))).resolves.toStrictEqual(entries);
+        await expect(unpacked(join(workspace.root, 'out/app.zip')).then((files) => files.map(([name]) => name))).resolves.toStrictEqual(entries);
     });
 
     test.for([

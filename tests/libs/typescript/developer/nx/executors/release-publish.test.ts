@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { stripVTControlCharacters } from 'node:util';
-import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
+import { releasePublishExecutor } from '@rasm/nx/executors/release-publish/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Schema } from 'effect';
@@ -38,7 +38,7 @@ const test = Workspace.it.extend(
             workspace.write({ '.gitignore': '.artifacts\n*.txt\nnode_modules\n', 'nx.json': Formatter.formatJson({ release }), 'lib/project.json': Formatter.formatJson({ name: 'lib', ...project, targets: target }), ...files }).committed(...tags);
             const graph = await workspace.graph({});
             const failure = await workspace
-                .execute(releasePublish, { graph, project: 'lib', target: 'nx-release-publish' }, { credentials: ['PUBLISH_TOKEN'], ...options })
+                .execute(releasePublishExecutor, { graph, project: 'lib', target: 'nx-release-publish' }, { credentials: ['PUBLISH_TOKEN'], ...options })
                 .then(() => undefined)
                 .catch((error: unknown) => error);
             const record = join(workspace.root, 'published.txt');
@@ -57,25 +57,25 @@ const test = Workspace.it.extend(
 
 describe('release-publish executor', () => {
     test.for([
-        { case: 'HEAD holds a release tag', stated: { options: { commands: [pushed] } }, published: ['.artifacts/lib/lib-1.0.0.tgz|1.0.0|lib@1.0.0|latest'], printed: [] },
-        { case: 'its commands state a folder and variables', stated: { options: { commands: [String.raw`printf '%s\n' "$CHANNEL" >> ../published.txt`], cwd: 'lib', env: { CHANNEL: 'stable' } } }, published: ['stable'], printed: [] },
-        { case: 'HEAD holds no tag of the project', stated: { tags: ['other@1.0.0'], options: { commands: [pushed] } }, published: [], printed: ['skipped lib: no tag at HEAD'] },
+        { case: 'HEAD holds a release tag', input: { options: { commands: [pushed] } }, published: ['.artifacts/lib/lib-1.0.0.tgz|1.0.0|lib@1.0.0|latest'], printed: [] },
+        { case: 'its commands state a folder and variables', input: { options: { commands: [String.raw`printf '%s\n' "$CHANNEL" >> ../published.txt`], cwd: 'lib', env: { CHANNEL: 'stable' } } }, published: ['stable'], printed: [] },
+        { case: 'HEAD holds no tag of the project', input: { tags: ['other@1.0.0'], options: { commands: [pushed] } }, published: [], printed: ['skipped lib: no tag at HEAD'] },
         {
             case: 'a dry run lacks a tag and credentials',
-            stated: { tags: [], options: { commands: [pushed], preview: [String.raw`printf '%s|%s\n' preview {args.file} >> published.txt`], credentials: ['UNSET_TOKEN'], dryRun: true } },
+            input: { tags: [], options: { commands: [pushed], preview: [String.raw`printf '%s|%s\n' preview {args.file} >> published.txt`], credentials: ['UNSET_TOKEN'], dryRun: true } },
             published: ['preview|.artifacts/lib/lib-1.0.0.tgz'],
             printed: ['dry-run lib: UNSET_TOKEN not set', String.raw`would run: printf '%s|%s|%s|%s\n' .artifacts/lib/lib-1.0.0.tgz '<version>' '<tag>' latest >> published.txt`],
         },
-        { case: 'a prerelease tag', stated: { tags: ['lib@1.0.0-beta.2'], release: { ...independent, releaseTag: { strictPreid: false } }, options: { commands: [pushed] } }, published: ['.artifacts/lib/lib-1.0.0.tgz|1.0.0-beta.2|lib@1.0.0-beta.2|beta'], printed: [] },
-        { case: 'a file name holding shell syntax in a shell command', stated: { files: { [hostile]: 'archive' }, options: { commands: [String.raw`printf '%s\n' {args.file} >> published.txt`] } }, published: [hostile], printed: [] },
+        { case: 'a prerelease tag', input: { tags: ['lib@1.0.0-beta.2'], release: { ...independent, releaseTag: { strictPreid: false } }, options: { commands: [pushed] } }, published: ['.artifacts/lib/lib-1.0.0.tgz|1.0.0-beta.2|lib@1.0.0-beta.2|beta'], printed: [] },
+        { case: 'a file name holding shell syntax in a shell command', input: { files: { [hostile]: 'archive' }, options: { commands: [String.raw`printf '%s\n' {args.file} >> published.txt`] } }, published: [hostile], printed: [] },
         {
             case: 'a file name holding shell syntax in an argument list',
-            stated: { files: { [hostile]: 'archive', 'write.mjs': "import { appendFileSync } from 'node:fs';\n\nappendFileSync('published.txt', process.argv.slice(2).join('|'));\n" }, options: { commands: [[execPath, 'write.mjs', '--file={args.file}', '{args.version}']] } },
+            input: { files: { [hostile]: 'archive', 'write.mjs': "import { appendFileSync } from 'node:fs';\n\nappendFileSync('published.txt', process.argv.slice(2).join('|'));\n" }, options: { commands: [[execPath, 'write.mjs', '--file={args.file}', '{args.version}']] } },
             published: [`--file=${hostile}|1.0.0`],
             printed: [],
         },
-    ])('publishes $published where $case', async ({ stated, published, printed }, { publish }) => {
-        await expect(publish(stated)).resolves.toStrictEqual({ failure: undefined, published, touched: false, printed });
+    ])('publishes $published where $case', async ({ input, published, printed }, { publish }) => {
+        await expect(publish(input)).resolves.toStrictEqual({ failure: undefined, published, touched: false, printed });
     });
 
     test('fails a tagged release whose credentials are unset or empty, naming each', async ({ publish }) => {
@@ -94,16 +94,20 @@ describe('release-publish executor', () => {
     });
 
     test.for([
-        { held: ['lib-1.0.0-mac.tgz'], published: ['.artifacts/lib/lib-1.0.0-win.tgz|1.0.0|lib@1.0.0|latest'], printed: ['skipped .artifacts/lib/lib-1.0.0-mac.tgz: registry already holds 1.0.0 (listing)'] },
-        { held: ['lib-1.0.0-mac.tgz', 'lib-1.0.0-win.tgz'], published: [], printed: ['skipped .artifacts/lib/lib-1.0.0-mac.tgz: registry already holds 1.0.0 (listing)', 'skipped .artifacts/lib/lib-1.0.0-win.tgz: registry already holds 1.0.0 (listing)', 'skipped lib: all release files already published at 1.0.0'] },
-    ])('publishes $published where the registry of the version actions holds $held', async ({ held, published, printed }, { workspace, publish }) => {
+        { registryFiles: ['lib-1.0.0-mac.tgz'], published: ['.artifacts/lib/lib-1.0.0-win.tgz|1.0.0|lib@1.0.0|latest'], printed: ['skipped .artifacts/lib/lib-1.0.0-mac.tgz: registry already holds 1.0.0 (listing)'] },
+        {
+            registryFiles: ['lib-1.0.0-mac.tgz', 'lib-1.0.0-win.tgz'],
+            published: [],
+            printed: ['skipped .artifacts/lib/lib-1.0.0-mac.tgz: registry already holds 1.0.0 (listing)', 'skipped .artifacts/lib/lib-1.0.0-win.tgz: registry already holds 1.0.0 (listing)', 'skipped lib: all release files already published at 1.0.0'],
+        },
+    ])('publishes $published where the registry of the version actions holds $registryFiles', async ({ registryFiles, published, printed }, { workspace, publish }) => {
         workspace.install(import.meta.resolve('nx/package.json'));
 
         const outcome = await publish({
             files: {
                 '.artifacts/lib/lib-1.0.0-mac.tgz': 'mac',
                 '.artifacts/lib/lib-1.0.0-win.tgz': 'win',
-                'listing.mjs': `import { VersionActions } from 'nx/release';\n\nexport default class extends VersionActions {\n    validManifestFilenames = ['project.json'];\n    async readCurrentVersionFromRegistry(_tree, { file }) {\n        return { currentVersion: ${Formatter.formatJson(held)}.some((name) => file.endsWith(name)) ? '1.0.0' : null, logText: 'listing' };\n    }\n}\n`,
+                'listing.mjs': `import { VersionActions } from 'nx/release';\n\nexport default class extends VersionActions {\n    validManifestFilenames = ['project.json'];\n    async readCurrentVersionFromRegistry(_tree, { file }) {\n        return { currentVersion: ${Formatter.formatJson(registryFiles)}.some((name) => file.endsWith(name)) ? '1.0.0' : null, logText: 'listing' };\n    }\n}\n`,
             },
             project: { release: { version: { versionActions: './listing.mjs' } } },
             options: { commands: [pushed] },
@@ -119,7 +123,7 @@ describe('release-publish executor', () => {
         { version: '1.0.0', status: 403, published: [], refused: true },
     ])('publishes $published for $version where npm answers $status', async ({ version, status, published, refused }, { workspace, publish }) => {
         const manifest = { name: '@scope/lib', version };
-        const versions = Record.fromIterableWith(['1.0.0', '2.0.0', '2.0.0-beta.1', '2.0.0-beta.2'], (held) => [held, { ...manifest, version: held }]);
+        const versions = Record.fromIterableWith(['1.0.0', '2.0.0', '2.0.0-beta.1', '2.0.0-beta.2'], (registryVersion) => [registryVersion, { ...manifest, version: registryVersion }]);
         await using registry = createServer((_request, response) => {
             response.writeHead(status, { 'content-type': 'application/json' });
             response.end(Formatter.formatJson(status === 200 ? { _id: manifest.name, name: manifest.name, versions, 'dist-tags': { latest: '2.0.0', beta: '2.0.0-beta.2' } } : { error: 'Forbidden' }));

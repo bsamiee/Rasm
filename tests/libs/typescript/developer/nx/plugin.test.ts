@@ -104,11 +104,11 @@ describe('declarations', () => {
             .filter(({ file }) => file.endsWith('.d.ts'));
         const nx = dirname(realpathSync(createRequire(join(library, 'package.json')).resolve('nx/package.json')));
         const published = added.map(({ file, lines }) => {
-            const at = join(nx, file);
-            const kept = readFileSync(at, 'utf-8')
+            const path = join(nx, file);
+            const publishedLines = readFileSync(path, 'utf-8')
                 .split('\n')
                 .filter((line) => !lines.has(line));
-            return [at, kept.join('\n')] as const;
+            return [path, publishedLines.join('\n')] as const;
         });
         using api = new API({ cwd: checkout });
         const { options } = api.parseConfigFile(join(checkout, '.config/typescript/node.json'));
@@ -147,7 +147,7 @@ describe('executor inputs', () => {
     ])('targets keep their stated inputs and hash a versioned executor package $case', async ({ base, executor, installed, externalDependencies = [] }, { workspace }) => {
         const graph = await workspace
             .write({ ...provider, ...base })
-            .install(...installed.map((at) => pathToFileURL(resolve(workspace.root, at)).href))
+            .install(...installed.map((manifestPath) => pathToFileURL(resolve(workspace.root, manifestPath)).href))
             .graph(executing(executor));
 
         const inputs = ['default', { externalDependencies }];
@@ -200,7 +200,7 @@ describe('Plugin.imports', () => {
 
         const { files } = Plugin.imports({ workspaceRoot: workspace.root, file: 'app/entry.ts', follow: true });
 
-        expect(files.map((at) => NxWorkspace.relativize(workspace.root, at)).filter((at) => at !== 'app/entry.ts')).toStrictEqual(reached);
+        expect(files.map((path) => NxWorkspace.relativize(workspace.root, path)).filter((path) => path !== 'app/entry.ts')).toStrictEqual(reached);
     });
 
     it('looks a package up once for each module importing it, in a walk of no graph', ({ workspace }) => {
@@ -216,9 +216,9 @@ describe('Plugin.imports', () => {
 
 describe('cached entries', () => {
     it.for([
-        { location: 'shared', directory: (root: string) => join(root, 'data'), written: [true, false, false] },
-        { location: 'relative', directory: () => 'data', written: [false, true, true] },
-    ])('serve the workspace they were read from under a $location data directory, and a hit writes nothing', async ({ directory, written }, { workspace }) => {
+        { location: 'shared', directory: (root: string) => join(root, 'data'), stored: [true, false, false] },
+        { location: 'relative', directory: () => 'data', stored: [false, true, true] },
+    ])('serve the workspace they were read from under a $location data directory, and a hit writes nothing', async ({ directory, stored }, { workspace }) => {
         const first = join(workspace.root, 'first');
         const second = join(workspace.root, 'second');
         workspace.write({ 'first/nx.json': '{}', 'first/read.txt': 'first', 'first/tool.lock': '1', 'second/nx.json': '{}', 'second/read.txt': 'second', 'second/tool.lock': '1' });
@@ -233,10 +233,10 @@ describe('cached entries', () => {
         const warm = await read(first);
         const { mtimeMs } = statSync(cached);
         workspace.write({ 'first/installed.json': '1' });
-        const moved = [await read(first), await read(second)];
+        const afterEdit = [await read(first), await read(second)];
 
-        expect([initial, warm, mtimeMs, moved]).toStrictEqual([['first', 'second'], 'first', 1_000_000, ['edited', 'second']]);
-        expect([workspace.root, first, second].map((root) => existsSync(join(root, 'data/reading.hash')))).toStrictEqual(written);
+        expect([initial, warm, mtimeMs, afterEdit]).toStrictEqual([['first', 'second'], 'first', 1_000_000, ['edited', 'second']]);
+        expect([workspace.root, first, second].map((root) => existsSync(join(root, 'data/reading.hash')))).toStrictEqual(stored);
     });
 
     it('are stored once more after the list of workspaces changed, and by no later hit', async ({ workspace }) => {
@@ -322,11 +322,11 @@ describe('cached entries', () => {
         });
         const plugin = reading(['tools/shared/index.ts'], pathToFileURL(join(workspace.root, 'plugin/index.ts')).href);
         await workspace.graph(plugin);
-        const kept = await workspace.write({ 'read.txt': 'second' }).graph(plugin);
+        const unchangedGraph = await workspace.write({ 'read.txt': 'second' }).graph(plugin);
 
         const graph = await workspace.write(edited).graph(plugin);
 
-        expect([kept.nodes['lib']?.data.metadata?.description, graph.nodes['lib']?.data.metadata?.description]).toStrictEqual(['first', rereads ? 'second' : 'first']);
+        expect([unchangedGraph.nodes['lib']?.data.metadata?.description, graph.nodes['lib']?.data.metadata?.description]).toStrictEqual(['first', rereads ? 'second' : 'first']);
     });
 });
 
@@ -335,7 +335,7 @@ describe('answers of a program', () => {
     const refuse = (file: string, text: string) => (text === 'refused' ? Result.fail(new Cause.UnknownError(undefined, `${file} is refused`)) : Result.succeed({ text }));
     const asking = (
         runs: MutableRef.MutableRef<readonly (readonly string[])[]>,
-        { name = 'asking', key = 'first', glob = 'units/*.txt', also = [], beside = [], schema = Unit }: { readonly name?: string; readonly key?: string; readonly glob?: string; readonly beside?: readonly string[]; readonly also?: readonly string[]; readonly schema?: Schema.Codec<typeof Unit.Type, unknown> } = {},
+        { name = 'asking', key = 'first', glob = 'units/*.txt', also = [], siblings = [], schema = Unit }: { readonly name?: string; readonly key?: string; readonly glob?: string; readonly siblings?: readonly string[]; readonly also?: readonly string[]; readonly schema?: Schema.Codec<typeof Unit.Type, unknown> } = {},
     ) =>
         Plugin({
             name,
@@ -344,7 +344,7 @@ describe('answers of a program', () => {
             options: Schema.Struct({}),
             nodes: Effect.fnUntraced(function* (missed, { answers, workspaceRoot }) {
                 const read = (file: string) => readFileSync(join(workspaceRoot, file), 'utf-8');
-                const held = yield* answers({
+                const answersByFile = yield* answers({
                     name: 'units',
                     key,
                     schema,
@@ -353,11 +353,11 @@ describe('answers of a program', () => {
                     answer: (stale) =>
                         Effect.sync(() => {
                             MutableRef.update(runs, (earlier) => [...earlier, stale.toSorted()]);
-                            return Record.fromIterableWith([...stale, ...beside], (file) => [file, refuse(file, read(file))]);
+                            return Record.fromIterableWith([...stale, ...siblings], (file) => [file, refuse(file, read(file))]);
                         }),
                 });
                 return (file: string) =>
-                    Effect.fromNullishOr(held.get(file)).pipe(
+                    Effect.fromNullishOr(answersByFile.get(file)).pipe(
                         Effect.flatMap(Effect.fromResult),
                         Effect.map(({ text }) => ({ sources: ['code.txt'], projects: { [file]: { name: file, metadata: { description: `${text} ${read('code.txt')}` } } } })),
                     );
@@ -368,17 +368,17 @@ describe('answers of a program', () => {
     const described = ({ nodes }: Awaited<ReturnType<Workspace['graph']>>) => both.map((file) => nodes[file]?.data.metadata?.description);
 
     it.for([
-        { change: 'a file no answer tracks', written: {}, asked: {}, stale: [], text: 'a' },
-        { change: 'the file one answer tracks', written: { 'units/a.txt': 'edited' }, asked: {}, stale: [['units/a.txt']], text: 'edited' },
-        { change: 'what the plugin tracks', written: {}, asked: { also: ['extra.txt'] }, stale: [both], text: 'a' },
-        { change: 'the program', written: {}, asked: { key: 'second' }, stale: [both], text: 'a' },
-        { change: 'the shape of an answer', written: {}, asked: { schema: Schema.Struct({ text: Schema.fromJsonString(Schema.String) }) }, stale: [both], text: 'a' },
-    ])('run the program for $stale once $change changes, and every project is inferred again', async ({ written, asked, stale, text }, { workspace }) => {
+        { change: 'a file no answer tracks', files: {}, options: {}, stale: [], text: 'a' },
+        { change: 'the file one answer tracks', files: { 'units/a.txt': 'edited' }, options: {}, stale: [['units/a.txt']], text: 'edited' },
+        { change: 'what the plugin tracks', files: {}, options: { also: ['extra.txt'] }, stale: [both], text: 'a' },
+        { change: 'the program', files: {}, options: { key: 'second' }, stale: [both], text: 'a' },
+        { change: 'the shape of an answer', files: {}, options: { schema: Schema.Struct({ text: Schema.fromJsonString(Schema.String) }) }, stale: [both], text: 'a' },
+    ])('run the program for $stale once $change changes, and every project is inferred again', async ({ files, options, stale, text }, { workspace }) => {
         const first = MutableRef.make<readonly (readonly string[])[]>([]);
         const second = MutableRef.make<readonly (readonly string[])[]>([]);
         await workspace.write(units).graph(asking(first));
 
-        const graph = await workspace.write({ ...written, 'code.txt': 'two' }).graph(asking(second, asked));
+        const graph = await workspace.write({ ...files, 'code.txt': 'two' }).graph(asking(second, options));
 
         expect([MutableRef.get(first), MutableRef.get(second), described(graph)]).toStrictEqual([[both], stale, [`${text} two`, 'b two']]);
     });
@@ -395,7 +395,7 @@ describe('answers of a program', () => {
 
     it('keep what the program answers beyond the files it ran for', async ({ workspace }) => {
         const runs = MutableRef.make<readonly (readonly string[])[]>([]);
-        const sweeping = (glob: string) => asking(runs, { glob, beside: both });
+        const sweeping = (glob: string) => asking(runs, { glob, siblings: both });
 
         await workspace.write(units).graph(sweeping('units/a.txt'));
         await workspace.graph(sweeping('units/*.txt'));
@@ -459,7 +459,7 @@ describe('inferred projects', () => {
         const failure = await Promise.resolve(nodes?.(['lib/project.json', 'broken/project.json', 'refused/project.json'], {}, { workspaceRoot: join(workspace.root, 'nested'), nxJsonConfiguration: {} })).catch((error: unknown) => error);
 
         expect(failure).toMatchObject({
-            errors: ['broken', 'refused'].map((at): readonly [string, { readonly message: unknown }] => [`${at}/project.json`, { message: expect.stringContaining(join(at, 'project.json')) }]),
+            errors: ['broken', 'refused'].map((folder): readonly [string, { readonly message: unknown }] => [`${folder}/project.json`, { message: expect.stringContaining(join(folder, 'project.json')) }]),
             partialResults: [['lib/project.json', { projects: { lib: { metadata: { description: 'production' } } } }]],
         });
     });
@@ -477,10 +477,10 @@ describe('inferred projects', () => {
     });
 
     it.for([
-        { stated: {}, keepGoing: true },
-        { stated: { keepGoing: false }, keepGoing: false },
-    ])('run every command of a check past a failure ($keepGoing) where it states $stated', async ({ stated, keepGoing }, { workspace }) => {
-        const plugin = inferring({ targets: [{ verb: 'check', target: { executor: `${manifest.name}:run`, options: { commands: [['lint'], ['types']], ...stated } } }] });
+        { options: {}, keepGoing: true },
+        { options: { keepGoing: false }, keepGoing: false },
+    ])('run every command of a check past a failure ($keepGoing) where it states $options', async ({ options, keepGoing }, { workspace }) => {
+        const plugin = inferring({ targets: [{ verb: 'check', target: { executor: `${manifest.name}:run`, options: { commands: [['lint'], ['types']], ...options } } }] });
 
         await expect(inferred(plugin, workspace.write(provider).root, 'app/package.json')).resolves.toHaveProperty('targets.check.options.keepGoing', keepGoing);
     });
@@ -630,7 +630,7 @@ describe('inferred projects', () => {
 
         const { nodes } = await workspace.write({ 'nx.json': '{}', 'package.json': '{ "name": "repo", "private": true, "workspaces": ["near", "far"] }', 'near/package.json': '{ "name": "near", "private": true }', 'far/package.json': '{ "name": "far", "private": true }' }).graph(plugin);
 
-        expect(Record.map(Struct.pick(nodes, ['near', 'far']), ({ data: { tags = [], targets = {} } }) => [tags.includes('release'), Record.map(targets, ({ cache, inputs, metadata }) => [cache === false && inputs?.length === 0, NxWorkspace.placement(metadata).systems])])).toStrictEqual({
+        expect(Record.map(Struct.pick(nodes, ['near', 'far']), ({ data: { tags = [], targets = {} } }) => [tags.includes('release'), Record.map(targets, ({ cache, inputs, metadata }) => [cache === false && inputs?.length === 0, NxWorkspace.placement(metadata).platforms])])).toStrictEqual({
             near: [true, { attach: [false, NxWorkspace.Platform.literals], build: [true, elsewhere], pack: [false, NxWorkspace.Platform.literals] }],
             far: [false, { attach: [true, elsewhere], build: [true, elsewhere], pack: [true, elsewhere] }],
         });
@@ -681,7 +681,7 @@ describe('codegen target', () => {
         nodes: (_missed, context) =>
             Effect.fnUntraced(function* (file: string) {
                 const root = dirname(file);
-                const generated = yield* context.generatorAt(root).pipe(
+                const generated = yield* context.codegenModuleAt(root).pipe(
                     Option.toArray,
                     Effect.forEach((generator) => context.codegen({ root, ...generator })),
                 );
@@ -722,7 +722,7 @@ describe('codegen target', () => {
 
         const { files, external } = await workspace.planned({ graph, project: 'lib', target: 'codegen' });
 
-        expect(files.filter((at) => !at.startsWith('node_modules/') && !isAbsolute(at)).toSorted()).toStrictEqual([...read, 'libs/lib/codegen.ts', 'libs/lib/format.ts', 'nx.json'].toSorted());
+        expect(files.filter((path) => !path.startsWith('node_modules/') && !isAbsolute(path)).toSorted()).toStrictEqual([...read, 'libs/lib/codegen.ts', 'libs/lib/format.ts', 'nx.json'].toSorted());
         expect(external).toContain('npm:effect');
         expect(Workspace.outputs({ graph, project: 'lib', target: 'codegen' })).toStrictEqual(['libs/lib/generated']);
     });
@@ -747,19 +747,19 @@ describe('codegen target', () => {
     });
 
     it.for([
-        { stated: 'an output that is a glob', module: writing('logs/*.log'), message: 'in place of logs/*.log' },
-        { stated: 'no output', module: 'export default {};\n', message: 'at least one output' },
-        { stated: 'a source of no kind', module: "export default { dist: { source: { packge: 'tables' } } };\n", message: 'packge' },
-    ])('refuses the graph where a generator names $stated', async ({ module, message }, { workspace }) => {
+        { fault: 'an output that is a glob', module: writing('logs/*.log'), message: 'in place of logs/*.log' },
+        { fault: 'no output', module: 'export default {};\n', message: 'at least one output' },
+        { fault: 'a source of no kind', module: "export default { dist: { source: { packge: 'tables' } } };\n", message: 'packge' },
+    ])('refuses the graph where a generator names $fault', async ({ module, message }, { workspace }) => {
         workspace.install(import.meta.resolve('effect/package.json')).write({ ...flake, 'libs/lib/codegen.ts': module });
 
         await expect(workspace.graph(generating)).rejects.toThrow(message);
     });
 
     it.for([
-        { os: [process.platform], kept: false },
-        { os: [`!${process.platform}`], kept: true },
-    ])('holds each generator behind a reader, the nearer on $os as a row this system ends: $kept', async ({ os, kept }, { workspace }) => {
+        { os: [process.platform], isKept: false },
+        { os: [`!${process.platform}`], isKept: true },
+    ])('holds each generator behind a reader, the nearer on $os as a row this system ends: $isKept', async ({ os, isKept }, { workspace }) => {
         const graph = await workspace
             .install(import.meta.resolve('effect/package.json'))
             .write({
@@ -776,6 +776,6 @@ describe('codegen target', () => {
 
         const generator = graph.nodes['lib']?.data.targets?.['codegen'];
 
-        expect([Object.keys(workspace.context({ graph, project: 'near', target: 'read' }).taskGraph?.tasks ?? {}).toSorted(), generator?.cache === false && generator.inputs?.length === 0]).toStrictEqual([['far:codegen', 'lib:codegen', 'near:read'], kept]);
+        expect([Object.keys(workspace.context({ graph, project: 'near', target: 'read' }).taskGraph?.tasks ?? {}).toSorted(), generator?.cache === false && generator.inputs?.length === 0]).toStrictEqual([['far:codegen', 'lib:codegen', 'near:read'], isKept]);
     });
 });
