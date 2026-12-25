@@ -21,7 +21,6 @@ public import SwiftUI
     }
 
     public private(set) var draft: ThemeDocument
-    public let undoManager = UndoManager()
 
     private(set) var parentThemes: [ThemeDocument] = []
     private let store: ThemeStore
@@ -34,7 +33,6 @@ public import SwiftUI
         self.source = source
         self.store = store
         draft = source.document
-        undoManager.groupsByEvent = false
     }
 
     public var preview: ThemeDocument.Resolved? { validation?[case: \.success] }
@@ -42,31 +40,28 @@ public import SwiftUI
     public var hasChanges: Bool { draft != source.document }
     public var isSaving: Bool { saving != nil }
 
-    public func edit(_ name: String? = nil, _ change: (inout ThemeDocument) -> Void) {
+    public func edit(_ name: String? = nil, undoManager: UndoManager? = nil, _ change: (inout ThemeDocument) -> Void) {
         var next = draft
         change(&next)
         switch (next.id, next) {
         case (draft.id, draft): break
-        case (draft.id, _): restore(next, action: name)
+        case (draft.id, _): restore(next, action: name, undoManager: undoManager)
         default: break
         }
     }
 
-    private func restore(_ document: ThemeDocument, action: String?) {
+    private func restore(_ document: ThemeDocument, action: String?, undoManager: UndoManager?) {
         let inverse = draft
-        let manualGroup = undoManager.isUndoing || undoManager.isRedoing ? nil : undoManager
-        manualGroup?.beginUndoGrouping()
-        undoManager.registerUndo(withTarget: self) { session in session.restore(inverse, action: action) }
+        undoManager?.registerUndo(withTarget: self) { [weak undoManager] session in session.restore(inverse, action: action, undoManager: undoManager) }
         switch action {
-        case let action?: undoManager.setActionName(action)
+        case let action?: undoManager?.setActionName(action)
         case nil: break
         }
-        manualGroup?.endUndoGrouping()
         draft = document
     }
 
-    public func discardChanges() {
-        undoManager.removeAllActions(withTarget: self)
+    public func discardChanges(undoManager: UndoManager? = nil) {
+        undoManager?.removeAllActions(withTarget: self)
         draft = source.document
     }
 

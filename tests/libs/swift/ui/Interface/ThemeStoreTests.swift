@@ -166,6 +166,17 @@ struct ThemeStoreTests {
         #expect(deletedEntryGone)
     }
 
+    @MainActor @Test(.temporaryFolder) func undoOfTheWindowTakesBackAnEditOfATheme() throws {
+        let undoManager = UndoManager()
+        let session = try ThemeEditorSession(.document(ThemeDocument(name: "Paper")), in: ThemeStore(directory: TemporaryFolder.current.url))
+        session.edit(undoManager: undoManager) { $0.name = "Ink" }
+        expectNoDifference(session.draft.name, "Ink")
+        undoManager.undo()
+        expectNoDifference(session.draft.name, "Paper")
+        undoManager.redo()
+        expectNoDifference(session.draft.name, "Ink")
+    }
+
     @Test(.temporaryFolder) func updatesStreamYieldsInitialAndSubsequentMutationsDeterministically() async throws {
         let folder = try TemporaryFolder.current.url
         let store = ThemeStore(directory: folder.appending(component: "StreamThemes")) { file throws(FileError) in try FileError.catching { try FileManager.default.removeItem(at: file) } }
