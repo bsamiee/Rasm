@@ -61,8 +61,9 @@ extension DeclGroupSyntax {
             case (nil, _): throw DiagnosticsError(diagnostics: [Diagnostic(at: self, "@\(attribute.attributeName.trimmedDescription) can only be attached to \(kind)")])
             case (.some, true): throw DiagnosticsError(diagnostics: [Diagnostic(at: self, "@\(attribute.attributeName.trimmedDescription) on a nested type needs at least fileprivate access")])
             }
-        let access = ([modifiers] + context.lexicalContext.compactMap { $0.as(ExtensionDeclSyntax.self)?.modifiers }.prefix(1)).lazy.compactMap { modifiers in
-            modifiers.first { [.keyword(.public), .keyword(.package), .keyword(.internal), .keyword(.fileprivate), .keyword(.private)].contains($0.name.tokenKind) }
+        let enclosing = context.lexicalContext.lazy.compactMap { $0.as(ExtensionDeclSyntax.self)?.modifiers }.first
+        let access = [modifiers, enclosing].lazy.compactMap { modifiers in
+            modifiers?.first { [.keyword(.public), .keyword(.package), .keyword(.internal), .keyword(.fileprivate), .keyword(.private)].contains($0.name.tokenKind) }
         }.first
         let members = context.buildConfiguration.map { memberBlock.members.removingInactive(in: $0).result } ?? Syntax(memberBlock.members)
         return (target, access.map { [.keyword(.public), .keyword(.package)].contains($0.name.tokenKind) ? "\($0.trimmed) " : "" } ?? "", members.as(MemberBlockItemListSyntax.self)?.map(\.decl) ?? [])
@@ -86,8 +87,9 @@ func unescape(_ token: TokenSyntax) -> String { token.identifier?.name ?? token.
 func extensionDeclaration(
     of type: some TypeSyntaxProtocol, attachedTo declaration: some DeclGroupSyntax, conformingTo protocols: [String], bounds: String = "", _ members: [String]
 ) -> [ExtensionDeclSyntax] {
-    let availability = declaration.attributes.compactMap { $0.as(AttributeSyntax.self) }.filter { $0.attributeName.trimmedDescription == "available" }.map { "\($0.trimmed)\n" }.joined()
+    let attributes = declaration.attributes.compactMap { $0.as(AttributeSyntax.self) }
+    let availability: [String] = attributes.filter { $0.attributeName.trimmedDescription == "available" }.map { "\($0.trimmed)\n" }
     let inheritance = protocols.isEmpty ? "" : ": \(protocols.joined(separator: ", "))"
-    let declaration: DeclSyntax = "\(raw: availability)nonisolated extension \(type.trimmed)\(raw: inheritance)\(raw: bounds) {\n\(raw: members.joined(separator: "\n\n"))\n}"
+    let declaration: DeclSyntax = "\(raw: availability.joined())nonisolated extension \(type.trimmed)\(raw: inheritance)\(raw: bounds) {\n\(raw: members.joined(separator: "\n\n"))\n}"
     return [declaration.as(ExtensionDeclSyntax.self)].compactMap(\.self)
 }
