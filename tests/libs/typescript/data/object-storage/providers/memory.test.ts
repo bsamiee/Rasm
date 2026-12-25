@@ -22,21 +22,21 @@ layer(holding({}))('MemoryProvider', (suite) => {
     storageCases(suite);
 
     suite.effect.each([
-        { operation: 'endpoint', attempt: ObjectStorage.use((storage) => storage.endpoint), subject: {} },
-        { operation: 'abort', attempt: ObjectStorage.use((storage) => storage.abortUpload('k', 'upload')), subject: { key: 'k' } },
-        { operation: 'sign', attempt: ObjectStorage.use((storage) => storage.sign(PresignedUrl.Request.cases.GetObject.make({ key: 'k' }))), subject: { key: 'k' } },
+        { operation: 'endpoint', attempt: ObjectStorage.use((storage) => storage.endpoint), held: {} },
+        { operation: 'abort', attempt: ObjectStorage.use((storage) => storage.abortUpload('k', 'upload')), held: { key: 'k' } },
+        { operation: 'sign', attempt: ObjectStorage.use((storage) => storage.sign(PresignedUrl.Request.cases.GetObject.make({ key: 'k' }))), held: { key: 'k' } },
     ] as const)(
         'refuses $operation as unsupported, reporting the key where it has one',
-        Effect.fnUntraced(function* ({ operation, attempt, subject }) {
+        Effect.fnUntraced(function* ({ operation, attempt, held }) {
             const error = yield* Effect.flip(attempt);
-            assert.deepStrictEqual(error[ErrorReporter.attributes], { operation, reason: 'Unsupported', ...subject });
+            assert.deepStrictEqual(error[ErrorReporter.attributes], { subject: operation, reason: 'Unsupported', ...held });
         }),
     );
 });
 
 it.effect.each([
     { reason: 'NotFound', status: 404, logged: /^\[\]$/v },
-    { reason: 'AccessDenied', status: 502, logged: /get k access denied/v },
+    { reason: 'AccessDenied', status: 502, logged: /get: access denied \(k\)/v },
 ] as const)(
     'answers $status when a provider reports $reason, logging a failure and no expected answer',
     Effect.fnUntraced(function* ({ reason, status, logged }) {

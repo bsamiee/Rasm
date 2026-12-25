@@ -5,7 +5,7 @@ import type { PresignedUrl } from '#/presigned-url';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Failure = Parameters<typeof ObjectStorageError.of>[0];
+type Failure = ObjectStorageError['reason'] & { readonly cause?: unknown; readonly key?: string | undefined };
 type Attributes = typeof ObjectInfo.Attributes.Type;
 type Condition = { readonly ifMatch?: string; readonly ifNoneMatch?: '*' };
 

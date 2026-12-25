@@ -1,10 +1,9 @@
 import { Effect, Option, Predicate, Record, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
-import type { ObjectStorageError } from '#/errors';
 import type { Provider } from '#/provider';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Failure = Parameters<typeof ObjectStorageError.of>[0];
+type Failure = Effect.Error<ReturnType<Provider['head']>>;
 
 const present = <S extends Schema.Top>(schema: S) =>
     schema.pipe(Schema.optional, Schema.decodeTo(schema.pipe(Schema.toType, Schema.optionalKey), { decode: SchemaGetter.transformOptional((held: Option.Option<S['Type'] | undefined>) => Option.filter(held, Predicate.isNotUndefined)), encode: SchemaGetter.passthroughSubtype<S['Type'] | undefined, S['Type']>() }));

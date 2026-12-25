@@ -1936,6 +1936,9 @@ importers:
       '@cloudflare/workers-types':
         specifier: catalog:peers
         version: 5.20261223.1
+      '@rasm/errors':
+        specifier: workspace:*
+        version: link:../errors
       aws4fetch:
         specifier: 'catalog:'
         version: 1.0.20

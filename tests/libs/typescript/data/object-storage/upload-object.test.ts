@@ -122,7 +122,7 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
             const client = HttpClient.transform(yield* HttpClient.HttpClient, (response, request) => (request.method === 'PUT' ? Effect.map(response, ({ status }) => HttpClientResponse.fromWeb(request, new Response(null, { status }))) : response));
             const failure = yield* Stream.runDrain(upload({ key: 'untagged', file: FILE })).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.flip);
             assertTrue(failure._tag === 'ObjectStorageError');
-            assert.deepStrictEqual([failure.operation, failure.reason._tag, failure.key], ['put', 'Unavailable', Option.some('untagged')]);
+            assert.deepStrictEqual([failure.subject, failure.reason._tag, failure.key], ['put', 'Unavailable', 'untagged']);
             assertNone(yield* ObjectStorage.use((storage) => storage.head('untagged')));
         }),
     );

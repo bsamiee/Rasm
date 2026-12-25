@@ -78,7 +78,7 @@ const storageCases = (
             const storage = yield* ObjectStorage;
             yield* storage.put('empty', '');
             const error = yield* Effect.flip(storage.get('absent'));
-            assert.deepStrictEqual({ empty: yield* read('empty'), absent: yield* storage.head('absent'), failure: [error.operation, error.reason._tag] }, { empty: '', absent: Option.none(), failure: ['get', 'NotFound'] });
+            assert.deepStrictEqual({ empty: yield* read('empty'), absent: yield* storage.head('absent'), failure: [error.subject, error.reason._tag] }, { empty: '', absent: Option.none(), failure: ['get', 'NotFound'] });
         }),
     );
 
@@ -131,7 +131,7 @@ const storageCases = (
             const stale = yield* Effect.fromNullishOr((yield* storage.put('versioned-other', 'other')).etag);
             const refused = yield* Effect.all([Effect.flip(storage.get('versioned', { ifMatch: stale })), Effect.flip(storage.put('versioned', 'lost', { ifMatch: stale }))]);
             assert.deepStrictEqual(
-                refused.map(({ reason, operation }) => [operation, reason._tag]),
+                refused.map(({ reason, subject }) => [subject, reason._tag]),
                 [
                     ['get', 'PreconditionFailed'],
                     ['put', 'PreconditionFailed'],
@@ -169,7 +169,7 @@ const storageCases = (
             const key = 'ranged';
             yield* storage.put(key, body);
             const error = yield* Effect.flip(storage.get(key, { range }));
-            assert.deepStrictEqual([error.operation, error.key, error.reason._tag], ['get', Option.some(key), 'RangeNotSatisfiable']);
+            assert.deepStrictEqual([error.subject, error.key, error.reason._tag], ['get', key, 'RangeNotSatisfiable']);
         }),
     );
 
@@ -181,7 +181,7 @@ const storageCases = (
             yield* storage.copy('copied/source', 'copied/target');
             yield* storage.put('copied/source', 'second');
             const error = yield* Effect.flip(storage.copy('copied/absent', 'copied/never'));
-            assert.deepStrictEqual([error.operation, error.key, error.reason._tag], ['copy', Option.some('copied/absent'), 'NotFound']);
+            assert.deepStrictEqual([error.subject, error.key, error.reason._tag], ['copy', 'copied/absent', 'NotFound']);
             assert.deepStrictEqual([yield* read('copied/target'), yield* list({ prefix: 'copied/' })], ['first', ['copied/source', 'copied/target']]);
         }),
     );

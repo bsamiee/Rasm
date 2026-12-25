@@ -91,7 +91,7 @@ const signingCases = (it: Vitest.MethodsNonLive<ObjectStorage | HttpClient.HttpC
         'refuses to sign key %s, which a URL resolves to another object',
         Effect.fnUntraced(function* (key) {
             const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.sign(GetObject.make({ key }))));
-            assert.deepStrictEqual([error.reason._tag, error.key], ['InvalidKey', Option.some(key)]);
+            assert.deepStrictEqual([error.reason._tag, error.key], ['InvalidKey', key]);
         }),
     );
 

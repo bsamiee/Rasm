@@ -19,10 +19,13 @@ const ByteRange = Schema.Struct({ start: Schema.Natural, end: Schema.optional(Sc
 
 class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-storage/storage/ObjectStorage', {
     make: (provider: Provider) => {
-        const fail = (operation: ObjectStorageError['operation'], key?: string) => (failure: Parameters<typeof ObjectStorageError.of>[0]) => ObjectStorageError.of(failure, operation, key);
-        const supported = <A>(capability: A | undefined, operation: ObjectStorageError['operation'], key?: string) => Effect.fromOption(Option.fromUndefinedOr(capability), () => ObjectStorageError.of({ _tag: 'Unsupported' }, operation, key));
-        const stat = (operation: ObjectStorageError['operation'], key: string) => provider.head(key).pipe(Effect.flatMap(decodeInfo), Effect.mapError(fail(operation, key)));
-        const find = (operation: ObjectStorageError['operation'], key: string) =>
+        const fail =
+            (operation: string, key?: string) =>
+            ({ cause, key: refused = key, ...reason }: Effect.Error<ReturnType<Provider['head']>>) =>
+                ObjectStorageError.of(reason, operation, cause, { key: refused });
+        const supported = <A>(capability: A | undefined, operation: string, key?: string) => Effect.fromOption(Option.fromUndefinedOr(capability), ObjectStorageError.from({ _tag: 'Unsupported' }, operation, { key }));
+        const stat = (operation: string, key: string) => provider.head(key).pipe(Effect.flatMap(decodeInfo), Effect.mapError(fail(operation, key)));
+        const find = (operation: string, key: string) =>
             stat(operation, key).pipe(
                 Effect.asSome,
                 Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.succeedNone),
@@ -75,11 +78,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
             { expiresIn = Duration.minutes(15), size, overwrite = false, ...options }: Attributes & { readonly expiresIn?: Duration.Input | undefined; readonly size?: ByteSize.ByteSize | undefined; readonly overwrite?: boolean | undefined } = {},
         ) {
             const { maxExpiry, run } = yield* supported(provider.sign, 'sign', target.key);
-            const lifetime = yield* Duration.fromInputUnsafe(expiresIn).pipe(
-                Duration.max(Duration.seconds(1)),
-                Option.liftPredicate(Predicate.and(Duration.isFinite, Duration.isLessThanOrEqualTo(maxExpiry))),
-                Effect.fromOption(() => ObjectStorageError.of({ _tag: 'ExpiryOutOfRange' }, 'sign', target.key)),
-            );
+            const lifetime = yield* Duration.fromInputUnsafe(expiresIn).pipe(Duration.max(Duration.seconds(1)), Option.liftPredicate(Predicate.and(Duration.isFinite, Duration.isLessThanOrEqualTo(maxExpiry))), Effect.fromOption(ObjectStorageError.from({ _tag: 'ExpiryOutOfRange' }, 'sign', { key: target.key })));
             const [signedAt, attributes] = yield* Effect.all([DateTime.now, decodeAttributes(options)]);
             const signed = yield* Effect.mapError(run(target, { attributes, size: UndefinedOr.map(size, ByteSize.toNumberUnsafe), overwrite, signedAt, expiresAt: DateTime.addDuration(signedAt, lifetime) }), fail('sign', target.key));
             return PresignedUrl.make({ ...signed, method: PresignedUrl.methods[target._tag] });
@@ -130,7 +129,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                         : provider.copy(sourceKey, destinationKey, { attributes: replaced, condition: { ...(ifNoneMatch !== undefined && { ifNoneMatch }) } }).pipe(Effect.mapError((failure) => fail('copy', failure._tag === 'NotFound' ? sourceKey : destinationKey)(failure)));
                     return yield* stat('copy', destinationKey);
                 },
-                Effect.mapError(({ reason, cause, key }) => ObjectStorageError.of({ ...reason, cause }, 'copy', Option.getOrUndefined(key))),
+                Effect.mapError(({ reason, cause, key }) => ObjectStorageError.of(reason, 'copy', cause, { key })),
             ),
             delete: Effect.fn('ObjectStorage.delete')((keys: string | readonly string[], { concurrency = 16 }: { readonly concurrency?: number | undefined } = {}) =>
                 Effect.forEach(Array.chunksOf(Array.ensure(keys), provider.delete.limit), (chunk) => Effect.mapError(provider.delete.run(chunk), fail('delete', chunk.length === 1 ? chunk[0] : undefined)), { concurrency, discard: true }),

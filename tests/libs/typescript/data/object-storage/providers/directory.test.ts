@@ -10,7 +10,7 @@ import { storageCases } from '#/storage-cases';
 
 const refusals = (key: string) =>
     ObjectStorage.use((storage) => Effect.all([Effect.flip(storage.head(key)), Effect.flip(storage.get(key)), Effect.flip(storage.put(key, 'replacement')), Effect.flip(storage.delete(key)), Effect.flip(storage.copy('held.txt', key)), Effect.flip(storage.copy(key, 'out.txt'))])).pipe(
-        Effect.map((errors) => errors.map(({ operation, reason }) => [operation, reason._tag])),
+        Effect.map((errors) => errors.map(({ subject, reason }) => [subject, reason._tag])),
     );
 
 // --- [FIXTURES] ------------------------------------------------------------------------

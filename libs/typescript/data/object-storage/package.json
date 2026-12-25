@@ -28,6 +28,7 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
+        "@rasm/errors": "workspace:*",
         "aws4fetch": "catalog:",
         "partial-content": "catalog:"
     },

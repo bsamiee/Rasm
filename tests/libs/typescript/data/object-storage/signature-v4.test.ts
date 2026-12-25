@@ -57,7 +57,7 @@ it.effect(
     'refuses a relative public endpoint outside a request',
     Effect.fnUntraced(function* () {
         const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.endpoint)).pipe(Effect.provide(S3.layer({ ...INTERNAL, publicEndpoint: '/storage-proxy' })));
-        assert.deepStrictEqual([error.operation, error.reason._tag], ['endpoint', 'Unavailable']);
+        assert.deepStrictEqual([error.subject, error.reason._tag], ['endpoint', 'Unavailable']);
     }),
 );
 

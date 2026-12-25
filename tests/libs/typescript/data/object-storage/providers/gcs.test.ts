@@ -80,7 +80,7 @@ it.live.each([
         const context = yield* Layer.build(refusing.pipe(Layer.provideMerge(layerServer(createServer, { port: 0, host: '127.0.0.1' }))));
         const endpoint = HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address);
         const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.head('k'))).pipe(Effect.provide(Gcs.layer({ bucket: BUCKET, options: anonymous(endpoint) })));
-        assert.deepStrictEqual(error[ErrorReporter.attributes], { operation: 'head', ...expected });
+        assert.deepStrictEqual(error[ErrorReporter.attributes], { subject: 'head', ...expected });
     }),
 );
 

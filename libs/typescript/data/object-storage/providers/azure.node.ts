@@ -54,7 +54,7 @@ const toUploadOptions = ({ metadata, ...attributes }: typeof ObjectInfo.Attribut
 const Azure = ObjectStorage.driver(
     Effect.fnUntraced(function* (config: { readonly containerClient: ContainerClient } | { readonly container: string; readonly connectionString: Redacted.Redacted; readonly options?: StoragePipelineOptions }) {
         const containerClient =
-            'containerClient' in config ? config.containerClient : yield* Effect.try({ try: () => BlobServiceClient.fromConnectionString(Redacted.value(config.connectionString), config.options).getContainerClient(config.container), catch: (cause) => ObjectStorageError.of(classify(cause), 'endpoint') });
+            'containerClient' in config ? config.containerClient : yield* Effect.try({ try: () => BlobServiceClient.fromConnectionString(Redacted.value(config.connectionString), config.options).getContainerClient(config.container), catch: ObjectStorageError.from({ _tag: 'Unavailable' }, 'endpoint') });
         const blobClient = (key: string) => {
             encodeKeyPath(`${containerClient.containerName}/${key}`, { keys: 'verbatim' });
             return containerClient.getBlobClient(key);

@@ -39,7 +39,7 @@ const uploadObject = Effect.fnUntraced(function* <E = never, R = never>({
     const { UploadPart, PutObject, CompleteMultipartUpload, CreateMultipartUpload, ListParts, AbortMultipartUpload } = PresignedUrl.Upload.cases;
     const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk, HttpClient.retryTransient({ schedule: retry }), HttpClient.transformResponse(Effect.provideService(HttpClient.TracerPropagationEnabled, false)));
     const send = (request: typeof PresignedUrl.Upload.Type, body: HttpBody.HttpBody = HttpBody.empty) => Effect.flatMap(sign(request), ({ method, url, headers }) => client.execute(HttpClientRequest.make(method)(url).pipe(HttpClientRequest.setBody(body), HttpClientRequest.setHeaders(headers))));
-    const unavailable = (cause?: unknown) => ObjectStorageError.of({ _tag: 'Unavailable', cause }, 'put', key);
+    const unavailable = ObjectStorageError.from({ _tag: 'Unavailable' }, 'put', { key });
     const decodeResponse =
         <A>(decode: (element: Xml.Element) => Effect.Effect<A, unknown>) =>
         ({ text }: HttpClientResponse.HttpClientResponse) =>
