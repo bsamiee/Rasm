@@ -103,6 +103,7 @@ protocol ProviderClient: Actor {
 }
 
 extension ProviderClient {
+    nonisolated var provider: Provider { Self.provider }
 
     // --- [DEFAULTS]
 

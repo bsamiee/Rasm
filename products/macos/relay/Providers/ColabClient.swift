@@ -1,6 +1,7 @@
 internal import Encoding
 internal import Files
 internal import Foundation
+internal import MemberwiseInit
 internal import Processes
 internal import Subprocess
 internal import System
@@ -46,25 +47,19 @@ nonisolated struct ColabUsageReport: Sendable {
         }
     }
 
-    func usage(observedAt: Date) -> AccountUsage {
-        AccountUsage(
-            windows: [], ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: nil,
-            balance: .init(remaining: balance, unit: .computeUnit, hourlyRate: hourlyRate, activeAssignments: activeAssignments))
-    }
+    func usage(observedAt: Date) -> AccountUsage { AccountUsage(observedAt: observedAt, balance: .init(remaining: balance, hourlyRate: hourlyRate, activeAssignments: activeAssignments)) }
 }
 
-actor ColabClient: ProviderClient {
+@MemberwiseInit actor ColabClient: ProviderClient {
     nonisolated static let provider: Provider = .colab
     private static let usageLimit: Duration = .seconds(30)
     private static let signInLimit: Duration = .seconds(300)
     private static let scopes = ["openid", "https://www.googleapis.com/auth/cloud-platform", "https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/colaboratory"].joined(
         separator: ",")
 
-    var remembered: ColabLogin?
-    private let locations: FileLocations
-    private let environment: [Subprocess.Environment.Key: String]
-
-    init(locations: FileLocations, environment: [Subprocess.Environment.Key: String]) { (self.locations, self.environment) = (locations, environment) }
+    @Init(.ignore) var remembered: ColabLogin? = nil
+    let locations: FileLocations
+    let environment: [Subprocess.Environment.Key: String]
 
     private func file(of store: LoginStore) -> URL {
         switch store {
@@ -80,7 +75,7 @@ actor ColabClient: ProviderClient {
     func write(_ login: ColabLogin, to store: LoginStore) async throws(AccountError) {
         let target = file(of: store)
         try target.deletingLastPathComponent().createDirectory(permissions: .ownerReadWriteExecute)
-        try await login.data.write(to: target)
+        try await target.write(login.data)
     }
 
     func activeLoginChanges() -> [any AsyncSequence<Void, any Error> & Sendable] { [FileEvent.contentChanges(of: locations.colabActiveFile)] }
@@ -99,7 +94,7 @@ actor ColabClient: ProviderClient {
         let outcome = await Result { () async throws(AccountError) in
             do throws(ProcessError) { try await invocation.output(.discarded, within: Self.signInLimit) } catch { throw AccountError(.colab, child: error) }
             switch try staging.appending(path: "application_default_credentials.json").contents() {
-            case let data?: try await data.write(to: target)
+            case let data?: try await target.write(data)
             case nil: throw AccountError.signInRequired(.colab, .missing)
             }
         }

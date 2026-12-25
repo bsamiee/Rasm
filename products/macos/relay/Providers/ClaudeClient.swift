@@ -6,6 +6,7 @@ internal import Encoding
 internal import Files
 internal import Foundation
 internal import Hosting
+internal import IdentifiedCollections
 internal import Logging
 internal import Processes
 internal import Subprocess
@@ -48,9 +49,8 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
     func usage(observedAt: Date, signInExpiresAt: Date?) throws(AccountError) -> AccountUsage {
         switch rateLimits?.limits?.compactMap({ limit in limit.rateLimitKind.map { kind in (kind: kind, limit: limit) } }) {
         case let windows? where rateLimitsAvailable != false && !windows.isEmpty:
-            return try AccountUsage(windows: windows, ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: signInExpiresAt) { entry throws(AccountError) in
-                try RateLimitWindow(kind: entry.kind, percent: entry.limit.percent, resetsAt: entry.limit.resetsAt)
-            }
+            let reported = try windows.mapCollectingErrors { entry throws(AccountError) in try RateLimitWindow(kind: entry.kind, percent: entry.limit.percent, resetsAt: entry.limit.resetsAt) }
+            return AccountUsage(windows: IdentifiedArray(reported, observedAt: observedAt), observedAt: observedAt, signInExpiresAt: signInExpiresAt)
         default: throw AccountError.usageUnavailable(.claude)
         }
     }

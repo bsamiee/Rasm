@@ -2,4 +2,4 @@ internal import Relay
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-@main enum RelayMain { @MainActor static func main() { RelayApp.main() } }
+@main enum RelayMain { @MainActor static func main() { runRelay() } }

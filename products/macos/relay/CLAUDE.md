@@ -35,12 +35,15 @@ One store owns every trigger and account state change, views call it and provide
 - Usage reads follow their last attempt by 3 minutes for an active account, 30 minutes for an inactive one, or at its next window reset
 - Timeouts, replies without rate limits, and Codex internal errors are due again after 3 minutes, and a second one in a row dims the reading
 - Scheduled reads run while a display is awake and the network is reachable, and one read of due accounts follows once both hold again
+- Two accounts read usage at a time, and a saved account's `codex app-server` ends with its read
 - Store watches compare the login before taking a turn and skip Relay's own file writes
 - Saves write `accounts.json` once after a group of usage reads, and only when its content changed
 - Refresh checks run on menu open and every 3 minutes while visible, then every 5 minutes within 15 minutes of opening
 - Hidden menu checks run every 15 minutes until an hour after opening, then every 30 minutes, with earlier checks at scheduled resets
+- Low Power Mode, Low Data Mode and expensive networks keep hidden menu checks at 30 minutes
 - Log metadata marks account ids public and emails and paths private, errors pass as `error:`, failures hold no token
-- Pending and failed `accounts.json` loads start no trigger, a failed load leaves the file unwritten
+- `accounts.json` loads at launch, so the menu shows saved readings before the login shell answers
+- Failed `accounts.json` loads start no trigger and leave the file unwritten
 
 ## [02]-[CLAUDE]
 
@@ -147,7 +150,8 @@ Relay spawns one login shell at launch and drives each provider through its nati
 - Every child except `codex app-server` runs under a timeout, the server puts one on each request
 - Later children and file locations take the login shell's exports in place of the launch environment
 - Failed login shell reads stop launch and show in the menu bar extra
-- Launch registers Relay as a login item while `SMAppService` reports it unregistered, so a login item turned off stays off
+- Launch registers Relay as a login item while `SMAppService` reports it unregistered and defaults key `login.open` is on
+- Open at Login in the menus registers and unregisters it and sets that key
 
 ## [07]-[INTERFACE]
 
@@ -157,7 +161,9 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Hidden menus lay out at launch and after each account change, so opening shows a finished window
 - Provider tabs (`TabRow`) list one provider's accounts at a time, and defaults key `provider` holds the selected tab
 - Tab switches keep the tab row and footer in place, replace the cards, and return the scroll position to the top
-- Cards name their provider and plan after the email
+- Cards name their provider and plan after the email, and the active one shows an Active badge
+- Providers without an account show an empty state with Add Account
+- Meters change tone at 80% and 95%, and the status dot shows once the active account passes defaults key `usage.alert` (0.95)
 - Gauges dim after a failed usage read, a timeout or a reply without rate limits after its second in a row
 - Stored readings load as current unless the account requires sign-in
 - Current windows past their reset display Reset and an empty meter. Previous readings keep their last value and never block a current window
@@ -165,11 +171,11 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Cards marked for sign-in state the cause: no login, a login the tool ended, or another account
 - Cards marked for sign-in or past sign-in expiry swap the provider glyph for an account symbol that starts browser sign-in
 - Add Account in the footer starts sign-in for the selected provider in one click, available whenever no sign-in runs
-- Sign-in progress, refusal, or confirmation shows beside Add Account
+- Sign-in progress, refusal, or confirmation shows beside Add Account and is announced to VoiceOver
 - Failed switches stay on their card until the menu closes or a later switch succeeds
 - Confirmations name the account added and disappear when dismissed or when the menu closes
 - Account removal uses a confirmation from `OverlayCanvas` and checks that removal is still available after confirmation
-- Card context menus place Move Up and Move Down above a divider, Remove Account above the next divider, then Add Account, a divider, and Quit Relay
+- Card context menus open with Switch to This Account or Sign In and Check Usage Now, then Move Up and Move Down, Remove Account above the next divider, then Add Account, a divider, and Quit Relay
 - Move Up, Move Down, and drags reorder a card among its provider's accounts
 - Status item context menu contains Add Account and a divider when Relay has a store, followed by Quit Relay
 

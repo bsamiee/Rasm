@@ -77,12 +77,12 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     init(home: URL, environment: [Environment.Key: String], username: String) {
         let defaultDirectory = home.appending(path: ".claude", directoryHint: .isDirectory)
-        let configured = environment["CLAUDE_CONFIG_DIR"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) }
+        let configured = environment.directory("CLAUDE_CONFIG_DIR")
         let secure = (environment["CLAUDE_SECURESTORAGE_CONFIG_DIR"] ?? environment["CLAUDE_CONFIG_DIR"]).flatMap { value in value.isEmpty ? nil : value.precomposedStringWithCanonicalMapping }
         directory = secure.map { value in URL(filePath: value, directoryHint: .isDirectory) } ?? defaultDirectory
         configFile = (configured ?? home).appending(path: ".claude.json")
         directoryConfigFile = (configured ?? defaultDirectory).appending(path: ".config.json")
-        service = secure.map { value in "Claude Code-credentials-" + SHA256.hash(data: Data(value.utf8)).prefix(4).hexEncodedString() } ?? "Claude Code-credentials"
+        service = secure.map { value in "Claude Code-credentials-" + SHA256.hash(bytes: value.utf8Span.span.bytes).prefix(4).hexEncodedString() } ?? "Claude Code-credentials"
         self.username = username
         variables = environment.filter { key, _ in ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"].contains(key) }
     }
@@ -131,7 +131,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
             let written = JSONDocument(ClaudeAccountFile(oauthAccount: account, hasCompletedOnboarding: true), keeping: try Self.decode(JSONDocument.self, from: file))
             let mode = try AccountError.catching(file.ifPresent { () throws(Errno) in try file.filePath.stat().permissions }) { code in .file(.system(code, at: file.filePath)) }
             let document = try AccountError.catching { try JSONEncoder().encode(written) }
-            try await document.write(to: file, permissions: mode ?? .ownerReadWrite)
+            try await file.write(document, permissions: mode ?? .ownerReadWrite)
         }
     }
 

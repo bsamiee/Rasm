@@ -1,0 +1,211 @@
+internal import AsyncAlgorithms
+internal import CasePathsCore
+internal import Concurrency
+internal import CustomDump
+internal import Encoding
+internal import Fixtures
+internal import Foundation
+internal import IdentifiedCollections
+internal import Observation
+internal import Synchronization
+internal import TestSupport
+internal import Testing
+
+@testable import Relay
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private nonisolated struct SignedIn: ProviderLogin {
+    let identity: AccountIdentity
+    var renewed: Date?
+}
+
+private actor InMemoryClient: ProviderClient {
+    nonisolated static let provider = Provider.claude
+
+    var remembered: SignedIn?
+    private var logins: [LoginStore: SignedIn]
+    private let signsInAs: AccountIdentity?
+    private let refusesWrites: Bool
+    private let readUsage: @Sendable (UUID) async throws -> AccountUsage
+
+    init(
+        _ logins: [LoginStore: SignedIn], signsInAs: AccountIdentity? = nil, refusesWrites: Bool = false,
+        readUsage: @escaping @Sendable (UUID) async throws -> AccountUsage = { _ in AccountUsage(observedAt: .testEpoch) }
+    ) { (self.logins, self.signsInAs, self.refusesWrites, self.readUsage) = (logins, signsInAs, refusesWrites, readUsage) }
+
+    func login(in store: LoginStore) -> SignedIn? { logins[store] }
+
+    func read(_ store: LoginStore) -> StoredLogin<SignedIn> { logins[store].map(StoredLogin.held) ?? .ended(.missing, of: nil) }
+
+    func write(_ login: SignedIn, to store: LoginStore) throws(AccountError) {
+        switch refusesWrites && store == .active {
+        case true: throw .keyringStorage
+        case false: logins[store] = login
+        }
+    }
+
+    func releaseStore(id: UUID) { logins[.saved(id)] = nil }
+    func activeLoginChanges() -> [any AsyncSequence<Void, any Error> & Sendable] { [] }
+
+    func authenticate(id: UUID, as _: AccountIdentity?) throws(AccountError) {
+        switch signsInAs {
+        case let identity?: logins[.saved(id)] = SignedIn(identity: identity)
+        case nil: throw .cancelled
+        }
+    }
+
+    func endLogin(of _: Account, in store: LoginStore) { logins[store] = nil }
+
+    func usage(of account: Account, in _: LoginStore) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
+        { [readUsage] () async throws(AccountError) in (account.identity, try await AccountError.catching { try await readUsage(account.id) }) }
+    }
+}
+
+@MainActor private struct Running {
+    let store: AccountStore
+    let client: InMemoryClient
+
+    static func store(
+        _ emails: [String], active: String? = nil, signsInAs: String? = nil, refusesWrites: Bool = false, concurrentReads: Int = 2, folder: URL,
+        readUsage: @escaping @Sendable (UUID) async throws -> AccountUsage = { _ in AccountUsage(observedAt: .testEpoch) }, _ body: (Running) async throws -> Void
+    ) async throws {
+        let models = try emails.map { email in AccountModel(Account(id: UUID(), provider: .claude, identity: try identity(email)), usage: AccountUsage(observedAt: .now)) }
+        let records = try JSONEncoder().encode(["records": models])
+        try records.write(to: folder.appending(path: "accounts.json"))
+        let logins =
+            try models.map { model in (LoginStore.saved(model.id), SignedIn(identity: model.account.identity)) }
+            + (active.map { email in [(.active, SignedIn(identity: try identity(email), renewed: .testEpoch))] } ?? [])
+        let client = InMemoryClient(Dictionary(uniqueKeysWithValues: logins), signsInAs: try signsInAs.map(identity), refusesWrites: refusesWrites, readUsage: readUsage)
+        let store = AccountStore(state: folder, concurrentReads: concurrentReads)
+        let conditions = AsyncStream<RefreshSchedule.Conditions>.makeStream()
+        let work = Task { await store.run(clients: { [client] }, conditions: conditions.stream) }
+        await until { store.phase.is(\.ready) }
+        let outcome = await Result { try await body(Running(store: store, client: client)) }
+        work.cancel()
+        await work.value
+        try outcome.get()
+    }
+
+    static func identity(_ email: String) throws -> AccountIdentity { try AccountIdentity(accountID: email, organizationID: nil, email: email, plan: nil) }
+
+    func account(_ email: String) throws -> AccountModel { try #require(store.accounts.first { model in model.account.identity.email == email }) }
+
+    var active: String? { store.accounts.first(where: \.isActive)?.account.identity.email }
+
+    static func until(_ isMet: @escaping @MainActor @Sendable () -> Bool) async { _ = await Observations(isMet).first { @Sendable isMet in isMet } }
+
+    func settled(_ model: AccountModel) async { await Self.until { model.running == nil } }
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+@MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct AccountStoreTests {
+
+    // --- [SWITCHES]
+
+    @Test func switchMovesTheActiveLoginAndSavesTheOutgoingOne() async throws {
+        try await Running.store(["ada", "bo"], active: "ada", folder: TemporaryFolder.current.url) { running in
+            let (ada, bo) = try (running.account("ada"), running.account("bo"))
+            running.store.activate(bo)
+            await running.settled(bo)
+            expectNoDifference(running.active, "bo")
+            expectNoDifference(await running.client.login(in: .active)?.identity.email, "bo")
+            expectNoDifference(await running.client.login(in: .saved(ada.id))?.renewed, .testEpoch)
+        }
+    }
+
+    @Test func failedSwitchKeepsTheEarlierAccountAndShowsItsReason() async throws {
+        try await Running.store(["ada", "bo"], active: "ada", refusesWrites: true, folder: TemporaryFolder.current.url) { running in
+            let bo = try running.account("bo")
+            running.store.activate(bo)
+            await running.settled(bo)
+            expectNoDifference(running.active, "ada")
+            expectNoDifference(bo.failure?.cause, .keyringStorage)
+            expectNoDifference(bo.failure?.operation, .activate)
+        }
+    }
+
+    // --- [USAGE]
+
+    @Test func readingThatArrivesAfterItsOperationWasReplacedIsDropped() async throws {
+        let (calls, readUsage) = Call<UUID, AccountUsage>.held()
+        try await Running.store(["ada", "bo"], active: "ada", folder: TemporaryFolder.current.url, readUsage: { id in try await withTaskCancellationShield { try await readUsage(id) } }) { running in
+            let bo = try running.account("bo")
+            var arrivals = calls.makeAsyncIterator()
+            running.store.checkUsage(bo)
+            let (late, replaced) = (try #require(await arrivals.next()), try #require(bo.running?.task))
+            running.store.activate(bo)
+            try #require(await arrivals.next()).answer(AccountUsage(observedAt: .testEpoch, balance: .init(remaining: 2)))
+            await running.settled(bo)
+            late.answer(AccountUsage(observedAt: .testEpoch, balance: .init(remaining: 1)))
+            await replaced.value
+            expectNoDifference(bo.usage?.balance?.remaining, 2)
+        }
+    }
+
+    @Test func dueAccountsReadUsageTwoAtATime() async throws {
+        let overlap = Mutex<(running: Int, most: Int)>((0, 0))
+        let emails = (0..<8).map { index in "account-\(index)" }
+        try await Running.store(
+            emails, folder: TemporaryFolder.current.url,
+            readUsage: { _ in
+                overlap.withLock { held in held = (held.running + 1, max(held.most, held.running + 1)) }
+                try await Task.sleep(for: .milliseconds(5))
+                overlap.withLock { held in held.running -= 1 }
+                return AccountUsage(observedAt: .testEpoch)
+            }
+        ) { running in
+            running.store.accounts.forEach(running.store.checkUsage)
+            await Running.until { running.store.accounts.allSatisfy { model in model.running == nil } }
+        }
+        expectNoDifference(overlap.withLock { held in held.most }, 2)
+    }
+
+    // --- [SIGN_IN]
+
+    @Test func newSignInAddsOneAccountAndReleasesNoSavedLogin() async throws {
+        try await Running.store(["ada"], active: "ada", signsInAs: "cy", folder: TemporaryFolder.current.url) { running in
+            running.store.addAccount(.claude)
+            await Running.until { running.store.signIn?.phase.is(\.connected) == true }
+            expectNoDifference(running.store.accounts.map(\.account.identity.email), ["ada", "cy"])
+            expectNoDifference(running.active, "ada")
+            let cy = try running.account("cy")
+            expectNoDifference(await running.client.login(in: .saved(cy.id))?.identity.email, "cy")
+        }
+    }
+
+    @Test func signInWithAnotherAccountIsRefusedAndLeavesTheSavedLogin() async throws {
+        try await Running.store(["ada", "bo"], active: "ada", signsInAs: "cy", folder: TemporaryFolder.current.url) { running in
+            let bo = try running.account("bo")
+            running.store.signIn(bo)
+            await Running.until { running.store.signIn?.phase.is(\.refused) == true }
+            expectNoDifference(running.store.signIn?.phase[case: \.refused], .signedInToOtherAccount("cy"))
+            expectNoDifference(await running.client.login(in: .saved(bo.id))?.identity.email, "bo")
+            expectNoDifference(running.store.accounts.count, 2)
+        }
+    }
+
+    // --- [REMOVAL]
+
+    @Test func removalTakesTheAccountOutOfTheStoredFile() async throws {
+        let folder = try TemporaryFolder.current.url
+        try await Running.store(["ada", "bo"], active: "ada", folder: folder) { running in
+            let bo = try running.account("bo")
+            running.store.remove(bo)
+            await Running.until { running.store.accounts.count == 1 }
+        }
+        expectNoDifference(AccountStore(state: folder).accounts.map(\.account.identity.email), ["ada"])
+    }
+
+    // --- [PERSISTENCE]
+
+    @Test func unreadableFileStaysAsItIsAndStopsTheStore() async throws {
+        let file = try TemporaryFolder.current.url.appending(path: "accounts.json")
+        try Data("{".utf8).write(to: file)
+        let store = try AccountStore(state: TemporaryFolder.current.url)
+        await store.run(clients: { [InMemoryClient([:])] }, conditions: AsyncStream.makeStream().stream)
+        #expect(store.phase.is(\.unavailable))
+        expectNoDifference(try Data(contentsOf: file), Data("{".utf8))
+    }
+}

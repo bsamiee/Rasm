@@ -46,18 +46,17 @@ nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
 
     let accountID: String
     let organizationID: String?
-    let email: String?
-    let plan: String?
-    let workspaceName: String?
+    private(set) var email: String?
+    private(set) var plan: String?
+    private(set) var workspaceName: String?
 
     init(accountID: String?, organizationID: String?, email: String?, plan: String?, workspaceName: String? = nil) throws(AccountError) {
-        switch (Self.nonempty(accountID), organizationID.map(Self.nonempty)) {
-        case (let account?, .none): (self.accountID, self.organizationID) = (account, nil)
-        case (let account?, .some(let organization?)): (self.accountID, self.organizationID) = (account, organization)
-        case (let account, let organization):
-            throw AccountError.identityIncomplete([account == nil ? CodingKeys.accountID : nil, organization == .some(nil) ? CodingKeys.organizationID : nil].compactMap(\.self))
+        switch (accountID?.filled, organizationID.map(\.filled)) {
+        case (let account?, nil): (self.accountID, self.organizationID) = (account, nil)
+        case (let account?, let organization??): (self.accountID, self.organizationID) = (account, organization)
+        case (let account, let organization): throw AccountError.identityIncomplete((account == nil ? [.accountID] : []) + (organization == .some(nil) ? [.organizationID] : []))
         }
-        (self.email, self.plan, self.workspaceName) = (Self.nonempty(email), Self.nonempty(plan), Self.nonempty(workspaceName))
+        (self.email, self.plan, self.workspaceName) = (email?.filled, plan?.filled, workspaceName?.filled)
     }
 
     init(from decoder: any Decoder) throws(any Error) {
@@ -68,14 +67,13 @@ nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
             workspaceName: fields.decodeIfPresent(String.self, forKey: .workspaceName))
     }
 
-    private init(identity: Self, email: String?, plan: String?, workspaceName: String?) {
-        (accountID, organizationID) = (identity.accountID, identity.organizationID)
-        (self.email, self.plan, self.workspaceName) = (Self.nonempty(email) ?? identity.email, Self.nonempty(plan) ?? identity.plan, Self.nonempty(workspaceName) ?? identity.workspaceName)
+    func enriched(email: String?, plan: String?, workspaceName: String?) -> Self {
+        var enriched = self
+        (enriched.email, enriched.plan, enriched.workspaceName) = (email?.filled ?? self.email, plan?.filled ?? self.plan, workspaceName?.filled ?? self.workspaceName)
+        return enriched
     }
 
-    private static func nonempty(_ value: String?) -> String? { value.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } }
-
-    func enrich(email: String?, plan: String?, workspaceName: String?) -> Self { Self(identity: self, email: email, plan: plan, workspaceName: workspaceName) }
+    func enriched(by current: Self) -> Self? { isSameAccount(as: current) ? enriched(email: current.email, plan: current.plan, workspaceName: current.workspaceName) : nil }
 
     func isSameAccount(as other: Self) -> Bool { accountID == other.accountID && organizationID == other.organizationID }
 }
@@ -85,27 +83,25 @@ nonisolated struct Account: Codable, Identifiable, Sendable {
 
     let id: UUID
     let provider: Provider
-    let identity: AccountIdentity
-
-    init(id: UUID, provider: Provider, identity: AccountIdentity) { (self.id, self.provider, self.identity) = (id, provider, identity) }
-
-    init(from decoder: any Decoder) throws(any Error) {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        self = try Self(id: fields.decode(UUID.self, forKey: .id), provider: fields.decode(Provider.self, forKey: .provider), identity: AccountIdentity(from: decoder))
-    }
+    var identity: AccountIdentity
 
     var personLabel: String { identity.email ?? "Account \(id.uuidString.suffix(8))" }
 
-    var workspaceLabel: String? { provider == .openAI ? identity.workspaceName ?? workspaceReference : nil }
+    private var workspaceLabel: String? { provider == .openAI ? identity.workspaceName ?? workspaceReference : nil }
 
     private var workspaceReference: String? { identity.organizationID.map { "Workspace \($0.suffix(8))" } }
 
-    var displayName: String { [personLabel, workspaceLabel].compactMap(\.self).joined(separator: readingSeparator) }
-
-    var identifyingName: String { [displayName, identity.workspaceName == nil ? nil : workspaceReference].compactMap(\.self).joined(separator: readingSeparator) }
+    var identifyingName: String { [personLabel, workspaceLabel, identity.workspaceName == nil ? nil : workspaceReference].compactMap(\.self).joined(separator: readingSeparator) }
 
     func metadata(_ fields: Logger.Metadata = [:]) -> Logger.Metadata {
         provider.metadata(id, fields.merging(identity.email.map { email in ["email": "\(email, privacy: .private)"] } ?? [:]) { stated, _ in stated })
+    }
+}
+
+nonisolated extension Account {
+    init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self = try Self(id: fields.decode(UUID.self, forKey: .id), provider: fields.decode(Provider.self, forKey: .provider), identity: AccountIdentity(from: decoder))
     }
 
     func encode(to encoder: any Encoder) throws(any Error) {
@@ -116,52 +112,44 @@ nonisolated struct Account: Codable, Identifiable, Sendable {
     }
 }
 
-@CasePathable enum AccountOperation: Equatable, Sendable {
-    case refresh
-    case activate
-    case signIn
-    case remove
+enum AccountOperation: String, Sendable {
+    case refresh = "Refreshing usage"
+    case activate = "Switching account"
+    case signIn = "Signing in"
+    case remove = "Removing account"
 
-    var name: StaticString {
+    var traits: (level: Logger.Level, awaitsPrevious: Bool) {
         switch self {
-        case .refresh: "Refreshing usage"
-        case .activate: "Switching account"
-        case .signIn: "Signing in"
-        case .remove: "Removing account"
-        }
-    }
-
-    var level: Logger.Level {
-        switch self {
-        case .refresh: .debug
-        case .activate, .signIn, .remove: .notice
+        case .refresh: (.debug, true)
+        case .activate, .signIn: (.notice, false)
+        case .remove: (.notice, true)
         }
     }
 }
 
-@CasePathable @CaseDescription nonisolated enum SignInCause: Codable, Equatable, Sendable {
+@CasePathable nonisolated enum SignInCause: Codable, Equatable, Sendable {
     case missing
     case ended
     case expired(Date)
     case otherAccount
 }
 
-@CasePathable enum AuthenticationRefusal: Sendable {
-    case differentAccount(expected: String, signedInAs: String? = nil)
-    case failure(AccountError)
-}
+struct SignInAttempt: Sendable {
+    @CasePathable enum Phase: Sendable {
+        case pending
+        case cancelling
+        case connected
+        case refused(AccountError)
+    }
 
-@CasePathable enum AuthenticationPhase: Sendable {
-    case pending
-    case refused(AuthenticationRefusal)
-    case connected
-    case cancelling
-}
-
-struct AuthenticationPresentation: Sendable {
     let id: UUID
     let provider: Provider
-    var phase: AuthenticationPhase
+    let task: Task<Void, Never>
+    var phase = Phase.pending
+
+    var isRunning: Bool { phase.is(\.pending) || phase.is(\.cancelling) }
+
+    func ended(_ phase: Phase, id: UUID? = nil) -> Self { Self(id: id ?? self.id, provider: provider, task: task, phase: phase) }
 }
 
 @CasePathable @DomainError nonisolated enum AccountError: AggregateError, CancellableError, ClassifyingError {
@@ -191,6 +179,7 @@ struct AuthenticationPresentation: Sendable {
     case signInPageInvalid(URL)
     case signInPageUnopened(URL)
     case signInRefused(reason: String?)
+    case signedInToOtherAccount(String)
     case accountOnHold(appeal: URL)
     case activeAccountChanged(Provider)
     case unmanagedActiveLogin
@@ -266,5 +255,12 @@ nonisolated extension AccountError {
         case .rpc(let failure): failure.is(\.timedOut) || isInternalRefusal
         default: false
         }
+    }
+}
+
+nonisolated extension String {
+    var filled: String? {
+        let text = trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
     }
 }

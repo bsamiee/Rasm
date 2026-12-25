@@ -26,8 +26,6 @@ nonisolated struct CodexProcess: CustomStringConvertible, Equatable, Sendable {
 }
 
 actor CodexClient: ProviderClient {
-    private enum LoginStorage { case unchecked, file }
-
     nonisolated static let provider: Provider = .openAI
     private static let signInLimit: Duration = .seconds(300)
     private static let daemonLimit: Duration = .seconds(330)
@@ -38,14 +36,12 @@ actor CodexClient: ProviderClient {
     private let environment: [Environment.Key: String]
     private let logger = Logger(label: String(reflecting: CodexClient.self))
     private var servers: [URL: (connection: Connection<CodexProtocol.Method, AccountError>, task: Task<Void, Never>, login: Data?, executable: Inode)] = [:]
-    private var loginStorage = LoginStorage.unchecked
+    private var storesLoginInFile = false
 
     init(locations: FileLocations, environment: [Environment.Key: String]) {
         self.locations = locations
         self.environment = environment
-        activeHome =
-            environment["CODEX_HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) }
-            ?? locations.home.appending(path: ".codex", directoryHint: .isDirectory)
+        activeHome = environment.directory("CODEX_HOME") ?? locations.home.appending(path: ".codex", directoryHint: .isDirectory)
     }
 
     private nonisolated func home(of store: LoginStore) -> URL {
@@ -64,21 +60,19 @@ actor CodexClient: ProviderClient {
         }
     }
 
-    func write(_ login: CodexLogin, to store: LoginStore) throws(AccountError) {
-        let holders: [CodexProcess] =
-            switch (store, login.renewsAt) {
-            case (.saved, let renewal?) where renewal <= .now: try read(.active).login?.data == login.data ? clients() : []
-            case (.saved, _), (.active, _): []
-            }
-        let permitted: Result<Void, AccountError> = holders.isEmpty ? .success(()) : .failure(AccountError.loginRenewing(holders))
-        try permitted.get()
-        try login.data.writeAtomically(to: CodexLogin.file(in: home(of: store)), permissions: .ownerReadWrite)
+    func write(_ login: CodexLogin, to store: LoginStore) async throws(AccountError) {
+        let active = try read(.active).login
+        let isDue = login.renewsAt.map { renewal in renewal <= .now } == true
+        switch isDue && store != .active && active?.data == login.data ? try clients() : [] {
+        case []: try await CodexLogin.file(in: home(of: store)).write(login.data)
+        case let holders: throw AccountError.loginRenewing(holders)
+        }
     }
 
     func locking<Value: Sendable>(_ stores: [LoginStore], _ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
-        switch (stores.contains(.active), loginStorage) {
-        case (true, .unchecked): try await checkSwitch()
-        case (true, .file), (false, _): break
+        switch (stores.contains(.active), storesLoginInFile) {
+        case (true, false): try await checkSwitch()
+        case (true, true), (false, _): ()
         }
         await withTaskCancellationShield { _ = await stores.concurrentMap { store in await self.stopServer(self.home(of: store)) } }
         return switch stores.contains(.active) {
@@ -103,11 +97,11 @@ actor CodexClient: ProviderClient {
     // --- [SWITCHES]
 
     func checkSwitch() async throws(AccountError) {
-        loginStorage = .unchecked
+        storesLoginInFile = false
         let response = try await connection(for: activeHome).request(.configRead, params: CodexProtocol.ConfigReadParams(includeLayers: false), returning: CodexProtocol.EffectiveConfig.self)
         let store = response.config.cliAuthCredentialsStore ?? .known(.file)
         switch (store, response.config.forcedChatgptWorkspaceId) {
-        case (.known(.file), nil): loginStorage = .file
+        case (.known(.file), nil): storesLoginInFile = true
         case (.known(.file), let workspace?): throw AccountError.forcedWorkspace(workspace)
         default: throw AccountError.keyringStorage
         }
@@ -118,24 +112,17 @@ actor CodexClient: ProviderClient {
     func pausingServices<Value: Sendable>(_ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
         let executable = try await resolveExecutable()
         let running = await Result { () async throws(AccountError) in try await daemon("version", executable: executable, within: .seconds(15)) }
-        let overrides: [String]? =
-            switch running {
-            case .success: try daemonOverrides()
-            case .failure: nil
-            }
-        let sessions = overrides == nil ? [] : try clients().filter { client in client.terminal != nil }
-        let permitted: Result<Void, AccountError> = sessions.isEmpty ? .success(()) : .failure(AccountError.sessionsOnDaemon(sessions))
-        try permitted.get()
         let value: Value
-        switch overrides {
-        case nil: value = try await work()
-        case let overrides?:
-            try await daemon("stop", executable: executable, within: Self.daemonLimit)
-            let outcome = await Result { () async throws(AccountError) in try await work() }
-            let started = await withTaskCancellationShield {
-                await Result { () async throws(AccountError) in try await self.daemon("start", executable: executable, within: Self.daemonLimit, overrides: overrides) }
+        switch running {
+        case .failure: value = try await work()
+        case .success:
+            let overrides = try daemonOverrides()
+            switch try clients().filter({ client in client.terminal != nil }) {
+            case []: ()
+            case let sessions: throw AccountError.sessionsOnDaemon(sessions)
             }
-            value = try AccountError.combine(outcome, started).0
+            try await daemon("stop", executable: executable, within: Self.daemonLimit)
+            value = try await AccountError.withCleanup(work) { () async throws(AccountError) in try await daemon("start", executable: executable, within: Self.daemonLimit, overrides: overrides) }
         }
         let expected = try read(.active).login?.identity
         let held = try await connection(for: activeHome).request(.accountRead, params: CodexProtocol.AccountReadParams(refreshToken: false), returning: CodexProtocol.AccountRead.self)
@@ -158,9 +145,7 @@ actor CodexClient: ProviderClient {
             ProcessInstance.currentUser().map { instance throws(Errno) -> CodexProcess? in
                 do throws(Errno) {
                     let variables = try instance.executable().lastComponent?.string == "codex" ? instance.invocation().environment ?? [:] : [:]
-                    let stated =
-                        variables["CODEX_HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) }
-                        ?? variables["HOME"].map { value in URL(filePath: value, directoryHint: .isDirectory).appending(path: ".codex", directoryHint: .isDirectory) }
+                    let stated = variables.directory("CODEX_HOME") ?? variables.directory("HOME")?.appending(path: ".codex", directoryHint: .isDirectory)
                     return try stated?.resolvingSymlinksInPath().filePath == home ? CodexProcess(pid: instance.pid, terminal: instance.controllingTerminal()) : nil
                 } catch where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { return nil }
             }.compactMap(\.self)
@@ -242,7 +227,8 @@ actor CodexClient: ProviderClient {
                 case .failure(let error): throw error
                 }
             let current = try await self.read(store).login(of: account, in: store).identity
-            return (await profile?.enrich(current) ?? current, try report.usage(identity: current, observedAt: Date()))
+            await self.releaseServer(of: store)
+            return (await profile?.enriching(current) ?? current, try report.usage(identity: current, observedAt: Date()))
         }
     }
 
@@ -336,6 +322,13 @@ actor CodexClient: ProviderClient {
             server.task.cancel()
             await server.task.value
         case nil: break
+        }
+    }
+
+    private func releaseServer(of store: LoginStore) async {
+        switch store {
+        case .active: ()
+        case .saved: await stopServer(home(of: store))
         }
     }
 

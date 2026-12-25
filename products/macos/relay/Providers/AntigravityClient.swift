@@ -2,7 +2,9 @@ internal import Encoding
 internal import Files
 internal import Foundation
 internal import Hosting
+internal import IdentifiedCollections
 internal import JSONRPC
+internal import MemberwiseInit
 internal import Processes
 internal import Subprocess
 internal import System
@@ -72,7 +74,7 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
             }
         }
 
-        let window: OpenEnum<Window>?
+        let window: String?
         let remainingFraction: Double?
         let resetTime: Date?
         let disabled: Bool?
@@ -88,24 +90,19 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
         let reported = command.data.groups.flatMap { group in
             group.buckets.compactMap { bucket in bucket.disabled == true ? nil : bucket.remainingFraction.map { remaining in (group: group.name, bucket: bucket, remaining: remaining) } }
         }
-        switch reported.first {
-        case nil: throw AccountError.usageUnavailable(.antigravity)
-        case .some:
-            return try AccountUsage(windows: reported, ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: nil) { entry throws(AccountError) in
-                let window: AntigravityUsageReport.Bucket.Window? =
-                    switch entry.bucket.window {
-                    case .known(let window): window
-                    case .unknown, nil: nil
-                    }
-                return try RateLimitWindow(
-                    kind: .metered(id: entry.group, minutes: window?.minutes), percent: 100 - entry.remaining * 100,
-                    resetsAt: entry.bucket.resetTime.flatMap { time in time.timeIntervalSince1970 == 0 ? nil : time }, bucketName: entry.group.replacing(#/\s+models$/#.ignoresCase(), with: ""))
-            }
+        let windows = try reported.mapCollectingErrors { group, bucket, remaining throws(AccountError) in
+            try RateLimitWindow(
+                kind: .metered(id: group, minutes: bucket.window.flatMap(Bucket.Window.init(rawValue:))?.minutes), percent: 100 - remaining * 100,
+                resetsAt: bucket.resetTime.flatMap { time in time.timeIntervalSince1970 == 0 ? nil : time }, bucketName: group.replacing(#/\s+models$/#.ignoresCase(), with: ""))
+        }
+        switch windows {
+        case []: throw AccountError.usageUnavailable(.antigravity)
+        default: return AccountUsage(windows: IdentifiedArray(windows, observedAt: observedAt), observedAt: observedAt)
         }
     }
 }
 
-actor AntigravityClient: ProviderClient {
+@MemberwiseInit actor AntigravityClient: ProviderClient {
     private enum ACPMethod: String, Sendable {
         case initialize
         case authenticate
@@ -130,11 +127,9 @@ actor AntigravityClient: ProviderClient {
     private static let activeItem = KeychainItem(service: "gemini", account: "antigravity")
     private static let executable: Executable = .name("agy")
 
-    var remembered: AntigravityLogin?
-    private let locations: FileLocations
-    private let environment: [Subprocess.Environment.Key: String]
-
-    init(locations: FileLocations, environment: [Subprocess.Environment.Key: String]) { (self.locations, self.environment) = (locations, environment) }
+    @Init(.ignore) var remembered: AntigravityLogin? = nil
+    let locations: FileLocations
+    let environment: [Subprocess.Environment.Key: String]
 
     private static func dataDirectory(in home: URL) -> URL { home.appending(path: ".gemini/antigravity-cli", directoryHint: .isDirectory) }
     private static func loginFile(in home: URL) -> URL { dataDirectory(in: home).appending(path: "antigravity-oauth-token") }
@@ -164,7 +159,7 @@ actor AntigravityClient: ProviderClient {
             case .active: try await Self.activeItem.write(login.password)
             case .saved: break
             }
-            try await login.document.write(to: file)
+            try await file.write(login.document)
         }
     }
 
