@@ -47,10 +47,10 @@ describe(Icns, () => {
     });
 
     it.each([
-        { images: 'an image of 16 pixels as 16 points at twice the scale', held: { icp4: SMALL, ic11: SMALL }, reason: { _tag: 'Bounds', quantity: 'ic11', received: 16, minimum: 32, maximum: 32 } },
-        { images: 'no image', held: {}, reason: { _tag: 'Missing', names: ['image'] } },
-    ] as const)('packs PNG files by their type, and refuses $images', ({ held, reason }) => {
+        { images: 'an image of 16 pixels as 16 points at twice the scale', files: { icp4: SMALL, ic11: SMALL }, reason: { _tag: 'Bounds', quantity: 'ic11', received: 16, minimum: 32, maximum: 32 } },
+        { images: 'no image', files: {}, reason: { _tag: 'Missing', names: ['image'] } },
+    ] as const)('packs PNG files by their type, and refuses $images', ({ files, reason }) => {
         assert.deepStrictEqual(Result.getOrThrow(Icns.of({ icp4: SMALL })).images(), { icp4: SMALL });
-        assertFailure(Result.mapError(Icns.of(held), Struct.get('reason')), reason);
+        assertFailure(Result.mapError(Icns.of(files), Struct.get('reason')), reason);
     });
 });

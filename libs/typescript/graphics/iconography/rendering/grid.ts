@@ -30,7 +30,7 @@ class IconGrid extends Schema.Class<IconGrid, { readonly brand: unique symbol }>
     static readonly Finding = Finding;
 
     verify(ink: Ink): readonly (typeof Finding.Type)[] {
-        const near = (received: number, stated: number, slack = ink.roundoff) => Math.abs(received - stated) <= slack;
+        const isNear = (received: number, expected: number, slack = ink.roundoff) => Math.abs(received - expected) <= slack;
         const strokes = ink.layers.filter(Ink.Layer.guards.Stroke);
         const outline = ink.outline();
         return Array.dedupeWith(
@@ -45,7 +45,7 @@ class IconGrid extends Schema.Class<IconGrid, { readonly brand: unique symbol }>
                     )
                     .map((bounds) => Finding.cases.SafeArea.make({ ink: bounds })),
                 ...Option.toArray(this.stroke).flatMap(({ width, ...ends }) =>
-                    strokes.flatMap(({ stroke }) => [...(near(stroke.width, width) ? [] : [Finding.cases.StrokeWidth.make({ received: stroke.width })]), ...(sameEnds(stroke, ends) ? [] : [Finding.cases.StrokeEnds.make({ cap: stroke.cap, join: stroke.join })])]),
+                    strokes.flatMap(({ stroke }) => [...(isNear(stroke.width, width) ? [] : [Finding.cases.StrokeWidth.make({ received: stroke.width })]), ...(sameEnds(stroke, ends) ? [] : [Finding.cases.StrokeEnds.make({ cap: stroke.cap, join: stroke.join })])]),
                 ),
                 ...Option.toArray(this.subdivision).flatMap((step) =>
                     strokes
@@ -54,12 +54,12 @@ class IconGrid extends Schema.Class<IconGrid, { readonly brand: unique symbol }>
                             { coordinate: x, offset: x - ink.canvas.x },
                             { coordinate: y, offset: y - ink.canvas.y },
                         ])
-                        .filter(({ offset }) => !near(offset, Math.round(offset / step) * step))
+                        .filter(({ offset }) => !isNear(offset, Math.round(offset / step) * step))
                         .map(({ coordinate }) => Finding.cases.OffSubdivision.make({ coordinate })),
                 ),
                 ...Style.match(this.style, {
                     Outline: () => ink.layers.filter(Ink.Layer.guards.Fill).map(() => Finding.cases.Fill.make({})),
-                    Silhouette: ({ secondaryOpacity }) => ink.layers.filter(({ opacity }) => ![1, ...Option.toArray(secondaryOpacity)].some((stated) => near(opacity, stated, Path.Tolerance.binary32(1)))).map(({ opacity }) => Finding.cases.Opacity.make({ received: opacity })),
+                    Silhouette: ({ secondaryOpacity }) => ink.layers.filter(({ opacity }) => ![1, ...Option.toArray(secondaryOpacity)].some((expected) => isNear(opacity, expected, Path.Tolerance.binary32(1)))).map(({ opacity }) => Finding.cases.Opacity.make({ received: opacity })),
                 }),
                 ...ink.layers.filter(Ink.Layer.guards.Text).map(() => Finding.cases.Text.make({})),
                 ...Array.match(this.keylines, {
@@ -78,9 +78,11 @@ const sameSize = Schema.toEquivalence(Box.Size);
 const sameEnds = Schema.toEquivalence(Ends);
 const sameFinding = Schema.toEquivalence(Finding);
 
-const regionOf = (keyline: typeof Keyline.Type, grown: number): Region =>
+const regionOf = (keyline: typeof Keyline.Type, margin: number): Region =>
     Region.of(
-        Path.fromShape(Keyline.match(keyline, { Circle: ({ center, radius }) => Path.Shape.cases.Circle.make({ cx: center.x, cy: center.y, r: radius + grown }), Rect: ({ box, radius }) => Path.Shape.cases.Rect.make({ ...Struct.pick(box.pad(grown), Struct.keys(Box.fields)), rx: radius + grown, ry: radius + grown }) })),
+        Path.fromShape(
+            Keyline.match(keyline, { Circle: ({ center, radius }) => Path.Shape.cases.Circle.make({ cx: center.x, cy: center.y, r: radius + margin }), Rect: ({ box, radius }) => Path.Shape.cases.Rect.make({ ...Struct.pick(box.pad(margin), Struct.keys(Box.fields)), rx: radius + margin, ry: radius + margin }) }),
+        ),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

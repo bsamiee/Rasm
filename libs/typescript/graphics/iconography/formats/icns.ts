@@ -88,8 +88,8 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
                 chunks.map(({ tag, bytes }) =>
                     Result.flatMap(Png.decode(bytes, `${subject} ${tag}`), ({ width, height }) => {
                         const side = pixels(tag);
-                        const beyond = [width, height].find((length) => length !== side);
-                        return beyond === undefined ? Result.void : Result.fail(IconographyError.of({ _tag: 'Bounds', quantity: tag, received: beyond, minimum: side, maximum: side }, subject));
+                        const wrongLength = [width, height].find((length) => length !== side);
+                        return wrongLength === undefined ? Result.void : Result.fail(IconographyError.of({ _tag: 'Bounds', quantity: tag, received: wrongLength, minimum: side, maximum: side }, subject));
                     }),
                 ),
             );
@@ -101,8 +101,8 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
         { types: requested = Struct.keys(types), frame = (width) => Frame.cases.Square.make({ width }), ...rendition }: Omit<typeof Renderer.Rendition.Type, 'frame'> & { readonly types?: readonly (keyof typeof types)[]; readonly frame?: (size: number) => Frame } = {},
     ) {
         const { png } = yield* Renderer;
-        const drawn = yield* Effect.forEach(Map.groupBy(requested, Icns.pixels), ([size, group]) => Effect.map(png(icon, { ...rendition, frame: frame(size) }), (bytes) => group.map((tag) => [tag, bytes] as const)), { concurrency: 'unbounded' });
-        return yield* Effect.fromResult(Icns.of(Record.fromEntries(drawn.flat()), icon.select().subject));
+        const images = yield* Effect.forEach(Map.groupBy(requested, Icns.pixels), ([size, group]) => Effect.map(png(icon, { ...rendition, frame: frame(size) }), (bytes) => group.map((tag) => [tag, bytes] as const)), { concurrency: 'unbounded' });
+        return yield* Effect.fromResult(Icns.of(Record.fromEntries(images.flat()), icon.select().subject));
     });
 
     static readonly decode = (bytes: Uint8Array, subject: string = 'icns'): Result.Result<Icns, IconographyError> =>
@@ -111,7 +111,7 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
                 Icns.make({
                     chunks: File.decode(bytes)
                         .filter(({ tag }) => tag !== CONTENTS)
-                        .map(({ tag, bytes: held }) => ({ tag, bytes: held.slice() })),
+                        .map(({ tag, bytes: payload }) => ({ tag, bytes: payload.slice() })),
                 }),
             catch: IconographyError.from({ _tag: 'Malformed', format: 'icns' }, subject),
         });

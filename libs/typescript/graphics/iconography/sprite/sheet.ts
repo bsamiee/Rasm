@@ -22,7 +22,7 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
         { prefix = '', targetWidth, url, optimize, attributes = {} }: { readonly prefix?: string; readonly targetWidth?: number; readonly url?: string; readonly optimize?: NonNullable<Parameters<Master['optimize']>[0]>; readonly attributes?: Readonly<Record<string, string>> } = {},
     ) {
         yield* Record.isEmptyReadonlyRecord(icons) ? IconographyError.of({ _tag: 'Missing', names: ['symbol'] }, 'sprite') : Effect.void;
-        const drawn = yield* Effect.forEach(
+        const symbols = yield* Effect.forEach(
             Array.sortWith(Record.toEntries(icons), ([name]) => name, Order.String),
             Effect.fnUntraced(function* ([name, icon]: readonly [string, IconFamily]) {
                 const selected = icon.select(targetWidth);
@@ -34,8 +34,8 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
                 return { name, symbol, element: { name: 'symbol', attributes: { ...Struct.omit(element.attributes, ['xmlns', 'x', 'y', 'width', 'height']), id, viewBox: master.viewBox.toViewBox() }, children: element.children } };
             }),
         );
-        const svg = yield* Master.serialize({ name: 'svg', attributes: { ...HIDDEN, ...attributes }, children: drawn.map(Struct.get('element')) });
-        return SpriteSheet.make({ svg, symbols: Record.fromIterableWith(drawn, ({ name, symbol }) => [name, symbol]) });
+        const svg = yield* Master.serialize({ name: 'svg', attributes: { ...HIDDEN, ...attributes }, children: symbols.map(Struct.get('element')) });
+        return SpriteSheet.make({ svg, symbols: Record.fromIterableWith(symbols, ({ name, symbol }) => [name, symbol]) });
     });
 }
 

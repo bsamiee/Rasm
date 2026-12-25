@@ -69,23 +69,23 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         return Xml.child(this.root, `{${NAMESPACE}}title`).pipe(Option.map(flow(Xml.text, String.trim)), Option.filter(String.isNonEmpty));
     }
     get classes(): readonly string[] {
-        return Array.sort(Array.dedupe(drawn(this).flatMap(Struct.get('classes'))), Order.String);
+        return Array.sort(Array.dedupe(describeElements(this).flatMap(Struct.get('classes'))), Order.String);
     }
     get colors(): { readonly current: boolean; readonly fixed: readonly string[] } {
-        const declarations = drawn(this).flatMap(({ element, paints }) => (element.localName === 'style' ? CssPaints.ofStyles(Xml.text(element), 'stylesheet').declarations : paints));
+        const declarations = describeElements(this).flatMap(({ element, paints }) => (element.localName === 'style' ? CssPaints.ofStyles(Xml.text(element), 'stylesheet').declarations : paints));
         return { current: declarations.some(({ painted, fixed }) => painted.length > fixed.length), fixed: Array.dedupe(declarations.flatMap(({ fixed }) => fixed.map((node) => generate(node)))) };
     }
 
     get findings(): readonly (typeof Finding.Type)[] {
         const { size, colors, opticalSize } = this;
         return [
-            ...found([this.root.attributes['viewBox'] === undefined, { _tag: 'MissingViewBox' }], [size.width !== size.height, { _tag: 'NonSquare', ...size }], [this.classes.length === 0 && !colors.current && colors.fixed.length === 0, { _tag: 'DefaultPaint' }]),
-            ...Option.toArray(opticalSize).flatMap((expected) => found([expected !== size.width, { _tag: 'OpticalSize', expected, received: size.width }])),
-            ...drawn(this).flatMap(({ element, classes, paints }) => [
-                ...found([element.localName === 'script', { _tag: 'ScriptElement' }]),
-                ...Record.toEntries(element.attributes).flatMap(([name, value]) => executing(name, value)),
-                ...linkedImages(element).flatMap((href) => found([!/^(?:about|data):$/v.test(URL.parse(href, 'about:blank')?.protocol ?? ''), { _tag: 'ExternalImage', href }])),
-                ...paints.flatMap(({ property, value, fixed }) => (isPaintAttribute(property) ? found([classes.length === 0 && fixed.length > 0, { _tag: 'FixedColor', attribute: property, value: generate(value) }]) : [])),
+            ...findingsWhere([this.root.attributes['viewBox'] === undefined, { _tag: 'MissingViewBox' }], [size.width !== size.height, { _tag: 'NonSquare', ...size }], [this.classes.length === 0 && !colors.current && colors.fixed.length === 0, { _tag: 'DefaultPaint' }]),
+            ...Option.toArray(opticalSize).flatMap((expected) => findingsWhere([expected !== size.width, { _tag: 'OpticalSize', expected, received: size.width }])),
+            ...describeElements(this).flatMap(({ element, classes, paints }) => [
+                ...findingsWhere([element.localName === 'script', { _tag: 'ScriptElement' }]),
+                ...Record.toEntries(element.attributes).flatMap(([name, value]) => executableFindings(name, value)),
+                ...linkedImages(element).flatMap((href) => findingsWhere([!/^(?:about|data):$/v.test(URL.parse(href, 'about:blank')?.protocol ?? ''), { _tag: 'ExternalImage', href }])),
+                ...paints.flatMap(({ property, value, fixed }) => (isPaintAttribute(property) ? findingsWhere([classes.length === 0 && fixed.length > 0, { _tag: 'FixedColor', attribute: property, value: generate(value) }]) : [])),
             ]),
         ];
     }
@@ -119,12 +119,12 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
     normalize(): Result.Result<Master, IconographyError> {
         const repainted = Record.map((value: string, name) => Option.match(CssPaints.ofAttribute(name, value), { onNone: () => value, onSome: (paints) => paints.toCurrentColor(isPaintAttribute) }));
         const viewBox = this.viewBox.toViewBox();
-        return this.#rewrite({ plugins: [attributesMapped('normalizePaints', (attributes, isRoot) => ({ ...(isRoot && { viewBox }), ...(String.hasNonWhitespace(attributes['class'] ?? '') ? attributes : repainted(attributes)) }))] });
+        return this.#rewrite({ plugins: [mapAttributes('normalizePaints', (attributes, isRoot) => ({ ...(isRoot && { viewBox }), ...(String.hasNonWhitespace(attributes['class'] ?? '') ? attributes : repainted(attributes)) }))] });
     }
 
     #rewrite({ plugins = [], ...config }: Config): Result.Result<Master, IconographyError> {
-        const inert = ['removeScripts' as const, attributesMapped('removeExecutableAttributes', (attributes) => Record.filter(attributes, (value, name) => executing(name, value).length === 0))];
-        return Result.try({ try: () => optimize(this.source, { multipass: true, ...config, plugins: [...inert, ...plugins] }).data, catch: IconographyError.from({ _tag: 'Optimize' }, this.subject) }).pipe(Result.flatMap((source) => Master.parse(source, this)));
+        const removeExecutable = ['removeScripts' as const, mapAttributes('removeExecutableAttributes', (attributes) => Record.filter(attributes, (value, name) => executableFindings(name, value).length === 0))];
+        return Result.try({ try: () => optimize(this.source, { multipass: true, ...config, plugins: [...removeExecutable, ...plugins] }).data, catch: IconographyError.from({ _tag: 'Optimize' }, this.subject) }).pipe(Result.flatMap((source) => Master.parse(source, this)));
     }
 
     toDataUri(): string {
@@ -139,27 +139,27 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
 
 const descendants = (root: Xml.Element): readonly Xml.Element[] => [root, ...root.children.flatMap((child) => (Predicate.isString(child) ? [] : descendants(child)))];
 
-const drawn = Function.memoize((master: Master) =>
+const describeElements = Function.memoize((master: Master) =>
     master.elements().map((element) => ({ element, classes: element.attributes['class']?.match(/\S+/gv) ?? [], paints: Record.toEntries(element.attributes).flatMap(([name, value]) => Option.toArray(CssPaints.ofAttribute(name, value)).flatMap(Struct.get('declarations'))) })),
 );
 
-const found = (...rows: readonly (readonly [holds: boolean, finding: typeof Finding.Type])[]): readonly (typeof Finding.Type)[] => rows.flatMap(([holds, finding]) => (holds ? [finding] : []));
+const findingsWhere = (...rows: readonly (readonly [holds: boolean, finding: typeof Finding.Type])[]): readonly (typeof Finding.Type)[] => rows.flatMap(([holds, finding]) => (holds ? [finding] : []));
 
-const executing = (attribute: string, value: string): readonly (typeof Finding.Type)[] => {
+const executableFindings = (attribute: string, value: string): readonly (typeof Finding.Type)[] => {
     const link = URL.parse(value);
     const media = link?.protocol === 'data:' ? MIMEType.parse(Array.headNonEmpty(String.split(link.pathname, ','))) : null;
-    return found([/^on/iv.test(attribute), { _tag: 'EventHandler', attribute }], [/^(?:java|vb)script:$/v.test(link?.protocol ?? '') || media?.isHTML() === true || media?.isXML() === true, { _tag: 'ExecutableUrl', scheme: link?.protocol.slice(0, -1) ?? '' }]);
+    return findingsWhere([/^on/iv.test(attribute), { _tag: 'EventHandler', attribute }], [/^(?:java|vb)script:$/v.test(link?.protocol ?? '') || media?.isHTML() === true || media?.isXML() === true, { _tag: 'ExecutableUrl', scheme: link?.protocol.slice(0, -1) ?? '' }]);
 };
 
 const withoutScripts = (element: Xml.Element): Xml.Element => ({
     ...element,
-    attributes: Record.filter(element.attributes, (value, name) => executing(name, value).length === 0),
+    attributes: Record.filter(element.attributes, (value, name) => executableFindings(name, value).length === 0),
     children: element.children.filter((child) => Predicate.isString(child) || child.localName !== 'script').map((child) => (Predicate.isString(child) ? child : withoutScripts(child))),
 });
 
 const linkedImages = ({ localName, attributes }: Pick<Xml.Element, 'localName' | 'attributes'>): readonly string[] => (/image$/iv.test(localName ?? '') ? Record.values(Record.filter(attributes, (_, name) => /(?:^|:)href$/v.test(name))).map(String.trim) : []);
 
-const attributesMapped = (name: string, map: (attributes: Readonly<Record<string, string>>, isRoot: boolean) => Readonly<Record<string, string>>): PluginConfig => ({
+const mapAttributes = (name: string, map: (attributes: Readonly<Record<string, string>>, isRoot: boolean) => Readonly<Record<string, string>>): PluginConfig => ({
     name,
     fn: () => ({
         element: {

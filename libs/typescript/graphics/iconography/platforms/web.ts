@@ -22,28 +22,28 @@ type Frames = Readonly<Record<'favicon' | 'touch' | keyof typeof PURPOSES, (size
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const webIcons = Effect.fn('webIcons')(function* (icon: IconFamily, { theme, background, sizes: stated, base = '/', frames }: { readonly theme: IconTheme; readonly background: Color; readonly sizes?: Partial<typeof Sizes.Type>; readonly base?: string; readonly frames?: Partial<Frames> }) {
+const webIcons = Effect.fn('webIcons')(function* (icon: IconFamily, { theme, background, sizes: sizeOverrides, base = '/', frames }: { readonly theme: IconTheme; readonly background: Color; readonly sizes?: Partial<typeof Sizes.Type>; readonly base?: string; readonly frames?: Partial<Frames> }) {
     const renderer = yield* Renderer;
-    const sizes = yield* Effect.mapError(decodeSizes({ ...SIZES, ...stated }), IconographyError.from({ _tag: 'Attribute', name: 'sizes' }, icon.select().subject));
+    const sizes = yield* Effect.mapError(decodeSizes({ ...SIZES, ...sizeOverrides }), IconographyError.from({ _tag: 'Attribute', name: 'sizes' }, icon.select().subject));
     const snap = { minimum: 1 };
-    const squared = (width: number) => Frame.cases.Square.make({ width, snap });
-    const framed: Frames = { favicon: squared, any: squared, monochrome: squared, touch: (size) => Frame.cases.Contain.make({ width: size, height: size, background, snap }), maskable: (width) => Frame.cases.Inscribed.make({ width, radius: MASKABLE_SAFE_ZONE, background, snap }), ...frames };
+    const squareFrame = (width: number) => Frame.cases.Square.make({ width, snap });
+    const frameFor: Frames = { favicon: squareFrame, any: squareFrame, monochrome: squareFrame, touch: (size) => Frame.cases.Contain.make({ width: size, height: size, background, snap }), maskable: (width) => Frame.cases.Inscribed.make({ width, radius: MASKABLE_SAFE_ZONE, background, snap }), ...frames };
     const folder = base.endsWith('/') ? base : `${base}/`;
     const file = (name: string, type: string, bytes: Uint8Array) => ({ name, href: `${folder}${name}`, type, bytes });
     const uses = Struct.keys(PURPOSES).flatMap((purpose) => sizes[purpose].map((size) => ({ purpose, size, name: `${PURPOSES[purpose]}-${size}.png` })));
     const { favicon, vector, touch, images } = yield* Effect.all(
         {
-            favicon: Effect.map(Ico.render(icon, { theme, sizes: sizes.favicon, frame: framed.favicon }), (ico) => file('favicon.ico', 'image/x-icon', ico.encode())),
+            favicon: Effect.map(Ico.render(icon, { theme, sizes: sizes.favicon, frame: frameFor.favicon }), (ico) => file('favicon.ico', 'image/x-icon', ico.encode())),
             vector: renderer.svg(icon, { theme }).pipe(
                 Effect.flatMap((master) => Effect.fromResult(master.optimize({ plugins: ['cleanupIds', 'removeUnknownsAndDefaults'] }))),
                 Effect.map(({ source }) => file('icon.svg', 'image/svg+xml', new TextEncoder().encode(source))),
             ),
-            touch: Effect.map(renderer.png(icon, { theme, frame: framed.touch(sizes.touch) }), (png) => file('apple-touch-icon.png', 'image/png', png)),
+            touch: Effect.map(renderer.png(icon, { theme, frame: frameFor.touch(sizes.touch) }), (png) => file('apple-touch-icon.png', 'image/png', png)),
             images: Effect.forEach(
                 Record.values(Array.groupBy(uses, Struct.get('name'))),
                 (shared) => {
                     const { name, purpose, size } = Array.headNonEmpty(shared);
-                    return Effect.map(renderer.png(icon, { theme, frame: framed[purpose](size) }), (png) => ({ ...file(name, 'image/png', png), shared }));
+                    return Effect.map(renderer.png(icon, { theme, frame: frameFor[purpose](size) }), (png) => ({ ...file(name, 'image/png', png), shared }));
                 },
                 { concurrency: 'unbounded' },
             ),

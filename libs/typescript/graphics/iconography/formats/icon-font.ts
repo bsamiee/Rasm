@@ -30,8 +30,8 @@ const iconFont = (
     Result.gen(function* () {
         yield* Result.mapError(decodeFamily(family), IconographyError.from({ _tag: 'Attribute', name: 'family', value: family }, 'icon font'));
         yield* Record.isEmptyReadonlyRecord(glyphs) ? Result.fail(IconographyError.of({ _tag: 'Missing', names: ['glyph'] }, family)) : Result.void;
-        const named = Array.sortWith(Record.toEntries(glyphs), ([name]) => name, Order.String);
-        const icons = yield* Result.all(named.map(([name, ink]) => iconOf(name, ink, codepoints[name])));
+        const sortedGlyphs = Array.sortWith(Record.toEntries(glyphs), ([name]) => name, Order.String);
+        const icons = yield* Result.all(sortedGlyphs.map(([name, ink]) => iconOf(name, ink, codepoints[name])));
         const points = icons.flatMap(({ codepoint }) => Option.toArray(codepoint));
         const shared = points.filter((point, index) => points.indexOf(point) !== index);
         yield* Array.isArrayNonEmpty(shared) ? Result.fail(IconographyError.of({ _tag: 'Conflict', key: `${shared[0]}` }, family)) : Result.void;
@@ -39,10 +39,10 @@ const iconFont = (
         const used = Array.dedupe(icons.flatMap(({ groups }) => groups.flatMap(({ entry }) => Option.toArray(entry))));
         const entries = [...Array.sort(used.filter(Entry.$is('Part')), Order.Struct({ name: Order.String, role: Order.String, opacity: Order.Number })), ...used.filter(Entry.$is('Fixed'))];
         const base = 1 + characters.length;
-        const [count, placed] = Array.mapAccum(icons, base + icons.length, (next, icon, index) => {
-            const own = Predicate.isTupleOf(icon.groups, 1) ? [] : icon.groups;
-            const layers = icon.groups.map(({ entry }, layer) => ({ glyph: Array.isReadonlyArrayEmpty(own) ? base + index : next + layer, paletteIndex: Option.match(entry, { onNone: () => 0xff_ff, onSome: (painted) => entries.findIndex((held) => Equal.equals(held, painted)) }) }));
-            return [next + own.length, { ...icon, glyph: base + index, own, layers }] as const;
+        const [count, iconGlyphs] = Array.mapAccum(icons, base + icons.length, (next, icon, index) => {
+            const layerGroups = Predicate.isTupleOf(icon.groups, 1) ? [] : icon.groups;
+            const layers = icon.groups.map(({ entry }, layer) => ({ glyph: Array.isReadonlyArrayEmpty(layerGroups) ? base + index : next + layer, paletteIndex: Option.match(entry, { onNone: () => 0xff_ff, onSome: (painted) => entries.findIndex((candidate) => Equal.equals(candidate, painted)) }) }));
+            return [next + layerGroups.length, { ...icon, glyph: base + index, layerGroups, layers }] as const;
         });
         yield* count > MAX_GLYPHS ? Result.fail(IconographyError.of({ _tag: 'Bounds', quantity: 'glyphs', received: count, minimum: 1, maximum: MAX_GLYPHS }, family)) : Result.void;
         const modes = entries.length === 0 ? [] : theme.modes;
@@ -66,22 +66,22 @@ const iconFont = (
                     glyphs: [
                         new Glyph({ name: '.notdef', advanceWidth: unitsPerEm }),
                         ...characters.map((point) => new Glyph({ name: `uni${point.toString(16).toUpperCase().padStart(4, '0')}`, unicode: point, advanceWidth: 0 })),
-                        ...placed.map(({ name, codepoint, ink, silhouette }) => new Glyph({ name, unicode: Option.getOrUndefined(codepoint), advanceWidth: unitsPerEm, path: outline(ink.canvas, unitsPerEm, silhouette) })),
-                        ...placed.flatMap(({ name, ink, own }) => own.map(({ region }, layer) => new Glyph({ name: `${name}.${layer}`, advanceWidth: unitsPerEm, path: outline(ink.canvas, unitsPerEm, region) }))),
+                        ...iconGlyphs.map(({ name, codepoint, ink, silhouette }) => new Glyph({ name, unicode: Option.getOrUndefined(codepoint), advanceWidth: unitsPerEm, path: outline(ink.canvas, unitsPerEm, silhouette) })),
+                        ...iconGlyphs.flatMap(({ name, ink, layerGroups }) => layerGroups.map(({ region }, layer) => new Glyph({ name: `${name}.${layer}`, advanceWidth: unitsPerEm, path: outline(ink.canvas, unitsPerEm, region) }))),
                     ],
                 });
                 palettes.forEach((colors) => {
                     font.palettes.add(colors);
                 });
-                placed
+                iconGlyphs
                     .filter(({ layers }) => entries.length > 0 && layers.length > 0)
                     .forEach(({ glyph, layers }) => {
                         font.layers.add(glyph, layers);
                     });
-                Array.sortWith(placed, ({ name }) => name.length, Order.flip(Order.Number)).forEach(({ name, glyph }) => {
+                Array.sortWith(iconGlyphs, ({ name }) => name.length, Order.flip(Order.Number)).forEach(({ name, glyph }) => {
                     font.substitution.add('liga', { sub: codePoints(name).map((point) => 1 + characters.indexOf(point)), by: glyph });
                 });
-                return undated(font.toArrayBuffer());
+                return removeModifiedDate(font.toArrayBuffer());
             },
             catch: IconographyError.from({ _tag: 'Malformed', format: 'otf' }, family),
         });
@@ -94,20 +94,20 @@ const iconOf = (name: string, ink: Ink, point: number | undefined) =>
         const components = codePoints(name).length;
         yield* components > MAX_COMPONENTS ? Result.fail(IconographyError.of({ _tag: 'Bounds', quantity: 'ligature components', received: components, minimum: 1, maximum: MAX_COMPONENTS }, name)) : Result.void;
         const codepoint = yield* Result.transposeMapOption(Option.fromUndefinedOr(point), (value) => Result.mapError(decodeCodepoint(value), IconographyError.from({ _tag: 'Attribute', name: 'codepoint', value: `${value}` }, name)));
-        const unsupported = (variant: string) => Result.fail(IconographyError.of({ _tag: 'Unsupported', format: 'otf', variant }, name));
-        const drawn = yield* Result.all(
+        const failUnsupported = (variant: string) => Result.fail(IconographyError.of({ _tag: 'Unsupported', format: 'otf', variant }, name));
+        const layerRegions = yield* Result.all(
             ink.layers.map((layer) => {
                 const { opacity } = layer;
-                const painted = (entry: Option.Option<Entry>) => Result.succeed({ entry, region: Ink.regionOf(layer) });
+                const withEntry = (entry: Option.Option<Entry>) => Result.succeed({ entry, region: Ink.regionOf(layer) });
                 return Ink.Paint.match(layer.paint, {
-                    Current: () => (opacity < 1 ? unsupported('opacity') : painted(Option.none())),
-                    Part: (part) => painted(Option.some(Entry.Part({ name: part.name, role: Ink.Layer.guards.Stroke(layer) ? 'stroke' : 'fill', opacity }))),
-                    Fixed: ({ color }) => painted(Option.some(Entry.Fixed({ color, opacity }))),
-                    Server: ({ kind }) => unsupported(kind),
+                    Current: () => (opacity < 1 ? failUnsupported('opacity') : withEntry(Option.none())),
+                    Part: (part) => withEntry(Option.some(Entry.Part({ name: part.name, role: Ink.Layer.guards.Stroke(layer) ? 'stroke' : 'fill', opacity }))),
+                    Fixed: ({ color }) => withEntry(Option.some(Entry.Fixed({ color, opacity }))),
+                    Server: ({ kind }) => failUnsupported(kind),
                 });
             }),
         );
-        const groups = Array.isArrayNonEmpty(drawn) ? Array.groupWith(drawn, (left, right) => Equal.equals(left.entry, right.entry)).map((group) => ({ entry: Array.headNonEmpty(group).entry, region: Region.unionAll(group.map(Struct.get('region'))) })) : [];
+        const groups = Array.isArrayNonEmpty(layerRegions) ? Array.groupWith(layerRegions, (left, right) => Equal.equals(left.entry, right.entry)).map((group) => ({ entry: Array.headNonEmpty(group).entry, region: Region.unionAll(group.map(Struct.get('region'))) })) : [];
         return { name, ink, codepoint, groups, silhouette: Region.unionAll(groups.map(Struct.get('region'))) };
     });
 
@@ -118,9 +118,9 @@ const outline = (canvas: Box, unitsPerEm: number, region: Region): Path => {
     return Path.fromSVG(region.path.transform(Transform.make({ a: scale, b: 0, c: 0, d: -scale, e: -canvas.minX * scale, f: canvas.maxY * scale })).toSvg(0), { flipY: false, optimize: false });
 };
 
-const undated = (font: ArrayBuffer): Uint8Array => {
+const removeModifiedDate = (font: ArrayBuffer): Uint8Array => {
     const view = new DataView(font);
-    const record = Array.makeBy(view.getUint16(4), (index) => 12 + 16 * index).find((at) => view.getUint32(at) === HEAD) ?? 0;
+    const record = Array.makeBy(view.getUint16(4), (index) => 12 + 16 * index).find((offset) => view.getUint32(offset) === HEAD) ?? 0;
     const head = view.getUint32(record + 8);
     const modified = view.getUint32(head + 28) + view.getUint32(head + 32);
     view.setBigUint64(head + 28, 0n);

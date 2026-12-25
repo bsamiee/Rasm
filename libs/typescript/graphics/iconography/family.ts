@@ -24,9 +24,9 @@ class IconFamily extends Schema.Class<IconFamily, { readonly brand: unique symbo
 
     static readonly files = Effect.fn('IconFamily.files')(function* (directory: string) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const named = Array.getSomes((yield* fs.readDirectory(directory)).map((name) => Option.map(readName(name), ({ stem }) => ({ stem, file: path.join(directory, name) }))));
+        const svgFiles = Array.getSomes((yield* fs.readDirectory(directory)).map((name) => Option.map(readName(name), ({ stem }) => ({ stem, file: path.join(directory, name) }))));
         const regular = yield* Effect.filter(
-            named,
+            svgFiles,
             ({ file }) =>
                 fs.stat(file).pipe(
                     Effect.map(({ type }) => type === 'File'),

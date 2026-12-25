@@ -14,11 +14,11 @@ const INDEXED = 3;
 const Dword = getU32Codec({ endian: Endian.Big });
 const Header = getHiddenPrefixDecoder(getTupleDecoder([Dword, Dword, getU8Decoder(), getU8Decoder()]), [getConstantDecoder(Uint8Array.fromHex('89504e470d0a1a0a0000000d49484452'))]);
 const HEADER_END = Header.fixedSize + 3 + Dword.fixedSize;
-const Typed = addDecoderSizePrefix(
+const ChunkData = addDecoderSizePrefix(
     getBytesDecoder(),
     transformDecoder(Dword, (payload) => Dword.fixedSize + payload),
 );
-const Chunks = getHiddenPrefixDecoder(getArrayDecoder(getTupleDecoder([Typed, Dword]), { size: 'remainder' }), [getConstantDecoder(Uint8Array.fromHex('89504e470d0a1a0a'))]);
+const Chunks = getHiddenPrefixDecoder(getArrayDecoder(getTupleDecoder([ChunkData, Dword]), { size: 'remainder' }), [getConstantDecoder(Uint8Array.fromHex('89504e470d0a1a0a'))]);
 
 class Png extends Schema.Class<Png, { readonly brand: unique symbol }>('Png')({ bytes: Schema.Uint8Array, width: Schema.Natural, height: Schema.Natural, bitCount: Schema.Natural, colorCount: Schema.Natural }) {
     static readonly atDensity = (png: Uint8Array, dpi: number): Uint8Array => {
@@ -32,7 +32,7 @@ class Png extends Schema.Class<Png, { readonly brand: unique symbol }>('Png')({ 
         const malformed = IconographyError.from({ _tag: 'Malformed', format: 'png' }, subject);
         const chunks = Result.try({ try: () => Chunks.decode(bytes).map(([typed, checksum]) => ({ typed: new Uint8Array(typed), checksum })), catch: malformed }).pipe(
             Result.filterOrFail(
-                (held) => held.every(({ typed, checksum }) => Crc32.compute(typed) === checksum) && /IDAT .*IEND$/v.test(held.map(({ typed }) => String.fromCharCode(...typed.subarray(0, Dword.fixedSize))).join(' ')),
+                (entries) => entries.every(({ typed, checksum }) => Crc32.compute(typed) === checksum) && /IDAT .*IEND$/v.test(entries.map(({ typed }) => String.fromCharCode(...typed.subarray(0, Dword.fixedSize))).join(' ')),
                 () => malformed(),
             ),
         );

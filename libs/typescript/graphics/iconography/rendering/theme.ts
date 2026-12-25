@@ -49,25 +49,25 @@ class IconTheme extends Schema.Class<IconTheme, { readonly brand: unique symbol 
     }
 
     colorOf(role: keyof Pick<typeof Part.Type, 'fill' | 'stroke'>, part?: string): AdaptiveColor {
-        const held = part === undefined ? undefined : this.parts[part];
-        return withOpacity(held?.[role] ?? held?.color ?? this.color, role, held);
+        const style = part === undefined ? undefined : this.parts[part];
+        return withOpacity(style?.[role] ?? style?.color ?? this.color, role, style);
     }
 
     toCss(mode?: typeof Mode.Type): string {
-        const shown = (color: AdaptiveColor) => (mode === undefined ? color : AdaptiveColor.of(color[mode]));
-        const painted = rules(this, (part) => [...colorsOf(part).map(([property, color]) => [property, shown(color).map(inSrgb).toCss(RGBA)] as const), ...opacitiesOf(part)]);
-        const widened = rules(this, (part) =>
+        const selectMode = (color: AdaptiveColor) => (mode === undefined ? color : AdaptiveColor.of(color[mode]));
+        const colorRules = rules(this, (part) => [...colorsOf(part).map(([property, color]) => [property, selectMode(color).map(inSrgb).toCss(RGBA)] as const), ...opacitiesOf(part)]);
+        const wideGamutRules = rules(this, (part) =>
             colorsOf(part)
-                .filter(([, color]) => isWide(shown(color)))
+                .filter(([, color]) => isWide(selectMode(color)))
                 .map(([property, color]) => [
                     property,
-                    shown(color)
+                    selectMode(color)
                         .map((side) => side.to(Color.gamuts.P3.space))
                         .toCss(),
                 ]),
         );
         const isLive = mode === undefined && this.modes.length > 1;
-        return [isLive ? `svg:root{color-scheme:${Mode.literals.join(' ')}}` : '', painted, widened === '' ? '' : `@media (color-gamut:p3){${widened}}`].join('');
+        return [isLive ? `svg:root{color-scheme:${Mode.literals.join(' ')}}` : '', colorRules, wideGamutRules === '' ? '' : `@media (color-gamut:p3){${wideGamutRules}}`].join('');
     }
 
     verify(backdrops: Array.NonEmptyReadonlyArray<AdaptiveColor>, level: typeof Color.Contrast.Type = Color.levels.ui): readonly (typeof Finding.Type)[] {
@@ -76,11 +76,11 @@ class IconTheme extends Schema.Class<IconTheme, { readonly brand: unique symbol 
             Array.Do,
             Array.bind('mode', () => (backdrops.some(({ isAdaptive }) => isAdaptive) ? Mode.literals : this.modes)),
             Array.bind('paint', () => paints),
-            Array.bind('placed', () => Array.map(backdrops, (background, backdrop) => ({ background, backdrop }))),
+            Array.bind('placement', () => Array.map(backdrops, (background, backdrop) => ({ background, backdrop }))),
             Array.bind('required', () => Struct.keys(level).flatMap((algorithm) => Array.fromNullishOr(level[algorithm]).map((minimum) => ({ algorithm, minimum })))),
-            Array.let('contrast', ({ mode, paint, placed, required }) => Math.abs(paint.color[mode].contrast(placed.background[mode], { algorithm: required.algorithm }))),
+            Array.let('contrast', ({ mode, paint, placement, required }) => Math.abs(paint.color[mode].contrast(placement.background[mode], { algorithm: required.algorithm }))),
             Array.filter(({ contrast, required }) => contrast < required.minimum),
-            Array.map(({ mode, paint: { part, property }, placed: { backdrop }, required, contrast }) => Finding.cases.Contrast.make({ mode, part, property, backdrop, contrast, ...required })),
+            Array.map(({ mode, paint: { part, property }, placement: { backdrop }, required, contrast }) => Finding.cases.Contrast.make({ mode, part, property, backdrop, contrast, ...required })),
         );
     }
 }

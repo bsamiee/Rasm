@@ -29,7 +29,7 @@ class Renderer extends Context.Service<
         layerConfig: (options: Config.Config<Options[0]>) =>
             Layer.effect(
                 Renderer,
-                Effect.flatMap(options, (stated: Options[0]) => make(stated)),
+                Effect.flatMap(options, (settings: Options[0]) => make(settings)),
             ),
     });
 }
