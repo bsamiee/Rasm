@@ -44,6 +44,8 @@ const order = (player: string, run: (node: HTMLMediaElement) => Effect.Effect<un
         Effect.catch((error) => error.pipe(Cause.fail, Effect.logInfo, Effect.as(false))),
     );
 
+const isInterrupted = ({ cause }: WebMediaError) => cause instanceof DOMException && cause.name === 'AbortError';
+
 const measured = (node: HTMLMediaElement, player: string) =>
     Effect.callback<void, WebMediaError>((resume, signal) => {
         node.addEventListener('loadedmetadata', () => resume(Effect.void), { signal });
@@ -54,7 +56,7 @@ const measured = (node: HTMLMediaElement, player: string) =>
 
 const Playback = Object.assign(Event, {
     stream,
-    Play: Command.make('MediaPlay', { args: { player: Schema.NonEmptyString } }, ({ player }) => order(player, (node) => Effect.tryPromise({ try: () => node.play(), catch: WebMediaError.from({ _tag: 'Unavailable' }, player) }))),
+    Play: Command.make('MediaPlay', { args: { player: Schema.NonEmptyString } }, ({ player }) => order(player, (node) => Effect.tryPromise({ try: () => node.play(), catch: WebMediaError.from({ _tag: 'Unavailable' }, player) }).pipe(Effect.catchIf(isInterrupted, () => Effect.void)))),
     Pause: Command.make('MediaPause', { args: { player: Schema.NonEmptyString } }, ({ player }) => order(player, (node) => Effect.sync(() => node.pause()))),
     Seek: Command.make('MediaSeek', { args: { player: Schema.NonEmptyString, time: Schema.Finite }, mode: 'switch', group: ['player'] }, ({ player, time }) =>
         order(player, (node) => {
