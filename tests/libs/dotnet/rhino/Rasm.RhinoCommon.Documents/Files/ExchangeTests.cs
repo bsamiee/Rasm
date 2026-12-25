@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using CsCheck;
 using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Files;
@@ -159,7 +157,6 @@ public sealed class ExchangeTests(Fixtures fixtures) {
     }
 
     [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ImportReportsOnlyTheNewObjectsAtTheSamePhysicalLocations() {
         FilePath path = FilePath.From(await fixtures.PathAsync("inches.3dm")).ThrowIfFail();
         await Gen.Int[1, 50].Select(Gen.Int[-50, -1], Gen.Int[-50, 50]).SampleAsync(async (x, y, z) => {
