@@ -361,8 +361,7 @@
             packages = loader;
             libraries = loader;
             variables = {
-              PLAYWRIGHT_BROWSERS_PATH =
-                if isDarwin then "$HOME/Library/Caches/ms-playwright" else "$XDG_CACHE_HOME/ms-playwright";
+              PLAYWRIGHT_BROWSERS_PATH = "$HOME/Library/Caches/ms-playwright";
               PLAYWRIGHT_TRANSFORM_CACHE_DIR = "$PRJ_ROOT/.cache/.build/playwright/transform";
             }
             // lib.mergeAttrsList (map (package: package.variables) loader);
