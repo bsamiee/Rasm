@@ -52,23 +52,22 @@ const Raster = {
         const rgb = yield* Document.acquire(() => pixmap.convertToColorSpace(mupdf.ColorSpace.DeviceRGB, true), 'RGB bitmap');
         const width = rgb.getWidth();
         const height = rgb.getHeight();
-        const stride = rgb.getStride();
         const components = rgb.getNumberOfComponents();
         const alpha = rgb.getAlpha() !== 0;
         const samples = rgb.getPixels();
-        return Bitmap.make({
-            data: Uint8ClampedArray.from({ length: width * height * RGBA.length }, (_, index) => {
-                const channel = index % RGBA.length;
-                const pixel = (index - channel) / RGBA.length;
-                const at = Math.floor(pixel / width) * stride + (pixel % width) * components;
-                const opacity = alpha ? (samples[at + components - 1] ?? 0) : OPAQUE;
-                const sample = samples[at + channel] ?? 0;
-                return channel === RGBA.length - 1 ? opacity : sample * (STRAIGHT_ALPHA[opacity] ?? 0);
-            }),
-            width,
-            height,
-            resolution: { x: pixmap.getXResolution(), y: pixmap.getYResolution() },
+        const padding = rgb.getStride() - width * components;
+        const data = new Uint8ClampedArray(width * height * RGBA.length);
+        new Uint32Array(data.buffer).forEach((_, pixel) => {
+            const from = pixel * components + Math.floor(pixel / width) * padding;
+            const to = pixel * RGBA.length;
+            const opacity = alpha ? (samples[from + components - 1] ?? 0) : OPAQUE;
+            const scale = STRAIGHT_ALPHA[opacity] ?? 0;
+            data[to] = (samples[from] ?? 0) * scale;
+            data[to + 1] = (samples[from + 1] ?? 0) * scale;
+            data[to + 2] = (samples[from + 2] ?? 0) * scale;
+            data[to + 3] = opacity;
         });
+        return Bitmap.make({ data, width, height, resolution: { x: pixmap.getXResolution(), y: pixmap.getYResolution() } });
     }, Effect.scoped),
     encode: (pixmap: Pixmap, format: typeof Format.Type): Effect.Effect<Uint8Array, PdfError> =>
         Effect.try({ try: () => Format.match(format, { Png: () => pixmap.asPNG(), Jpeg: ({ quality }) => pixmap.asJPEG(quality, true), Pam: () => pixmap.asPAM() }), catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, `${format._tag} encoding`) }),
