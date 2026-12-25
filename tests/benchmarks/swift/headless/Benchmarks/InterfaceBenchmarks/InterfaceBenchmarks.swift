@@ -60,6 +60,8 @@ private struct Lookup: Sendable {
     var nearestByScan: [CGFloat] { points.map { point in items.map { item in distance(point, item.bounds) }.min() ?? .nan } }
 }
 
+private func moved(_ origins: [CGPoint]) -> CGSize? { origins.count == 2 ? CGSize(width: origins[0].x - origins[1].x, height: origins[0].y - origins[1].y) : nil }
+
 private func chain(_ count: Int) -> GraphModel<Int, Int, Int, Int> {
     let columns = Int(Double(count).squareRoot().rounded(.up))
     let nodes = (0..<count).map { (index: Int) -> GraphNodeSpec<Int, Int, Int> in
@@ -248,7 +250,7 @@ let benchmarks: @Sendable () -> Void = {
         } run: { window in
             await MainActor.run { window.origins(of: 0, at: [CGSize(width: 40, height: 24), .zero]) }
         } check: { _, origins in
-            origins.count == 2 && origins[0].x - origins[1].x == 40 && origins[0].y - origins[1].y == 24
+            moved(origins) == CGSize(width: 40, height: 24)
         }.register()
     }
     [100_000, 10_000_000].forEach { bytes in
