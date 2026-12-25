@@ -341,7 +341,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         toastSwitcherSession = switcherSession
         let clearAnchor = clearance.flatMap { clearance in
             clearance.clearSpan.map { span in
-                let display = CGDisplayBounds(clearance.displayID)
+                let display = CGDisplayBounds(clearance.displayID.rawValue)
                 return CGRect(x: span.lowerBound, y: display.minY, width: span.upperBound - span.lowerBound, height: clearance.menuBarHeight).applying(.quartzToAppKit)
             }
         }
