@@ -142,9 +142,9 @@ actor CodexClient: ProviderClient {
     private nonisolated func clients() throws(AccountError) -> [CodexProcess] {
         let home = activeHome.resolvingSymlinksInPath().filePath
         return try AccountError.catching(
-            ProcessInstance.currentUser().map { instance throws(Errno) -> CodexProcess? in
+            ProcessInstance.all(in: .user()) { path in path.lastComponent?.string == "codex" }.map { instance throws(Errno) -> CodexProcess? in
                 do throws(Errno) {
-                    let variables = try instance.executable().lastComponent?.string == "codex" ? instance.invocation().environment ?? [:] : [:]
+                    let variables = try instance.invocation().environment ?? [:]
                     let stated = variables.directory("CODEX_HOME") ?? variables.directory("HOME")?.appending(path: ".codex", directoryHint: .isDirectory)
                     return try stated?.resolvingSymlinksInPath().filePath == home ? CodexProcess(pid: instance.pid, terminal: instance.controllingTerminal()) : nil
                 } catch where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { return nil }

@@ -1,11 +1,11 @@
 internal import CDarwin.Responsibility
-package import Darwin
-package import System
+public import Darwin
+public import System
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ProcessInstance {
-    package static func responsible(for pid: pid_t) throws(Errno) -> pid_t {
+    public static func responsible(for pid: pid_t) throws(Errno) -> pid_t {
         if #_hasSymbol(responsibility_get_pid_responsible_for_pid) {
             switch responsibility_get_pid_responsible_for_pid(pid) {
             case ...0: throw Errno(rawValue: errno)
@@ -16,7 +16,7 @@ extension ProcessInstance {
         }
     }
 
-    package static func disclaimResponsibility() throws(Errno) {
+    public static func disclaimResponsibility() throws(Errno) {
         switch try responsible(for: getpid()) {
         case getpid(): ()
         default:

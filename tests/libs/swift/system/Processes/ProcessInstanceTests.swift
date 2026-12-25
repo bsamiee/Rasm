@@ -1,10 +1,12 @@
 internal import CasePathsCore
 internal import CustomDump
 internal import Darwin
+internal import Dispatch
 internal import Encoding
 internal import Files
 internal import Foundation
 internal import Subprocess
+internal import Synchronization
 internal import System
 internal import TestSupport
 internal import Testing
@@ -86,6 +88,44 @@ private struct HeldChild: ~Copyable {
         expectNoDifference(invocation, .init(arguments: [executable.string, "", "-i"], environment: environment))
     }
 
+    @Test(arguments: 5...9) func readsTheOneArgumentOfAProgramThatHidesItsOwn(length: Int) throws {
+        let path = Array(repeatElement(UInt8(ascii: "p"), count: length))
+        let area = withUnsafeBytes(of: Int32(1)) { count in unsafe Array(count) } + path + [0, 0] + path + [0]
+        expectNoDifference(try ProcessInstance.parseInvocation(from: area), .init(arguments: [String(decoding: path, as: UTF8.self)], environment: nil))
+    }
+
+    @Test func knowsAndNamesAProcessOfAnotherUser() throws {
+        expectNoDifference(ProcessInstance.name(of: 1), "launchd")
+        expectNoDifference(try ProcessInstance(of: 1).presence(), .living)
+    }
+
+    @Test func namesEachDeviceForItsOwnCaller() throws {
+        let devices = try ["null", "zero", "random"].map { name in (name, try FilePath("/dev").appending(name).stat().specialDeviceID.rawValue) }
+        let wrong = Mutex<[String?]>([])
+        DispatchQueue.concurrentPerform(iterations: 200) { turn in
+            let (name, device) = devices[turn % devices.count]
+            let read = ProcessInstance.terminalName(of: device)
+            wrong.withLock { names in names += read == name ? [] : [read] }
+        }
+        expectNoDifference(wrong.withLock(\.self), [])
+    }
+
+    // --- [ENUMERATION]
+
+    @Test func listsAChildInEachScopeThatHoldsItUntilItEnds() async throws {
+        let held = try HeldChild()
+        let (child, own) = (held.process, try ProcessInstance.current())
+        let scopes: [ProcessInstance.Scope] = [.everyone, .user(), .children(of: own), .group(of: own), .opening("/dev/null")]
+        let isListed = { try scopes.map { scope in try ProcessInstance.all(in: scope).contains(child) } }
+        expectNoDifference(try isListed(), [true, true, true, true, true])
+        expectNoDifference(try [.user(geteuid() + 1), .children(of: child)].map { scope in try ProcessInstance.all(in: scope).contains(child) }, [false, false])
+        let executable = try child.executable()
+        expectNoDifference(try ProcessInstance.all(in: .children(of: own)) { path in path == executable }.contains(child), true)
+        try held.release()
+        _ = try await child.waitForExit()
+        expectNoDifference(try isListed(), [false, false, false, false, false])
+    }
+
     @Test func keepsAVariableWithAnEqualsSignOrALineBreakWhole() {
         let records = ["A=1=2", "B=x\ny", "C=", "no sign", "A=later"].map { record in Array(record.utf8) }
         expectNoDifference(Environment.variables(records), ["A": "1=2", "B": "x\ny", "C": ""])
@@ -119,9 +159,27 @@ private struct HeldChild: ~Copyable {
 
     @Test(arguments: [SIGTERM, SIGINT, SIGHUP, SIGUSR2]) func aSignalItsParentBlocksOrIgnoresEndsAChild(signal: Int32) async throws {
         let child = try shieldedFromSignals { try ProcessInstance.spawn(executable: "/bin/sleep", arguments: ["5"]) }
+        let exit = Task.immediate { await Result(catching: child.waitForExit) }
         try child.signal(signal)
-        let ended = await Result(catching: child.waitForExit)
+        let ended = await exit.value
         expectNoDifference(ended, .success(.exited(.signaled(signal), detail: [])))
+    }
+
+    @Test func aChildNobodyCollectedYetHasEnded() async throws {
+        let command = Configuration(executable: .path("/bin/sleep"), arguments: ["60"])
+        let child = try await command.run(input: .none, output: .discarded, error: .discarded, accepting: { _ in true }) { execution async throws(ProcessError) in
+            try await ProcessError.catching {
+                let child = try ProcessInstance(of: execution.processIdentifier.value)
+                expectNoDifference(try child.presence(), .living)
+                try execution.send(signal: .kill)
+                _ = try await child.waitForExit()
+                expectNoDifference(try child.presence(), .zombie)
+                #expect(child.hasExited)
+                #expect(throws: Errno.noSuchProcess) { try ProcessInstance(of: child.pid) }
+                return child
+            }
+        }.closureResult
+        expectNoDifference(try child.presence(), .gone)
     }
 
     private static let crashReportCases: [(ProcessExit, Bool?)] = [
@@ -139,6 +197,21 @@ private struct HeldChild: ~Copyable {
     ) {
         expectNoDifference(ProcessInstance(rawValue: text), instance)
         expectNoDifference(instance.map(\.rawValue) ?? text, text)
+    }
+
+    private static let reads: [@Sendable (ProcessInstance) throws -> Void] = [
+        { process in _ = try process.executable() }, { process in _ = try process.invocation() }, { process in _ = try process.controllingTerminal() },
+        { process in _ = try ResourceUsage(of: process) }, { process in _ = try MainThread(of: process) }, { process in _ = try ProcessInstance.all(in: .children(of: process)) },
+        { process in _ = try ProcessInstance.all(in: .group(of: process)) }
+    ]
+
+    @Test(arguments: reads.indices) func readsNothingOfTheProcessThatTookOverItsNumber(index: Int) throws {
+        let current = try ProcessInstance.current()
+        let earlier = ProcessInstance(pid: current.pid, started: current.started - 1)
+        #expect(throws: Never.self) { try Self.reads[index](current) }
+        #expect(throws: Errno.noSuchProcess) { try Self.reads[index](earlier) }
+        expectNoDifference(try earlier.presence(), .replaced)
+        #expect(earlier.hasExited)
     }
 
     // --- [MAIN_THREAD]

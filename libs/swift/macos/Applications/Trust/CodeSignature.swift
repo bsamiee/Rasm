@@ -153,7 +153,7 @@ extension CodeSignature {
     }
 
     public static func userProcesses(satisfying requirement: ProcessCodeRequirement) throws(ApplicationError) -> [ProcessInstance] {
-        try ApplicationError.catching { try ProcessInstance.currentUser() }.filter { instance throws(ApplicationError) in
+        try ApplicationError.catching { try ProcessInstance.all(in: .user()) }.filter { instance throws(ApplicationError) in
             switch Result(catching: { () throws(ApplicationError) in try satisfies(instance, requirement: requirement) }) {
             case .success(let matched): matched
             case .failure(let error) where error[case: \.system] == .noSuchProcess: false

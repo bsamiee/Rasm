@@ -33,9 +33,9 @@ public import System
             }
         }
 
-        package func count<Value: FixedWidthInteger>(_ counter: KeyPath<ResourceUsage, Value>) -> Int64 { Int64(truncatingIfNeeded: end[keyPath: counter] &- (start?[keyPath: counter] ?? 0)) }
+        public func count<Value: FixedWidthInteger>(_ counter: KeyPath<ResourceUsage, Value>) -> Int64 { Int64(truncatingIfNeeded: end[keyPath: counter] &- (start?[keyPath: counter] ?? 0)) }
 
-        package func measure(_ counter: KeyPath<ResourceUsage, UInt64>) -> Duration { Duration(machTicks: count(counter)) }
+        public func measure(_ counter: KeyPath<ResourceUsage, UInt64>) -> Duration { Duration(machTicks: count(counter)) }
 
         public func encode(to encoder: any Encoder) throws(any Error) {
             var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -191,14 +191,17 @@ public import System
 
 extension ResourceUsage {
     public init(of instance: ProcessInstance) throws(Errno) {
-        self = try instance.read { () throws(Errno) -> Self in
-            var usage = rusage_info_current()
-            _ = try fileCall {
-                withUnsafeMutablePointer(to: &usage) { usage in
-                    unsafe usage.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { buffer in unsafe proc_pid_rusage(instance.pid, RUSAGE_INFO_CURRENT, buffer) }
-                }
+        var usage = rusage_info_current()
+        _ = try fileCall {
+            withUnsafeMutablePointer(to: &usage) { usage in
+                unsafe usage.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { buffer in unsafe proc_pid_rusage(instance.pid, RUSAGE_INFO_CURRENT, buffer) }
             }
-            return try Self(instance: instance, usage: usage, task: information(of: instance.pid, PROC_PIDTASKINFO), descriptors: fileDescriptors(of: instance.pid).count, at: .now)
+        }
+        let descriptors = try fileDescriptors(of: instance.pid).count
+        let counted = try information(of: instance.pid, PROC_PIDTASKALLINFO, as: proc_taskallinfo.self)
+        switch ProcessInstance(counted.pbsd) {
+        case instance: self.init(instance: instance, usage: usage, task: counted.ptinfo, descriptors: descriptors, at: .now)
+        default: throw .noSuchProcess
         }
     }
 }

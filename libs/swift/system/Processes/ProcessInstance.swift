@@ -20,6 +20,22 @@ public struct ProcessInstance: Codable, Hashable, Sendable {
         public let byOthers: Bool
     }
 
+    public enum Scope: Sendable {
+        case everyone
+        case user(uid_t = geteuid())
+        case children(of: ProcessInstance)
+        case group(of: ProcessInstance)
+        case opening(FilePath, isVolume: Bool = false)
+    }
+
+    fileprivate struct Record {
+        let instance: ProcessInstance
+        let user: (effective: uid_t, real: uid_t)
+        let terminal: dev_t
+        let isZombie: Bool
+        let isExiting: Bool
+    }
+
     public let pid: pid_t
     public let started: UInt64
 
@@ -47,12 +63,7 @@ extension ProcessInstance {
         case replaced
     }
 
-    public init(of pid: pid_t) throws(Errno) { try unsafe self.init(Self.entry(of: pid)) }
-
-    init(_ entry: kinfo_proc) {
-        let start: timeval = unsafe entry.kp_proc.p_starttime
-        unsafe self.init(pid: entry.kp_proc.p_pid, started: UInt64(start.tv_sec) * USEC_PER_SEC + UInt64(start.tv_usec))
-    }
+    public init(of pid: pid_t) throws(Errno) { self = try Self.record(of: pid).instance }
 
     init(_ process: proc_bsdinfo) { self.init(pid: pid_t(bitPattern: process.pbi_pid), started: process.pbi_start_tvsec * USEC_PER_SEC + process.pbi_start_tvusec) }
 
@@ -64,28 +75,28 @@ extension ProcessInstance {
 
     public static func current() throws(Errno) -> Self { try Self(of: getpid()) }
 
-    private static func entry(of pid: pid_t, includingZombie: Bool = false) throws(Errno) -> kinfo_proc {
-        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
-        var entry = unsafe kinfo_proc()
-        var size = unsafe MemoryLayout<kinfo_proc>.stride
-        _ = try fileCall { unsafe sysctl(&name, u_int(name.count), &entry, &size, nil, 0) }
-        return switch (size, unsafe entry.kp_proc.p_pid, unsafe Int32(entry.kp_proc.p_stat)) {
-        case (0, _, _), (_, ...0, _): throw .noSuchProcess
-        case (_, _, SZOMB) where !includingZombie: throw .noSuchProcess
-        default: unsafe entry
+    private static func record(of pid: pid_t, includingZombie: Bool = false) throws(Errno) -> Record {
+        switch try entry(of: pid) {
+        case let record? where record.instance.pid > 0 && (includingZombie || !record.isZombie): record
+        default: throw .noSuchProcess
+        }
+    }
+
+    private static func entry(of pid: pid_t) throws(Errno) -> Record? {
+        do throws(Errno) { return try Record(information(of: pid, PROC_PIDTBSDINFO, as: proc_bsdinfo.self, argument: 1)) } catch where error == .notPermitted {
+            return try unsafe entries(KERN_PROC_PID, pid).first.map { (entry: kinfo_proc) -> Record in unsafe Record(entry) }
         }
     }
 
     private func requireLive() throws(Errno) {
-        let record = try unsafe Self.entry(of: pid)
-        switch unsafe (Self(record), record.kp_proc.p_flag & P_WEXIT) {
-        case (self, 0): ()
+        let record = try Self.record(of: pid)
+        switch record.isExiting {
+        case false where record.instance == self: ()
         default: throw .noSuchProcess
         }
     }
 
     func read<Value>(_ body: () throws(Errno) -> Value) throws(Errno) -> Value {
-        try requireLive()
         let outcome = Result(catching: body)
         try requireLive()
         return try outcome.get()
@@ -102,12 +113,8 @@ extension ProcessInstance {
 
     public func presence() throws(Errno) -> Presence {
         do throws(Errno) {
-            let record = try unsafe Self.entry(of: pid, includingZombie: true)
-            return switch (unsafe Self(record), unsafe Int32(record.kp_proc.p_stat)) {
-            case (self, SZOMB): .zombie
-            case (self, _): .living
-            default: .replaced
-            }
+            let record = try Self.record(of: pid, includingZombie: true)
+            return record.instance != self ? .replaced : record.isZombie ? .zombie : .living
         } catch where error == .noSuchProcess { return .gone }
     }
 
@@ -164,7 +171,7 @@ extension ProcessInstance {
             reaper.cancel()
         }
         defer { reaper.activate() }
-        return try unsafe Self(entry(of: pid, includingZombie: true))
+        return try record(of: pid, includingZombie: true).instance
     }
 
     private static func withCStringArray<Value>(_ strings: [String], _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws(Errno) -> Value) throws(Errno) -> Value {
@@ -181,53 +188,60 @@ extension ProcessInstance {
 
     // --- [ENUMERATION]
 
-    public static func currentUser() throws(Errno) -> [Self] {
-        let (effective, real): (uid_t, uid_t) = (geteuid(), getuid())
-        return try unsafe instances(PROC_UID_ONLY, of: effective) { (row: kinfo_proc) -> Bool in unsafe row.kp_eproc.e_ucred.cr_uid == effective && row.kp_eproc.e_pcred.p_ruid == real }
-    }
-
-    public static func all(executing matching: (FilePath) -> Bool) throws(Errno) -> [Self] {
-        try present(in: pids()) { pid throws(Errno) in
-            let instance = try Self(of: pid)
-            return matching(try instance.executable()) ? instance : nil
+    public static func all(in scope: Scope = .everyone, executing matches: ((FilePath) -> Bool)? = nil) throws(Errno) -> [Self] {
+        let listed =
+            switch scope {
+            case .everyone: try records(KERN_PROC_ALL).map(\.instance)
+            case .user(let user): try records(KERN_PROC_UID, Int32(bitPattern: user)).filter { record in record.user == (user, user) }.map(\.instance)
+            case .children(let parent): try parent.read { () throws(Errno) in try living(pids(PROC_PPID_ONLY, of: UInt32(bitPattern: parent.pid))) }
+            case .group(let member):
+                try member.read { () throws(Errno) in try living(pids(PROC_PGRP_ONLY, of: information(of: member.pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_pgid)) }
+            case .opening(let path, let isVolume):
+                try living(
+                    unsafe listKernel(of: pid_t.self) { buffer, size in
+                        unsafe path.withPlatformString { path in unsafe proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, isVolume ? UInt32(PROC_LISTPIDSPATH_PATH_IS_VOLUME) : 0, buffer, size) }
+                    })
+            }
+        return switch matches {
+        case nil: listed
+        case let matches?: try present(listed) { instance throws(Errno) in matches(try instance.executable()) ? instance : nil }
         }
     }
 
-    public func children() throws(Errno) -> [Self] {
-        try read { () throws(Errno) -> [Self] in try unsafe Self.instances(PROC_PPID_ONLY, of: UInt32(bitPattern: pid)) { (row: kinfo_proc) -> Bool in unsafe row.kp_eproc.e_ppid == pid } }
+    private static func living(_ pids: [pid_t]) throws(Errno) -> [Self] { try present(pids) { pid throws(Errno) in try Self(of: pid) } }
+
+    private static func present<Element>(_ elements: [Element], _ read: (Element) throws(Errno) -> Self?) throws(Errno) -> [Self] {
+        try elements.map { element throws(Errno) in do throws(Errno) { return try read(element) } catch where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { return nil } }.compactMap(
+            \.self)
     }
 
-    public func processGroup() throws(Errno) -> [Self] {
-        try read { () throws(Errno) -> [Self] in
-            let group = try information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_pgid
-            return try unsafe Self.instances(PROC_PGRP_ONLY, of: group) { (row: kinfo_proc) -> Bool in unsafe row.kp_eproc.e_pgid == pid_t(bitPattern: group) }
-        }
-    }
-
-    static func instances(_ filter: Int32, of id: UInt32, where member: (kinfo_proc) -> Bool) throws(Errno) -> [Self] {
-        try present(in: pids(filter, of: id)) { pid throws(Errno) in
-            let row: kinfo_proc = try unsafe entry(of: pid)
-            return unsafe member(row) ? Self(row) : nil
-        }
-    }
-
-    private static func present(in pids: [pid_t], _ read: (pid_t) throws(Errno) -> Self?) throws(Errno) -> [Self] {
-        try pids.map { pid throws(Errno) in do throws(Errno) { return try read(pid) } catch where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { return nil } }.compactMap(\.self)
-    }
-
-    private static func pids(_ filter: Int32 = PROC_ALL_PIDS, of id: UInt32 = 0) throws(Errno) -> [pid_t] {
+    private static func pids(_ filter: Int32, of id: UInt32) throws(Errno) -> [pid_t] {
         try unsafe listKernel(of: pid_t.self) { buffer, size in unsafe proc_listpids(UInt32(filter), id, buffer, size) }
+    }
+
+    private static func records(_ selector: Int32, _ id: Int32 = 0) throws(Errno) -> [Record] {
+        try unsafe entries(selector, id).map { (entry: kinfo_proc) -> Record in unsafe Record(entry) }.filter { record in !record.isZombie }
+    }
+
+    private static func entries(_ selector: Int32, _ id: Int32) throws(Errno) -> [kinfo_proc] {
+        try unsafe listKernel(of: kinfo_proc.self) { buffer, size in
+            var name: [Int32] = [CTL_KERN, KERN_PROC, selector, id]
+            var length = Int(size)
+            return switch unsafe (sysctl(&name, u_int(name.count), buffer, &length, nil, 0), errno) {
+            case (0, _): Int32(clamping: length)
+            case (_, ENOMEM): size
+            default: -1
+            }
+        }
     }
 
     // --- [EXECUTION]
 
     public static func name(of pid: pid_t) -> String? {
-        withUnsafeTemporaryAllocation(of: CChar.self, capacity: MemoryLayout.size(ofValue: proc_bsdinfo().pbi_name)) { name in
-            unsafe name.initialize(repeating: 0)
-            let length = unsafe proc_name(pid, name.baseAddress, UInt32(name.count))
-            return switch Int(length) {
-            case 1...name.count: unsafe String(decoding: UnsafeRawBufferPointer(start: name.baseAddress, count: Int(length)), as: UTF8.self)
-            default: nil
+        do throws(Errno) { return try executable { path, capacity in unsafe proc_pidpath(pid, &path, capacity) }.lastComponent?.string } catch {
+            return switch Result(catching: { () throws(Errno) in try information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self) }) {
+            case .success(let process): withUnsafeBytes(of: process.pbsi_comm) { name in String(decoding: unsafe name.prefix { byte in byte != 0 }, as: UTF8.self) }
+            case .failure: nil
             }
         }
     }
@@ -250,10 +264,14 @@ extension ProcessInstance {
     public func invocation() throws(Errno) -> Invocation {
         try read { () throws(Errno) in
             var name: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
-            var area = [UInt8](repeating: 0, count: try fileCall { sysconf(_SC_ARG_MAX) } + MemoryLayout<Int32>.size)
-            var size = area.count
-            _ = try fileCall { unsafe sysctl(&name, u_int(name.count), &area, &size, nil, 0) }
-            return try Self.parseInvocation(from: Array(area.prefix(size)))
+            let area = try [UInt8](capacity: fileCall { sysconf(_SC_ARG_MAX) } + MemoryLayout<Int32>.size) { area throws(Errno) in
+                try unsafe area.withUnsafeMutableBufferPointer { buffer, count throws(Errno) in
+                    var size = buffer.count
+                    _ = try fileCall { unsafe sysctl(&name, u_int(name.count), buffer.baseAddress, &size, nil, 0) }
+                    count = size
+                }
+            }
+            return try Self.parseInvocation(from: area)
         }
     }
 
@@ -263,6 +281,7 @@ extension ProcessInstance {
         let argumentCount = area.count >= header ? Int(area.span.bytes.load(fromByteOffset: 0, as: Int32.self)) : -1
         let payload = area.dropFirst(header)
         switch (argumentCount, payload.firstIndex(of: 0)) {
+        case (1, let end?) where payload[end...].elementsEqual([0, 0] + payload[..<end] + [0]): return Invocation(arguments: [String(decoding: payload[..<end], as: UTF8.self)], environment: nil)
         case (let count, let end?) where count >= 0 && end > payload.startIndex && area.last == 0:
             let pathLength = end - payload.startIndex
             let start = payload.startIndex + (pathLength / alignment + 1) * alignment
@@ -295,10 +314,17 @@ extension ProcessInstance {
     }
 
     public func controllingTerminal() throws(Errno) -> String? {
-        let device: dev_t = try read { () throws(Errno) -> dev_t in try unsafe Self.entry(of: pid).kp_eproc.e_tdev }
-        return switch device {
-        case -1: nil
-        default: unsafe devname(device, S_IFCHR).map { name in unsafe String(cString: name) }
+        let record = try Self.record(of: pid)
+        return switch record.instance {
+        case self: Self.terminalName(of: record.terminal)
+        default: throw .noSuchProcess
+        }
+    }
+
+    static func terminalName(of device: dev_t) -> String? {
+        withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(MAXNAMLEN) + 1) { name in
+            unsafe name.initialize(repeating: 0)
+            return device == -1 ? nil : unsafe devname_r(device, S_IFCHR, name.baseAddress, Int32(name.count)).map { name in unsafe String(cString: name) }
         }
     }
 
@@ -362,8 +388,6 @@ extension ProcessInstance {
     // --- [AUDIT_TOKENS]
 
     public func auditToken() throws(ProcessError) -> audit_token_t {
-        let live = { () throws(ProcessError) in try ProcessError.catching { try requireLive() } }
-        try live()
         var name = mach_port_name_t()
         try requireMachSuccess(unsafe task_name_for_pid(mach_task_self_, pid, &name))
         let port = Mach.Port<Mach.SendRight>(name: name)
@@ -376,7 +400,7 @@ extension ProcessInstance {
             }
         }
         try requireMachSuccess(copied)
-        try live()
+        try ProcessError.catching { try requireLive() }
         return switch Int(count) {
         case words: token
         default: throw .system(.ioError)
@@ -393,6 +417,22 @@ extension ProcessInstance {
     public func signal(_ signal: Int32) throws(ProcessError) {
         var token = try auditToken()
         try ProcessError.catching { try checkPOSIX(unsafe proc_signal_with_audittoken(&token, signal)) }
+    }
+}
+
+extension ProcessInstance.Record {
+    fileprivate init(_ process: proc_bsdinfo) {
+        self.init(
+            instance: ProcessInstance(process), user: (process.pbi_uid, process.pbi_ruid), terminal: dev_t(bitPattern: process.e_tdev), isZombie: Int32(process.pbi_status) == SZOMB,
+            isExiting: process.pbi_flags & UInt32(PROC_FLAG_INEXIT) != 0)
+    }
+
+    fileprivate init(_ entry: kinfo_proc) {
+        let (process, session) = unsafe (entry.kp_proc, entry.kp_eproc)
+        let started = unsafe UInt64(process.p_starttime.tv_sec) * USEC_PER_SEC + UInt64(process.p_starttime.tv_usec)
+        unsafe self.init(
+            instance: ProcessInstance(pid: process.p_pid, started: started), user: (session.e_ucred.cr_uid, session.e_pcred.p_ruid), terminal: session.e_tdev, isZombie: Int32(process.p_stat) == SZOMB,
+            isExiting: process.p_flag & P_WEXIT != 0)
     }
 }
 
