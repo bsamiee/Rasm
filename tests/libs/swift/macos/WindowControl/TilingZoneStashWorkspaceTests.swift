@@ -26,14 +26,15 @@ struct TilingZoneStashWorkspaceTests {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2)], policy: policy)
 
         let modeEffects = state.reduce(.execute(command: .workspace(action: .setLayoutMode(on: .space(id: 10), mode: .bsp))))
-        #expect(modeEffects.contains { effect in effect.is(\.writeFrames) })
         let workspace = try #require(state.workspaceKey(for: 10))
+        expectNoDifference(modeEffects.written, state.projection(for: workspace)?.frames)
         expectNoDifference(state.projection(for: workspace)?.frames[1]?.width, 960)
         expectNoDifference(state.projection(for: workspace)?.frames[2]?.width, 960)
 
         let focusEffects = state.reduce(.execute(command: .tileFocus(direction: .right)))
         expectNoDifference(state.focusedWindowID, 2)
-        #expect(focusEffects.contains { effect in effect.is(\.warpCursor) })
+        expectNoDifference(
+            focusEffects.compactMap { effect in effect[case: \.warpCursor] }, [state.windows[2]?.frame].compactMap { frame in frame.map { frame in CGPoint(x: frame.midX, y: frame.midY) } })
         expectNoDifference(state.overlays.border?.id, 2)
     }
 
@@ -126,14 +127,14 @@ struct TilingZoneStashWorkspaceTests {
         let termEffects = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 12, bundleID: "com.example.Term")))
         expectNoDifference(state.scratchpads["term"], 12)
         expectNoDifference(state.windowMembership[12]?.slot, 2)
-        #expect(termEffects.contains { effect in effect.is(\.parkWindow) })
+        expectNoDifference(termEffects.compactMap { effect in effect[case: \.parkWindow]?.windowID }, [12])
 
         let showScratchEffects = state.reduce(.execute(command: .workspace(action: .toggleScratchpad(name: "term"))))
-        #expect(showScratchEffects.contains { effect in effect.is(\.unparkWindow) })
+        expectNoDifference(showScratchEffects.compactMap { effect in effect[case: \.unparkWindow]?.windowID }, [12])
         expectNoDifference(state.focusedWindowID, 12)
 
         let hideScratchEffects = state.reduce(.execute(command: .workspace(action: .toggleScratchpad(name: "term"))))
-        #expect(hideScratchEffects.contains { effect in effect.is(\.parkWindow) })
+        expectNoDifference(hideScratchEffects.compactMap { effect in effect[case: \.parkWindow]?.windowID }, [12])
         expectNoDifference(state.windows[12]?.isHidden, true)
     }
 
@@ -207,7 +208,8 @@ struct TilingZoneStashWorkspaceTests {
         _ = state.reduce(.input(.pointerMoved(location: CGPoint(x: 4, y: 250), timestamp: .milliseconds(300))))
         let revealEffects = state.reduce(.stashRevealDue(windowID: 40))
         expectNoDifference(state.stash[id: 40]?.isRevealed, true)
-        #expect(revealEffects.contains { effect in effect.is(\.writeFrames) })
+        expectNoDifference(Array(revealEffects.written.keys), [40])
+        #expect(revealEffects.written[40].map(DesktopFixtures.primaryDisplay.usableBounds.contains) == true)
 
         _ = state.reduce(.input(.pointerMoved(location: CGPoint(x: 900, y: 250), timestamp: .milliseconds(400))))
         expectNoDifference(state.stash[id: 40]?.isRevealed, false)
@@ -222,7 +224,7 @@ struct TilingZoneStashWorkspaceTests {
         _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 41, cursor: CGPoint(x: 4, y: 250), phase: .changed))))
         let dropEffects = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 41, cursor: CGPoint(x: 4, y: 250), phase: .ended))))
         expectNoDifference(state.focusedWindowID, 40)
-        #expect(dropEffects.contains { effect in effect.is(\.focusWindow) })
+        expectNoDifference(dropEffects.focused, [40])
 
         state.activeSpaceByDisplay[DesktopFixtures.primaryUUID] = 99
         let deferredUnstash = state.reduce(.execute(command: .unstash(edge: .left)))
@@ -256,17 +258,17 @@ struct TilingZoneStashWorkspaceTests {
             windows: [DesktopFixtures.makeWindow(id: 1, bundleID: "com.example.Browser"), DesktopFixtures.makeWindow(id: 2, bundleID: "com.example.Docs")], policy: policy)
 
         let assignEffects = state.reduce(.execute(command: .zones(action: .assign(layout: columnsLayout, surface: surface))))
-        #expect(assignEffects.contains { effect in effect.is(\.flashToast) })
+        expectNoDifference(assignEffects.toasts, ["Three Columns"])
 
         let quickEffects = state.reduce(.execute(command: .zones(action: .quickSwitch(hotkey: 3, displayID: 1))))
-        #expect(quickEffects.contains { effect in effect.is(\.flashToast) })
+        expectNoDifference(quickEffects.toasts, ["Three Columns"])
 
         _ = state.reduce(.execute(command: .zone(index: 0), target: .window(id: 1)))
         _ = state.reduce(.execute(command: .zone(index: 0), target: .window(id: 2)))
 
         let tabEffects = state.reduce(.execute(command: .zones(action: .cycleTab(surface: surface, zoneIndex: 0, reverse: false))))
         expectNoDifference(state.focusedWindowID, 1)
-        #expect(tabEffects.contains { effect in effect.is(\.focusWindow) })
+        expectNoDifference(tabEffects.focused, [1])
 
         _ = state.reduce(.execute(command: .zone(index: 1), target: .window(id: 2)))
         expectNoDifference(state.zoneTabs[ZoneSlotKey(surface: surface, zoneIndex: 0)]?.windowIDs, [1])
@@ -285,8 +287,8 @@ struct TilingZoneStashWorkspaceTests {
             configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1_280, height: 800), uuid: DesktopFixtures.primaryUUID, isMain: true),
             usableBounds: CGRect(x: 0, y: 40, width: 1_280, height: 760))
         let repositionEffects = state.reduce(.displaysChanged(displays: [shrunkDisplay], activeDisplayID: 1, spacesByDisplay: [DesktopFixtures.primaryUUID: 10]))
-        #expect(repositionEffects.contains { effect in effect.is(\.writeFrames) })
         let expectedZone = columnsLayout.combinedZonesRect([0], in: shrunkDisplay.usableBounds)
+        expectNoDifference(repositionEffects.written[1], expectedZone)
         expectNoDifference(state.windows[1]?.frame, expectedZone)
     }
 
@@ -318,7 +320,7 @@ struct TilingZoneStashWorkspaceTests {
         let captureEffects = state.reduce(.execute(command: .workspace(action: .capture(name: "Coding", id: layoutID))))
         expectNoDifference(state.workspaceLayouts[layoutID]?.apps.count, 1)
         expectNoDifference(state.workspaceLayouts[layoutID]?.apps.first?.zoneIndices, [0, 1])
-        #expect(captureEffects.contains { effect in effect.is(\.persistWorkspaceLayout) })
+        expectNoDifference(captureEffects.compactMap { effect in effect[case: \.persistWorkspaceLayout] }, [state.workspaceLayouts[layoutID]].compactMap(\.self))
 
         let expanded = WorkspaceLayoutSnapshot(
             id: layoutID, name: "Coding", displays: state.displays,

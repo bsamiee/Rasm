@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
@@ -36,4 +37,12 @@ enum DesktopFixtures {
             displays: displays, activeDisplayID: primaryDisplay.id, activeSpaceByDisplay: [primaryUUID: 10, secondaryUUID: 20],
             windows: Dictionary(uniqueKeysWithValues: windows.map { window in (window.id, window) }), focusedWindowID: focusedWindowID ?? windows.first?.id, settings: WindowSettings(policy: policy))
     }
+}
+
+extension [DesktopEffect] {
+    var written: [WindowSnapshot.ID: CGRect] {
+        Dictionary(flatMap { effect in effect[case: \.writeFrames] ?? [] }.map { request in (WindowSnapshot.ID(rawValue: request.windowID), request.targetFrame) }) { _, last in last }
+    }
+    var focused: [WindowSnapshot.ID] { compactMap { effect in effect[case: \.focusWindow]?.windowID } }
+    var toasts: [String] { compactMap { effect in effect[case: \.flashToast]?.title } }
 }

@@ -1,10 +1,10 @@
 internal import CasePathsCore
+internal import Concurrency
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Foundation
 internal import Network
-internal import Synchronization
 internal import System
 internal import Tagged
 internal import TestSupport
@@ -26,38 +26,25 @@ private struct SocketReply<Result: Decodable>: Decodable {
 
     // --- [REQUESTS]
 
-    @Test func urlRouterParsesInjectedSchemeCommandsTargetsAndQueries() throws {
-        let router = { (text: String) throws in try WindowControlRequest(#require(URL(string: text)), scheme: "myapp-wm") }
+    private static let requests: [(String, WindowControlRequest)] = [
+        ("left-half", .execute(command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))), target: .focused)),
+        ("fill?target=cursor:120,340", .execute(command: .place(action: .fill(avoiding: [])), target: .underCursor(point: CGPoint(x: 120, y: 340)))),
+        ("move?dx=40&dy=-20&target=frontmost", .execute(command: .place(action: .move(delta: CGVector(dx: 40, dy: -20))), target: .frontmost)),
+        ("resize?edge=trailing&delta=80&pin=10", .execute(command: .place(action: .resize(edge: .right, delta: 80, pinThreshold: 10)), target: .focused)),
+        ("display?selector=2", .execute(command: .display(selector: .index(slot: 2)), target: .focused)), ("display?selector=12", .execute(command: .display(selector: .index(slot: 12)))),
+        ("space?selector=17", .execute(command: .space(selector: .index(slot: 17)))), ("tile-all?columns=3", .execute(command: .tileAll(columns: 3))),
+        ("strip-resize?mode=fill", .execute(command: .stripResize(size: .fillRemaining), target: .focused)),
+        ("execute/zone-span?start=0&end=2&target=window:42", .execute(command: .zoneSpan(start: 0, end: 2), target: .window(id: 42))),
+        ("command/stash?edge=left&target=app:com.example.Notes", .execute(command: .stash(edge: .left), target: .application(bundleID: "com.example.Notes"))),
+        ("query/windows", .query(kind: .windows)),
+        (
+            "grid?columns=3&rows=2&column=1&row=0&columnSpan=2&rowSpan=1",
+            .execute(command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 3, rows: 2, column: 1, row: 0, columnSpan: 2, rowSpan: 1))), target: .focused)
+        )
+    ]
 
-        let leftHalf = try router("myapp-wm://left-half")
-        expectNoDifference(leftHalf, .execute(command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))), target: .focused))
-
-        let fill = try router("myapp-wm://fill?target=cursor:120,340")
-        expectNoDifference(fill, .execute(command: .place(action: .fill(avoiding: [])), target: .underCursor(point: CGPoint(x: 120, y: 340))))
-
-        let moved = try router("myapp-wm://move?dx=40&dy=-20&target=frontmost")
-        expectNoDifference(moved, .execute(command: .place(action: .move(delta: CGVector(dx: 40, dy: -20))), target: .frontmost))
-
-        let resized = try router("myapp-wm://resize?edge=trailing&delta=80&pin=10")
-        expectNoDifference(resized, .execute(command: .place(action: .resize(edge: .right, delta: 80, pinThreshold: 10)), target: .focused))
-
-        let displayMove = try router("myapp-wm://display?selector=2")
-        expectNoDifference(displayMove, .execute(command: .display(selector: .index(slot: 2)), target: .focused))
-
-        let stripFill = try router("myapp-wm://strip-resize?mode=fill")
-        expectNoDifference(stripFill, .execute(command: .stripResize(size: .fillRemaining), target: .focused))
-
-        let targetedZone = try router("myapp-wm://execute/zone-span?start=0&end=2&target=window:42")
-        expectNoDifference(targetedZone, .execute(command: .zoneSpan(start: 0, end: 2), target: .window(id: 42)))
-
-        let appTarget = try router("myapp-wm://command/stash?edge=left&target=app:com.example.Notes")
-        expectNoDifference(appTarget, .execute(command: .stash(edge: .left), target: .application(bundleID: "com.example.Notes")))
-
-        let query = try router("myapp-wm://query/windows")
-        expectNoDifference(query, .query(kind: .windows))
-
-        let grid = try router("myapp-wm://grid?columns=3&rows=2&column=1&row=0&columnSpan=2&rowSpan=1")
-        expectNoDifference(grid, .execute(command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 3, rows: 2, column: 1, row: 0, columnSpan: 2, rowSpan: 1))), target: .focused))
+    @Test(arguments: Self.requests) func aLinkNamesItsCommandTargetAndValues(path: String, expected: WindowControlRequest) throws {
+        expectNoDifference(try WindowControlRequest(#require(URL(string: "myapp-wm://\(path)")), scheme: "myapp-wm"), expected)
     }
 
     @Test func urlRouterRejectsWrongSchemeAndInvalidParameters() {
@@ -82,13 +69,6 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(unknownCmd?[case: \.unknownCommand], "warp-drive")
     }
 
-    @Test(arguments: [
-        ("tile-all?columns=3", WindowCommand.tileAll(columns: 3)), ("display?selector=12", .display(selector: .index(slot: 12))), ("space?selector=17", .space(selector: .index(slot: 17)))
-    ]) func layoutCommandsKeepExplicitCountsAndSelectors(path: String, expected: WindowCommand) throws {
-        let url = try #require(URL(string: "desktop://\(path)"))
-        expectNoDifference(try WindowControlRequest(url, scheme: "desktop"), .execute(command: expected))
-    }
-
     @Test func encodedPlacementPairRoutesThroughTheCommandURL() throws {
         let command = WindowCommand.paired(
             primary: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))), opposite: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1))))
@@ -107,59 +87,69 @@ private struct SocketReply<Result: Decodable>: Decodable {
 
     // --- [CONTROLLER]
 
-    @Test func windowControllerDispatchesEffectsAndSchedulesDebouncedStashReveal() async throws {
-        let recordedFrames = Mutex<[FrameWriteRequest]>([])
-        let recordedToasts = Mutex<[String]>([])
-        let effects: @Sendable (DesktopEffect) async -> Void = { effect in
-            switch effect {
-            case .writeFrames(let requests): recordedFrames.withLock { frames in frames.append(contentsOf: requests) }
-            case .flashToast(let title, _, _): recordedToasts.withLock { titles in titles.append(title) }
-            default: ()
-            }
-        }
+    private func makeController(
+        policy: DesktopPolicy = .standard, layouts: LayoutPersistence? = nil
+    ) -> (controller: WindowController, effects: Broadcast<DesktopEffect>, pauses: AsyncStream<Call<Duration, Void>>) {
+        let effects = Broadcast<DesktopEffect>()
+        let (pauses, pause) = Call<Duration, Void>.held()
+        let state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 77, pid: 700)], policy: policy)
+        return (WindowController(initialState: state, layoutPersistence: layouts, effects: effects.yield, clock: HeldClock(pause: pause)), effects, pauses)
+    }
+
+    @Test func aPlacementReportsWhichWindowItMovedAndWhere() async throws {
+        let (controller, effects, _) = makeController()
+        let stream = effects.stream()
+        let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.gridRegion())))
+        effects.finish()
+        let (usableBounds, before) = (DesktopFixtures.primaryDisplay.usableBounds, DesktopFixtures.makeWindow(id: 77).frame)
+        expectNoDifference([summary.focusedWindowID, summary.resolvedWindowID], [77, 77])
+        expectNoDifference(summary.frames, [WindowFrameChange(windowID: 77, previous: before, requested: usableBounds, achieved: usableBounds)])
+        let written = await Array(stream).compactMap { effect in effect[case: \.writeFrames] }
+        expectNoDifference(written, [[FrameWriteRequest(windowID: 77, pid: 700, targetFrame: usableBounds, placement: WindowPlacement(.region(rect: WindowPlacement.gridRegion()), in: usableBounds))]])
+    }
+
+    @Test func aStashedWindowComesOutOnceThePointerHasRestedAtItsEdge() async throws {
         var policy = DesktopPolicy.standard
         policy.stash.hoverRevealDebounce = .milliseconds(620)
-        let initialState = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 77, pid: 700)], policy: policy)
-        let layouts = Mutex<[WorkspaceLayoutSnapshot]>([])
-        let persistence = LayoutPersistence(
-            loadAll: { layouts.withLock { $0 } }, save: { layout in layouts.withLock { items in items = items.filter { item in item.id != layout.id } + [layout] } },
-            delete: { id in layouts.withLock { items in items.removeAll { item in item.id == id } } })
-        let (pauses, pause) = Call<Duration, Void>.held()
-        let controller = WindowController(stateDirectory: nil, initialState: initialState, layoutPersistence: persistence, effects: effects, clock: HeldClock(pause: pause))
-
-        let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.gridRegion())))
-        expectNoDifference(summary.focusedWindowID, 77)
-        expectNoDifference(summary.resolvedWindowID, 77)
-        let written = recordedFrames.withLock { log in log }
-        let usableBounds = DesktopFixtures.primaryDisplay.usableBounds
-        let placement = WindowPlacement(.region(rect: WindowPlacement.gridRegion()), in: usableBounds)
-        let before = try #require(initialState.windows[77])
-        expectNoDifference(summary.frames, [WindowFrameChange(windowID: 77, previous: before.frame, requested: usableBounds, achieved: usableBounds)])
-        expectNoDifference(written, [FrameWriteRequest(windowID: 77, pid: 700, targetFrame: usableBounds, placement: placement)])
-
+        let (controller, _, pauses) = makeController(policy: policy)
         _ = await controller.dispatch(.execute(command: .stash(edge: .left)))
         let snapshots = await controller.snapshots()
         _ = await controller.dispatch(.input(.pointerMoved(location: CGPoint(x: 4, y: 200), timestamp: .milliseconds(100))))
         let scheduled = try #require(await pauses.first { _ in true })
-        expectNoDifference(scheduled.input, policy.stash.hoverRevealDebounce)
-        let beforeDelay = await controller.snapshot.stashed.first
-        expectNoDifference(beforeDelay?.id, 77)
-        expectNoDifference(beforeDelay?.isRevealed, false)
-
+        expectNoDifference(scheduled.input, .milliseconds(620))
+        let waiting = await controller.snapshot.stashed
+        expectNoDifference(waiting.map(\.isRevealed), [false])
         scheduled.answer()
-        let afterDelay = await snapshots.first { snapshot in snapshot.stashed.contains { $0.id == 77 && $0.isRevealed } }
-        expectNoDifference(afterDelay?.stashed.first?.id, 77)
+        let revealed = await snapshots.first { snapshot in snapshot.stashed.contains(where: \.isRevealed) }
+        expectNoDifference(revealed?.stashed.map(\.id), [77])
+    }
 
-        _ = await controller.dispatch(.execute(command: .workspace(action: .capture(named: "Daily"))))
-        let saved = layouts.withLock { $0 }
-        expectNoDifference(saved.map(\.name), ["Daily"])
-        #expect(recordedToasts.withLock { log in log.contains("Daily") })
+    @Test func aCapturedLayoutIsStoredAndNamedInAMessage() async throws {
+        let stored = Broadcast<WorkspaceLayoutSnapshot>()
+        let (controller, effects, _) = makeController(layouts: LayoutPersistence(loadAll: { [] }, save: { layout in stored.yield(layout) }, delete: { _ in }))
+        let (shown, saved) = (effects.stream(), stored.stream())
+        _ = try await controller.execute(.workspace(action: .capture(named: "Daily")))
+        effects.finish()
+        stored.finish()
+        let (toasts, names) = await (Array(shown).toasts, Array(saved).map(\.name))
+        expectNoDifference(toasts, ["Daily"])
+        expectNoDifference(names, ["Daily"])
+    }
 
-        let missingLayout = await #expect(throws: WindowControlError.self) { try await controller.execute(.workspace(action: .applyNamed(name: "Nonexistent"))) }
-        expectNoDifference(missingLayout?[case: \.layoutNotFound], "Nonexistent")
+    @Test func aLayoutThatDoesNotExistIsRefusedByName() async {
+        let (controller, _, _) = makeController()
+        let missing = await #expect(throws: WindowControlError.self) { try await controller.execute(.workspace(action: .applyNamed(name: "Nonexistent"))) }
+        expectNoDifference(missing?[case: \.layoutNotFound], "Nonexistent")
+    }
 
+    @Test func theControllerGivesEveryStashedWindowBackAtItsEnd() async throws {
+        let (controller, _, _) = makeController()
+        _ = await controller.dispatch(.execute(command: .stash(edge: .left)))
+        let stashed = await controller.snapshot.stashed
+        expectNoDifference(stashed.map(\.id), [77])
         try await controller.shutdown()
-        #expect(await controller.state.stash.isEmpty)
+        let remaining = await controller.snapshot.stashed
+        expectNoDifference(remaining.map(\.id), [])
     }
 
     enum Ending: CaseIterable { case expiry, shutdown }
