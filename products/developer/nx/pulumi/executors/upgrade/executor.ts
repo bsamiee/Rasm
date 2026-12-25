@@ -13,7 +13,7 @@ const Options = Schema.Struct({ dryRun: executor.dryRun }).annotate({
     description: `Moves ${PulumiProject.file} package versions and nx.metadata.pulumi asset URLs with digests to the newest GitHub release, and Terraform provider versions to the newest their registry lists, prereleases counting unless they name a commit build or predate the pinned release`,
 });
 
-const Manifest = Schema.fromJsonString(PulumiProject.Package);
+const Manifest = Schema.fromJsonString(PulumiProject.PackageJson);
 const Pins = Schema.Record(Schema.String, Schema.Struct({ url: Schema.TemplateLiteralParser(['https://github.com/', Schema.String, Schema.Literals(['/releases/download/v', '/releases/download/']), Schema.String, '/', Schema.String]) }));
 const decodeProvider = Schema.decodeUnknownResult(Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^\/]+\/)?[^\/]+\/[^\/]+$/v)), Schema.String]));
 const Discovery = Schema.Struct({ 'providers.v1': Schema.String });
@@ -29,7 +29,7 @@ const decodeReleases = Schema.decodeEffect(
 const upgrade = executor(Options, function* ({ dryRun }, { parallel, project, root }) {
     const [fs, http] = yield* Effect.all([FileSystem.FileSystem, Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk)]);
     const files = { project: posix.join(project.data.root, PulumiProject.file), manifest: posix.join(project.data.root, 'package.json') };
-    const [{ packages }, { nx }] = yield* Effect.all([NxWorkspace.decodeFile(PulumiProject.Document, files.project, { root }), NxWorkspace.decodeFile(Manifest, files.manifest, { root })]);
+    const [{ packages }, { nx }] = yield* Effect.all([NxWorkspace.decodeFile(PulumiProject.Json, files.project, { root }), NxWorkspace.decodeFile(Manifest, files.manifest, { root })]);
     const assets = yield* NxWorkspace.decode<typeof Pins, unknown>(Pins, files.manifest)(nx.metadata.pulumi.assets);
     const github = [
         ...Record.collect(packages, (name, { source, version }) => ({ file: files.project, path: ['packages', name], from: version, subject: `pulumi/pulumi-${source}`, edits: (to: string) => [['version', to] as const] })),

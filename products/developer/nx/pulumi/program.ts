@@ -3,7 +3,7 @@ import type { Effect, Record } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Program = (run: {
+type PulumiProgram = (run: {
     readonly scope: 'local' | 'cloud';
     readonly hosted: readonly string[];
     readonly app?: { readonly config: string; readonly outputs: readonly string[] };
@@ -11,4 +11,4 @@ type Program = (run: {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export type { Program };
+export type { PulumiProgram };

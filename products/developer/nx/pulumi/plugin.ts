@@ -17,7 +17,7 @@ const PACKAGES_INPUT = { json: posix.join('{projectRoot}', PulumiProject.file), 
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Manifest = Schema.fromJsonString(PulumiProject.Package.mapFields(Struct.assign({ main: Schema.optionalKey(Schema.NonEmptyString) })));
+const Manifest = Schema.fromJsonString(PulumiProject.PackageJson.mapFields(Struct.assign({ main: Schema.optionalKey(Schema.NonEmptyString) })));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ const plugin = Plugin({
             }));
         const buildNode = Effect.fnUntraced(function* (file: string, root: string) {
             const manifestFile = posix.join(root, 'package.json');
-            const [manifest, { packages }] = yield* Effect.all([NxWorkspace.decodeOptionalFile(Manifest, manifestFile, { root: workspaceRoot }), NxWorkspace.decodeFile(PulumiProject.Document, file, { root: workspaceRoot })], { concurrency: 'unbounded' });
+            const [manifest, { packages }] = yield* Effect.all([NxWorkspace.decodeOptionalFile(Manifest, manifestFile, { root: workspaceRoot }), NxWorkspace.decodeFile(PulumiProject.Json, file, { root: workspaceRoot })], { concurrency: 'unbounded' });
             return yield* Option.match(
                 Option.flatMapNullishOr(manifest, ({ main, nx }) => UndefinedOr.map(main, (stated) => ({ main: stated, ...nx.metadata.pulumi }))),
                 {

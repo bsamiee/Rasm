@@ -8,7 +8,7 @@ import { executor } from '@rasm/nx/executor';
 import type { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Cause, ConfigProvider, Effect, MutableRef, Option, Schema, Struct } from 'effect';
-import type { Program } from '#/program';
+import type { PulumiProgram } from '#/program';
 import { PulumiProject } from '#/project';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -32,8 +32,8 @@ const stack = executor(
     }).annotate({ description: 'Applies, destroys, or previews the stack a Pulumi Automation API program returns' }),
     function* ({ cwd, scope, hosted, app, operation, exclude, dryRun }, { root, project }) {
         const workDir = resolve(root, cwd);
-        const { name: pulumiProject } = yield* NxWorkspace.decodeFile(PulumiProject.Document, posix.join(cwd, PulumiProject.file), { root });
-        const program = yield* Effect.tryPromise({ try: (): Promise<{ readonly program?: Program }> => import(pathToFileURL(createRequire(import.meta.url).resolve(workDir)).href), catch: (cause) => new Cause.UnknownError(cause, `The main module of ${cwd} does not load`) }).pipe(
+        const { name: pulumiProject } = yield* NxWorkspace.decodeFile(PulumiProject.Json, posix.join(cwd, PulumiProject.file), { root });
+        const program = yield* Effect.tryPromise({ try: (): Promise<{ readonly program?: PulumiProgram }> => import(pathToFileURL(createRequire(import.meta.url).resolve(workDir)).href), catch: (cause) => new Cause.UnknownError(cause, `The main module of ${cwd} does not load`) }).pipe(
             Effect.flatMap((loaded) => Effect.fromOption(Option.fromUndefinedOr(loaded.program), () => new Cause.NoSuchElementError(`The main module of ${cwd} exports no program`))),
         );
         const { name, organization, env, resources } = yield* program({

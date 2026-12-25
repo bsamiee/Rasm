@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { workspaceRoot } from '@nx/devkit';
-import type { Program } from '@rasm/nx-pulumi/program';
+import type { PulumiProgram } from '@rasm/nx-pulumi/program';
 import { runProcess } from '@rasm/process/run';
 import { Config, Effect, FileSystem, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -62,7 +62,7 @@ const program = Effect.fnUntraced(function* ({ scope, hosted, app }) {
             return { ...stack, organization, env: { ...env, ...Record.getSomes({ DOPPLER_TOKEN: Record.get(secrets, 'DOPPLER_IAC_TOKEN') }) } };
         }),
     }[scope];
-}) satisfies Program;
+}) satisfies PulumiProgram;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
