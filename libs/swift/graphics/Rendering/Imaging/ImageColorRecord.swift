@@ -181,8 +181,7 @@ extension PictureGrain {
     public init(_ stock: FilmStockCode, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: GridOrigin = .init(), seed: UInt32 = 0, frame: UInt32 = 0) {
         self.init(
             scan: .init(),
-            grain: .init(
-                format: .init(pixel: pixelMicrometers, stage: .camera), origin: origin, seed: .init(seed: Int32(bitPattern: seed), period: frame, stream: Self.self), amount: .init(amount)),
+            grain: .init(format: .init(pixel: pixelMicrometers, stage: .camera), origin: origin, seed: .init(seed: Int32(bitPattern: seed), period: frame, stream: Self.self), amount: .init(amount)),
             stock: stock, chroma: chroma)
     }
 }
@@ -201,7 +200,8 @@ extension PictureDamage {
 }
 
 extension FlickerStops {
-    public static let standard = Self(depth: 0.03, position: 0, octaves: .init(detail: 1, roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0), seed: .init(seed: 0, period: 0, stream: Self.self))
+    public static let standard = Self(
+        depth: 0.03, position: 0, octaves: .init(detail: 1, roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0), seed: .init(seed: 0, period: 0, stream: Self.self))
 }
 
 // --- [LIGHT] ---------------------------------------------------------------------------

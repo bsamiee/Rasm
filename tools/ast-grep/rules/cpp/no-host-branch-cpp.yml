@@ -1,0 +1,11 @@
+id: no-host-branch-cpp
+language: cpp
+severity: error
+files: ['**/*.{cc,cpp,cppm,cxx,hh,hpp,hxx,ixx,mm}']
+rule:
+    any:
+        - kind: if_statement
+          regex: '^if\s+constexpr\b'
+        - kind: conditional_expression
+          has: { regex: '^(?:void(?:\(\)|\{\})|\(void\)[\t ]*0|static_cast<void>\(0\))$' }
+message: 'Host code branches to an effect or on a type, decode the test to the `std::optional` its effect reads and run it with `for_each`, insert a value counted zero or one times, or write one overload per concept. Metal keeps both forms, as a kernel holds no optional and a lane without the test owns no memory to write'

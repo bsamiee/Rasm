@@ -51,7 +51,8 @@ static inline auto particle_placement(const float2 draw, const shader_particle_e
     return shape == shader_particle_emitter_box ? 2.0F * draw - 1.0F : reach * bearing(math_tau * draw.x);
 }
 
-static inline auto particle_flocking(const float4 motion, const device float4* const neighbors, const device uint* const offsets, const constant shader_particle_flock& flock, const uint draw) -> float2 {
+static inline auto particle_flocking(const float4 motion, const device float4* const neighbors, const device uint* const offsets, const constant shader_particle_flock& flock, const uint draw)
+    -> float2 {
     const Neighbor_cells cells{{.reach = flock.cell_size, .cells = {flock.grid.x, flock.grid.y, 1U}}};
     const auto pull = [&](const float4 other) {
         const float2 delta = other.xy - motion.xy;
@@ -60,7 +61,8 @@ static inline auto particle_flocking(const float4 motion, const device float4* c
                    ? float4(flock.alignment * (other.zw - motion.zw) + (flock.cohesion - flock.separation / metal::max(squared, flock.softening)) * delta, 1.0F, 0.0F)
                    : float4(0.0F);
     };
-    const float4 total = cells.around(offsets, float3(motion.xy, 0.0F), draw, float4(0.0F), [&](const uint index, const float share, const float4 sum) { return sum + share * pull(neighbors[index]); });
+    const float4 total =
+        cells.around(offsets, float3(motion.xy, 0.0F), draw, float4(0.0F), [&](const uint index, const float share, const float4 sum) { return sum + share * pull(neighbors[index]); });
     return total.xy / metal::max(total.z, 1.0F);
 }
 
@@ -143,7 +145,9 @@ static inline auto particle_coverage(const float distance, const float softness)
         const float step = metal::min(dt, state.life * span);
         const float2 radial = before.xy - system.center;
         const float2 curl = is_function_constant_defined(particle_curls) && particle_curls ? system.curl_strength * particle_curl(before.xy, system.curl_scale, system.seed) : float2(0.0F);
-        const float2 company = is_function_constant_defined(particle_flocks) && particle_flocks ? particle_flocking(before, neighbors, offsets, flock, pcg(uint3(id, state.number, as_type<uint>(state.life))).x) : float2(0.0F);
+        const float2 company = is_function_constant_defined(particle_flocks) && particle_flocks
+                                   ? particle_flocking(before, neighbors, offsets, flock, pcg(uint3(id, state.number, as_type<uint>(state.life))).x)
+                                   : float2(0.0F);
         const float2 drawn = system.swirl * float2(-radial.y, radial.x) - radial * (system.pull / (metal::length_squared(radial) + system.core * system.core));
         const float2 velocity = (before.zw + (flight.gravity + curl + company + drawn) * step) * metal::exp(-flight.drag * step);
         return shader_particle_state{float4(before.xy + 0.5F * (before.zw + velocity) * step, velocity), state.life - dt / span, state.size, state.number, state.strain};
@@ -202,9 +206,7 @@ static inline auto particle_coverage(const float distance, const float softness)
 
 [[fragment]] auto particle_disc(const Particle_vertex_out in [[stage_in]]) -> half4 { return in.color * particle_coverage(metal::fast::length(in.local), in.softness); }
 
-[[fragment]] auto particle_paper(const Particle_vertex_out in [[stage_in]]) -> half4 {
-    return in.color * particle_coverage(metal::max(metal::abs(in.local.x), metal::abs(in.local.y)), in.softness);
-}
+[[fragment]] auto particle_paper(const Particle_vertex_out in [[stage_in]]) -> half4 { return in.color * particle_coverage(metal::max(metal::abs(in.local.x), metal::abs(in.local.y)), in.softness); }
 
 [[fragment]] auto particle_picture(const Particle_vertex_out in [[stage_in]], const metal::texture2d_array<half> pictures [[texture(0)]], const constant uint& tinted [[buffer(0)]]) -> half4 {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear, metal::mip_filter::linear);

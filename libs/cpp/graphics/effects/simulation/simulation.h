@@ -3,10 +3,14 @@
 #include <stddef.h>
 
 #include "../../scheduling/pace.h"
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+#include "../../shading/transport.h"
 #include "../environment/fire.h"
 #include "../environment/volumes.h"
 #include "atmosphere.h"
 #include "combustion.h"
+#include "domain.h"
 #include "fluids.h"
 #include "neighbor_grid.h"
 #include "ocean.h"
@@ -14,10 +18,6 @@
 #include "picture.h"
 #include "potential.h"
 #include "waves.h"
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
-#include "../../shading/transport.h"
-#include "domain.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -166,7 +166,15 @@ typedef struct simulation_potential {
 
 [[gnu::nothrow]] uint64_t simulation_library_interface_digest();
 
-[[gnu::nothrow]] MEANING("Makes the one queue all work runs on. Work a caller gave other queues on a texture or buffer has ended before a call takes it, and has not begun before the call returns") simulation_status simulation_library_open(uint64_t interface_digest, void* device, const scheduling_pace* pace, const simulation_shaders* shaders, size_t count, simulation_library* _Nullable* _Nonnull library, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING(
+    "Makes the one queue all work runs on. Work a caller gave other queues on a texture or buffer has ended before a call takes it, and has not begun before the call returns") simulation_status
+    simulation_library_open(uint64_t interface_digest,
+        void* device,
+        const scheduling_pace* pace,
+        const simulation_shaders* shaders,
+        size_t count,
+        simulation_library* _Nullable* _Nonnull library,
+        const simulation_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] simulation_usage simulation_library_usage_read(const simulation_library* library);
 
@@ -174,31 +182,44 @@ typedef struct simulation_potential {
 
 // --- [FLUIDS]
 
-[[gnu::nothrow]] simulation_status simulation_fluid_create(simulation_library* library, const simulation_domain* domain, const simulation_resolution* resolution, const simulation_scene* scene, simulation_fluid* _Nullable* _Nonnull fluid, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] simulation_status simulation_fluid_create(simulation_library* library,
+    const simulation_domain* domain,
+    const simulation_resolution* resolution,
+    const simulation_scene* scene,
+    simulation_fluid* _Nullable* _Nonnull fluid,
+    const simulation_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Holds from the time the fluid stands at. Earlier times keep the scenes they ran with") simulation_status simulation_fluid_change(simulation_fluid* fluid, const simulation_scene* scene, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Holds from the time the fluid stands at. Earlier times keep the scenes they ran with") simulation_status
+    simulation_fluid_change(simulation_fluid* fluid, const simulation_scene* scene, const simulation_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Reaches the frame nearest to a time, earlier or later") simulation_status simulation_fluid_advance(simulation_fluid* fluid, double time, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Reaches the frame nearest to a time, earlier or later") simulation_status
+    simulation_fluid_advance(simulation_fluid* fluid, double time, const simulation_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] double simulation_fluid_time_read(const simulation_fluid* fluid);
 
-[[gnu::nothrow]] MEANING("Volume texture that holds until the next call on the fluid, null before the first state and for openness where nothing stands") void* _Nullable simulation_fluid_field_read(const simulation_fluid* fluid, simulation_field field);
+[[gnu::nothrow]] MEANING("Volume texture that holds until the next call on the fluid, null before the first state and for openness where nothing stands") void* _Nullable simulation_fluid_field_read(
+    const simulation_fluid* fluid, simulation_field field);
 
 [[gnu::nothrow]] void simulation_fluid_destroy(simulation_fluid* _Nullable fluid);
 
 // --- [PICTURE]
 
-[[gnu::nothrow]] MEANING("Draws a fluid, its fire and grains in one picture, any of them left out") simulation_status simulation_draw(simulation_library* library, const simulation_drawing* drawing, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Draws a fluid, its fire and grains in one picture, any of them left out") simulation_status
+    simulation_draw(simulation_library* library, const simulation_drawing* drawing, const simulation_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Draws the sky, its clouds, the air before a scene and a panorama that lights materials, each where a picture is given") simulation_status simulation_atmosphere_draw(simulation_library* library, const simulation_atmosphere* atmosphere, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Draws the sky, its clouds, the air before a scene and a panorama that lights materials, each where a picture is given") simulation_status
+    simulation_atmosphere_draw(simulation_library* library, const simulation_atmosphere* atmosphere, const simulation_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Draws fog or smoke lit by lamps, the sun and the sky, with shafts cut by a scene") simulation_status simulation_fog_draw(simulation_library* library, const simulation_fog* fog, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Draws fog or smoke lit by lamps, the sun and the sky, with shafts cut by a scene") simulation_status
+    simulation_fog_draw(simulation_library* library, const simulation_fog* fog, const simulation_error* _Nullable* _Nullable error);
 
 // --- [PARTICLES]
 
-[[gnu::nothrow]] simulation_status simulation_particles_create(simulation_library* library, uint32_t capacity, simulation_particles* _Nullable* _Nonnull particles, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] simulation_status simulation_particles_create(
+    simulation_library* library, uint32_t capacity, simulation_particles* _Nullable* _Nonnull particles, const simulation_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] simulation_status simulation_particles_advance(simulation_particles* particles, const particle_step* step, const fluid_source* source, float births, const simulation_fluid* _Nullable air, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] simulation_status simulation_particles_advance(
+    simulation_particles* particles, const particle_step* step, const fluid_source* source, float births, const simulation_fluid* _Nullable air, const simulation_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void* simulation_particles_buffer_read(const simulation_particles* particles);
 
@@ -210,9 +231,16 @@ typedef struct simulation_potential {
 
 // --- [WAVES]
 
-[[gnu::nothrow]] simulation_status simulation_waves_create(simulation_library* library, const simulation_domain* domain, float cell, simulation_waves* _Nullable* _Nonnull waves, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] simulation_status simulation_waves_create(
+    simulation_library* library, const simulation_domain* domain, float cell, simulation_waves* _Nullable* _Nonnull waves, const simulation_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] simulation_status simulation_waves_advance(simulation_waves* waves, const wave_step* step, void* _Nullable forcing, void* _Nullable depth, const fluid_obstacle* _Nullable obstacles, size_t obstacle_count, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] simulation_status simulation_waves_advance(simulation_waves* waves,
+    const wave_step* step,
+    void* _Nullable forcing,
+    void* _Nullable depth,
+    const fluid_obstacle* _Nullable obstacles,
+    size_t obstacle_count,
+    const simulation_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void* simulation_waves_surface_read(const simulation_waves* waves);
 
@@ -222,9 +250,11 @@ typedef struct simulation_potential {
 
 // --- [OCEAN]
 
-[[gnu::nothrow]] simulation_status simulation_ocean_create(simulation_library* library, const ocean_sea* sea, uint32_t side, simulation_ocean* _Nullable* _Nonnull ocean, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] simulation_status simulation_ocean_create(
+    simulation_library* library, const ocean_sea* sea, uint32_t side, simulation_ocean* _Nullable* _Nonnull ocean, const simulation_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] simulation_status simulation_ocean_advance(simulation_ocean* ocean, double time, float choppiness, const simulation_foam* _Nullable foam, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] simulation_status simulation_ocean_advance(
+    simulation_ocean* ocean, double time, float choppiness, const simulation_foam* _Nullable foam, const simulation_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Array texture of ocean_maps layers that repeats over each band. The kernel render_ocean draws it") void* simulation_ocean_waves_read(const simulation_ocean* ocean);
 
@@ -236,13 +266,15 @@ typedef struct simulation_potential {
 
 // --- [POTENTIAL]
 
-[[gnu::nothrow]] MEANING("Solves for the smoothest picture of a stated curvature: domes under a mask, height from slopes, seamless fills, tone from gradients") simulation_status simulation_potential_solve(simulation_library* library, const simulation_potential* potential, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Solves for the smoothest picture of a stated curvature: domes under a mask, height from slopes, seamless fills, tone from gradients") simulation_status
+    simulation_potential_solve(simulation_library* library, const simulation_potential* potential, const simulation_error* _Nullable* _Nullable error);
 
 // --- [NEIGHBORS]
 
 [[gnu::nothrow]] MEANING("Bytes the offsets take, 0 for a grid no index can hold") size_t simulation_neighbors_size_read(const neighbor_grid* grid);
 
-[[gnu::nothrow]] simulation_status simulation_neighbors_index(simulation_library* library, void* points, uint32_t count, const neighbor_grid* grid, void* offsets, void* ordered, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] simulation_status simulation_neighbors_index(
+    simulation_library* library, void* points, uint32_t count, const neighbor_grid* grid, void* offsets, void* ordered, const simulation_error* _Nullable* _Nullable error);
 
 #pragma clang assume_nonnull end
 

@@ -7,7 +7,7 @@ namespace {
 
 using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
-using graphics::scheduling::Outcome;
+using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::Schedule;
@@ -46,7 +46,7 @@ struct Smoke {
 
 auto image(void* _Nullable held) -> id<MTLTexture> _Nullable { return borrowed<id<MTLTexture>>(held); }
 
-auto tabulated(const simulation_library& library, Schedule& schedule, const fire_medium& medium) -> Outcome<id<MTLTexture>> {
+auto tabulated(const simulation_library& library, Schedule& schedule, const fire_medium& medium) -> std::expected<id<MTLTexture>, Failure> {
     const MTLSize cells{.width = fire_spectrum_temperatures, .height = fire_rows, .depth = 1U};
     const auto made = [&] {
         return texture(library.device(), Shape{.format = MTLPixelFormatRGBA32Float, .extent = cells}).and_then([&](id<MTLTexture> rows) {
@@ -56,10 +56,10 @@ auto tabulated(const simulation_library& library, Schedule& schedule, const fire
             });
         });
     };
-    return library.spectrum->table != nil && bytes(library.spectrum->medium) == bytes(medium) ? Outcome<id<MTLTexture>>{library.spectrum->table} : made();
+    return library.spectrum->table != nil && bytes(library.spectrum->medium) == bytes(medium) ? std::expected<id<MTLTexture>, Failure>{library.spectrum->table} : made();
 }
 
-auto smoked(Schedule& schedule, const simulation_fluid& fluid, const fire_layer& layer, std::uint32_t light_cells, const Images& images, id<MTLTexture> rows) -> Outcome<Smoke> {
+auto smoked(Schedule& schedule, const simulation_fluid& fluid, const fire_layer& layer, std::uint32_t light_cells, const Images& images, id<MTLTexture> rows) -> std::expected<Smoke, Failure> {
     const auto fine = extent(fluid.quantity);
     const auto block = std::bit_ceil(std::max(longest_of(fine) / light_cells, 1UZ));
     const auto coarse = each_axis(fine, [&](std::size_t length) { return length / std::gcd(length, block); });
@@ -79,12 +79,12 @@ auto smoked(Schedule& schedule, const simulation_fluid& fluid, const fire_layer&
             pass("fire_illumination", coarse, {fluence, depths, blocks, quantity, hot, rows}, shadows, MTLSize{.width = 4U, .height = 4U, .depth = 2U}),
             pass("fire_volume", extent(images.radiance), {images.radiance, images.transmission, images.depth, quantity, hot, rows, fluence, depths}, layer.march.samples)
         };
-        images.deflection != nil ? passes.push_back(pass("fire_haze", extent(images.deflection), {images.deflection, nil, images.depth, quantity}, layer.march.samples)) : void();
+        passes.insert(passes.end(), images.deflection != nil ? 1U : 0U, pass("fire_haze", extent(images.deflection), {images.deflection, nil, images.depth, quantity}, layer.march.samples));
         return schedule.run(passes).transform([&] { return Smoke{.quantity = quantity, .reaction = hot, .fluence = fluence, .depths = depths}; });
     });
 }
 
-auto drawn(const simulation_library& library, const simulation_drawing& drawing, const Images& images) -> Outcome<> {
+auto drawn(const simulation_library& library, const simulation_drawing& drawing, const Images& images) -> std::expected<void, Failure> {
     const auto* const fluid = drawing.fluid;
     const auto* const particles = drawing.particles;
     const auto& lens = drawing.layer.view.camera.lens;
@@ -95,7 +95,7 @@ auto drawn(const simulation_library& library, const simulation_drawing& drawing,
     layer.domain = fluid != nullptr ? fluid->domain : layer.domain;
     auto held = images;
     const auto scratch = [&](id<MTLTexture> _Nullable __strong& slot, bool wanted, MTLPixelFormat format) {
-        return wanted && slot == nil ? texture(device, Shape{.format = format, .extent = picture}).transform([&](id<MTLTexture> made) { slot = made; }) : Outcome<>{};
+        return wanted && slot == nil ? texture(device, Shape{.format = format, .extent = picture}).transform([&](id<MTLTexture> made) { slot = made; }) : std::expected<void, Failure>{};
     };
     const auto shown = [&](Schedule& schedule, const Smoke& smoke, id<MTLTexture> rows, id<MTLBuffer> marks) {
         const auto splat = [&] {
@@ -123,7 +123,7 @@ auto drawn(const simulation_library& library, const simulation_drawing& drawing,
             .textures = {images.target, images.background, held.radiance, held.transmission, held.deflection},
             .arguments = {{.slot = 0U, .value = Range{.buffer = marks}}, {.slot = 1U, .value = bytes(layers)}}
         };
-        return (grains > 0U ? splat() : Outcome<>{}).and_then([&] { return images.target != nil ? schedule.run(compose) : Outcome<>{}; });
+        return (grains > 0U ? splat() : std::expected<void, Failure>{}).and_then([&] { return images.target != nil ? schedule.run(compose) : std::expected<void, Failure>{}; });
     };
     return scratch(held.radiance, fluid != nullptr, MTLPixelFormatRGBA32Float)
         .and_then([&] { return scratch(held.transmission, fluid != nullptr, MTLPixelFormatRGBA16Float); })
@@ -133,7 +133,7 @@ auto drawn(const simulation_library& library, const simulation_drawing& drawing,
             auto schedule = library.schedule();
             return tabulated(library, schedule, layer.medium)
                 .and_then([&](id<MTLTexture> rows) {
-                    return (fluid != nullptr ? smoked(schedule, *fluid, layer, drawing.light_cells, held, rows) : Outcome<Smoke>{Smoke{}}).and_then([&](const Smoke& smoke) {
+                    return (fluid != nullptr ? smoked(schedule, *fluid, layer, drawing.light_cells, held, rows) : std::expected<Smoke, Failure>{Smoke{}}).and_then([&](const Smoke& smoke) {
                         return shown(schedule, smoke, rows, marks);
                     });
                 })

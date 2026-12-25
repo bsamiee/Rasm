@@ -237,7 +237,7 @@ struct Texture_filter {
 
 template <metal_sampling_code Kernel>
 struct Sampling_kernel {
-    static constexpr constant int lanes = Kernel == metal_sampling_code_nearest ? 1 : Kernel == metal_sampling_code_linear ? 2 : 4;
+    static constexpr constant int lanes = Kernel == metal_sampling_code_nearest ? 1 : Kernel != metal_sampling_code_linear ? 4 : 2;
     static constexpr constant uint blocks = Kernel == metal_sampling_code_lanczos ? uint(metal_sampling_limit_reach) / 2U : 1U;
     int radius;
 
@@ -246,7 +246,8 @@ struct Sampling_kernel {
         float4 weights;
     };
 
-    explicit Sampling_kernel(const int reach) : radius(Kernel == metal_sampling_code_lanczos ? metal::clamp(reach, 1, int(metal_sampling_limit_reach)) : int(Kernel)) {}
+    explicit Sampling_kernel(const int reach)
+        : radius(Kernel == metal_sampling_code_lanczos ? metal::clamp(reach, 1, int(metal_sampling_limit_reach)) : int(Kernel)) {}
 
     auto weights(const float share, const int4 offset) const -> float4 {
 #pragma METAL fp math_mode(safe)
@@ -290,7 +291,9 @@ struct Sampling_kernel {
             const Taps across = taps(filter.across, point.x, size.x, index % side);
             const Taps down = taps(filter.down, point.y, size.y, index / side);
             const auto row = [&](const int y) { return weighted(across.weights, [&](const int tap) { return fetched(texture, int2(across.texels[tap], y), map); }); };
-            return held + metal::float2x4(weighted(down.weights, [&](const int tap) { return row(down.texels[tap]); }), float4(metal::dot(across.weights, float4(1.0F)) * metal::dot(down.weights, float4(1.0F))));
+            return held
+                   + metal::float2x4(
+                       weighted(down.weights, [&](const int tap) { return row(down.texels[tap]); }), float4(metal::dot(across.weights, float4(1.0F)) * metal::dot(down.weights, float4(1.0F))));
         });
         return safe_div(sum[0], sum[1]);
     }
@@ -324,21 +327,18 @@ static inline auto ramp_sample(const Texture table, const uint first, const uint
 
 template <typename Read>
 [[gnu::always_inline]] static inline auto tetrahedral(const float3 share, const Read corner) {
-    using Value = decltype(corner(uint3(0U)));
     const float3 rank = float3(share.yzx < share) + float3(share.zxy <= share);
     const float most = metal::max3(share.x, share.y, share.z);
     const float least = metal::min3(share.x, share.y, share.z);
     const float middle = share.x + share.y + share.z - most - least;
-    const auto weighted = [&](const float weight, const uint3 at) { return weight > 0.0F ? weight * corner(at) : Value(0.0F); };
+    const auto weighted = [&](const float weight, const uint3 at) { return weight > 0.0F ? weight * corner(at) : decltype(corner(uint3(0U)))(0.0F); };
     return weighted(1.0F - most, uint3(0U)) + weighted(most - middle, uint3(rank > 1.5F)) + weighted(middle - least, uint3(rank > 0.5F)) + weighted(least, uint3(1U));
 }
 
 template <uint Most, typename Radius>
 [[gnu::always_inline]] static inline auto disc_taps(const Steps<Most> steps, const Radius radius) {
     return [=](const auto start, const auto next) __attribute__((always_inline)) {
-        return fold(steps, start, [&](const uint tap, const auto held) {
-            return next(radius((float(tap) + 0.5F) / float(steps.count)) * bearing(math_golden_angle * float(tap)), held);
-        });
+        return fold(steps, start, [&](const uint tap, const auto held) { return next(radius((float(tap) + 0.5F) / float(steps.count)) * bearing(math_golden_angle * float(tap)), held); });
     };
 }
 #endif

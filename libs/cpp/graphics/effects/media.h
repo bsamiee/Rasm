@@ -6,9 +6,9 @@
 #include <stdint.h>
 #endif
 
+#include "../imaging/media/displays.h"
 #include "../imaging/media/tubes.h"
 #include "../imaging/media/video_signals.h"
-#include "../imaging/media/displays.h"
 #include "../imaging/procedural/cells.h"
 #include "../shading/parameter.h"
 #include "../shading/primitives.h"

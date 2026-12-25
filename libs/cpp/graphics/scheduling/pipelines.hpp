@@ -1,22 +1,23 @@
 #pragma once
 
+#include <Metal/MTLDataType.h>
+#include <objc/objc.h>
+
 #include <bitset>
 #include <compare>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "graphics/scheduling/outcome.hpp"
-#include <Metal/MTLDataType.h>
-#include <cstddef>
-#include <cstdint>
-#include <objc/objc.h>
-#include <string>
-#include <utility>
 
 #pragma clang assume_nonnull begin
 
@@ -60,27 +61,27 @@ struct Pipeline {
 
 class Pipelines {
 public:
-    static auto open(id<MTLDevice> device, std::filesystem::path archives = {}, std::optional<std::uint64_t> layout = {}) -> Outcome<std::unique_ptr<Pipelines>>;
+    static auto open(id<MTLDevice> device, std::filesystem::path archives = {}, std::optional<std::uint64_t> layout = {}) -> std::expected<std::unique_ptr<Pipelines>, Failure>;
 
     auto device() const -> id<MTLDevice> { return compiler_.device; }
 
     auto compiler() const -> id<MTL4Compiler> { return compiler_; }
 
-    auto add(id<MTLLibrary> library) -> Outcome<>;
-    auto add(NSURL* location) -> Outcome<>;
-    auto add(std::span<const std::byte> library) -> Outcome<>;
+    auto add(id<MTLLibrary> library) -> std::expected<void, Failure>;
+    auto add(NSURL* location) -> std::expected<void, Failure>;
+    auto add(std::span<const std::byte> library) -> std::expected<void, Failure>;
     auto library(const std::string& name) const -> id<MTLLibrary> _Nullable;
     auto known(const Kernel& kernel) -> std::optional<Pipeline&>;
-    auto find(const Kernel& kernel) -> Outcome<Pipeline*>;
-    auto prepare(std::span<const Kernel> kernels) -> Outcome<>;
-    auto save() -> Outcome<>;
+    auto find(const Kernel& kernel) -> std::expected<Pipeline*, Failure>;
+    auto prepare(std::span<const Kernel> kernels) -> std::expected<void, Failure>;
+    auto save() -> std::expected<void, Failure>;
 
 private:
     Pipelines(id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<id<MTL4Archive>> archives, std::optional<std::uint64_t> layout)
         : compiler_{compiler}, folder_{std::move(folder)}, archives_{std::move(archives)}, layout_{layout} {}
 
-    auto function(const std::string& name, std::span<const Constant> constants = {}) const -> Outcome<MTL4FunctionDescriptor*>;
-    auto described(const Kernel& kernel) const -> Outcome<MTL4ComputePipelineDescriptor*>;
+    auto function(const std::string& name, std::span<const Constant> constants = {}) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
+    auto described(const Kernel& kernel) const -> std::expected<MTL4ComputePipelineDescriptor*, Failure>;
 
     id<MTL4Compiler> compiler_;
     std::filesystem::path folder_;

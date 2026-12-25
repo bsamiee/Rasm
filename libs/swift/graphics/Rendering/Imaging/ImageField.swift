@@ -127,8 +127,8 @@ public struct ImageDistanceProgram: Sendable {
     }
 
     public func copies(
-        _ elements: ScatterParameters, colors: ImageColorTable, style: ShapeLayer, radius: Float, into target: any MTLTexture, turn: Float = 0, sizeSpread: Float = 0, thinness: Float = 0.04, density: (any MTLTexture)? = nil,
-        size: (any MTLTexture)? = nil, gain: (any MTLTexture)? = nil
+        _ elements: ScatterParameters, colors: ImageColorTable, style: ShapeLayer, radius: Float, into target: any MTLTexture, turn: Float = 0, sizeSpread: Float = 0, thinness: Float = 0.04,
+        density: (any MTLTexture)? = nil, size: (any MTLTexture)? = nil, gain: (any MTLTexture)? = nil
     ) throws(RenderingError) -> [Pass] {
         let reads = [density, size, gain].compactMap(\.self)
         try ImageGPU.requireDisjoint(reads, from: target)
@@ -198,19 +198,13 @@ extension TiledNoiseParameters: ImageKernel {
 }
 
 extension CloudLayer {
-    public func passes(
-        coloring colors: ImageColorTable, glow: ImageColorTable? = nil, cover: (any MTLTexture)? = nil, into target: any MTLTexture
-    ) throws(RenderingError) -> [Pass] {
+    public func passes(coloring colors: ImageColorTable, glow: ImageColorTable? = nil, cover: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let sources = [noise.scaleX, noise.scaleY] + (bendReach == 0 ? [] : [bend.scaleX, bend.scaleY])
         let absorption = [extinction.x, extinction.y, extinction.z]
         try RenderingError.require(
-            colors.texture.height == 1 && glow?.texture.height ?? 1 == 1 && sources.allSatisfy { $0.isFinite && $0 > 0 } && absorption.allSatisfy(\.isFinite) && bendReach.isFinite
-                && contrast.isFinite && contrast >= 0 && (0...1).contains(absorbed) && shadow.isFinite && bank.isFinite && bank >= 0 && self.cover.value.isFinite && self.cover.least.isFinite,
-            .parameters)
-        return [
-            try ImageGPU.pass(
-                self, function: "cloud_picture", into: target, attaching: [(\.colors, colors.texture), (\.glow, glow?.texture), (\.cover.coverage, cover)])
-        ]
+            colors.texture.height == 1 && glow?.texture.height ?? 1 == 1 && sources.allSatisfy { $0.isFinite && $0 > 0 } && absorption.allSatisfy(\.isFinite) && bendReach.isFinite && contrast.isFinite
+                && contrast >= 0 && (0...1).contains(absorbed) && shadow.isFinite && bank.isFinite && bank >= 0 && self.cover.value.isFinite && self.cover.least.isFinite, .parameters)
+        return [try ImageGPU.pass(self, function: "cloud_picture", into: target, attaching: [(\.colors, colors.texture), (\.glow, glow?.texture), (\.cover.coverage, cover)])]
     }
 }
 
@@ -223,9 +217,7 @@ extension FlameParameters: ImageKernel {
         try RenderingError.require([width, height, stretch, sheet, soot, cooling].allSatisfy { $0.isFinite && $0 >= 0 } && width > 0 && height > 0, .parameters)
     }
 
-    public func passes(glow: ImageColorTable, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [try ImageGPU.pass(self, into: target, attaching: [(\.glow, glow.texture)])]
-    }
+    public func passes(glow: ImageColorTable, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, attaching: [(\.glow, glow.texture)])] }
 }
 
 extension EmberParameters: ImageKernel {
@@ -233,13 +225,12 @@ extension EmberParameters: ImageKernel {
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(
-            sparks.spacing.isFinite && sparks.spacing > 0 && (1...32).contains(sparks.levels) && [width, height, streak, halo, haloReach, reflected].allSatisfy { $0.isFinite && $0 >= 0 },
-            .parameters)
+            sparks.spacing.isFinite && sparks.spacing > 0 && (1...32).contains(sparks.levels) && [width, height, streak, halo, haloReach, reflected].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
     }
 
-    public func passes(
-        glow: ImageColorTable, attaching coverage: [(WritableKeyPath<Self, TextureTableHandle>, (any MTLTexture)?)] = [], into target: any MTLTexture
-    ) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, attaching: [(\.glow, glow.texture)] + coverage)] }
+    public func passes(glow: ImageColorTable, attaching coverage: [(WritableKeyPath<Self, TextureTableHandle>, (any MTLTexture)?)] = [], into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        [try ImageGPU.pass(self, into: target, attaching: [(\.glow, glow.texture)] + coverage)]
+    }
 }
 
 extension ColorFieldLayer: ImageKernel {

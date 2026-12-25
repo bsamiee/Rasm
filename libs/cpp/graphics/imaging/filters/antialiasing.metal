@@ -7,9 +7,8 @@ constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::cl
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void antialias_signal(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    constant Antialias& settings [[buffer(0)]]) {
+[[kernel]] void antialias_signal(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Antialias& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     output.write(float4(edge_signal(source.read(pixel), settings), 0.0F, 1.0F), pixel);
 }

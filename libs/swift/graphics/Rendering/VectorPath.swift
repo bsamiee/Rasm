@@ -133,8 +133,8 @@ public struct VectorPath: Equatable, Sendable {
     public let clips: [VectorClip]
 
     public init(
-        segments: [VectorSegment], fillColor: SIMD4<Float>, strokeColor: SIMD4<Float> = .zero, strokeWidth: Float = 0, strokeWidthUnit: VectorLengthUnit = .pixels, strokeStyle: VectorStrokeStyle = .standard,
-        fillRule: VectorFillRule = .nonZero, blendMode: ShaderBlendMode = .normal, clips: [VectorClip] = []
+        segments: [VectorSegment], fillColor: SIMD4<Float>, strokeColor: SIMD4<Float> = .zero, strokeWidth: Float = 0, strokeWidthUnit: VectorLengthUnit = .pixels,
+        strokeStyle: VectorStrokeStyle = .standard, fillRule: VectorFillRule = .nonZero, blendMode: ShaderBlendMode = .normal, clips: [VectorClip] = []
     ) {
         self.segments = segments
         self.fillColor = fillColor

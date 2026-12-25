@@ -1,7 +1,7 @@
-#include "graphics/materials/program.h"
 #include "graphics/materials/layouts/joints.h"
 #include "graphics/materials/layouts/unit_finish.h"
 #include "graphics/materials/layouts/units.h"
+#include "graphics/materials/program.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

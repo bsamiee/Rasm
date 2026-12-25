@@ -38,9 +38,7 @@ constexpr metal::sampler curve_row(metal::coord::pixel, metal::filter::linear, m
         });
     });
     const float total = float(cumulative[equalization_bins - 1U]);
-    const auto clipped = [&](const uint bin) {
-        return metal::min(float(metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed)), settings.limit * total / float(equalization_bins));
-    };
+    const auto clipped = [&](const uint bin) { return metal::min(float(metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed)), settings.limit * total / float(equalization_bins)); };
     each(Steps<1U>(uint(wave == 0U)), [&](const uint) {
         const float spread = (total - simd_scan<equalization_bins>(equalization_bins, clipped, [](const uint, const float) {})) / float(equalization_bins);
         const auto share = [&](const uint bin) { return clipped(bin) + spread; };

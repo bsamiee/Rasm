@@ -97,7 +97,7 @@ extension NoiseMaskParameters: ImageKernel {
     public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let (texels, most) = (target.width * target.height, Int(NoiseMaskLimit.texels.rawValue))
         try RenderingError.require(texels <= most, .capacity(texels, limit: most))
-        try RenderingError.require(frames > 0 && target.height % Int(max(frames, 1)) == 0 && spread.isFinite && spread > 0 && persistence.isFinite && persistence > 0, .parameters)
+        try RenderingError.require(frames > 0 && target.height.isMultiple(of: Int(max(frames, 1))) && spread.isFinite && spread > 0 && persistence.isFinite && persistence > 0, .parameters)
         let steps = min(max(Int(NoiseMaskLimit.visits.rawValue) / texels, 1), Int(NoiseMaskLimit.steps.rawValue))
         let ranks = try ImageGPU.surface(target)
         func round(from first: Int) -> Self {

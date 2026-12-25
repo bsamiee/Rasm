@@ -27,8 +27,7 @@ public enum BlendingSpace: Hashable, Sendable {
             case .display, .signal: true
             }
         try RenderingError.require(stated.white > 0 && stated.white.isFinite && isPivoted, .parameters)
-        return BlendingParameters(
-            mode: mode, space: stated.space, white: stated.white, grey: stated.grey, latitude: stated.latitude, luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z))
+        return BlendingParameters(mode: mode, space: stated.space, white: stated.white, grey: stated.grey, latitude: stated.latitude, luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z))
     }
 }
 
@@ -73,9 +72,7 @@ public enum BlendingSpace: Hashable, Sendable {
         return ImageRecord(settings, attaching: [(\.ground, ground), (\.transmission, transmission)], prefixed: false, followedBy: masks.map(\.record))
     }
 
-    public func passes(backdrop: any MTLTexture, layer: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try Self.passes([(layer, self)], over: backdrop, into: target)
-    }
+    public func passes(backdrop: any MTLTexture, layer: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { try Self.passes([(layer, self)], over: backdrop, into: target) }
 
     public static func passes(_ layers: [(texture: any MTLTexture, composite: Self)], over backdrop: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let isHeld = backdrop === target

@@ -1,9 +1,9 @@
-#include "graphics/materials/program.h"
 #include "graphics/materials/organic/fur.h"
 #include "graphics/materials/organic/hide.h"
 #include "graphics/materials/organic/leaf.h"
 #include "graphics/materials/organic/leather.h"
 #include "graphics/materials/organic/translucent.h"
+#include "graphics/materials/program.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

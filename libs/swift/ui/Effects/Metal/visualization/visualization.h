@@ -28,7 +28,6 @@ static inline auto reveal_opacity(const float2 position, const float phase, cons
 
 template <typename Sample>
 static inline auto swept(const Sample tap, const float reach) -> decltype(tap(0.0F)) {
-    using Color = decltype(tap(0.0F));
     const float node = metal::sqrt(3.0F / 5.0F) * reach;
-    return reach > 0.0F ? Color((8.0F * float4(tap(0.0F)) + 5.0F * (float4(tap(-node)) + float4(tap(node)))) / 18.0F) : tap(0.0F);
+    return reach > 0.0F ? decltype(tap(0.0F))((8.0F * float4(tap(0.0F)) + 5.0F * (float4(tap(-node)) + float4(tap(node)))) / 18.0F) : tap(0.0F);
 }

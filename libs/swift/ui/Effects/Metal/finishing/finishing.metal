@@ -59,8 +59,12 @@ struct Antialias_view {
         const Site site = at;
         const Antialias settings{record.luminance, record.threshold, record.search, uint(transferred(site.encoding))};
         const auto color = [&](const float2 point) __attribute__((always_inline)) { return float4(at.clamped(point)); };
-        return half4(antialiased(
-            [&](const float2 point) __attribute__((always_inline)) { return edge_signal(color(point), settings); }, color, [&](const float2 point) { return mapped(site)(point).r; }, site.position, site.pixel, settings));
+        return half4(antialiased([&](const float2 point) __attribute__((always_inline)) { return edge_signal(color(point), settings); },
+            color,
+            [&](const float2 point) { return mapped(site)(point).r; },
+            site.position,
+            site.pixel,
+            settings));
     }
 };
 
@@ -69,9 +73,7 @@ struct Guided_view {
 
     auto operator()(const Layer_site at) const -> half4 {
         const half4 center = at.center();
-        const auto smoothed = [&] {
-            return at.site.shown(guided::nearby(at.site.linear(center), record, [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); }));
-        };
+        const auto smoothed = [&] { return at.site.shown(guided::nearby(at.site.linear(center), record, [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); })); };
         return center.a > 0.0H && record.radius > 0.0F ? smoothed() : center;
     }
 };

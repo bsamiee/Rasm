@@ -23,8 +23,8 @@ constexpr metal::sampler half_step(metal::coord::pixel, metal::address::clamp_to
         const float4 color = input.sample(half_step, uv * source);
         return guided::moments(color, guided::level_of(external ? guide.sample(half_step, uv * guidance) : color, parameters.luminance));
     };
-    const metal::float3x4 mean = area_sum(
-        shading::sample_position(position) * cell, cell, metal::float3x4(0.0F), [&](const int2 at, const float2 shares) { return shares.x * seen(at) + shares.y * seen(at + int2(1, 0)); });
+    const metal::float3x4 mean =
+        area_sum(shading::sample_position(position) * cell, cell, metal::float3x4(0.0F), [&](const int2 at, const float2 shares) { return shares.x * seen(at) + shares.y * seen(at + int2(1, 0)); });
     const uint slices = output.get_array_size();
     const auto stored = [&](const uint slice) { return slices == 1U ? float4(mean[2].x, mean[0].x, mean[1].x, mean[2].y) : mean[int(slice)]; };
     each(Steps<3U>(slices), [&](const uint slice) { output.write(stored(slice), position, slice); });

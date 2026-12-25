@@ -26,9 +26,7 @@ static inline auto placed(const Site at) -> float2 { return at.position - at.bou
 
 static inline auto aspect_of(const Site at) -> float { return at.extent().x / at.extent().y; }
 
-static inline auto grain_of(const Site at, const uint seed) -> float {
-    return (sample_sequence(as_type<uint2>(int2(metal::floor(at.texel()))), 0U, seed)(0U).scalar() - 0.5F) / float(UCHAR_MAX);
-}
+static inline auto grain_of(const Site at, const uint seed) -> float { return (sample_sequence(as_type<uint2>(int2(metal::floor(at.texel()))), 0U, seed)(0U).scalar() - 0.5F) / float(UCHAR_MAX); }
 
 // --- [CELLS]
 
@@ -288,7 +286,10 @@ struct Ridges {
                 const float depth = float(behind) / count;
                 const float rate = 1.0F + record.parallax * depth;
                 const float2 place = float2((uv.x * rate + record.travel / rate) * record.frequency, float(index));
-                const float height = gradient_noise(branch(record.seed, index)).octaves(Octaves<metal_fractal_code_ridged_multifractal>{.spectrum = {.detail = 2.0F, .roughness = record.roughness, .lacunarity = 2.0F}, .offset = 1.0F, .gain = 1.0F})(place).value;
+                const float height =
+                    gradient_noise(branch(record.seed, index))
+                        .octaves(Octaves<metal_fractal_code_ridged_multifractal>{.spectrum = {.detail = 2.0F, .roughness = record.roughness, .lacunarity = 2.0F}, .offset = 1.0F, .gain = 1.0F})(place)
+                        .value;
                 const float ridge = record.horizon - depth * record.rise - record.relief * height;
                 const float coverage = field_coverage(ridge - uv.y, band);
                 const auto rock = [&]() -> float4 {

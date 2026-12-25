@@ -7,7 +7,7 @@ namespace {
 using graphics::scheduling::Argument;
 using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
-using graphics::scheduling::Outcome;
+using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::Schedule;
@@ -30,7 +30,7 @@ constexpr auto entries_of(const neighbor_grid& grid) -> std::size_t {
     return cells > 0U && cells < most ? cells + 1U : 0U;
 }
 
-auto summed(Schedule& schedule, id<MTLBuffer> counts, std::size_t entries) -> Outcome<> {
+auto summed(Schedule& schedule, id<MTLBuffer> counts, std::size_t entries) -> std::expected<void, Failure> {
     const auto blocks = blocks_of(entries);
     return buffer(counts.device, blocks_of(blocks) * prefix_block * sizeof(std::uint32_t)).and_then([&](id<MTLBuffer> carries) {
         const auto pass = [&](const char* kernel) {
@@ -43,7 +43,7 @@ auto summed(Schedule& schedule, id<MTLBuffer> counts, std::size_t entries) -> Ou
             });
         };
         const auto carried = [&] { return pass("prefix_reduce").and_then([&] { return summed(schedule, carries, blocks); }); };
-        return schedule.fill(Range{.buffer = carries}).and_then([&] { return blocks > 1U ? carried() : Outcome<>{}; }).and_then([&] { return pass("prefix_scan"); });
+        return schedule.fill(Range{.buffer = carries}).and_then([&] { return blocks > 1U ? carried() : std::expected<void, Failure>{}; }).and_then([&] { return pass("prefix_scan"); });
     });
 }
 

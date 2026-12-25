@@ -54,7 +54,12 @@ TEST_CASE("Circular sectors spread a point only within the local radius and pres
         const Kuwahara_sectors_parameters settings{
             .radius = {.coverage = std::bit_cast<metal_table_texture>(mask.gpuResourceID), .value = 2.25F, .least = 0}, .sharpness = 1, .eccentricity = 0, .finish = {}
         };
-        const auto actual = image.pass("kuwahara_sectors", {image.plane(side, side, point), image.solid({}, side, side)}, {image.uniform(settings)}, {mask}, {}, {{.index = region_constant_numbers, .value = 0U}, {.index = region_constant_labels, .value = 0U}});
+        const auto actual = image.pass("kuwahara_sectors",
+            {image.plane(side, side, point), image.solid({}, side, side)},
+            {image.uniform(settings)},
+            {mask},
+            {},
+            {{.index = region_constant_numbers, .value = 0U}, {.index = region_constant_labels, .value = 0U}});
         image.each_pixel(actual, [&](std::size_t column, std::size_t row, const std::array<float, 4>& texel) {
             const int x = static_cast<int>(column) - side / 2;
             const int y = static_cast<int>(row) - side / 2;

@@ -35,8 +35,7 @@ public enum ImageLightPath: Sendable {
     public static func reflections(of lens: LensGhosts, on device: any MTLDevice) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
         let faces = Int(lens.count)
         try RenderingError.require(2...LensGhosts.maximumFaces ~= faces, .capacity(faces, limit: LensGhosts.maximumFaces))
-        let table = try ImageGPU.texture(
-            on: device, width: LensGhosts.columns, height: faces * (faces - 1) / 2, format: .rgba32Float, storage: .private, usage: [.shaderRead, .shaderWrite])
+        let table = try ImageGPU.texture(on: device, width: LensGhosts.columns, height: faces * (faces - 1) / 2, format: .rgba32Float, storage: .private, usage: [.shaderRead, .shaderWrite])
         return (table, [ImageGPU.kernel("lens_ghosts", into: table, buffers: [.value(lens)])])
     }
 }
@@ -95,8 +94,8 @@ public enum ImageOptics: Sendable {
     }
 
     public static func glareJoin(
-        _ picture: any MTLTexture, spread: any MTLTexture, into target: any MTLTexture, settings: GlareJoin, tint: SIMD4<Float> = .one, source: (any MTLTexture)? = nil,
-        green: (any MTLTexture)? = nil, blue: (any MTLTexture)? = nil
+        _ picture: any MTLTexture, spread: any MTLTexture, into target: any MTLTexture, settings: GlareJoin, tint: SIMD4<Float> = .one, source: (any MTLTexture)? = nil, green: (any MTLTexture)? = nil,
+        blue: (any MTLTexture)? = nil
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([picture, spread] + [source, green, blue].compactMap(\.self), target)
         try RenderingError.require(settings.core == 0 || source != nil, .requiredInput)
@@ -230,9 +229,7 @@ extension FlareLayer: ImageKernel {
             .parameters)
     }
 
-    public func passes(
-        spectrum: ImageColorTable, visibility: (any MTLTexture)? = nil, reflections: (any MTLTexture)? = nil, into target: any MTLTexture
-    ) throws(RenderingError) -> [Pass] {
+    public func passes(spectrum: ImageColorTable, visibility: (any MTLTexture)? = nil, reflections: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let ramps = [spectra.hotspot, spectra.starburst, spectra.bar, spectra.ring, spectra.ghosts]
         try RenderingError.require(
             spectrum.texture.height == 1

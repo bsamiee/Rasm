@@ -1,8 +1,8 @@
 internal import EffectsLayout
-internal import ShadingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 
 // --- [LINES] ---------------------------------------------------------------------------
 
@@ -84,8 +84,8 @@ extension ViewportGeometryBuffer where Element == ViewportLineSegment {
         pencil?.draw(into: &settings)
         let lines = Pass.RenderCommand.draw(
             .viewport("viewport_draft_vertex", "viewport_draft_fragment", constants: [0: .bool(depth != nil), 1: .bool(pencil != nil)]),
-            .primitives(.triangleStrip, vertexCount: 4, instances: count * strokes), vertexBindings: [.buffer(1): .buffer(buffer)],
-            fragmentBindings: depth.map { [.texture(0): .texture($0)] } ?? [:], sharedBindings: [.buffer(0): .value(settings)])
+            .primitives(.triangleStrip, vertexCount: 4, instances: count * strokes), vertexBindings: [.buffer(1): .buffer(buffer)], fragmentBindings: depth.map { [.texture(0): .texture($0)] } ?? [:],
+            sharedBindings: [.buffer(0): .value(settings)])
         return .render(into: target, load: load, label: "Viewport.Drafting") { lines }
     }
 }

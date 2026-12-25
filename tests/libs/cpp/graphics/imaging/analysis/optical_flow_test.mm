@@ -24,7 +24,9 @@ TEST_CASE("Optical flow finds a shift below a pixel, in changed light as well, a
             return image.plane(side, side, [=](NSUInteger column, NSUInteger row) {
                 const auto u = static_cast<float>(column) - x;
                 const auto v = static_cast<float>(row) - y;
-                return std::array{light * (0.5F + 0.3F * std::sin(0.45F * u + 0.2F * v)), light * (0.5F + 0.3F * std::sin(0.4F * v - 0.15F * u)), light * (0.5F + 0.2F * std::cos(0.3F * (u + v))), 1.0F};
+                return std::array{
+                    light * (0.5F + 0.3F * std::sin(0.45F * u + 0.2F * v)), light * (0.5F + 0.3F * std::sin(0.4F * v - 0.15F * u)), light * (0.5F + 0.2F * std::cos(0.3F * (u + v))), 1.0F
+                };
             });
         };
         const auto [reference, target] = std::pair{shifted(0, 0, 1.0F), shifted(across, down, gain)};
@@ -35,11 +37,9 @@ TEST_CASE("Optical flow finds a shift below a pixel, in changed light as well, a
         const auto agreed = image.pass("flow_agreement", {forward, backward}, {image.uniform(Flow_agreement{.tolerance = 0.5F, .relative = 0.02F})});
         image.each_pixel(agreed, [&](NSUInteger x, NSUInteger y, const auto& texel) {
             constexpr NSUInteger margin = 6U;
-            if (x < margin || y < margin || x >= side - margin || y >= side - margin) { return; }
-            CAPTURE(x, y);
-            CHECK_THAT(texel[0], Catch::Matchers::WithinAbs(double(across), 0.1));
-            CHECK_THAT(texel[1], Catch::Matchers::WithinAbs(double(down), 0.1));
-            CHECK(texel[2] == 1.0F);
+            const bool inner = x >= margin && y >= margin && x < side - margin && y < side - margin;
+            CAPTURE(x, y, texel);
+            CHECK((!inner || (std::abs(double(texel[0]) - double(across)) <= 0.1 && std::abs(double(texel[1]) - double(down)) <= 0.1 && texel[2] == 1.0F)));
         });
     });
 }

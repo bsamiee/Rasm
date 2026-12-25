@@ -1,8 +1,8 @@
 #pragma once
 
 #include "../../shading/parameter.h"
-#include "domain.h"
 #include "../../shading/primitives.h"
+#include "domain.h"
 #ifdef __METAL_VERSION__
 #include "../../shading/gradient_noise.h"
 #endif
@@ -96,18 +96,17 @@ struct Flow {
 
 template <typename Read>
 [[gnu::always_inline]] static inline auto limited(const Grid grid, const float3 place, const Read read) {
-    using Value = decltype(read(int3(0)));
 
     struct Range {
-        Value low;
-        Value high;
+        decltype(read(int3(0))) low;
+        decltype(read(int3(0))) high;
 
-        auto clamped(const Value value) const -> Value { return metal::clamp(value, low, high); }
+        auto clamped(const decltype(read(int3(0))) value) const -> decltype(read(int3(0))) { return metal::clamp(value, low, high); }
     };
 
     const int3 first = int3(metal::floor(place - 0.5F));
-    return fold(Steps<8U>(grid.cells.z > 1 ? 8U : 4U), Range{Value(INFINITY), Value(-INFINITY)}, [&](const uint corner, const Range held) {
-        const Value value = read(metal::clamp(grid.wrapped(first + int3(cell_of(corner, uint3(2U)))), 0, grid.cells - 1));
+    return fold(Steps<8U>(grid.cells.z > 1 ? 8U : 4U), Range{decltype(read(int3(0)))(INFINITY), decltype(read(int3(0)))(-INFINITY)}, [&](const uint corner, const Range held) {
+        const decltype(read(int3(0))) value = read(metal::clamp(grid.wrapped(first + int3(cell_of(corner, uint3(2U)))), 0, grid.cells - 1));
         return Range{metal::min(held.low, value), metal::max(held.high, value)};
     });
 }

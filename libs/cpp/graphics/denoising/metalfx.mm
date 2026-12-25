@@ -9,7 +9,7 @@
 namespace {
 
 template <typename Descriptor>
-auto create_descriptor() -> graphics::denoising::Outcome<void*> {
+auto create_descriptor() -> std::expected<void*, graphics::denoising::Failure> {
     return graphics::scheduling::required([Descriptor new], nil, "MetalFX could not initialize the descriptor").transform([](Descriptor* created) static { return (__bridge_retained void*)created; });
 }
 

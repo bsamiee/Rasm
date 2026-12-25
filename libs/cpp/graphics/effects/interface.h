@@ -7,9 +7,9 @@
 #include <stdint.h>
 #endif
 
-#include "illumination.h"
 #include "../shading/parameter.h"
 #include "../shading/primitives.h"
+#include "illumination.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

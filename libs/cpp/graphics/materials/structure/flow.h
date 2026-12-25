@@ -1,9 +1,9 @@
 #pragma once
 
-#include "fractures.h"
-#include "layering.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
+#include "fractures.h"
+#include "layering.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -41,8 +41,11 @@ struct Flowed {
 
 inline auto material_flow::undone(const Surface_location at) const -> Flowed {
     enum Draw : int { travels, bands };
+
     const auto axes = attitude();
-    const Strata_point flat = fold(Steps<material_flow_folds>(), Strata_point::framed(metal::float3x3(axes[1], axes[0], axes[2]), at), [&](const uint generation, const Strata_point held) { return unfolded(folds[generation], held, branch(seed, generation)); });
+    const Strata_point flat = fold(Steps<material_flow_folds>(), Strata_point::framed(metal::float3x3(axes[1], axes[0], axes[2]), at), [&](const uint generation, const Strata_point held) {
+        return unfolded(folds[generation], held, branch(seed, generation));
+    });
     const auto sheared = [&] {
         const Dual<3> level = flat.depth / shear.spacing;
         const float band = metal::floor(level.value);

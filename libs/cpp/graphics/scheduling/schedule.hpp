@@ -1,29 +1,29 @@
 #pragma once
 
+#include <Metal/MTLTypes.h>
+#include <dispatch/dispatch.h>
+#include <objc/objc.h>
 #include <simd/simd.h>
+#include <simd/vector_types.h>
 
 #include <array>
 #include <chrono>
-#include <cstddef>
-#include <span>
-#include <variant>
-
-#include "graphics/scheduling/pace.h"
-#include "graphics/scheduling/pipelines.hpp"
-#include "graphics/scheduling/outcome.hpp"
-#include <Metal/MTLTypes.h>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
-#include <dispatch/dispatch.h>
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <objc/objc.h>
 #include <optional>
 #include <ranges>
-#include <simd/vector_types.h>
+#include <span>
 #include <utility>
+#include <variant>
 #include <vector>
+
+#include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/pipelines.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -79,7 +79,7 @@ struct Usage {
 
 class Machine {
 public:
-    static auto open(std::unique_ptr<Pipelines> pipelines) -> Outcome<std::unique_ptr<Machine>>;
+    static auto open(std::unique_ptr<Pipelines> pipelines) -> std::expected<std::unique_ptr<Machine>, Failure>;
 
     auto device() const -> id<MTLDevice> { return pipelines_->device(); }
 
@@ -118,29 +118,29 @@ public:
 
     Schedule(Schedule&&) = delete;
 
-    auto run(const Pass& pass) -> Outcome<>;
-    auto run(std::span<const Pass> passes) -> Outcome<>;
-    auto run(const Command& command) -> Outcome<>;
-    auto run(const Framework& framework) -> Outcome<>;
-    auto copy(id<MTLTexture> from, id<MTLTexture> into) -> Outcome<>;
-    auto fill(Range range, std::uint8_t value = 0U) -> Outcome<>;
-    auto finish() -> Outcome<>;
+    auto run(const Pass& pass) -> std::expected<void, Failure>;
+    auto run(std::span<const Pass> passes) -> std::expected<void, Failure>;
+    auto run(const Command& command) -> std::expected<void, Failure>;
+    auto run(const Framework& framework) -> std::expected<void, Failure>;
+    auto copy(id<MTLTexture> from, id<MTLTexture> into) -> std::expected<void, Failure>;
+    auto fill(Range range, std::uint8_t value = 0U) -> std::expected<void, Failure>;
+    auto finish() -> std::expected<void, Failure>;
 
 private:
-    auto divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> Outcome<>;
-    auto placed(Cost& cost, double work, double unmeasured, auto refused, std::invocable auto encode) -> Outcome<>;
-    auto alone(std::invocable auto encode) -> Outcome<>;
+    auto divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure>;
+    auto placed(Cost& cost, double work, double unmeasured, auto refused, std::invocable auto encode) -> std::expected<void, Failure>;
+    auto alone(std::invocable auto encode) -> std::expected<void, Failure>;
 
-    auto claim() -> Outcome<>;
-    auto begin() -> Outcome<>;
-    auto submit(bool settled = false) -> Outcome<>;
-    auto release(std::size_t remaining) -> Outcome<>;
-    auto settle(std::size_t remaining) -> Outcome<>;
+    auto claim() -> std::expected<void, Failure>;
+    auto begin() -> std::expected<void, Failure>;
+    auto submit(bool settled = false) -> std::expected<void, Failure>;
+    auto release(std::size_t remaining) -> std::expected<void, Failure>;
+    auto settle(std::size_t remaining) -> std::expected<void, Failure>;
 
     Machine& machine_;
     id<MTL4CommandQueue> queue_;
     scheduling_pace pace_{};
-    std::shared_ptr<Outcome<>> fate_{std::make_shared<Outcome<>>()};
+    std::shared_ptr<std::expected<void, Failure>> fate_{std::make_shared<std::expected<void, Failure>>()};
     std::shared_ptr<Machine::Frame> frame_{};
     bool claimed_{};
 };

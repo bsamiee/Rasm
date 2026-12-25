@@ -17,7 +17,6 @@ using graphics::scheduling::contain;
 using graphics::scheduling::each;
 using graphics::scheduling::Failure;
 using graphics::scheduling::failure;
-using graphics::scheduling::Outcome;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::Schedule;
@@ -60,10 +59,10 @@ constexpr auto line_radix = 16UZ;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto copied(Schedule& schedule, const std::array<id<MTLTexture> _Nullable, 4>& from, const std::array<id<MTLTexture> _Nullable, 4>& into) -> Outcome<> {
+auto copied(Schedule& schedule, const std::array<id<MTLTexture> _Nullable, 4>& from, const std::array<id<MTLTexture> _Nullable, 4>& into) -> std::expected<void, Failure> {
     return each(std::views::zip(from, into), [&](const auto& pair) {
         const auto& [source, target] = pair;
-        return target == nil ? Outcome<>{} : source != nil ? schedule.copy(source, target) : schedule.run(cleared(target));
+        return target == nil ? std::expected<void, Failure>{} : source != nil ? schedule.copy(source, target) : schedule.run(cleared(target));
     });
 }
 
@@ -85,7 +84,7 @@ auto drives(const fluid_parameters& fluid, float frame, std::span<const fluid_so
 
 // --- [SCENE]
 
-auto simulation_fluid::change(const simulation_scene& next) -> Outcome<> {
+auto simulation_fluid::change(const simulation_scene& next) -> std::expected<void, Failure> {
     const auto& [flow, air, _, sources, source_count, obstacles, obstacle_count, fuel, force] = next;
     const auto pushing = borrowed<id<MTLTexture>>(force);
     const auto fed = viewed(sources, std::min<std::size_t>(source_count, fluid_most_sources));
@@ -121,12 +120,12 @@ auto simulation_fluid::change(const simulation_scene& next) -> Outcome<> {
         });
 }
 
-auto simulation_fluid::entered(Schedule& schedule) -> Outcome<> {
+auto simulation_fluid::entered(Schedule& schedule) -> std::expected<void, Failure> {
     const auto next = std::prev(scenes.upper_bound(frame))->second;
     const bool fenced = next->obstacles.count > 0U;
     const bool blank = !next->fuel || reaction == nil;
     const auto furnished = [&](id<MTLTexture> _Nullable __strong& held, bool wanted, MTLPixelFormat format, MTLSize cells) {
-        return wanted && held == nil ? texture(library.device(), volume(format, cells)).transform([&](id<MTLTexture> made) { held = made; }) : Outcome<>{};
+        return wanted && held == nil ? texture(library.device(), volume(format, cells)).transform([&](id<MTLTexture> made) { held = made; }) : std::expected<void, Failure>{};
     };
     const auto fences = [&] {
         return joined(std::array{std::vector{walled(domain, next->obstacles, levels.front().faces, walls)}, Multigrid{.domain = domain, .levels = levels, .fenced = true}.coarsened()});
@@ -140,7 +139,7 @@ auto simulation_fluid::entered(Schedule& schedule) -> Outcome<> {
             .and_then([&] { return furnished(reaction, next->fuel.has_value(), MTLPixelFormatRG16Float, extent(quantity)); })
             .and_then([&] { return schedule.run(entering()); });
     };
-    return std::exchange(scene, next) != next ? enter() : Outcome<>{};
+    return std::exchange(scene, next) != next ? enter() : std::expected<void, Failure>{};
 }
 
 // --- [PRESSURE]
@@ -188,7 +187,7 @@ auto simulation_fluid::transformed() const -> std::vector<Pass> {
 
 // --- [STEPS]
 
-auto simulation_fluid::stepped(Schedule& schedule, double time, float interval) -> Outcome<> {
+auto simulation_fluid::stepped(Schedule& schedule, double time, float interval) -> std::expected<void, Failure> {
     const auto& [coarse, pressure, divergence, faces, drains] = levels.front();
     const auto& [fluid, air, fuel, force, sources, obstacles, _] = *scene;
     const auto fine = extent(quantity);
@@ -245,7 +244,7 @@ auto simulation_fluid::driven(double start) const -> float {
     return std::ranges::fold_left(scene->drives | std::views::transform(met), 0.0F, [](float held, float next) static { return std::fmax(held, next); });
 }
 
-auto simulation_fluid::framed(Schedule& schedule) -> Outcome<> {
+auto simulation_fluid::framed(Schedule& schedule) -> std::expected<void, Failure> {
     const auto start = static_cast<double>(frame) * static_cast<double>(resolution.frame);
     const auto spare = spared(frame + 1U);
     return entered(schedule)
@@ -264,11 +263,11 @@ auto simulation_fluid::framed(Schedule& schedule) -> Outcome<> {
                 .arguments = {{.slot = 0U, .value = bytes(coming)}, {.slot = 1U, .value = Range{.buffer = fastest}}}
             });
         })
-        .and_then([&] { return spare ? copied(schedule, state(), *spare) : Outcome<>{}; })
+        .and_then([&] { return spare ? copied(schedule, state(), *spare) : std::expected<void, Failure>{}; })
         .and_then([&] { return schedule.finish(); })
-        .and_then([&]() -> Outcome<> {
+        .and_then([&]() -> std::expected<void, Failure> {
             speed = *static_cast<const float*>(fastest.contents);
-            return std::isfinite(speed) ? Outcome<>{} : failure(Cause::failed, "the flow grew without bound");
+            return std::isfinite(speed) ? std::expected<void, Failure>{} : failure(Cause::failed, "the flow grew without bound");
         })
         .transform([&] {
             ++frame;
@@ -287,14 +286,15 @@ auto simulation_fluid::spared(std::uint64_t next) -> std::optional<std::array<id
     const auto made = [&]->std::optional<std::array<id<MTLTexture> _Nullable, 4>> {
         std::array<id<MTLTexture> _Nullable, 4> copies{};
         const auto copy = [&](std::size_t at) {
-            return kept[at] != nil ? texture(library.device(), volume(kept[at].pixelFormat, extent(kept[at]))).transform([&](id<MTLTexture> held) { copies[at] = held; }) : Outcome<>{};
+            return kept[at] != nil ? texture(library.device(), volume(kept[at].pixelFormat, extent(kept[at]))).transform([&](id<MTLTexture> held) { copies[at] = held; })
+                                   : std::expected<void, Failure>{};
         };
         return each(std::views::indices(kept.size()), copy) ? std::optional{copies} : std::nullopt;
     };
     return history.size() < room && next % spacing == 0U && !history.contains(next) ? made() : std::nullopt;
 }
 
-auto simulation_fluid::recalled(Schedule& schedule, std::uint64_t target) -> Outcome<> {
+auto simulation_fluid::recalled(Schedule& schedule, std::uint64_t target) -> std::expected<void, Failure> {
     const auto later = history.upper_bound(target);
     const auto kept = later != history.begin() ? std::optional{*std::prev(later)} : std::nullopt;
     const auto nearest = kept ? kept->first : 0U;
@@ -304,12 +304,12 @@ auto simulation_fluid::recalled(Schedule& schedule, std::uint64_t target) -> Out
         speed = kept ? kept->second.speed : 0.0F;
         return kept ? copied(schedule, kept->second.state, state()) : copied(schedule, {}, state());
     };
-    return stands ? Outcome<>{} : restored();
+    return stands ? std::expected<void, Failure>{} : restored();
 }
 
-auto simulation_fluid::advance(double time) -> Outcome<> {
+auto simulation_fluid::advance(double time) -> std::expected<void, Failure> {
     const auto wanted = std::round(std::max(time, 0.0) / static_cast<double>(resolution.frame));
-    const auto reached = [&]() -> Outcome<> {
+    const auto reached = [&]() -> std::expected<void, Failure> {
         const auto target = static_cast<std::uint64_t>(wanted);
         auto schedule = library.schedule();
         return recalled(schedule, target)

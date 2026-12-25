@@ -1,5 +1,5 @@
-#include "graphics/imaging/filters/cleaning.h"
 #include "graphics/imaging/color/grading.h"
+#include "graphics/imaging/filters/cleaning.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -243,9 +243,8 @@ auto curvature(const Light light) {
     output.write(share > 0.0F ? metal::mix(color, 0.5F * (first.read(position) + second.read(position)), share) : color, position);
 }
 
-[[kernel]] void fringes_removed(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> source [[texture(1)]],
-    constant Fringe_removal& parameters [[buffer(0)]]) {
+[[kernel]] void fringes_removed(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> source [[texture(1)]], constant Fringe_removal& parameters [[buffer(0)]]) {
     constexpr uint directions = 8U;
     constexpr uint rings = 2U;
     constexpr float red = 1.0F / 6.0F;

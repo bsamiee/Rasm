@@ -84,7 +84,14 @@ struct Mirror_lobe {
         const float slope = metal::max(2.0F * alpha / (1.0F + squared), narrowest);
         const float broad = metal::fma(lobe_broadening, squared, 1.0F);
         const float3 axis = safe_normalize(metal::mix(mirrored, normal, squared / (squared + lobe_lean.x + lobe_lean.y * cosine)));
-        return {axis, normal, slope * (broad + (lobe_stretch.x + lobe_stretch.y * alpha) * alpha * (1.0F - cosine)) / metal::max(metal::dot(axis, normal), narrowest), slope * broad * metal::mix(alpha * (lobe_grazing.x + lobe_grazing.y * alpha), 1.0F, cosine), alpha, cosine};
+        return {
+            axis,
+            normal,
+            slope * (broad + (lobe_stretch.x + lobe_stretch.y * alpha) * alpha * (1.0F - cosine)) / metal::max(metal::dot(axis, normal), narrowest),
+            slope * broad * metal::mix(alpha * (lobe_grazing.x + lobe_grazing.y * alpha), 1.0F, cosine),
+            alpha,
+            cosine
+        };
     }
 
     auto rise() const -> float { return metal::max(metal::dot(axis, normal), narrowest); }
@@ -243,7 +250,7 @@ struct Glints {
                 const float width = metal::exp2(octave);
                 const float held = density * width * width;
                 const float expected = held * chance;
-                const float half_filled = metal::tanh(0.5F * expected);
+                const float half_filled = metal::precise::tanh(0.5F * expected);
                 const float met = 2.0F * half_filled / (1.0F + half_filled);
                 const float more = metal::max(held - 1.0F, 0.0F) * chance;
                 const uint2 cell = as_type<uint2>(int2(metal::floor(place / width)));
@@ -275,9 +282,8 @@ static inline auto chosen(const float draw, const float share) -> Choice {
 
 template <typename First, typename Second>
 static inline auto mixed(const float share, const First first, const Second second) {
-    using Value = decltype(first());
     const float part = metal::saturate(share);
-    return (part < 1.0F ? first() : Value{}) * (1.0F - part) + (part > 0.0F ? second() : Value{}) * part;
+    return (part < 1.0F ? first() : decltype(first()){}) * (1.0F - part) + (part > 0.0F ? second() : decltype(first()){}) * part;
 }
 
 // --- [ENERGY]

@@ -274,7 +274,9 @@ def marble(
     strain = vector("SUBTRACT", fold.at("Color", bpy.types.NodeSocketColor), 0.5) * 2.0
     shear = vector("SUBTRACT", drag.at("Color", bpy.types.NodeSocketColor), 0.5) * foliation.band_spacing_m
     distorted = block_m + strain * foliation.fold_amplitude_m + shear
-    late, late_wall, late_pigment, offset = _fractures(_frame(block_m, crosscuts.crosscut_axis, crosscuts.crosscut_strike), crosscuts.crosscut_spacing_m, crosscuts.crosscut_width_m, crosscuts.crosscut_reach_m, math("ADD", stock.seed, 8.0))
+    late, late_wall, late_pigment, offset = _fractures(
+        _frame(block_m, crosscuts.crosscut_axis, crosscuts.crosscut_strike), crosscuts.crosscut_spacing_m, crosscuts.crosscut_width_m, crosscuts.crosscut_reach_m, math("ADD", stock.seed, 8.0)
+    )
 
     def movement(axis: Term, amount: Expr, /) -> Expr:
         normal = vector("NORMALIZE", axis)

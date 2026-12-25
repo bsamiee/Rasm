@@ -19,9 +19,7 @@ constexpr constant uint ghost_limit = 64U;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[stitchable]] auto bright_pass(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(parameters_of<Bright_pass_parameters>(step)(color), 0.0F);
-}
+[[stitchable]] auto bright_pass(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 { return float4(parameters_of<Bright_pass_parameters>(step)(color), 0.0F); }
 
 [[kernel]] void glare_source(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],

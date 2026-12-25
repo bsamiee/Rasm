@@ -74,7 +74,7 @@ auto print_sheet(const std::filesystem::path& file, std::string_view filter, std
                 const auto made = bakery.chain(name).and_then([&](const std::vector<test::material::Formed>& chain) { return bakery.appearance(chain); });
                 const auto cells = [&] {
                     const auto reference = references.reference(name);
-                    test::appearance::Differences found{};
+                    std::array<float, 11> found{};
                     found.fill(test::appearance::unmeasured);
                     found = reference ? test::appearance::differences(*reference, *made) : found;
                     auto all = std::views::concat(std::array{test::appearance::distance(found)}, found, std::array{made->roughness_from_color, made->height_from_color});
@@ -107,6 +107,9 @@ auto main(int count, char** words) -> int {
     const auto outcome = given.size() == 2U && std::filesystem::is_directory(given[1]) ? remeasure(given[0], given[1])
                          : given.size() >= 2U ? print_sheet(given[0], given[1].native(), given.subspan(2U))
                                               : std::unexpected{std::string{"sheet <references.json> <folder of materials> | sheet <references.json> <preset filter> [<metallib>...]"}};
-    outcome ? void() : std::println(stderr, "{}", outcome.error());
-    return outcome ? 0 : 1;
+    const auto ended = outcome.transform_error([](const std::string& cause) static {
+        std::println(stderr, "{}", cause);
+        return EXIT_FAILURE;
+    });
+    return ended ? EXIT_SUCCESS : ended.error();
 }

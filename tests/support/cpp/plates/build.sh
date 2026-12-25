@@ -17,7 +17,10 @@ one() {
     flags=(-std=c++26 -D__METAL_VERSION__=410 -fdeclspec -fno-exceptions -fno-rtti -fno-finite-loops -fno-strict-float-cast-overflow -fPIC -march=x86-64-v3 -O2 -ffp-contract=fast -fno-math-errno -ferror-limit=20 -w)
     inc=(-isystem "${root}/tests/support/cpp/msl" -I"${tree}/libs/cpp" -I"${out}")
     clang++ -x c++ "${flags[@]}" "${inc[@]}" -include "${here}/stages.h" -E "${unit}" 2>"${out}/${name}.err" | sed -E -f "${root}/tests/support/cpp/msl/lower.sed" >"${out}/${name}.ii" &&
-        object=${store}/$({ echo "${compiler}" "${flags[@]}"; sed '/^# [0-9]/d' "${out}/${name}.ii"; } | sha256sum | cut -d' ' -f1) &&
+        object=${store}/$({
+            echo "${compiler}" "${flags[@]}"
+            sed '/^# [0-9]/d' "${out}/${name}.ii"
+        } | sha256sum | cut -d' ' -f1) &&
         { [[ -e ${object} ]] || { clang++ -x c++-cpp-output "${flags[@]}" -c "${out}/${name}.ii" -o "${object}.$$" 2>>"${out}/${name}.err" && mv "${object}.$$" "${object}"; }; } &&
         touch "${object}" && ln -f "${object}" "${out}/${name}.o" && echo "ok ${name} ${SECONDS}s" || {
             echo "FAILED ${name}"
@@ -25,10 +28,9 @@ one() {
         }
 }
 export -f one
-[[ ! -e ${root}/jobs.json ]] || python3 "${here}/crops.py" "${root}" || exit 3
 folders=("$@")
 (($#)) || folders=("${tree}"/libs/cpp/graphics/materials/*/stages.metal)
-(($#)) && folders=("${@/#/${tree}/libs/cpp/graphics/materials/}") && folders=("${folders[@]/%//stages.metal}")
+(($#)) && folders=("${@/#/"${tree}"/libs/cpp/graphics/materials/}") && folders=("${folders[@]/%//stages.metal}")
 rm -f "${out}"/*.{o,so,json,h}
 shopt -s nullglob
 values=("${VALUES:-${root}/values}"/*.cpp)

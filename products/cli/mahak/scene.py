@@ -480,8 +480,11 @@ def drawn(library: ctypes.CDLL | None, channels: list[Channel], patch: Patch, /)
     return {"faults": found, "cards": cards}
 
 
-OUT.mkdir(parents=True, exist_ok=True)
-BUILT: Final[tuple[ctypes.CDLL | None, list[Channel]]] = (
-    (ctypes.CDLL(str(Path(JOB["library"]).resolve())), json.loads(Path(JOB["channels"]).read_text(encoding="utf-8"))["channels"]) if JOB["steps"] else (None, [])
-)
-(OUT / "facts.json").write_text(json.dumps({"blender": bpy.app.build_hash.decode(), "patches": [drawn(*BUILT, patch) for patch in JOB["patches"]]}), encoding="utf-8")
+def main() -> None:
+    """Draws every patch of the job and writes what it found beside the pictures."""
+    OUT.mkdir(parents=True, exist_ok=True)
+    library, channels = (ctypes.CDLL(str(Path(JOB["library"]).resolve())), json.loads(Path(JOB["channels"]).read_text(encoding="utf-8"))["channels"]) if JOB["steps"] else (None, [])
+    (OUT / "facts.json").write_text(json.dumps({"blender": bpy.app.build_hash.decode(), "patches": [drawn(library, channels, patch) for patch in JOB["patches"]]}), encoding="utf-8")
+
+
+main()

@@ -100,7 +100,9 @@ inline auto material_spots::settled(const Surface_state held, const float kept) 
         const auto joined = [&](const Gathered before, const Gathered drawn, const Strewn_level level) {
             const float lost = level.covered().value;
             const float open = 1.0F - before.cover;
-            return Gathered{before.cover + open * (lost + level.seen * drawn.cover), before.tone + open * (0.5F * lost + level.seen * drawn.tone), before.rise + drawn.rise * level.seen + level.bowls(relief)};
+            return Gathered{
+                before.cover + open * (lost + level.seen * drawn.cover), before.tone + open * (0.5F * lost + level.seen * drawn.tone), before.rise + drawn.rise * level.seen + level.bowls(relief)
+            };
         };
         const Strewing law{.share = share, .size = size, .least = least, .levels = metal::min(halvings, uint(material_spot_sizes)) + 1U, .stray = stray + 0.5F * grading};
         return strewn<2>(law, at, seed, Gathered{}, painted, joined);

@@ -76,10 +76,8 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     output[index] = packed_float4(forward.r, backward.r, forward.b, backward.b);
 }
 
-[[kernel]] void conductor_probe(device packed_float4* output [[buffer(0)]],
-    const device packed_float4* indices [[buffer(1)]],
-    const device float* cosines [[buffer(2)]],
-    const uint index [[thread_position_in_grid]]) {
+[[kernel]] void conductor_probe(
+    device packed_float4* output [[buffer(0)]], const device packed_float4* indices [[buffer(1)]], const device float* cosines [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
     const float4 optics(indices[index]);
     const auto constant_in = [&](const uint part) { return [=](const Wavelengths) { return float4(optics[part]); }; };
     const Conductor conductor = Conductor::measured(constant_in(0U), constant_in(1U));

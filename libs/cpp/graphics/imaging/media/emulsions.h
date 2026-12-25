@@ -1,8 +1,8 @@
 #pragma once
 
 #include "../../shading/parameter.h"
-#include "../../shading/spectra.h"
 #include "../../shading/primitives.h"
+#include "../../shading/spectra.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -28,8 +28,8 @@ typedef enum film_spread_code : uint32_t { film_spread_code_light, film_spread_c
 
 typedef struct Film_band {
     float peak PARAMETER(parameter_unit_micrometer, 0.3F, 0.8F, "Wavelength of the peak");
-    float shorter PARAMETER(parameter_unit_micrometer, 0.0F, 1.0E+6F, "Deviation toward shorter wavelengths");
-    float longer PARAMETER(parameter_unit_micrometer, 0.0F, 1.0E+6F, "Deviation toward longer wavelengths");
+    float shorter PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+6F, "Deviation toward shorter wavelengths");
+    float longer PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+6F, "Deviation toward longer wavelengths");
     float height PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Value at the peak");
 } Film_band;
 
@@ -244,7 +244,7 @@ struct Film_curve {
 
     auto inverse(const float3 dye) const -> float3 {
         const float2 range = span();
-        return bisected(float3(range.x), float3(range.y), [&](const float3 exposure) { return sense() * ((*this)(exposure) - dye) < 0.0F; });
+        return bisected(float3(range.x), float3(range.y), [&](const float3 exposure) { return sense() * ((*this)(exposure)-dye) < 0.0F; });
     }
 
     // --- [INHIBITION]
@@ -288,7 +288,9 @@ struct Film_crystals {
         const constant Film_layer* const layers = film.stock->layers;
         const float3 gain = safe_div(film.contrast(), film.term<&Film_characteristic::contrast>());
         const auto mass = [&](const int speed) { return gain * layered([&](const int layer) { return layers[layer].crystals[speed]; }); };
-        return {{mass(0), mass(1), mass(2)}, film.ceiling(), gain * gain * layered([&](const int layer) { return layers[layer].fog; }), film.stock->family.size_spread, film.stock->family.cloud_density};
+        return {
+            {mass(0), mass(1), mass(2)}, film.ceiling(), gain * gain * layered([&](const int layer) { return layers[layer].fog; }), film.stock->family.size_spread, film.stock->family.cloud_density
+        };
     }
 
     static auto developed(const float3 filled) -> metal::float3x3 {

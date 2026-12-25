@@ -24,8 +24,9 @@ public enum ImageMosaic: Sendable {
         pitch: Float, randomness: Float = 1, distanceExponent: Float = 2, seed: SeedParameters = .init(), finish: MosaicFinish = .init(), grout: SIMD4<Float> = SIMD4(0, 0, 0, 1)
     ) -> Self {
         let cells = NoiseSourceParameters(
-            scaleX: 1, scaleY: 1, driftX: 0, driftY: 0, evolution: 0, octaves: .init(detail: 0, roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0), distortion: 0, stages: 0, dimensions: 2, basis: .voronoi, perlin: .init(),
-            voronoi: .init(feature: .f1, exponent: distanceExponent, randomness: randomness, smoothness: 0), gabor: .init(), magic: .init(), wave: .init(), shard: .init())
+            scaleX: 1, scaleY: 1, driftX: 0, driftY: 0, evolution: 0, octaves: .init(detail: 0, roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0), distortion: 0, stages: 0,
+            dimensions: 2, basis: .voronoi, perlin: .init(), voronoi: .init(feature: .f1, exponent: distanceExponent, randomness: randomness, smoothness: 0), gabor: .init(), magic: .init(),
+            wave: .init(), shard: .init())
         return .sites(MosaicSites(pitch: pitch, cells: cells, seed: seed, finish: finish), grout: grout)
     }
 
@@ -62,8 +63,7 @@ public enum ImageMosaic: Sendable {
                 ImageGPU.kernel("glyph_alignment", into: texture, reading: [means], buffers: [.value(GlyphAlignment(luminance: settings.luminance, follow: followEdges))])
             }
             let measured = try Self.averaged(source, into: means) + Self.averaged(atlas, into: glyphMeans) + [ImageGPU.kernel("glyph_inks", into: inks, reading: [glyphMeans])]
-            let tiles = ImageGPU.kernel(
-                "glyph_tiles", into: target, reading: [source, atlas, means, ranks, colors.texture], buffers: [.value(record)], indirectReads: alignment.map { [$0] })
+            let tiles = ImageGPU.kernel("glyph_tiles", into: target, reading: [source, atlas, means, ranks, colors.texture], buffers: [.value(record)], indirectReads: alignment.map { [$0] })
             return try measured + ImageSorting.rows(of: inks, by: inks, into: ranks, channel: 1) + [aligned].compactMap(\.self) + [tiles]
         }
     }
@@ -126,10 +126,9 @@ extension StarfieldLayer: ImageKernel {
         let low = Self.unit(dustBand.lowerBound)
         self.init(
             stars: stars, nebula: nebula, frame: frame, within: within, starColorCount: starColorCount, nebulaDensity: nebulaDensity, nebulaGain: nebulaGain, dust: dust, dimming: dimming,
-            dustNoise: dustNoise ?? nebula, nebulaMask: .init(), dustMask: .init(),
-            dustBand: SIMD2(low, max(low, Self.unit(dustBand.upperBound))), extinction: .init(x: magnitude(extinction.x), y: magnitude(extinction.y), z: magnitude(extinction.z)),
-            nebulaPower: nebulaPower.isFinite ? max(Float.ulpOfOne, nebulaPower) : 2, nebulaAlignment: Self.unit(densityAlignment.nebula),
-            dustAlignment: Self.unit(densityAlignment.dust), reserved: 0)
+            dustNoise: dustNoise ?? nebula, nebulaMask: .init(), dustMask: .init(), dustBand: SIMD2(low, max(low, Self.unit(dustBand.upperBound))),
+            extinction: .init(x: magnitude(extinction.x), y: magnitude(extinction.y), z: magnitude(extinction.z)), nebulaPower: nebulaPower.isFinite ? max(Float.ulpOfOne, nebulaPower) : 2,
+            nebulaAlignment: Self.unit(densityAlignment.nebula), dustAlignment: Self.unit(densityAlignment.dust), reserved: 0)
     }
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
@@ -165,8 +164,9 @@ extension FogLayer: ImageKernel {
 
     public func validate(into target: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(
-            target.width == Int(view.camera.lens.width) && target.height == Int(view.camera.lens.height) && density.value.isFinite && density.least.isFinite && start.isFinite && start >= 0 && extinction.isFinite
-                && extinction >= 0 && cutoff >= start && variation.isFinite && variation >= 0 && falloff.isFinite && falloff >= 0 && glow.isFinite && glow >= 0 && abs(forward) < 1, .parameters)
+            target.width == Int(view.camera.lens.width) && target.height == Int(view.camera.lens.height) && density.value.isFinite && density.least.isFinite && start.isFinite && start >= 0
+                && extinction.isFinite && extinction >= 0 && cutoff >= start && variation.isFinite && variation >= 0 && falloff.isFinite && falloff >= 0 && glow.isFinite && glow >= 0
+                && abs(forward) < 1, .parameters)
     }
 
     public func passes(
@@ -193,9 +193,8 @@ extension GlassTextureParameters: ImageKernel {
         Self(seed: seed, cell: cell, edge: 2, corners: 0, dome: 1, mean: 0, pressed: 0, roughness: roughness, octaves: octaves)
     }
 
-    private init(
-        seed: SeedParameters, cell: Float, edge: Float, corners: Float, dome: Float, woven: Float = 0, mean: Float, pressed: Float = 1, roughness: Float = 0, octaves: NoiseOctaves = .init()
-    ) {
+    private init(seed: SeedParameters, cell: Float, edge: Float, corners: Float, dome: Float, woven: Float = 0, mean: Float, pressed: Float = 1, roughness: Float = 0, octaves: NoiseOctaves = .init())
+    {
         self.init()
         (self.seed, self.cell, self.edge, self.corners, self.dome) = (seed, cell, edge, corners, dome)
         (self.woven, self.mean, self.pressed, self.roughness, self.octaves) = (woven, mean, pressed, roughness, octaves)

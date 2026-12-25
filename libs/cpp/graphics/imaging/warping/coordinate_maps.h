@@ -224,7 +224,8 @@ static inline auto traced(const Reprojection_map_parameters record, const float2
 
 static inline auto traced(const Displacement_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
     const auto moved = [&](const auto field) { return displaced(at, float2(record.center) * frame.source, metal::min(frame.source.x, frame.source.y), field); };
-    return float3(with_record<Twirl_parameters, Bulge_parameters, Wave_parameters, Turbulence_parameters, Kaleidoscope_parameters, Poles, Brush_stroke, Edge_curl>(record.field, frame.payload, moved), 1.0F);
+    return float3(
+        with_record<Twirl_parameters, Bulge_parameters, Wave_parameters, Turbulence_parameters, Kaleidoscope_parameters, Poles, Brush_stroke, Edge_curl>(record.field, frame.payload, moved), 1.0F);
 }
 
 static inline auto traced(const Polar_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
@@ -262,18 +263,6 @@ struct Map_records {
     }
 };
 
-using Analytic_maps = Map_records<Map_parameters, Planar_map_parameters, Reprojection_map_parameters, Displacement_map_parameters, Polar_map_parameters, Shaken_map_parameters>;
-using Coordinate_maps = Map_records<Map_parameters,
-    Planar_map_parameters,
-    Reprojection_map_parameters,
-    Displacement_map_parameters,
-    Polar_map_parameters,
-    Shaken_map_parameters,
-    St_map_map_parameters,
-    Offsets_map_parameters,
-    Gradient_map_parameters,
-    Grid_map_parameters>;
-
 // --- [CHAINS]
 
 static inline auto bounded_point(const float3 point, const float2 size, const Map_parameters map) -> float3 {
@@ -292,6 +281,7 @@ template <typename Maps>
         Mapped mapped;
         const device uchar* next;
     };
+
     const float2 still = point * (frame.source / frame.output);
     const auto step = [&](const uint, const Cursor held) {
         const float3 from = held.mapped.point;
@@ -330,7 +320,9 @@ static inline auto shaded(const Polar_map_parameters record, const Picture pictu
 template <typename Picture>
 static inline auto shaded(const Gradient_map_parameters record, const Picture picture, const Map_parameters map, const float3 at, const float2 still, const float share) -> float4 {
     const bool lit = !metal::is_null_texture(record.light);
-    const auto softened = [&](const float2 point) { return sampled_associated(record.light, point * float2(texture_extent(record.light)) / picture.extent, {map.sampling, map.reach, map.across, map.down}); };
+    const auto softened = [&](const float2 point) {
+        return sampled_associated(record.light, point * float2(texture_extent(record.light)) / picture.extent, {map.sampling, map.reach, map.across, map.down});
+    };
     const auto seen = [&](const float2 point) { return !lit ? picture(map, point) : share >= 1.0F ? softened(point) : metal::mix(picture(map, point), softened(point), metal::saturate(share)); };
     const auto bent = [&] {
         const float2 fringe = record.dispersion * (still - at.xy);
@@ -341,7 +333,8 @@ static inline auto shaded(const Gradient_map_parameters record, const Picture pi
 }
 
 template <uint Most, typename Trace, typename Shade>
-static inline auto footprint_light(const Map_parameters map, const float3 center, const float2 point, const Warp_frame frame, const Trace trace, const Shade shade, const uint traces = Most * Most) -> float4 {
+static inline auto footprint_light(const Map_parameters map, const float3 center, const float2 point, const Warp_frame frame, const Trace trace, const Shade shade, const uint traces = Most * Most)
+    -> float4 {
     const auto spanned = [&](const float2 axis) {
         const float3 before = trace(point - 0.5F * frame.pixel * axis);
         const float3 after = trace(point + 0.5F * frame.pixel * axis);
@@ -364,7 +357,9 @@ static inline auto footprint_light(const Map_parameters map, const float3 center
 }
 
 template <typename Maps, uint Most, typename Share, typename Picture>
-static inline auto resampled(const device uchar* const first, const device uchar* const end, const float2 point, const Warp_frame frame, const Share share_at, const Picture picture, const uint traces = Most * Most) -> float4 {
+static inline auto resampled(
+    const device uchar* const first, const device uchar* const end, const float2 point, const Warp_frame frame, const Share share_at, const Picture picture, const uint traces = Most * Most)
+    -> float4 {
     const Mapped center = mapped<Maps>(first, end, point, frame, share_at(point));
     const auto filtered = [&] {
         const auto map = parameters_of<Map_parameters>(center.last);

@@ -42,9 +42,7 @@ struct Wander {
 
     auto uneven(const int lane) const -> Unevenness { return {shift[lane] / deviation, seen}; }
 
-    auto relief(const int lane) const -> Dual<3> {
-        return {shift[lane], float3(rate[0][lane], rate[1][lane], rate[2][lane]), metal::float3x3(0.0F), 0.0F, 3.0F * unseen_slope};
-    }
+    auto relief(const int lane) const -> Dual<3> { return {shift[lane], float3(rate[0][lane], rate[1][lane], rate[2][lane]), metal::float3x3(0.0F), 0.0F, 3.0F * unseen_slope}; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -102,11 +100,13 @@ static inline auto wander(const float3 at, const float reach, const float hurst,
     const float averaged = 2.0F * metal::mix(metal::mix(straight, crossed, ductility), metal::mix(crossed, smooth, ductility), ductility);
     const float steepness = 2.0F * metal::mix(1.0F, metal::mix(1.0F, smooth_steepness, ductility), ductility);
     const float whole_energy = summed_octaves(ratios.x, drawable);
-    const Wander none{.shift = 0.0F,
+    const Wander none{
+        .shift = 0.0F,
         .rate = metal::matrix<float, 3, 4>(0.0F),
         .deviation = metal::sqrt(corner_variance * averaged * averaged * averaged * whole_energy),
         .seen = summed_octaves(ratios.x, drawn_octaves) / whole_energy,
-        .unseen_slope = safe_div(corner_variance * averaged * averaged * steepness * (summed_octaves(ratios.y, stated) - summed_octaves(ratios.y, drawn_octaves)), reach * reach)};
+        .unseen_slope = safe_div(corner_variance * averaged * averaged * steepness * (summed_octaves(ratios.y, stated) - summed_octaves(ratios.y, drawn_octaves)), reach * reach)
+    };
     return fold(Steps<Most>(metal::ceil(drawn_octaves)), none, [&](const uint octave, const Wander held) {
         const float frequency = metal::exp2(float(octave)) / reach;
         const uint3 words = pcg(uint3(seed, octave, 0U));

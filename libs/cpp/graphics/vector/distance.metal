@@ -57,7 +57,9 @@ struct Outline_distance {
                 const float distance = metal::length(offset);
                 return distance < best.distance ? Nearest_edge{offset, distance, best.visited} : best;
             };
-            const auto around = [&] { return candidate(exposed(arc, nearest.parameter, 1.0F), candidate(exposed(arc, nearest.parameter, 0.0F), {held.offset, held.distance, held.visited + probed * crowd})); };
+            const auto around = [&] {
+                return candidate(exposed(arc, nearest.parameter, 1.0F), candidate(exposed(arc, nearest.parameter, 0.0F), {held.offset, held.distance, held.visited + probed * crowd}));
+            };
             const float distance = metal::length(nearest.offset);
             const bool affordable = held.visited + probed * crowd <= most_visited;
             return distance >= held.distance ? held : !affordable || divides(arc, nearest.parameter) ? Nearest_edge{nearest.offset, distance, held.visited + sides * crowd} : around();

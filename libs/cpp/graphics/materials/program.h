@@ -180,13 +180,21 @@ static inline auto property_value(const Row row, const uint property) -> float4 
         const float strength = metal::saturate(metal::length(moment));
         return float4(1.0F - metal::sqrt((1.0F - strength) / (1.0F + strength)), strength > 0.0F ? -0.5F * metal::precise::atan2(moment.y, moment.x) : 0.0F, 0.0F, 0.0F);
     };
-    return property == material_property_color                     ? color()
-           : property == material_property_normal                  ? normal(material_property_slope)
-           : property == material_property_coat_normal             ? normal(material_property_coat_slope)
-           : property == material_property_resolved_roughness      ? resolved(material_property_roughness, material_property_slope_variance)
-           : property == material_property_coat_resolved_roughness ? resolved(material_property_coat_roughness, material_property_coat_slope_variance)
-           : property == material_property_direction               ? direction()
-                                                                   : held(property);
+    switch (property) {
+    case material_property_color:
+        return color();
+    case material_property_normal:
+        return normal(material_property_slope);
+    case material_property_coat_normal:
+        return normal(material_property_coat_slope);
+    case material_property_resolved_roughness:
+        return resolved(material_property_roughness, material_property_slope_variance);
+    case material_property_coat_resolved_roughness:
+        return resolved(material_property_coat_roughness, material_property_coat_slope_variance);
+    case material_property_direction:
+        return direction();
+    }
+    return held(property);
 }
 
 template <typename Step, uint... Row>

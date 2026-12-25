@@ -189,9 +189,7 @@ public enum ChartVisualization: Sendable {
         let corner = cornerRoundness.map(RasterVisualization.unit) ?? (gap > 0 || sizing > 0 ? 0.14 : 0)
         let uniforms = DensityStyle(
             grid: grid.uniforms, region: viewport.uniforms, reference: referenceCount, gap: gap, sizing: sizing, roundness: corner, logarithmic: scale == .logarithmic ? 1 : 0, colors: ramp.count)
-        let render = EffectLibrary.pass(
-            "density_resolve", textures: [target],
-            buffers: [reduced.bins, .value(uniforms), .array(ramp.stops, accesses: [])])
+        let render = EffectLibrary.pass("density_resolve", textures: [target], buffers: [reduced.bins, .value(uniforms), .array(ramp.stops, accesses: [])])
         return reduced.passes + [render]
     }
 
@@ -212,8 +210,7 @@ public enum ChartVisualization: Sendable {
                 let areas = packed.map { mark in Double(min(4 * mark.radius * mark.radius, extent.x * extent.y)) }
                 let covered: Double = areas.reduce(0) { total, area in total + area }
                 try RenderingError.require(covered <= 64 * Double(extent.x * extent.y), .parameters)
-                let uniforms = ScatterStyle(
-                    outline: outline, grid: grid.uniforms, region: viewport.uniforms, viewport: extent, outlineWidth: max(0, outlineWidth), crowding: max(0, crowding))
+                let uniforms = ScatterStyle(outline: outline, grid: grid.uniforms, region: viewport.uniforms, viewport: extent, outlineWidth: max(0, outlineWidth), crowding: max(0, crowding))
                 let render = Pass.render(into: target, load: load) {
                     .draw(
                         .functions(vertex: "scatter_vertex", fragment: "scatter_marks", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),

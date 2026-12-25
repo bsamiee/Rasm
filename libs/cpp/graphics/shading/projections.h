@@ -366,9 +366,7 @@ static inline auto distant(const metal_camera_parameters camera, const float3 he
     return {present(camera_pixel(camera, float4(heading, 0.0F)).point, camera.lens.kind != metal_projection_code_orthographic), INFINITY};
 }
 
-static inline auto world_point(const metal_depth_view view, const float2 pixel, const float depth) -> float3 {
-    return world_point(view.camera, pixel - float2(view.jitter), depth);
-}
+static inline auto world_point(const metal_depth_view view, const float2 pixel, const float depth) -> float3 { return world_point(view.camera, pixel - float2(view.jitter), depth); }
 
 static inline auto camera_pixel(const metal_depth_view view, const float4 world) -> Projected {
     const Projected steady = camera_pixel(view.camera, world);

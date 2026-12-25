@@ -138,11 +138,13 @@ static inline auto bolt_subfork(const Bolt_path parameters, const int index) -> 
         const float place = metal::fract(math_golden_angle / math_tau * float(twig / primary_count) + fixed(index).y);
         const int node = forks / 4 + int(place * float(forks / 2));
         const float remain = 1.0F - float(node) / float(forks);
-        return {bolt_vertex<bolt_limit_forks>(parameters, int2(node, parent), base.start, base.direction, base.reach),
+        return {
+            bolt_vertex<bolt_limit_forks>(parameters, int2(node, parent), base.start, base.direction, base.reach),
             rotation(turned(index)) * base.direction,
             halved * remain * base.reach * varied_by(index, 2),
             halved * remain * remain * base.scale,
-            true};
+            true
+        };
     };
     const auto grown = [&](const int id) { return fixed(id).x < parameters.chance; };
     return grown(index) && (primary || grown(parent)) ? primary ? trunk_branch(index) : twig_branch() : Bolt_subfork{};
@@ -173,7 +175,5 @@ static inline auto shape_coverages(const Shape_layer style, const Field_sample f
     return float2(fill, style.outline_width > 0.0F ? coverage(outer) - inner : 0.0F);
 }
 
-static inline auto shape_paint(const float2 coverage, const float4 fill, const float4 ink) -> float4 {
-    return blend_normal_premul(premultiply(fill, coverage.x), premultiply(ink, coverage.y));
-}
+static inline auto shape_paint(const float2 coverage, const float4 fill, const float4 ink) -> float4 { return blend_normal_premul(premultiply(fill, coverage.x), premultiply(ink, coverage.y)); }
 #endif

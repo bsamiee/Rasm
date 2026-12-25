@@ -78,7 +78,6 @@ template <int Width>
 struct Neural_network {
     Neural_weights weights;
 
-    using Vector = metal::array<half4, uint(Width) / 4U>;
     static constexpr constant int rows = neural_rows;
 
     auto slope(const uint product) const -> half { return product < weights.shape.hidden ? half(weights.shape.slope) : 1.0H; }
@@ -125,12 +124,12 @@ struct Neural_network {
     }
 
     template <size_t Fours>
-    auto operator()(const metal::array<half4, Fours> features) const -> Vector {
+    auto operator()(const metal::array<half4, Fours> features) const -> metal::array<half4, uint(Width) / 4U> {
         const auto matrix = weights.products();
         const auto product = [&](auto held, const uint index, const int column) {
             constexpr int read = int(sizeof(held) / sizeof(half));
             constexpr auto layout = mpp::tensor_ops::matmul2d_descriptor(1, Width, read, false, true, true, mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
-            Vector sums = *reinterpret_cast<const device Vector*>(weights.biases(index));
+            metal::array<half4, uint(Width) / 4U> sums = *reinterpret_cast<const device metal::array<half4, uint(Width) / 4U>*>(weights.biases(index));
             auto left = metal::tensor<thread half, metal::extents<int, read, 1>, metal::tensor_inline>(reinterpret_cast<thread half*>(&held), metal::extents<int, read, 1>());
             auto right = matrix.template slice<read, Width>(column, 0);
             auto target = metal::tensor<thread half, metal::extents<int, Width, 1>, metal::tensor_inline>(reinterpret_cast<thread half*>(&sums), metal::extents<int, Width, 1>());
@@ -138,7 +137,7 @@ struct Neural_network {
             each(Steps<uint(Width) / 4U>(), [&](const uint four) { sums[four] = leaky(sums[four], slope(index)); });
             return sums;
         };
-        return fold(Steps<neural_products - 1U>(weights.shape.hidden), product(features, 0U, 0), [&](const uint index, const Vector held) {
+        return fold(Steps<neural_products - 1U>(weights.shape.hidden), product(features, 0U, 0), [&](const uint index, const metal::array<half4, uint(Width) / 4U> held) {
             return product(held, index + 1U, int(weights.shape.inputs) + int(index) * Width);
         });
     }

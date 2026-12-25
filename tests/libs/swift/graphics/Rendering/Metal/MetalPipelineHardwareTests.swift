@@ -155,8 +155,7 @@ private struct GrownColor: BitwiseCopyable {
     @Test func aPipelineIsReusedOnlyWhereEverySettingAgrees() async throws {
         let library = try PipelineLibrary(device: GPU.current.device)
         func presenting(_ format: MTLPixelFormat = .bgra8Unorm, _ blend: PipelineBlendMode = .premultipliedAlpha, constants: FunctionConstants = [:]) async throws -> ObjectIdentifier {
-            ObjectIdentifier(
-                try await library.pipeline(for: RenderRequest(.vertex("present_vertex"), fragment: "present_fragment", attachments: [.init(format, blend: blend)], constants: constants)))
+            ObjectIdentifier(try await library.pipeline(for: RenderRequest(.vertex("present_vertex"), fragment: "present_fragment", attachments: [.init(format, blend: blend)], constants: constants)))
         }
         let first = try await presenting()
         let others = try await [presenting(), presenting(constants: FunctionConstants()), presenting(.rgba16Float), presenting(.bgra8Unorm, .additive)]

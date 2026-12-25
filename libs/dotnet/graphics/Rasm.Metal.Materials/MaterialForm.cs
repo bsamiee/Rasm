@@ -34,7 +34,8 @@ public static class MaterialForm {
     private static Offer<MaterialDesign, MaterialStage> Added(string place, int count)
         => Row.Choose<MaterialDesign, MaterialStage>("Add", _ => toSeq(MaterialListing.Current.Stages).Filter(stage => stage.Role is material_role.wear || place is not "weathered"),
             (design, stage) => design.Edit(string.Create(CultureInfo.InvariantCulture, $"{place}[{count}]"), new JsonObject { ["stage"] = Stated(stage) })) with {
-            Key = new Key.Named($"{place}[]"), Face = static (_, stage) => new Item<MaterialStage>(Titled(stage.Name)) { Section = Titled(stage.Role.ToString()) },
+            Key = new Key.Named($"{place}[]"),
+            Face = static (_, stage) => new Item<MaterialStage>(Titled(stage.Name)) { Section = Titled(stage.Role.ToString()) },
         };
 
     private static Option<Row<MaterialDesign>> Presets(string place, MaterialStage stage, string name, Func<string, JsonNode> value)

@@ -62,9 +62,8 @@ TEST_CASE_METHOD(shading::Probes, "Every hash draws lanes that fill the square i
 TEST_CASE_METHOD(shading::Probes, "Stepping a seed moves no pattern by a cell, and no cell draws one word four times", "[gpu][shading][hash]") {
     constexpr std::uint32_t side = 64;
     constexpr auto hashes = magic_enum::enum_values<shading_hash_case>();
-    using Draws = std::array<float, 4>;
     const auto seed = GENERATE(0U, take(4, random(0U, UINT32_MAX - 1U)));
-    const auto drawn = [&](std::uint32_t field) { return probe<Draws, hashes>("hash_probe", std::size_t{side} * side, std::array{side}, std::array{field}); };
+    const auto drawn = [&](std::uint32_t field) { return probe<std::array<float, 4>, hashes>("hash_probe", std::size_t{side} * side, std::array{side}, std::array{field}); };
     const auto held = drawn(seed);
     const auto stepped = drawn(seed + 1U);
     const auto examined = [&]<shading_hash_case Hash> {
@@ -76,7 +75,7 @@ TEST_CASE_METHOD(shading::Probes, "Stepping a seed moves no pattern by a cell, a
             CHECK(std::ranges::none_of(std::views::zip(after, before | std::views::drop(step)), [](const auto& pair) static { return std::get<0>(pair) == std::get<1>(pair); }));
             CHECK(std::ranges::none_of(std::views::zip(before, after | std::views::drop(step)), [](const auto& pair) static { return std::get<0>(pair) == std::get<1>(pair); }));
         });
-        CHECK(std::ranges::none_of(before, [](const Draws& draws) static { return std::ranges::max(draws) <= std::ranges::min(draws); }));
+        CHECK(std::ranges::none_of(before, [](const std::array<float, 4>& draws) static { return std::ranges::max(draws) <= std::ranges::min(draws); }));
     };
     [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<hashes[At]>(), ...); }(std::make_index_sequence<hashes.size()>{});
 }

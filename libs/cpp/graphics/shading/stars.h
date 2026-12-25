@@ -213,9 +213,8 @@ template <typename Read, typename Tint>
         const float2 smear = smeared(at, lattice) / remaining;
         return smear * metal::min(1.0F, safe_div(widest * lattice.pitch, metal::length(smear), 1.0F));
     };
-    const auto lit = [&](const float3 held, const Scattered star, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
-        return held + star_radiance(stars, star, offset, smeared(star.site, lattice), radius(star.size, star.gain, lattice), pixel, tint);
-    };
+    const auto lit = [&](const float3 held, const Scattered star, const float2 offset, const Scatter_lattice lattice)
+                         __attribute__((always_inline)) { return held + star_radiance(stars, star, offset, smeared(star.site, lattice), radius(star.size, star.gain, lattice), pixel, tint); };
     const auto averaged = [&](const float3 held, const float count, const Scatter_lattice lattice) {
         const float2 moments = scatter_moments(elements, lattice);
         const float2 values = scatter_values(elements, read, at);

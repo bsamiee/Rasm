@@ -14,7 +14,10 @@ typedef struct Color_planes {
     float white MEANING("Stored luma of white, 235 / 255 in 8 bits of narrow range");
     float neutral MEANING("Stored color difference of a gray, 128 / 255 in 8 bits");
     float reach MEANING("Stored distance from there to the strongest color, 112 / 255 in 8 bits of narrow range");
-    packed_float2 site PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Place of a color sample among the pixels it stands for, 0 on the first, 1 on the last, across and down. MPEG-2 and H.264 place it at 0 across and one half down");
+    packed_float2 site PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Place of a color sample among the pixels it stands for, 0 on the first, 1 on the last, across and down. MPEG-2 and H.264 place it at 0 across and one half down");
 
 #ifdef __METAL_VERSION__
     auto joined(const float luma, const float2 chroma) const -> float3 {

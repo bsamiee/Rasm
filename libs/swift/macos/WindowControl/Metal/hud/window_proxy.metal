@@ -154,7 +154,9 @@ static inline auto proxy_funnel(const overlay_window_proxy_uniforms& uniforms, c
     const auto ordered = [&] {
         const Leaving_picture pictures{picture};
         return pair_transition(
-            progress, [&](const bool gone) { return gone ? float4(0.0F) : picture(uv); }, [&] { return window.order(Transition_location{.uv = uv, .extent = size, .pixel = float2(pixel), .progress = progress}, pictures); });
+            progress,
+            [&](const bool gone) { return gone ? float4(0.0F) : picture(uv); },
+            [&] { return window.order(Transition_location{.uv = uv, .extent = size, .pixel = float2(pixel), .progress = progress}, pictures); });
     };
     const auto filmed = [&] {
         const float4 margins = proxy_margins(uniforms, window.shadow_pad) + 2.0F * pixel;
@@ -181,10 +183,16 @@ static inline auto proxy_funnel(const overlay_window_proxy_uniforms& uniforms, c
     };
     const float opacity = overlay_opacity(metal::saturate(window.opacity), (flags & overlay_flags_reduce_transparency) != 0U);
     const auto left = [&] {
-        return window_proxy_mode == overlay_window_proxy_mode_order    ? ordered()
-               : window_proxy_mode == overlay_window_proxy_mode_camera ? filmed()
-               : window_proxy_mode == overlay_window_proxy_mode_genie  ? funneled()
-                                                                       : peeked();
+        switch (overlay_window_proxy_mode(window_proxy_mode)) {
+        case overlay_window_proxy_mode_order:
+            return ordered();
+        case overlay_window_proxy_mode_camera:
+            return filmed();
+        case overlay_window_proxy_mode_genie:
+            return funneled();
+        case overlay_window_proxy_mode_edge_peek:
+            return peeked();
+        }
     };
     return half4(opacity * left());
 }

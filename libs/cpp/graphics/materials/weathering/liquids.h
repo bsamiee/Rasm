@@ -66,16 +66,24 @@ inline auto material_foam::operator()(const Surface_state wet, const float depth
         const float pixel = wet.site.footprint();
         const float dense = metal::clamp(amount * metal::exp(-safe_div(depth, reach)) * uneven(wet.site.point, raft, brownian, parting, pixel, branch(seed, 1U)), FLT_EPSILON, 1.0F);
         const auto torn = [](const float wall, const Strewn<2> place) { return wall * (1.0F - coverage(length(place.local) - metal::sqrt(1.0F - place.draw.x * place.draw.x)).value); };
-        const auto laced = [&] { return strewn<2>(Strewing{.share = -metal::log(dense) / ripened_area, .size = hole}, wet.site, branch(seed, 2U), 1.0F, torn, [&](const float wall, const float drawn_wall, const Strewn_level sieve) {
-            return wall * metal::mix(dense, drawn_wall, sieve.seen);
-        }); };
+        const auto laced = [&] {
+            return strewn<2>(
+                Strewing{.share = -metal::log(dense) / ripened_area, .size = hole}, wet.site, branch(seed, 2U), 1.0F, torn, [&](const float wall, const float drawn_wall, const Strewn_level sieve) {
+                    return wall * metal::mix(dense, drawn_wall, sieve.seen);
+                });
+        };
         const float lace = hole > 0.0F ? laced() : dense;
         const float packed = -metal::log(1.0F - 0.5F * M_PI_F * metal::rsqrt(3.0F));
         const auto domed = [&](const Dual<2> over, const Strewn<2> place) {
             const Dual<2> inside = 1.0F - length_squared(place.local);
             return inside.value > 0.0F ? max(over, sqrt(max(inside * (place.radius * place.radius), pixel * pixel))) : over;
         };
-        const Dual<2> domes = strewn<2>(Strewing{.share = packed * float(bubble > 0.0F), .size = bubble, .least = 0.0F}, wet.site, branch(seed, 3U), Dual<2>(0.0F), domed, [](const Dual<2> over, const Dual<2> drawn_domes, const Strewn_level sieve) { return over + drawn_domes * sieve.seen; });
+        const Dual<2> domes = strewn<2>(Strewing{.share = packed * float(bubble > 0.0F), .size = bubble, .least = 0.0F},
+            wet.site,
+            branch(seed, 3U),
+            Dual<2>(0.0F),
+            domed,
+            [](const Dual<2> over, const Dual<2> drawn_domes, const Strewn_level sieve) { return over + drawn_domes * sieve.seen; });
         const Surface_state covered = wet.replaced(dielectric_surface(float3(color), roughness), lace * returned, material_liquid_constituent_foam);
         return covered.with<&Surface_state::coat>(covered.coat + domes * lace);
     };
@@ -94,12 +102,15 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     const Dual<2> depth = max(standing + waves, film);
     const bool flooded = standing.value > film;
     const float damp = metal::max(float(flooded), 1.0F - smootherstep(metal::saturate(safe_div(ground.value, rise, INFINITY))));
-    const Surface_state soaked = held.with<&Surface_state::surface, &Surface_state::moisture>(porosity * damp > 0.0F ? wetted(held.surface, porosity, damp, body.ior) : held.surface, metal::max(held.moisture, damp));
+    const Surface_state soaked =
+        held.with<&Surface_state::surface, &Surface_state::moisture>(porosity * damp > 0.0F ? wetted(held.surface, porosity, damp, body.ior) : held.surface, metal::max(held.moisture, damp));
     const auto poured = [&] {
         const auto liquid = submerged(soaked.surface, body, roughness, depth.value);
         const Dual<2> top = held.coat + depth;
-        const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat>(
-            phase_mixed(soaked.surface, liquid, metal::max(float(film > 0.0F), coverage(-depth).value)), flooded ? uint(material_liquid_constituent_liquid) : held.constituent, select(top, Dual<2>(top.value, top.slope), flooded));
+        const Surface_state wet =
+            soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat>(phase_mixed(soaked.surface, liquid, metal::max(float(film > 0.0F), coverage(-depth).value)),
+                flooded ? uint(material_liquid_constituent_liquid) : held.constituent,
+                select(top, Dual<2>(top.value, top.slope), flooded));
         return foam(wet, standing.value);
     };
     return depth.value > 0.0F ? poured() : soaked;

@@ -41,7 +41,7 @@ auto accumulated(const Image& image, metal_accumulation settings, const std::vec
     const auto motion = image.solid({0, 0, 1, 0}, side, side);
     std::vector<Step> steps{};
     auto held = std::array{image.solid({}, side, side), image.solid({}, side, side), blank(MTLPixelFormatRG32Uint)};
-    for (const Frame& frame : frames) {
+    std::ranges::for_each(frames, [&](const Frame& frame) {
         const auto next = std::array{blank(MTLPixelFormatRGBA32Float), blank(MTLPixelFormatRGBA32Float), blank(MTLPixelFormatRG32Uint)};
         steps.emplace_back(test::metal::Dispatch{
             .entry = "history_accumulate",
@@ -60,7 +60,7 @@ auto accumulated(const Image& image, metal_accumulation settings, const std::vec
             }
         });
         held = next;
-    }
+    });
     return image.read(held[0], steps);
 }
 

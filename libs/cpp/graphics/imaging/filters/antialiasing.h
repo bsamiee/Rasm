@@ -43,8 +43,7 @@ struct Light_mix {
 };
 
 template <typename Signal, typename Color, typename Protection>
-static inline auto antialiased(
-    const Signal signal, const Color color, const Protection protection, const float2 point, const float pixel, const Antialias record) -> float4 {
+static inline auto antialiased(const Signal signal, const Color color, const Protection protection, const float2 point, const float pixel, const Antialias record) -> float4 {
     const float2 x(pixel, 0.0F);
     const float2 y = x.yx;
     const float2 middle = signal(point);

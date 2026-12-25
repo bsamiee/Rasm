@@ -31,7 +31,9 @@ inline auto material_acoustic_tile::operator()(const Surface_state held) const -
     const Surface_state tile = tiles(held);
     const float2 place = metal::floor((held.site.point.xy - tiles.origin) / (tiles.size + tiles.joint));
     const bool fitted = metal::all(fittings > 0.0F) && metal::all(place - fittings * metal::floor(place / fittings) < 1.0F);
-    const auto covered = [&] { return tile.with<&Surface_state::surface, &Surface_state::constituent>(with<&metal_surface_properties::emission>(surfaced(fitting), float4(float3(fitting.color), luminance)), 2U); };
+    const auto covered = [&] {
+        return tile.with<&Surface_state::surface, &Surface_state::constituent>(with<&metal_surface_properties::emission>(surfaced(fitting), float4(float3(fitting.color), luminance)), 2U);
+    };
     const Surface_state face = fitted ? covered() : tile >> body >> fissures >> pinholes;
     const Dual<2> open = coverage(-tile.edge);
     const auto framed = [&] { return blended(face, tile.with<&Surface_state::surface, &Surface_state::stock, &Surface_state::constituent>(surfaced(rail), held.site, 1U).raised(rail.relief), open); };

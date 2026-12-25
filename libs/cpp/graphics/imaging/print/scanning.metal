@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
 #include "graphics/imaging/print/paper.h"
 #include "graphics/imaging/print/scanning.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/filter.h"
+#include "graphics/shading/grid.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -12,9 +12,8 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void scanned_sheet(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> sheet [[texture(1)]],
-    constant Scanned_sheet& scan [[buffer(0)]]) {
+[[kernel]] void scanned_sheet(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> sheet [[texture(1)]], constant Scanned_sheet& scan [[buffer(0)]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear, metal::mip_filter::linear);
     const uint2 position = grid_position();
     const float texel = scan.texel_size;
@@ -83,9 +82,8 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     output.write(float4(metal::max((light - scan.black) / (scan.white - scan.black), 0.0F), 1.0F), position);
 }
 
-[[kernel]] void photocopied(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> original [[texture(1)]],
-    constant Photocopier& copier [[buffer(0)]]) {
+[[kernel]] void photocopied(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> original [[texture(1)]], constant Photocopier& copier [[buffer(0)]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear, metal::mip_filter::linear);
     const uint2 position = grid_position();
     const float texel = copier.texel_size;

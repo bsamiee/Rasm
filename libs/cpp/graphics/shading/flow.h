@@ -46,9 +46,7 @@ typedef struct metal_shutter {
                                               : gathered.x + 0.5F * blades.x;
     }
 
-    auto operator()(const float light, const float2 place) const -> float {
-        return (exposure * (opened(light) - 0.5F + phase) + metal::dot(float2(readout), place - 0.5F)) / interval;
-    }
+    auto operator()(const float light, const float2 place) const -> float { return (exposure * (opened(light) - 0.5F + phase) + metal::dot(float2(readout), place - 0.5F)) / interval; }
 
     auto reach() const -> float { return (exposure * (0.5F + metal::abs(phase)) + 0.5F * (metal::abs(readout[0]) + metal::abs(readout[1]))) / interval; }
 #endif

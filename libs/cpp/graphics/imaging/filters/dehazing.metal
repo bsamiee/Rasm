@@ -23,11 +23,13 @@ constexpr constant uint airlight_side = 32U;
     threadgroup float4 lights[cells];
     const float2 extent = float2(texture_extent(input));
     const float2 stride = extent / float(airlight_side * taps);
+
     struct Cell {
         float4 light;
         float2 stops;
         float veil;
     };
+
     const Cell seen = fold(Steps<taps * taps>(), Cell{float4(0.0F), float2(0.0F), INFINITY}, [&](const uint tap, const Cell held) {
         const float4 color = unpremultiply(input.sample(half_step, shading::sample_position(cell * taps + uint2(tap % taps, tap / taps)) * stride));
         const bool usable = color.a > 0.0F && metal::max3(color.r, color.g, color.b) < parameters.clipping;
@@ -42,10 +44,12 @@ constexpr constant uint airlight_side = 32U;
     lights[index] = seen.light.a > 0.0F ? placed() : float4(0.0F, 0.0F, 0.0F, -INFINITY);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const float2 reach = extent / (metal::min(extent.x, extent.y) * parameters.spread * float(airlight_side));
+
     struct Gathered {
         float4 light;
         float peak;
     };
+
     const Gathered air = fold(Steps<cells>(), Gathered{float4(0.0F), -INFINITY}, [&](const uint other, const Gathered held) {
         const float4 light = lights[other];
         const float2 offset = (float2(uint2(other % airlight_side, other / airlight_side)) - float2(cell)) * reach;
@@ -57,9 +61,8 @@ constexpr constant uint airlight_side = 32U;
     output.write(float4(air.light.a > 0.0F ? air.light.rgb / air.light.a : float3(1.0F), 1.0F), cell);
 }
 
-[[kernel]] void depth_veil(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> depth [[texture(1)]],
-    constant Depth_veil& parameters [[buffer(0)]]) {
+[[kernel]] void depth_veil(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> depth [[texture(1)]], constant Depth_veil& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float distance = depth.read(position).r;
     output.write(float4(surface_depth(distance) ? optical_coverage(distance * parameters.density) : 0.0F, 0.0F, 0.0F, 1.0F), position);

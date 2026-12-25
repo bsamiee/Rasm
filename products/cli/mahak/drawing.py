@@ -13,6 +13,7 @@ import tempfile
 from typing import Final
 
 import anyio
+from anyio import to_thread
 from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
@@ -35,19 +36,12 @@ SAMPLES: Final = 64
 PLANE: Final = 1024
 PLANES: Final = "planes.npz"
 CARD: Final = 0.01
-MESSAGE: Final = 1200
 ROUTE: Final = "shader source on a Linux processor, lit by Cycles"
 SHADERS: Final = Path("libs/cpp/graphics")
 SCENE: Final = Path(__file__).with_name("scene.py")
 BUILD: Final = Path("tests/support/cpp/plates/build.sh")
 BUILT: Final = Path(".artifacts/plates")
 DRAWN: Final = (SHADERS, BUILD.parent, BUILD.parent.with_name("msl"))
-BUILDS: Final = "mkdir -p values; cp -r $job/values/. values/ 2>/dev/null || true; flakenv exec -- bash {build} {folders}; "
-LINE: Final = (
-    "set -e; export PATH=$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH; job=$(mktemp -d); trap 'rm -rf values' EXIT; tar -x -C $job; "
-    '{{ {builds}flakenv exec -- bash -c \'exec "$BLENDER_BIN" -b --factory-startup --python-exit-code 1 --python "$1/scene.py" -- "$1/job.json"\' draw $job; }} 1>&2; '
-    "tar -c -C $job/out ."
-)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -169,11 +163,8 @@ def shots(side: Side, view: View, seed: int, /, *, lights: tuple[Light, ...], pi
             for frame, place in zip(crops, places, strict=True)
         )
     else:
-        borders = tuple((left, low, left + share, low + share) for left, low in (0.1 + place * (0.55, 0.3) + (0.0, 0.25) for place in places))
-        renders = (
-            *rendered(first, shot.across, whole, None),
-            *(render for frame, border in zip(crops, borders, strict=True) for render in rendered(frame, shot.across, still, tuple(map(float, border)))),
-        )
+        borders = tuple((left, low, left + share, low + share) for left, low in ((0.1 + 0.55 * float(across), 0.35 + 0.3 * float(down)) for across, down in places))
+        renders = (*rendered(first, shot.across, whole, None), *(render for frame, border in zip(crops, borders, strict=True) for render in rendered(frame, shot.across, still, border)))
         yield (
             Patch(across=2.0 * shot.across, origin=(-0.5 * shot.across, -0.5 * shot.across), texels=2 * PLANE, renders=renders),
             (*framed_by(first), *(lit for frame in crops for lit in framed_by(frame))),
@@ -215,25 +206,27 @@ def packed(job: Job, files: Mapping[str, bytes], /) -> bytes:
 def unpacked(pictures: bytes, target: Path, /) -> Outcome[Path]:
     """Unpacks what a sandbox returned into the folder its view is kept in."""
 
-    def extracted() -> Path:
-        target.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(fileobj=io.BytesIO(pictures)) as archive:
-            archive.extractall(target, filter="data")
-        return target
+    def extracted(archive: tarfile.TarFile, /) -> Outcome[Path]:
+        with archive:
+            return catch(archive.extractall, exception=OSError)(target, filter="data").map(lambda _: target).map_error(partial(Fault.of, Reason.UNWRITABLE, target))
 
-    return catch(extracted, exception=(tarfile.TarError, OSError))().map_error(partial(Fault.of, Reason.UNREADABLE, target))
+    return catch(tarfile.open, exception=tarfile.TarError)(fileobj=io.BytesIO(pictures)).map_error(partial(Fault.of, Reason.UNREADABLE, "pictures a sandbox returned")).bind(extracted)
 
 
 async def sent(root: Path, commit: str, job: Job, files: Mapping[str, bytes], folders: tuple[str, ...], limiter: anyio.CapacityLimiter, target: Path, /) -> Outcome[Path]:
     """Sends one job to a sandbox holding the working tree or a commit and keeps the pictures it returns in `target`."""
-    line = LINE.format(builds=BUILDS.format(build=BUILD, folders=shlex.join(folders)) if job.steps else "")
-    load = await anyio.to_thread.run_sync(packed, job, files)
+    builds = f"mkdir -p values; cp -r $job/values/. values/ 2>/dev/null || true; flakenv exec -- bash {BUILD} {shlex.join(folders)}; " if job.steps else ""
+    line = (
+        "set -e; export PATH=$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH; job=$(mktemp -d); trap 'rm -rf values' EXIT; tar -x -C $job; "
+        f'{{ {builds}flakenv exec -- bash -c \'exec "$BLENDER_BIN" -b --factory-startup --python-exit-code 1 --python "$1/{SCENE.name}" -- "$1/job.json"\' draw $job; }} 1>&2; '
+        "tar -c -C $job/out ."
+    )
+    load = await to_thread.run_sync(packed, job, files)
     async with limiter:
         run = await anyio.run_process(("boatparty", "run", *(("--commit", commit) if commit else ()), "--sh", line), input=load, cwd=root, check=False, stderr=subprocess.PIPE)
     if run.returncode:
-        return Error(Fault.of(Reason.FAILED, f"drawing of {', '.join(render.file for patch in job.patches for render in patch.renders)}", run.stderr.decode(errors="replace")[-MESSAGE:]))
-    kept: Outcome[Path] = await anyio.to_thread.run_sync(unpacked, run.stdout, target)
-    return kept
+        return Error(Fault.of(Reason.FAILED, f"drawing of {', '.join(render.file for patch in job.patches for render in patch.renders)}", run.stderr.decode(errors="replace")[-1200:]))
+    return await to_thread.run_sync(unpacked, run.stdout, target)
 
 
 def planned(material: Material, root: Path, /, *, views: tuple[View, ...], lights: tuple[Light, ...], pixels: int | None, sets: Path | None, commit: str, seed: int) -> Plan:
@@ -262,9 +255,9 @@ async def drawn(
     """Draws the kit of a material: ours from its chain or its maps and the set it is judged against from its maps, each view a sandbox of its own, with nothing drawn that the cache holds."""
     if material.document is not None:
         return Error(Fault.of(Reason.UNMET, material.document, member="a processor build that reads design documents, so state its chain"))
-    plan = await anyio.to_thread.run_sync(partial(planned, material, root, views=views, lights=lights, pixels=pixels, sets=sets, commit=commit, seed=seed))
+    plan = await to_thread.run_sync(partial(planned, material, root, views=views, lights=lights, pixels=pixels, sets=sets, commit=commit, seed=seed))
     key = digest(*(folder.name for folder in plan.kept.values()))
-    if (kit := await anyio.to_thread.run_sync(held, key)) is not None:
+    if (kit := await to_thread.run_sync(held, key)) is not None:
         return Ok(kit)
 
     async def one(place: tuple[Side, View], /) -> Outcome[Path]:
@@ -274,10 +267,10 @@ async def drawn(
         match plan.sources[place[0]]:
             case Chain() as chain:
                 whole = msgspec.structs.replace(patches[0], planes=PLANES)
-                files = {f"values/{digest(chain.name)}.cpp": chain.unit.encode()} if chain.unit else {}
+                files = {f"values/{digest(chain.name)}.cpp": chain.unit.encode()} if chain.unit is not None else {}
                 return await sent(root, commit, Job(steps=chain.steps, patches=(whole, *patches[1:])), files, chain.folders, limiter, target)
             case Set() as maps:
-                cuts = await anyio.to_thread.run_sync(mapped, maps, patches, plan.staged(place))
+                cuts = await to_thread.run_sync(mapped, maps, patches, plan.staged(place))
                 return await cuts.abind(lambda held_cuts: sent(root, commit, Job(patches=held_cuts[0]), held_cuts[1], (), limiter, target))
 
     jobs = await amap(one, plan.shots)
@@ -288,7 +281,7 @@ async def drawn(
         for side, source in plan.sources.items()
         if (side, View.ARM) in plan.shots
     }
-    return await anyio.to_thread.run_sync(lambda: completed(jobs).bind(lambda _: assembled(kit, tuple(path for _, path in frames), arms, seed)))
+    return await to_thread.run_sync(lambda: completed(jobs).bind(lambda _: assembled(kit, tuple(path for _, path in frames), arms, seed)))
 
 
 def mapped(maps: Set, patches: tuple[Patch, ...], staged: Path, /) -> Outcome[tuple[tuple[Patch, ...], Mapping[str, bytes]]]:
@@ -303,7 +296,7 @@ def mapped(maps: Set, patches: tuple[Patch, ...], staged: Path, /) -> Outcome[tu
     named = tuple(msgspec.structs.replace(patch, maps={kind: f"{at}-{kind}.tif" for kind in found}, relief=maps.relief) for at, patch in enumerate(patches))
 
     def read(written: tuple[Path, ...], /) -> tuple[tuple[Patch, ...], Mapping[str, bytes]]:
-        numpy.savez_compressed(staged / PLANES, **planes_of(staged))
+        numpy.savez_compressed(staged / PLANES, **planes_of(staged))  # ty: ignore[invalid-argument-type]
         return named, {file.name: file.read_bytes() for file in written}
 
     return cuts.map(read)

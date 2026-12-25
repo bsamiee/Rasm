@@ -29,6 +29,6 @@ internal import Testing
         let output = try device.output(.rgba32, 8, 8)
         _ = try await Renderer.shared(for: device).run(ImageConvolution.restoringDetail(of: source, from: reference, to: estimate, into: output, isDenoised: isDenoised))
         let pixels = try output.raster(.rgba32)
-        expectNoDifference([pixels[4, 4], pixels[0, 0]].map { pixel in pixel.x }.map { value in (value * 1_000).rounded() / 1_000 }, [speck, 0.25])
+        expectNoDifference([pixels[4, 4], pixels[0, 0]].map(\.x).map { value in (value * 1_000).rounded() / 1_000 }, [speck, 0.25])
     }
 }

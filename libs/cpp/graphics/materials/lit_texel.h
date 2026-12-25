@@ -152,14 +152,17 @@ struct Lit_texel {
     auto lit(const Around around, const float3 toward, const float exterior_ior, const float white_luminance) const -> float3 {
         const auto response = viewed(layered(surface, frame, coat_frame), with<&Passage::walked>(passage(toward, exterior_ior), false));
         const metal::float2x3 colors = reflectances();
-        return response.lit(Sheltered_surroundings<Around>{around, outward, open, seen, metal::saturate(colors[0] + colors[1]), softened, spreading()}) + safe_div(response.emitted(), float3(white_luminance));
+        return response.lit(Sheltered_surroundings<Around>{around, outward, open, seen, metal::saturate(colors[0] + colors[1]), softened, spreading()})
+               + safe_div(response.emitted(), float3(white_luminance));
     }
 
     auto reflectances() const -> metal::float2x3 {
         const float3 opaque = metal::mix(surface.base.rgb * surface.base.a, surface.subsurface.rgb, surface.subsurface.a);
         const float3 dielectric = normal_reflectance(surface.ior) * surface.specular.a * surface.specular.rgb;
-        return {metal::mix(opaque, float3(1.0F), surface.transmission.a) * (1.0F - surface.conductor.a),
-            metal::mix(dielectric, surface.conductor_weight * surface.conductor.rgb, surface.conductor.a) + surface.coat.a * normal_reflectance(surface.coat_ior)};
+        return {
+            metal::mix(opaque, float3(1.0F), surface.transmission.a) * (1.0F - surface.conductor.a),
+            metal::mix(dielectric, surface.conductor_weight * surface.conductor.rgb, surface.conductor.a) + surface.coat.a * normal_reflectance(surface.coat_ior)
+        };
     }
 };
 

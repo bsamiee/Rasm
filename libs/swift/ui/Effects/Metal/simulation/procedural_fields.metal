@@ -4,8 +4,8 @@
 
 #include "color/views.h"
 #include "effect.h"
-#include "graphics/effects/procedural.h"
 #include "graphics/effects/particles/populations.h"
+#include "graphics/effects/procedural.h"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/procedural/atmosphere.h"
 #include "graphics/imaging/procedural/clouds.h"

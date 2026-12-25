@@ -45,8 +45,6 @@ constexpr metal_packed_float3x2 identity{.rows = {{1, 0}, {0, 1}, {0, 0}}};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-using Pixels = std::vector<std::array<float, 4>>;
-
 enum class Pipeline : std::uint8_t { compute, render };
 
 struct Outline {
@@ -177,8 +175,7 @@ constexpr auto coverage = [](float pixel, float start, float end) static { retur
 
 template <typename Values>
 auto uploaded(const Compute_harness& harness, const Values& values) -> id<MTLBuffer> {
-    using Value = std::ranges::range_value_t<Values>;
-    return values.empty() ? checked(harness.upload(std::views::single(Value{}))) : checked(harness.upload(values));
+    return values.empty() ? checked(harness.upload(std::views::single(std::ranges::range_value_t<Values>{}))) : checked(harness.upload(values));
 }
 
 auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scene {
@@ -264,7 +261,7 @@ auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scen
     return scene;
 }
 
-auto rendered(const Drawing& drawing, Pipeline pipeline = Pipeline::compute) -> Pixels {
+auto rendered(const Drawing& drawing, Pipeline pipeline = Pipeline::compute) -> std::vector<std::array<float, 4>> {
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open());
         auto scene = tiled(harness, drawing);
@@ -310,7 +307,7 @@ auto supersampled(simd_uint2 viewport, Inside inside) -> std::vector<double> {
     }) | std::ranges::to<std::vector>();
 }
 
-auto check_alpha(const Pixels& pixels, const std::vector<double>& expected, double tolerance) -> void {
+auto check_alpha(const std::vector<std::array<float, 4>>& pixels, const std::vector<double>& expected, double tolerance) -> void {
     const auto alpha = pixels | std::views::transform([](const auto& pixel) static { return static_cast<double>(pixel[3]); });
     CHECK_THAT(alpha, Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = tolerance}));
 }

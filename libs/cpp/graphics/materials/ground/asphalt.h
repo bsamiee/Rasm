@@ -1,10 +1,10 @@
 #pragma once
 
-#include "granular.h"
-#include "../../shading/primitives.h"
 #include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
+#include "granular.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

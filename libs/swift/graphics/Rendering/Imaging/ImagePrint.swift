@@ -6,11 +6,9 @@ internal import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ImagePrint: Sendable {
-    public struct Raster: Sendable {
+    @MemberwiseInit(.public) public struct Raster: Sendable {
         public var marks: PrintRaster
-        public var diffusion: PlateDiffusion
-
-        public init(marks: PrintRaster, diffusion: PlateDiffusion = PlateDiffusion()) { (self.marks, self.diffusion) = (marks, diffusion) }
+        public var diffusion: PlateDiffusion = PlateDiffusion()
     }
 
     @MemberwiseInit(.public) public struct Sheet: Sendable {
@@ -68,16 +66,13 @@ public struct ImagePrint: Sendable {
         self.films = films
         self.thresholds = thresholds
         prepared =
-            [
-                ImageGPU.kernel("ink_films", into: inks, buffers: [record]),
-                Self.kernel("separation_table", into: films, reading: [.texture(2): .texture(inks)], record: record)
-            ] + screens.flatMap(\.self)
+            [ImageGPU.kernel("ink_films", into: inks, buffers: [record]), Self.kernel("separation_table", into: films, reading: [.texture(2): .texture(inks)], record: record)]
+            + screens.flatMap(\.self)
     }
 
     func record(at corner: SIMD2<Float>?) -> Halftone {
         func handle(_ texture: (any MTLTexture)?) -> TextureTableHandle { .init(handle: texture?.gpuResourceID._impl ?? 0) }
-        return Halftone(
-            first: handle(films[0]), second: handle(films.dropFirst().first), inks: handle(inks), thresholds: handle(thresholds), corner: corner ?? process.center, process: process)
+        return Halftone(first: handle(films[0]), second: handle(films.dropFirst().first), inks: handle(inks), thresholds: handle(thresholds), corner: corner ?? process.center, process: process)
     }
 
     // --- [SHEETS]
@@ -100,18 +95,16 @@ public struct ImagePrint: Sendable {
             case nil:
                 [
                     Self.kernel(
-                        "plate_screens", into: plates,
-                        reading: [.texture(2): Self.pair(tones), .texture(4): .texture(thresholds), .texture(5): .texture(inks), .texture(6): .texture(sheet.bends)], record: record)
+                        "plate_screens", into: plates, reading: [.texture(2): Self.pair(tones), .texture(4): .texture(thresholds), .texture(5): .texture(inks), .texture(6): .texture(sheet.bends)],
+                        record: record)
                 ]
             }
-        let inked = Self.kernel(
-            "ink_impressions", into: impressions, reading: [.texture(2): Self.pair(plates), .texture(4): .texture(sheet.relief), .texture(5): .texture(inks)], record: record)
+        let inked = Self.kernel("ink_impressions", into: impressions, reading: [.texture(2): Self.pair(plates), .texture(4): .texture(sheet.relief), .texture(5): .texture(inks)], record: record)
         let page = try sheet.scan == nil ? target : ImageGPU.surface(target, format: .rgba16Float)
         let lit = Pass(
             "printed_sheet",
-            bindings: [
-                .texture(0): .texture(page), .texture(1): Self.pair(impressions), .texture(3): .texture(inks), .texture(4): .texture(sheet.relief), .buffer(0): record, .buffer(2): paper
-            ], library: .rendering)
+            bindings: [.texture(0): .texture(page), .texture(1): Self.pair(impressions), .texture(3): .texture(inks), .texture(4): .texture(sheet.relief), .buffer(0): record, .buffer(2): paper],
+            library: .rendering)
         let scanned = [sheet.scan].compactMap(\.self).map { scan in ImageGPU.kernel("scanned_sheet", into: target, reading: [page], buffers: [.value(scan)]) }
         return copied + [separated] + exposed + [inked, lit] + scanned
     }
@@ -127,16 +120,14 @@ public struct ImagePrint: Sendable {
         try RenderingError.require(raster.marks.resolution.x > 0 && raster.marks.resolution.y > 0, .parameters)
         let (rows, width, height) = (Int(DiffusionTile.rows.rawValue), Int(DiffusionTile.width.rawValue), Int(DiffusionTile.height.rawValue))
         return try zip(tones, plates).enumerated().map { half, planes throws(RenderingError) in
-            let raised = try ImageGPU.surface(
-                planes.1, width: dots(planes.1.width, raster.marks.resolution.x), height: dots(planes.1.height, raster.marks.resolution.y), format: .rgba16Float)
+            let raised = try ImageGPU.surface(planes.1, width: dots(planes.1.width, raster.marks.resolution.x), height: dots(planes.1.height, raster.marks.resolution.y), format: .rgba16Float)
             var (diffusion, marks) = (raster.diffusion, raster.marks)
             diffusion.seed &+= UInt32(half)
             marks.texelSize = process.texelSize
             let tiles = MTLSize(width: 1 + (raised.width - 1) / width, height: 1 + (raised.height - 1) / height, depth: 1)
             return [
                 ImageGPU.kernel(
-                    "plate_diffusion", into: raised, reading: [planes.0], buffers: [.value(diffusion)],
-                    grid: .threadgroups(tiles, threadsPerThreadgroup: MTLSize(width: rows, height: 1, depth: 1))),
+                    "plate_diffusion", into: raised, reading: [planes.0], buffers: [.value(diffusion)], grid: .threadgroups(tiles, threadsPerThreadgroup: MTLSize(width: rows, height: 1, depth: 1))),
                 ImageGPU.kernel("raster_marks", into: planes.1, reading: [raised], buffers: [.value(marks)])
             ]
         }.flatMap(\.self)
@@ -150,6 +141,8 @@ public struct ImagePrint: Sendable {
 
     private static func kernel(_ function: String, into planes: [any MTLTexture], reading inputs: [Pass.Binding: Pass.Argument], record: Pass.Argument? = nil) -> Pass {
         let held = [Pass.Binding.texture(0): pair(planes)].merging(inputs) { output, _ in output }
-        return Pass(function, bindings: record.map { held.merging([.buffer(0): $0]) { _, record in record } } ?? held, library: .rendering, grid: .threads(MTLSize(width: planes[0].width, height: planes[0].height, depth: 1)))
+        return Pass(
+            function, bindings: record.map { held.merging([.buffer(0): $0]) { _, record in record } } ?? held, library: .rendering,
+            grid: .threads(MTLSize(width: planes[0].width, height: planes[0].height, depth: 1)))
     }
 }

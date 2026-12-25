@@ -704,8 +704,7 @@ public final class Renderer: Sendable {
             target, load: .clear, clear: MTLClearColorMake(Double(background.x * background.w), Double(background.y * background.w), Double(background.z * background.w), Double(background.w)))
         let render = Pass.Render(descriptor: descriptor, label: label)
         let attachments = try render.attachments(on: device)
-        async let resolve = Result { () async throws(RenderingError) in
-            try await library.pipeline(for: .vector(into: attachments.colorFormats.map { .init($0) }, sampleCount: attachments.sampleCount))
+        async let resolve = Result { () async throws(RenderingError) in try await library.pipeline(for: .vector(into: attachments.colorFormats.map { .init($0) }, sampleCount: attachments.sampleCount))
         }
         let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
         return VectorRasterPass(render: render, attachments: attachments, pipeline: try await resolve.get(), buffers: buffers)

@@ -8,7 +8,6 @@ using graphics::materials::Listed;
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
 using graphics::scheduling::Failure;
-using graphics::scheduling::Outcome;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -113,9 +112,10 @@ auto every(Items&& items, Step made) -> std::expected<void, Refusal> {
 }
 
 auto answered(const material_error* _Nullable* _Nullable error, std::expected<void, Refusal> outcome) noexcept -> material_status {
-    const auto status = graphics::materials::answered(nullptr, outcome ? Outcome<>{} : graphics::scheduling::failure(outcome.error().cause, {}));
-    error != nullptr ? void(*error = outcome ? nullptr : new(std::nothrow) material_error{.status = status, .message = std::move(outcome.error().message), .place = std::move(outcome.error().place)})
-                     : void();
+    const auto status = graphics::materials::answered(nullptr, outcome ? std::expected<void, Failure>{} : graphics::scheduling::failure(outcome.error().cause, {}));
+    std::ranges::for_each(graphics::scheduling::target_of(error), [&](const material_error* _Nullable& into) {
+        into = outcome ? nullptr : new(std::nothrow) material_error{.status = status, .message = std::move(outcome.error().message), .place = std::move(outcome.error().place)};
+    });
     return status;
 }
 
@@ -491,7 +491,9 @@ struct Reader {
                     return state(part, spots[index], at, without(entry, entry_keys));
                 };
                 return as<NSString>(list[index]) != nil ? state(part, spots[index], at, list[index])
-                       : entry == nil ? refused(at, std::format("is {}, no entry", shown(list[index]))) : twice ? refused(at, "stands there twice") : build();
+                       : entry == nil                   ? refused(at, std::format("is {}, no entry", shown(list[index])))
+                       : twice                          ? refused(at, "stands there twice")
+                                                        : build();
             });
         };
         return value == NSNull.null        ? restore(all, place)
@@ -873,8 +875,10 @@ auto designed(const material_library& library, id value, std::span<const Stage> 
 }
 
 auto tokens(std::string_view place) -> std::vector<std::string> {
-    return place | std::views::chunk_by([](char before, char after) static { return before != '.' && after != '.' && after != '['; })
-           | std::views::transform([](const auto& part) static { return part | std::ranges::to<std::string>(); }) | std::views::filter([](const std::string& part) static { return part != "."; })
+    return place
+           | std::views::chunk_by([](char before, char after) static { return before != '.' && after != '.' && after != '['; })
+           | std::views::transform([](const auto& part) static { return part | std::ranges::to<std::string>(); })
+           | std::views::filter([](const std::string& part) static { return part != "."; })
            | std::ranges::to<std::vector>();
 }
 
@@ -1000,8 +1004,7 @@ material_design::material_design(const material_library& held, std::vector<Stage
     std::ranges::for_each(std::views::indices(stages.size()), [&](std::size_t node) {
         const auto& varied = stages[node].varied;
         const auto pictured = std::views::filter([&](std::size_t varying) { return varied[varying].control.field.kind == material_field_kind_image; });
-        std::ranges::for_each(
-            std::views::indices(varied.size()) | pictured, [&](std::size_t varying) { images.push_back({.path = varied[varying].path.c_str(), .node = node, .varying = varying}); });
+        std::ranges::for_each(std::views::indices(varied.size()) | pictured, [&](std::size_t varying) { images.push_back({.path = varied[varying].path.c_str(), .node = node, .varying = varying}); });
     });
 }
 

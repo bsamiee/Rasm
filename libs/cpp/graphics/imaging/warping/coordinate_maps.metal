@@ -22,7 +22,8 @@ struct Picture {
         constexpr metal::sampler mirror(metal::coord::normalized, metal::filter::linear, metal::address::mirrored_repeat);
         constexpr metal::sampler repeat(metal::coord::normalized, metal::filter::linear, metal::address::repeat);
         const bool hardware = map.sampling == metal_sampling_code_linear && map.across == map.down && map.across != metal_wrap_mode_code_black;
-        const auto filtered = [&] { return texture.sample(map.across == metal_wrap_mode_code_clamp ? clamp : map.across == metal_wrap_mode_code_mirror ? mirror : repeat, point / extent); };
+        const bool repeats = map.across == metal_wrap_mode_code_periodic;
+        const auto filtered = [&] { return texture.sample(repeats ? repeat : map.across == metal_wrap_mode_code_mirror ? mirror : clamp, point / extent); };
         return !present(point) ? float4(0.0F) : hardware ? filtered() : sampled_associated(texture, point, {map.sampling, map.reach, map.across, map.down});
     }
 };
@@ -31,9 +32,8 @@ struct Picture {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void warped(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> input [[texture(1)]],
-    const device uchar* const buffer [[buffer(0)]]) {
+[[kernel]] void warped(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]], const device uchar* const buffer [[buffer(0)]]) {
     const Warped_parameters record = *reinterpret_cast<const device Warped_parameters*>(buffer);
     const float2 pixel = float2(grid_position()) + 0.5F;
     const Warp_frame frame{float2(texture_extent(output)), float2(texture_extent(input)), 1.0F, nullptr};
@@ -41,7 +41,17 @@ struct Picture {
     const auto share_at = [&](const float2 at) { return varied(record.share, at / frame.output); };
     const Steps<uint(warp_sample_limit)> samples(record.samples);
     const auto contribution = [&](const device uchar* const sample) {
-        return resampled<Coordinate_maps, uint(warp_axis_limit)>(payload_after<Warp_sample_parameters>(sample), next_record(sample), pixel, frame, share_at, picture, uint(warp_trace_limit) / samples.count);
+        return resampled<Map_records<Map_parameters,
+                             Planar_map_parameters,
+                             Reprojection_map_parameters,
+                             Displacement_map_parameters,
+                             Polar_map_parameters,
+                             Shaken_map_parameters,
+                             St_map_map_parameters,
+                             Offsets_map_parameters,
+                             Gradient_map_parameters,
+                             Grid_map_parameters>,
+            uint(warp_axis_limit)>(payload_after<Warp_sample_parameters>(sample), next_record(sample), pixel, frame, share_at, picture, uint(warp_trace_limit) / samples.count);
     };
     const Samples start{float4(0.0F), float4(0.0F), step_after<Warped_parameters>(buffer)};
     const Samples total = fold(samples, start, [&](const uint, const Samples held) {
@@ -57,7 +67,16 @@ struct Picture {
     const uint2 position = grid_position();
     const Warp_frame frame{float2(texture_extent(output)), float2(record.width, record.height), 1.0F, nullptr};
     const device uchar* const maps = step_after<St_map_parameters>(buffer);
-    const Mapped sample = mapped<Coordinate_maps>(maps + sizeof(metal_step_header), next_record(maps), float2(position) + 0.5F, frame, 1.0F);
+    const Mapped sample = mapped<Map_records<Map_parameters,
+        Planar_map_parameters,
+        Reprojection_map_parameters,
+        Displacement_map_parameters,
+        Polar_map_parameters,
+        Shaken_map_parameters,
+        St_map_map_parameters,
+        Offsets_map_parameters,
+        Gradient_map_parameters,
+        Grid_map_parameters>>(maps + sizeof(metal_step_header), next_record(maps), float2(position) + 0.5F, frame, 1.0F);
     const auto encoded = [&] {
         const float3 at = bounded_point(sample.point, frame.source, parameters_of<Map_parameters>(sample.last));
         return float4(at.x / frame.source.x, 1.0F - at.y / frame.source.y, at.zz);

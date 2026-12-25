@@ -22,9 +22,8 @@ public import SwiftUI
         let shader = Shader(
             function: function,
             arguments: [
-                .boundingRect, .float(Float(pixel)), .float(max(interval, 1e-6)), .float(origin), .float(Float(max(1, indexEvery))),
-                .float(min(max(0, bandFill), 1)), .float2(width, width * max(indexWidthScale, 0)),
-                .color(low), .color(high), .color(ink)
+                .boundingRect, .float(Float(pixel)), .float(max(interval, 1e-6)), .float(origin), .float(Float(max(1, indexEvery))), .float(min(max(0, bandFill), 1)),
+                .float2(width, width * max(indexWidthScale, 0)), .color(low), .color(high), .color(ink)
             ])
         return .layer(shader, maxSampleOffset: CGSize(width: pixel, height: pixel))
     }

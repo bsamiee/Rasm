@@ -176,14 +176,19 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
         const float2 own = direction(center.xy);
         const auto traced = [&](const uint side) {
             const float sense = side == 0U ? -1.0F : 1.0F;
-            return fold(Steps<shader_most_convolution_steps>(record.steps), Streamline{at, sense * own, float2(0.0F)}, [&](const uint index, const Streamline held) {
-                const float2 sampled = direction(field.sample(smooth, held.at + 0.5F * stride * held.heading).xy);
-                const float2 heading = sampled * (axes ? metal::copysign(1.0F, metal::dot(sampled, held.heading)) : sense);
-                const float2 next = held.at + stride * heading;
-                const float weight = weights[index][side];
-                const bool inside = metal::all(next > 0.0F && next < 1.0F) && metal::any(heading != 0.0F);
-                return inside ? Streamline{next, heading, held.sum + weight * float2(drawn(next), 1.0F)} : Streamline{held.at, float2(0.0F), held.sum};
-            }, [](const Streamline held) { return metal::any(held.heading != 0.0F); }).sum;
+            return fold(
+                Steps<shader_most_convolution_steps>(record.steps),
+                Streamline{at, sense * own, float2(0.0F)},
+                [&](const uint index, const Streamline held) {
+                    const float2 sampled = direction(field.sample(smooth, held.at + 0.5F * stride * held.heading).xy);
+                    const float2 heading = sampled * (axes ? metal::copysign(1.0F, metal::dot(sampled, held.heading)) : sense);
+                    const float2 next = held.at + stride * heading;
+                    const float weight = weights[index][side];
+                    const bool inside = metal::all(next > 0.0F && next < 1.0F) && metal::any(heading != 0.0F);
+                    return inside ? Streamline{next, heading, held.sum + weight * float2(drawn(next), 1.0F)} : Streamline{held.at, float2(0.0F), held.sum};
+                },
+                [](const Streamline held) { return metal::any(held.heading != 0.0F); })
+                .sum;
         };
         const float2 sum = float2(drawn(at), 1.0F) + (record.length > 0.0F ? traced(0U) + traced(1U) : float2(0.0F));
         const float streak = metal::saturate(0.5F + (sum.x / sum.y - 0.5F) * record.contrast * metal::sqrt(sum.y));

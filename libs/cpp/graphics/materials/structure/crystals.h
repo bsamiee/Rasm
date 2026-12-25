@@ -25,7 +25,8 @@ typedef struct material_crystal_phase {
     float affinity PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Change of the logarithm of its share per unit of enrichment");
     float mantle PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Mean share of the radius another phase overgrows, up to twice that on a single crystal");
     uint32_t overgrowth PARAMETER(parameter_unit_one, 0, material_crystal_phases - 1, "Phase of that mantle");
-    uint32_t generation PARAMETER(parameter_unit_one, 0, material_crystal_phases - 1, "Order of growth, up to 4 phases of one generation competing for the same nuclei and earlier ones keeping their shape");
+    uint32_t generation PARAMETER(
+        parameter_unit_one, 0, material_crystal_phases - 1, "Order of growth, up to 4 phases of one generation competing for the same nuclei and earlier ones keeping their shape");
 } material_crystal_phase;
 
 typedef struct material_crystals {
@@ -50,9 +51,9 @@ typedef struct material_dendrite {
 
 #ifdef __METAL_VERSION__
 
-#include "fractures.h"
 #include "../../shading/geometry.h"
 #include "../../shading/gradient_noise.h"
+#include "fractures.h"
 
 struct Crystal_setting {
     float3 pole;
@@ -238,7 +239,9 @@ static inline auto arm_heading(const float arms, const float2 at) -> float2 {
     const float largest = metal::max3(size.x, size.y, size.z);
     const float chamfer = 0.5F * (size.x + size.y + size.z);
     const float3 face = metal::select(float3(size == largest), float3(0.5F), chamfer > largest);
-    return {metal::mix(rounded, metal::max(chamfer, largest), habit.faceting), metal::mix(float3(plan.xy * plan.z, p.z) / metal::max(rounded, FLT_MIN), metal::copysign(face, p), habit.faceting) / aspect};
+    return {
+        metal::mix(rounded, metal::max(chamfer, largest), habit.faceting), metal::mix(float3(plan.xy * plan.z, p.z) / metal::max(rounded, FLT_MIN), metal::copysign(face, p), habit.faceting) / aspect
+    };
 }
 
 // --- [NUCLEATION]
@@ -267,19 +270,24 @@ static inline auto bred(const material_crystals& crystals, const Habits habits, 
         [&](const uint, const Crystal_brood held) {
             const material_crystal_phase phase = habits(held.last);
             const float rich = phase.share * enriched(phase, richness);
-            return Crystal_brood{.share = held.share + phase.share,
+            return Crystal_brood{
+                .share = held.share + phase.share,
                 .finest = phase.share > 0.0F ? metal::min(held.finest, phase.size) : held.finest,
                 .covering = 0.0F,
                 .richness = held.richness + rich,
                 .affinity = held.affinity + rich * phase.affinity,
                 .first = held.first,
                 .last = held.last + 1U,
-                .confluent = false};
+                .confluent = false
+            };
         },
         [&](const Crystal_brood held) { return habits(held.last).generation == generation; });
     const bool confluent = kin.last == count && crystals.confluent != 0U;
-    return with<&Crystal_brood::covering, &Crystal_brood::richness, &Crystal_brood::affinity, &Crystal_brood::confluent>(
-        kin, confluent ? float(kin.share > 0.0F) : metal::min(kin.share / left, densest), confluent ? safe_div(kin.richness, kin.share, 1.0F) : 1.0F, confluent ? safe_div(kin.affinity, kin.richness) : 0.0F, confluent);
+    return with<&Crystal_brood::covering, &Crystal_brood::richness, &Crystal_brood::affinity, &Crystal_brood::confluent>(kin,
+        confluent ? float(kin.share > 0.0F) : metal::min(kin.share / left, densest),
+        confluent ? safe_div(kin.richness, kin.share, 1.0F) : 1.0F,
+        confluent ? safe_div(kin.affinity, kin.richness) : 0.0F,
+        confluent);
 }
 
 static inline auto clustered(const material_crystals& crystals, const float standard) -> float { return float(crystals.domain > 0.0F) * crystals.clustering * standard; }
@@ -308,18 +316,22 @@ static inline auto species(const material_crystals& crystals, const Crystal_broo
     };
     const float extended = brood.confluent ? 1.0F : separate();
 
-    return {habit,
+    return {
+        habit,
         metal::powr(volume * brood.share / (habit.share * extended), power),
         half_size * metal::mix(unit.x, unit.y, habit.faceting),
         1.0F / metal::mix(metal::min(1.0F, valley.x), M_SQRT1_2_F, habit.faceting),
         metal::powr(enriched(habit, richness) / brood.richness, power),
         (habit.affinity - brood.affinity) * power,
         even,
-        branch(crystals.seed, index)};
+        branch(crystals.seed, index)
+    };
 }
 
 template <int Rank>
-static inline auto nucleus_lattice(const Surface_location at, const float cell) -> Lattice<3> { return lattice_at(at.point * spanned<Rank> / cell); }
+static inline auto nucleus_lattice(const Surface_location at, const float cell) -> Lattice<3> {
+    return lattice_at(at.point * spanned<Rank> / cell);
+}
 
 static inline auto fed(const float3 far) -> float3 { return metal::max(1.0F - far * far * far * far, FLT_EPSILON); }
 
@@ -331,7 +343,15 @@ template <int Rank>
     const float3 away = corner + seat - at.local;
     const float3 far = away / growth_window;
     const float3 feed = fed(far);
-    return {words, (float3(address) + seat) * kind.cell, away * kind.cell, -4.0F * far * far * far / (growth_window * kind.cell * feed), feed.x * feed.y * feed.z, standard_draw(half_draws(words & 0xFFFFU).w), kind.habit.nucleation * half_draws(words >> 16U).w};
+    return {
+        words,
+        (float3(address) + seat) * kind.cell,
+        away * kind.cell,
+        -4.0F * far * far * far / (growth_window * kind.cell * feed),
+        feed.x * feed.y * feed.z,
+        standard_draw(half_draws(words & 0xFFFFU).w),
+        kind.habit.nucleation * half_draws(words >> 16U).w
+    };
 }
 
 template <int Rank>
@@ -350,16 +370,19 @@ template <int Rank>
     const float3 upright = swung(metal::any(setting.upright != 0.0F) ? setting.upright : setting.pole);
     const metal::float3x3 level = shading::basis(metal::mix(metal::copysign(1.0F, metal::dot(free, upright)) * free, swung(setting.pole), kind.habit.alignment), float3(1.0F, 0.0F, 0.0F));
     const metal::float2x2 spin = rotation(math_tau * turn.z * (1.0F - kind.habit.alignment));
-    return {level * metal::float3x3(float3(spin[0], 0.0F), float3(spin[1], 0.0F), float3(0.0F, 0.0F, 1.0F)),
+    return {
+        level * metal::float3x3(float3(spin[0], 0.0F), float3(spin[1], 0.0F), float3(0.0F, 0.0F, 1.0F)),
         half_draws(words >> 16U),
         kind.radius * metal::exp(kind.habit.spread * seat.size) * (patchy ? gathered() : 1.0F),
-        words.x ^ seat.words.w};
+        words.x ^ seat.words.w
+    };
 }
 
 // --- [IMPINGEMENT]
 
 template <int Rank>
-[[gnu::always_inline]] static inline auto arrived(const Crystal_species kind, const Crystal_seat seat, const Crystal_nucleus nucleus, const Wander wander, const float3 enrichment, const float pixel) -> Growth_front {
+[[gnu::always_inline]] static inline auto arrived(const Crystal_species kind, const Crystal_seat seat, const Crystal_nucleus nucleus, const Wander wander, const float3 enrichment, const float pixel)
+    -> Growth_front {
     const float size = nucleus.radius * kind.swell;
     const float amplitude = kind.habit.raggedness * kind.habit.size;
     const float3 local = (amplitude * wander.shift.xyz - seat.offset) * nucleus.frame / size;
@@ -370,7 +393,14 @@ template <int Rank>
 }
 
 template <int Rank>
-static inline auto contested(const material_crystals& crystals, const Crystal_species kind, const uint phase, const bool confluent, const Surface_location at, const Wander wander, const Crystal_setting setting, const Crystal_contest held) -> Crystal_contest {
+static inline auto contested(const material_crystals& crystals,
+    const Crystal_species kind,
+    const uint phase,
+    const bool confluent,
+    const Surface_location at,
+    const Wander wander,
+    const Crystal_setting setting,
+    const Crystal_contest held) -> Crystal_contest {
     constexpr uint3 axes(0U, 1U, 2U);
     const float pixel = at.footprint();
     const float limit = confluent ? FLT_MAX : 1.0F;
@@ -423,7 +453,8 @@ static inline auto grown(const material_crystals& crystals, const Habits habits,
     const auto nucleating = [&](const uint first, const Progress before) {
         const Crystal_brood brood = bred(crystals, habits, first, count, before.left, richness);
         const float resolved = brood.covering > 0.0F ? 1.0F - metal::smoothstep(fading.x, fading.y, pixel / brood.finest) : 0.0F;
-        const Wander outline = resolved > 0.0F ? wander<outline_octaves>(at.point, brood.finest, outline_exponent, 1.0F, pixel, stream_of(brood)) : Wander{float4(0.0F), metal::matrix<float, 3, 4>(0.0F)};
+        const Wander outline =
+            resolved > 0.0F ? wander<outline_octaves>(at.point, brood.finest, outline_exponent, 1.0F, pixel, stream_of(brood)) : Wander{float4(0.0F), metal::matrix<float, 3, 4>(0.0F)};
         return Progress{.state = before.state, .open = before.open, .left = before.left, .resolved = resolved, .brood = brood, .outline = outline, .contest = {}};
     };
 
@@ -442,7 +473,9 @@ static inline auto grown(const material_crystals& crystals, const Habits habits,
         const auto laid = [&](const Progress held, const Crystallite crystal, const Dual<2> share) {
             const Dual<2> weight = min(share, held.open);
             const Dual<2> kept = 1.0F - held.open + bared;
-            const auto visited = [&] { return with<&Progress::state, &Progress::open>(held, visit(held.state, crystal, kept.value > 0.0F ? weight / (kept + weight) : Dual<2>(1.0F)), held.open - weight); };
+            const auto visited = [&] {
+                return with<&Progress::state, &Progress::open>(held, visit(held.state, crystal, kept.value > 0.0F ? weight / (kept + weight) : Dual<2>(1.0F)), held.open - weight);
+            };
             return weight.value > 0.0F ? visited() : held;
         };
 
@@ -457,7 +490,8 @@ static inline auto grown(const material_crystals& crystals, const Habits habits,
                 const float3 local = -seat.offset * nucleus.frame;
                 const float2 arm = kind.habit.arms > 0.0F ? arm_heading(kind.habit.arms, local.xy / float2(1.0F, kind.habit.width)) : float2(1.0F, 0.0F);
                 const Dual<3> outward = max(outline, leading ? meeting : -meeting);
-                const Crystallite whole{.frame = nucleus.frame,
+                const Crystallite whole{
+                    .frame = nucleus.frame,
                     .local = local,
                     .arrival = Dual<3>(winner.front.time, winner.front.slope),
                     .edge = outward,
@@ -466,13 +500,15 @@ static inline auto grown(const material_crystals& crystals, const Habits habits,
                     .arm = arm,
                     .population = 1.0F,
                     .phase = winner.phase,
-                    .key = nucleus.key};
+                    .key = nucleus.key
+                };
                 const float mantle = 2.0F * kind.habit.mantle * nucleus.draw.w;
                 const auto mantled = [&] {
                     const Dual<3> rim = (winner.front - Growth_front{1.0F - mantle, float3(0.0F)}).distance();
                     const Dual<2> core = coverage(along(rim, at));
                     const uint grown_as = metal::min(kind.habit.overgrowth, Phases - 1U);
-                    const Crystallite crust = with<&Crystallite::edge, &Crystallite::draw, &Crystallite::phase, &Crystallite::key>(whole, max(outward, -rim), nucleus.draw.wzyx, grown_as, branch(nucleus.key, grown_as));
+                    const Crystallite crust =
+                        with<&Crystallite::edge, &Crystallite::draw, &Crystallite::phase, &Crystallite::key>(whole, max(outward, -rim), nucleus.draw.wzyx, grown_as, branch(nucleus.key, grown_as));
                     return laid(laid(held, with<&Crystallite::edge>(whole, max(outward, rim)), part * core), crust, part * (1.0F - core));
                 };
                 return mantle > 0.0F ? mantled() : laid(held, whole, part);
@@ -489,7 +525,8 @@ static inline auto grown(const material_crystals& crystals, const Habits habits,
             const float4 draw = unit_draws(words);
             const float population = metal::max(1.0F, block * block / (phase.size * phase.size));
             const float mean = metal::min(1.0F, brood.covering * phase.share / brood.share * enriched(phase, richness) / brood.richness);
-            const Crystallite crowd{.frame = metal::float3x3(1.0F),
+            const Crystallite crowd{
+                .frame = metal::float3x3(1.0F),
                 .local = float3(0.0F),
                 .arrival = Dual<3>(M_SQRT1_2_F),
                 .edge = Dual<3>(-0.5F * phase.size),
@@ -498,7 +535,8 @@ static inline auto grown(const material_crystals& crystals, const Habits habits,
                 .arm = float2(1.0F, 0.0F),
                 .population = population,
                 .phase = index,
-                .key = words.x};
+                .key = words.x
+            };
             return laid(held, crowd, brood.confluent && sibling + 1U == siblings ? held.open : before.open * ((1.0F - resolved) * sampled_mean(mean, population, draw.y)));
         };
 
@@ -507,12 +545,19 @@ static inline auto grown(const material_crystals& crystals, const Habits habits,
         return with<&Progress::open, &Progress::left>(shared, brood.confluent ? Dual<2>(0.0F) : shared.open, before.left * (1.0F - brood.covering));
     };
 
-    return fold(Steps<Phases>(count), Progress{.state = ground, .open = 1.0F, .left = 1.0F, .resolved = 0.0F, .brood = {}, .outline = {}, .contest = {}}, [&](const uint index, const Progress held) {
-        const Progress grouped = index == held.brood.last ? nucleating(index, held) : held;
-        const auto raced = [&] { return with<&Progress::contest>(grouped, contested<Rank>(crystals, kind_of(grouped.brood, index), index, grouped.brood.confluent, at, grouped.outline, setting, grouped.contest)); };
-        const Progress met = grouped.resolved > 0.0F && habits(index).share > 0.0F ? raced() : grouped;
-        return index + 1U == met.brood.last && met.brood.covering > 0.0F ? settled(met) : met;
-    }, [&](const Progress held) { return held.open.value > least_share; }).state;
+    return fold(
+        Steps<Phases>(count),
+        Progress{.state = ground, .open = 1.0F, .left = 1.0F, .resolved = 0.0F, .brood = {}, .outline = {}, .contest = {}},
+        [&](const uint index, const Progress held) {
+            const Progress grouped = index == held.brood.last ? nucleating(index, held) : held;
+            const auto raced = [&] {
+                return with<&Progress::contest>(grouped, contested<Rank>(crystals, kind_of(grouped.brood, index), index, grouped.brood.confluent, at, grouped.outline, setting, grouped.contest));
+            };
+            const Progress met = grouped.resolved > 0.0F && habits(index).share > 0.0F ? raced() : grouped;
+            return index + 1U == met.brood.last && met.brood.covering > 0.0F ? settled(met) : met;
+        },
+        [&](const Progress held) { return held.open.value > least_share; })
+        .state;
 }
 
 // --- [INTERIOR]
@@ -527,7 +572,12 @@ inline auto Crystallite::lamella(const float3 axis, const float pitch, const flo
     const Dual<3> above = level - metal::min(closest, other);
     const Dual<3> below = metal::max(closest, other) - level;
     const float rate = metal::length(level.slope);
-    return {int(nearest) - int(side < 0.0F), along(above * (1.0F / metal::max(metal::abs(other - closest), FLT_EPSILON)), at), along(min(above, below) * (1.0F / rate), at), noise_visibility(at.footprint() * rate) / population};
+    return {
+        int(nearest) - int(side < 0.0F),
+        along(above * (1.0F / metal::max(metal::abs(other - closest), FLT_EPSILON)), at),
+        along(min(above, below) * (1.0F / rate), at),
+        noise_visibility(at.footprint() * rate) / population
+    };
 }
 
 inline auto Crystallite::facet(const float3 axis, const float limit, const Surface_location at) const -> Facet {
@@ -569,11 +619,14 @@ static inline auto ridged(const material_dendrite dendrite, const material_cryst
         const Lamella step = crystal.lamella(float3(0.0F, 0.0F, 1.0F), dendrite.ridge, variation, bend, at);
         const float2 hidden = 1.0F - float2(ridge.resolved, step.resolved);
         const float lost = metal::dot(hidden * steep * steep, float2(1.0F, 1.0F - lying));
-        return ridge.contact * (steep.x * ridge.resolved) + step.place * (dendrite.ridge * steep.y * step.resolved) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, 0.5F * lost * (metal::length_squared(at.dx) + metal::length_squared(at.dy)));
+        return ridge.contact * (steep.x * ridge.resolved) + step.place * (dendrite.ridge * steep.y * step.resolved)
+               + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, 0.5F * lost * (metal::length_squared(at.dx) + metal::length_squared(at.dy)));
     };
     const Dual<2> valley = exp(min(along(crystal.edge, at), 0.0F) * (1.0F / dendrite.groove_width)) * (-dendrite.groove / crystal.population);
     const float2 across = safe_normalize(at.differential(metal::mix(crystal.frame * branch_axis, pole - facing * outward, 1.0F - lying)));
-    return {(dendrite.ridge > 0.0F ? combed() : Dual<2>(0.0F)) + valley, float2(across.y * across.y - across.x * across.x, -2.0F * across.x * across.y) * metal::rsqrt(crystal.population), 1.0F - lying};
+    return {
+        (dendrite.ridge > 0.0F ? combed() : Dual<2>(0.0F)) + valley, float2(across.y * across.y - across.x * across.x, -2.0F * across.x * across.y) * metal::rsqrt(crystal.population), 1.0F - lying
+    };
 }
 
 #endif

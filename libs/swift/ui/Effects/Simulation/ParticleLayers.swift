@@ -285,9 +285,10 @@ public enum ParticleLayers: Sendable {
             let pipeline = try EffectLibrary.computePipeline(function, device: device, constants: [2: .uint32(pairing.mode.rawValue)])
             let grid = MTLSize(width: pairing.count, height: 1, depth: 1)
             let group = try Renderer.threadgroupSize(for: .threads(grid), pipeline: pipeline)
-            let sortPasses = try pairing.dynamic.map { dynamic throws(RenderingError) in
-                try sortImagePoints(images, keys: dynamic.keys, order: dynamic.order, minimumAlpha: dynamic.minimumAlpha, layout: layout, groupWidth: UInt32(group.width))
-            } ?? []
+            let sortPasses =
+                try pairing.dynamic.map { dynamic throws(RenderingError) in
+                    try sortImagePoints(images, keys: dynamic.keys, order: dynamic.order, minimumAlpha: dynamic.minimumAlpha, layout: layout, groupWidth: UInt32(group.width))
+                } ?? []
             let dispatchGrid: Pass.Grid = pairing.dynamic.map { .indirect(arguments: $0.keys.buffer, offset: $0.keys.dispatchOffset) } ?? .threads(grid)
             let evaluate = Pass(
                 pipeline: pipeline, bindings: Pass.bindings(images, buffers: [.buffer(particles), .value(layout.grids), .value(layout.bounds), .value(motion), pairing.argument]), grid: dispatchGrid)
@@ -300,7 +301,8 @@ public enum ParticleLayers: Sendable {
 
     private static func particleLimit(on device: any MTLDevice) -> Int { min(Int(UInt32.max), device.maxBufferLength / particleStride) }
 
-    private static func sortImagePoints(_ images: [any MTLTexture], keys: ImageKeys, order: ImageOrder, minimumAlpha: Float, layout: ImageLattice, groupWidth: UInt32) throws(RenderingError) -> [Pass] {
+    private static func sortImagePoints(_ images: [any MTLTexture], keys: ImageKeys, order: ImageOrder, minimumAlpha: Float, layout: ImageLattice, groupWidth: UInt32) throws(RenderingError) -> [Pass]
+    {
         let halfSlots = keys.halfSlots
         let ordering = SIMD4(UInt32(halfSlots), order.rawValue, UInt32(imageParticleVertices), groupWidth)
         let threshold = SIMD4(layout.pixels.x, layout.pixels.y, minimumAlpha, 0)
@@ -383,9 +385,7 @@ public enum ParticleLayers: Sendable {
             let advance = Pass(
                 "curl_ribbons_step", bindings: bindings.merging([.texture(1): .texture(startGuide)]) { _, value in value }, library: .bundle(EffectLibrary.bundle), constants: constants,
                 grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
-            let turn = EffectLibrary.pass(
-                "curl_ribbons_advance", buffers: [.buffer(cache.head), .value(settings)], constants: constants,
-                grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
+            let turn = EffectLibrary.pass("curl_ribbons_advance", buffers: [.buffer(cache.head), .value(settings)], constants: constants, grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
             try EffectLibrary.encode([advance, turn], into: &graph)
         }
         let style = RibbonStyle(viewport: SIMD4(pixels.x, pixels.y, width.amount, width.worldSpace ? 1 : 0), root: root, tip: tip, softness: softness)

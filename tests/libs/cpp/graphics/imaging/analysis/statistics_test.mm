@@ -55,25 +55,21 @@ TEST_CASE("Chroma measures channel spread in straight light and excludes uncover
     };
     constexpr std::array<std::array<float, 4>, 5> expected{{{}, {0.75F, 0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, {}, {}}};
     constexpr Color_samples settings{.region = {.left = 1, .top = 0, .right = 5, .bottom = 1}, .stored = 0, .chroma = 1};
-    with_image(input.size(), 1, [&](const Image& image) {
-        CHECK_THAT(image.pass("color_samples", {image.plane(input, input.size())}, {image.uniform(settings)}), Catch::Matchers::RangeEquals(expected));
-    });
+    with_image(
+        input.size(), 1, [&](const Image& image) { CHECK_THAT(image.pass("color_samples", {image.plane(input, input.size())}, {image.uniform(settings)}), Catch::Matchers::RangeEquals(expected)); });
 }
 
 TEST_CASE("Chromatic bands accumulate straight RGB and its weight in the same units", "[gpu][analysis]") {
-    const auto [gain, luminance, chroma, offset, weight, neutral] = GENERATE(
-        table<float, float, float, float, float, float>({{1, 0, 0, 0, 1, 1}, {1, 2, 1, 0.125F, 0.25F, 0.125F}, {1, 1, 0, 0, 0.5F, 0.125F}, {2, 1, 0, -0.5F, 0.5F, 0}}));
+    const auto [gain, luminance, chroma, offset, weight, neutral] =
+        GENERATE(table<float, float, float, float, float, float>({{1, 0, 0, 0, 1, 1}, {1, 2, 1, 0.125F, 0.25F, 0.125F}, {1, 1, 0, 0, 0.5F, 0.125F}, {2, 1, 0, -0.5F, 0.5F, 0}}));
     const auto alpha = GENERATE(0.25F, 1.0F);
     CAPTURE(gain, luminance, chroma, offset, alpha);
     const std::array color{0.75F, 0.5F, 0.25F, alpha};
     const std::array input{color, std::array{0.125F, 0.125F, 0.125F, alpha}, std::array{1.0F, 1.0F, 1.0F, 0.0F}, color};
     const std::array weights{weight, neutral, 0.0F, 0.0F};
-    const Chromatic_band settings{.luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F},
-        .region = {.left = 0, .top = 0, .right = 3, .bottom = 1},
-        .gain = gain,
-        .luminance_power = luminance,
-        .chroma_power = chroma,
-        .offset = offset};
+    const Chromatic_band settings{
+        .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F}, .region = {.left = 0, .top = 0, .right = 3, .bottom = 1}, .gain = gain, .luminance_power = luminance, .chroma_power = chroma, .offset = offset
+    };
     with_image(input.size(), 1, [&](const Image& image) {
         const auto actual = image.pass("chromatic_band", {image.plane(input, input.size())}, {image.uniform(settings)});
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger, const auto& band) {

@@ -80,7 +80,8 @@ struct Brush_sectors {
     }
 
     [[gnu::always_inline]] auto with(const metal::float2x4 sectors, const Brush_taps taps) const -> Brush_sectors {
-        const auto moments = metal::transpose(metal::float2x4(taps.share.x * float4(taps.light[0], metal::length_squared(taps.light[0])), taps.share.y * float4(taps.light[1], metal::length_squared(taps.light[1]))));
+        const auto moments =
+            metal::transpose(metal::float2x4(taps.share.x * float4(taps.light[0], metal::length_squared(taps.light[0])), taps.share.y * float4(taps.light[1], metal::length_squared(taps.light[1]))));
         const metal::float2x4 opposite(sectors[1], sectors[0]);
         return {near + sectors * moments, far + opposite * moments, {weight[0] + sectors * taps.share, weight[1] + opposite * taps.share}};
     }

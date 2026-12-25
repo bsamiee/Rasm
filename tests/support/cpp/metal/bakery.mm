@@ -26,14 +26,14 @@ constexpr std::string_view stalled = "/tmp/metal-command-stalled";
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto accepted(const Answer& given) -> std::expected<void, Compute_error> {
-    const auto end = [&] {
+    const auto end = [&] -> std::expected<void, Compute_error> {
         stall(given.message);
         std::_Exit(EXIT_FAILURE);
     };
-    given.status == material_status_stalled ? end() : void();
-    return metal::require(given.status == material_status_done,
-        given.status == material_status_unsupported ? Compute_failure::feature : Compute_failure::pipeline,
-        std::format("material status {}: {}", std::to_underlying(given.status), given.message));
+    return given.status == material_status_stalled ? end()
+                                                   : metal::require(given.status == material_status_done,
+                                                         given.status == material_status_unsupported ? Compute_failure::feature : Compute_failure::pipeline,
+                                                         std::format("material status {}: {}", std::to_underlying(given.status), given.message));
 }
 
 auto named(auto listed, std::string_view name) -> const decltype(listed)::element_type* {

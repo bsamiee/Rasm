@@ -77,9 +77,9 @@ public static class MaterialTexels {
         public Fin<material_texel> Validated()
             => toSeq(s_channels.Values).Filter(channel => !channel.Derived && Enumerable.Range(0, channel.Lanes)
                 .Any(lane => !(texel.Values(channel.Property)[lane] >= channel.Least && texel.Values(channel.Property)[lane] <= channel.Most))).Strict() switch {
-                [] => texel,
-                var outside => Fault.Of(ImagingReason.Range, outside.Map(channel => (channel.Name, texel.Values(channel.Property)))),
-            };
+                    [] => texel,
+                    var outside => Fault.Of(ImagingReason.Range, outside.Map(channel => (channel.Name, texel.Values(channel.Property)))),
+                };
     }
 
     internal static Span<float> At(ref material_texel texel, MaterialChannel channel)

@@ -289,11 +289,10 @@ static inline auto widest_gap(const Gap gap) -> float {
 template <typename State, typename Sample, typename Error, typename Step>
 [[gnu::always_inline]] static inline auto subdivided(const float2 range, const float tolerance, const State state, const Sample sample, const Error error, const Step step) -> State {
     constexpr uint deepest = 9U;
-    using Value = decltype(sample(0.0F));
 
     struct Traversal {
         Dyadic_interval interval;
-        Value from;
+        decltype(sample(0.0F)) from;
         State state;
     };
 
@@ -304,7 +303,7 @@ template <typename State, typename Sample, typename Error, typename Step>
         [&](const uint, const Traversal held) {
             const auto interval = held.interval;
             const float2 part(at(interval.low()), at(interval.high()));
-            const Value to = sample(part.y);
+            const decltype(sample(0.0F)) to = sample(part.y);
             const bool accepted = interval.level == deepest || error(part, held.from, to) <= tolerance;
             return accepted ? Traversal{interval.next(), to, step(held.from, to, held.state)} : Traversal{interval.halved(), held.from, held.state};
         },

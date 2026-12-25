@@ -206,15 +206,15 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         let isContained =
             origin.x >= 0 && origin.y >= 0 && origin.z >= 0 && origin.x + size.width <= destinationTexture.width && origin.y + size.height <= destinationTexture.height
             && origin.z + size.depth <= destinationTexture.depth
-        switch isContained && sourceTexture.pixelFormat == destinationTexture.pixelFormat && sourceTexture.device === destinationTexture.device {
-        case true:
-            let usages = [PassResourceUsage(resource: sourceTexture, access: .read(stages: .blit)), PassResourceUsage(resource: destinationTexture, access: .write(stages: .blit))]
+        switch sourceTexture {
+        case let source where isContained && source.pixelFormat == destinationTexture.pixelFormat && source.device === destinationTexture.device:
+            let usages = [PassResourceUsage(resource: source, access: .read(stages: .blit)), PassResourceUsage(resource: destinationTexture, access: .write(stages: .blit))]
             encode(accessing: usages) { scope in
                 scope.encoder.copy(
-                    sourceTexture: sourceTexture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: size, destinationTexture: destinationTexture,
-                    destinationSlice: 0, destinationLevel: 0, destinationOrigin: origin)
+                    sourceTexture: source, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: size, destinationTexture: destinationTexture, destinationSlice: 0,
+                    destinationLevel: 0, destinationOrigin: origin)
             }
-        case false: recordingFailure = recordingFailure ?? .unmet(.region)
+        default: recordingFailure = recordingFailure ?? .unmet(.region)
         }
     }
 

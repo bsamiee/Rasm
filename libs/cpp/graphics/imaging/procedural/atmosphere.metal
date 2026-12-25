@@ -42,8 +42,7 @@
     output.write(density > 0.0F && fog.extinction > 0.0F ? fogged() : float4(0.0F), position);
 }
 
-[[kernel]] void starfield_layer(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal_table_texture colors [[texture(1)]], constant Starfield_layer& sky [[buffer(0)]]) {
+[[kernel]] void starfield_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal_table_texture colors [[texture(1)]], constant Starfield_layer& sky [[buffer(0)]]) {
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(output);
     const metal::float3x2 frame = transform(sky.frame);

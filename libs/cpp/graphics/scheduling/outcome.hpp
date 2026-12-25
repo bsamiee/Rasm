@@ -14,6 +14,7 @@
 #include <format>
 #include <functional>
 #include <new>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -37,9 +38,6 @@ struct Failure {
     std::string message{};
 };
 
-template <typename Value = void>
-using Outcome = std::expected<Value, Failure>;
-
 template <typename... Arms>
 struct Overloaded : Arms... {
     using Arms::operator()...;
@@ -56,6 +54,16 @@ constexpr auto aligned(std::size_t length, std::size_t alignment) -> std::size_t
 inline auto text(NSString* _Nullable held) -> std::string_view {
     const char* const found = held.UTF8String;
     return found != nullptr ? std::string_view{found} : std::string_view{};
+}
+
+template <typename Item>
+constexpr auto target_of(Item* _Nullable place [[clang::lifetimebound]]) -> std::optional<Item&> {
+    return place != nullptr ? std::optional<Item&>{*place} : std::nullopt;
+}
+
+template <std::convertible_to<id> Object>
+auto filled(Object _Nullable object) -> std::optional<Object> {
+    return object != nil ? std::optional{object} : std::nullopt;
 }
 
 // --- [FAILURES]
@@ -79,13 +87,13 @@ inline auto failure(NSError* _Nullable error, std::string_view subject, Cause ca
 }
 
 template <typename Object>
-auto required(Object _Nullable made, NSError* _Nullable error, std::string_view subject, Cause cause = Cause::failed) -> Outcome<Object> {
-    return made != nil ? Outcome<Object>{made} : failure(error, subject, cause);
+auto required(Object _Nullable made, NSError* _Nullable error, std::string_view subject, Cause cause = Cause::failed) -> std::expected<Object, Failure> {
+    return made != nil ? std::expected<Object, Failure>{made} : failure(error, subject, cause);
 }
 
 template <std::ranges::input_range Items, typename Step>
-auto each(Items&& items, Step step) -> Outcome<> {
-    Outcome<> held{};
+auto each(Items&& items, Step step) -> std::expected<void, Failure> {
+    std::expected<void, Failure> held{};
     std::ignore = std::ranges::all_of(std::forward<Items>(items), [&](auto&& item) -> bool {
         held = std::invoke(step, std::forward<decltype(item)>(item));
         return held.has_value();
@@ -113,9 +121,9 @@ auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> tr
 }
 
 template <typename Error, typename Status>
-auto answered(const Error* _Nullable* _Nullable error, Outcome<> outcome, const std::array<Status, causes + 1U>& statuses) noexcept -> Status {
+auto answered(const Error* _Nullable* _Nullable error, std::expected<void, Failure> outcome, const std::array<Status, causes + 1U>& statuses) noexcept -> Status {
     const auto status = outcome ? statuses.front() : statuses[std::to_underlying(outcome.error().cause) + 1U];
-    error != nullptr ? void(*error = outcome ? nullptr : new(std::nothrow) Error{.status = status, .message = std::move(outcome.error().message)}) : void();
+    std::ranges::for_each(target_of(error), [&](const Error* _Nullable& into) { into = outcome ? nullptr : new(std::nothrow) Error{.status = status, .message = std::move(outcome.error().message)}; });
     return status;
 }
 

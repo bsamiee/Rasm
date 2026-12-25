@@ -59,22 +59,21 @@ auto finishes(float roughness) -> std::vector<Finish> {
             change(at);
         });
     };
-    using Surface = metal_surface_properties;
     return {
-        {.name = "dielectric", .surface = rough([](Surface&) static {}), .tolerance = 0.03},
-        {.name = "dense dielectric", .surface = rough([](Surface& at) static { at.ior = 2.4F; }), .tolerance = 0.03},
-        {.name = "dusty dielectric", .surface = rough([](Surface& at) static { at.diffuse_roughness = 1; }), .tolerance = 0.03},
-        {.name = "metal", .surface = rough([](Surface& at) static { at.conductor.w = 1; }), .tolerance = 0.03},
-        {.name = "half metal", .surface = rough([](Surface& at) static { at.conductor.w = 0.5F; }), .tolerance = 0.03},
+        {.name = "dielectric", .surface = rough([](metal_surface_properties&) static {}), .tolerance = 0.03},
+        {.name = "dense dielectric", .surface = rough([](metal_surface_properties& at) static { at.ior = 2.4F; }), .tolerance = 0.03},
+        {.name = "dusty dielectric", .surface = rough([](metal_surface_properties& at) static { at.diffuse_roughness = 1; }), .tolerance = 0.03},
+        {.name = "metal", .surface = rough([](metal_surface_properties& at) static { at.conductor.w = 1; }), .tolerance = 0.03},
+        {.name = "half metal", .surface = rough([](metal_surface_properties& at) static { at.conductor.w = 0.5F; }), .tolerance = 0.03},
         {.name = "hazy metal",
-            .surface = rough([](Surface& at) static {
+            .surface = rough([](metal_surface_properties& at) static {
                 at.conductor.w = 1;
                 at.haze = 0.5F;
                 at.haze_spread = 0.4F;
             }),
             .tolerance = 0.03},
         {.name = "crossed metal",
-            .surface = rough([](Surface& at) static {
+            .surface = rough([](metal_surface_properties& at) static {
                 at.conductor.w = 1;
                 at.anisotropy.x = 0.9F;
                 at.haze = 0.5F;
@@ -82,79 +81,79 @@ auto finishes(float roughness) -> std::vector<Finish> {
             }),
             .tolerance = 0.1},
         {.name = "returning metal",
-            .surface = rough([](Surface& at) static {
+            .surface = rough([](metal_surface_properties& at) static {
                 at.conductor.w = 1;
                 at.retroreflection = 0.5F;
             }),
             .tolerance = 0.03},
         {.name = "brushed metal",
-            .surface = rough([](Surface& at) static {
+            .surface = rough([](metal_surface_properties& at) static {
                 at.conductor.w = 1;
                 at.anisotropy.x = 0.98F;
             }),
             .tolerance = 0.08},
         {.name = "filmed metal",
-            .surface = rough([](Surface& at) static {
+            .surface = rough([](metal_surface_properties& at) static {
                 at.conductor.w = 1;
                 at.film_weight = 1;
                 at.film_thickness = 0.4F;
             }),
             .tolerance = 0.03},
-        {.name = "glass", .surface = rough([](Surface& at) static { at.transmission.w = 1; }), .tolerance = 0.04},
+        {.name = "glass", .surface = rough([](metal_surface_properties& at) static { at.transmission.w = 1; }), .tolerance = 0.04},
         {.name = "pane",
-            .surface = rough([](Surface& at) static {
+            .surface = rough([](metal_surface_properties& at) static {
                 at.transmission.w = 1;
                 at.thin_wall = 1;
             }),
             .tolerance = 0.04},
         {.name = "leaf",
-            .surface = rough([](Surface& at) static {
+            .surface = rough([](metal_surface_properties& at) static {
                 at.subsurface.w = 1;
                 at.thin_wall = 1;
             }),
             .tolerance = 0.03},
         {.name = "marble slab",
-            .surface = rough([](Surface& at) static {
+            .surface = rough([](metal_surface_properties& at) static {
                 at.subsurface.w = 1;
                 at.thickness = 0.002F;
             }),
             .tolerance = 0.03},
-        {.name = "coated body", .surface = rough([](Surface& at) static { at.coat.w = 1; }), .tolerance = 0.04},
+        {.name = "coated body", .surface = rough([](metal_surface_properties& at) static { at.coat.w = 1; }), .tolerance = 0.04},
         {.name = "coated metal",
-            .surface = rough([](Surface& at) static {
+            .surface = rough([](metal_surface_properties& at) static {
                 at.conductor.w = 1;
                 at.coat.w = 1;
             }),
             .tolerance = 0.05},
         {.name = "satin coated metal",
-            .surface = rough([](Surface& at) static {
+            .surface = rough([](metal_surface_properties& at) static {
                 at.conductor.w = 1;
                 at.coat.w = 1;
                 at.coat_roughness = 0.4F;
             }),
             .tolerance = 0.1},
         {.name = "coated glass",
-            .surface = rough([](Surface& at) static {
+            .surface = rough([](metal_surface_properties& at) static {
                 at.transmission.w = 1;
                 at.coat.w = 1;
             }),
             .tolerance = 0.08},
         {.name = "glass coated by its own index",
-            .surface = rough([](Surface& at) static {
+            .surface = rough([](metal_surface_properties& at) static {
                 at.transmission.w = 1;
                 at.coat.w = 1;
                 at.coat_ior = at.ior;
             }),
             .tolerance = 0.08},
-        {.name = "fuzzy body", .surface = rough([](Surface& at) static { at.fuzz.w = 1; }), .tolerance = 0.08},
+        {.name = "fuzzy body", .surface = rough([](metal_surface_properties& at) static { at.fuzz.w = 1; }), .tolerance = 0.08},
         {.name = "fuzzy metal",
-            .surface = rough([](Surface& at) static {
+            .surface = rough([](metal_surface_properties& at) static {
                 at.conductor.w = 1;
                 at.fuzz.w = 1;
             }),
             .tolerance = 0.08},
         {.name = "fuzzy lacquer",
-            .surface = rough([](Surface& at) static {
+            .surface = rough([](metal_surface_properties& at) static {
                 at.conductor.w = 1;
                 at.coat.w = 0.5F;
                 at.fuzz.w = 1;

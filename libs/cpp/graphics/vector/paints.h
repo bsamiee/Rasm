@@ -221,7 +221,17 @@ static inline auto radial_position(const float2 point, const float2 focus, const
 
 static inline auto gradient_position(const vector_paint paint, const float2 point) -> float {
     const auto conic = [&] { return metal::fract(metal::precise::atan2(point.y, point.x) / math_tau) / paint.sweep; };
-    return paint.kind == vector_paint_kind_radial ? radial_position(point, float2(paint.focus), paint.focus_radius) : paint.kind == vector_paint_kind_conic ? conic() : point.x;
+    switch (paint.kind) {
+    case vector_paint_kind_radial:
+        return radial_position(point, float2(paint.focus), paint.focus_radius);
+    case vector_paint_kind_conic:
+        return conic();
+    case vector_paint_kind_solid:
+    case vector_paint_kind_linear:
+    case vector_paint_kind_mesh:
+    case vector_paint_kind_image:
+        return point.x;
+    }
 }
 
 template <typename Place>
@@ -360,12 +370,18 @@ static inline auto paint_color(const vector_paint paint,
         };
         return dither > 0.0F ? dithered() : color;
     };
-    const auto varied = [&] {
-        return paint.kind == vector_paint_kind_image  ? image_color(paint, pixel, place) * tint
-               : paint.kind == vector_paint_kind_mesh ? graded(mesh_color(paint, points, hulls, pixel, place))
-                                                      : graded(gradient_color(blend, paint, stops, pixel, place));
-    };
-    return paint.kind == vector_paint_kind_solid ? tint : varied();
+    switch (paint.kind) {
+    case vector_paint_kind_solid:
+        return tint;
+    case vector_paint_kind_image:
+        return image_color(paint, pixel, place) * tint;
+    case vector_paint_kind_mesh:
+        return graded(mesh_color(paint, points, hulls, pixel, place));
+    case vector_paint_kind_linear:
+    case vector_paint_kind_radial:
+    case vector_paint_kind_conic:
+        return graded(gradient_color(blend, paint, stops, pixel, place));
+    }
 }
 
 #endif

@@ -50,8 +50,7 @@ public struct ImageConvolution: Sendable {
         let group = tile
         let extent = MTLSize(width: target.width, height: target.height, depth: 1)
         return ImageGPU.kernel(
-            function ?? "convolution", into: target, reading: [source], buffers: [parameters ?? .value(window), nil, .buffer(weights)],
-            grid: .threads(extent, threadsPerThreadgroup: group))
+            function ?? "convolution", into: target, reading: [source], buffers: [parameters ?? .value(window), nil, .buffer(weights)], grid: .threads(extent, threadsPerThreadgroup: group))
     }
 
     func sharesWindow(with other: Self) -> Bool { size == other.size && origin == other.origin && across == other.across && down == other.down }

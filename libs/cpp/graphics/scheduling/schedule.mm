@@ -68,7 +68,7 @@ auto spelled(simd_ulong3 sides) -> std::string {
     return std::format("{} by {} by {}", each_side[0], each_side[1], each_side[2]);
 }
 
-auto group_of(const Pass& pass, id<MTLComputePipelineState> state) -> Outcome<simd_ulong3> {
+auto group_of(const Pass& pass, id<MTLComputePipelineState> state) -> std::expected<simd_ulong3, Failure> {
     constexpr auto square = 8UZ;
     constexpr auto cube = 4UZ;
     const auto most = state.maxTotalThreadsPerThreadgroup;
@@ -81,7 +81,8 @@ auto group_of(const Pass& pass, id<MTLComputePipelineState> state) -> Outcome<si
     const auto threads = count_of(wanted);
     const bool allowed = fixed ? simd_equal(wanted, stated) : threads > 0U && threads <= most;
     const auto limit = fixed ? std::format("requires {}", spelled(stated)) : std::format("allows 1 to {}", most);
-    return allowed ? Outcome<simd_ulong3>{wanted} : failure(Cause::invalid, std::format("'{}' wants groups of {}, {} threads, and its pipeline {}", pass.kernel.name, spelled(wanted), threads, limit));
+    return allowed ? std::expected<simd_ulong3, Failure>{wanted}
+                   : failure(Cause::invalid, std::format("'{}' wants groups of {}, {} threads, and its pipeline {}", pass.kernel.name, spelled(wanted), threads, limit));
 }
 
 }
@@ -100,7 +101,7 @@ struct Machine::Frame {
     std::vector<Memory> touched{};
     std::vector<std::any> held{};
     std::map<Cost*, double> shares{};
-    std::shared_ptr<Outcome<>> fate{};
+    std::shared_ptr<std::expected<void, Failure>> fate{};
     double seconds{};
     NSError* _Nullable error{};
 
@@ -120,7 +121,7 @@ struct Machine::Frame {
         shares.clear();
     }
 
-    auto store(std::span<const std::byte> bytes) -> Outcome<MTLGPUAddress> {
+    auto store(std::span<const std::byte> bytes) -> std::expected<MTLGPUAddress, Failure> {
         const auto length = aligned(bytes.size(), constant_alignment);
         const auto grown = [&] {
             return buffer(constants.device, std::max(length, constant_bytes), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
@@ -129,7 +130,7 @@ struct Machine::Frame {
                 stored = 0U;
             });
         };
-        return (stored + length <= constants.length ? Outcome<>{} : grown()).transform([&] {
+        return (stored + length <= constants.length ? std::expected<void, Failure>{} : grown()).transform([&] {
             const auto start = std::exchange(stored, stored + length);
 #pragma clang unsafe_buffer_usage begin
             std::ranges::copy(bytes, static_cast<std::byte*>(constants.contents) + start);
@@ -149,24 +150,27 @@ struct Machine::Frame {
                        : Memory{.allocation = heap != nil ? static_cast<id<MTLAllocation>>(heap) : root, .owner = root, .written = access.written};
         };
         const auto used = accesses | std::views::transform(placed) | std::ranges::to<std::vector>();
-        const auto visibility = std::ranges::fold_left(used, MTL4VisibilityOptions{MTL4VisibilityOptionNone}, [&](MTL4VisibilityOptions options, const Memory& next) {
-            const bool met =
-                std::ranges::any_of(touched, [&](const Memory& prior) { return (prior.written || next.written) && prior.owner == next.owner && prior.begin < next.end && next.begin < prior.end; });
-            return met ? options | next.visibility : options;
-        });
-        const auto separate = [&] {
+        const auto conflict = [&] {
+            const auto visibility = std::ranges::fold_left(used, MTL4VisibilityOptions{MTL4VisibilityOptionNone}, [&](MTL4VisibilityOptions options, const Memory& next) {
+                const bool met =
+                    std::ranges::any_of(touched, [&](const Memory& prior) { return (prior.written || next.written) && prior.owner == next.owner && prior.begin < next.end && next.begin < prior.end; });
+                return met ? options | next.visibility : options;
+            });
+            return visibility != MTL4VisibilityOptionNone ? std::optional{visibility} : std::nullopt;
+        };
+        std::ranges::for_each(conflict(), [&](MTL4VisibilityOptions visibility) {
             [encoder barrierAfterEncoderStages:work_stages beforeEncoderStages:work_stages visibilityOptions:visibility];
             touched.clear();
-        };
-        visibility != MTL4VisibilityOptionNone ? separate() : void();
+        });
         std::ranges::for_each(used, [&](const Memory& memory) { keep(memory.allocation); });
         held.append_range(accesses | std::views::transform(&Access::resource));
         touched.append_range(used);
     }
 
-    auto dispatch(const Pass& pass, const Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> Outcome<> {
+    auto dispatch(const Pass& pass, const Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure> {
         std::vector<Access> accesses{};
-        const auto touch = [&](auto resource, bool written) { resource != nil ? accesses.push_back({.resource = resource, .written = written}) : void(); };
+        const auto scratch = [&] { return pass.scratch > 0U ? std::optional{aligned(pass.scratch, constant_alignment)} : std::nullopt; };
+        const auto touch = [&](auto resource, bool written) { accesses.insert(accesses.end(), resource != nil ? 1U : 0U, Access{.resource = resource, .written = written}); };
         std::ranges::for_each(std::views::indices(pass.textures.size()), [&](std::size_t slot) {
             [table setTexture:pass.textures[slot].gpuResourceID atIndex:slot];
             touch(pass.textures[slot], pipeline.written_textures.test(slot));
@@ -174,17 +178,17 @@ struct Machine::Frame {
         std::ranges::for_each(pass.reached, [&](id<MTLAllocation> resource) { touch(resource, false); });
         const auto outcome = each(pass.arguments, [&](const Argument& argument) {
             const auto address = [&](MTLGPUAddress place) { [table setAddress:place atIndex:argument.slot]; };
-            return argument.value.visit<Outcome<>>(Overloaded{
+            return argument.value.visit<std::expected<void, Failure>>(Overloaded{
                 [&](const Range& range) {
                     touch(range.buffer, pipeline.written_buffers.test(argument.slot));
                     address(range.buffer.gpuAddress + range.offset + range.stride * origin.x);
-                    return Outcome<>{};
+                    return std::expected<void, Failure>{};
                 },
                 [&](const std::vector<std::byte>& inlined) { return store(inlined).transform(address); },
                 [&](id<MTLAccelerationStructure> structure) {
                     touch(structure, false);
                     [table setResource:structure.gpuResourceID atBufferIndex:argument.slot];
-                    return Outcome<>{};
+                    return std::expected<void, Failure>{};
                 }
             });
         }).and_then([&] {
@@ -197,7 +201,7 @@ struct Machine::Frame {
             keep(pipeline.state);
             [encoder setArgumentTable:table];
             [encoder setComputePipelineState:pipeline.state];
-            pass.scratch > 0U ? [encoder setThreadgroupMemoryLength:aligned(pass.scratch, constant_alignment) atIndex:0U] : void();
+            std::ranges::for_each(scratch(), [&](std::size_t length) { [encoder setThreadgroupMemoryLength:length atIndex:0U]; });
             [encoder dispatchThreads:MTLSizeMake(threads.x, threads.y, threads.z) threadsPerThreadgroup:MTLSizeMake(group.x, group.y, group.z)];
         });
         std::ranges::for_each(std::views::indices(pass.textures.size()), [&](std::size_t slot) { [table setTexture:MTLResourceID {} atIndex:slot]; });
@@ -208,14 +212,14 @@ struct Machine::Frame {
 
 // --- [MACHINE] -------------------------------------------------------------------------
 
-auto Machine::open(std::unique_ptr<Pipelines> pipelines) -> Outcome<std::unique_ptr<Machine>> {
+auto Machine::open(std::unique_ptr<Pipelines> pipelines) -> std::expected<std::unique_ptr<Machine>, Failure> {
     const auto device = pipelines->device();
     MTL4ArgumentTableDescriptor* const slots = [MTL4ArgumentTableDescriptor new];
     slots.maxBufferBindCount = buffer_slots;
     slots.maxTextureBindCount = texture_slots;
     slots.initializeBindings = YES;
     std::unique_ptr<Machine> made{new Machine{std::move(pipelines)}};
-    return each(made->frames_, [&](std::shared_ptr<Frame>& frame) -> Outcome<> {
+    return each(made->frames_, [&](std::shared_ptr<Frame>& frame) -> std::expected<void, Failure> {
         NSError* error = nil;
         const id<MTL4CommandAllocator> allocator = [device newCommandAllocator];
         const id<MTL4CommandBuffer> commands = [device newCommandBuffer];
@@ -224,7 +228,7 @@ auto Machine::open(std::unique_ptr<Pipelines> pipelines) -> Outcome<std::unique_
         const id<MTLBuffer> constants = [device newBufferWithLength:constant_bytes options:MTLResourceStorageModeShared];
         frame = std::make_shared<Frame>(Frame{.allocator = allocator, .commands = commands, .resident = resident, .table = table, .constants = constants});
         const bool whole = allocator != nil && commands != nil && resident != nil && table != nil && constants != nil;
-        return whole ? Outcome<>{} : failure(error, "command memory ran out", Cause::out_of_memory);
+        return whole ? std::expected<void, Failure>{} : failure(error, "command memory ran out", Cause::out_of_memory);
     }).transform([&] { return std::move(made); });
 }
 
@@ -246,25 +250,24 @@ Schedule::Schedule(Machine& machine, id<MTL4CommandQueue> queue, scheduling_pace
 }
 
 Schedule::~Schedule() {
-    const auto discard = [this] {
-        [frame_->encoder endEncoding];
-        [frame_->commands endCommandBuffer];
-        frame_->clear();
-    };
-    frame_ != nullptr ? discard() : void();
-    claimed_ ? void(dispatch_semaphore_signal(machine_.turn_)) : void();
+    std::ranges::for_each(target_of(std::to_address(frame_)), [](Machine::Frame& frame) static {
+        [frame.encoder endEncoding];
+        [frame.commands endCommandBuffer];
+        frame.clear();
+    });
+    std::ignore = claimed_ ? dispatch_semaphore_signal(machine_.turn_) : std::intptr_t{};
 }
 
 // --- [WORK] ----------------------------------------------------------------------------
 
-auto Schedule::run(const Pass& pass) -> Outcome<> { return run(std::span{&pass, 1UZ}); }
+auto Schedule::run(const Pass& pass) -> std::expected<void, Failure> { return run(std::span{&pass, 1UZ}); }
 
-auto Schedule::run(std::span<const Pass> passes) -> Outcome<> {
+auto Schedule::run(std::span<const Pass> passes) -> std::expected<void, Failure> {
     auto& pipelines = machine_.pipelines();
     auto filled = passes | std::views::filter([](const Pass& pass) static { return count_of(sides_of(pass.grid)) > 0U; });
     const bool ready = std::ranges::all_of(filled, [&](const Pass& pass) { return pipelines.known(pass.kernel).has_value(); });
     const auto prepared = [&] { return submit().and_then([&] { return pipelines.prepare(filled | std::views::transform(&Pass::kernel) | std::ranges::to<std::vector>()); }); };
-    return (ready ? Outcome<>{} : prepared()).and_then([&] {
+    return (ready ? std::expected<void, Failure>{} : prepared()).and_then([&] {
         return each(filled, [&](const Pass& pass) {
             auto& pipeline = *pipelines.known(pass.kernel);
             return group_of(pass, pipeline.state).and_then([&](simd_ulong3 group) { return divided(pass, pipeline, group, sides_of(pass.origin), sides_of(pass.grid)); });
@@ -272,8 +275,8 @@ auto Schedule::run(std::span<const Pass> passes) -> Outcome<> {
     });
 }
 
-auto Schedule::run(const Command& command) -> Outcome<> {
-    const auto encode = [&]() -> Outcome<> {
+auto Schedule::run(const Command& command) -> std::expected<void, Failure> {
+    const auto encode = [&]() -> std::expected<void, Failure> {
         frame_->order(command.touched);
         frame_->held.emplace_back(command);
         command.encode(frame_->encoder);
@@ -284,8 +287,8 @@ auto Schedule::run(const Command& command) -> Outcome<> {
     return command.bytes == 0U ? alone(encode) : begin().and_then(moved);
 }
 
-auto Schedule::run(const Framework& framework) -> Outcome<> {
-    return alone([&]() -> Outcome<> {
+auto Schedule::run(const Framework& framework) -> std::expected<void, Failure> {
+    return alone([&]() -> std::expected<void, Failure> {
         frame_->order(framework.touched);
         frame_->held.emplace_back(framework);
         [std::exchange(frame_->encoder, nil) endEncoding];
@@ -294,18 +297,18 @@ auto Schedule::run(const Framework& framework) -> Outcome<> {
     });
 }
 
-auto Schedule::copy(id<MTLTexture> from, id<MTLTexture> into) -> Outcome<> {
+auto Schedule::copy(id<MTLTexture> from, id<MTLTexture> into) -> std::expected<void, Failure> {
     const auto encode = [=](id<MTL4ComputeCommandEncoder> encoder) { [encoder copyFromTexture:from toTexture:into]; };
     return run(Command{.touched = {{.resource = from, .written = false}, {.resource = into, .written = true}}, .encode = encode, .bytes = into.allocatedSize});
 }
 
-auto Schedule::fill(Range range, std::uint8_t value) -> Outcome<> {
+auto Schedule::fill(Range range, std::uint8_t value) -> std::expected<void, Failure> {
     const auto length = range.buffer.length - std::min<std::size_t>(range.offset, range.buffer.length);
     const auto encode = [=](id<MTL4ComputeCommandEncoder> encoder) { [encoder fillBuffer:range.buffer range:NSMakeRange(range.offset, length) value:value]; };
-    return length == 0U ? Outcome<>{} : run(Command{.touched = {{.resource = range.buffer, .written = true}}, .encode = encode, .bytes = length});
+    return length == 0U ? std::expected<void, Failure>{} : run(Command{.touched = {{.resource = range.buffer, .written = true}}, .encode = encode, .bytes = length});
 }
 
-auto Schedule::finish() -> Outcome<> {
+auto Schedule::finish() -> std::expected<void, Failure> {
     const auto outcome = frame_ != nullptr ? submit(true) : claim().and_then([&] { return release(0UZ); });
     std::ignore = machine_.pipelines().save();
     return outcome;
@@ -313,7 +316,7 @@ auto Schedule::finish() -> Outcome<> {
 
 // --- [DIVISION] ------------------------------------------------------------------------
 
-auto Schedule::divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> Outcome<> {
+auto Schedule::divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure> {
     return begin().and_then([&] {
         auto& cost = pipeline.cost;
         const auto work = pass.weight * static_cast<double>(count_of(extent));
@@ -343,7 +346,7 @@ auto Schedule::divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, 
     });
 }
 
-auto Schedule::placed(Cost& cost, double work, double unmeasured, auto refused, std::invocable auto encode) -> Outcome<> {
+auto Schedule::placed(Cost& cost, double work, double unmeasured, auto refused, std::invocable auto encode) -> std::expected<void, Failure> {
     constexpr auto milliseconds = 1e3;
     const auto allowed = static_cast<double>(pace_.command);
     const auto expected = cost.seconds * work;
@@ -354,26 +357,26 @@ auto Schedule::placed(Cost& cost, double work, double unmeasured, auto refused, 
     };
     const auto place = [&] {
         const bool full = !frame_->shares.empty() && (probing || frame_->expected() + expected > allowed);
-        return (full ? submit().and_then([&] { return begin(); }) : Outcome<>{}).and_then(encode).and_then([&] {
+        return (full ? submit().and_then([&] { return begin(); }) : std::expected<void, Failure>{}).and_then(encode).and_then([&] {
             frame_->shares[&cost] += work;
-            return probing ? submit(true) : Outcome<>{};
+            return probing ? submit(true) : std::expected<void, Failure>{};
         });
     };
     return (probing ? work > unmeasured : expected > allowed) ? refused(measure()) : place();
 }
 
-auto Schedule::alone(std::invocable auto encode) -> Outcome<> {
+auto Schedule::alone(std::invocable auto encode) -> std::expected<void, Failure> {
     return submit().and_then([&] { return begin(); }).and_then(encode).and_then([&] { return submit(); });
 }
 
 // --- [COMMANDS] ------------------------------------------------------------------------
 
-auto Schedule::claim() -> Outcome<> {
+auto Schedule::claim() -> std::expected<void, Failure> {
     claimed_ = claimed_ || dispatch_semaphore_wait(machine_.turn_, after(static_cast<double>(pace_.patience))) == 0;
-    return claimed_ ? Outcome<>{} : failure(Cause::failed, std::format("another schedule of this machine kept its command open for {} s", pace_.patience));
+    return claimed_ ? std::expected<void, Failure>{} : failure(Cause::failed, std::format("another schedule of this machine kept its command open for {} s", pace_.patience));
 }
 
-auto Schedule::begin() -> Outcome<> {
+auto Schedule::begin() -> std::expected<void, Failure> {
     const auto opened = [&] {
         std::this_thread::sleep_until(machine_.rested_);
         frame_ = machine_.frames_[machine_.begun_ % machine_.frames_.size()];
@@ -388,13 +391,13 @@ auto Schedule::begin() -> Outcome<> {
         [frame_->encoder barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageAll visibilityOptions:every_write];
         frame_->keep(frame_->constants);
         frame_->held.emplace_back(queue_);
-        *fate_ = frame_->encoder != nil ? Outcome<>{} : failure(Cause::out_of_memory, "command memory ran out");
+        *fate_ = frame_->encoder != nil ? std::expected<void, Failure>{} : failure(Cause::out_of_memory, "command memory ran out");
         return *fate_;
     };
     return frame_ != nullptr ? *fate_ : claim().and_then([&] { return settle(machine_.endless_ ? 0UZ : Machine::overlapping); }).and_then(opened);
 }
 
-auto Schedule::submit(bool settled) -> Outcome<> {
+auto Schedule::submit(bool settled) -> std::expected<void, Failure> {
     const auto send = [&] {
         const auto frame = frame_;
         const id<MTL4CommandBuffer> commands = frame->commands;
@@ -413,17 +416,17 @@ auto Schedule::submit(bool settled) -> Outcome<> {
         ++machine_.begun_;
         return release(settled || pace_.share < most_pace.share ? 0UZ : Machine::overlapping);
     };
-    return frame_ != nullptr ? send() : Outcome<>{};
+    return frame_ != nullptr ? send() : std::expected<void, Failure>{};
 }
 
-auto Schedule::release(std::size_t remaining) -> Outcome<> {
+auto Schedule::release(std::size_t remaining) -> std::expected<void, Failure> {
     const auto outcome = settle(remaining);
     claimed_ = false;
     dispatch_semaphore_signal(machine_.turn_);
     return outcome;
 }
 
-auto Schedule::settle(std::size_t remaining) -> Outcome<> {
+auto Schedule::settle(std::size_t remaining) -> std::expected<void, Failure> {
     const auto patience = static_cast<double>(pace_.patience);
     const auto land = [&](Machine::Frame& frame) {
         const auto took = std::max(frame.seconds, clock_step);
@@ -444,19 +447,19 @@ auto Schedule::settle(std::size_t remaining) -> Outcome<> {
         const auto& [longest, seconds, peak] = machine_.usage_;
         machine_.usage_ = {.longest = std::max(longest, took), .seconds = seconds + took, .peak = std::max(peak, frame.resident.allocatedSize)};
         frame.clear();
+        return std::expected<void, Failure>{};
     };
     const auto pending = machine_.begun_ - machine_.landed_;
-    return each(std::views::indices(pending - std::min(pending, remaining)), [&](std::size_t) -> Outcome<> {
+    return each(std::views::indices(pending - std::min(pending, remaining)), [&](std::size_t) -> std::expected<void, Failure> {
         auto& frame = *machine_.frames_[machine_.landed_ % machine_.frames_.size()];
         machine_.endless_ = dispatch_semaphore_wait(frame.landed, after(machine_.endless_ ? 0.0 : patience)) != 0;
-        machine_.endless_ ? void() : land(frame);
         return machine_.endless_
                    ? failure(Cause::endless,
                          std::format("a command has not ended after {} s. Another program may hold the GPU. If the display stays frozen, only closing this process frees it", pace_.patience))
-                   : Outcome<>{};
+                   : land(frame);
     }).and_then([&] {
           return *fate_;
-      }).and_then([&] { return machine_.refused_ ? failure(Cause::endless, "the system takes no more GPU work from this process after repeated faults") : Outcome<>{}; });
+      }).and_then([&] { return machine_.refused_ ? failure(Cause::endless, "the system takes no more GPU work from this process after repeated faults") : std::expected<void, Failure>{}; });
 }
 
 }

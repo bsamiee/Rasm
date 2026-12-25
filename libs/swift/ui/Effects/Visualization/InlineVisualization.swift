@@ -215,8 +215,7 @@ public struct ImageComparisonEffect: InlineSurfaceEffect {
     }
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-        let map = PackedFloat3x2(
-            rows: (SIMD2(Float(alignment.a), Float(alignment.b)), SIMD2(Float(alignment.c), Float(alignment.d)), SIMD2(Float(alignment.tx), Float(alignment.ty))))
+        let map = PackedFloat3x2(rows: (SIMD2(Float(alignment.a), Float(alignment.b)), SIMD2(Float(alignment.c), Float(alignment.d)), SIMD2(Float(alignment.tx), Float(alignment.ty))))
         var record = mode.record(alignment: map, colors: UInt32(ramp.count))
         record.reach = min(record.reach, UInt32(budget.maxBlurTaps), UInt32(shader_comparison_most_reach))
         let reach = CGFloat(record.reach) * context.pixelLength

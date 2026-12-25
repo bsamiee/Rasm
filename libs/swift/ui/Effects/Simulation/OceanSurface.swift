@@ -77,8 +77,8 @@ internal import Synchronization
             return try Field(spectrum: layered(bands, "Ocean spectrum", .rgba32Float), waves: layered(maps, "Ocean wave maps"), rows: layered(maps, "Ocean Fourier rows"), foam: foam)
         }
         let parameters = OceanSea(
-            sizes: .init(x: sea.sizes.x, y: sea.sizes.y, z: sea.sizes.z), wind: sea.wind, fetch: max(sea.fetch, 1), depth: max(sea.depth, 0.01), minimumWindSpeed: sea.minimumWindSpeed, peakEnhancement: sea.peakEnhancement,
-            directionalSpread: sea.directionalSpread, isotropicShare: sea.isotropicShare, seed: sea.seed)
+            sizes: .init(x: sea.sizes.x, y: sea.sizes.y, z: sea.sizes.z), wind: sea.wind, fetch: max(sea.fetch, 1), depth: max(sea.depth, 0.01), minimumWindSpeed: sea.minimumWindSpeed,
+            peakEnhancement: sea.peakEnhancement, directionalSpread: sea.directionalSpread, isotropicShare: sea.isotropicShare, seed: sea.seed)
         let grid = Pass.Grid.threads(MTLSize(width: side, height: side, depth: bands))
         try field.spectrum.fill(in: &graph, label: "Effects.Ocean.spectrum", [EffectLibrary.pass("ocean_spectrum", textures: field.spectrum.textures, buffers: [.value(parameters)], grid: grid)])
         return field
@@ -118,7 +118,8 @@ internal import Synchronization
     }
 
     public func encode(
-        to output: any MTLTexture, at time: Double, session: ComputeEffectSession, into graph: inout PassGraph, sky: ClearSky? = nil, clouds: (shading: any MTLTexture, record: CloudLayerUniforms)? = nil, context: EffectContext = .idle
+        to output: any MTLTexture, at time: Double, session: ComputeEffectSession, into graph: inout PassGraph, sky: ClearSky? = nil,
+        clouds: (shading: any MTLTexture, record: CloudLayerUniforms)? = nil, context: EffectContext = .idle
     ) throws(RenderingError) {
         let (maps, spread) = try waves(at: time, session: session, into: &graph)
         let spectrum = try field(session: session, into: &graph).spectrum
@@ -133,11 +134,11 @@ internal import Synchronization
         let ground = context.resolveLinearSRGB(bedColor)
         let encoding = context.destination.stored(in: output.pixelFormat).displayEncoding
         let parameters = OceanSurfaceUniforms(
-            camera: camera.parameters(width: output.width, height: output.height), sizes: sea.sizes, observer: SIMD3(observer.x, observer.y, max(observer.z, 0.01)), sun: sun, water: SIMD3(water.x, water.y, water.z), bed: SIMD3(ground.x, ground.y, ground.z),
-            foam: SIMD3(spray.x, spray.y, spray.z), absorption: waterAbsorption, breaking: SIMD2(breakingCompression.lowerBound, breakingCompression.upperBound), sunlight: max(sunlight, 0),
-            foamCoverage: min(max(foam, 0), 1), roughness: min(max(waterRoughness, 0.015), 1), refractiveIndex: refractiveIndex, depth: max(sea.depth, 0.01),
-            horizon: Float(sin(horizonSoftness.radians)), asymmetry: min(max(scatteringAsymmetry, -0.99), 0.99), foam_scale: max(foamScale, 0.001), foam_relief: max(foamRelief, 0),
-            encoding: encoding)
+            camera: camera.parameters(width: output.width, height: output.height), sizes: sea.sizes, observer: SIMD3(observer.x, observer.y, max(observer.z, 0.01)), sun: sun,
+            water: SIMD3(water.x, water.y, water.z), bed: SIMD3(ground.x, ground.y, ground.z), foam: SIMD3(spray.x, spray.y, spray.z), absorption: waterAbsorption,
+            breaking: SIMD2(breakingCompression.lowerBound, breakingCompression.upperBound), sunlight: max(sunlight, 0), foamCoverage: min(max(foam, 0), 1),
+            roughness: min(max(waterRoughness, 0.015), 1), refractiveIndex: refractiveIndex, depth: max(sea.depth, 0.01), horizon: Float(sin(horizonSoftness.radians)),
+            asymmetry: min(max(scatteringAsymmetry, -0.99), 0.99), foam_scale: max(foamScale, 0.001), foam_relief: max(foamRelief, 0), encoding: encoding)
         let function = sky == nil ? "render_ocean" : "render_ocean_with_sky"
         let buffers = [Pass.Argument.value(parameters)] + (sky.map { sky in [.value(sky.air), .value(clouds?.record ?? CloudLayerUniforms())] } ?? [])
         let textures = [output, maps, sky?.scattering, spread, sky?.optics.depth] + spectrum.textures + [clouds?.shading]

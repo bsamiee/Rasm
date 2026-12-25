@@ -169,6 +169,16 @@ auto presented(const thread Sheet& sheet, const metal::texture2d<float> source, 
     return {coverage != 0U ? shaded() : float4(0.0F), coverage};
 }
 
+template <typename Source, typename Move>
+void moved_through(const metal::texture2d_array<float, metal::access::write> output, const Source source, const uint slice, const Move moved) {
+    moved(output, source, slice);
+}
+
+template <typename Source, typename Move>
+void moved_through(const metal::texture2d<float, metal::access::write> output, const Source source, const uint, const Move moved) {
+    moved(output, source);
+}
+
 template <typename Target, typename Source, typename Map>
 void transfer_pixel(const Target output, const Source source, const Map map) {
     const uint3 at = grid_index();
@@ -176,11 +186,7 @@ void transfer_pixel(const Target output, const Source source, const Map map) {
         const bool covered = metal::all(at.xy < metal::min(texture_extent(into), texture_extent(from))) && (... && (slice < metal::min(into.get_array_size(), from.get_array_size())));
         each(Steps<1U>(uint(covered)), [&](const uint) { into.write(map(from.read(at.xy, slice...), at.xy), at.xy, slice...); });
     };
-    if constexpr (metal::is_same_v<Target, metal::texture2d_array<float, metal::access::write>>) {
-        moved(output, source, at.z);
-    } else {
-        moved(output, source);
-    }
+    moved_through(output, source, at.z, moved);
 }
 
 }

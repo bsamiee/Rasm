@@ -34,7 +34,7 @@ public enum ImageEdges: Sendable {
     public static func response(of source: any MTLTexture, operators: [ImageConvolution], magnitude: Magnitude, gain: Float, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireMatchingExtent([source], target)
         try RenderingError.require(!operators.isEmpty && gain.isFinite, .parameters)
-        try ImageGPU.requireWork(operators.reduce(0) { $0 + $1.weights.count }, into: target)
+        try ImageGPU.requireWork(operators.reduce(0) { sum, held in sum + held.weights.count }, into: target)
         let strongest: UInt32 =
             switch magnitude {
             case .maximum: 1
@@ -42,7 +42,8 @@ public enum ImageEdges: Sendable {
             }
         let resolved = EdgeResponseParameters(strongest: strongest, gain: gain)
         switch (operators.first, UInt32(exactly: operators.count)) {
-        case (let first?, let count?) where first.tile != nil && operators.reduce(0, { $0 + $1.weights.count }) <= Convolution.tapLimit && operators.dropFirst().allSatisfy(first.sharesWindow):
+        case (let first?, let count?)
+        where first.tile != nil && operators.reduce(0, { sum, held in sum + held.weights.count }) <= Convolution.tapLimit && operators.dropFirst().allSatisfy(first.sharesWindow):
             let record = ConvolutionEdgeParameters(window: first.window, response: resolved, count: count)
             let weights = try target.device.buffer(copying: operators.flatMap(\.weights).span)
             return [try first.sweep(weights: weights, into: target, reading: source, function: "convolution_edges", parameters: .value(record))]

@@ -10,26 +10,11 @@ from functools import cached_property
 from itertools import accumulate, pairwise
 from pathlib import Path
 import re
-from typing import Final
 
 import msgspec
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-STAGES: Final = "materials/*/stages.metal"
-PUT: Final = """
-template <typename Place>
-static auto put(Place& place, const std::initializer_list<double> values) -> void {
-    std::size_t at = 0;
-    if constexpr (std::is_arithmetic_v<Place> || std::is_enum_v<Place>) {
-        place = static_cast<Place>(*values.begin());
-    } else if constexpr (std::is_array_v<Place>) {
-        for (const double value : values) place[at++] = static_cast<std::remove_extent_t<Place>>(value);
-    } else {
-        for (const double value : values) place.lanes[at++] = static_cast<std::remove_cvref_t<decltype(place.lanes[0])>>(value);
-    }
-}
-"""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -67,7 +52,7 @@ class Headers(msgspec.Struct, frozen=True, dict=True):
     @cached_property
     def listed(self) -> Mapping[str, frozenset[str]]:
         """Stages by the folder that lists them."""
-        return {file.parent.name: frozenset(re.findall(r"MATERIAL_STAGE\((\w+)\)", file.read_text())) for file in self.folder.glob(STAGES)}
+        return {file.parent.name: frozenset(re.findall(r"MATERIAL_STAGE\((\w+)\)", file.read_text())) for file in self.folder.glob("materials/*/stages.metal")}
 
     def named(self, stage: str, path: str, name: str, /) -> str:
         """Returns the whole name of a preset or case stated without the name of its record, as the type of the member at `path` gives it."""
@@ -104,9 +89,10 @@ def changes(headers: Headers, stage: str, path: str, value: object, /) -> Iterat
             yield f"{place} = {headers.named(stage, path, value)};"
         case None:
             return
+        case int() | float():
+            yield f"put({place}, {{{float(value)!r}}});"
         case _:
-            numbers = value if isinstance(value, list | tuple) else (value,)
-            yield f"put({place}, {{{', '.join(repr(float(number)) for number in numbers)}}});"
+            yield f"put({place}, {{{', '.join(map(repr, msgspec.convert(value, tuple[float, ...])))}}});"
 
 
 def stated(text: str, /) -> Iterator[str]:
@@ -123,16 +109,13 @@ def resolved(name: str, chain: str | tuple[Mapping[str, object] | str, ...], val
 
     def parted(step: Mapping[str, object] | str, /) -> tuple[str, str | None, object]:
         match step:
-            case Mapping():
-                return (
-                    f"material_{str(step['stage']).removeprefix('material_')}",
-                    (None if step.get("base") is None else str(step["base"])),
-                    {key: value for key, value in step.items() if key not in {"stage", "base"}},
-                )
-            case _:
+            case str():
                 plain, brace, inner = step.partition("{")
                 stage, _, preset = plain.strip().partition("/")
                 return stage, preset or None, brace + inner
+            case _:
+                base = next((str(held) for name, held in step.items() if name == "base" and held is not None), None)
+                return f"material_{str(step.get('stage', '')).removeprefix('material_')}", base, {key: value for key, value in step.items() if key not in {"stage", "base"}}
 
     def lines(stage: str, inner: object, nth: int, /) -> tuple[str, ...]:
         match inner:
@@ -151,23 +134,38 @@ def resolved(name: str, chain: str | tuple[Mapping[str, object] | str, ...], val
     parts = tuple(map(parted, steps))
     seen = tuple(sum(1 for earlier, _, _ in parts[:at] if earlier == stage) for at, (stage, _, _) in enumerate(parts))
     made = tuple((stage, preset, lines(stage, inner, nth)) for (stage, preset, inner), nth in zip(parts, seen, strict=True))
-    wholes = tuple(next((whole for whole in (f"{stage}_{preset}", f"material_{preset}", preset) if whole in headers.names), f"{stage}_{preset}") if preset else None for stage, preset, _ in made)
-    records = tuple(whole if whole and not changed else f"values_{title}_{at}" for at, ((_, _, changed), whole) in enumerate(zip(made, wholes, strict=True)))
+    wholes = tuple(
+        next((whole for whole in (f"{stage}_{preset}", f"material_{preset}", preset) if whole in headers.names), f"{stage}_{preset}") if preset is not None else None for stage, preset, _ in made
+    )
+    records = tuple(whole if whole is not None and not changed else f"values_{title}_{at}" for at, ((_, _, changed), whole) in enumerate(zip(made, wholes, strict=True)))
     units = tuple(
-        f"static auto made_{at}() -> {stage} {{\n    {stage} held{f' = {whole}' if whole else '{}'};\n    "
+        f"static auto made_{at}() -> {stage} {{\n    {stage} held{'{}' if whole is None else f' = {whole}'};\n    "
         + "\n    ".join(changed)
         + f'\n    return held;\n}}\n\nextern "C" [[gnu::visibility("default")]] {stage} values_{title}_{at};\n{stage} values_{title}_{at} = made_{at}();\n'
         for at, ((stage, _, changed), whole) in enumerate(zip(made, wholes, strict=True))
-        if changed or not whole
+        if changed or whole is None
     )
     folders = headers.within(frozenset(stage for stage, _, _ in made))
+    put = """
+template <typename Place>
+static auto put(Place& place, const std::initializer_list<double> values) -> void {
+    std::size_t at = 0;
+    if constexpr (std::is_arithmetic_v<Place> || std::is_enum_v<Place>) {
+        place = static_cast<Place>(*values.begin());
+    } else if constexpr (std::is_array_v<Place>) {
+        for (const double value : values) place[at++] = static_cast<std::remove_extent_t<Place>>(value);
+    } else {
+        for (const double value : values) place.lanes[at++] = static_cast<std::remove_cvref_t<decltype(place.lanes[0])>>(value);
+    }
+}
+"""
     head = (
         "#undef MATERIAL_STAGE",
         "#undef MATERIAL_JOIN",
         "#define MATERIAL_STAGE(stage)",
         "#define MATERIAL_JOIN(stage)",
         *(f'#include "graphics/materials/{folder}/stages.metal"' for folder in folders),
-        PUT,
+        put,
     )
     return tuple(Step(stage, record) for (stage, _, _), record in zip(made, records, strict=True)), "\n".join((*head, *units)) if units else None
 

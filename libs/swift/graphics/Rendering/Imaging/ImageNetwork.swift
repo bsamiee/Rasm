@@ -1,4 +1,5 @@
 internal import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import ShadingLayout
 
@@ -10,10 +11,10 @@ public struct ImageNetwork: Sendable {
         case weighedNeighborhood
     }
 
-    public struct Layer: Sendable {
+    @MemberwiseInit(.public) public struct Layer: Sendable {
         public var guides: Int
         public var output: Output
-        public var width: Int
+        public var width: Int = 32
         public var hidden: Int
         public var weights: [Float]
         public var negativeSlope: Float = 0
@@ -22,10 +23,6 @@ public struct ImageNetwork: Sendable {
         public var narrowing: Float = 0
         public var widening: Float = 0
         public var kept: Float = 0
-
-        public init(guides: Int, output: Output, width: Int = 32, hidden: Int, weights: [Float]) {
-            (self.guides, self.output, self.width, self.hidden, self.weights) = (guides, output, width, hidden, weights)
-        }
 
         var targets: Int {
             switch output {
@@ -45,8 +42,8 @@ public struct ImageNetwork: Sendable {
             let pictures = guides + previous
             let most = Int(neural_pictures)
             try RenderingError.require(
-                (1...most).contains(pictures) && guides >= 0 && (1...min(most, width / 4)).contains(targets) && [32, 64].contains(width) && (0..<Int(neural_products)).contains(hidden)
-                    && side % 2 == 1 && (1...9).contains(side) && (!weighs || side * side <= width) && [negativeSlope, spacing, narrowing, widening, kept].allSatisfy { $0.isFinite && $0 >= 0 }
+                (1...most).contains(pictures) && guides >= 0 && (1...min(most, width / 4)).contains(targets) && [32, 64].contains(width) && (0..<Int(neural_products)).contains(hidden) && side % 2 == 1
+                    && (1...9).contains(side) && (!weighs || side * side <= width) && [negativeSlope, spacing, narrowing, widening, kept].allSatisfy { $0.isFinite && $0 >= 0 }
                     && weights.allSatisfy(\.isFinite), .parameters)
             var record = NeuralPassParameters(
                 network: .init(inputs: 0, width: UInt32(width), hidden: UInt32(hidden), slope: negativeSlope), pictures: UInt32(pictures), targets: UInt32(targets), side: UInt32(side),
@@ -84,9 +81,7 @@ public struct ImageNetwork: Sendable {
         _ = try targets.map { output throws(RenderingError) in try ImageGPU.requireDisjoint(guides, from: output) }
         let group = MTLSize(width: 8, height: 4, depth: 1)
         let grid = Pass.Grid.threadgroups(MTLSize(width: 1 + (target.width - 1) / group.width, height: 1 + (target.height - 1) / group.height, depth: 1), threadsPerThreadgroup: group)
-        let held = try layers.dropLast().map { layer throws(RenderingError) in
-            try (0..<layer.targets).map { _ throws(RenderingError) in try ImageGPU.surface(target, format: .rgba16Float) }
-        }
+        let held = try layers.dropLast().map { layer throws(RenderingError) in try (0..<layer.targets).map { _ throws(RenderingError) in try ImageGPU.surface(target, format: .rgba16Float) } }
         func filled(_ textures: [any MTLTexture]) -> Pass.Argument { .textures(textures + Array(repeating: nil, count: slots - textures.count)) }
         return try zip(zip(layers, records), zip([[]] + held, held + [targets])).map { stage, pictures throws(RenderingError) in
             let ((layer, record), (previous, written)) = (stage, pictures)
@@ -101,8 +96,7 @@ public struct ImageNetwork: Sendable {
                     bindings: [
                         .texture(0): filled(written), .texture(slots): filled(Array(guides.prefix(layer.guides)) + previous), .buffer(0): .value(record), .buffer(1): .buffer(stored),
                         .threadgroupMemory(0): .threadgroupMemory((Int(neural_scratch_bytes(record)) + 15) & ~15)
-                    ], library: .rendering,
-                    constants: [Int(neural_constant_width.rawValue): .uint32(record.network.width), Int(neural_constant_weighs.rawValue): .bool(layer.weighs)], grid: grid)
+                    ], library: .rendering, constants: [Int(neural_constant_width.rawValue): .uint32(record.network.width), Int(neural_constant_weighs.rawValue): .bool(layer.weighs)], grid: grid)
             ]
         }.flatMap(\.self)
     }
@@ -110,8 +104,9 @@ public struct ImageNetwork: Sendable {
     public func graded(_ source: any MTLTexture, thumbnail: any MTLTexture, by grade: Grade, grid: SIMD2<Int> = SIMD2(16, 16), into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
         try RenderingError.require(
-            grid.x > 0 && grid.y > 0 && (grade.range.upperBound - grade.range.lowerBound).isNormal && grade.stops.lowerBound.isFinite && grade.stops.upperBound.isFinite && (0...1).contains(grade.strength)
-                && [grade.luminance.x, grade.luminance.y, grade.luminance.z].allSatisfy(\.isFinite) && layers.last.map { $0.targets >= 4 && $0.targets % 2 == 0 } ?? false, .parameters)
+            grid.x > 0 && grid.y > 0 && (grade.range.upperBound - grade.range.lowerBound).isNormal && grade.stops.lowerBound.isFinite && grade.stops.upperBound.isFinite
+                && (0...1).contains(grade.strength) && [grade.luminance.x, grade.luminance.y, grade.luminance.z].allSatisfy(\.isFinite)
+                && layers.last.map { $0.targets >= 4 && $0.targets.isMultiple(of: 2) } ?? false, .parameters)
         let slices = layers.last?.targets ?? 0
         let layout = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: grid.x, height: grid.y, mipmapped: false)
         (layout.textureType, layout.arrayLength, layout.storageMode, layout.usage) = (.type2DArray, slices, .private, [.shaderRead, .shaderWrite])

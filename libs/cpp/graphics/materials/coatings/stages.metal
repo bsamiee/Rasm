@@ -1,10 +1,10 @@
-#include "graphics/materials/program.h"
 #include "graphics/materials/coatings/beads.h"
 #include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/coatings/films.h"
 #include "graphics/materials/coatings/gilding.h"
 #include "graphics/materials/coatings/paint.h"
 #include "graphics/materials/coatings/strokes.h"
+#include "graphics/materials/program.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

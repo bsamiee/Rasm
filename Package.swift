@@ -176,7 +176,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     ),
     (
         library(
-            "Materials", "libs/swift/graphics/Materials", ["ImagingLayout", "MaterialsLayout", "Rendering", "SchedulingLayout", "ShadingLayout"], swift: resourceSwiftSettings,
+            "Materials", "libs/swift/graphics/Materials", ["ImagingLayout", "MaterialsLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "MemberwiseInit"], swift: resourceSwiftSettings,
             plugins: ["InterfaceDigestPlugin"]), nil
     ),
     (

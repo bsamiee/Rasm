@@ -6,8 +6,18 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[stitchable]] half4 viewport_isolines(
-    const float2 position, SwiftUI::Layer layer, const float4 bounds, const float pixel, const float interval, const float origin, const float index_every, const float fill_share, const float2 widths, const half4 low, const half4 high, const half4 ink) {
+[[stitchable]] half4 viewport_isolines(const float2 position,
+    SwiftUI::Layer layer,
+    const float4 bounds,
+    const float pixel,
+    const float interval,
+    const float origin,
+    const float index_every,
+    const float fill_share,
+    const float2 widths,
+    const half4 low,
+    const half4 high,
+    const half4 ink) {
     const float2 inset = 0.5F * metal::min(float2(pixel), bounds.zw);
     const float2 first = bounds.xy + inset;
     const float2 last = bounds.xy + bounds.zw - inset;

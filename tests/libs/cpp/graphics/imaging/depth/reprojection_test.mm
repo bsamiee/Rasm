@@ -22,7 +22,9 @@ namespace imaging {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal_depth_coding metered{.scale = 1.0F, .offset = 0.0F, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0U};
-constexpr std::array depth_picture{test::metal::Function_constant{.index = reprojection_constant_depth_buffer, .value = 0U}, test::metal::Function_constant{.index = reprojection_constant_depth_picture, .value = 1U}};
+constexpr std::array depth_picture{
+    test::metal::Function_constant{.index = reprojection_constant_depth_buffer, .value = 0U}, test::metal::Function_constant{.index = reprojection_constant_depth_picture, .value = 1U}
+};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -37,7 +39,14 @@ TEST_CASE("Relighting sums the first and last lights and reads an isolated inter
         const auto relit = [&](NSUInteger lights, auto weight) {
             const auto lamp = [&](NSUInteger light) {
                 const float share = weight(light);
-                return Relight_lamp{.place = {.x = 0.3F, .y = 0.2F, .z = 1.0F}, .range = 0.0F, .radiance = {.x = 0.8F * share, .y = 0.6F * share, .z = 0.4F * share}, .angular_radius = 0.0F, .shadow_distance = 0.0F, .rim = 0.0F};
+                return Relight_lamp{
+                    .place = {.x = 0.3F, .y = 0.2F, .z = 1.0F},
+                    .range = 0.0F,
+                    .radiance = {.x = 0.8F * share, .y = 0.6F * share, .z = 0.4F * share},
+                    .angular_radius = 0.0F,
+                    .shadow_distance = 0.0F,
+                    .rim = 0.0F
+                };
             };
             const auto lamps = checked(image.gpu.upload(std::views::indices(lights) | std::views::transform(lamp) | std::ranges::to<std::vector>()));
             const Depth_relight record{
@@ -88,15 +97,18 @@ TEST_CASE("Motion blur preserves constant color at the largest tap count", "[gpu
         const MTLSize grid = MTLSizeMake(1U + (image.extent.width - 1U) / blur.motion.tile, 1U + (image.extent.height - 1U) / blur.motion.tile, 1U);
         const auto maximum = checked(image.gpu.texture(grid, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite));
         const std::vector<test::metal::Buffer_binding> buffers{{.index = 0, .buffer = image.uniform(blur)}};
-        const auto actual = image.pass(
-            {.entry = "camera_motion_blur",
-                .buffers = buffers,
-                .textures = {{.index = 1, .texture = image.solid(color, side, side)}, {.index = 2, .texture = velocity}, {.index = 3, .texture = maximum}, {.index = 4, .texture = depth}},
-                .constants = depth_picture | std::ranges::to<std::vector>()},
-            {test::metal::Dispatch{
-                .entry = "camera_motion_maximum", .grid = grid, .buffers = buffers, .textures = {{.index = 0, .texture = maximum}, {.index = 1, .texture = velocity}, {.index = 2, .texture = depth}},
-                .constants = depth_picture | std::ranges::to<std::vector>()
-            }});
+        const auto actual =
+            image.pass({.entry = "camera_motion_blur",
+                           .buffers = buffers,
+                           .textures = {{.index = 1, .texture = image.solid(color, side, side)}, {.index = 2, .texture = velocity}, {.index = 3, .texture = maximum}, {.index = 4, .texture = depth}},
+                           .constants = depth_picture | std::ranges::to<std::vector>()},
+                {test::metal::Dispatch{
+                    .entry = "camera_motion_maximum",
+                    .grid = grid,
+                    .buffers = buffers,
+                    .textures = {{.index = 0, .texture = maximum}, {.index = 1, .texture = velocity}, {.index = 2, .texture = depth}},
+                    .constants = depth_picture | std::ranges::to<std::vector>()
+                }});
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& texel) {
             CAPTURE(x, y);
             CHECK_THAT(texel, Catch::Matchers::RangeEquals(color, test::Tolerance{.absolute = 1e-5}));

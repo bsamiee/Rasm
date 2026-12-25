@@ -145,8 +145,7 @@ public struct ImageParticles: Sendable {
             "dust_field", into: field, reading: [lattice.texture], buffers: [.value(DustField(particles: bound, width: UInt32(target.width), height: UInt32(target.height)))],
             grid: .threads(MTLSize(width: candidateCount, height: bands, depth: 1)), indirectReads: textures)
         let motes = try ImageGPU.surface(field, height: bands)
-        let draw = ImageGPU.kernel(
-            "particle_layer", into: target, reading: [motes, colors.texture, field, shutter.texture, quadrature.texture], buffers: [.value(bound)], indirectReads: textures)
+        let draw = ImageGPU.kernel("particle_layer", into: target, reading: [motes, colors.texture, field, shutter.texture, quadrature.texture], buffers: [.value(bound)], indirectReads: textures)
         return try [placed] + ImageSorting.rows(of: field, by: field, into: motes, channel: -1) + [draw]
     }
 }

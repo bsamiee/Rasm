@@ -45,7 +45,8 @@ public struct SpectrogramRing: Sendable {
         try RenderingError.require(levels.device === texture.device, .sameDevice)
         try RenderingError.require(offset >= 0 && offset.isMultiple(of: MemoryLayout<Float>.alignment) && offset <= levels.length - bins * MemoryLayout<Float>.stride, .parameters)
         let pass = EffectLibrary.pass(
-            "spectrogram_append", textures: [texture], buffers: [.buffer(levels, offset: offset), .value(SpectrogramColumn(column: UInt32(head), decibels: encoding == .decibels ? 1 : 0))], grid: .threads(RasterVisualization.grid(bins)))
+            "spectrogram_append", textures: [texture], buffers: [.buffer(levels, offset: offset), .value(SpectrogramColumn(column: UInt32(head), decibels: encoding == .decibels ? 1 : 0))],
+            grid: .threads(RasterVisualization.grid(bins)))
         return (Self(texture: texture, head: (head + 1) % texture.width, populatedColumns: min(populatedColumns + 1, texture.width)), pass)
     }
 
@@ -61,8 +62,7 @@ public struct SpectrogramRing: Sendable {
             "spectrogram_resolve", textures: [target, texture],
             buffers: [
                 .value(
-                    Spectrogram(
-                        lowest: scale.x, span: scale.y, firstBin: low, lastBin: high, head: UInt32(head), populated: UInt32(populatedColumns), logarithmic: logarithmic, colors: ramp.count)),
+                    Spectrogram(lowest: scale.x, span: scale.y, firstBin: low, lastBin: high, head: UInt32(head), populated: UInt32(populatedColumns), logarithmic: logarithmic, colors: ramp.count)),
                 .array(ramp.stops, accesses: [])
             ])
     }
@@ -134,8 +134,8 @@ public enum RasterVisualization: Sendable {
     }
 
     public static func hillshade(
-        _ terrain: any MTLTexture, into target: any MTLTexture, cellSize: SIMD2<Float>, exaggeration: Float, lights: [TerrainLight], ramp: VisualizationRamp, ambient: Float = 0.25, strength: Float = 1,
-        aspectWeight: Float = 0.25
+        _ terrain: any MTLTexture, into target: any MTLTexture, cellSize: SIMD2<Float>, exaggeration: Float, lights: [TerrainLight], ramp: VisualizationRamp, ambient: Float = 0.25,
+        strength: Float = 1, aspectWeight: Float = 0.25
     ) throws(RenderingError) -> Pass {
         try RenderingError.require(cellSize.x.isFinite && cellSize.y.isFinite && cellSize.x > 0 && cellSize.y > 0 && exaggeration.isFinite && exaggeration >= 0, .parameters)
         let slopeScale = exaggeration / cellSize
@@ -147,8 +147,7 @@ public enum RasterVisualization: Sendable {
         }
         let record = Hillshade(rise: slopeScale, strength: unit(strength), ambient: unit(ambient), aspect: unit(aspectWeight), lights: UInt32(sources.count), colors: ramp.count)
         return EffectLibrary.pass(
-            "hillshade", textures: [target, terrain],
-            buffers: [.value(record), .array(ramp.stops, accesses: []), .array(sources.isEmpty ? [TerrainLightUniforms()] : sources, accesses: [])])
+            "hillshade", textures: [target, terrain], buffers: [.value(record), .array(ramp.stops, accesses: []), .array(sources.isEmpty ? [TerrainLightUniforms()] : sources, accesses: [])])
     }
 
     public static func lineConvolution(
@@ -171,13 +170,12 @@ public enum RasterVisualization: Sendable {
         let noise = try scratch(on: target.device, .r8Unorm, width: tile, height: tile, label: "ConvolutionNoise")
         let field = try scratch(on: target.device, .rgba16Float, width: vectors.width, height: vectors.height, label: "ConvolutionField")
         let record = LineConvolution(
-            grain: extent(target) / (max(0.5, noiseScale) * Float(tile)), length: max(0, length), drift: turn / Float(tile), contrast: max(0, contrast), tint: unit(tintVariation), steps: UInt32(count),
-            axes: axes, colors: ramp.count)
+            grain: extent(target) / (max(0.5, noiseScale) * Float(tile)), length: max(0, length), drift: turn / Float(tile), contrast: max(0, contrast), tint: unit(tintVariation),
+            steps: UInt32(count), axes: axes, colors: ramp.count)
         return [
             EffectLibrary.pass("convolution_noise", textures: [noise], buffers: [.value(seed)]),
             EffectLibrary.pass("convolution_field", textures: [field, vectors], buffers: [.value(ConvolutionField(lowest: scale.x, span: scale.y, axes: axes))]),
-            EffectLibrary.pass(
-                "line_convolution", textures: [target, field, noise], buffers: [.value(record), .array(ramp.stops, accesses: []), .array(weights, accesses: [])])
+            EffectLibrary.pass("line_convolution", textures: [target, field, noise], buffers: [.value(record), .array(ramp.stops, accesses: []), .array(weights, accesses: [])])
         ]
     }
 }

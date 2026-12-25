@@ -97,6 +97,12 @@ struct Ruled {
     Region_rule rule;
 };
 
+struct Reached {
+    std::array<int, 2> there;
+    std::size_t to;
+    bool stays;
+};
+
 struct Flooding {
     std::vector<std::size_t> labels;
     std::vector<Flooded> regions = std::vector<Flooded>(1U);
@@ -114,37 +120,38 @@ struct Flooding {
             return std::abs(step[0]) + std::abs(step[1]) <= (rule.diagonal != 0U ? 2 : 1);
         }) | std::ranges::to<std::vector>();
         std::vector<std::array<int, 2>> places(labels.size());
-        for (const auto seed : std::views::indices(labels.size()) | std::views::filter([&](std::size_t at) { return inside(at) && labels[at] == 0U; })) {
+        std::ranges::for_each(std::views::indices(labels.size()) | std::views::filter([&](std::size_t at) { return inside(at) && labels[at] == 0U; }), [&](std::size_t seed) {
             const auto x0 = static_cast<int>(seed) % field.width;
             const auto y0 = static_cast<int>(seed) / field.width;
             std::vector open{seed};
             std::uint32_t endless = 0U;
             labels[seed] = regions.size();
             places[seed] = {x0, y0};
-            for (std::size_t next = 0U; next < open.size(); ++next) {
-                const auto from = open[next];
-                for (const auto [dx, dy] : steps) {
-                    const std::array there{places[from][0] + dx, places[from][1] + dy};
+            const auto beside = [&](std::size_t from) {
+                return std::views::transform([&field, &wrapped, at = places[from]](const std::array<int, 2>& step) {
+                    const std::array there{at[0] + step[0], at[1] + step[1]};
                     const std::array on{wrapped(there[0], field.width), wrapped(there[1], field.height)};
                     const auto place = (on[1] * field.width) + on[0];
-                    const auto to = static_cast<std::size_t>(place);
-                    if ((!periodic && on != there) || !joined(from, to)) {
-                        continue;
-                    }
-                    if (std::exchange(labels[to], regions.size()) == 0U) {
-                        places[to] = there;
-                        open.push_back(to);
-                    }
-                    endless |= (places[to][0] != there[0] ? 1U : 0U) | (places[to][1] != there[1] ? 2U : 0U);
-                }
-            }
+                    return Reached{.there = there, .to = static_cast<std::size_t>(place), .stays = on == there};
+                }) | std::views::filter([&joined, periodic, from](const Reached& reached) { return (periodic || reached.stays) && joined(from, reached.to); });
+            };
+            std::ranges::for_each(std::views::iota(0UZ) | std::views::take_while([&](std::size_t next) { return next < open.size(); }), [&](std::size_t next) {
+                std::ranges::for_each(steps | beside(open[next]), [&](const Reached& reached) {
+                    const auto& [there, to, _] = reached;
+                    const bool fresh = std::exchange(labels[to], regions.size()) == 0U;
+                    const auto met = fresh ? there : places[to];
+                    places[to] = met;
+                    open.insert(open.end(), fresh ? 1U : 0U, to);
+                    endless |= (met[0] != there[0] ? 1U : 0U) | (met[1] != there[1] ? 2U : 0U);
+                });
+            });
             const auto kept = [&](std::size_t at) {
                 const auto [x, y] = places[at];
                 return std::array{((endless & 1U) != 0U ? wrapped(x, field.width) : x) + 0.5, ((endless & 2U) != 0U ? wrapped(y, field.height) : y) + 0.5};
             };
             regions.push_back(
                 {.places = open | std::views::transform(kept) | std::ranges::to<std::vector>(), .endless = endless, .key = (static_cast<std::uint32_t>(y0) << 16U) | static_cast<std::uint32_t>(x0)});
-        }
+        });
     }
 };
 

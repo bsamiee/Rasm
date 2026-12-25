@@ -1,10 +1,10 @@
 #pragma once
 
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 #include "../../shading/sampling.h"
 #include "../../shading/varying.h"
 #include "lens.h"
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

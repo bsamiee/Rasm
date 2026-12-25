@@ -16,7 +16,7 @@ namespace shading {
 constexpr constant uint wavelength_lanes = sizeof(float4) / sizeof(float);
 constexpr constant float strongest_reflectance = 1.0F - 0x1p-12F;
 constexpr constant float least_bend = 0x1p-14F;
-constexpr constant float unbounded_depth = 1.0E+6F;
+constexpr constant float unbounded_depth = 1.0e+6F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -333,7 +333,8 @@ struct Base_lobes {
             };
             const bool dispersed = metal::any(substance.indices != substance.index);
             const auto split = [&](const uint lane, const float3 sum) { return sum + bent(substance.indices[lane]) * (dispersed ? substance.interface.light.colors[int(lane)] : float3(1.0F)); };
-            return mixed(substance.walled, [&] { return fold(Steps<wavelength_lanes>(dispersed ? wavelength_lanes : 1U), float3(0.0F), split); }, [&] { return arriving(substance.wall_facets(), -view); });
+            return mixed(
+                substance.walled, [&] { return fold(Steps<wavelength_lanes>(dispersed ? wavelength_lanes : 1U), float3(0.0F), split); }, [&] { return arriving(substance.wall_facets(), -view); });
         };
         const float3 spread = outgoing.upward * around.irradiance(normal()) + (metal::any(outgoing.downward > 0.0F) ? outgoing.downward * around.irradiance(-normal()) : float3(0.0F));
         return M_1_PI_F * spread + outgoing.mirrored * mirror() + (metal::any(outgoing.passed > 0.0F) ? outgoing.passed * beyond() : float3(0.0F));
@@ -559,19 +560,19 @@ struct Over<Layer<Lobe>, Below> {
     Below below;
 
     auto operator()(const Passage passage) const {
-        using Lobes = Over_lobes<Lobe, decltype(below(passage))>;
         const Layer<Lobe> layer = with<&Layer<Lobe>::lobe>(top, top.lobe.immersed(passage));
         const float index = metal::max(layer.ior / passage.ior, 1.0F);
         const float cosine = metal::dot(passage.view, layer.frame[2]);
         const float coverage = layer.weight * float(!passage.within && cosine > 0.0F);
         const float variance = passage.variance + crossing_spread(1.0F - 1.0F / index) * (layer.variance + passage.variance);
         const auto beneath = [&] { return with<&Passage::view, &Passage::ior, &Passage::variance>(passage, refracted(passage.view, layer.frame[2], index), passage.ior * index, variance); };
-        const auto seen = fold(Steps<uint(Lobe::media)>(), decltype(Lobes::below){}, [&](const uint medium, decltype(Lobes::below) held) {
-            const bool present = metal::any(Lobes::reaching(medium, float3(coverage), coverage) > 0.0F);
-            held[medium] = present ? below(medium == 0U ? beneath() : passage) : held[medium];
-            return held;
-        });
-        const auto covered = [&]() -> Lobes {
+        const auto seen =
+            fold(Steps<uint(Lobe::media)>(), decltype(Over_lobes<Lobe, decltype(below(passage))>::below){}, [&](const uint medium, decltype(Over_lobes<Lobe, decltype(below(passage))>::below) held) {
+                const bool present = metal::any(Over_lobes<Lobe, decltype(below(passage))>::reaching(medium, float3(coverage), coverage) > 0.0F);
+                held[medium] = present ? below(medium == 0U ? beneath() : passage) : held[medium];
+                return held;
+            });
+        const auto covered = [&]() -> Over_lobes<Lobe, decltype(below(passage))> {
             const Energy base = seen[0].average();
             const float3 crossing = layer.lobe.entered();
             const float3 leaving = layer.passed(index);
@@ -592,8 +593,8 @@ struct Over<Layer<Lobe>, Below> {
             const Energy own = layer.own(coverage * (1.0F - layer.lobe.entered(cosine)), passage.variance);
             const auto emerging = [&](const uint medium, const Energy sum) {
                 const Energy leaves = seen[medium].outgoing;
-                const float3 share = Lobes::reaching(medium, through, coverage);
-                return sum + with<&Energy::upward>(leaves * Sheet{share, share}, leaves.upward * Lobes::reaching(medium, through * outward, coverage));
+                const float3 share = Over_lobes<Lobe, decltype(below(passage))>::reaching(medium, through, coverage);
+                return sum + with<&Energy::upward>(leaves * Sheet{share, share}, leaves.upward * Over_lobes<Lobe, decltype(below(passage))>::reaching(medium, through * outward, coverage));
             };
             return {
                 .top = layer,
@@ -610,7 +611,7 @@ struct Over<Layer<Lobe>, Below> {
             };
         };
         const auto exposed = seen[Lobe::media - 1U];
-        return coverage > 0.0F ? covered() : Lobes{.top = layer, .below = seen, .view = passage.view, .trap = {.index = 1.0F}, .outgoing = exposed.outgoing};
+        return coverage > 0.0F ? covered() : Over_lobes<Lobe, decltype(below(passage))>{.top = layer, .below = seen, .view = passage.view, .trap = {.index = 1.0F}, .outgoing = exposed.outgoing};
     }
 };
 

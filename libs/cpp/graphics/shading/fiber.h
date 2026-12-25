@@ -56,9 +56,9 @@ struct Fiber_response {
         const float4 along = metal::exp(across - (sines * light.x + 1.0F) / variance) * scaled_bessel(across) / (variance * (1.0F - metal::exp(-2.0F / variance)));
 
         const float width = 2.0F * metal::sqrt(scale * scale + 3.0F * M_1_PI_F * M_1_PI_F * blur);
-        const float4 turns = (metal::atan2(light.y, light.z) - headings) / math_tau;
+        const float4 turns = (metal::precise::atan2(light.y, light.z) - headings) / math_tau;
         const float4 slopes = metal::cosh(math_tau * (turns - metal::rint(turns)) / width);
-        const float4 around(1.0F / (width * metal::tanh(M_PI_F / width) * (2.0F * slopes.xyz * slopes.xyz)), 1.0F / math_tau);
+        const float4 around(1.0F / (width * metal::precise::tanh(M_PI_F / width) * (2.0F * slopes.xyz * slopes.xyz)), 1.0F / math_tau);
         const float3 value = shares * (along * around);
         return {value, rec709_luma(value)};
     }
@@ -75,7 +75,7 @@ struct Fiber_response {
         const float sine = cosines[lobe] * metal::sqrt(metal::max(1.0F - lean * lean, 0.0F)) * metal::cospi(2.0F * random.z) - sines[lobe] * lean;
         const float width = 2.0F * scale;
         const float drawn = 2.0F * returned.rest - 1.0F;
-        const float turn = lobe < 3U ? width * metal::atanh(drawn * metal::tanh(M_PI_F / width)) : M_PI_F * drawn;
+        const float turn = lobe < 3U ? width * metal::atanh(drawn * metal::precise::tanh(M_PI_F / width)) : M_PI_F * drawn;
         const float2 heading = metal::sqrt(metal::max(1.0F - sine * sine, 0.0F)) * bearing(headings[lobe] + turn);
         return frame * float3(sine, heading.y, heading.x);
     }

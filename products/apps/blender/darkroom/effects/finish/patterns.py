@@ -252,8 +252,7 @@ class Pattern(CompositorRecord, frozen=True, kw_only=True):
             band = mixed(low > high, above * below, math("MAXIMUM", above, below))
             grain = WhiteNoise(noise_dimensions="2D").node(frame.point + drawn(type(self), shell, PIXEL_SORT, 0))
             streak = Noise(noise_dimensions="1D", roughness=shell.input(PIXEL_SORT, CLUMP)).node(
-                (0.0, 0.0, 0.0),
-                vector("DOT_PRODUCT", frame.fraction, (1.0, 1.0, 0.0) - axis) + math("MULTIPLY_ADD", toned(source), 2.0, -1.0) + drawn(type(self), shell, PIXEL_SORT, 1)["X"],
+                (0.0, 0.0, 0.0), vector("DOT_PRODUCT", frame.fraction, (1.0, 1.0, 0.0) - axis) + math("MULTIPLY_ADD", toned(source), 2.0, -1.0) + drawn(type(self), shell, PIXEL_SORT, 1)["X"]
             )
             position = vector("DOT_PRODUCT", frame.fraction, axis)
             fade = MapRange(from_min=shell.input(PIXEL_SORT, EDGE_FADE), from_max=0.0, to_min=1.0, to_max=0.0).node(math("MINIMUM", position, 1.0 - position))

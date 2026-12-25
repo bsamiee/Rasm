@@ -77,8 +77,9 @@ private func drawn(_ scene: VectorScene, width: Int, height: Int) async throws -
     @Test func aPictureIsNotPaintedIntoItself() async throws {
         let device = try GPU.current.device
         let picture = try device.output(.rgba8, 24, 8)
-        let scene = VectorGeometry.buildScene(paths: [VectorPath(segments: rectangle(x: 5, y: 2, width: 11, height: 4), fillColor: .one)], viewportWidth: 24, viewportHeight: 8)
-            .painted { _, _ in (.init(image: picture), .init(.zero), .normal) }
+        let scene = VectorGeometry.buildScene(paths: [VectorPath(segments: rectangle(x: 5, y: 2, width: 11, height: 4), fillColor: .one)], viewportWidth: 24, viewportHeight: 8).painted { _, _ in
+            (.init(image: picture), .init(.zero), .normal)
+        }
         await #expect(throws: RenderingError.unmet(.disjointStorage)) { try await Renderer.shared(for: device).run([.vector(scene, into: picture)]) }
     }
 

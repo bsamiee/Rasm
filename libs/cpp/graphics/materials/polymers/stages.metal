@@ -1,7 +1,7 @@
-#include "graphics/materials/program.h"
 #include "graphics/materials/polymers/composites.h"
 #include "graphics/materials/polymers/molded.h"
 #include "graphics/materials/polymers/sheeting.h"
+#include "graphics/materials/program.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

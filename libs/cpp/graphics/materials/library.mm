@@ -5,7 +5,7 @@
 using graphics::scheduling::Cause;
 using graphics::scheduling::each;
 using graphics::scheduling::failure;
-using graphics::scheduling::Outcome;
+using graphics::scheduling::Failure;
 using graphics::scheduling::required;
 
 namespace graphics::materials {
@@ -210,15 +210,15 @@ auto material_library::binding(const std::string& kernel, NSUInteger slot) const
     return at != NSNotFound ? static_cast<id<MTLBufferBinding>>(bindings[at]) : nil;
 }
 
-auto material_library::open(const material_shaders& source) -> Outcome<> {
+auto material_library::open(const material_shaders& source) -> std::expected<void, Failure> {
     const auto* const located = source.path;
     const std::string path{located != nullptr ? located : ""};
     NSData* const stated = [NSData dataWithBytes:source.listing length:source.listing_size];
     NSData* const listing = stated.length > 0U || path.empty() ? stated : [NSData dataWithContentsOfURL:graphics::materials::file_at(path.substr(0U, path.find_last_of('.')) + ".json")];
-    const auto staged = [&](NSDictionary<NSString*, id>* stage, NSString* layout) -> Outcome<> {
+    const auto staged = [&](NSDictionary<NSString*, id>* stage, NSString* layout) -> std::expected<void, Failure> {
         const auto name = text(stage, @"name");
         const id<MTLLibrary> holder = machine->pipelines().library(name);
-        const auto keep = [&]() -> Outcome<> {
+        const auto keep = [&]() -> std::expected<void, Failure> {
             listings.push_back(listed(stage));
             return {};
         };

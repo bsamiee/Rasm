@@ -4,10 +4,10 @@
 
 #include "../../scheduling/pace.h"
 #include "../../shading/color.h"
-#include "../paints.h"
-#include "../paths.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
+#include "../paints.h"
+#include "../paths.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -149,49 +149,58 @@ static_assert(sizeof(vector_attachments) == 44U && alignof(vector_attachments) =
 
 // --- [LIBRARY]
 
-[[gnu::nothrow]] MEANING("Opens the shader library built from the headers of this package. archives names a folder of compiled pipelines the package owns, null to compile them each time") vector_status vector_library_open(uint64_t interface_digest,
-    void* device,
-    const vector_shaders* shaders,
-    const char* _Nullable archives,
-    scheduling_pace pace,
-    vector_library* _Nullable* _Nonnull library,
-    const vector_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING(
+    "Opens the shader library built from the headers of this package. archives names a folder of compiled pipelines the package owns, null to compile them each time") vector_status
+    vector_library_open(uint64_t interface_digest,
+        void* device,
+        const vector_shaders* shaders,
+        const char* _Nullable archives,
+        scheduling_pace pace,
+        vector_library* _Nullable* _Nonnull library,
+        const vector_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Every picture of the library is destroyed before it") void vector_library_destroy(vector_library* _Nullable library);
 
 // --- [PICTURE]
 
-[[gnu::nothrow]] MEANING("Copies the drawing. Lengths, bounds and storage follow from it. One thread at a time uses a picture") vector_status vector_picture_create(
-    vector_library* library, const vector_drawing* drawing, vector_picture* _Nullable* _Nonnull picture, const vector_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Copies the drawing. Lengths, bounds and storage follow from it. One thread at a time uses a picture") vector_status
+    vector_picture_create(vector_library* library, const vector_drawing* drawing, vector_picture* _Nullable* _Nonnull picture, const vector_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Exchanges paints, fill rules and blending, and keeps the traced outlines") vector_status vector_picture_paint(
-    vector_picture* picture, const vector_palette* palette, const vector_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Exchanges paints, fill rules and blending, and keeps the traced outlines") vector_status
+    vector_picture_paint(vector_picture* picture, const vector_palette* palette, const vector_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Draws the finished picture over the background and waits for it. target is an MTLTexture of any color format shaders write or passes draw into, which no other queue uses meanwhile. One without shader writes is drawn, which is the faster route") vector_status
-vector_picture_draw(vector_picture* picture, const vector_viewport* viewport, void* target, const vector_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Draws the finished picture over the background and waits for it. target is an MTLTexture of any color format shaders write or passes draw into, which no other queue uses "
+                         "meanwhile. One without shader writes is drawn, which is the faster route") vector_status
+    vector_picture_draw(vector_picture* picture, const vector_viewport* viewport, void* target, const vector_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Traces and sorts the picture for a view. Waits for the GPU once per new view to count what it stores. command_buffer is an MTLCommandBuffer with no open encoder that takes the rest and is committed before the frame, on the same queue, or the picture is made again. Null finishes all of it here, as does work longer than one command of the pace") vector_status
-vector_picture_prepare(vector_picture* picture, const vector_viewport* viewport, void* _Nullable command_buffer, const vector_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING(
+    "Traces and sorts the picture for a view. Waits for the GPU once per new view to count what it stores. command_buffer is an MTLCommandBuffer with no open encoder that takes the rest and is "
+    "committed before the frame, on the same queue, or the picture is made again. Null finishes all of it here, as does work longer than one command of the pace") vector_status
+    vector_picture_prepare(vector_picture* picture, const vector_viewport* viewport, void* _Nullable command_buffer, const vector_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Blends the view last prepared over the first color attachment of an open MTLRenderCommandEncoder or MTL4RenderCommandEncoder, from its top left corner and at any depth. Leaves the encoder with its own pipeline, bindings, viewport, depth state and culling") vector_status
-vector_picture_resolve(vector_picture* picture, const vector_attachments* attachments, void* encoder, const vector_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Blends the view last prepared over the first color attachment of an open MTLRenderCommandEncoder or MTL4RenderCommandEncoder, from its top left corner and at any depth. "
+                         "Leaves the encoder with its own pipeline, bindings, viewport, depth state and culling") vector_status
+    vector_picture_resolve(vector_picture* picture, const vector_attachments* attachments, void* encoder, const vector_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Writes the view last prepared over its background into an MTLTexture, through an open MTLComputeCommandEncoder or MTL4ComputeCommandEncoder") vector_status
-vector_picture_write(vector_picture* picture, void* target, void* encoder, const vector_error* _Nullable* _Nullable error);
+    vector_picture_write(vector_picture* picture, void* target, void* encoder, const vector_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("MTLResidencySet that owns everything the view last prepared reads, null before the first. A host of MTL4 encoders retains it until its frame has ended") void* _Nullable vector_picture_residency_read(const vector_picture* picture);
+[[gnu::nothrow]] MEANING("MTLResidencySet that owns everything the view last prepared reads, null before the first. A host of MTL4 encoders retains it until its frame has "
+                         "ended") void* _Nullable vector_picture_residency_read(const vector_picture* picture);
 
 [[gnu::nothrow]] void vector_picture_destroy(vector_picture* _Nullable picture);
 
 // --- [DISTANCE]
 
-[[gnu::nothrow]] MEANING("Writes the signed distance in pixels to the outline of one layer, negative inside, the offset to its nearest point and the coverage, and waits for them. Distances end at reach, at most vector_ring_limit tiles of 16 pixels, and see the outline within the view alone. target is an MTLTexture of four float channels that shaders write") vector_status
-vector_distance_draw(vector_picture* picture, const vector_viewport* viewport, uint32_t layer, float reach, void* target, const vector_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING(
+    "Writes the signed distance in pixels to the outline of one layer, negative inside, the offset to its nearest point and the coverage, and waits for them. Distances end at reach, at most "
+    "vector_ring_limit tiles of 16 pixels, and see the outline within the view alone. target is an MTLTexture of four float channels that shaders write") vector_status
+    vector_distance_draw(vector_picture* picture, const vector_viewport* viewport, uint32_t layer, float reach, void* target, const vector_error* _Nullable* _Nullable error);
 
 // --- [FIELDS]
 
-[[gnu::nothrow]] MEANING("Traces the levels of a field as curves a drawing takes, and waits for them") vector_status vector_contours_trace(
-    vector_library* library, const vector_field* field, vector_contours* _Nullable* _Nonnull contours, const vector_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Traces the levels of a field as curves a drawing takes, and waits for them") vector_status
+    vector_contours_trace(vector_library* library, const vector_field* field, vector_contours* _Nullable* _Nonnull contours, const vector_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Holds until the contours are destroyed") vector_lines vector_contours_read(const vector_contours* contours);
 

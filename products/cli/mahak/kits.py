@@ -261,7 +261,7 @@ def paired(frames: tuple[Frame, ...], draw: numpy.random.Generator, /) -> Iterat
 def spoiled(codes: Codes, /) -> Codes:
     """Returns a known bad picture: every block of 6 pixels one flat tone in 8 steps, as a coarse map without filtering draws."""
     block = codes[::6, ::6] // 32 * 32 + 16
-    return numpy.repeat(numpy.repeat(block, 6, 0), 6, 1)[: codes.shape[0], : codes.shape[1]]
+    return numpy.asarray(numpy.repeat(numpy.repeat(block, 6, 0), 6, 1)[: codes.shape[0], : codes.shape[1]], dtype=numpy.uint8)
 
 
 def faults(frames: tuple[Frame, ...], codes: Mapping[str, Codes], /) -> Iterator[str]:
@@ -290,8 +290,8 @@ def read(path: Path, /) -> Outcome[Codes]:
     """Reads a picture as 8 bits of red, green and blue a pixel, as stored."""
 
     def bytes_of(codes: NDArray[numpy.uint8 | numpy.uint16], /) -> Codes:
-        colored = codes[..., :3] if codes.shape[-1] >= 3 else numpy.repeat(codes[..., :1], 3, -1)
-        return numpy.ascontiguousarray(colored if colored.dtype == numpy.uint8 else colored >> 8, numpy.uint8)
+        wide = codes.astype(numpy.uint16) >> 8 * (codes.dtype.itemsize - 1)
+        return (wide[..., :3] if wide.shape[-1] >= 3 else numpy.repeat(wide[..., :1], 3, -1)).astype(numpy.uint8)
 
     return read_codes(path).bind(lambda found: found.map(bytes_of).to_result(Fault.of(Reason.OUTSIDE, path, member="a picture of 8 or 16 bits a channel")))
 

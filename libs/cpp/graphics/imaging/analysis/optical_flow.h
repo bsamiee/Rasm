@@ -54,7 +54,7 @@ struct Flat_depth {
 };
 
 struct Patch {
-    metal::array<half3, uint(window_side * window_side)> window;
+    metal::array<half3, uint(window_side* window_side)> window;
 
     static auto spot(const int tap) -> int2 { return int2(tap % patch_side, tap / patch_side) - patch_radius; }
 
@@ -164,7 +164,9 @@ struct Matcher {
     }
 
     auto refined(const float2 start, const float2 prior, const uint steps) const -> float3 {
-        const float3 motion = fold(Steps<optical_flow_most_steps>(steps), float3(start, MAXFLOAT),
+        const float3 motion = fold(
+            Steps<optical_flow_most_steps>(steps),
+            float3(start, MAXFLOAT),
             [&](const uint, const float3 held) {
                 const metal::float2x3 normal = measured(held.xy);
                 const float2 diagonal = normal[0].xz + noise;

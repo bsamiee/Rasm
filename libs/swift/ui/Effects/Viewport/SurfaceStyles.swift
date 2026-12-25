@@ -27,8 +27,8 @@ extension ReferenceGrid: CameraRecord {
     public static let function = "viewport_reference_grid"
 
     public static let standard = Self(
-        camera: .init(), plane: .init(), minor: SIMD4(0.4, 0.4, 0.45, 0.4), major: SIMD4(0.6, 0.6, 0.7, 0.7), horizontal: SIMD4(0.9, 0.2, 0.2, 1), vertical: SIMD4(0.2, 0.85, 0.3, 1),
-        spacing: 1, subdivisions: 10, minorWidth: 1, majorWidth: 1.4, reach: 100)
+        camera: .init(), plane: .init(), minor: SIMD4(0.4, 0.4, 0.45, 0.4), major: SIMD4(0.6, 0.6, 0.7, 0.7), horizontal: SIMD4(0.9, 0.2, 0.2, 1), vertical: SIMD4(0.2, 0.85, 0.3, 1), spacing: 1,
+        subdivisions: 10, minorWidth: 1, majorWidth: 1.4, reach: 100)
 
     public func pass(on plane: ViewportPlane, behind positions: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try seen(from: camera, in: target).with { $0.plane = plane.uniforms }.pass(into: target, reading: [positions])
@@ -94,8 +94,7 @@ extension MaterialCapture: CameraRecord {
 extension CoolWarm: CameraRecord {
     public static let function = "viewport_cool_warm_shade"
 
-    public static let standard = Self(
-        camera: .init(), light: SIMD3(0.4, 0.6, 0.7), cool: SIMD3(0.2, 0.35, 0.75), warm: SIMD3(0.95, 0.65, 0.3), highlight: 0.5, shininess: 32, material: 0.4)
+    public static let standard = Self(camera: .init(), light: SIMD3(0.4, 0.6, 0.7), cool: SIMD3(0.2, 0.35, 0.75), warm: SIMD3(0.95, 0.65, 0.3), highlight: 0.5, shininess: 32, material: 0.4)
 
     public func pass(_ surface: ViewportSurfaces, material: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let direction = try viewportDirection(light)
@@ -106,8 +105,7 @@ extension CoolWarm: CameraRecord {
 extension ReflectionLines: CameraRecord {
     public static let function = "viewport_reflection_lines"
 
-    public static let standard = Self(
-        camera: .init(), axis: SIMD3(0, 0, 1), dark: SIMD3(repeating: 0.08), light: SIMD3(repeating: 0.95), cycles: 12, softness: 0.12, opacity: 1)
+    public static let standard = Self(camera: .init(), axis: SIMD3(0, 0, 1), dark: SIMD3(repeating: 0.08), light: SIMD3(repeating: 0.95), cycles: 12, softness: 0.12, opacity: 1)
 
     public func pass(_ surface: ViewportSurfaces, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let stripes = try viewportDirection(axis)

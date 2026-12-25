@@ -149,7 +149,8 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float wobble = pencil_line ? settings.wobble * gradient_noise(float2(world_distance * settings.frequency, in.variation.x), branch(settings.seed, in.edge)) : 0.0F;
     const float extension = settings.overshoot * in.variation.x;
     const float2 shift = normal * (wobble + (in.variation.y - 0.5F) * settings.wobble);
-    const float pressure = pencil_line ? metal::mix(1.0F, metal::mix(settings.end_pressure, 1.0F, metal::fast::powr(metal::saturate(metal::sinpi(progress)), settings.pressure_exponent)), settings.pressure) : 1.0F;
+    const float pressure =
+        pencil_line ? metal::mix(1.0F, metal::mix(settings.end_pressure, 1.0F, metal::fast::powr(metal::saturate(metal::sinpi(progress)), settings.pressure_exponent)), settings.pressure) : 1.0F;
     const float width = pen.width * pressure;
     const float radius = 0.5F * metal::max(1.0F, width);
     const float2 local = pixel - 0.5F * (a + b) - shift;
@@ -162,7 +163,8 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     return shading::with_coverage(pen.color, coverage * dash * grain * fade);
 }
 
-[[vertex]] Triangle_varying viewport_mesh_vertex(const uint vertex_number [[vertex_id]], const constant shader_section_cut& settings [[buffer(0)]], const device shader_mesh_vertex* geometry [[buffer(1)]]) {
+[[vertex]] Triangle_varying viewport_mesh_vertex(
+    const uint vertex_number [[vertex_id]], const constant shader_section_cut& settings [[buffer(0)]], const device shader_mesh_vertex* geometry [[buffer(1)]]) {
     const float3 point(geometry[vertex_number].position);
     return {viewport::View::from(settings.camera).projection * float4(point, 1.0F), point};
 }

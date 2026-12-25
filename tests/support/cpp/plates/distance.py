@@ -1,12 +1,12 @@
 """Compares the mean color of every preset drawn close, at arm's length and across a room, on the processor."""
 
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import ctypes
 import json
 import os
+from pathlib import Path
 import subprocess
 import tempfile
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from pathlib import Path
 from typing import NamedTuple
 
 import numpy
@@ -45,7 +45,9 @@ def seen(library: ctypes.CDLL, stage: str, preset: str, points: numpy.ndarray, t
     corners = (points - 0.5 * texel).astype(numpy.float32)
     lanes = numpy.empty((len(points), LANES), numpy.float32)
     for at in range(len(points)):
-        library.plate_row(ctypes.byref(step), 1, ctypes.c_void_p(corners.ctypes.data + at * corners.strides[0]), ctypes.c_float(texel), 1, 0, state, ctypes.c_void_p(lanes.ctypes.data + at * lanes.strides[0]))
+        library.plate_row(
+            ctypes.byref(step), 1, ctypes.c_void_p(corners.ctypes.data + at * corners.strides[0]), ctypes.c_float(texel), 1, 0, state, ctypes.c_void_p(lanes.ctypes.data + at * lanes.strides[0])
+        )
     metal = lanes[:, CONDUCTOR + 3 : CONDUCTOR + 4]
     body = lanes[:, BASE : BASE + 3] * lanes[:, BASE + 3 : BASE + 4]
     return ((body * (1 - metal) + lanes[:, CONDUCTOR : CONDUCTOR + 3] * metal) * lanes[:, OPACITY : OPACITY + 1]).astype(numpy.float64)

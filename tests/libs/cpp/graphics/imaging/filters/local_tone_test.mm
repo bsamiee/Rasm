@@ -41,19 +41,26 @@ auto toned(const Image& image, id<MTLTexture> source, Local_tone tone) -> std::v
     const auto change = checked(image.gpu.texture(half, MTLPixelFormatR32Float, shared));
     tone.coarsest = 1;
     const auto settings = image.uniform(tone);
-    const test::metal::Dispatch measure{.entry = "local_tone_fields", .grid = half, .buffers = {{.buffer = settings}}, .textures = {{.texture = fields}, {.index = 1, .texture = source}, {.index = 2, .texture = source}}};
-    const test::metal::Dispatch collapse{.entry = "local_tone_collapse",
+    const test::metal::Dispatch measure{
+        .entry = "local_tone_fields", .grid = half, .buffers = {{.buffer = settings}}, .textures = {{.texture = fields}, {.index = 1, .texture = source}, {.index = 2, .texture = source}}
+    };
+    const test::metal::Dispatch collapse{
+        .entry = "local_tone_collapse",
         .grid = half,
         .buffers = {{.buffer = settings}},
-        .textures = {{.texture = change}, {.index = 1, .texture = fields}, {.index = 2, .texture = fields}, {.index = 3, .texture = source}}};
-    return image.pass({.entry = "local_tone",
-                          .buffers = {{.buffer = settings}},
-                          .textures = {{.index = 1, .texture = source}, {.index = 2, .texture = fields}, {.index = 3, .texture = change}, {.index = 4, .texture = fields}, {.index = 5, .texture = source}}},
+        .textures = {{.texture = change}, {.index = 1, .texture = fields}, {.index = 2, .texture = fields}, {.index = 3, .texture = source}}
+    };
+    return image.pass(
+        {.entry = "local_tone",
+            .buffers = {{.buffer = settings}},
+            .textures = {{.index = 1, .texture = source}, {.index = 2, .texture = fields}, {.index = 3, .texture = change}, {.index = 4, .texture = fields}, {.index = 5, .texture = source}}},
         {measure, collapse});
 }
 
 auto step_edge(const Image& image, float stops) -> id<MTLTexture> {
-    return image.plane(tone_side, tone_side, [=](NSUInteger x, NSUInteger) { return std::array{0.18F * std::exp2(x < tone_side / 2 ? -stops : stops), 0.18F * std::exp2(x < tone_side / 2 ? -stops : stops), 0.09F, 0.5F}; });
+    return image.plane(tone_side, tone_side, [=](NSUInteger x, NSUInteger) {
+        return std::array{0.18F * std::exp2(x < tone_side / 2 ? -stops : stops), 0.18F * std::exp2(x < tone_side / 2 ? -stops : stops), 0.09F, 0.5F};
+    });
 }
 
 }

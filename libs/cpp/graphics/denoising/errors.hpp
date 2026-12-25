@@ -20,12 +20,10 @@ namespace graphics::denoising {
 
 using scheduling::Cause;
 using scheduling::Failure;
-using scheduling::Outcome;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-inline constexpr std::array statuses{
-    metal_status_done, metal_status_failed, metal_status_invalid, metal_status_invalid, metal_status_unsupported, metal_status_out_of_memory, metal_status_failed};
+inline constexpr std::array statuses{metal_status_done, metal_status_failed, metal_status_invalid, metal_status_invalid, metal_status_unsupported, metal_status_out_of_memory, metal_status_failed};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

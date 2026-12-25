@@ -1,7 +1,6 @@
 #include <metal_stdlib>
 
 #include "graphics/materials/program.h"
-
 #include "subject.hpp"
 
 namespace limits {
@@ -9,17 +8,21 @@ namespace limits {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Stage>
+static auto formed(const Stage& stage, const Surface_state before) -> Surface_state {
+    return stage(before, before, Dual<2>(0.5F));
+}
+
+template <typename Stage>
+    requires requires(const Stage& stage, const Surface_state before) { stage(before); }
+static auto formed(const Stage& stage, const Surface_state before) -> Surface_state {
+    return stage(before);
+}
+
+template <typename Stage>
 static auto form(const std::span<const std::byte> record, const Site& site, const std::span<float> texel) -> void {
     const Stage& stage = *reinterpret_cast<const Stage*>(record.data());
     const Surface_state before = unformed(Surface_location{float3(site.at[0], site.at[1], site.at[2]), float3(site.texel, 0.0F, 0.0F), float3(0.0F, site.texel, 0.0F)});
-    const Surface_state after = [&] {
-        if constexpr (requires { stage(before); }) {
-            return stage(before);
-        } else {
-            return stage(before, before, Dual<2>(0.5F));
-        }
-    }();
-    const material_texel seen = texel_of(after, 1.0F);
+    const material_texel seen = texel_of(formed(stage, before), 1.0F);
     __builtin_memcpy(texel.data(), &seen, sizeof(seen));
 }
 

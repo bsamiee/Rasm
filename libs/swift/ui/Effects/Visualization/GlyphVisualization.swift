@@ -21,12 +21,10 @@ public struct GlyphOutline: Sendable {
 
         var isFinite: Bool { [start, control, cubic ?? control, end].allSatisfy { point in point.x.isFinite && point.y.isFinite } }
 
-        func quadratics(tolerance: Float) -> [Edge] {
+        func quadratics(tolerance: Float) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
             cubic.map { second in VectorGeometry.quadratics(start, control, second, end, tolerance: tolerance, depth: 12) } ?? [(start, control, end)]
         }
     }
-
-    private typealias Edge = (p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)
 
     internal let renderCurves: [GlyphCurve]
     internal let bounds: SIMD4<Float>
@@ -47,11 +45,9 @@ public struct GlyphOutline: Sendable {
             }.filter(\.isFinite)
         }
         let tolerance = self.cubicTolerance
-        let drawn = self.contours.map { contour in
-            Self.closed(contour, tolerance: tolerance).flatMap { edge in VectorGeometry.splitQuadraticMonotonic(edge.p0, edge.p1, edge.p2) }
-        }
+        let drawn = self.contours.map { contour in Self.closed(contour, tolerance: tolerance).flatMap { edge in VectorGeometry.splitQuadraticMonotonic(edge.p0, edge.p1, edge.p2) } }
         let area = drawn.joined().reduce(Float.zero) { sum, edge in sum + 2 * Self.cross(edge.p0, edge.p1) + 2 * Self.cross(edge.p1, edge.p2) + Self.cross(edge.p0, edge.p2) }
-        let oriented = area < 0 ? drawn.map { contour in contour.reversed().map { edge -> Edge in (edge.p2, edge.p1, edge.p0) } } : drawn
+        let oriented = area < 0 ? drawn.map { contour in contour.reversed().map { edge -> (p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>) in (edge.p2, edge.p1, edge.p0) } } : drawn
         let curves = oriented.flatMap { contour in
             zip(contour, contour.dropFirst() + contour.prefix(1)).map { edge, next in
                 let leaving = next.p1 - next.p0
@@ -66,16 +62,16 @@ public struct GlyphOutline: Sendable {
 
     private static func cross(_ first: SIMD2<Float>, _ second: SIMD2<Float>) -> Float { first.x * second.y - first.y * second.x }
 
-    private static func closed(_ contour: [Segment], tolerance: Float) -> [Edge] {
-        let pieces: [Edge] = contour.flatMap { segment in segment.quadratics(tolerance: tolerance) }
-        let edges = pieces.filter { (edge: Edge) -> Bool in
+    private static func closed(_ contour: [Segment], tolerance: Float) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
+        let pieces: [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] = contour.flatMap { segment in segment.quadratics(tolerance: tolerance) }
+        let edges = pieces.filter { (edge: (p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)) -> Bool in
             let points: [SIMD2<Float>] = [edge.p0, edge.p1, edge.p2]
             return (edge.p0 != edge.p2 || edge.p0 != edge.p1) && points.allSatisfy { (point: SIMD2<Float>) -> Bool in point.x.isFinite && point.y.isFinite }
         }
         switch (edges.first, edges.last) {
         case (let first?, let last?) where last.p2 != first.p0:
             let middle: SIMD2<Float> = (last.p2 + first.p0) * 0.5
-            let closing: Edge = (p0: last.p2, p1: middle, p2: first.p0)
+            let closing: (p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>) = (p0: last.p2, p1: middle, p2: first.p0)
             return edges + CollectionOfOne(closing)
         default: return edges
         }
@@ -203,10 +199,10 @@ public enum GlyphFieldStyle: Sendable {
 
     case finish(
         fill: SIMD4<Float>, weight: Float = 0, outline: SIMD4<Float> = .zero, outlineWidth: Float = 0, glow: SIMD4<Float> = .zero, glowRadius: Float = 0, shadow: SIMD4<Float> = .zero,
-        shadowOffset: SIMD2<Float> = .zero, shadowFeather: Float = 0, bevel: Float = 0, relief: Float = 0, light: SIMD2<Float> = SIMD2(0, -1),
-        lighting: MaterialLighting? = nil, profile: [Float] = [])
-    case extrude(face: SIMD4<Float>, wall: SIMD4<Float>, displacement: SIMD2<Float>, bevel: Float, light: SIMD2<Float>, relief: Float = 0.5, steps: UInt16 = 64,
-        lighting: MaterialLighting? = nil, profile: [Float] = [])
+        shadowOffset: SIMD2<Float> = .zero, shadowFeather: Float = 0, bevel: Float = 0, relief: Float = 0, light: SIMD2<Float> = SIMD2(0, -1), lighting: MaterialLighting? = nil, profile: [Float] = [])
+    case extrude(
+        face: SIMD4<Float>, wall: SIMD4<Float>, displacement: SIMD2<Float>, bevel: Float, light: SIMD2<Float>, relief: Float = 0.5, steps: UInt16 = 64, lighting: MaterialLighting? = nil,
+        profile: [Float] = [])
     case neon(
         core: SIMD4<Float>, gas: SIMD4<Float>, bloom: SIMD4<Float>, wall: SIMD4<Float>, radius: Float, bloomRadius: Float, wallRadius: Float, wallOffset: SIMD2<Float>, power: Float,
         flicker: Float = 0, time: Float = 0, seed: UInt32 = 0, breaks: [TubeBreak] = [], coreShare: Float = 0.65, haloFalloff: Float = 3, flickerRate: Float = 24, wallLight: Float = 0.4675,
@@ -229,8 +225,7 @@ public enum GlyphFieldStyle: Sendable {
         let unit = RasterVisualization.unit
         var tile = GlyphTile(crop: crop, weight: 0)
         switch self {
-        case .finish(
-            let fill, let weight, let outline, let stroke, let glow, let halo, let shadow, let offset, let feather, let bevel, let relief, let light, let lighting, let profile):
+        case .finish(let fill, let weight, let outline, let stroke, let glow, let halo, let shadow, let offset, let feather, let bevel, let relief, let light, let lighting, let profile):
             let (room, items) = try Self.solid(lighting: lighting, light: light, profile: profile)
             tile.weight = min(max(weight, -reach), reach)
             var record = GlyphSolid()
@@ -497,8 +492,7 @@ public enum GlyphVisualization: Sendable {
     // --- [DRAWING]
 
     public static func draw(
-        _ instances: [Instance], into target: any MTLTexture, bands: UInt8? = nil, embolden: Float = 0, padding: Float = 1, reveal: GlyphRevealEffect? = nil,
-        load: MTLLoadAction = .load
+        _ instances: [Instance], into target: any MTLTexture, bands: UInt8? = nil, embolden: Float = 0, padding: Float = 1, reveal: GlyphRevealEffect? = nil, load: MTLLoadAction = .load
     ) throws(RenderingError) -> Pass {
         let active = instances.compactMap { instance -> (Instance, Float)? in
             let phase = instance.sourceIndex.flatMap { reveal?.progress(at: $0) } ?? 1

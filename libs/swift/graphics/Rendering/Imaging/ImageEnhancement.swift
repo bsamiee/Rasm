@@ -6,9 +6,7 @@ public import ImagingLayout
 extension AntialiasParameters: ImageKernel {
     public static let function = "antialias"
 
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(threshold.isFinite && threshold >= 0 && search <= UInt32(edge_search_limit), .parameters)
-    }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(threshold.isFinite && threshold >= 0 && search <= UInt32(edge_search_limit), .parameters) }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture, protecting protection: (any MTLTexture)? = nil) throws(RenderingError) -> [Pass] {
         try validate(into: target)
@@ -121,8 +119,6 @@ extension CodecPrediction: ImageKernel {
         let coded = [vectors].compactMap(\.self).map { ImageGPU.kernel("codec_vectors", into: $0, reading: [flow]) }
         let tile = MTLSize(width: Int(JPEGLimit.tileWidth.rawValue), height: Int(JPEGLimit.tileHeight.rawValue), depth: 1)
         let groups = MTLSize(width: (target.width - 1) / tile.width + 1, height: (target.height - 1) / tile.height + 1, depth: 1)
-        return coded + [
-            ImageGPU.kernel(Self.function, into: target, reading: [source, shown, vectors], buffers: [.value(self)], grid: .threadgroups(groups, threadsPerThreadgroup: tile))
-        ]
+        return coded + [ImageGPU.kernel(Self.function, into: target, reading: [source, shown, vectors], buffers: [.value(self)], grid: .threadgroups(groups, threadsPerThreadgroup: tile))]
     }
 }

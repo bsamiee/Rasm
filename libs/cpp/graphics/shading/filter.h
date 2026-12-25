@@ -62,9 +62,7 @@ template <uint Most, typename Sum, typename Spoke, typename Term>
         Spoke direction;
     };
 
-    return fold(steps, State{start, spoke}, [&](const uint index, const State state) {
-        return State{state.sum + term(state.direction, float(index)), turn * state.direction};
-    }).sum;
+    return fold(steps, State{start, spoke}, [&](const uint index, const State state) { return State{state.sum + term(state.direction, float(index)), turn * state.direction}; }).sum;
 }
 
 #endif

@@ -1,6 +1,6 @@
 language: cpp
 severity: error
-files: ['**/*.metal', 'libs/{cpp/graphics,swift}/**/*.h']
+files: ['**/*.metal', 'libs/cpp/graphics/**/*.h', 'libs/swift/**/Metal/**/*.h']
 ignores: ['libs/cpp/graphics/shading/primitives.h']
 rule:
     kind: 'while_statement, for_statement, do_statement'

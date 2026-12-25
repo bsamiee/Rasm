@@ -43,9 +43,7 @@ struct Strewn_level {
         return {area * (1.0F - seen), float2(0.0F), metal::float2x2(0.0F), area * (1.0F - area) * hidden()};
     }
 
-    auto bowls(const float rise) const -> Dual<2> {
-        return {0.5F * share * (1.0F - seen) * rise * radius, float2(0.0F), metal::float2x2(0.0F), 0.0F, 2.0F * share * hidden() * rise * rise * spread};
-    }
+    auto bowls(const float rise) const -> Dual<2> { return {0.5F * share * (1.0F - seen) * rise * radius, float2(0.0F), metal::float2x2(0.0F), 0.0F, 2.0F * share * hidden() * rise * rise * spread}; }
 };
 
 template <int L>
@@ -84,6 +82,7 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
     const float pixel = at.footprint();
     const float widened = 1.0F + metal::saturate(law.stray);
     const float spread = 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy));
+
     struct Opened {
         Strewn_level sieve;
         Lattice<L> lattice;

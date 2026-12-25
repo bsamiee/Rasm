@@ -39,12 +39,6 @@ foreach(source IN LISTS stages)
     add_executable(${tests} stages_test.cpp "${cases}")
     target_compile_definitions(${tests} PRIVATE "CASES=\"${cases}\"")
     target_link_libraries(${tests} PRIVATE rasm-stage-limits rasm-shading)
-    target_metal_sources(
-        ${tests}
-        SOURCES stages.cpp
-        INCLUDES "${libraries}" "${CMAKE_CURRENT_SOURCE_DIR}"
-        DEFINITIONS "STAGES=\"${source}\"" "ROWS=\"${rows}\""
-        DEPENDS "${rows}"
-    )
+    target_metal_sources(${tests} SOURCES stages.cpp INCLUDES "${libraries}" "${CMAKE_CURRENT_SOURCE_DIR}" DEFINITIONS "STAGES=\"${source}\"" "ROWS=\"${rows}\"" DEPENDS "${rows}")
     catch2_suite(${tests} TIMEOUT 120)
 endforeach()

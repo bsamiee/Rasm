@@ -22,7 +22,7 @@ typedef struct Lens_focus {
     float focal_length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance behind the lens at which parallel light meets, 0 where a caller states the blur itself") USUAL(0.008F, 0.6F);
     float f_number PARAMETER(parameter_unit_one, 0.5F, 128.0F, "Focal length over the width of the opening") USUAL(1.2F, 22.0F);
     float sensor_height PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height of the picture on the sensor") USUAL(0.005F, 0.056F);
-    float distance PARAMETER(parameter_unit_meter, 0.0F, 1.0E+9F, "Distance to what is sharp");
+    float distance PARAMETER(parameter_unit_meter, 0.0F, 1.0e+9F, "Distance to what is sharp");
     float residual MEANING("Meters of that distance a single float cannot hold");
 
 #ifdef __METAL_VERSION__
@@ -33,8 +33,10 @@ typedef struct Lens_focus {
 
 typedef struct Lens_pupil {
     metal_iris_parameters iris MEANING("Blades that shape the opening");
-    float axial_color PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share by which the blur of red falls short of that of blue behind the focus and exceeds it in front, below 0 the other way") USUAL(-0.3F, 0.3F);
-    float spherical PARAMETER(parameter_unit_one, -0.3F, 1.0F, "Blur the rim of the opening adds to its middle beyond the focus, which rims highlights below 0 and melts them above") USUAL(-0.2F, 0.4F);
+    float axial_color PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share by which the blur of red falls short of that of blue behind the focus and exceeds it in front, below 0 the other way")
+        USUAL(-0.3F, 0.3F);
+    float spherical PARAMETER(parameter_unit_one, -0.3F, 1.0F, "Blur the rim of the opening adds to its middle beyond the focus, which rims highlights below 0 and melts them above")
+        USUAL(-0.2F, 0.4F);
     float barrel PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radii by which the barrel shifts over the opening at a corner of the picture");
     float swirl PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the opening at a corner of the picture");
 
@@ -128,8 +130,7 @@ static inline auto field_offset(const float2 centered, const float2 extent) -> f
                weights = iris_weights(pupil.iris, 0.0F),
                passed = iris_cat_eye(pupil.iris, pupil.barrel * (turn * field)),
                behind = pupil.channels(),
-               before = pupil.channels(-1.0F)](const float2 offset, const float4 radii, const float side = 1.0F, const float softness = 0.0F)
-               __attribute__((always_inline)) -> float4 {
+               before = pupil.channels(-1.0F)](const float2 offset, const float4 radii, const float side = 1.0F, const float softness = 0.0F) __attribute__((always_inline)) -> float4 {
         const float4 channels = side < 0.0F ? before : behind;
         const float4 seen = radii * channels;
         const float4 covered = area * seen * seen;
@@ -163,8 +164,8 @@ static inline auto highlight_weight(const float4 color, const float stops) -> fl
 // --- [DISPERSION]
 
 template <typename Tap>
-static inline auto dispersed_along(const Tap tap, const float2 position, const float2 reach, const float pixel, const float most = float(visible_light.count), const metal_working_gamut gamut = rec709_gamut)
-    -> float4 {
+static inline auto dispersed_along(
+    const Tap tap, const float2 position, const float2 reach, const float pixel, const float most = float(visible_light.count), const metal_working_gamut gamut = rec709_gamut) -> float4 {
     const float taps = metal::clamp(metal::ceil(2.0F * metal::length(reach) / metal::max(pixel, FLT_MIN)), 1.0F, metal::max(most, 1.0F));
     const float middle = 0.5F * (visible_light.shortest + visible_light.longest);
     return dispersed(uint(taps), [&](const float length) { return tap(position + reach * ((length - middle) / (visible_light.longest - middle))); }, gamut);

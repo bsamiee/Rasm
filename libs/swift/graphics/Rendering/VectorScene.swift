@@ -52,8 +52,7 @@ public struct VectorPaint: Sendable {
     public static func radial(_ gradient: Gradient, center: SIMD2<Float>, radius: Float, focus: SIMD2<Float>? = nil, focusRadius: Float = 0, tint: SIMD4<Float> = .one) -> Self {
         let scale = 1 / max(radius, .leastNormalMagnitude)
         return Self(
-            .radial(gradient, focus: ((focus ?? center) - center) * scale, focusRadius: focusRadius * scale), tint: tint,
-            frame: .init(rows: (SIMD2(scale, 0), SIMD2(0, scale), -center * scale)))
+            .radial(gradient, focus: ((focus ?? center) - center) * scale, focusRadius: focusRadius * scale), tint: tint, frame: .init(rows: (SIMD2(scale, 0), SIMD2(0, scale), -center * scale)))
     }
 
     public static func conic(_ gradient: Gradient, center: SIMD2<Float>, angle: Float = 0, sweep: Float = 1, tint: SIMD4<Float> = .one) -> Self {
@@ -94,7 +93,7 @@ public struct VectorPaint: Sendable {
         switch style {
         case .solid, .image: true
         case .linear(let gradient), .radial(let gradient, _, _), .conic(let gradient, _):
-            gradient.stops.count <= Int(vector_stop_limit) && zip(gradient.stops, gradient.stops.dropFirst()).allSatisfy { $0.position <= $1.position }
+            gradient.stops.count <= Int(vector_stop_limit) && zip(gradient.stops, gradient.stops.dropFirst()).allSatisfy { one, next in one.position <= next.position }
         case .mesh(let points, let columns, _, _): columns > 1 && points.count.isMultiple(of: columns) && (columns - 1) * max(points.count / columns - 1, 0) <= Int(vector_patch_limit)
         }
     }
@@ -116,9 +115,7 @@ public struct VectorCoverage: Sendable {
     public init(tolerance: Float = 0x1p-9) { self.tolerance = max(1 / Float(VectorView.pixelSteps), tolerance) }
 }
 
-extension VectorShape {
-    static let none = UInt32(absentIndex)
-}
+extension VectorShape { static let absent = UInt32(absentIndex) }
 
 struct VectorRecords: Sendable {
     var curves: [VectorCurve] = []
@@ -146,7 +143,7 @@ struct VectorRecords: Sendable {
             bristleLength: style.bristleLength, dashPhase: style.dashPhase, firstDash: UInt32(dashes.count), dashCount: UInt32(pattern.count), firstWidth: UInt32(widths.count),
             widthCount: UInt32(style.widths.count), startCap: style.startCap, endCap: style.endCap, join: style.join, space: style.space)
         dashes += pattern
-        widths += style.widths.sorted { $0.position < $1.position }.map { VectorWidth(position: $0.position, left: $0.left, right: $0.right) }
+        widths += style.widths.sorted { one, other in one.position < other.position }.map { VectorWidth(position: $0.position, left: $0.left, right: $0.right) }
         return Self.push(stroke, onto: &strokes)
     }
 
@@ -169,8 +166,7 @@ private final class VectorArrangement: Sendable {
         placements = unsafe Array(unsafeUninitializedCapacity: records.shapes.count) { buffer, count in
             records.shapes.withUnsafeBufferPointer { shapes in
                 records.strokes.withUnsafeBufferPointer { strokes in
-                    storage = shapes.indices.reduce(VectorStorage()) { before, index in
-                        unsafe vector_arranged(view, shapes.baseAddress, strokes.baseAddress, buffer.baseAddress, before, UInt32(index))
+                    storage = shapes.indices.reduce(VectorStorage()) { before, index in unsafe vector_arranged(view, shapes.baseAddress, strokes.baseAddress, buffer.baseAddress, before, UInt32(index))
                     }
                 }
             }
@@ -215,15 +211,13 @@ public final class VectorScene: Sendable {
         return VectorScene(view: updated, records: records, pathIndices: pathIndices, uniqueCount: deduplicatedGeometryCount)
     }
 
-    public func painted(
-        background: SIMD4<Float>? = nil, _ transform: (_ pathIndex: Int, _ ink: VectorInk) -> (fill: VectorPaint, stroke: VectorPaint, blend: ShaderBlendMode)
-    ) -> VectorScene {
+    public func painted(background: SIMD4<Float>? = nil, _ transform: (_ pathIndex: Int, _ ink: VectorInk) -> (fill: VectorPaint, stroke: VectorPaint, blend: ShaderBlendMode)) -> VectorScene {
         var updated = view
         updated.background = background ?? view.background
         let records = zip(pathIndices, records.bodies).reduce(into: records) { records, path in
             let body = Int(path.1)
             let fill = Int(records.shapes[body].paint)
-            let line = records.shapes[body].over == VectorShape.none ? nil : Int(records.shapes[body].over)
+            let line = records.shapes[body].over == VectorShape.absent ? nil : Int(records.shapes[body].over)
             let stroke = line.map { Int(records.shapes[$0].paint) }
             let draw = transform(path.0, VectorInk(fillColor: records.paints[fill].tint, strokeColor: stroke.map { records.paints[$0].tint } ?? .zero))
             records.paints[fill] = draw.fill
@@ -331,9 +325,7 @@ actor VectorPreparation {
             let records = scene.records
             let storage = scene.arrangement.storage
             try RenderingError.require(vector_drawable(scene.view, storage) && records.contours.allSatisfy { $0.curveCount <= vector_contour_limit }, .parameters)
-            func pipeline(_ name: String) async throws(RenderingError) -> any MTLComputePipelineState {
-                try await library.pipeline(for: ComputeRequest(name))
-            }
+            func pipeline(_ name: String) async throws(RenderingError) -> any MTLComputePipelineState { try await library.pipeline(for: ComputeRequest(name)) }
             let shapes = try device.buffer(copying: records.shapes.span, label: "VectorShapes")
             let placements = try device.buffer(copying: scene.arrangement.placements.span, label: "VectorPlacements")
             let curves = try device.buffer(copying: records.curves.span, label: "VectorCurves")
@@ -359,9 +351,7 @@ actor VectorPreparation {
 
             func rows(_ name: String, _ bindings: [Pass.Binding: Pass.Argument], count: Int) async throws(RenderingError) -> Pass {
                 let state = try await pipeline(name)
-                return Pass(
-                    pipeline: state, bindings: bindings,
-                    grid: .threadgroups(MTLSize(width: count, height: 1, depth: 1), threadsPerThreadgroup: state.requiredThreadsPerThreadgroup))
+                return Pass(pipeline: state, bindings: bindings, grid: .threadgroups(MTLSize(width: count, height: 1, depth: 1), threadsPerThreadgroup: state.requiredThreadsPerThreadgroup))
             }
 
             func ran(_ passes: [Pass], _ label: String) async throws(RenderingError) {
@@ -375,8 +365,7 @@ actor VectorPreparation {
                 ? [cleared]
                 : [
                     cleared, try await rows("vector_measure", [.buffer(0): .buffer(contours), .buffer(1): .buffer(curves), .buffer(2): .buffer(stations)], count: records.contours.count),
-                    try await traced(into: uncounted, capacity: 0),
-                    try await rows("vector_tiles", [.buffer(2): .buffer(placements), .buffer(3): .buffer(tiles)], count: records.shapes.count)
+                    try await traced(into: uncounted, capacity: 0), try await rows("vector_tiles", [.buffer(2): .buffer(placements), .buffer(3): .buffer(tiles)], count: records.shapes.count)
                 ]
             try await ran(counting, "VectorCounts")
             let used = unsafe tiles.contents().load(fromByteOffset: MemoryLayout<VectorTile>.offset(of: \.first) ?? 0, as: UInt32.self)
@@ -421,15 +410,15 @@ actor VectorPreparation {
         ]
         let mixed =
             tables.stops.isEmpty && tables.meshPoints.isEmpty
-            ? []
-            : [Pass(pipeline: try await library.pipeline(for: ComputeRequest("vector_paint_colors")), bindings: mixing, grid: .threads(MTLSize(width: paints.count, height: 1, depth: 1)))]
+            ? [] : [Pass(pipeline: try await library.pipeline(for: ComputeRequest("vector_paint_colors")), bindings: mixing, grid: .threads(MTLSize(width: paints.count, height: 1, depth: 1)))]
         let row = pipeline.requiredThreadsPerThreadgroup
-        let passes = mixed + [
-            Pass(pipeline: crossing, bindings: shared, grid: .threadgroups(MTLSize(width: Int(grid.y), height: 1, depth: 1), threadsPerThreadgroup: crossing.requiredThreadsPerThreadgroup)),
-            Pass(
-                pipeline: pipeline, bindings: shared.merging(tiled) { first, _ in first },
-                grid: .threadgroups(MTLSize(width: 1 + (Int(grid.x) - 1) / row.width, height: Int(grid.y), depth: 1), threadsPerThreadgroup: row))
-        ]
+        let passes =
+            mixed + [
+                Pass(pipeline: crossing, bindings: shared, grid: .threadgroups(MTLSize(width: Int(grid.y), height: 1, depth: 1), threadsPerThreadgroup: crossing.requiredThreadsPerThreadgroup)),
+                Pass(
+                    pipeline: pipeline, bindings: shared.merging(tiled) { first, _ in first },
+                    grid: .threadgroups(MTLSize(width: 1 + (Int(grid.x) - 1) / row.width, height: Int(grid.y), depth: 1), threadsPerThreadgroup: row))
+            ]
         let submission = try await ring.submit(label: "VectorTileBins") { graph throws(RenderingError) in try graph.encode(passes) }
         _ = try await ring.awaitCompletion(submission)
         return buffers

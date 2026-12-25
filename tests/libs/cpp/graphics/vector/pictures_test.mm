@@ -38,15 +38,6 @@ constexpr Tolerance exact{.absolute = 2e-3};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-using Pixels = std::vector<std::array<float, 4>>;
-
-template <typename Handle, auto Destroy>
-using Owned = std::unique_ptr<Handle, std::constant_wrapper<Destroy>>;
-
-using Library = Owned<vector_library, vector_library_destroy>;
-using Picture = Owned<vector_picture, vector_picture_destroy>;
-using Contours = Owned<vector_contours, vector_contours_destroy>;
-
 struct Sketch {
     std::vector<vector_curve> curves{};
     std::vector<vector_subpath> subpaths{};
@@ -130,11 +121,12 @@ struct Bench {
 
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
-    Library library;
+    std::unique_ptr<vector_library, std::constant_wrapper<vector_library_destroy>> library;
 
-    auto picture(const Sketch& sketch) const -> Picture {
+    auto picture(const Sketch& sketch) const -> std::unique_ptr<vector_picture, std::constant_wrapper<vector_picture_destroy>> {
         const auto drawing = sketch.drawing();
-        return Picture{made<vector_picture>([&](auto value, auto error) { return vector_picture_create(library.get(), &drawing, value, error); })};
+        return std::unique_ptr<vector_picture, std::constant_wrapper<vector_picture_destroy>>{made<vector_picture>(
+            [&](auto value, auto error) { return vector_picture_create(library.get(), &drawing, value, error); })};
     }
 
     auto target(MTLTextureUsage usage, NSUInteger samples = 1U) const -> id<MTLTexture> {
@@ -146,13 +138,16 @@ struct Bench {
         return [device newTextureWithDescriptor:descriptor];
     }
 
-    static auto pixels(id<MTLTexture> texture) -> Pixels {
-        Pixels values(texture.width * texture.height);
-        [texture getBytes:values.data() bytesPerRow:texture.width * sizeof(Pixels::value_type) fromRegion:MTLRegionMake2D(0, 0, texture.width, texture.height) mipmapLevel:0];
+    static auto pixels(id<MTLTexture> texture) -> std::vector<std::array<float, 4>> {
+        std::vector<std::array<float, 4>> values(texture.width * texture.height);
+        [texture getBytes:values.data()
+              bytesPerRow:texture.width * sizeof(std::vector<std::array<float, 4>>::value_type)
+               fromRegion:MTLRegionMake2D(0, 0, texture.width, texture.height)
+              mipmapLevel:0];
         return values;
     }
 
-    auto drawn(vector_picture* picture, const vector_viewport& seen, MTLTextureUsage usage) const -> Pixels {
+    auto drawn(vector_picture* picture, const vector_viewport& seen, MTLTextureUsage usage) const -> std::vector<std::array<float, 4>> {
         const auto output = target(usage);
         done([&](auto error) { return vector_picture_draw(picture, &seen, (__bridge void*)output, error); });
         return pixels(output);
@@ -166,7 +161,7 @@ struct Bench {
         REQUIRE(commands.status == MTLCommandBufferStatusCompleted);
     }
 
-    auto framed(vector_picture* picture, const vector_viewport& seen, NSUInteger samples) const -> Pixels {
+    auto framed(vector_picture* picture, const vector_viewport& seen, NSUInteger samples) const -> std::vector<std::array<float, 4>> {
         const auto output = target(MTLTextureUsageRenderTarget);
         const auto sampled = samples > 1U ? target(MTLTextureUsageRenderTarget, samples) : output;
         const vector_attachments attachments{.color_formats = {MTLPixelFormatRGBA32Float}, .depth_format = 0U, .stencil_format = 0U, .sample_count = static_cast<std::uint32_t>(samples)};
@@ -187,7 +182,7 @@ struct Bench {
         return pixels(output);
     }
 
-    auto written(vector_picture* picture, const vector_viewport& seen) const -> Pixels {
+    auto written(vector_picture* picture, const vector_viewport& seen) const -> std::vector<std::array<float, 4>> {
         const auto output = target(MTLTextureUsageShaderWrite);
         committed([&](id<MTLCommandBuffer> commands) {
             done([&](auto error) { return vector_picture_prepare(picture, &seen, (__bridge void*)commands, error); });
@@ -198,7 +193,7 @@ struct Bench {
         return pixels(output);
     }
 
-    auto written_fourth(vector_picture* picture, const vector_viewport& seen) const -> Pixels {
+    auto written_fourth(vector_picture* picture, const vector_viewport& seen) const -> std::vector<std::array<float, 4>> {
         const auto output = target(MTLTextureUsageShaderWrite);
         const id<MTL4CommandQueue> fourth = [device newMTL4CommandQueue];
         const id<MTL4CommandAllocator> allocator = [device newCommandAllocator];
@@ -321,7 +316,7 @@ TEST_CASE("Contours of a cone fill the disks of its levels", "[gpu][vector][pict
             const simd_double2 at{pixel % side + 0.5, row + 0.5};
             return std::array{static_cast<float>(simd_distance(at, center)), 0.0F, 0.0F, 0.0F};
         }) | std::ranges::to<std::vector>();
-        [source replaceRegion:MTLRegionMake2D(0, 0, side, side) mipmapLevel:0 withBytes:cone.data() bytesPerRow:side * sizeof(Pixels::value_type)];
+        [source replaceRegion:MTLRegionMake2D(0, 0, side, side) mipmapLevel:0 withBytes:cone.data() bytesPerRow:side * sizeof(std::vector<std::array<float, 4>>::value_type)];
         vector_field field{};
         field.texture = (__bridge void*)source;
         field.levels = levels.data();
@@ -329,7 +324,8 @@ TEST_CASE("Contours of a cone fill the disks of its levels", "[gpu][vector][pict
         field.frame = unmoved;
         field.channels = simd_float4{1, 0, 0, 0};
         field.smoothness = 1;
-        const Contours contours{made<vector_contours>([&](auto value, auto error) { return vector_contours_trace(bench.library.get(), &field, value, error); })};
+        const std::unique_ptr<vector_contours, std::constant_wrapper<vector_contours_destroy>> contours{made<vector_contours>(
+            [&](auto value, auto error) { return vector_contours_trace(bench.library.get(), &field, value, error); })};
         const auto lines = vector_contours_read(contours.get());
 #pragma clang unsafe_buffer_usage begin
         const std::span subpaths{lines.subpaths, lines.subpath_count};
@@ -362,7 +358,7 @@ TEST_CASE("A drawing or view that cannot be drawn is refused with its reason", "
             const auto drawing = sketch.drawing();
             vector_picture* picture = nullptr;
             const auto [status, message] = status_of([&](auto error) { return vector_picture_create(bench.library.get(), &drawing, &picture, error); });
-            const Picture held{picture};
+            const std::unique_ptr<vector_picture, std::constant_wrapper<vector_picture_destroy>> held{picture};
             CHECK(status == vector_status_invalid);
             CHECK(!message.empty());
         };

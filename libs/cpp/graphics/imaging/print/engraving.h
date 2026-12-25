@@ -5,8 +5,8 @@
 
 #ifdef __METAL_VERSION__
 #include "../../shading/color.h"
-#include "../../shading/lines.h"
 #include "../../shading/fields.h"
+#include "../../shading/lines.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

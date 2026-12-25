@@ -46,7 +46,9 @@ struct Warp {
         };
         const device uchar* const maps = at.site.payload;
         const Layer_picture picture{at, at.site.extent()};
-        return at.site.shown(resampled<Analytic_maps, warp_most_taps>(maps + sizeof(metal_step_header), next_record(maps), at.site.position - at.site.bounds.xy, layer_frame(at), share_at, picture));
+        return at.site.shown(
+            resampled<Map_records<Map_parameters, Planar_map_parameters, Reprojection_map_parameters, Displacement_map_parameters, Polar_map_parameters, Shaken_map_parameters>, warp_most_taps>(
+                maps + sizeof(metal_step_header), next_record(maps), at.site.position - at.site.bounds.xy, layer_frame(at), share_at, picture));
     }
 
     auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }

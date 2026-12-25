@@ -28,13 +28,15 @@ using graphics::scheduling::contain;
 using graphics::scheduling::Cost;
 using graphics::scheduling::each;
 using graphics::scheduling::failure;
+using graphics::scheduling::Failure;
+using graphics::scheduling::filled;
 using graphics::scheduling::Kernel;
-using graphics::scheduling::Outcome;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::required;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Shape;
+using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -96,14 +98,14 @@ struct Grouped {
 
 struct Work {
     std::reference_wrapper<material_library> library;
-    std::function<Outcome<>(const Pass&)> send;
-    Outcome<> fate{};
+    std::function<std::expected<void, Failure>(const Pass&)> send;
+    std::expected<void, Failure> fate{};
 
     auto add(const Pass& pass) -> void { fate = fate ? send(pass) : fate; }
 
     template <typename Made>
-    auto kept(const Outcome<Made>& made) -> Made _Nullable {
-        fate = fate && !made ? Outcome<>{std::unexpected{made.error()}} : fate;
+    auto kept(const std::expected<Made, Failure>& made) -> Made _Nullable {
+        fate = fate && !made ? std::expected<void, Failure>{std::unexpected{made.error()}} : fate;
         return made.value_or(nil);
     }
 
@@ -188,9 +190,9 @@ struct Baking {
     std::size_t value_size{std::ranges::fold_left(
         program.get().surfaces.nodes, 0UZ, [](std::size_t held, const Node& node) static { return std::max(held, words_of(node.varying) * sizeof(std::uint32_t)); })};
     std::uint32_t side{std::min(largest_tile,
-        std::bit_floor(
-            static_cast<std::uint32_t>(std::sqrt(state_share* static_cast<double>(work.library.get().device().recommendedMaxWorkingSetSize)
-                                                 / static_cast<double>((bake.domain.overlap > 0.0F ? 4U : 1U) * (std::ranges::max(program.get().slots) + 1U) * state_size + value_size + share_size)))))};
+        std::bit_floor(static_cast<std::uint32_t>(
+            std::sqrt(state_share* static_cast<double>(work.library.get().device().recommendedMaxWorkingSetSize)
+                      / static_cast<double>((bake.domain.overlap > 0.0F ? 4U : 1U) * (std::ranges::max(program.get().slots) + 1U) * state_size + value_size + share_size)))))};
     std::size_t tile_texels{std::size_t{side} * side};
     std::vector<id<MTLBuffer>> records{program.get().surfaces.nodes | std::views::transform([this](const Node& node) { return work.uploaded(node.record); }) | std::ranges::to<std::vector>()};
     std::vector<Derived> derived{};
@@ -228,7 +230,8 @@ struct Baking {
         std::initializer_list<std::pair<std::size_t, id<MTLBuffer> _Nullable>> buffers,
         const Material_region& constants) -> Pass {
         std::vector<Argument> arguments{{.slot = 2U, .value = bytes(constants)}};
-        std::ranges::for_each(buffers, [&](const auto& bound) { bound.second != nil ? arguments.push_back({.slot = bound.first, .value = Range{.buffer = bound.second}}) : void(); });
+        std::ranges::for_each(
+            buffers, [&](const auto& bound) { arguments.insert(arguments.end(), bound.second != nil ? 1U : 0U, Argument{.slot = bound.first, .value = Range{.buffer = bound.second}}); });
         return {
             .kernel = {.name = std::move(kernel)},
             .grid = MTLSizeMake(tile.width, tile.height, 1U),
@@ -239,7 +242,7 @@ struct Baking {
     }
 
     auto ran(std::string kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, std::vector<Argument> arguments) -> void {
-        std::ranges::none_of(arguments, [](const Argument& argument) static { return argument.slot == 1U; }) ? arguments.push_back({.slot = 1U, .value = bytes(domain)}) : void();
+        arguments.insert(arguments.end(), std::ranges::contains(arguments, 1U, &Argument::slot) ? 0U : 1U, Argument{.slot = 1U, .value = bytes(domain)});
         work.add({.kernel = {.name = std::move(kernel)}, .grid = grid, .textures = std::move(textures), .arguments = std::move(arguments)});
     }
 
@@ -270,7 +273,7 @@ struct Baking {
         const auto found = derived_of(field);
         const bool measured = found != derived.end();
         const id<MTLTexture> texture = measured ? found->texture : borrowed(field.image);
-        texture != nil ? reached.push_back(texture) : void();
+        reached.insert(reached.end(), texture != nil ? 1U : 0U, texture);
         const bool unstated = std::is_eq(field.least <=> field.most);
         const std::pair ends{unstated ? 0.0F : field.least, unstated ? 1.0F : field.most};
         field.image = std::bit_cast<void*>(texture.gpuResourceID);
@@ -305,7 +308,7 @@ struct Baking {
         });
         settings.led = std::ranges::contains(controls, 0U, &material_varying::offset) ? 1U : 0U;
         auto forming = pass(kernel_of(node.stage, !controls.empty()), tile, {}, {{0U, records[index]}, {3U, before}, {4U, after}, {5U, second}, {6U, shares}, {7U, values}}, settings);
-        controls.empty() ? void() : forming.arguments.push_back({.slot = 1U, .value = std::as_bytes(std::span{controls}) | std::ranges::to<std::vector>()});
+        forming.arguments.insert(forming.arguments.end(), controls.empty() ? 0U : 1U, Argument{.slot = 1U, .value = std::as_bytes(std::span{controls}) | std::ranges::to<std::vector>()});
         work.add(forming);
     }
 
@@ -321,13 +324,11 @@ struct Baking {
         auto surrounded = region(tile);
         surrounded.finest = passes.finest;
         surrounded.lane = passes.wash != nullptr ? passes.wash->lane : 0U;
+        const auto known = [&](std::size_t surface) { return surface == program.get().surfaces.formed ? target_of(around) : std::nullopt; };
         const auto surround = [&](std::size_t surface) {
-            around != nullptr&& surface == program.get().surfaces.formed ? work.add(pass("material_surrounded",
-                                                                         tile,
-                                                                         {around->sky, around->curvature, around->ground, around->runoff, around->regions, around->heights, around->washed},
-                                                                         {{4U, state(surface)}},
-                                                                         surrounded))
-                                                                   : void();
+            std::ranges::for_each(known(surface), [&](const Surroundings& held) {
+                work.add(pass("material_surrounded", tile, {held.sky, held.curvature, held.ground, held.runoff, held.regions, held.heights, held.washed}, {{4U, state(surface)}}, surrounded));
+            });
         };
         surround(0U);
         std::ranges::for_each(std::views::indices(count), [&](std::size_t index) {
@@ -399,9 +400,10 @@ struct Baking {
             const bool closes = wrap == metal_wrap_mode_code_periodic && wanted > 0.0F && bake.domain.positions == nullptr && most >= narrowest;
             return closes ? std::max(narrowest, static_cast<std::uint32_t>(std::min(wanted, static_cast<float>(most)))) : 0U;
         };
-        const auto [width, height] = std::pair{columns(bake.domain.across, bake.domain.width), columns(bake.domain.down, bake.domain.height)};
-        width > 0U ? cut(0U, {.x = width, .y = bake.domain.height + height}) : void();
-        height > 0U ? cut(1U, {.x = height, .y = bake.domain.width}) : void();
+        const auto height = columns(bake.domain.down, bake.domain.height);
+        const std::array wanted{metal_grid_origin{.x = columns(bake.domain.across, bake.domain.width), .y = bake.domain.height + height}, metal_grid_origin{.x = height, .y = bake.domain.width}};
+        std::ranges::for_each(
+            std::views::indices(std::uint32_t{wanted.size()}) | std::views::filter([&](std::uint32_t axis) { return wanted[axis].x > 0U; }), [&](std::uint32_t axis) { cut(axis, wanted[axis]); });
     }
 
     // --- [RELIEF]
@@ -410,10 +412,11 @@ struct Baking {
         const auto wanted = std::ranges::fold_left(planes, 0U, [](std::uint32_t held, const material_plane& plane) static { return held | property_rows(plane.property); });
         const id<MTLTexture> rows =
             wanted != 0U ? work.image({.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(side, side, 1U), .slices = static_cast<std::size_t>(std::popcount(wanted))}) : nil;
-        std::ranges::for_each(tiles_over(side, bake.domain.width, bake.domain.height), [&](const Tile& tile) {
+        const auto tiles = [&] { return planes.empty() && whole == nil ? std::vector<Tile>{} : tiles_over(side, bake.domain.width, bake.domain.height); };
+        std::ranges::for_each(tiles(), [&](const Tile& tile) {
             const id<MTLBuffer> state = closed(tile, count, around);
-            whole != nil ? stored(tile, state, whole, bake.row_mask, true) : void();
-            wanted != 0U ? stored(tile, state, rows, wanted, false) : void();
+            std::ranges::for_each(filled(whole), [&](id<MTLTexture> held) { stored(tile, state, held, bake.row_mask, true); });
+            std::ranges::for_each(filled(rows), [&](id<MTLTexture> held) { stored(tile, state, held, wanted, false); });
             std::ranges::for_each(planes, [&](const material_plane& plane) { exported(tile, plane, rows, wanted); });
         });
     }
@@ -587,14 +590,11 @@ struct Baking {
             material_plane{.texture = (__bridge void*)divided, .property = groups ? passes.grouping->property : material_property_base}
         };
         const auto planes = formed | std::views::filter([](const material_plane& plane) static { return plane.texture != nullptr; }) | std::ranges::to<std::vector>();
-        planes.empty() ? void() : written(planes, program.get().surfaces.formed, nullptr, nil);
+        written(planes, program.get().surfaces.formed, nullptr, nil);
         std::ranges::for_each(
             std::views::iota(1UZ, reads ? levels : 1UZ), [&](std::size_t level) { relieved("relief_statistics", {level_of(heights, level), level_of(heights, level - 1U)}, Relief_level{}); });
-        std::ranges::for_each(fields, [&](const material_field& field) {
-            const auto measure = [&] {
-                derived.push_back({.kind = field.kind, .radius = field.radius, .texture = field.kind == material_field_kind_cavity ? sheltered(heights, field.radius) : curved(heights, field.radius)});
-            };
-            derived_of(field) == derived.end() ? measure() : void();
+        std::ranges::for_each(fields | std::views::filter([&](const material_field& field) { return derived_of(field) == derived.end(); }), [&](const material_field& field) {
+            derived.push_back({.kind = field.kind, .radius = field.radius, .texture = field.kind == material_field_kind_cavity ? sheltered(heights, field.radius) : curved(heights, field.radius)});
         });
         const auto grouping = [&](const material_grouping& rule) {
             return framed(grouped(divided, {.low = rule.low, .high = rule.high, .step = rule.step, .channel = rule.lane, .diagonal = rule.diagonal, .capacity = rule.capacity}), {}, nil, nil);
@@ -655,9 +655,10 @@ struct Baking {
             });
     }
 
-    auto complete() -> Outcome<> {
+    auto complete() -> std::expected<void, Failure> {
         const auto stated = viewed(bake.planes, bake.plane_count);
         const bool pads = bake.domain.padding > 0U && bake.domain.positions != nullptr;
+        const auto charted = [&] { return pads ? filled(borrowed(bake.domain.positions)) : std::nullopt; };
         const auto exports = stated | std::views::transform([&](const material_plane& plane) {
             const id<MTLTexture> output = borrowed(plane.texture);
             return pads && plane.property != material_property_coverage ? image(output.pixelFormat, raster.width, raster.height) : output;
@@ -670,14 +671,14 @@ struct Baking {
         search_cuts();
         const auto around = surroundings();
         written(planes, program.get().surfaces.nodes.size(), around ? &*around : nullptr, borrowed(bake.rows));
-        pads ? padded(borrowed(bake.domain.positions), stated, exports) : void();
+        std::ranges::for_each(charted(), [&](id<MTLTexture> positions) { padded(positions, stated, exports); });
         return work.fate;
     }
 };
 
 // --- [REFUSALS] ------------------------------------------------------------------------
 
-auto valid(const material_program& program, const material_bake& bake, float footprint) -> Outcome<> {
+auto valid(const material_program& program, const material_bake& bake, float footprint) -> std::expected<void, Failure> {
     const auto planes = viewed(bake.planes, bake.plane_count);
     const auto& domain = bake.domain;
     const auto matches = [&](void* _Nullable texture) { return borrowed(texture).width == domain.width && borrowed(texture).height == domain.height; };
@@ -717,10 +718,10 @@ auto valid(const material_program& program, const material_bake& bake, float foo
         std::pair{bake.rows == nullptr || borrowed(bake.rows).arrayLength >= static_cast<std::size_t>(std::popcount(bake.row_mask)), "the row texture holds fewer slices than row_mask sets"},
     };
     const auto* const broken = std::ranges::find(rules, false, &std::pair<bool, const char*>::first);
-    return broken != rules.end() ? failure(Cause::invalid, broken->second) : Outcome<>{};
+    return broken != rules.end() ? failure(Cause::invalid, broken->second) : std::expected<void, Failure>{};
 }
 
-auto within(const material_library& library, const material_node& node, std::size_t index) -> Outcome<> {
+auto within(const material_library& library, const material_node& node, std::size_t index) -> std::expected<void, Failure> {
     const auto* const stage = library.listing(node.stage);
     const auto record = viewed(static_cast<const std::byte*>(node.record), node.size);
     const auto varying = viewed(node.varying, node.varying_count);
@@ -735,9 +736,9 @@ auto within(const material_library& library, const material_node& node, std::siz
                                                                          : field.kind <= material_field_kind_curvature && field.radius > 0.0F;
         return !aligned || !stated || field.lane > (field.kind == material_field_kind_image ? std::uint32_t{material_field_lane_luminance} : lane_count - 1U);
     };
-    const auto limits = [&]() -> Outcome<> {
+    const auto limits = [&]() -> std::expected<void, Failure> {
         const auto* const found = graphics::materials::broken(*stage, record, varying);
-        return found != nullptr ? refused(std::format("{} leaves its limits {} to {} or varies as another type", found->path, found->least, found->most)) : Outcome<>{};
+        return found != nullptr ? refused(std::format("{} leaves its limits {} to {} or varies as another type", found->path, found->least, found->most)) : std::expected<void, Failure>{};
     };
     return stage == nullptr                                 ? failure(Cause::missing, std::string{node.stage} + " is in no opened listing")
            : node.before > index || node.second > index     ? refused("reads a surface formed after it")
@@ -748,18 +749,18 @@ auto within(const material_library& library, const material_node& node, std::siz
                                                             : limits();
 }
 
-auto worked(const material_program& program, const material_bake& bake, float footprint, std::function<Outcome<>(const Pass&)> send) -> Outcome<> {
+auto worked(const material_program& program, const material_bake& bake, float footprint, std::function<std::expected<void, Failure>(const Pass&)> send) -> std::expected<void, Failure> {
     return valid(program, bake, footprint).and_then([&] {
         return Baking{.work = {.library = program.library, .send = std::move(send)}, .program = program, .bake = bake, .footprint = footprint}.complete();
     });
 }
 
-auto baked(const material_program& program, const material_bake& bake, float footprint = 0.0F) -> Outcome<> {
+auto baked(const material_program& program, const material_bake& bake, float footprint = 0.0F) -> std::expected<void, Failure> {
     Schedule schedule{*program.library.get().machine, program.library.get().queue, bake.pace};
     return worked(program, bake, footprint, [&](const Pass& pass) { return schedule.run(pass); }).and_then([&] { return schedule.finish(); });
 }
 
-auto dispatched(const Pass& pass, id<MTLComputePipelineState> state, id<MTLComputeCommandEncoder> encoder) -> Outcome<> {
+auto dispatched(const Pass& pass, id<MTLComputePipelineState> state, id<MTLComputeCommandEncoder> encoder) -> std::expected<void, Failure> {
     const std::array origin{static_cast<std::uint32_t>(pass.origin.width), static_cast<std::uint32_t>(pass.origin.height), 0U};
     const auto width = state.threadExecutionWidth;
     [encoder setComputePipelineState:state];
@@ -769,18 +770,18 @@ auto dispatched(const Pass& pass, id<MTLComputePipelineState> state, id<MTLCompu
     return each(pass.arguments, [&](const Argument& argument) {
         const auto bound = [&](id<MTLBuffer> held) { [encoder setBuffer:held offset:0U atIndex:argument.slot]; };
         const auto* const inlined = std::get_if<std::vector<std::byte>>(&argument.value);
-        return (inlined != nullptr ? buffer(encoder.device, *inlined) : Outcome<id<MTLBuffer>>{std::get<Range>(argument.value).buffer}).transform(bound);
+        return (inlined != nullptr ? buffer(encoder.device, *inlined) : std::expected<id<MTLBuffer>, Failure>{std::get<Range>(argument.value).buffer}).transform(bound);
     }).transform([&] { [encoder dispatchThreads:pass.grid threadsPerThreadgroup:pass.group.value_or(MTLSizeMake(width, state.maxTotalThreadsPerThreadgroup / width, 1U))]; });
 }
 
-auto encoded(const material_program& program, const material_bake& bake, id<MTLComputeCommandEncoder> encoder) -> Outcome<> {
+auto encoded(const material_program& program, const material_bake& bake, id<MTLComputeCommandEncoder> encoder) -> std::expected<void, Failure> {
     auto& pipelines = program.library.get().machine->pipelines();
     std::vector<Pass> passes{};
-    const auto gathered = [&](const Pass& pass) -> Outcome<> {
+    const auto gathered = [&](const Pass& pass) -> std::expected<void, Failure> {
         passes.push_back(pass);
         return {};
     };
-    const auto sent = [&]() -> Outcome<> {
+    const auto sent = [&]() -> std::expected<void, Failure> {
         const auto costs = passes | std::views::transform([&](const Pass& pass) {
             const auto known = pipelines.known(pass.kernel);
             const auto cost = known ? known->cost : Cost{};
@@ -818,8 +819,8 @@ auto material_library_open(uint64_t interface_digest,
     const char* _Nullable archives,
     material_library* _Nullable* _Nonnull library,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(error, contain([&]() -> Outcome<> {
-        const id<MTLDevice> gpu = (__bridge id<MTLDevice>)device;
+    return answered(error, contain([&]() -> std::expected<void, Failure> {
+        const auto gpu = (__bridge id<MTLDevice>)device;
         const auto opened = [&](std::unique_ptr<graphics::scheduling::Machine> machine) {
             return required([gpu newMTL4CommandQueue], nil, "the device opened no command queue").and_then([&](id<MTL4CommandQueue> queue) {
                 auto made = std::make_unique<material_library>(std::move(machine), queue);
@@ -860,7 +861,7 @@ auto material_library_destroy(material_library* _Nullable library) noexcept -> v
 
 auto material_program_create(material_library* library, const material_graph* graph, material_program* _Nullable* _Nonnull program, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(error, contain([&]() -> Outcome<> {
+    return answered(error, contain([&]() -> std::expected<void, Failure> {
         const auto nodes = viewed(graph->nodes, graph->count);
         const auto checked = each(std::views::indices(nodes.size()), [&](std::size_t index) { return within(*library, nodes[index], index); });
         return graph->formed > nodes.size()
@@ -872,7 +873,9 @@ auto material_program_create(material_library* library, const material_graph* gr
                              }) | std::ranges::to<std::vector>());
                          })
                          .transform([&] {
-                             *program = std::make_unique<material_program>(*library, nodes | std::views::transform(graphics::materials::kept) | std::ranges::to<std::vector>(), graph->formed > 0U ? graph->formed : nodes.size()).release();
+                             *program = std::make_unique<material_program>(
+                                 *library, nodes | std::views::transform(graphics::materials::kept) | std::ranges::to<std::vector>(), graph->formed > 0U ? graph->formed : nodes.size())
+                                            .release();
                          });
     }));
 }
@@ -890,7 +893,7 @@ auto material_program_encode(material_program* program, void* encoder, const mat
 auto material_program_sample(
     material_program* program, const packed_float3* points, size_t count, float footprint, material_property property, packed_float4* values, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(error, contain([&]() -> Outcome<> {
+    return answered(error, contain([&]() -> std::expected<void, Failure> {
         const auto width = std::max(1UZ, static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(count)))));
         const auto height = (count + width - 1U) / width;
         const auto image = [&] { return texture(program->library.get().device(), {.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(width, height, 1U)}, MTLResourceStorageModeShared); };
@@ -913,10 +916,13 @@ auto material_program_sample(
             };
             return baked(*program, bake, footprint).transform([&] {
                 [output getBytes:held.data() bytesPerRow:row fromRegion:whole mipmapLevel:0U];
-                std::ranges::transform(std::span{held}.first(count), values, [](simd_float4 value) static { return std::bit_cast<packed_float4>(value); });
+                void* const target = values;
+#pragma clang unsafe_buffer_usage begin
+                std::ranges::copy(std::as_bytes(std::span{held}.first(count)), static_cast<std::byte*>(target));
+#pragma clang unsafe_buffer_usage end
             });
         };
-        return count == 0U           ? Outcome<>{}
+        return count == 0U           ? std::expected<void, Failure>{}
                : !(footprint > 0.0F) ? failure(Cause::invalid, "a sample states the width it covers in meters")
                                      : image().and_then([&](id<MTLTexture> positions) { return image().and_then([&](id<MTLTexture> output) { return measured(positions, output); }); });
     }));

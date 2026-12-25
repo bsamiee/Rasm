@@ -64,8 +64,9 @@ public enum ImageExtremum: Equatable, Sendable {
         let measuring = profile == nil ? [ImageGPU.kernel("noise_measurement", into: measured, reading: [source], buffers: [.value(measurement)], grid: Self.cells)] : []
         let noisy = try ImageGPU.surface(source)
         let quiet = try quieted(noisy, levels, record, measurement)
-        return measuring + [ImageGPU.kernel("noise_stabilized", into: noisy, reading: [source, measured], buffers: [.value(record)])] + quiet.passes
-            + [ImageGPU.kernel("noise_restored", into: target, reading: [quiet.texture, measured, source], buffers: [.value(record)])]
+        return measuring + [ImageGPU.kernel("noise_stabilized", into: noisy, reading: [source, measured], buffers: [.value(record)])] + quiet.passes + [
+            ImageGPU.kernel("noise_restored", into: target, reading: [quiet.texture, measured, source], buffers: [.value(record)])
+        ]
     }
 
     private func quieted(
@@ -84,8 +85,9 @@ public enum ImageExtremum: Equatable, Sendable {
             let quieter = try quieted(below, levels - 1, record, measurement)
             let joined = try ImageGPU.surface(noisy)
             return (
-                passes + [ImageGPU.kernel("noise_halved", into: below, reading: [noisy]), ImageGPU.kernel("noise_halved", into: replaced, reading: [filtered])] + quieter.passes
-                    + [ImageGPU.kernel("noise_merged", into: joined, reading: [filtered, quieter.texture, replaced])], joined
+                passes + [ImageGPU.kernel("noise_halved", into: below, reading: [noisy]), ImageGPU.kernel("noise_halved", into: replaced, reading: [filtered])] + quieter.passes + [
+                    ImageGPU.kernel("noise_merged", into: joined, reading: [filtered, quieter.texture, replaced])
+                ], joined
             )
         default: return (passes, filtered)
         }
@@ -134,9 +136,11 @@ public enum ImageHoles: Sendable {
         let levels = try (0...count).map(plane)
         let joined = try (0..<count).map(plane)
         let reductions = zip(levels, levels.dropFirst()).map { finer, coarse in ImageGPU.kernel("interpolation_reduced", into: coarse, reading: [finer]) }
-        let joins = (0..<count).reversed().map { level in ImageGPU.kernel("interpolation_joined", into: joined[level], reading: [levels[level], level == count - 1 ? levels[count] : joined[level + 1]]) }
-        return [ImageGPU.kernel("hole_surround", into: levels[0], reading: [source, holes])] + reductions + joins
-            + [ImageGPU.kernel("holes_filled", into: target, reading: [source, joined.first ?? levels[0], holes])]
+        let joins = (0..<count).reversed().map { level in ImageGPU.kernel("interpolation_joined", into: joined[level], reading: [levels[level], level == count - 1 ? levels[count] : joined[level + 1]])
+        }
+        return [ImageGPU.kernel("hole_surround", into: levels[0], reading: [source, holes])] + reductions + joins + [
+            ImageGPU.kernel("holes_filled", into: target, reading: [source, joined.first ?? levels[0], holes])
+        ]
     }
 }
 

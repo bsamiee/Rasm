@@ -92,7 +92,9 @@ struct Place {
     auto local_place() const -> Place<Rank, lanes, Filtered, Tiled> { return {Dual_vector<lanes, lanes>::variables(at.value()), footprint(), period, stream, phase}; }
 
     template <typename Generator>
-    auto local(const Generator generator) const -> Dual<N> { return composed<Rank>(generator(local_place()), at); }
+    auto local(const Generator generator) const -> Dual<N> {
+        return composed<Rank>(generator(local_place()), at);
+    }
 
     template <typename Lane>
     auto vector(const Lane lane) const -> Dual_vector<lanes, N> {
@@ -136,7 +138,13 @@ struct Place {
         const Response seen = profile.averaged(level.value, Blur::of(across(level), Filtered ? level.variance : 0.0F));
         const Dual<N> kept = level.mapped(seen.level, seen.rate, seen.bend);
         const float steep = metal::length_squared(level.slope);
-        return {kept.value, kept.slope, kept.curvature, metal::max(seen.energy - seen.level * seen.level, 0.0F), metal::max(seen.steepness * (steep + level.slope_variance) - seen.rate * seen.rate * steep, 0.0F)};
+        return {
+            kept.value,
+            kept.slope,
+            kept.curvature,
+            metal::max(seen.energy - seen.level * seen.level, 0.0F),
+            metal::max(seen.steepness * (steep + level.slope_variance) - seen.rate * seen.rate * steep, 0.0F)
+        };
     }
 
     auto magnitude(const Dual<N> level) const -> Dual<N> {
@@ -147,7 +155,13 @@ struct Place {
             const float side = 1.0F - 2.0F * normal_survival(standard);
             const float density = M_SQRT1_2_F * M_2_SQRTPI_F * metal::exp(-0.5F * standard * standard);
             const Dual<N> mean = level.mapped(deviation * density + level.value * side, side, density / deviation);
-            return Dual<N>{mean.value, mean.slope, mean.curvature, metal::max(level.value * level.value + variance - mean.value * mean.value, 0.0F), level.slope_variance + (1.0F - side * side) * metal::length_squared(level.slope)};
+            return Dual<N>{
+                mean.value,
+                mean.slope,
+                mean.curvature,
+                metal::max(level.value * level.value + variance - mean.value * mean.value, 0.0F),
+                level.slope_variance + (1.0F - side * side) * metal::length_squared(level.slope)
+            };
         };
         return variance > 0.0F ? folded() : abs(level);
     }
@@ -161,12 +175,16 @@ static inline auto placed_at(const metal::vec<float, L> point, const metal::matr
 }
 
 template <int L>
-static inline auto placed(const metal::vec<float, L> point) -> Place<L, L> { return placed_at<L, false>(point, metal::matrix<float, 2, L>(0.0F)); }
+static inline auto placed(const metal::vec<float, L> point) -> Place<L, L> {
+    return placed_at<L, false>(point, metal::matrix<float, 2, L>(0.0F));
+}
 
 static inline auto placed(const float point) -> Place<1, 2> { return placed_at<1, false>(float2(point, 0.0F), metal::float2x2(0.0F)); }
 
 template <int L>
-static inline auto placed(const metal::vec<float, L> point, const metal::matrix<float, 2, L> pixel) -> Place<L, L, true> { return placed_at<L, true>(point, pixel); }
+static inline auto placed(const metal::vec<float, L> point, const metal::matrix<float, 2, L> pixel) -> Place<L, L, true> {
+    return placed_at<L, true>(point, pixel);
+}
 
 static inline auto placed(const float point, const float width) -> Place<1, 2, true> { return placed_at<1, true>(float2(point, 0.0F), metal::float2x2(width)); }
 
@@ -176,7 +194,9 @@ static inline auto placed(const metal::vec<float, L> point, const float width) -
 }
 
 template <typename Location>
-static inline auto placed(const Location at) -> decltype(placed(at.point, {at.dx, at.dy})) { return placed(at.point, {at.dx, at.dy}); }
+static inline auto placed(const Location at) -> decltype(placed(at.point, {at.dx, at.dy})) {
+    return placed(at.point, {at.dx, at.dy});
+}
 
 template <int Rank>
 static inline auto placed_within(const float4 point, const metal::float2x2 pixel) {
@@ -234,7 +254,10 @@ struct Step_shape {
         const float t = metal::saturate(part);
         const float squared = t * t;
         const float past = part > 1.0F ? x - low - span : 0.0F;
-        return float4(span * squared * t * (1.0F - 0.5F * t) + past, span * squared * squared * t * (9.0F / 5.0F - 2.0F * t + 4.0F / 7.0F * squared) + past, squared * (3.0F - 2.0F * t), 6.0F * t * (1.0F - t) / span);
+        return float4(span * squared * t * (1.0F - 0.5F * t) + past,
+            span * squared * squared * t * (9.0F / 5.0F - 2.0F * t + 4.0F / 7.0F * squared) + past,
+            squared * (3.0F - 2.0F * t),
+            6.0F * t * (1.0F - t) / span);
     }
 
     auto steepness(const float x) const -> float {
@@ -317,68 +340,110 @@ struct Field {
     Body body;
 
     template <int Rank, int N, bool Filtered, bool Tiled>
-    [[gnu::always_inline]] auto operator()(const Place<Rank, N, Filtered, Tiled> at) const { return body(at); }
+    [[gnu::always_inline]] auto operator()(const Place<Rank, N, Filtered, Tiled> at) const {
+        return body(at);
+    }
 
     template <typename Point>
-    [[gnu::always_inline]] auto operator()(const Point at) const { return body(placed(at)); }
+    [[gnu::always_inline]] auto operator()(const Point at) const {
+        return body(placed(at));
+    }
 
     template <typename Point, typename Pixel>
-    [[gnu::always_inline]] auto operator()(const Point at, const Pixel pixel) const { return body(placed(at, pixel)); }
+    [[gnu::always_inline]] auto operator()(const Point at, const Pixel pixel) const {
+        return body(placed(at, pixel));
+    }
 
     template <typename Step>
-    auto then(const Step step) const { return field_of([held = *this, step](const auto at) { return step(held(at), at); }); }
+    auto then(const Step step) const {
+        return field_of([held = *this, step](const auto at) { return step(held(at), at); });
+    }
 
     template <typename Move>
-    auto over(const Move move) const { return field_of([held = *this, move](const auto at) { return held(move(at)); }); }
+    auto over(const Move move) const {
+        return field_of([held = *this, move](const auto at) { return held(move(at)); });
+    }
 
     // --- [DOMAINS]
 
     template <typename Frequency>
-    auto scaled(const Frequency frequency) const { return over([=](const auto at) { return at.scaled(frequency); }); }
+    auto scaled(const Frequency frequency) const {
+        return over([=](const auto at) { return at.scaled(frequency); });
+    }
 
     template <typename Offset>
-    auto shifted(const Offset offset) const { return over([=](const auto at) { return at.moved(at.at + offset); }); }
+    auto shifted(const Offset offset) const {
+        return over([=](const auto at) { return at.moved(at.at + offset); });
+    }
 
     template <typename Axes>
-    auto turned(const Axes axes) const { return over([=](const auto at) { return at.moved(axes * at.at); }); }
+    auto turned(const Axes axes) const {
+        return over([=](const auto at) { return at.moved(axes * at.at); });
+    }
 
     template <typename Period>
-    auto tiled(const Period period) const { return over([=](const auto at) { return at.tiled(period); }); }
+    auto tiled(const Period period) const {
+        return over([=](const auto at) { return at.tiled(period); });
+    }
 
-    auto animated(const float turns) const { return over([=](const auto at) { return at.animated(uint(metal::fract(turns) * 0x1p32F)); }); }
+    auto animated(const float turns) const {
+        return over([=](const auto at) { return at.animated(uint(metal::fract(turns) * 0x1p32F)); });
+    }
 
-    auto branched(const uint stream) const { return over([=](const auto at) { return at.branched(stream); }); }
+    auto branched(const uint stream) const {
+        return over([=](const auto at) { return at.branched(stream); });
+    }
 
     template <typename Offset>
-    auto warped(const Offset offset) const { return over([=](const auto at) { return at.moved(at.at + offset(at)); }); }
+    auto warped(const Offset offset) const {
+        return over([=](const auto at) { return at.moved(at.at + offset(at)); });
+    }
 
     // --- [LEVELS]
 
     template <typename Profile>
-    auto shaped(const Profile profile) const { return then([=](const auto level, const auto at) { return at.averaged(profile, level); }); }
+    auto shaped(const Profile profile) const {
+        return then([=](const auto level, const auto at) { return at.averaged(profile, level); });
+    }
 
     template <typename Other, typename Mask>
-    auto blended(const Other other, const Mask mask) const { return then([=](const auto level, const auto at) { return mix(level, other(at), mask(at)); }); }
+    auto blended(const Other other, const Mask mask) const {
+        return then([=](const auto level, const auto at) { return mix(level, other(at), mask(at)); });
+    }
 
     template <typename Law>
-    auto octaves(const Law law) const { return field_of([held = *this, law](const auto at) { return at.local([&](const auto place) { return law(held, place); }); }); }
+    auto octaves(const Law law) const {
+        return field_of([held = *this, law](const auto at) { return at.local([&](const auto place) { return law(held, place); }); });
+    }
 
-    auto vector(const float amount) const { return field_of([held = *this, amount](const auto at) { return at.vector(held) * amount; }); }
-
-    template <typename Other>
-    friend auto operator+(const Field a, const Other b) { return a.then([=](const auto level, const auto at) { return level + valued(b, at); }); }
-
-    template <typename Other>
-    friend auto operator-(const Field a, const Other b) { return a.then([=](const auto level, const auto at) { return level - valued(b, at); }); }
+    auto vector(const float amount) const {
+        return field_of([held = *this, amount](const auto at) { return at.vector(held) * amount; });
+    }
 
     template <typename Other>
-    friend auto operator*(const Field a, const Other b) { return a.then([=](const auto level, const auto at) { return level * valued(b, at); }); }
+    friend auto operator+(const Field a, const Other b) {
+        return a.then([=](const auto level, const auto at) { return level + valued(b, at); });
+    }
 
     template <typename Other>
-    friend auto min(const Field a, const Other b) { return a.then([=](const auto level, const auto at) { return min(level, valued(b, at)); }); }
+    friend auto operator-(const Field a, const Other b) {
+        return a.then([=](const auto level, const auto at) { return level - valued(b, at); });
+    }
 
     template <typename Other>
-    friend auto max(const Field a, const Other b) { return a.then([=](const auto level, const auto at) { return max(level, valued(b, at)); }); }
+    friend auto operator*(const Field a, const Other b) {
+        return a.then([=](const auto level, const auto at) { return level * valued(b, at); });
+    }
+
+    template <typename Other>
+    friend auto min(const Field a, const Other b) {
+        return a.then([=](const auto level, const auto at) { return min(level, valued(b, at)); });
+    }
+
+    template <typename Other>
+    friend auto max(const Field a, const Other b) {
+        return a.then([=](const auto level, const auto at) { return max(level, valued(b, at)); });
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -386,13 +451,19 @@ struct Field {
 // --- [FIELDS]
 
 template <typename Body>
-static inline auto field_of(const Body body) -> Field<Body> { return {body}; }
+static inline auto field_of(const Body body) -> Field<Body> {
+    return {body};
+}
 
 template <typename At>
-static inline auto valued(const float level, const At) -> float { return level; }
+static inline auto valued(const float level, const At) -> float {
+    return level;
+}
 
 template <typename Body, typename At>
-static inline auto valued(const Field<Body> field, const At at) { return field(at); }
+static inline auto valued(const Field<Body> field, const At at) {
+    return field(at);
+}
 
 static inline auto smooth_step(const float low, const float high) -> Profile<Step_shape> { return {{low, high}}; }
 

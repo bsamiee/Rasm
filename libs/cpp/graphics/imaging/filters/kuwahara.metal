@@ -83,10 +83,14 @@ inline auto brush_finish(const metal::texture2d<float, metal::access::read> sour
         const float padding = 0.5F * metal::sqrt(metal::max(metal::length_squared(float2(1.0F) * axes), metal::length_squared(float2(1.0F, -1.0F) * axes)));
         const float support = 1.0F + (feather > 0.0F ? padding : 0.0F);
         const int2 bound = int2(metal::floor(float2(metal::length(radii * flow.along), metal::length(radii * flow.along.yx)) + 0.5F));
-        const Brush_reader read{[&](const float2 offset) __attribute__((always_inline)) {
-            const int2 at = int2(position) + int(stride) * int2(offset);
-            return regions(at) == owner ? clamped(source, at) : float4(0.0F);
-        }, pixel, straight};
+        const Brush_reader read{
+            [&](const float2 offset) __attribute__((always_inline)) {
+                const int2 at = int2(position) + int(stride) * int2(offset);
+                return regions(at) == owner ? clamped(source, at) : float4(0.0F);
+            },
+            pixel,
+            straight
+        };
         const auto sectors = fold(Steps<kuwahara_reach + 1U>(uint(bound.y + 1)), read.start(), [&](const uint row, const Brush_sectors held) {
             const float down = float(row);
             const float reach = metal::sqrt(metal::max(metal::fma(-determinant * down, down, support * support * form[0].x), 0.0F));

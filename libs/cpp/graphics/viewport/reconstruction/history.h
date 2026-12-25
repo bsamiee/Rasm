@@ -1,8 +1,8 @@
 #pragma once
 
 #include "../../shading/accumulation.h"
-#include "../../shading/projections.h"
 #include "../../shading/parameter.h"
+#include "../../shading/projections.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

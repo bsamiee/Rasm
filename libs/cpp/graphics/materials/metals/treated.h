@@ -46,7 +46,8 @@ inline auto material_glow::operator()(const Surface_state held) const -> Surface
     const float hot = ambient + excess - chill * (1.0F - held.surface.conductor.a);
     const auto glowing = [&] {
         const float3 reflected = metal::saturate(metal::mix(held.surface.base.rgb * held.surface.base.a, held.surface.conductor.rgb, held.surface.conductor.a));
-        const float3 light = metal::max(observed(visible_light, metal_thermal_emitter{.temperature = hot, .optical_depth = opaque}).light() * (1.0F - reflected), 0.0F) + held.surface.emission.rgb * held.surface.emission.a;
+        const float3 light = metal::max(observed(visible_light, metal_thermal_emitter{.temperature = hot, .optical_depth = opaque}).light() * (1.0F - reflected), 0.0F)
+                             + held.surface.emission.rgb * held.surface.emission.a;
         const float luminance = rec709_luma(light);
         return held.with<&Surface_state::surface>(with<&metal_surface_properties::emission>(held.surface, float4(safe_div(light, float3(luminance), float3(1.0F)), luminance)));
     };

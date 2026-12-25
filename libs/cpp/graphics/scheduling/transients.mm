@@ -38,7 +38,7 @@ auto described(const Shape& shape, MTLResourceOptions options) -> MTLTextureDesc
 }
 
 template <typename Object>
-auto allocated(id<MTLDevice> device, std::size_t length, std::invocable auto make) -> Outcome<Object> {
+auto allocated(id<MTLDevice> device, std::size_t length, std::invocable auto make) -> std::expected<Object, Failure> {
     const bool fits = device.currentAllocatedSize + length <= device.recommendedMaxWorkingSetSize;
     return required<Object>(fits ? make() : nil, nil, std::format("{} bytes do not fit in the memory of the GPU", length), Cause::out_of_memory);
 }
@@ -78,16 +78,16 @@ auto pack(std::span<Block> blocks) -> void {
 
 // --- [RESOURCES] -----------------------------------------------------------------------
 
-auto texture(id<MTLDevice> device, const Shape& shape, MTLResourceOptions options) -> Outcome<id<MTLTexture>> {
+auto texture(id<MTLDevice> device, const Shape& shape, MTLResourceOptions options) -> std::expected<id<MTLTexture>, Failure> {
     MTLTextureDescriptor* const descriptor = described(shape, options);
     return allocated<id<MTLTexture>>(device, [device heapTextureSizeAndAlignWithDescriptor:descriptor].size, [&] { return [device newTextureWithDescriptor:descriptor]; });
 }
 
-auto buffer(id<MTLDevice> device, std::size_t length, MTLResourceOptions options) -> Outcome<id<MTLBuffer>> {
+auto buffer(id<MTLDevice> device, std::size_t length, MTLResourceOptions options) -> std::expected<id<MTLBuffer>, Failure> {
     return allocated<id<MTLBuffer>>(device, length, [&] { return length <= device.maxBufferLength ? [device newBufferWithLength:std::max(length, shortest_buffer) options:options] : nil; });
 }
 
-auto buffer(id<MTLDevice> device, std::span<const std::byte> contents) -> Outcome<id<MTLBuffer>> {
+auto buffer(id<MTLDevice> device, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure> {
     return buffer(device, contents.size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
 #pragma clang unsafe_buffer_usage begin
         std::ranges::copy(contents, static_cast<std::byte*>(made.contents));
@@ -96,7 +96,7 @@ auto buffer(id<MTLDevice> device, std::span<const std::byte> contents) -> Outcom
     });
 }
 
-auto Transients::open(id<MTLDevice> device, std::span<const Transient> requests) -> Outcome<Transients> {
+auto Transients::open(id<MTLDevice> device, std::span<const Transient> requests) -> std::expected<Transients, Failure> {
     auto blocks = requests | std::views::transform([device](const Transient& request) { return block_of(device, request); }) | std::ranges::to<std::vector>();
     pack(blocks);
     const auto length = std::ranges::fold_left(blocks, shortest_buffer, [](std::size_t held, const Block& block) static { return std::max(held, block.offset + block.length); });

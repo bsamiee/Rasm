@@ -66,12 +66,15 @@ auto layer_draw(const Image& image,
     layer.masks = static_cast<std::uint32_t>(masks.size());
     const auto record = std::views::concat(std::as_bytes(std::span{&layer, 1UZ}), std::as_bytes(masks)) | std::ranges::to<std::vector>();
     const auto grounds = ground == nil ? std::vector<id<MTLAllocation>>{} : std::vector<id<MTLAllocation>>{ground};
-    return {.vertex_entry = "present_vertex",
+    return {
+        .vertex_entry = "present_vertex",
         .fragment_entry = "composited",
-        .fragment_buffers = {{.buffer = checked(image.gpu.upload(record))},
-            {.index = 1, .buffer = image.uniform(std::array{static_cast<std::uint32_t>(image.extent.width), static_cast<std::uint32_t>(image.extent.height)})}},
+        .fragment_buffers =
+            {{.buffer = checked(image.gpu.upload(record))},
+                {.index = 1, .buffer = image.uniform(std::array{static_cast<std::uint32_t>(image.extent.width), static_cast<std::uint32_t>(image.extent.height)})}},
         .fragment_textures = {{.index = 1, .texture = source}},
-        .indirect_resources = std::views::concat(grounds, reads) | std::ranges::to<std::vector>()};
+        .indirect_resources = std::views::concat(grounds, reads) | std::ranges::to<std::vector>()
+    };
 }
 
 auto drawn(const Image& image, std::vector<test::metal::Render_draw> draws) -> std::vector<std::array<float, 4>> {
@@ -356,7 +359,8 @@ TEST_CASE("Dissolve keeps whole colors and covers every aligned square by opacit
     const auto [opacity, alpha] = GENERATE(table<float, float>({{1, 0.25F}, {0.75F, 0.5F}, {0.6875F, 1}, {1, 1}, {0, 1}}));
     CAPTURE(opacity, alpha);
     const auto actual = with_image(side, side, [&](const Image& image) {
-        return composite(image, image.solid(backdrop, side, side), image.solid({opaque[0] * alpha, opaque[1] * alpha, opaque[2] * alpha, alpha}, side, side), blending_mode_code_dissolve, {.opacity = opacity});
+        return composite(
+            image, image.solid(backdrop, side, side), image.solid({opaque[0] * alpha, opaque[1] * alpha, opaque[2] * alpha, alpha}, side, side), blending_mode_code_dissolve, {.opacity = opacity});
     });
     CHECK(std::ranges::all_of(actual, [&](const auto& pixel) { return pixel == backdrop || pixel == opaque; }));
     std::ranges::for_each(std::views::indices(side * side / (block * block)), [&](NSUInteger at) {
@@ -479,8 +483,9 @@ TEST_CASE("Modes pivoting on grey keep their result when grey and both lights sh
 }
 
 TEST_CASE("Screened light stays between its brighter input and the sum, excluded light between the soft difference and the sum", "[gpu][color]") {
-    const auto [mode, least] = GENERATE(table<Blending_mode_code, double (*)(double, double)>({{blending_mode_code_screen, [](double under, double over) { return std::max(under, over); }},
-        {blending_mode_code_exclusion, [](double under, double over) { return under + over > 0 ? (under - over) * (under - over) / (under + over) : 0.0; }}}));
+    const auto [mode, least] = GENERATE(table<Blending_mode_code, double (*)(double, double)>(
+        {{blending_mode_code_screen, [](double under, double over) { return std::max(under, over); }},
+            {blending_mode_code_exclusion, [](double under, double over) { return under + over > 0 ? (under - over) * (under - over) / (under + over) : 0.0; }}}));
     CAPTURE(mode);
     constexpr auto levels = std::to_array<std::array<float, 4>>({{0, 0.05F, 0.18F, 1}, {1, 2, 400, 1}, {5000, 0.5F, 30, 1}});
     constexpr auto count = levels.size();

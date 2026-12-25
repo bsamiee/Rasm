@@ -62,8 +62,8 @@ internal import simd
         return [
             Pass.render(into: target, load: load) {
                 .draw(
-                    .functions(vertex: vertex, fragment: "present_fragment", library: .rendering, blendModes: [blend]),
-                    .primitives(.triangle, vertexCount: count), vertexBindings: corners.map { [.buffer(1): .value($0)] } ?? [:], fragmentBindings: bindings)
+                    .functions(vertex: vertex, fragment: "present_fragment", library: .rendering, blendModes: [blend]), .primitives(.triangle, vertexCount: count),
+                    vertexBindings: corners.map { [.buffer(1): .value($0)] } ?? [:], fragmentBindings: bindings)
             }
         ]
     }
@@ -95,7 +95,8 @@ internal import simd
             Pass.render(into: target, load: load) {
                 .draw(
                     .functions(vertex: "present_projected_vertex", fragment: cuts.isEmpty ? "present_fragment" : "present_sectioned_fragment", library: .rendering, blendModes: [blend]),
-                    .primitives(.triangle, vertexCount: 6 * Int(grid.columns) * Int(grid.rows)), vertexBindings: Pass.bindings([depth ?? source], buffers: [.value(record)]), fragmentBindings: fragmentBindings)
+                    .primitives(.triangle, vertexCount: 6 * Int(grid.columns) * Int(grid.rows)), vertexBindings: Pass.bindings([depth ?? source], buffers: [.value(record)]),
+                    fragmentBindings: fragmentBindings)
             }
         ]
     }

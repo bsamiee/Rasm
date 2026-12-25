@@ -43,7 +43,7 @@ class Value(StrEnum):
         return member
 
     @property
-    def title(self) -> str:
+    def label(self) -> str:
         """Name of the value in words."""
         return self.name.replace("_", " ").capitalize()
 
@@ -268,7 +268,7 @@ def tables() -> str:
         return f"`{view}`", f"{shot.across:g} m", ", ".join(camera), ", ".join(shot.lights) or ", ".join(Channel), " ".join(shot.values), f"{shot.pixels} px"
 
     return "\n\n".join((
-        table(("Key", "Value", "Question it answers"), ((value.value, value.title, value.question) for value in Value)),
+        table(("Key", "Value", "Question it answers"), ((value.value, value.label, value.question) for value in Value)),
         table(("Place", "Found"), ((size.value, size.found) for size in Size)),
         table(("Grade", "Places", "Reads as"), ((f"{step.grade:g}", step.places, step.reads_as) for step in SCALE)),
         f"Half steps are allowed below {HALVES:g}. A thing passes from {PASS:g} overall with no value below {FLOOR:g}.",

@@ -21,8 +21,8 @@ typedef struct ROLE(substance, 0.1F) material_mail {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/hash.h"
 #include "../../shading/gradient_noise.h"
+#include "../../shading/hash.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -59,8 +59,10 @@ inline auto material_mail::operator()(const Surface_state held) const -> Surface
             const auto standing = [&]() -> Linked {
                 const Dual<2> beside = outside + half_gauge;
                 const Dual<2> height = y * (radius * metal::sin(turned)) / max(distance, half_gauge) + sqrt(max(half_gauge * half_gauge - beside * beside, 0.0F));
-                const Dual<2> around(radius * metal::precise::atan2(y.value, x.value) + coil * draws.w, safe_div(radius * (x.value * y.slope - y.value * x.slope), float2(distance.value * distance.value)));
-                return height.value > before.height.value ? Linked{height, min(before.outside, outside), around, distance - radius, words.w} : with<&Linked::outside>(before, min(before.outside, outside));
+                const Dual<2> around(
+                    radius * metal::precise::atan2(y.value, x.value) + coil * draws.w, safe_div(radius * (x.value * y.slope - y.value * x.slope), float2(distance.value * distance.value)));
+                return height.value > before.height.value ? Linked{height, min(before.outside, outside), around, distance - radius, words.w}
+                                                          : with<&Linked::outside>(before, min(before.outside, outside));
             };
             return outside.value < 0.0F ? standing() : with<&Linked::outside>(before, min(before.outside, outside));
         });
@@ -69,7 +71,9 @@ inline auto material_mail::operator()(const Surface_state held) const -> Surface
         const float wall = covered * (metal::atanh(flank) / flank - 1.0F) * (1.0F - seen * seen);
         const bool met = found.outside.value < 0.0F;
         const float opacity = held.surface.opacity * metal::mix(covered, coverage(found.outside).value, seen);
-        const Surface_location wire{float3(found.along.value, found.across.value, 0.0F), float3(found.along.slope.x, found.across.slope.x, 0.0F), float3(found.along.slope.y, found.across.slope.y, 0.0F)};
+        const Surface_location wire{
+            float3(found.along.value, found.across.value, 0.0F), float3(found.along.slope.x, found.across.slope.x, 0.0F), float3(found.along.slope.y, found.across.slope.y, 0.0F)
+        };
         const Dual<2> hiding(0.0F, float2(0.0F), metal::float2x2(0.0F), 0.0F, 0.5F * wall * (metal::length_squared(held.stock.dx) + metal::length_squared(held.stock.dy)));
         return held.raised((met ? found.height : Dual<2>(-radius * metal::sin(lean) - 0.5F * gauge)) * seen + hiding)
             .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::stock, &Surface_state::element>(

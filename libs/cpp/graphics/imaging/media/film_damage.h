@@ -17,23 +17,23 @@ typedef enum Film_damage_limit : uint32_t { film_damage_limit_populations = 12U,
 typedef struct Film_marks {
     film_mark_code shape;
     film_place_code place MEANING("Whether marks travel with the strip, sit in the gate, or are one mark in one frame");
-    float density PARAMETER(parameter_unit_one, 0.0F, 1.0E+4F, "Marks on a square centimeter of film") USUAL(0.0F, 100.0F);
+    float density PARAMETER(parameter_unit_one, 0.0F, 1.0e+4F, "Marks on a square centimeter of film") USUAL(0.0F, 100.0F);
     float gathering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the film left between bursts of marks, 0 spreads them evenly");
-    float burst PARAMETER(parameter_unit_micrometer, 100.0F, 1.0E+7F, "Size of a burst");
-    float size PARAMETER(parameter_unit_micrometer, 1.0F, 1.0E+7F, "Median length or diameter");
+    float burst PARAMETER(parameter_unit_micrometer, 100.0F, 1.0e+7F, "Size of a burst");
+    float size PARAMETER(parameter_unit_micrometer, 1.0F, 1.0e+7F, "Median length or diameter");
     float size_spread PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Deviation of the logarithm of size");
-    float width PARAMETER(parameter_unit_micrometer, 0.5F, 5.0E+4F, "Width of a stroke, a fiber, a hypha or the rim of a stain");
+    float width PARAMETER(parameter_unit_micrometer, 0.5F, 5.0e+4F, "Width of a stroke, a fiber, a hypha or the rim of a stain");
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a stroke's length over which its ends narrow");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Wander of an edge against its size");
     float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction against the travel of the film");
     float angle_spread PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Deviation of the direction");
     float curl PARAMETER(parameter_unit_radian, 0.0F, 12.0F, "Turn from one end to the other");
-    float depth PARAMETER(parameter_unit_micrometer, 0.0F, 1.0E+4F, "Depth cut from the surface, past the last layer for a hole") USUAL(0.0F, 30.0F);
+    float depth PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Depth cut from the surface, past the last layer for a hole") USUAL(0.0F, 30.0F);
     float depth_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the depth that varies from mark to mark and along a mark");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density of the matter of the mark");
     float height PARAMETER(parameter_unit_micrometer, 0.0F, 2000.0F, "Distance of the mark from the plane in focus") USUAL(0.0F, 200.0F);
     float shadow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Density of the shadow the mark casts on the film, against its own");
-    packed_float2 position PARAMETER(parameter_unit_micrometer, -1.0E+5F, 1.0E+5F, "Place of a single mark from the middle of its frame");
+    packed_float2 position PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Place of a single mark from the middle of its frame");
     uint32_t frame MEANING("Frame of a single mark");
     metal_seed_parameters seed;
 } Film_marks;
@@ -41,14 +41,14 @@ typedef struct Film_marks {
 typedef struct Film_damage {
     Film_format format;
     metal_grid_origin origin MEANING("Pixel of the frame at the first pixel of the picture");
-    packed_float2 frame PARAMETER(parameter_unit_micrometer, 1000.0F, 3.0E+5F, "Width and height of the frame on the film");
-    float pitch PARAMETER(parameter_unit_micrometer, 1000.0F, 3.0E+5F, "Travel of the film from frame to frame");
+    packed_float2 frame PARAMETER(parameter_unit_micrometer, 1000.0F, 3.0e+5F, "Width and height of the frame on the film");
+    float pitch PARAMETER(parameter_unit_micrometer, 1000.0F, 3.0e+5F, "Travel of the film from frame to frame");
     uint32_t index MEANING("Number of the frame on the strip");
     float defocus PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Blur of matter above the film for each um of height, the reciprocal of the f-number") USUAL(0.1F, 0.5F);
     packed_float2 lamp MEANING("Travel of a shadow across the film for each um of height");
     packed_float3 fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cyan, magenta and yellow dye lost with age");
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of density over the film from uneven development");
-    float unevenness_size PARAMETER(parameter_unit_micrometer, 100.0F, 1.0E+6F, "Size of the uneven areas");
+    float unevenness_size PARAMETER(parameter_unit_micrometer, 100.0F, 1.0e+6F, "Size of the uneven areas");
     metal_seed_parameters seed;
     uint32_t populations PARAMETER(parameter_unit_one, 0.0F, 12.0F, "Records of marks that follow");
 } Film_damage;
@@ -72,16 +72,16 @@ typedef struct Flicker_gain {
 typedef struct Film_gate {
     Film_format format;
     metal_grid_origin origin MEANING("Pixel of the frame at the first pixel of the picture");
-    packed_float2 frame PARAMETER(parameter_unit_micrometer, 1000.0F, 3.0E+5F, "Width and height of the frame on the film");
+    packed_float2 frame PARAMETER(parameter_unit_micrometer, 1000.0F, 3.0e+5F, "Width and height of the frame on the film");
     float opening PARAMETER(parameter_unit_one, 0.5F, 1.0F, "Share of the frame the gate shows");
-    float corner PARAMETER(parameter_unit_micrometer, 0.0F, 1.0E+4F, "Radius of the corners of the opening");
+    float corner PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Radius of the corners of the opening");
     float edge PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Blur of the edge of the opening");
     packed_float2 weave PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Deviation of the picture across and along the film") USUAL(0.0F, 30.0F);
     float phase MEANING("Place along the noise the picture's place follows, time in seconds times changes a second");
     float jump PARAMETER(parameter_unit_micrometer, 0.0F, 5000.0F, "Deviation of the step from frame to frame along the film");
     float breathing PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Deviation of the film out of the plane in focus") USUAL(0.0F, 60.0F);
     float defocus PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Blur for each um out of focus, the reciprocal of the f-number");
-    float focal_length PARAMETER(parameter_unit_micrometer, 1.0E+3F, 1.0E+6F, "Focal length of the projector or scanner lens");
+    float focal_length PARAMETER(parameter_unit_micrometer, 1.0e+3F, 1.0e+6F, "Focal length of the projector or scanner lens");
     uint32_t index MEANING("Number of the frame on the strip");
     metal_seed_parameters seed;
 } Film_gate;
@@ -91,28 +91,135 @@ static_assert(sizeof(Film_damage) == 80U && sizeof(Picture_damage) == 84U && siz
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET Film_marks film_marks_dust = {.shape = film_mark_code_particle, .density = 25.0F, .gathering = 0.3F, .burst = 9.0E+3F, .size = 14.0F, .size_spread = 0.9F, .roughness = 0.75F, .angle_spread = 3.1415927F, .opacity = 1.6F, .height = 14.0F, .shadow = 0.25F};
-PRESET Film_marks film_marks_lint = {.shape = film_mark_code_fiber, .density = 0.5F, .gathering = 0.2F, .burst = 9.0E+3F, .size = 700.0F, .size_spread = 0.6F, .width = 9.0F, .angle_spread = 3.1415927F, .curl = 4.5F, .opacity = 1.7F, .height = 28.0F, .shadow = 0.3F};
-PRESET Film_marks film_marks_gate_hair = {.shape = film_mark_code_fiber, .place = film_place_code_gate, .density = 0.12F, .size = 3200.0F, .size_spread = 0.5F, .width = 34.0F, .angle_spread = 3.1415927F, .curl = 2.4F, .opacity = 2.2F, .height = 90.0F, .shadow = 0.1F};
-PRESET Film_marks film_marks_scratches = {.shape = film_mark_code_stroke, .density = 0.25F, .gathering = 0.6F, .burst = 6.0E+4F, .size = 2.6E+4F, .size_spread = 0.9F, .width = 11.0F, .taper = 0.2F, .angle_spread = 0.012F, .curl = 0.02F, .depth = 6.0F, .depth_spread = 0.95F, .opacity = 0.2F};
-PRESET Film_marks film_marks_abrasion = {.shape = film_mark_code_stroke, .density = 14.0F, .gathering = 0.7F, .burst = 5.0E+3F, .size = 1500.0F, .size_spread = 0.7F, .width = 7.0F, .taper = 0.2F, .angle = 0.25F, .angle_spread = 0.35F, .curl = 0.25F, .depth = 3.0F, .depth_spread = 1.0F, .opacity = 0.12F};
-PRESET Film_marks film_marks_cinch = {.shape = film_mark_code_stroke, .density = 60.0F, .gathering = 0.88F, .burst = 7.0E+3F, .size = 2600.0F, .size_spread = 0.45F, .width = 9.0F, .taper = 0.2F, .angle = 0.05F, .angle_spread = 0.03F, .depth = 4.0F, .depth_spread = 0.9F, .opacity = 0.12F};
-PRESET Film_marks film_marks_chips = {.shape = film_mark_code_particle, .density = 1.2F, .gathering = 0.5F, .burst = 1.5E+4F, .size = 60.0F, .size_spread = 0.8F, .roughness = 0.75F, .angle_spread = 3.1415927F, .depth = 24.0F, .depth_spread = 0.6F};
-PRESET Film_marks film_marks_mold = {.shape = film_mark_code_mold, .density = 0.35F, .gathering = 0.5F, .burst = 1.2E+4F, .size = 4200.0F, .size_spread = 0.5F, .width = 13.0F, .angle_spread = 3.1415927F, .depth = 9.0F, .depth_spread = 0.7F, .opacity = 0.18F};
-PRESET Film_marks film_marks_water = {.shape = film_mark_code_water, .density = 0.2F, .gathering = 0.2F, .burst = 2.0E+4F, .size = 4200.0F, .size_spread = 0.6F, .width = 26.0F, .roughness = 0.45F, .angle_spread = 0.6F, .opacity = 0.3F};
-PRESET Film_marks film_marks_tear = {.shape = film_mark_code_stroke, .place = film_place_code_frame, .size = 1.8E+4F, .width = 420.0F, .taper = 1.0F, .roughness = 0.12F, .angle = 1.4F, .depth = 1.0E+4F, .shadow = 0.5F};
-PRESET Film_marks film_marks_splice = {.shape = film_mark_code_stroke, .place = film_place_code_frame, .size = 1.0E+5F, .width = 900.0F, .angle = 1.5708F, .opacity = 0.25F};
-PRESET Film_marks film_marks_tape = {.shape = film_mark_code_stroke, .place = film_place_code_frame, .size = 1.0E+5F, .width = 7000.0F, .angle = 1.5708F, .opacity = 0.08F};
+PRESET Film_marks film_marks_dust = {
+    .shape = film_mark_code_particle,
+    .density = 25.0F,
+    .gathering = 0.3F,
+    .burst = 9.0e+3F,
+    .size = 14.0F,
+    .size_spread = 0.9F,
+    .roughness = 0.75F,
+    .angle_spread = 3.1415927F,
+    .opacity = 1.6F,
+    .height = 14.0F,
+    .shadow = 0.25F
+};
+PRESET Film_marks film_marks_lint = {
+    .shape = film_mark_code_fiber,
+    .density = 0.5F,
+    .gathering = 0.2F,
+    .burst = 9.0e+3F,
+    .size = 700.0F,
+    .size_spread = 0.6F,
+    .width = 9.0F,
+    .angle_spread = 3.1415927F,
+    .curl = 4.5F,
+    .opacity = 1.7F,
+    .height = 28.0F,
+    .shadow = 0.3F
+};
+PRESET Film_marks film_marks_gate_hair = {
+    .shape = film_mark_code_fiber,
+    .place = film_place_code_gate,
+    .density = 0.12F,
+    .size = 3200.0F,
+    .size_spread = 0.5F,
+    .width = 34.0F,
+    .angle_spread = 3.1415927F,
+    .curl = 2.4F,
+    .opacity = 2.2F,
+    .height = 90.0F,
+    .shadow = 0.1F
+};
+PRESET Film_marks film_marks_scratches = {
+    .shape = film_mark_code_stroke,
+    .density = 0.25F,
+    .gathering = 0.6F,
+    .burst = 6.0e+4F,
+    .size = 2.6e+4F,
+    .size_spread = 0.9F,
+    .width = 11.0F,
+    .taper = 0.2F,
+    .angle_spread = 0.012F,
+    .curl = 0.02F,
+    .depth = 6.0F,
+    .depth_spread = 0.95F,
+    .opacity = 0.2F
+};
+PRESET Film_marks film_marks_abrasion = {
+    .shape = film_mark_code_stroke,
+    .density = 14.0F,
+    .gathering = 0.7F,
+    .burst = 5.0e+3F,
+    .size = 1500.0F,
+    .size_spread = 0.7F,
+    .width = 7.0F,
+    .taper = 0.2F,
+    .angle = 0.25F,
+    .angle_spread = 0.35F,
+    .curl = 0.25F,
+    .depth = 3.0F,
+    .depth_spread = 1.0F,
+    .opacity = 0.12F
+};
+PRESET Film_marks film_marks_cinch = {
+    .shape = film_mark_code_stroke,
+    .density = 60.0F,
+    .gathering = 0.88F,
+    .burst = 7.0e+3F,
+    .size = 2600.0F,
+    .size_spread = 0.45F,
+    .width = 9.0F,
+    .taper = 0.2F,
+    .angle = 0.05F,
+    .angle_spread = 0.03F,
+    .depth = 4.0F,
+    .depth_spread = 0.9F,
+    .opacity = 0.12F
+};
+PRESET Film_marks film_marks_chips = {
+    .shape = film_mark_code_particle,
+    .density = 1.2F,
+    .gathering = 0.5F,
+    .burst = 1.5e+4F,
+    .size = 60.0F,
+    .size_spread = 0.8F,
+    .roughness = 0.75F,
+    .angle_spread = 3.1415927F,
+    .depth = 24.0F,
+    .depth_spread = 0.6F
+};
+PRESET Film_marks film_marks_mold = {
+    .shape = film_mark_code_mold,
+    .density = 0.35F,
+    .gathering = 0.5F,
+    .burst = 1.2e+4F,
+    .size = 4200.0F,
+    .size_spread = 0.5F,
+    .width = 13.0F,
+    .angle_spread = 3.1415927F,
+    .depth = 9.0F,
+    .depth_spread = 0.7F,
+    .opacity = 0.18F
+};
+PRESET Film_marks film_marks_water = {
+    .shape = film_mark_code_water, .density = 0.2F, .gathering = 0.2F, .burst = 2.0e+4F, .size = 4200.0F, .size_spread = 0.6F, .width = 26.0F, .roughness = 0.45F, .angle_spread = 0.6F, .opacity = 0.3F
+};
+PRESET Film_marks film_marks_tear = {
+    .shape = film_mark_code_stroke, .place = film_place_code_frame, .size = 1.8e+4F, .width = 420.0F, .taper = 1.0F, .roughness = 0.12F, .angle = 1.4F, .depth = 1.0e+4F, .shadow = 0.5F
+};
+PRESET Film_marks film_marks_splice = {.shape = film_mark_code_stroke, .place = film_place_code_frame, .size = 1.0e+5F, .width = 900.0F, .angle = 1.5708F, .opacity = 0.25F};
+PRESET Film_marks film_marks_tape = {.shape = film_mark_code_stroke, .place = film_place_code_frame, .size = 1.0e+5F, .width = 7000.0F, .angle = 1.5708F, .opacity = 0.08F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
 
-#include "film_stocks.h"
 #include "../../shading/color.h"
 #include "../../shading/fields.h"
 #include "../../shading/gradient_noise.h"
 #include "../../shading/sampling.h"
+#include "film_stocks.h"
 
 struct Film_wear {
     float depth;
@@ -265,7 +372,7 @@ struct Film_strip {
     }
 
     auto scattered(const Film_marks kind, const float2 point, const float blur) const -> Film_wear {
-        constexpr float square_centimeter = 1.0E+8F;
+        constexpr float square_centimeter = 1.0e+8F;
         constexpr float largest = 2.5F;
         constexpr uint most = film_damage_limit_crowd;
         constexpr uint neighbors = 2U;

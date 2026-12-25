@@ -224,7 +224,7 @@ extension ImageColorStep {
     }
 
     public static func selectiveColor(_ record: SelectiveColorParameters, families: (any MTLTexture)? = nil) throws(RenderingError) -> Self {
-        try RenderingError.require(record.count == 0 || families.map { $0.width >= Int(record.count) && $0.height >= 2 } ?? false, .parameters)
+        try RenderingError.require(record.count < 1 || families.map { $0.width >= Int(record.count) && $0.height >= 2 } ?? false, .parameters)
         return Self(calling: "selective_color", ImageRecord(record, attaching: [(\.families, families)]))
     }
 
@@ -241,9 +241,7 @@ extension ImageColorStep {
         return Self(record, attaching: [(\.dither.thresholds, thresholds)])
     }
 
-    public static func halftone(_ print: ImagePrint, corner: SIMD2<Float>? = nil) -> Self {
-        Self(calling: "halftone", ImageRecord(print.record(at: corner), reading: print.reads))
-    }
+    public static func halftone(_ print: ImagePrint, corner: SIMD2<Float>? = nil) -> Self { Self(calling: "halftone", ImageRecord(print.record(at: corner), reading: print.reads)) }
 
     // --- [MEDIA]
 
@@ -261,8 +259,7 @@ extension ImageColorStep {
         try record.damage.requireDrawable(marks)
         var counted = record
         counted.damage.populations = UInt32(marks.count)
-        return Self(
-            calling: "picture_damage", ImageRecord(counted, followedBy: [ImageRecord(packing: marks)]), alpha: (.premultiplied, .premultiplied))
+        return Self(calling: "picture_damage", ImageRecord(counted, followedBy: [ImageRecord(packing: marks)]), alpha: (.premultiplied, .premultiplied))
     }
 
     public static func flicker(stops: any MTLTexture) throws(RenderingError) -> Self {

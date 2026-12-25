@@ -31,7 +31,8 @@ auto evaluated(const metal_neural_network& network, std::span<const float> weigh
         const auto first = product == 0U ? 0U : network.inputs + (product - 1U) * network.width;
         return std::views::indices(std::size_t{network.width}) | std::views::transform([&](std::size_t row) {
             const auto bias = weights[(columns + product) * network.width + row];
-            const auto sum = std::ranges::fold_left(std::views::indices(held.size()), bias, [&](float total, std::size_t input) { return total + weights[row * columns + first + input] * held[input]; });
+            const auto sum =
+                std::ranges::fold_left(std::views::indices(held.size()), bias, [&](float total, std::size_t input) { return total + weights[row * columns + first + input] * held[input]; });
             return sum < 0.0F && product < network.hidden ? sum * network.slope : sum;
         }) | std::ranges::to<std::vector>();
     });
@@ -39,11 +40,12 @@ auto evaluated(const metal_neural_network& network, std::span<const float> weigh
 
 auto passed(const Image& image, const Neural_pass& pass, std::span<const float> weights, bool weighing, id<MTLTexture> _Nonnull source) -> std::vector<std::array<float, 4>> {
     const auto stored = checked(image.gpu.buffer(NSUInteger{neural_stored_count(pass.network)} * neural_weight_size));
-    const std::vector<test::metal::Function_constant> constants{
-        {.index = neural_constant_width, .value = pass.network.width}, {.index = neural_constant_weighs, .value = weighing}};
-    const test::metal::Dispatch storing{.entry = "neural_weights",
+    const std::vector<test::metal::Function_constant> constants{{.index = neural_constant_width, .value = pass.network.width}, {.index = neural_constant_weighs, .value = weighing}};
+    const test::metal::Dispatch storing{
+        .entry = "neural_weights",
         .grid = MTLSizeMake(weights.size(), 1U, 1U),
-        .buffers = {{.buffer = checked(image.gpu.upload(weights))}, {.index = 1, .buffer = stored}, {.index = 2, .buffer = image.uniform(pass.network)}}};
+        .buffers = {{.buffer = checked(image.gpu.upload(weights))}, {.index = 1, .buffer = stored}, {.index = 2, .buffer = image.uniform(pass.network)}}
+    };
     return image.pass({.entry = "neural_pass",
                           .buffers = {{.buffer = image.uniform(pass)}, {.index = 1, .buffer = stored}},
                           .textures = {{.index = neural_pictures, .texture = source}},
@@ -70,7 +72,9 @@ TEST_CASE("A pass equals the network evaluated on the host at every pixel, edges
     const auto weights = std::views::indices(std::size_t{neural_weight_count(pass.network)}) | std::views::transform([&](std::size_t at) {
         return std::ldexp(steps[(at * 7919U + at / neural_columns(pass.network)) % steps.size()], -2 - static_cast<int>(at / neural_rows % 7U));
     }) | std::ranges::to<std::vector>();
-    const auto color = [](NSInteger x, NSInteger y) static { return std::array{static_cast<float>((x * 5 + y * 3) % 8) / 8.0F, static_cast<float>(x % 3) / 4.0F, static_cast<float>(y % 5) / 8.0F, 1.0F}; };
+    const auto color = [](NSInteger x, NSInteger y) static {
+        return std::array{static_cast<float>((x * 5 + y * 3) % 8) / 8.0F, static_cast<float>(x % 3) / 4.0F, static_cast<float>(y % 5) / 8.0F, 1.0F};
+    };
     const auto near = [&](NSInteger x, NSInteger y, NSInteger tap) {
         return color(std::clamp(x + (tap % 3 - 1) * 2, NSInteger{0}, across - 1), std::clamp(y + (tap / 3 - 1) * 2, NSInteger{0}, down - 1));
     };
@@ -80,7 +84,9 @@ TEST_CASE("A pass equals the network evaluated on the host at every pixel, edges
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& pixel) {
             CAPTURE(x, y);
             const auto tapped = [&](std::size_t input) { return near(static_cast<NSInteger>(x), static_cast<NSInteger>(y), static_cast<NSInteger>(input / 4U))[input % 4U]; };
-            const auto features = std::views::indices(64UZ) | std::views::transform([&](std::size_t input) { return input < 36U ? tapped(input) : input == 36U ? (static_cast<float>(x) + 0.5F) / across : input == 37U ? (static_cast<float>(y) + 0.5F) / down : 0.0F; }) | std::ranges::to<std::vector>();
+            const auto features = std::views::indices(64UZ) | std::views::transform([&](std::size_t input) {
+                return input < 36U ? tapped(input) : input == 36U ? (static_cast<float>(x) + 0.5F) / across : input == 37U ? (static_cast<float>(y) + 0.5F) / down : 0.0F;
+            }) | std::ranges::to<std::vector>();
             const auto result = evaluated(pass.network, weights, features);
             const auto shares = result | std::views::take(9) | std::views::transform([](float score) static { return std::exp(score); }) | std::ranges::to<std::vector>();
             const auto expected = [&](std::size_t channel) {

@@ -56,8 +56,8 @@ auto clustered(float size) -> metal_population_parameters {
 }
 
 auto emitted(const imaging::Image& image, const metal_population_parameters& population, std::uint32_t tiles, float contact = 0) -> std::vector<population_element> {
-    const auto emission = image.uniform(
-        population_emission{.population = population, .within = centered, .origin = {-1, -1}, .tile = 2.0F / static_cast<float>(tiles), .clearance = 0, .contact = contact});
+    const auto emission =
+        image.uniform(population_emission{.population = population, .within = centered, .origin = {-1, -1}, .tile = 2.0F / static_cast<float>(tiles), .clearance = 0, .contact = contact});
     const auto grid = MTLSizeMake(tiles, tiles, (population.elements.levels * population.elements.layers) + 1);
     const auto threads = grid.width * grid.height * grid.depth;
     const auto ranks = test::metal::checked(image.gpu.buffer((threads + 1) * sizeof(std::uint32_t)));
@@ -116,10 +116,10 @@ TEST_CASE("Farther layers are stored first, in the same order every time", "[gpu
 TEST_CASE("Elements kept in contact never overlap", "[gpu][effects][populations]") {
     imaging::with_image(1, 1, [](const imaging::Image& image) {
         const auto held = emitted(image, clustered(0.012F), 32, 1);
-        const auto gap = [](const population_element& one, const population_element& other) static {
-            return std::hypot(one.site.x - other.site.x, one.site.y - other.site.y) - one.size - other.size;
+        const auto gap = [](const population_element& one, const population_element& other) static { return std::hypot(one.site.x - other.site.x, one.site.y - other.site.y) - one.size - other.size; };
+        const auto nearest = [&](std::size_t at) {
+            return std::ranges::min(held | std::views::drop(at + 1U) | std::views::transform([&](const population_element& other) { return gap(held[at], other); }));
         };
-        const auto nearest = [&](std::size_t at) { return std::ranges::min(held | std::views::drop(at + 1U) | std::views::transform([&](const population_element& other) { return gap(held[at], other); })); };
         CHECK(std::ranges::min(std::views::indices(held.size() - 1U) | std::views::transform(nearest)) >= -1e-6F);
     });
 }

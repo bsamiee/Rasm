@@ -85,7 +85,8 @@ static inline auto slope_moment(const float anisotropy, const float angle) -> fl
     return (1.0F - narrowing) / (1.0F + narrowing) * bearing(2.0F * angle);
 }
 
-static inline auto dielectric_surface(const float3 color = metal_surface_properties_dielectric.base.rgb, const float roughness = metal_surface_properties_dielectric.roughness) -> metal_surface_properties {
+static inline auto dielectric_surface(const float3 color = metal_surface_properties_dielectric.base.rgb, const float roughness = metal_surface_properties_dielectric.roughness)
+    -> metal_surface_properties {
     return with<&metal_surface_properties::base, &metal_surface_properties::roughness>(metal_surface_properties_dielectric, float4(color, metal_surface_properties_dielectric.base.a), roughness);
 }
 

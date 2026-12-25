@@ -24,11 +24,8 @@ namespace graphics::denoising {
 
 enum class Guide : std::uint8_t { color, normal, diffuse_albedo, specular_albedo, depth, motion, roughness, hit_distance, strength, overlay, reactive };
 
-template <typename Value>
-using Per_guide = std::array<Value, std::to_underlying(Guide::reactive) + 1UZ>;
-
 struct Temporal_frame {
-    Per_guide<id<MTLTexture> _Nullable> textures{};
+    std::array<id<MTLTexture> _Nullable, std::to_underlying(Guide::reactive) + 1UZ> textures{};
     id<MTLTexture> _Nullable exposure{};
     simd_float4x4 world_to_view{};
     simd_float4x4 view_to_clip{};
@@ -40,17 +37,15 @@ struct Temporal_frame {
 };
 
 struct Guide_slot {
-    using Descriptor = MTLFXTemporalDenoisedScalerDescriptor*;
-    using Scaler = id<MTLFXTemporalDenoisedScalerBase>;
 
-    void (*describe)(Descriptor, MTLPixelFormat);
-    MTLTextureUsage (*usage)(Scaler);
-    void (*bind)(Scaler, id<MTLTexture> _Nullable);
+    void (*describe)(MTLFXTemporalDenoisedScalerDescriptor*, MTLPixelFormat);
+    MTLTextureUsage (*usage)(id<MTLFXTemporalDenoisedScalerBase>);
+    void (*bind)(id<MTLFXTemporalDenoisedScalerBase>, id<MTLTexture> _Nullable);
 };
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-inline constexpr Per_guide<Guide_slot> guide_slots{{
+inline constexpr std::array<Guide_slot, std::to_underlying(Guide::reactive) + 1UZ> guide_slots{{
     {.describe = [](auto made, auto format) static { made.colorTextureFormat = format; },
         .usage = [](auto held) static { return held.colorTextureUsage; },
         .bind = [](auto held, auto texture) static { held.colorTexture = texture; }},
@@ -104,7 +99,8 @@ inline constexpr Per_guide<Guide_slot> guide_slots{{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto described(const Per_guide<MTLPixelFormat>& formats, MTLSize input, id<MTLTexture> output, bool exposed = false) -> MTLFXTemporalDenoisedScalerDescriptor* {
+inline auto described(const std::array<MTLPixelFormat, std::to_underlying(Guide::reactive) + 1UZ>& formats, MTLSize input, id<MTLTexture> output, bool exposed = false)
+    -> MTLFXTemporalDenoisedScalerDescriptor* {
     MTLFXTemporalDenoisedScalerDescriptor* const made = [MTLFXTemporalDenoisedScalerDescriptor new];
     std::ranges::for_each(std::views::zip(guide_slots, formats), [&](const auto& pair) { std::get<0>(pair).describe(made, std::get<1>(pair)); });
     made.outputTextureFormat = output.pixelFormat;
@@ -116,7 +112,7 @@ inline auto described(const Per_guide<MTLPixelFormat>& formats, MTLSize input, i
     return made;
 }
 
-inline auto required_usage(id<MTLFXTemporalDenoisedScalerBase> scaler, const Per_guide<MTLPixelFormat>& formats) -> MTLTextureUsage {
+inline auto required_usage(id<MTLFXTemporalDenoisedScalerBase> scaler, const std::array<MTLPixelFormat, std::to_underlying(Guide::reactive) + 1UZ>& formats) -> MTLTextureUsage {
     return std::ranges::fold_left(std::views::zip(guide_slots, formats), MTLTextureUsageUnknown, [&](MTLTextureUsage held, const auto& pair) {
         return held | (std::get<1>(pair) != MTLPixelFormatInvalid ? std::get<0>(pair).usage(scaler) : MTLTextureUsageUnknown);
     });

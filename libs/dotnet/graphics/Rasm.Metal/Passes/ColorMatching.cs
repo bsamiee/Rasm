@@ -48,8 +48,9 @@ internal static class ColorMatching {
                 round = (uint)round, seed = match.Seed, adaptation = match.Adaptation, span = match.Span, clipping = match.Clipping,
             });
             return scope.Dispatch(record.Called("color_match_curve", 2L * 96L * 96L / 256L) with {
-                       GroupLimit = Some(new MTLSize(nint.MaxValue, 1, 1)), Block = (256, 1),
-                   }, curve, [source, reference, held]).Bind(_ => scope.Dispatch(record.Called("color_match_displaced"), next, [held, curve]));
+                GroupLimit = Some(new MTLSize(nint.MaxValue, 1, 1)),
+                Block = (256, 1),
+            }, curve, [source, reference, held]).Bind(_ => scope.Dispatch(record.Called("color_match_displaced"), next, [held, curve]));
         }
     }
 }

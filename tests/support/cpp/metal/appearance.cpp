@@ -163,7 +163,11 @@ auto persistence(const Plane& fine, const Plane& coarse) -> float {
 }
 
 auto axes(const Plane& band) -> std::array<std::complex<double>, 2> {
-    using Sums = std::pair<std::array<std::complex<double>, 2>, double>;
+    struct Sums {
+        std::array<std::complex<double>, 2> moments;
+        double energy;
+    };
+
     const std::size_t inner = band.side - 1U;
     const auto [moments, energy] = std::ranges::fold_left(std::views::indices(inner * inner), Sums{}, [&](const Sums& held, std::size_t at) {
         const std::size_t x = at % inner;
@@ -174,7 +178,7 @@ auto axes(const Plane& band) -> std::array<std::complex<double>, 2> {
         };
         const auto twice = rate * rate;
         const double power = std::norm(rate);
-        return Sums{{held.first[0] + twice, held.first[1] + (power > 0.0 ? twice * twice / power : 0.0)}, held.second + power};
+        return Sums{.moments = {held.moments[0] + twice, held.moments[1] + (power > 0.0 ? twice * twice / power : 0.0)}, .energy = held.energy + power};
     });
     return {energy > 0.0 ? moments[0] / energy : 0.0, energy > 0.0 ? moments[1] / energy : 0.0};
 }
@@ -185,7 +189,9 @@ auto transformed(std::vector<std::complex<float>> grid, std::size_t side) -> std
     };
     const auto rows = [side](std::vector<std::complex<float>> lines) {
         std::vector<std::complex<float>> next(lines.size());
-        for (std::size_t span = side / 2U, stride = 1U; span > 0U; span /= 2U, stride *= 2U) {
+        std::ranges::for_each(std::views::indices(std::bit_width(side) - 1), [&](int pass) {
+            const std::size_t span = side >> (pass + 1);
+            const std::size_t stride = 1UZ << pass;
             std::ranges::for_each(std::views::indices(span), [&](std::size_t wave) {
                 const auto turn = std::polar(1.0F, -std::numbers::pi_v<float> * static_cast<float>(wave) / static_cast<float>(span));
                 std::ranges::for_each(std::views::indices(side), [&](std::size_t line) {
@@ -198,7 +204,7 @@ auto transformed(std::vector<std::complex<float>> grid, std::size_t side) -> std
                 });
             });
             std::swap(lines, next);
-        }
+        });
         return lines;
     };
     return turned(rows(turned(rows(std::move(grid)))));
@@ -247,35 +253,36 @@ auto measured(std::span<const Window> windows) -> Appearance {
         const auto blue = bands(tone(2U), count);
         const auto gloss = bands(roughness, count);
         const auto relief = window.height.empty() ? std::vector<Plane>{} : bands(Plane{.side = window.side, .values = window.height}, count);
-        std::ranges::for_each(std::views::indices(count), [&](std::size_t at) {
+        const auto wanted = [&](std::size_t at) {
             const int scale = window.texel + 2 + static_cast<int>(at);
             const auto index = static_cast<std::size_t>(scale - finest);
-            const bool wanted = index < octaves && std::isnan(found.octave[index].lightness) && std::exp2(static_cast<float>(scale)) >= 4.0F * window.resolved;
-            const auto fill = [&] {
-                const auto tones = shape(lightness[at]);
-                const auto turned = axes(lightness[at]);
-                const auto lanes = [](std::complex<double> moment) static { return std::array{static_cast<float>(moment.real()), static_cast<float>(moment.imag())}; };
-                const auto heights = relief.empty() ? std::nullopt : std::optional{shape(relief[at])};
-                const float steepness = 2.0F * std::numbers::pi_v<float> * std::numbers::sqrt2_v<float> * std::exp2(-static_cast<float>(scale));
-                found.octave[index] = {
-                    .lightness = tones.deviation,
-                    .green = shape(green[at]).deviation,
-                    .blue = shape(blue[at]).deviation,
-                    .roughness = shape(gloss[at]).deviation,
-                    .slope = heights ? heights->deviation * steepness : unmeasured,
-                    .sparsity = tones.sparsity,
-                    .asymmetry = tones.asymmetry,
-                    .persistence = at + 1U < count ? persistence(lightness[at], lightness[at + 1U]) : unmeasured,
-                    .axis = lanes(turned[0]),
-                    .cross = lanes(turned[1]),
-                    .relief_sparsity = heights ? heights->sparsity : unmeasured,
-                    .relief_asymmetry = heights ? heights->asymmetry : unmeasured,
-                    .gloss_agreement = correlation(lightness[at], gloss[at]),
-                    .relief_agreement = heights ? correlation(lightness[at], relief[at]) : unmeasured,
-                    .repetition = lightness[at].side >= 256U ? repetition(lightness[at]) : unmeasured
-                };
+            return index < octaves && std::isnan(found.octave[index].lightness) && std::exp2(static_cast<float>(scale)) >= 4.0F * window.resolved;
+        };
+        std::ranges::for_each(std::views::indices(count) | std::views::filter(wanted), [&](std::size_t at) {
+            const int scale = window.texel + 2 + static_cast<int>(at);
+            const auto index = static_cast<std::size_t>(scale - finest);
+            const auto tones = shape(lightness[at]);
+            const auto turned = axes(lightness[at]);
+            const auto lanes = [](std::complex<double> moment) static { return std::array{static_cast<float>(moment.real()), static_cast<float>(moment.imag())}; };
+            const auto heights = relief.empty() ? std::nullopt : std::optional{shape(relief[at])};
+            const float steepness = 2.0F * std::numbers::pi_v<float> * std::numbers::sqrt2_v<float> * std::exp2(-static_cast<float>(scale));
+            found.octave[index] = {
+                .lightness = tones.deviation,
+                .green = shape(green[at]).deviation,
+                .blue = shape(blue[at]).deviation,
+                .roughness = shape(gloss[at]).deviation,
+                .slope = heights ? heights->deviation * steepness : unmeasured,
+                .sparsity = tones.sparsity,
+                .asymmetry = tones.asymmetry,
+                .persistence = at + 1U < count ? persistence(lightness[at], lightness[at + 1U]) : unmeasured,
+                .axis = lanes(turned[0]),
+                .cross = lanes(turned[1]),
+                .relief_sparsity = heights ? heights->sparsity : unmeasured,
+                .relief_asymmetry = heights ? heights->asymmetry : unmeasured,
+                .gloss_agreement = correlation(lightness[at], gloss[at]),
+                .relief_agreement = heights ? correlation(lightness[at], relief[at]) : unmeasured,
+                .repetition = lightness[at].side >= 256U ? repetition(lightness[at]) : unmeasured
             };
-            wanted ? fill() : void();
         });
         const float extent = std::exp2(static_cast<float>(window.texel)) * static_cast<float>(window.side);
         const bool widest = &window == &windows.back();
@@ -307,7 +314,7 @@ auto trusted(const Appearance& look, const Appearance* shine) -> Appearance {
     return found;
 }
 
-auto differences(const Appearance& reference, const Appearance& made) -> Differences {
+auto differences(const Appearance& reference, const Appearance& made) -> std::array<float, 11> {
     const auto both = std::views::zip(reference.octave, made.octave);
     const auto over = [&](std::invocable<const Octave&, const Octave&, Weighted> auto part) {
         return std::ranges::fold_left(both, Weighted{}, [&](Weighted held, const auto& pair) { return part(std::get<0>(pair), std::get<1>(pair), held); }).mean();
@@ -361,7 +368,7 @@ auto differences(const Appearance& reference, const Appearance& made) -> Differe
     };
 }
 
-auto distance(const Differences& found) -> float {
+auto distance(const std::array<float, 11>& found) -> float {
     return std::ranges::fold_left(found, Weighted{}, [](Weighted held, float value) static { return held.with(value, 1.0F); }).mean();
 }
 

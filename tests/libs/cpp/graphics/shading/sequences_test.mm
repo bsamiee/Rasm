@@ -35,7 +35,8 @@ TEST_CASE_METHOD(shading::Probes, "Every aligned block of pixels fills each equa
     std::ranges::for_each(std::views::indices(std::bit_width(points)), [&](int split) {
         const auto columns = 1U << unsigned(split);
         const auto rows = points / columns;
-        const auto cells = drawn | std::views::transform([=](const std::array<float, 2>& at) { return std::pair{std::uint32_t(at[0] * float(columns)), std::uint32_t(at[1] * float(rows))}; })
+        const auto cells = drawn
+                           | std::views::transform([=](const std::array<float, 2>& at) { return std::pair{std::uint32_t(at[0] * float(columns)), std::uint32_t(at[1] * float(rows))}; })
                            | std::ranges::to<std::set>();
         CAPTURE(frame, key, corner, columns, rows);
         CHECK(cells.size() == points);
