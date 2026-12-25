@@ -2,7 +2,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createContext, runInContext, runInNewContext } from 'node:vm';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { ServerConfig } from '@rasm/mcp/server-config';
+import { McpConfig } from '@rasm/mcp/config';
 import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { uxpVite } from '@rasm/uxp/vite.node';
@@ -53,7 +53,7 @@ const buildPlugin = Effect.fnUntraced(function* (manifest: object, main: string,
     const out = path.join(folder, 'out');
     yield* Effect.tryPromise({
         try: () =>
-            build(mergeConfig(uxpVite({ encodings: options?.encodings, link: UndefinedOr.map(link, () => ServerConfig.serverUrl(pathToFileURL(config), LINK.server)), watch: Array.fromNullishOr(link).map(() => pathToFileURL(config)) }), { configFile: false, root: folder, logLevel: 'silent', build: { outDir: out } })),
+            build(mergeConfig(uxpVite({ encodings: options?.encodings, link: UndefinedOr.map(link, () => McpConfig.serverUrl(pathToFileURL(config), LINK.server)), watch: Array.fromNullishOr(link).map(() => pathToFileURL(config)) }), { configFile: false, root: folder, logLevel: 'silent', build: { outDir: out } })),
         catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)),
     });
     return { out, text: yield* fs.readFileString(path.join(out, UxpManifest.file)) };

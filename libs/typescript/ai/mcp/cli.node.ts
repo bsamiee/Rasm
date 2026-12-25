@@ -37,8 +37,8 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
         address,
         descriptors = [],
         gracefulShutdownTimeout,
-        provider = ConfigProvider.fromEnv(),
-        ending,
+        configProvider = ConfigProvider.fromEnv(),
+        ended,
         telemetry = NodeTelemetry.layer,
         protocols = Server.protocols,
         extensions,
@@ -53,8 +53,8 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
             readonly address?: Host.HostPort | undefined;
             readonly descriptors?: readonly number[] | undefined;
             readonly gracefulShutdownTimeout?: Duration.Input | undefined;
-            readonly provider?: ConfigProvider.ConfigProvider | undefined;
-            readonly ending?: Effect.Effect<void, E2, R2> | undefined;
+            readonly configProvider?: ConfigProvider.ConfigProvider | undefined;
+            readonly ended?: Effect.Effect<void, E2, R2> | undefined;
             readonly telemetry?: ((...options: Parameters<typeof NodeTelemetry.layer>) => Layer.Layer<never, never, R3>) | undefined;
         }) => {
         const name = Array.lastNonEmpty(String.split(identifier, '.'));
@@ -137,8 +137,8 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                     registrations: registrations.pipe(Layer.provide(Layer.succeed(Cli)({ identifier, ...paths })), Layer.updateService(ChildProcessSpawner.ChildProcessSpawner, extendEnvironment(environment))),
                 };
                 return yield* Option.match(listen, {
-                    onNone: () => serveStdio(Server.layer(options), { protocols, extensions, cacheHints, onStdinEnd, maxBufferSize }, ending),
-                    onSome: (hostPort) => serveHttp(Server.layerHttp({ ...options, protocols, extensions, cacheHints, hosts, address: hostPort, path: '/' }), { address: hostPort, descriptors, gracefulShutdownTimeout, ending }),
+                    onNone: () => serveStdio(Server.layer(options), { protocols, extensions, cacheHints, onStdinEnd, maxBufferSize }, ended),
+                    onSome: (hostPort) => serveHttp(Server.layerHttp({ ...options, protocols, extensions, cacheHints, hosts, address: hostPort, path: '/' }), { address: hostPort, descriptors, gracefulShutdownTimeout, ending: ended }),
                 });
             },
             Effect.scoped,
@@ -179,7 +179,7 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                             : CliOutput.defaultPresenter.present(event),
                 }),
             ),
-        ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, main.configProvider({ name, preferences: [provider] })));
+        ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, main.configProvider({ name, preferences: [configProvider] })));
     };
 }
 

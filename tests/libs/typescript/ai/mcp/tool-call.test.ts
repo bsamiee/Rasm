@@ -71,13 +71,13 @@ describe('results', () => {
     it.live(
         'mirrors the structured result including its issued handle on first call and omits handle on subsequent calls',
         Effect.fnUntraced(function* () {
-            const { called, probe } = yield* SampleServer.open(McpProtocol.v2026_07_28);
-            const result = yield* called('test_structured');
+            const { callTool, probe } = yield* SampleServer.open(McpProtocol.v2026_07_28);
+            const result = yield* callTool('test_structured');
             const structured = yield* Schema.decodeUnknownEffect(Weather)(result.structuredContent);
             const mirror = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Weather))(SampleServer.lines(result)[0]);
             assert.deepStrictEqual(mirror, structured);
             assert.deepStrictEqual([result.isError, result.content.length, Struct.omit(structured, ['handle'])], [false, 1, { temperature: 22.5, conditions: 'Partly cloudy' }]);
-            const next = yield* called('test_structured', { handle: structured.handle });
+            const next = yield* callTool('test_structured', { handle: structured.handle });
             assert.deepStrictEqual([next.isError, next.structuredContent, SampleServer.lines(next), yield* Ref.get(probe.calls)], [false, { temperature: 22.5, conditions: 'Partly cloudy' }, ['{"temperature":22.5,"conditions":"Partly cloudy"}'], ['test_structured', 'test_structured']]);
         }),
     );
@@ -87,8 +87,8 @@ describe('tool calls through the server', () => {
     it.live(
         'answers a handle it never issued with an error result and never runs the tool',
         Effect.fnUntraced(function* () {
-            const { probe, called } = yield* SampleServer.open(McpProtocol.v2026_07_28);
-            const refused = yield* called('test_value', { value: 'kept', handle: 'no-such-handle' });
+            const { probe, callTool } = yield* SampleServer.open(McpProtocol.v2026_07_28);
+            const refused = yield* callTool('test_value', { value: 'kept', handle: 'no-such-handle' });
             assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(probe.calls)], [true, ['handle no-such-handle: not issued here, omit handle for a new one'], []]);
         }),
     );
@@ -98,7 +98,7 @@ describe('tool calls through the server', () => {
         Effect.fnUntraced(function* () {
             const { client, probe } = yield* SampleServer.connect();
             const started = yield* client.callTool({ name: 'test_value', arguments: { value: 'first' } });
-            const handle = yield* Effect.fromOption(SampleServer.issued(SampleServer.lines(started)[0]));
+            const handle = yield* Effect.fromOption(SampleServer.readHandle(SampleServer.lines(started)[0]));
             assert.isFalse(started.isError);
             yield* TestClock.adjust('59 seconds');
             const resumed = yield* client.callTool({ name: 'test_value', arguments: { value: 'second', handle } });
@@ -109,17 +109,17 @@ describe('tool calls through the server', () => {
             yield* TestClock.adjust('1 minute');
             const expired = yield* client.callTool({ name: 'test_value', arguments: { value: 'expired', handle } });
             const [reissued, value] = SampleServer.lines(expired);
-            assert.deepStrictEqual([expired.isError, SampleServer.issued(reissued), value, yield* Ref.get(probe.calls)], [false, Option.some(handle), 'expired', ['test_value', 'test_value', 'test_value', 'test_value']]);
+            assert.deepStrictEqual([expired.isError, SampleServer.readHandle(reissued), value, yield* Ref.get(probe.calls)], [false, Option.some(handle), 'expired', ['test_value', 'test_value', 'test_value', 'test_value']]);
         }),
     );
 
     it.live(
         'answers a key its strict tool does not take with an error result naming the key, and never runs the tool',
         Effect.fnUntraced(function* () {
-            const { probe, called } = yield* SampleServer.open(McpProtocol.v2026_07_28);
-            const started = yield* called('test_simple_text');
-            const handle = yield* Effect.fromOption(SampleServer.issued(SampleServer.lines(started)[0]));
-            const refused = yield* called('test_value', { handle, value: 'kept', valu: 'kept' });
+            const { probe, callTool } = yield* SampleServer.open(McpProtocol.v2026_07_28);
+            const started = yield* callTool('test_simple_text');
+            const handle = yield* Effect.fromOption(SampleServer.readHandle(SampleServer.lines(started)[0]));
+            const refused = yield* callTool('test_value', { handle, value: 'kept', valu: 'kept' });
             assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(probe.calls)], [true, ['Expected no excess property', '  at ["valu"]'], ['test_simple_text']]);
         }),
     );
@@ -131,7 +131,7 @@ describe('tool calls through the server', () => {
             const { client } = yield* SampleServer.connect(Server.toolkit(Choice).pipe(Layer.provide(Choice.toLayer({ choice: () => Ref.update(calls, Number.increment).pipe(Effect.as('chosen')) }))));
             const accepted = yield* client.callTool({ name: 'choice', arguments: { item: { label: 'chosen', count: 7 } } });
             const [leading, body] = SampleServer.lines(accepted);
-            const handle = yield* Effect.fromOption(SampleServer.issued(leading));
+            const handle = yield* Effect.fromOption(SampleServer.readHandle(leading));
             assert.deepStrictEqual([accepted.isError, body, yield* Ref.get(calls)], [false, 'chosen', 1]);
             const refused = yield* client.callTool({ name: 'choice', arguments: { handle, item: { label: 'chosen', count: 'many' } } });
             assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(calls)], [true, ['Expected number', '  at ["item"]["count"]'], 1]);
@@ -179,7 +179,7 @@ describe('tool calls through the server', () => {
             const answered = yield* client.callTool({ name: 'raw', arguments: { query: 'lines', depth: 2 } });
             const [line, text] = SampleServer.lines(answered);
             assert.deepStrictEqual([answered.isError, text, yield* Ref.get(given)], [false, 'answered', { query: 'lines', depth: 2 }]);
-            yield* client.callTool({ name: 'raw', arguments: { query: 'kept', handle: yield* Effect.fromOption(SampleServer.issued(line)) } });
+            yield* client.callTool({ name: 'raw', arguments: { query: 'kept', handle: yield* Effect.fromOption(SampleServer.readHandle(line)) } });
             assert.deepStrictEqual(yield* Ref.get(given), { query: 'kept' });
         }),
     );
@@ -199,11 +199,11 @@ describe('client input of a stateless client', () => {
     it.live(
         'seals the state of an input request so the client cannot read it, opens it on the retry of the same tool, and names on the retry the handle the first call started',
         Effect.fnUntraced(function* () {
-            const { tool, called } = yield* SampleServer.open(McpProtocol.v2026_07_28);
+            const { tool, callTool } = yield* SampleServer.open(McpProtocol.v2026_07_28);
             const asked = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
-            const answered = yield* called('test_input', {}, { requestState: asked.result.requestState });
+            const answered = yield* callTool('test_input', {}, { requestState: asked.result.requestState });
             const [line, body] = SampleServer.lines(answered);
-            const resumed = yield* called('test_value', { value: 'kept', handle: yield* Effect.fromOption(SampleServer.issued(line)) });
+            const resumed = yield* callTool('test_value', { value: 'kept', handle: yield* Effect.fromOption(SampleServer.readHandle(line)) });
             assert.deepStrictEqual(
                 [asked.result.requestState.split('.').some((part) => new TextDecoder().decode(Uint8Array.fromBase64(part, { alphabet: 'base64url' })).includes(SampleServer.STATE)), answered.isError, body, resumed.isError, SampleServer.lines(resumed)],
                 [false, false, SampleServer.STATE, false, ['kept']],
@@ -214,9 +214,9 @@ describe('client input of a stateless client', () => {
     it.live(
         'answers a request state sealed for another tool with an error result naming the refusal, without running the tool',
         Effect.fnUntraced(function* () {
-            const { probe, tool, called } = yield* SampleServer.open(McpProtocol.v2026_07_28);
+            const { probe, tool, callTool } = yield* SampleServer.open(McpProtocol.v2026_07_28);
             const asked = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
-            const refused = yield* called('test_value', { value: 'replayed' }, { requestState: asked.result.requestState });
+            const refused = yield* callTool('test_value', { value: 'replayed' }, { requestState: asked.result.requestState });
             assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(probe.calls)], [true, ['requestState: not issued for this tool here, call again without it'], ['test_input']]);
         }),
     );

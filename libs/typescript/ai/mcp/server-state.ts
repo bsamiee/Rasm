@@ -75,7 +75,7 @@ const openServerState = Effect.fnUntraced(function* ({
     const write = Effect.fnUntraced(
         function* (id: string, state: HandleState) {
             const values = yield* Effect.all(Record.map(yield* Ref.get(persisted), Function.apply(state.values)));
-            yield* records.set(id, { ...Struct.pick(state, ['dropped', 'notices', 'calls', 'used']), state: { ...state.pending, ...values }, running: state.running.map(Struct.pick(['call', 'tool'])) });
+            yield* records.set(id, { ...Struct.pick(state, ['dropped', 'notices', 'calls', 'used']), state: { ...state.undecoded, ...values }, running: state.running.map(Struct.pick(['call', 'tool'])) });
         },
         (writing, id, state) =>
             writing.pipe(
@@ -107,12 +107,12 @@ const openServerState = Effect.fnUntraced(function* ({
     yield* Effect.addFinalizer(() => Ref.set(closing, true));
     yield* Effect.forEach(
         Record.toEntries(stored),
-        ([id, { state: pending, running, ...counts }]) =>
+        ([id, { state: undecoded, running, ...counts }]) =>
             Effect.gen(function* () {
                 const { state } = yield* RcMap.get(handles, id);
                 yield* TxSubscriptionRef.set(
                     state,
-                    running.reduce<HandleState>((held, each, index) => held.finish(each, Exit.interrupt(), { sequence: last + index + 1, limit }), HandleState.empty.with({ ...counts, pending })),
+                    running.reduce<HandleState>((held, each, index) => held.finish(each, Exit.interrupt(), { sequence: last + index + 1, limit }), HandleState.empty.with({ ...counts, undecoded })),
                 );
                 yield* TxSubscriptionRef.get(state).pipe(
                     Effect.delay(counts.used + lasting - opened),

@@ -20,8 +20,8 @@ const Stored = Schema.Struct({
 class HandleState extends Data.Class<
     Pick<typeof Stored.Type, 'dropped' | 'notices' | 'calls' | 'used'> & {
         readonly values: Context.Context<never>;
-        readonly pending: Record.ReadonlyRecord<string, Schema.Json>;
-        readonly held: readonly ((state: HandleState) => HandleState)[];
+        readonly undecoded: Record.ReadonlyRecord<string, Schema.Json>;
+        readonly deferred: readonly ((state: HandleState) => HandleState)[];
         readonly blocks: readonly McpSchema.ContentBlock[];
         readonly inProgress: number;
         readonly running: readonly (typeof Running.Type & { readonly fiber: Fiber.Fiber<Outcome, Failure>; readonly ends: Stream.Stream<Schema.Json> })[];
@@ -29,12 +29,12 @@ class HandleState extends Data.Class<
 > {
     static readonly Running = Running;
     static readonly Stored = Stored;
-    static readonly empty = new HandleState({ values: Context.empty(), pending: {}, dropped: 0, held: [], notices: [], blocks: [], calls: 0, used: 0, inProgress: 0, running: [] });
-    static readonly #storedFields = ['values', 'pending', 'dropped', 'notices', 'calls', 'used', 'running'] as const;
+    static readonly empty = new HandleState({ values: Context.empty(), undecoded: {}, dropped: 0, deferred: [], notices: [], blocks: [], calls: 0, used: 0, inProgress: 0, running: [] });
+    static readonly #storedFields = ['values', 'undecoded', 'dropped', 'notices', 'calls', 'used', 'running'] as const;
 
     static readonly storesAlike = (before: HandleState, next: HandleState) => HandleState.#storedFields.every((field) => before[field] === next[field]);
 
-    with(change: Partial<Pick<HandleState, 'values' | 'pending' | 'dropped' | 'notices' | 'calls' | 'used' | 'held' | 'blocks' | 'inProgress' | 'running'>>) {
+    with(change: Partial<Pick<HandleState, 'values' | 'undecoded' | 'dropped' | 'notices' | 'calls' | 'used' | 'deferred' | 'blocks' | 'inProgress' | 'running'>>) {
         return new HandleState({ ...this, ...change });
     }
 
@@ -50,7 +50,7 @@ class HandleState extends Data.Class<
     }
 
     settle(): HandleState {
-        return this.held.reduce<HandleState>((next, step) => step(next), this.with({ held: [] }));
+        return this.deferred.reduce<HandleState>((next, step) => step(next), this.with({ deferred: [] }));
     }
 
     without(ended: number): HandleState {

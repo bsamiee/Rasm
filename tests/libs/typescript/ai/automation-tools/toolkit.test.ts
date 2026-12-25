@@ -123,7 +123,7 @@ it.effect('returns from a script still running once its application exits, namin
         const stalled = yield* Effect.forkChild(call('execute_script', { code: 'loop()' }));
         yield* Deferred.await(entered);
         yield* list([]);
-        assert.deepStrictEqual((yield* Fiber.join(stalled)).value['early'], { call: 2, tool: 'execute_script', ended: { application: 'Sketchbook' } });
+        assert.deepStrictEqual((yield* Fiber.join(stalled)).value['early'], { call: 2, tool: 'execute_script', reason: { application: 'Sketchbook' } });
     }),
 );
 

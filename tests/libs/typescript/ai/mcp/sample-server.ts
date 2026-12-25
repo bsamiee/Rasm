@@ -27,7 +27,7 @@ const INSTRUCTIONS = { stated: 'Specifiers come from results', shown: 'Simple te
 const CLIENT = { name: 'sample-client', version: '1.0.0' } as const;
 const SETTLED = Duration.seconds(20);
 const SETTINGS = { retention: Duration.minutes(1), notices: 64, answerWithin: Duration.minutes(1) } as const;
-const ROUTED: Record.ReadonlyRecord<string, string> = { [McpSchema.ReadResource._tag]: 'uri', [McpSchema.CallTool._tag]: 'name', [McpSchema.GetPrompt._tag]: 'name' };
+const NAMED_BY: Record.ReadonlyRecord<string, string> = { [McpSchema.ReadResource._tag]: 'uri', [McpSchema.CallTool._tag]: 'name', [McpSchema.GetPrompt._tag]: 'name' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,7 +39,7 @@ const Templated = Schema.Struct({ id: Schema.String, templateTest: Schema.Litera
 const Valued = Schema.Struct({ value: Schema.String });
 const { contentType } = HttpApiSchema.getResponseEncodingSchema(Json);
 const Issued = Schema.fromJsonString(Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)) }));
-const Served = Toolkit.make(
+const SampleTools = Toolkit.make(
     Tool.make('test_simple_text', { description: 'Returns simple text', success: Schema.String }).annotate(Tool.Readonly, true).annotate(Annotations.Instructions, [INSTRUCTIONS.shown]),
     Tool.make('test_value', { description: 'Returns the value it is given', parameters: Valued, success: Schema.String }).annotate(Tool.Readonly, true).annotate(Annotations.Instructions, [INSTRUCTIONS.shown]),
     Tool.make('test_image_content', { description: 'Returns an image' }).annotate(Tool.Readonly, true),
@@ -83,7 +83,7 @@ const messages = (response: Response) =>
         ),
     );
 
-const awaited = <A, E, R>(effect: Effect.Effect<A, E, R>, absent: string) => Effect.timeoutOrElse(effect, { duration: SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(undefined, `${absent} after ${Duration.format(SETTLED)}`)) });
+const withDeadline = <A, E, R>(effect: Effect.Effect<A, E, R>, absent: string) => Effect.timeoutOrElse(effect, { duration: SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(undefined, `${absent} after ${Duration.format(SETTLED)}`)) });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -94,11 +94,11 @@ const registrationsOf = ({ calls, watched, versions }: Probe['Service']) => {
     const added = (name: string, blocks: readonly McpSchema.ContentBlock[]) =>
         called(
             name,
-            ToolCall.use(({ add }) => Effect.forEach(blocks, add, { discard: true })),
+            ToolCall.use(({ addContent }) => Effect.forEach(blocks, addContent, { discard: true })),
         );
-    const tools = Server.toolkit(Served).pipe(
+    const tools = Server.toolkit(SampleTools).pipe(
         Layer.provide(
-            Served.toLayer({
+            SampleTools.toLayer({
                 test_simple_text: () => called('test_simple_text', Effect.succeed(TEXT)),
                 test_value: ({ value }) => called('test_value', Effect.succeed(value)),
                 test_image_content: () => added('test_image_content', [image]),
@@ -144,27 +144,27 @@ const SampleServer = {
     INSTRUCTIONS,
     STATE,
     TEXT,
-    awaited,
+    withDeadline,
     listen: Effect.gen(function* () {
         const served = HttpRouter.serve(Server.layerHttp({ ...MANIFEST, ...SETTINGS, path: '/', registrations: registrationsOf(yield* Probe.make) }), { disableListenLog: true, disableLogger: true });
         const listening = yield* served.pipe(Layer.provideMerge(layerServer(createServer, { host: '127.0.0.1', port: 0 })), Layer.provide([HttpServer.layerServices, platform]), Layer.build);
         return new URL(HttpServer.formatAddress(Context.get(listening, HttpServer.HttpServer).address));
     }),
-    supervised: Effect.fnUntraced(function* <E, R>(run: (settle: Effect.Effect<void>) => Effect.Effect<void, E, R>) {
+    withSupervisor: Effect.fnUntraced(function* <E, R>(run: (settle: Effect.Effect<void>) => Effect.Effect<void, E, R>) {
         const diagnostics = yield* FiberDiagnostics.make();
         yield* run(FiberDiagnostics.settle(diagnostics)).pipe(Effect.scoped, Effect.withSupervisor(diagnostics));
         assert.deepStrictEqual(yield* FiberDiagnostics.snapshot(diagnostics), []);
     }),
-    issued: (line: string | undefined) => Schema.decodeUnknownOption(Issued)(line).pipe(Option.map(Struct.get('handle'))),
+    readHandle: (line: string | undefined) => Schema.decodeUnknownOption(Issued)(line).pipe(Option.map(Struct.get('handle'))),
     lines: ({ content }: { readonly content: readonly unknown[] }) => Array.flatMap(content, (block) => Option.match(readLine(block), { onNone: Array.empty, onSome: ({ text }) => text.split('\n') })),
     names: (client: McpTest.Client) => Effect.map(client.listTools(), ({ tools }) => Array.map(tools, Struct.get('name'))),
-    relisted: <A, E>(client: McpTest.Client, read: Effect.Effect<A, E>, done: Predicate.Predicate<A>) =>
+    awaitListing: <A, E>(client: McpTest.Client, read: Effect.Effect<A, E>, done: Predicate.Predicate<A>) =>
         Stream.concat(Stream.succeed('initial'), Stream.fromQueue(client.notifications).pipe(Stream.map(Struct.get('method')), Stream.filter(String.endsWith('/list_changed')))).pipe(
             Stream.mapEffect(() => read),
             Stream.filter(done),
             Stream.runHead,
             Effect.flatMap(Effect.fromOption),
-            (listing) => awaited(listing, 'no list change brings the awaited list'),
+            (listing) => withDeadline(listing, 'no list change brings the awaited list'),
         ),
     connect: Effect.fnUntraced(function* <E = never, R = never>(
         beside: Layer.Layer<never, E, R> = Layer.empty,
@@ -205,7 +205,7 @@ const SampleServer = {
                               headers: {
                                   'MCP-Protocol-Version': protocol.protocolVersion,
                                   'Mcp-Method': method,
-                                  ...Record.get(ROUTED, method).pipe(
+                                  ...Record.get(NAMED_BY, method).pipe(
                                       Option.flatMap((key) => Record.get(params, key)),
                                       Option.filter(Predicate.isString),
                                       Option.map((target) => ({ 'Mcp-Name': target })),
@@ -219,7 +219,7 @@ const SampleServer = {
         };
         const answer = (method: string, params?: Record.ReadonlyRecord<string, unknown>, id?: string | number) => Effect.flatMap(call(method, params, id), (all) => Effect.fromNullishOr(all.at(-1)));
         const tool = (name: string, given: Record.ReadonlyRecord<string, unknown> = {}, extra: Record.ReadonlyRecord<string, unknown> = {}) => answer(McpSchema.CallTool._tag, { name, arguments: given, ...extra });
-        return { probe, post, messages, initialize, call, answer, tool, called: (name: string, given?: Record.ReadonlyRecord<string, unknown>, extra?: Record.ReadonlyRecord<string, unknown>) => tool(name, given, extra).pipe(Effect.flatMap(decodeCall), Effect.map(Struct.get('result'))) };
+        return { probe, post, messages, initialize, call, answer, tool, callTool: (name: string, given?: Record.ReadonlyRecord<string, unknown>, extra?: Record.ReadonlyRecord<string, unknown>) => tool(name, given, extra).pipe(Effect.flatMap(decodeCall), Effect.map(Struct.get('result'))) };
     }),
 } as const;
 

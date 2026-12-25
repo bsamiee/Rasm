@@ -17,7 +17,7 @@
         "./handle": "./handle.ts",
         "./peer-tools": "./peer-tools.ts",
         "./server": "./server.ts",
-        "./server-config": "./server-config.ts",
+        "./config": "./config.ts",
         "./tool-call": "./tool-call.ts",
         "./upstream": "./upstream.ts",
         "./package.json": "./package.json"

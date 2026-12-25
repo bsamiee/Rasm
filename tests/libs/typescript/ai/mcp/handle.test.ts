@@ -16,7 +16,7 @@ const RETENTION = 10;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Call = Schema.Struct({ call: Schema.Int, tool: Schema.String });
-const Early = Schema.fromJsonString(Schema.Struct({ early: Schema.Struct({ ...Call.fields, ended: Schema.Json }), pending: Schema.Array(Call).pipe(Schema.optionalKey) }));
+const Early = Schema.fromJsonString(Schema.Struct({ early: Schema.Struct({ ...Call.fields, reason: Schema.Json }), running: Schema.Array(Call).pipe(Schema.optionalKey) }));
 const Finished = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.Struct({ finished: Schema.Struct({ ...Call.fields, isError: Schema.optionalKey(Schema.Boolean), text: Schema.Array(Schema.String).pipe(Schema.optionalKey), interrupted: Schema.optionalKey(Schema.Boolean) }) })) }));
 const Count = Context.Reference<number>('test/mcp/count', { defaultValue: () => 0 });
 const Label = Context.Reference<string>(Count.key, { defaultValue: () => 'none' });
@@ -70,7 +70,7 @@ describe('persistent handles', () => {
                     const { client } = yield* reopened;
                     const count = yield* client.callTool({ name: 'set_count', arguments: { count: 17 } });
                     const [line, value] = SampleServer.lines(count);
-                    const handle = yield* Effect.fromOption(SampleServer.issued(line));
+                    const handle = yield* Effect.fromOption(SampleServer.readHandle(line));
                     const asked = yield* Effect.flip(client.callTool({ name: 'ask_input', arguments: { handle } }));
                     const sealed = yield* Option.liftPredicate(asked, Schema.is(McpSchema.InputRequired)).pipe(Option.flatMapNullishOr(Struct.get('requestState')), Effect.fromOption);
                     assert.deepStrictEqual([count.isError, value], [false, '17']);
@@ -92,11 +92,11 @@ describe('persistent handles', () => {
             const handle = yield* Effect.scoped(
                 Effect.gen(function* () {
                     const { client } = yield* SampleServer.connect(job.registrations, { store });
-                    const started = yield* Effect.fromOption(SampleServer.issued(SampleServer.lines(yield* client.callTool({ name: 'set_count', arguments: { count: 41 } }))[0]));
+                    const started = yield* Effect.fromOption(SampleServer.readHandle(SampleServer.lines(yield* client.callTool({ name: 'set_count', arguments: { count: 41 } }))[0]));
                     const detached = yield* Effect.forkChild(client.callTool({ name: 'work', arguments: { handle: started } }));
                     yield* job.started.pipe(Deferred.await, Effect.raceFirst(Fiber.join(detached)));
                     yield* Queue.offer(job.ended, 'shutdown pending');
-                    assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(Early)(SampleServer.lines(yield* Fiber.join(detached))[0]), { early: { call: 2, tool: 'work', ended: 'shutdown pending' } });
+                    assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(Early)(SampleServer.lines(yield* Fiber.join(detached))[0]), { early: { call: 2, tool: 'work', reason: 'shutdown pending' } });
                     return started;
                 }),
             );
@@ -109,7 +109,7 @@ describe('persistent handles', () => {
     );
 
     it.effect.prop('keeps a value for its retention after the last call, whatever restarts between, and ends the handle then without a call', { steps: Arbitrary.array(Arbitrary.schema(Step), { maxLength: 10 }) }, ({ steps }) =>
-        SampleServer.supervised(
+        SampleServer.withSupervisor(
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const [scope, memory] = yield* Effect.all([Effect.scope, Layer.build(KeyValueStore.layerMemory)]);
                 const open = Effect.fnUntraced(function* (endedBefore?: DateTime.DateTime) {
@@ -118,7 +118,7 @@ describe('persistent handles', () => {
                     return { ...session, close: Scope.close(own, Exit.void) };
                 });
                 const first = yield* open();
-                const handle = yield* Effect.fromOption(SampleServer.issued(SampleServer.lines(yield* first.client.callTool({ name: 'get_count', arguments: {} }))[0]));
+                const handle = yield* Effect.fromOption(SampleServer.readHandle(SampleServer.lines(yield* first.client.callTool({ name: 'get_count', arguments: {} }))[0]));
                 yield* Effect.reduce(
                     steps,
                     () => ({ session: first, count: 0, left: RETENTION }),
@@ -150,7 +150,7 @@ describe('persistent handles', () => {
         { condition: 'ends after it', waited: 0 },
         { condition: 'drops its own idle copy after it ended', waited: 9 },
     ])('keeps what a server changed last where another one over the same store $condition', ({ waited }) =>
-        SampleServer.supervised(
+        SampleServer.withSupervisor(
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const [scope, memory] = yield* Effect.all([Effect.scope, Layer.build(KeyValueStore.layerMemory)]);
                 const open = Effect.fnUntraced(function* () {
@@ -160,7 +160,7 @@ describe('persistent handles', () => {
                 });
                 const first = yield* open();
                 const [line] = yield* first.ask('set_count', { count: 1 });
-                const handle = yield* Effect.fromOption(SampleServer.issued(line));
+                const handle = yield* Effect.fromOption(SampleServer.readHandle(line));
                 const second = yield* open();
                 assert.deepStrictEqual(yield* second.counts, Option.some([1]));
                 yield* TestClock.adjust(Duration.seconds(2));
@@ -191,8 +191,8 @@ describe('persistent handles', () => {
                     const { client } = yield* SampleServer.connect((yield* jobs()).registrations, { store: stalled });
                     yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined).pipe(Effect.delay('50 millis'), Effect.forkDetach, Effect.asVoid));
                     const [line] = SampleServer.lines(yield* client.callTool({ name: 'set_count', arguments: { count: 1 } }));
-                    const issued = yield* Effect.fromOption(SampleServer.issued(line));
-                    yield* SampleServer.awaited(Deferred.await(started), 'the first call is not written');
+                    const issued = yield* Effect.fromOption(SampleServer.readHandle(line));
+                    yield* SampleServer.withDeadline(Deferred.await(started), 'the first call is not written');
                     yield* client.callTool({ name: 'set_count', arguments: { count: 2, handle: issued } });
                     return issued;
                 }),
@@ -211,7 +211,7 @@ describe('persistent handles', () => {
                 Effect.gen(function* () {
                     const { client } = yield* SampleServer.connect(writer, { store });
                     const [line] = SampleServer.lines(yield* client.callTool({ name: 'set_label', arguments: { value: 'not-an-integer' } }));
-                    return yield* Effect.fromOption(SampleServer.issued(line));
+                    return yield* Effect.fromOption(SampleServer.readHandle(line));
                 }),
             );
             const { client } = yield* SampleServer.connect((yield* jobs()).registrations, { store });
@@ -226,7 +226,7 @@ describe('persistent handles', () => {
         Effect.fnUntraced(function* () {
             const { client } = yield* SampleServer.connect((yield* jobs()).registrations);
             const [line, id] = SampleServer.lines(yield* client.callTool({ name: 'get_id', arguments: {} }));
-            assert.deepStrictEqual(SampleServer.issued(line), Option.fromUndefinedOr(id));
+            assert.deepStrictEqual(SampleServer.readHandle(line), Option.fromUndefinedOr(id));
         }),
     );
 });

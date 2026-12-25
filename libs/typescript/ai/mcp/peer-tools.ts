@@ -23,7 +23,7 @@ class PeerTools extends RpcGroup.make(McpSchema.ListTools, McpSchema.CallTool.se
                         const outcome = yield* registration.handle(given).pipe(
                             Effect.updateContext((request: Context.Context<McpSchema.McpRequestContext>) => Context.merge(registration.services ?? Context.empty(), request)),
                             Effect.provideService(McpSchema.McpRequestContext, McpSchema.McpRequestContext.of({ ...context, requestMetadata: _meta })),
-                            Effect.provideService(ToolCall, { ...ToolCall.defaultValue(), add: (block) => Ref.update(blocks, Array.append(block)) }),
+                            Effect.provideService(ToolCall, { ...ToolCall.defaultValue(), addContent: (block) => Ref.update(blocks, Array.append(block)) }),
                             Effect.filterOrFail(isCallToolResult, () => McpSchema.InternalError.make({ message: `${name}: client input unsupported over peer RPC` })),
                         );
                         return McpSchema.CallToolResult.make(Struct.evolve(outcome, { content: Array.appendAll(yield* Ref.get(blocks)) }));

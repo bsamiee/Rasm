@@ -27,7 +27,7 @@ const { source: Source } = Capture.fields;
 
 const windowSource = (number: number): Capture['source'] => Source.cases.windows.make({ numbers: [number] });
 const isElementTarget = Predicate.or(Predicate.isNumber, Predicate.isString);
-const addImage = (data: Uint8Array) => ToolCall.use(({ add }) => add(McpSchema.ImageContent.make({ data, mimeType: 'image/png' })));
+const addImage = (data: Uint8Array) => ToolCall.use(({ addContent }) => addContent(McpSchema.ImageContent.make({ data, mimeType: 'image/png' })));
 const reportElapsed = (duration: Duration.Duration) => {
     const total = Duration.toSeconds(duration);
     return Stream.tick('1 second').pipe(

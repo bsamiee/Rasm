@@ -17,7 +17,7 @@ const Notice = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schem
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const linked = Effect.fnUntraced(function* ({
+const connectPeer = Effect.fnUntraced(function* ({
     silent = [],
     route,
 }: { readonly silent?: readonly Stream.Stream<readonly Upstream<string>[]>[]; readonly route?: (offers: Array.NonEmptyReadonlyArray<Upstream<string>>, given: Readonly<Record<string, unknown>>) => Effect.Effect<Upstream<string>, McpSchema.InvalidParams> } = {}) {
@@ -32,9 +32,9 @@ const linked = Effect.fnUntraced(function* ({
                             Plugin.toLayer({
                                 unique: Effect.fnUntraced(function* () {
                                     yield* Ref.update(calls, Array.append(answer));
-                                    const { add } = yield* ToolCall;
-                                    yield* add(McpSchema.TextContent.make({ text: 'first block' }));
-                                    yield* add(McpSchema.TextContent.make({ text: 'second block' }));
+                                    const { addContent } = yield* ToolCall;
+                                    yield* addContent(McpSchema.TextContent.make({ text: 'first block' }));
+                                    yield* addContent(McpSchema.TextContent.make({ text: 'second block' }));
                                     return answer;
                                 }),
                                 ask_peer: () => Effect.fail(McpSchema.InputRequired.make({ requestState: 'draft' })),
@@ -51,9 +51,9 @@ const linked = Effect.fnUntraced(function* ({
     const peers = yield* SubscriptionRef.make<readonly (typeof first)[]>([first]);
     const proxy = Upstream.layer([Upstream.peers(SubscriptionRef.changes(peers), { events: (peer) => peer.client.events() }), ...silent], { route });
     const { client } = yield* SampleServer.connect(proxy);
-    yield* SampleServer.relisted(client, SampleServer.names(client), Array.contains('unique'));
+    yield* SampleServer.awaitListing(client, SampleServer.names(client), Array.contains('unique'));
     const [line] = SampleServer.lines(yield* client.callTool({ name: 'test_simple_text', arguments: {} }));
-    return { client, handle: yield* Effect.fromOption(SampleServer.issued(line)), calls, peers, connect, events };
+    return { client, handle: yield* Effect.fromOption(SampleServer.readHandle(line)), calls, peers, connect, events };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -62,7 +62,7 @@ describe('linked plugin', () => {
     it.live(
         'answers a key the strict plugin tool does not take with the refusal the plugin words, as an error result',
         Effect.fnUntraced(function* () {
-            const { client, handle, calls } = yield* linked();
+            const { client, handle, calls } = yield* connectPeer();
             const refused = yield* client.callTool({ name: 'unique', arguments: { handle, extra: 'kept' } });
             assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(calls)], [true, ['Expected no excess property', '  at ["extra"]'], []]);
         }, Effect.scoped),
@@ -71,7 +71,7 @@ describe('linked plugin', () => {
     it.live(
         'runs the plugin tool and forwards its ordered content while another source has listed nothing yet',
         Effect.fnUntraced(function* () {
-            const { client, handle, calls } = yield* linked({ silent: [Stream.never] });
+            const { client, handle, calls } = yield* connectPeer({ silent: [Stream.never] });
             const result = yield* client.callTool({ name: 'unique', arguments: { handle } });
             assert.deepStrictEqual(
                 [result.isError, result.content, yield* Ref.get(calls)],
@@ -91,7 +91,7 @@ describe('linked plugin', () => {
     it.live(
         'refuses a request for further input across a peer-only call',
         Effect.fnUntraced(function* () {
-            const { client, handle } = yield* linked();
+            const { client, handle } = yield* connectPeer();
             const result = yield* client.callTool({ name: 'ask_peer', arguments: { handle } });
             assert.deepStrictEqual([result.isError, SampleServer.lines(result)], [true, ['ask_peer: client input unsupported over peer RPC']]);
         }),
@@ -109,9 +109,9 @@ describe('linked plugin', () => {
     );
 
     it.effect('delivers a peer event with its source and detail in the next handle response', () =>
-        SampleServer.supervised(
+        SampleServer.withSupervisor(
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-                const { client, handle, events } = yield* linked();
+                const { client, handle, events } = yield* connectPeer();
                 yield* Queue.offer(events, { name: 'sampled', target: Option.some('drawing'), detail: Option.some({ count: 4 }) });
                 yield* settle;
                 const result = yield* client.callTool({ name: 'test_value', arguments: { handle, value: 'next' } });
@@ -122,10 +122,10 @@ describe('linked plugin', () => {
     );
 
     it.effect('chooses between peers with the same tool name using the given destination', () =>
-        SampleServer.supervised(
+        SampleServer.withSupervisor(
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const options = yield* Ref.make<readonly string[]>([]);
-                const { client, handle, peers, connect, calls } = yield* linked({
+                const { client, handle, peers, connect, calls } = yield* connectPeer({
                     route: (offers, given) =>
                         Ref.set(
                             options,
@@ -153,16 +153,16 @@ describe('linked plugin', () => {
     it.live(
         'withdraws a disconnected peer tool and routes subsequent calls to the reconnected peer',
         Effect.fnUntraced(function* () {
-            const { client, handle, calls, peers, connect } = yield* linked();
+            const { client, handle, calls, peers, connect } = yield* connectPeer();
             const initial = yield* client.callTool({ name: 'unique', arguments: { handle } });
             assert.deepStrictEqual([initial.isError, SampleServer.lines(initial)], [false, ['own', 'first block', 'second block']]);
             yield* SubscriptionRef.set(peers, []);
-            yield* SampleServer.relisted(client, SampleServer.names(client), (names) => !names.includes('unique'));
+            yield* SampleServer.awaitListing(client, SampleServer.names(client), (names) => !names.includes('unique'));
             const absent = yield* Effect.flip(client.callTool({ name: 'unique', arguments: { handle } }));
             assertInstanceOf(absent, McpSchema.McpErrorBase);
             assert.strictEqual(absent.code, -32_602);
             yield* SubscriptionRef.set(peers, [yield* connect('replacement')]);
-            yield* SampleServer.relisted(client, SampleServer.names(client), Array.contains('unique'));
+            yield* SampleServer.awaitListing(client, SampleServer.names(client), Array.contains('unique'));
             const returned = yield* client.callTool({ name: 'unique', arguments: { handle } });
             assert.deepStrictEqual([returned.isError, SampleServer.lines(returned), yield* Ref.get(calls)], [false, ['replacement', 'first block', 'second block'], ['own', 'replacement']]);
         }, Effect.scoped),
