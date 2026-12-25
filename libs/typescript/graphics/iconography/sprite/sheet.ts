@@ -30,7 +30,7 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
                 const { x, y, width, height } = master.viewBox;
                 const id = `${prefix}${name}`;
                 const symbol = yield* Effect.mapError(SpriteSymbol.makeEffect({ id, viewBox: [x, y, width, height], ...(url !== undefined && { sheet: url }) }), IconographyError.from({ _tag: 'Attribute', name: 'id', value: id }, name));
-                const element = yield* Effect.try({ try: () => SymbolScope.of(master, id).element(master.inert()), catch: IconographyError.from({ _tag: 'Malformed', format: 'css' }, name) });
+                const element = yield* Effect.try({ try: () => SymbolScope.of(master, id).element(master.withoutScripts()), catch: IconographyError.from({ _tag: 'Malformed', format: 'css' }, name) });
                 return { name, symbol, element: { name: 'symbol', attributes: { ...Struct.omit(element.attributes, ['xmlns', 'x', 'y', 'width', 'height']), id, viewBox: master.viewBox.toViewBox() }, children: element.children } };
             }),
         );

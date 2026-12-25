@@ -26,7 +26,7 @@ const Codepoint = Schema.Int.check(Schema.makeFilter((point: number) => Option.e
 const iconFont = (
     glyphs: Record.ReadonlyRecord<string, Ink>,
     { family, theme, codepoints = {}, style = 'Regular' }: { readonly family: string; readonly theme: IconTheme; readonly codepoints?: Record.ReadonlyRecord<string, number>; readonly style?: string },
-): Result.Result<{ readonly bytes: Uint8Array; readonly codepoints: Record.ReadonlyRecord<string, number>; readonly palettes: IconTheme['modes'] }, IconographyError> =>
+): Result.Result<{ readonly bytes: Uint8Array; readonly codepoints: Record.ReadonlyRecord<string, number>; readonly paletteModes: IconTheme['modes'] }, IconographyError> =>
     Result.gen(function* () {
         yield* Result.mapError(decodeFamily(family), IconographyError.from({ _tag: 'Attribute', name: 'family', value: family }, 'icon font'));
         yield* Record.isEmptyReadonlyRecord(glyphs) ? Result.fail(IconographyError.of({ _tag: 'Missing', names: ['glyph'] }, family)) : Result.void;
@@ -85,7 +85,7 @@ const iconFont = (
             },
             catch: IconographyError.from({ _tag: 'Malformed', format: 'otf' }, family),
         });
-        return { bytes, palettes: modes, codepoints: Record.getSomes(Record.fromIterableWith(icons, ({ name, codepoint }) => [name, codepoint])) };
+        return { bytes, paletteModes: modes, codepoints: Record.getSomes(Record.fromIterableWith(icons, ({ name, codepoint }) => [name, codepoint])) };
     });
 
 const iconOf = (name: string, ink: Ink, point: number | undefined) =>

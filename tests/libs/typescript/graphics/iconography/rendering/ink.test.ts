@@ -55,7 +55,7 @@ describe(Ink, () => {
     });
 
     it('fills the outline of each stroke in its place', () => {
-        const filled = ICON.filled();
+        const filled = ICON.outlineStrokes();
         assert.deepStrictEqual(
             filled.layers.map(({ _tag, paint, opacity }) => ({ _tag, paint, opacity })),
             [

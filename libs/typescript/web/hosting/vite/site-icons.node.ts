@@ -34,7 +34,7 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: Adapti
             const family = yield* Effect.mapError(IconFamily.load(resolve(config.root, icon)), invalid);
             const web = yield* webIcons(family, { theme: IconTheme.of(fill), background: colors.light.background, base }).pipe(Effect.provide(Resvg.layer()), Effect.mapError(invalid));
             const published = yield* Effect.forEach(Array.fromNullishOr(manifest), (declared) =>
-                encodeManifest({ short_name: declared.name, display: 'standalone', start_url: base, theme_color: hex.light.background, background_color: hex.light.background, ...declared, icons: web.manifest }).pipe(
+                encodeManifest({ short_name: declared.name, display: 'standalone', start_url: base, theme_color: hex.light.background, background_color: hex.light.background, ...declared, icons: web.manifestIcons }).pipe(
                     Effect.map((json) => ({ name: 'manifest.webmanifest', bytes: new TextEncoder().encode(json) })),
                     Effect.flatMap((asset) =>
                         Mime.getType(asset.name).pipe(
@@ -46,7 +46,7 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: Adapti
                 ),
             );
             const links = [...web.links, ...published.map(({ name }) => ({ rel: 'manifest', href: `${base}${name}` }))];
-            const referenced = new Set([...links.map(Struct.get('href')), ...published.flatMap(() => web.manifest.map(Struct.get('src')))]);
+            const referenced = new Set([...links.map(Struct.get('href')), ...published.flatMap(() => web.manifestIcons.map(Struct.get('src')))]);
             const metas =
                 hex.light.background === hex.dark.background
                     ? [

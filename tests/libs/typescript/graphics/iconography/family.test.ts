@@ -65,7 +65,7 @@ it.layer(layer)('IconFamily', (suite) => {
             const directory = yield* fs.makeTempDirectoryScoped();
             yield* Effect.forEach(['home.svg', 'home-16.svg', 'arrow-1-24.svg', 'home-0.svg', 'home-x.svg', 'home.png', '.svg', '-16.svg'], (name) => fs.writeFileString(path.join(directory, name), svgOf(24)));
             assert.deepStrictEqual(
-                Record.map(yield* IconFamily.library(directory), ({ masters }) => new Set(masters.map(({ opticalSize }) => Option.getOrUndefined(opticalSize)))),
+                Record.map(yield* IconFamily.loadLibrary(directory), ({ masters }) => new Set(masters.map(({ opticalSize }) => Option.getOrUndefined(opticalSize)))),
                 { home: new Set([16, undefined]), 'arrow-1': new Set([24]), 'home-0': new Set([undefined]), 'home-x': new Set([undefined]) },
             );
         }),
@@ -81,9 +81,9 @@ it.layer(layer)('IconFamily', (suite) => {
             yield* fs.writeFileString(path.join(directory, 'star-16.svg'), svgOf(20));
 
             const findingsOf = Record.map(({ masters }: IconFamily) => masters.map(({ findings }) => findings));
-            assert.deepStrictEqual(findingsOf(yield* IconFamily.library(directory)), { home: [[]], star: [[Master.Finding.cases.OpticalSize.make({ expected: 16, received: 20 })], []] });
-            assert.deepStrictEqual(Record.keys(yield* IconFamily.library(directory, ['home'])), ['home']);
-            assert.deepStrictEqual((yield* Effect.flip(IconFamily.library(directory, ['home', 'ghost', 'wraith']))).reason, { _tag: 'Missing', names: ['ghost', 'wraith'] });
+            assert.deepStrictEqual(findingsOf(yield* IconFamily.loadLibrary(directory)), { home: [[]], star: [[Master.Finding.cases.OpticalSize.make({ expected: 16, received: 20 })], []] });
+            assert.deepStrictEqual(Record.keys(yield* IconFamily.loadLibrary(directory, ['home'])), ['home']);
+            assert.deepStrictEqual((yield* Effect.flip(IconFamily.loadLibrary(directory, ['home', 'ghost', 'wraith']))).reason, { _tag: 'Missing', names: ['ghost', 'wraith'] });
         }),
     );
 });

@@ -113,7 +113,7 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
 
     suite.effect.each([
         { art: 'as drawn', snap: undefined },
-        { art: 'fitted to the pixel grid', snap: { minimum: 1 } },
+        { art: 'fitted to the pixel grid', snap: { minimumStemWidth: 1 } },
     ])(
         'fades strokes that cross as one drawing over a full background, $art',
         Effect.fnUntraced(function* ({ snap }) {
@@ -145,14 +145,14 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
             const renderer = yield* Renderer;
             const icon = yield* iconOf(content);
             const parts = yield* Schema.decodeEffect(IconTheme)({ color: { light: '#112233', dark: '#ffffff' }, parts: { accent: { fill: { light: '#ff0000', dark: '#ffff00' } }, line: { stroke: '#00ff0080' }, faint: { opacity: 0.5 } } });
-            const pixelsOf = Effect.fnUntraced(function* (mode: 'light' | 'dark', snap: { readonly minimum: number } | undefined) {
+            const pixelsOf = Effect.fnUntraced(function* (mode: 'light' | 'dark', snap: { readonly minimumStemWidth: number } | undefined) {
                 const rendition = { theme: parts, mode, frame: Frame.cases.PixelGrid.make({ width: 24, ...(snap !== undefined && { snap }) }) };
                 const baked = yield* renderer.svg(icon, rendition);
                 const drawn = yield* Effect.all([renderer.bitmap(icon, rendition), renderer.bitmap(IconFamily.of(baked))]);
                 return drawn.map(({ data }) => Uint8Array.from(data).toHex());
             });
             const [light, dark] = yield* Effect.all([pixelsOf('light', undefined), pixelsOf('dark', undefined)]);
-            assert.deepStrictEqual(yield* Effect.all([pixelsOf('light', { minimum: 1 }), pixelsOf('dark', { minimum: 1 })]), [light, dark]);
+            assert.deepStrictEqual(yield* Effect.all([pixelsOf('light', { minimumStemWidth: 1 }), pixelsOf('dark', { minimumStemWidth: 1 })]), [light, dark]);
         }),
     );
 
@@ -160,7 +160,7 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
         'follows the page in the color of a part, fitted to pixels or not',
         Effect.fnUntraced(function* () {
             const parts = yield* Schema.decodeEffect(IconTheme)({ color: '#112233', parts: { accent: { fill: { light: '#ff0000', dark: '#ffff00' } } } });
-            const drawn = yield* (yield* Renderer).svg(yield* iconOf('<rect class="accent" width="24" height="24" fill="#339af0"/>'), { theme: parts, frame: Frame.cases.PixelGrid.make({ width: 24, snap: { minimum: 1 } }) });
+            const drawn = yield* (yield* Renderer).svg(yield* iconOf('<rect class="accent" width="24" height="24" fill="#339af0"/>'), { theme: parts, frame: Frame.cases.PixelGrid.make({ width: 24, snap: { minimumStemWidth: 1 } }) });
             const shape = drawn.elements().find(({ localName }) => localName === 'path');
             const style = drawn.elements().find(({ localName }) => localName === 'style');
             assert.include(style === undefined ? '' : Xml.text(style), `.${shape?.attributes['class']}{color:light-dark(rgba(255, 0, 0), rgba(255, 255, 0))}`);

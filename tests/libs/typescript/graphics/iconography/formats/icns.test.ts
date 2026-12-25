@@ -6,7 +6,7 @@ import { encode } from 'fast-png';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const chunk = (tag: string, ...payload: readonly number[]) => Uint8Array.from([...new TextEncoder().encode(tag), ...[24, 16, 8, 0].map((shift) => ((payload.length + 8) >>> shift) & 0xff), ...payload]);
+const chunk = (type: string, ...payload: readonly number[]) => Uint8Array.from([...new TextEncoder().encode(type), ...[24, 16, 8, 0].map((shift) => ((payload.length + 8) >>> shift) & 0xff), ...payload]);
 const SMALL = encode({ width: 16, height: 16, channels: 4, data: new Uint8Array(4 * 16 ** 2).fill(0xff) });
 const IMAGE = chunk('icp4', ...SMALL);
 const INFO = Uint8Array.from({ length: 264 }, (_, index) => index);
@@ -15,8 +15,8 @@ const BARE = chunk('icns', ...IMAGE, ...chunk('info', ...INFO));
 const FILE = chunk('icns', ...CONTENTS, ...IMAGE, ...chunk('info', ...INFO));
 const ICON = Icns.make({
     chunks: [
-        { tag: 'icp4', bytes: SMALL },
-        { tag: 'info', bytes: INFO },
+        { type: 'icp4', bytes: SMALL },
+        { type: 'info', bytes: INFO },
     ],
 });
 

@@ -21,7 +21,7 @@ Packages keep image sources as SVG masters in `icons/` at their package root:
 Builds derive every host form from masters into build output, and no painted or raster form is tracked:
 - `resvg` rasterizes and `usvg` writes themed SVG
 - Build theming writes each host color over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
-- `IconFamily` of `@rasm/iconography` loads a drawing with the optical sizes beside it (`IconFamily.load`) or a folder as one family per stem (`IconFamily.library`)
+- `IconFamily` of `@rasm/iconography` loads a drawing with the optical sizes beside it (`IconFamily.load`) or a folder as one family per stem (`IconFamily.loadLibrary`)
 - `IconTheme` and `Frame` style and place an icon, and `Renderer` draws it as PNG, bitmap, SVG or vector ink over `Resvg.layer`
 - Themes hold a light and a dark color per paint, `mode` draws one of them, and an SVG drawn without a mode follows the page
 - `Renderer.driver` turns any program's own drawing functions into a `Renderer`, as `resvg-napi/helpers` in a browser, which no package here builds

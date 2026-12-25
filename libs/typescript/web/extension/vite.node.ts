@@ -108,7 +108,7 @@ const INJECTIONS = {
 const decodeBrand = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ config: Schema.Struct({ brand: Schema.NonEmptyString }) })));
 const decodeSizes = Schema.decodeEffect(Schema.Array(Schema.Tuple([Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)), Schema.String])));
 
-const fitIcon = (width: number, use: 'action' | 'store'): Frame => (use === 'store' && width === STORE_ICON.width ? { _tag: 'OpticalPad', ...STORE_ICON, snap: { minimum: 1 } } : { _tag: 'Square', width, snap: { minimum: 1 } });
+const fitIcon = (width: number, use: 'action' | 'store'): Frame => (use === 'store' && width === STORE_ICON.width ? { _tag: 'OpticalPad', ...STORE_ICON, snap: { minimumStemWidth: 1 } } : { _tag: 'Square', width, snap: { minimumStemWidth: 1 } });
 
 const drawIcons = Effect.fnUntraced(function* (root: string, { icons, action }: BuildManifest, { file, theme, frame = fitIcon }: IconOptions & { readonly file: string }) {
     const [{ IconFamily }, { Renderer }, { Resvg }, { IconTheme }] = yield* Effect.promise(() => Promise.all([import('@rasm/iconography/family'), import('@rasm/iconography/rendering/renderer'), import('@rasm/iconography/rendering/resvg.node'), import('@rasm/iconography/rendering/theme')]));

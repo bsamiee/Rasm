@@ -70,8 +70,8 @@ const Resvg = Renderer.driver(
             const asDrawn = { art: nestElement(master.root, canvas.viewBox), theme };
             const { art, theme: painted } = yield* UndefinedOr.match(frame.snap, {
                 onUndefined: () => Effect.succeed(asDrawn),
-                onDefined: ({ minimum }) => {
-                    const fit = PixelFit.make({ scale: size.width / viewBox.width, origin: Point.of(viewBox.x, viewBox.y), minimum });
+                onDefined: ({ minimumStemWidth }) => {
+                    const fit = PixelFit.make({ scale: size.width / viewBox.width, origin: Point.of(viewBox.x, viewBox.y), minimumStemWidth });
                     return fittedOf(master)(theme ?? plainOf(master)).pipe(
                         Result.map((fitted) => ({ art: nestElement(fit.apply(fitted.ink).toSvg(), fitted.ink.canvas), theme: theme && fitted.theme })),
                         Result.orElse((error) => (error.reason._tag === 'Unsupported' ? Result.succeed(asDrawn) : Result.fail(error))),

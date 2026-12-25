@@ -37,7 +37,7 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ 
         return this.outline().area() / this.canvas.area;
     }
 
-    filled(): Ink {
+    outlineStrokes(): Ink {
         return mapStrokeLayers(this, ({ path, stroke, paint, opacity }) => Layer.cases.Fill.make({ region: stroke.outline(path), paint, opacity }));
     }
     mapStrokes(f: (stroke: Stroke) => Stroke): Ink {

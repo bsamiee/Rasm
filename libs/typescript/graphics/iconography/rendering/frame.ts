@@ -10,7 +10,7 @@ type Layout = { readonly artwork: number; readonly place: <E>(canvas: Canvas, in
 
 const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
 const Padding = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThan(1 / 2));
-const Surface = { background: Schema.optionalKey(Color.Input), snap: Schema.optionalKey(Schema.Struct({ minimum: Pixels.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)), Schema.withConstructorDefault(Effect.succeed(1))) })) };
+const Surface = { background: Schema.optionalKey(Color.Input), snap: Schema.optionalKey(Schema.Struct({ minimumStemWidth: Pixels.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)), Schema.withConstructorDefault(Effect.succeed(1))) })) };
 const Frames = Schema.TaggedUnion({
     Intrinsic: Surface,
     PixelGrid: { ...Surface, width: Pixels },

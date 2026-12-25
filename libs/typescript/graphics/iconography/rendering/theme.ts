@@ -72,14 +72,14 @@ class IconTheme extends Schema.Class<IconTheme, { readonly brand: unique symbol 
         return [isLive ? `svg:root{color-scheme:${Mode.literals.join(' ')}}` : '', colorRules, wideGamutRules === '' ? '' : `@media (color-gamut:p3){${wideGamutRules}}`].join('');
     }
 
-    verify(backdrops: Array.NonEmptyReadonlyArray<AdaptiveColor>, level: typeof Color.ContrastRequirement.Type = Color.contrastRequirements.ui): readonly (typeof Finding.Type)[] {
+    verify(backdrops: Array.NonEmptyReadonlyArray<AdaptiveColor>, requirement: typeof Color.ContrastRequirement.Type = Color.contrastRequirements.ui): readonly (typeof Finding.Type)[] {
         const paints = this.colors().map(({ part, property, color }) => ({ part, property, color: withOpacity(color, property, Option.getOrUndefined(Option.flatMap(part, (name) => Record.get(this.parts, name)))) }));
         return pipe(
             Array.Do,
             Array.bind('mode', () => (backdrops.some(({ isAdaptive }) => isAdaptive) ? Mode.literals : this.modes)),
             Array.bind('paint', () => paints),
             Array.bind('placement', () => Array.map(backdrops, (background, backdrop) => ({ background, backdrop }))),
-            Array.bind('required', () => Struct.keys(level).flatMap((algorithm) => Array.fromNullishOr(level[algorithm]).map((minimum) => ({ algorithm, minimum })))),
+            Array.bind('required', () => Struct.keys(requirement).flatMap((algorithm) => Array.fromNullishOr(requirement[algorithm]).map((minimum) => ({ algorithm, minimum })))),
             Array.let('contrast', ({ mode, paint, placement, required }) => Math.abs(paint.color[mode].contrast(placement.background[mode], { algorithm: required.algorithm }))),
             Array.filter(({ contrast, required }) => contrast < required.minimum),
             Array.map(({ mode, paint: { part, property }, placement: { backdrop }, required, contrast }) => Finding.cases.Contrast.make({ mode, part, property, backdrop, contrast, ...required })),

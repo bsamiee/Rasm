@@ -21,7 +21,7 @@ layer(Layer.provide(Resvg.layer(), layerPosix), { excludeTestServices: true })('
     it.effect(
         'links each file from its base, and lists one image for the purposes that share it',
         Effect.fnUntraced(function* () {
-            const { files, links, manifest } = yield* webIcons(yield* MARK, REQUEST);
+            const { files, links, manifestIcons } = yield* webIcons(yield* MARK, REQUEST);
             assert.deepStrictEqual(
                 Record.map(files, ({ type }) => type),
                 { 'favicon.ico': 'image/x-icon', 'icon.svg': 'image/svg+xml', 'apple-touch-icon.png': 'image/png', 'icon-192.png': 'image/png', 'icon-maskable-64.png': 'image/png' },
@@ -32,7 +32,7 @@ layer(Layer.provide(Resvg.layer(), layerPosix), { excludeTestServices: true })('
                 { rel: 'apple-touch-icon', href: '/static/apple-touch-icon.png' },
             ]);
             assert.sameDeepMembers(
-                [...manifest],
+                [...manifestIcons],
                 [
                     { src: '/static/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
                     { src: '/static/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'monochrome' },
@@ -50,9 +50,9 @@ layer(Layer.provide(Resvg.layer(), layerPosix), { excludeTestServices: true })('
     ])(
         'links files of base $base in the folder $folder',
         Effect.fnUntraced(function* ({ base, folder }) {
-            const { files, links, manifest } = yield* webIcons(yield* MARK, { ...REQUEST, base });
+            const { files, links, manifestIcons } = yield* webIcons(yield* MARK, { ...REQUEST, base });
             assert.sameMembers(
-                Array.dedupe([...links.map(({ href }) => href), ...manifest.map(({ src }) => src)].map((href) => new URL(href, 'https://site.example/page/').href)),
+                Array.dedupe([...links.map(({ href }) => href), ...manifestIcons.map(({ src }) => src)].map((href) => new URL(href, 'https://site.example/page/').href)),
                 Record.keys(files).map((name) => `${folder}${name}`),
             );
         }),
