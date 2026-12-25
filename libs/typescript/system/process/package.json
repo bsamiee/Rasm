@@ -1,7 +1,7 @@
 {
     "name": "@rasm/process",
     "version": "0.1.0",
-    "description": "Child processes with trace propagation, exit errors, and deadlines; POSIX signal parsing; process trees, start times, and files open for write; POSIX errno classification",
+    "description": "Child processes run to an accepted exit, with their output, deadline and trace context; process trees with CPU time, files open for write and signals; POSIX signal names and error codes",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -15,19 +15,34 @@
         "./child/run": "./child/run.ts",
         "./child/spawn": "./child/spawn.ts",
         "./errors": "./errors.ts",
+        "./main.node": "./main.node.ts",
         "./posix/errno": "./posix/errno.ts",
         "./posix/signal": "./posix/signal.ts",
+        "./result": "./result.ts",
+        "./run": "./run.ts",
+        "./signal": "./signal.ts",
+        "./system-error": "./system-error.ts",
+        "./table": "./table.ts",
+        "./trace-context": "./trace-context.ts",
         "./tree": "./tree.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@opentelemetry/semantic-conventions": "catalog:"
+        "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/errors": "workspace:*"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
+        "@effect/platform-node": "catalog:peers",
         "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@effect/platform-node": {
+            "optional": true
+        }
     }
 }

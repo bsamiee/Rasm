@@ -1,10 +1,14 @@
 {
     "name": "@rasm/test-process",
     "private": true,
-    "description": "@rasm/process suites covering signals, exit errors, errno classification, trace-propagating spawn, bounded execution, and process trees",
+    "description": "@rasm/process suites over real processes: accepted exits, deadlines, trace context, process trees and the contract of a process table",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
+    },
+    "exports": {
+        "./conformance": "./conformance.ts",
+        "./package.json": "./package.json"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
