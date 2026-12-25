@@ -170,7 +170,7 @@ public enum ImageTransition: Equatable, Sendable {
     case genie(toward: SwiftUI.Edge = .bottom, at: CGFloat = 0.5, pinch: CGFloat = 0.92, lift: CGFloat = 0.85)
     case crosswarp(edge: SwiftUI.Edge = .leading, compression: CGFloat = 0.35, curvature: CGFloat = 0.15, feather: WipeWidth = .fraction(0.09))
     case swirl(radius: CGFloat = 0.75, angle: Angle = .radians(8), center: UnitPoint = .center, falloff: Float = 2)
-    case pixelate(maxBlockSize: CGFloat = 42)
+    case pixelate(maxBlockSize: CGFloat = 42, steps: Int? = nil)
     case radialSweep(feather: CGFloat = 0.06, center: UnitPoint = .center, start: Angle = .degrees(-180), clockwise: Bool = true)
     case windDissolve(
         edge: SwiftUI.Edge = .leading, distance: CGFloat = 18, grain: CGSize = CGSize(width: 2, height: 2), feather: CGFloat = 0.08, seed: UInt32 = 37, edgeNoise: CGFloat = 0.3)
@@ -317,9 +317,11 @@ public enum ImageTransition: Equatable, Sendable {
                 let support = min(extent.x, extent.y) * Double(radius)
                 return Resolved(record, reach: SIMD2(min(extent.x, 2 * support), min(extent.y, 2 * support)))
             }()
-        case .pixelate(let block):
+        case .pixelate(let block, let steps):
             {
-                let width = 1 + (max(1, positive(block)) - 1) * Float(sin(.pi * p))
+                let envelope = sin(.pi * p)
+                let share = steps.map { count in (envelope * Double(max(1, count))).rounded(.up) / Double(max(1, count)) } ?? envelope
+                let width = 1 + (max(1, positive(block)) - 1) * Float(share)
                 return Resolved(Pixelate(block: width), reach: SIMD2(repeating: Double(width) / 2))
             }()
         case .radialSweep(let feather, let center, let start, let clockwise):
