@@ -29,7 +29,7 @@ it.layer(layer, { excludeTestServices: true })('ast-grep configuration of the wo
         'reads alias rules in each native file, and leaves typedefs of C headers to C',
         Effect.fnUntraced(function* () {
             const cwd = yield* temporaryFolder({ 'unit.cpp': ALIASES, 'unit.m': ALIASES, 'unit.mm': ALIASES, 'unit.metal': ALIASES, 'wire.h': ALIASES });
-            const { stdout } = yield* runProcess(['ast-grep', 'scan', '--config', `${ROOT}/sgconfig.yml`, '--filter', '^no-(?:type-alias-cpp|redundant-native-typedef)$', '--json=compact', '.'], { cwd, accepts: ({ status }) => status._tag === 'Exited' && status.code === 1 });
+            const { stdout } = yield* runProcess(['ast-grep', 'scan', '--config', `${ROOT}/sgconfig.yml`, '--filter', '^no-(?:type-alias-cpp|redundant-native-typedef)$', '--json=compact', '.'], { cwd, accepts: (result) => result.hasExitCode(1) });
             const rules = Map.groupBy(yield* decodeFindings(stdout), ({ file }) => file.replace(/^\.\//v, ''));
             const both = ['no-redundant-native-typedef', 'no-type-alias-cpp'];
 
