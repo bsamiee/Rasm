@@ -110,7 +110,7 @@ extension TapEventSample {
         self.init(
             kind: kind, location: event.location, delta: CGVector(dx: event.getDoubleValueField(.mouseEventDeltaX), dy: event.getDoubleValueField(.mouseEventDeltaY)), keyCode: keyCode,
             isAutoRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0, buttonNumber: event.getIntegerValueField(.mouseEventButtonNumber), flags: event.flags,
-            timestamp: kind == .tapDisabledByTimeout || kind == .tapDisabledByUserInput ? timestamp : .nanoseconds(event.timestamp), dockSwipe: dockSwipe)
+            timestamp: kind == .tapDisabledByTimeout || kind == .tapDisabledByUserInput ? timestamp : event.uptime(readAt: timestamp), dockSwipe: dockSwipe)
         let replayable =
             switch buttonChange {
             case .button(let button, .down), .button(let button, .up): policy.replays(button)
@@ -753,8 +753,8 @@ final class EventTapRouter: Sendable {
     }
 
     private func pointerTap(at location: CGEventTapLocation) throws(WindowControlError) -> EventTapClient.Tap {
-        try client.start(location, 1 << CGEventType.mouseMoved.rawValue, .listenOnly) { [pointerMoves] _, event in
-            pointerMoves.yield(.pointerMoved(location: event.location, timestamp: .nanoseconds(event.timestamp)))
+        try client.start(location, 1 << CGEventType.mouseMoved.rawValue, .listenOnly) { [pointerMoves, client] _, event in
+            pointerMoves.yield(.pointerMoved(location: event.location, timestamp: event.uptime(readAt: client.uptime())))
             return false
         }
     }
