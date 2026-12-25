@@ -49,7 +49,7 @@ struct TilingRegressionTests {
         return joined(nodes[...], codes[0])
     }
 
-    private static let tiled = ContainerStyle.allCases.filter { style in [.tiles, .split].contains(style.kind) }
+    private static let tiled = arrangements.filter { arrangement in [nil, .tiles].contains(arrangement.style?.kind) }
     private static let columnBounds = CGRect(x: 10, y: 20, width: 200, height: 320)
 
     private var column: TilingWorkspace<Int> { TilingWorkspace(root: tiles((leaf(1), 1), (leaf(2), 2), style: ContainerStyle(kind: .tiles, axis: .vertical))) }
@@ -91,7 +91,7 @@ struct TilingRegressionTests {
         await propertyCheck(
             input: Self.trees,
             perform: { codes in
-                let frames = tree(codes, styles: Self.tiled).frames(in: bounds)
+                let frames = tree(codes, arrangements: Self.tiled).frames(in: bounds)
                 let overlapping = frames.flatMap { first in
                     frames.filter { second in
                         let shared = first.value.intersection(second.value)
@@ -130,9 +130,9 @@ struct TilingRegressionTests {
         await propertyCheck(
             input: Self.trees,
             perform: { codes in
-                let workspace = TilingWorkspace(root: tree(codes, styles: Self.tiled))
+                let workspace = TilingWorkspace(root: tree(codes, arrangements: Self.tiled))
                 let frames = workspace.root?.frames(in: bounds)
-                let dividers = codes.indices.flatMap { id in [DisplayDirection.right, .down].compactMap { edge in workspace.root?.divider(in: bounds, for: id, touching: edge) } }
+                let dividers = codes.indices.flatMap { id in [Direction.right, .down].compactMap { edge in workspace.root?.divider(in: bounds, for: id, touching: edge) } }
                 dividers.forEach { divider in
                     let resized = workspace.resizing(divider, to: 0.3)
                     expectNoDifference(moved(frames, resized.root?.frames(in: bounds)).filter { id in divider.edge(for: id) == nil }, [])
@@ -268,7 +268,7 @@ struct TilingRegressionTests {
             (.right, CGRect(x: 50, y: 0, width: 50, height: 200), CGRect(x: 0, y: 0, width: 50, height: 200)),
             (.up, CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 0, y: 100, width: 100, height: 100)),
             (.down, CGRect(x: 0, y: 100, width: 100, height: 100), CGRect(x: 0, y: 0, width: 100, height: 100))
-        ] as [(DisplayDirection, CGRect, CGRect)]) func anUnstackedWindowTakesTheHalfItIsSentTo(edge: DisplayDirection, frame: CGRect, rest: CGRect)
+        ] as [(Direction, CGRect, CGRect)]) func anUnstackedWindowTakesTheHalfItIsSentTo(edge: Direction, frame: CGRect, rest: CGRect)
     {
         let workspace = TilingWorkspace(root: .stack(TileStack([1, 2]))).unstacking(2, toward: edge)
         expectNoDifference(rounded(workspace.root?.frames(in: CGRect(x: 0, y: 0, width: 100, height: 200))), [1: rest, 2: frame])
@@ -276,7 +276,7 @@ struct TilingRegressionTests {
 
     // --- [DROPS]
 
-    @Test(arguments: [DropZone.centerSwap, .centerStack] + DisplayDirection.allCases.map(DropZone.split(edge:))) func aDropKeepsEveryWindowOnceAndFocusesTheDroppedOne(zone: DropZone) async {
+    @Test(arguments: [DropZone.centerSwap, .centerStack] + Direction.allCases.map(DropZone.split(edge:))) func aDropKeepsEveryWindowOnceAndFocusesTheDroppedOne(zone: DropZone) async {
         await propertyCheck(
             input: Self.trees, Gen.int(in: 0...143),
             perform: { codes, pick in
