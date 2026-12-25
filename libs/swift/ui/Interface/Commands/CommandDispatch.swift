@@ -683,52 +683,6 @@ enum WindowCommandAdmission: Equatable {
     }
 }
 
-private struct WindowCommandScopeProbe: NSViewRepresentable {
-    final class Probe: NSView {
-        weak var center: CommandCenter?
-
-        override func hitTest(_: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            center?.windowCommands?.reconcile()
-        }
-
-        override func viewDidHide() {
-            super.viewDidHide()
-            center?.windowCommands?.reconcile()
-        }
-
-        override func viewDidUnhide() {
-            super.viewDidUnhide()
-            center?.windowCommands?.reconcile()
-        }
-
-        override func layout() {
-            super.layout()
-            center?.windowCommands?.reconcile()
-        }
-    }
-
-    let center: CommandCenter
-    let admission: WindowCommandAdmission
-    let parent: CommandCenter?
-    let parentContext: Overlay.Presentation?
-
-    func makeNSView(context _: Context) -> Probe { Probe(frame: .zero) }
-
-    func updateNSView(_ view: Probe, context _: Context) {
-        switch view.center {
-        case let previous? where previous !== center: previous.removeScope(view)
-        default: break
-        }
-        view.center = center
-        center.configureScope(view, admission: admission, parent: parent, context: parentContext)
-    }
-
-    static func dismantleNSView(_ view: Probe, coordinator _: Void) { view.center?.removeScope(view) }
-}
-
 @MainActor private final class CommandSectionActions {
     private var actions: [CommandID: @MainActor @Sendable () async throws(any Error) -> Bool] = [:]
     private(set) var reportFailure: (@MainActor (any Error) -> Void)?
@@ -818,6 +772,11 @@ extension View {
     public func commandScope(_ scope: CommandScope) -> some View { environment(\.commandScope, scope) }
 
     func windowCommandScope(_ center: CommandCenter, admission: WindowCommandAdmission, parent: CommandCenter?, context: Overlay.Presentation?) -> some View {
-        background { WindowCommandScopeProbe(center: center, admission: admission, parent: parent, parentContext: context).allowsHitTesting(false).accessibilityHidden(true) }
+        windowAnchor { view, window in
+            switch window {
+            case .some: center.configureScope(view, admission: admission, parent: parent, context: context)
+            case nil: center.removeScope(view)
+            }
+        }
     }
 }
