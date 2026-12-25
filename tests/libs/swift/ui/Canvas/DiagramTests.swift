@@ -41,7 +41,7 @@ struct DiagramTests {
     @Test func aRoundedCornerOfAnEdgeIsAnArcOfItsRadius() {
         var path = Path()
         path.move(to: .zero)
-        GraphEdgeGeometry.appendOrthogonal([.zero, CGPoint(x: 40, y: 0), CGPoint(x: 40, y: 40)], cornerRadius: 10, to: &path)
+        path.addLines([.zero, CGPoint(x: 40, y: 0), CGPoint(x: 40, y: 40)], cornerRadius: 10)
         let middle = CGPoint(x: 30 + 10 * cos(CGFloat.pi / 4), y: 10 - 10 * sin(CGFloat.pi / 4))
         let stroke = path.strokedPath(StrokeStyle(lineWidth: 0.2))
         #expect(stroke.contains(middle))
@@ -140,7 +140,7 @@ struct DiagramTests {
     @Test(arguments: Edge.allCases, Edge.allCases) func anOrthogonalEdgeLeavesAndMeetsItsPortsOutward(startEdge: Edge, endEdge: Edge) {
         let ends = [CGPoint(x: 120, y: 80), CGPoint(x: -120, y: 80), CGPoint(x: 0, y: 80), CGPoint(x: 120, y: 0), CGPoint(x: -60, y: -200)]
         ends.forEach { end in
-            let vertices = GraphEdgeGeometry(start: .zero, end: end, startEdge: startEdge, endEdge: endEdge, style: .orthogonal(), clearance: 10).orthogonalVertices()
+            let vertices = GraphRouteRequest(start: .zero, end: end, startEdge: startEdge, endEdge: endEdge, style: .orthogonal(), clearance: 10).orthogonalVertices()
             let legs = zip(vertices, vertices.dropFirst()).map { from, to in CGVector(dx: to.x - from.x, dy: to.y - from.y) }
             func outward(_ leg: CGVector, _ edge: Edge) -> CGFloat { leg.dx * edge.outwardNormal.dx + leg.dy * edge.outwardNormal.dy }
             #expect(legs.allSatisfy { $0.dx == 0 || $0.dy == 0 }, "to \(end)")

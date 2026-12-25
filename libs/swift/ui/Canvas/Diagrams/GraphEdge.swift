@@ -95,67 +95,6 @@ public struct GraphRouteRequest: Equatable, Hashable, Sendable {
         self.edgeStyle = edgeStyle
     }
 
-    var extent: CGRect { Self.bounds(of: [start] + relays + [end]) }
-
-    static func bounds(of points: some Sequence<CGPoint>) -> CGRect { points.reduce(.null) { bounds, point in bounds.union(CGRect(origin: point, size: .zero)) } }
-
-    static func clearance(_ proposed: CGFloat?, default fallback: CGFloat) -> CGFloat { max(2, proposed.flatMap { $0.isFinite ? $0 : nil } ?? fallback) }
-}
-
-struct GraphEdgeGeometry: Equatable, Sendable {
-    let start: CGPoint
-    let end: CGPoint
-    let startEdge: Edge
-    let endEdge: Edge
-    let style: GraphEdgeStyle
-    let clearance: CGFloat?
-    let edgeStyle: GraphStyle.Edge
-
-    init(start: CGPoint, end: CGPoint, startEdge: Edge = .trailing, endEdge: Edge = .leading, style: GraphEdgeStyle = .bezier(), clearance: CGFloat? = nil, edgeStyle: GraphStyle.Edge = .standard) {
-        self.start = start
-        self.end = end
-        self.startEdge = startEdge
-        self.endEdge = endEdge
-        self.style = style
-        self.clearance = clearance.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
-        self.edgeStyle = edgeStyle
-    }
-
-    var isValid: Bool { start.isFinite && end.isFinite }
-
-    var controlPoints: (c1: CGPoint, c2: CGPoint) {
-        let distance = hypot(end.x - start.x, end.y - start.y)
-        let curvature: CGFloat =
-            switch style {
-            case .bezier(let factor): factor.flatMap { value in value.isFinite ? max(edgeStyle.minimumCurvature, value) : nil } ?? edgeStyle.curvature
-            case .orthogonal, .straight, .obstacleAware: 0
-            }
-        let handle = max(clearance ?? 0, distance * curvature)
-        let n1 = startEdge.outwardNormal
-        let n2 = endEdge.outwardNormal
-        return (CGPoint(x: start.x + n1.dx * handle, y: start.y + n1.dy * handle), CGPoint(x: end.x + n2.dx * handle, y: end.y + n2.dy * handle))
-    }
-
-    var midpoint: CGPoint { path.trimmedPath(from: 0, to: 0.5).currentPoint ?? start }
-
-    var path: Path {
-        isValid
-            ? Path { path in
-                path.move(to: start)
-                switch style {
-                case .straight: path.addLine(to: end)
-                case .bezier:
-                    let (c1, c2) = controlPoints
-                    path.addCurve(to: end, control1: c1, control2: c2)
-                case .obstacleAware(_, _, true): Self.appendSmooth(orthogonalVertices(), to: &path)
-                case .orthogonal(let cornerRadius), .obstacleAware(let cornerRadius, _, false):
-                    let vertices = orthogonalVertices()
-                    let radius = cornerRadius.flatMap { value in value.isFinite ? max(0, value) : nil } ?? edgeStyle.orthogonalCornerRadius
-                    Self.appendOrthogonal(vertices, cornerRadius: radius, to: &path)
-                }
-            } : Path()
-    }
-
     func orthogonalVertices() -> [CGPoint] {
         let delta = CGVector(dx: abs(end.x - start.x), dy: abs(end.y - start.y))
         let startLead = clearance ?? (startEdge.isHorizontal ? delta.dx : delta.dy) / 4
@@ -200,54 +139,11 @@ struct GraphEdgeGeometry: Equatable, Sendable {
         return [start, exit] + middle + [entry, end]
     }
 
-    internal static func appendOrthogonal(_ vertices: [CGPoint], cornerRadius: CGFloat, to path: inout Path) {
-        switch cornerRadius {
-        case 0... where cornerRadius > 0 && vertices.count >= 3:
-            vertices.windows(ofCount: 3).forEach { window in
-                let previous = window[window.startIndex]
-                let corner = window[window.startIndex + 1]
-                let next = window[window.startIndex + 2]
-                let incoming = CGVector(dx: corner.x - previous.x, dy: corner.y - previous.y)
-                let outgoing = CGVector(dx: next.x - corner.x, dy: next.y - corner.y)
-                let before = hypot(incoming.dx, incoming.dy)
-                let after = hypot(outgoing.dx, outgoing.dy)
-                switch min(before, after) {
-                case 0.0001...:
-                    let radius = min(cornerRadius, before / 2, after / 2)
-                    let start = CGPoint(x: corner.x - incoming.dx / before * radius, y: corner.y - incoming.dy / before * radius)
-                    let end = CGPoint(x: corner.x + outgoing.dx / after * radius, y: corner.y + outgoing.dy / after * radius)
-                    let handle = 4 * (CGFloat(2).squareRoot() - 1) / 3
-                    let toward = { (point: CGPoint) in CGPoint(x: point.x + (corner.x - point.x) * handle, y: point.y + (corner.y - point.y) * handle) }
-                    path.addLine(to: start)
-                    path.addCurve(to: end, control1: toward(start), control2: toward(end))
-                default: path.addLine(to: corner)
-                }
-            }
-            switch vertices.last {
-            case let end?: path.addLine(to: end)
-            case nil: break
-            }
-        default: path.addLines(vertices)
-        }
-    }
+    var extent: CGRect { Self.bounds(of: [start] + relays + [end]) }
 
-    internal static func appendSmooth(_ vertices: [CGPoint], to path: inout Path) {
-        switch vertices.count {
-        case ..<2: ()
-        case 2: path.addLine(to: vertices[1])
-        default:
-            let segments = vertices.indices.dropLast()
-            segments.forEach { index in
-                let p0 = vertices[max(0, index - 1)]
-                let p1 = vertices[index]
-                let p2 = vertices[index + 1]
-                let p3 = vertices[min(vertices.count - 1, index + 2)]
-                let c1 = CGPoint(x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6)
-                let c2 = CGPoint(x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6)
-                path.addCurve(to: p2, control1: c1, control2: c2)
-            }
-        }
-    }
+    static func bounds(of points: some Sequence<CGPoint>) -> CGRect { points.reduce(.null) { bounds, point in bounds.union(CGRect(origin: point, size: .zero)) } }
+
+    static func clearance(_ proposed: CGFloat?, default fallback: CGFloat) -> CGFloat { max(2, proposed.flatMap { $0.isFinite ? $0 : nil } ?? fallback) }
 }
 
 public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable {
@@ -358,10 +254,10 @@ public struct GraphEdge<Label: View>: View {
         let resolved: (path: Path, anchor: CGPoint?, failure: GraphRouteFailure?) =
             switch source {
             case .endpoints(let start, let end, let startEdge, let endEdge, let style, let clearance):
-                {
-                    let geometry = GraphEdgeGeometry(start: start, end: end, startEdge: startEdge, endEdge: endEdge, style: style, clearance: clearance, edgeStyle: edgeStyle)
-                    return (geometry.path, geometry.isValid ? geometry.midpoint : nil, nil)
-                }()
+                switch GraphEdgeRouter.route(GraphRouteRequest(start: start, end: end, startEdge: startEdge, endEdge: endEdge, style: style, clearance: clearance, edgeStyle: edgeStyle)) {
+                case .success(let route): (route.path, route.labelAnchor, nil)
+                case .failure: (Path(), nil, nil)
+                }
             case .precomputed(.success(let route), _, _): (route.path, route.labelAnchor, nil)
             case .precomputed(.failure(let failure), let fallbackStart, let fallbackEnd):
                 {
@@ -411,6 +307,57 @@ public struct GraphEdge<Label: View>: View {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Path {
+    mutating func addLines(_ vertices: [CGPoint], cornerRadius: CGFloat) {
+        switch cornerRadius {
+        case 0... where cornerRadius > 0 && vertices.count >= 3:
+            vertices.windows(ofCount: 3).forEach { window in
+                let previous = window[window.startIndex]
+                let corner = window[window.startIndex + 1]
+                let next = window[window.startIndex + 2]
+                let incoming = CGVector(dx: corner.x - previous.x, dy: corner.y - previous.y)
+                let outgoing = CGVector(dx: next.x - corner.x, dy: next.y - corner.y)
+                let before = hypot(incoming.dx, incoming.dy)
+                let after = hypot(outgoing.dx, outgoing.dy)
+                switch min(before, after) {
+                case 0.0001...:
+                    let radius = min(cornerRadius, before / 2, after / 2)
+                    let start = CGPoint(x: corner.x - incoming.dx / before * radius, y: corner.y - incoming.dy / before * radius)
+                    let end = CGPoint(x: corner.x + outgoing.dx / after * radius, y: corner.y + outgoing.dy / after * radius)
+                    let handle = 4 * (CGFloat(2).squareRoot() - 1) / 3
+                    let toward = { (point: CGPoint) in CGPoint(x: point.x + (corner.x - point.x) * handle, y: point.y + (corner.y - point.y) * handle) }
+                    addLine(to: start)
+                    addCurve(to: end, control1: toward(start), control2: toward(end))
+                default: addLine(to: corner)
+                }
+            }
+            switch vertices.last {
+            case let end?: addLine(to: end)
+            case nil: break
+            }
+        default: addLines(vertices)
+        }
+    }
+
+    mutating func addCurve(through vertices: [CGPoint]) {
+        switch vertices.count {
+        case ..<2: ()
+        case 2: addLine(to: vertices[1])
+        default:
+            let segments = vertices.indices.dropLast()
+            segments.forEach { index in
+                let p0 = vertices[max(0, index - 1)]
+                let p1 = vertices[index]
+                let p2 = vertices[index + 1]
+                let p3 = vertices[min(vertices.count - 1, index + 2)]
+                let c1 = CGPoint(x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6)
+                let c2 = CGPoint(x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6)
+                addCurve(to: p2, control1: c1, control2: c2)
+            }
+        }
+    }
+}
 
 public enum GraphEdgeRouter: Sendable {
     private enum AxisDirection: Int, Hashable, Sendable {
@@ -470,10 +417,7 @@ public enum GraphEdgeRouter: Sendable {
 
     private static func routeOrthogonalThroughRelays(request: GraphRouteRequest) -> [CGPoint] {
         switch request.relays.isEmpty {
-        case true:
-            let base = GraphEdgeGeometry(
-                start: request.start, end: request.end, startEdge: request.startEdge, endEdge: request.endEdge, style: request.style, clearance: request.clearance, edgeStyle: request.edgeStyle)
-            return collapseCollinear(base.orthogonalVertices())
+        case true: return collapseCollinear(request.orthogonalVertices())
         case false:
             let startNormal = request.startTangent ?? request.startEdge.outwardNormal
             let endNormal = request.endTangent ?? request.endEdge.outwardNormal
@@ -637,10 +581,10 @@ public enum GraphEdgeRouter: Sendable {
                     let c1 = CGPoint(x: request.start.x + n1.dx * handle, y: request.start.y + n1.dy * handle)
                     let c2 = CGPoint(x: request.end.x + n2.dx * handle, y: request.end.y + n2.dy * handle)
                     path.addCurve(to: request.end, control1: c1, control2: c2)
-                case (.bezier, _): GraphEdgeGeometry.appendSmooth(waypoints, to: &path)
-                case (.orthogonal, _): GraphEdgeGeometry.appendOrthogonal(waypoints, cornerRadius: cornerRadius, to: &path)
-                case (.obstacleAware, _) where smooth: GraphEdgeGeometry.appendSmooth(waypoints, to: &path)
-                case (.obstacleAware, _): GraphEdgeGeometry.appendOrthogonal(waypoints, cornerRadius: cornerRadius, to: &path)
+                case (.bezier, _): path.addCurve(through: waypoints)
+                case (.orthogonal, _): path.addLines(waypoints, cornerRadius: cornerRadius)
+                case (.obstacleAware, _) where smooth: path.addCurve(through: waypoints)
+                case (.obstacleAware, _): path.addLines(waypoints, cornerRadius: cornerRadius)
                 }
             }
         }
