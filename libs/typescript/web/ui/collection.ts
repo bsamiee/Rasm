@@ -215,7 +215,7 @@ const texts = translate(
         collapse: ({ label }: { readonly label: string }) => `Close ${label}`,
         full: ({ count, capacity }: { readonly count: number; readonly capacity: number }, format: Format) => `${format.number(count)} of ${format.number(capacity)}`,
         loading: 'Loading more',
-        failed: 'More could not be source',
+        failed: 'More could not be loaded',
         retry: 'Try again',
         empty: 'Nothing here yet',
         clearFilters: 'Clear search and filters',
@@ -680,7 +680,10 @@ const Collection = {
                     },
                     Picked: ({ id }) => activate(id),
                     Selected: ({ event }) => select(event),
-                    SelectedResults: ({ isAllMatching }) => select(ListSelection.Event.Replaced({ ids: [] }), { isAllMatching }),
+                    SelectedResults: ({ isAllMatching }) => {
+                        const focusId = isAllMatching ? undefined : (ids.find((id) => id === model.current) ?? ids[0]);
+                        return select(ListSelection.Event.Replaced({ ids: [] }), { isAllMatching, ...(focusId !== undefined && { current: focusId, focus: { id: focusId, request: (model.focus?.request ?? 0) + 1 } }) });
+                    },
                     ChangedCurrent: ({ id }) => showRow(id),
                     RequestedFocus: ({ id }) => showRow(id, { focus: { id, request: (model.focus?.request ?? 0) + 1 } }).emit(...reportCurrent(id)),
                     Dragged: ({ event }) =>
@@ -826,7 +829,7 @@ const Collection = {
                     }),
                     cell: p.part((b) => b.attr('role', props.roles.cell)),
                     expandButton: p.part('button', (b, id: string) => {
-                        const isCollapsed = query.isCollapsed(id);
+                        const isCollapsed = !(rows.get(id)?.expanded ?? !query.isCollapsed(id));
                         return b.attrs({ type: 'button', 'aria-expanded': `${!isCollapsed}`, 'aria-label': messages[isCollapsed ? 'expand' : 'collapse']({ label: getLabel(id) }), [RovingFocus.widget]: 'inner' }).on('click', Message.Queried({ query: query.toggleCollapsed(id) }));
                     }),
                     checkbox: p.part('button', (b, ids: readonly string[], label: string) => {
@@ -979,8 +982,8 @@ const Collection = {
                                                 .key('moves')
                                                 .attr('part', 'Collection-actions')
                                                 .children(
-                                                    parts.moveTrigger(button('move-earlier').attr('disabled', parts.movable.index === 0 ? '' : undefined), parts.movable.index - 1).children(messages.moveEarlier),
-                                                    parts.moveTrigger(button('move-later').attr('disabled', parts.movable.index === parts.movable.count - 1 ? '' : undefined), parts.movable.index + 1).children(messages.moveLater),
+                                                    parts.moveTrigger(button('move-earlier').attr('aria-disabled', parts.movable.index === 0 ? 'true' : undefined), Math.max(parts.movable.index - 1, 0)).children(messages.moveEarlier),
+                                                    parts.moveTrigger(button('move-later').attr('aria-disabled', parts.movable.index === parts.movable.count - 1 ? 'true' : undefined), Math.min(parts.movable.index + 1, parts.movable.count - 1)).children(messages.moveLater),
                                                     parts.movePosition(h.select.key('position').attrs({ part: 'Collection-movePosition', 'aria-label': messages.moveTo }), parts.movable.index).children(
                                                         Array.makeBy(parts.movable.count, (index) =>
                                                             h.option

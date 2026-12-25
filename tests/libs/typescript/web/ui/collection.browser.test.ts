@@ -45,6 +45,7 @@ it.effect(
         yield* expectLog('a c d');
         yield* Effect.promise(() => page.getByRole('button', { name: 'Clear selection' }).click());
         yield* expectLog('');
+        yield* expectFocus('Cy 10');
     }),
 );
 
@@ -142,6 +143,7 @@ it.effect.each([
         yield* Effect.promise(() => page.getByRole('searchbox').click());
         yield* keys('first');
         yield* expectItems(container, ['Plans', 'Upper floors', 'First floor']);
+        yield* Effect.promise(() => expect.element(row('Plans').getByRole('button', { expanded: true })).toBeInTheDocument());
     }),
 );
 
@@ -226,7 +228,12 @@ it.effect(
         yield* expectItems(container, ['Bo', 'Ann', 'Cy 10', 'Cy 9']);
         yield* Effect.promise(() => page.getByRole('combobox', { name: 'Move to position' }).selectOptions('3 of 3'));
         yield* expectItems(container, ['Bo', 'Cy 9', 'Ann', 'Cy 10']);
-        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Move later' })).toBeDisabled());
+        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Move later' })).toHaveAttribute('aria-disabled', 'true'));
+        yield* press('button', 'Move earlier');
+        yield* press('button', 'Move earlier');
+        yield* keys('{Enter}');
+        yield* expectItems(container, ['Ann', 'Cy 10', 'Bo', 'Cy 9']);
+        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Move earlier' })).toHaveFocus());
         yield* Effect.promise(() => page.getByRole('searchbox').click());
         yield* keys('cy');
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Move earlier' })).not.toBeInTheDocument());
