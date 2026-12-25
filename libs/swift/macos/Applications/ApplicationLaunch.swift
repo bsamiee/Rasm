@@ -1,6 +1,8 @@
 public import AppKit
 internal import CoreServices.AE
+internal import Darwin
 internal import Encoding
+internal import Files
 public import Foundation
 internal import Processes
 
@@ -17,6 +19,25 @@ extension Installation {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Installation {
+    public var runningInstances: [RunningApplication] {
+        get throws(ApplicationError) {
+            try Self.applications(listed: NSWorkspace.shared.runningApplications, starting: startingApplications, matching: runs).map(RunningApplication.live).compactMap(\.self)
+        }
+    }
+
+    static func applications<Application>(
+        listed: [Application], starting: () throws(ApplicationError) -> [Application], matching isInstance: (Application) -> Bool
+    ) throws(ApplicationError) -> [Application] {
+        let instances = listed.filter(isInstance)
+        return instances.isEmpty ? try starting().filter(isInstance) : instances
+    }
+
+    private func startingApplications() throws(ApplicationError) -> [NSRunningApplication] {
+        let path = try executable.flatMap { executable throws(ApplicationError) in try ApplicationError.catching { try executable.ifPresent { try executable.canonical().filePath } } }
+        let processes = try path.map { path throws(ApplicationError) in try ApplicationError.catching { try ProcessInstance.all(in: .user(geteuid())) { executable in executable == path } } } ?? []
+        return processes.compactMap { process in NSRunningApplication(processIdentifier: process.pid) }
+    }
+
     public func open(
         documents: [URL] = [], stateRestoration: StateRestoration = .discard, configure: (NSWorkspace.OpenConfiguration) -> Void = { _ in }
     ) async throws(ApplicationError) -> RunningApplication {

@@ -126,7 +126,6 @@ private struct BundleInfo: Decodable {
 
     public var isScriptable: Bool { get throws(ApplicationError) { try scriptability.get() } }
     public var appIntents: [AppIntent] { get throws(ApplicationError) { try intents.get() } }
-    public var runningInstances: [RunningApplication] { get throws(ApplicationError) { try RunningApplication.all(matching: runs) } }
 
     public subscript<Value>(dynamicMember keyPath: KeyPath<Info, Value>) -> Value { info[keyPath: keyPath] }
 

@@ -62,7 +62,7 @@ extension RunningApplication {
         try NSWorkspace.shared.runningApplications.filter(filter).map(live).compactMap(\.self)
     }
 
-    private static func live(_ application: NSRunningApplication) throws(ApplicationError) -> Self? {
+    static func live(_ application: NSRunningApplication) throws(ApplicationError) -> Self? {
         switch Result(catching: { () throws(ApplicationError) in try Self(application) }) {
         case .success(let running): running
         case .failure(let failure) where failure == .notRunning: nil
