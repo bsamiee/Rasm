@@ -13,6 +13,7 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
     (.ambiguous, "win", ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"], "Multiple window matching win, none of 9 candidates is near"),
     (.missing, "win", ["dialog", "Window 1", "window 2"], "No window matching win, nearest: Window 1 and window 2"),
     (.missing, "x", ["x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10"], "No window matching x, nearest: x1, x2, x3, x4, x5, x6, x7, x8, and 2 more"),
+    (.missing, "x", ["x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8"], "No window matching x, nearest: x1, x2, x3, x4, x5, x6, x7, and x8"),
     (.missing, "9", ["a", "b", "c", "d", "e", "f", "g", "h"], "No window matching 9, candidates: a, b, c, d, e, f, g, and h"),
     (.missing, "9", ["a", "b", "c", "d", "e", "f", "g", "h", "i"], "No window matching 9, none of 9 candidates is near")
 ]
@@ -36,6 +37,6 @@ struct SearchErrorTests {
     { expectNoDifference(SearchError.single(matches, subject: "window", query: query, candidates: candidates, named: { match in "#\(match)" }), expected) }
 
     @Test(arguments: missDescriptionCases) func describesTheMissFromItsQueryAndCandidates(reason: SearchError.Reason, query: String?, candidates: [String], expected: String) {
-        expectNoDifference(SearchError(subject: "window", reason: reason, query: query, candidates: candidates).localizedDescription, expected)
+        expectNoDifference(SearchError(subject: "window", reason: reason, query: query, candidates: candidates).errorDescription, expected)
     }
 }

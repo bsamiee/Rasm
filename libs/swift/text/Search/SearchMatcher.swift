@@ -1,37 +1,21 @@
 internal import Algorithms
 public import Foundation
-internal import HeapModule
+internal import MemberwiseInit
 internal import NaturalLanguage
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SearchableCandidate: Equatable, Sendable {
+@MemberwiseInit(.public) public struct SearchableCandidate: Equatable, Sendable {
     public let title: String
-    public let keywords: [String]
-    public let subtitle: String?
-
-    public init(title: String, keywords: [String] = [], subtitle: String? = nil) {
-        self.title = title
-        self.keywords = keywords
-        self.subtitle = subtitle
-    }
+    @Init(default: []) public let keywords: [String]
+    @Init(default: nil) public let subtitle: String?
 }
 
 public struct SearchMatcher: Sendable {
-    public struct Policy: Equatable, Sendable {
-        public enum Matching: Equatable, Sendable {
-            case phrase
-            case words
-            case fuzzy
-        }
-
-        public var matching: Matching
-        public var folding: String.CompareOptions
-
-        public init(matching: Matching = .fuzzy, folding: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) {
-            self.matching = matching
-            self.folding = folding
-        }
+    public enum Matching: Equatable, Sendable {
+        case phrase
+        case words
+        case fuzzy
     }
 
     public struct Match: Equatable, Sendable {
@@ -40,266 +24,146 @@ public struct SearchMatcher: Sendable {
         public let subtitle: [Range<String.Index>]
     }
 
-    private struct Ranked<Entry>: Comparable {
-        let entry: Entry
-        let score: Double
-        let offset: Int
-
-        static func == (lhs: Self, rhs: Self) -> Bool { (lhs.score, lhs.offset) == (rhs.score, rhs.offset) }
-
-        static func < (lhs: Self, rhs: Self) -> Bool { (lhs.score, lhs.offset) < (rhs.score, rhs.offset) }
-    }
-
-    private struct Text {
-        var value = ""
-        var origins: [(range: Range<String.Index>, units: Range<Int>)]?
-
-        func sourceRanges(_ matches: RangeSet<String.Index>) -> [Range<String.Index>] {
-            let spans = matches.ranges.reduce(into: (end: value.startIndex, offset: 0, ranges: [Range<Int>]())) { state, match in
-                let start = state.offset + value.utf16.distance(from: state.end, to: match.lowerBound)
-                let end = start + value.utf16.distance(from: match.lowerBound, to: match.upperBound)
-                state.end = match.upperBound
-                state.offset = end
-                state.ranges.append(start..<end)
-            }.ranges
-            switch origins {
-            case let origins? where !spans.isEmpty:
-                let sources = origins.reduce(into: (remaining: spans[...], ranges: RangeSet<String.Index>())) { state, origin in
-                    state.remaining = state.remaining.drop(while: { span in span.upperBound <= origin.units.lowerBound })
-                    switch state.remaining.first {
-                    case let span? where span.overlaps(origin.units): state.ranges.insert(contentsOf: origin.range)
-                    default: ()
-                    }
-                }
-                return Array(sources.ranges.ranges)
-            default: return []
-            }
-        }
-    }
-
     private let locale: Locale
-    private let policy: Policy
+    private let matching: Matching
+    private let folding: String.CompareOptions
     private let phrase: String
     private let words: [Substring]
     private let letters: [Character]
     private let positions: [Character: [Int]]
 
-    public init(_ query: some StringProtocol, locale: Locale = .current, policy: Policy = .init()) {
-        self.locale = locale
-        self.policy = policy
-        let normalized = Self.normalize(String(query), locale: locale, folding: policy.folding).value
-        phrase = normalized
-        let tokens = normalized.split(separator: " ")
-        words = tokens.map { token in (token: token, length: token.count) }.sorted { lhs, rhs in lhs.length > rhs.length }.map(\.token)
-        let characters: [Character] = policy.matching == .fuzzy ? tokens.flatMap(\.self) : []
-        letters = characters
-        positions = Dictionary(grouping: characters.indices.reversed()) { characters[$0] }
+    public init(_ query: some StringProtocol, locale: Locale = .current, matching: Matching = .fuzzy, folding: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) {
+        (self.locale, self.matching, self.folding) = (locale, matching, folding)
+        phrase = query.normalized(by: folding, in: locale)
+        words = phrase.split(separator: " ").sorted { $0.count > $1.count }
+        letters = matching == .fuzzy ? phrase.filter { $0 != " " } : []
+        positions = Dictionary(grouping: letters.indices.reversed()) { [letters] in letters[$0] }
     }
 
     public var isEmpty: Bool { phrase.isEmpty }
 
-    private static func normalize(_ source: String, locale: Locale, folding: String.CompareOptions, highlighting: Bool = false) -> Text {
-        !highlighting && source.utf8.allSatisfy { $0 < 128 }
-            ? Text(value: source.folding(options: folding, locale: locale).split(whereSeparator: \.isWhitespace).joined(separator: " "))
-            : source.indices.lazy.flatMap { start in
-                let range = start..<source.index(after: start)
-                return source[range].folding(options: folding, locale: locale).lazy.map { (character: $0, source: range) }
-            }.reduce(into: (text: Text(origins: highlighting ? [] : nil), offset: 0, whitespace: String.Index?.none)) { state, unit in
-                switch (unit.character.isWhitespace, state.whitespace) {
-                case (true, nil) where state.offset > 0: state.whitespace = unit.source.lowerBound
-                case (true, _): ()
-                case (false, let pending):
-                    switch pending {
-                    case let start?:
-                        state.text.value.append(" ")
-                        state.text.origins?.append((start..<unit.source.lowerBound, state.offset..<(state.offset + 1)))
-                        state.offset += 1
-                        state.whitespace = nil
-                    case nil: ()
-                    }
-                    state.text.value.append(unit.character)
-                    let next = state.offset + unit.character.utf16.count
-                    state.text.origins?.append((unit.source, state.offset..<next))
-                    state.offset = next
-                }
-            }.text
-    }
-
     // --- [RANKING]
 
     public static func ranked<Entry>(_ data: some Sequence<Entry>, limit: Int? = nil, score: (Entry) -> Double?) -> [Entry] {
-        rankedEntries(data, limit: limit) { entry in score(entry).map { (entry, $0) } }.entries
+        withoutActuallyEscaping(score) { score in
+            let hits = data.enumerated().lazy.compactMap { offset, entry in score(entry).flatMap { $0.isFinite ? (entry: entry, score: $0, offset: offset) : nil } }
+            func precedes(_ left: (entry: Entry, score: Double, offset: Int), _ right: (entry: Entry, score: Double, offset: Int)) -> Bool { (left.score, left.offset) < (right.score, right.offset) }
+            return (limit.map { hits.min(count: max(0, $0), sortedBy: precedes) } ?? hits.sorted(by: precedes)).map(\.entry)
+        }
     }
 
     public func ranked<Entry>(_ data: some Sequence<Entry>, limit: Int? = nil, candidate: (Entry) -> SearchableCandidate?) -> [Entry] {
-        Self.ranked(data, limit: limit) { entry in candidate(entry).flatMap { evaluate($0)?.score } }
+        Self.ranked(data, limit: limit) { entry in candidate(entry).flatMap { score(title: $0.title, keywords: $0.keywords, subtitle: $0.subtitle) } }
     }
 
     public func rankedMatches<Entry>(_ data: some Sequence<Entry>, limit: Int? = nil, candidate: (Entry) -> SearchableCandidate?) -> [(entry: Entry, match: Match)] {
-        let winners = Self.rankedEntries(data, limit: limit) { entry in candidate(entry).flatMap { fields in evaluate(fields).map { result in ((entry, fields), result.score) } } }.entries
-        return winners.compactMap { entry, fields in match(fields).map { (entry, $0) } }
-    }
-
-    static func rankedEntries<Input, Entry>(_ data: some Sequence<Input>, limit: Int?, scored: (Input) -> (Entry, Double)?) -> (entries: [Entry], count: Int) {
-        func hit(offset: Int, input: Input) -> Ranked<Entry>? { scored(input).flatMap { entry, score in score.isFinite ? Ranked(entry: entry, score: score, offset: offset) : nil } }
-        switch limit {
-        case let count? where count <= 0: return ([], 0)
-        case let limit?:
-            let best = data.enumerated().reduce(into: (heap: Heap<Ranked<Entry>>(), count: 0)) { state, item in
-                switch hit(offset: item.offset, input: item.element) {
-                case let match?:
-                    state.count += 1
-                    switch state.heap.count == limit ? state.heap.max : nil {
-                    case nil: state.heap.insert(match)
-                    case let worst? where match < worst: _ = state.heap.replaceMax(with: match)
-                    case _?: ()
-                    }
-                case nil: ()
-                }
-            }
-            return (best.heap.unordered.sorted().map(\.entry), best.count)
-        case nil:
-            let entries = data.enumerated().compactMap { offset, input in hit(offset: offset, input: input) }.sorted().map(\.entry)
-            return (entries, entries.count)
-        }
+        ranked(data, limit: limit, candidate: candidate).compactMap { entry in candidate(entry).flatMap(match).map { (entry, $0) } }
     }
 
     // --- [MATCHING]
 
-    public func match(_ candidate: SearchableCandidate) -> Match? { evaluate(candidate, highlighting: true) }
-
-    public func score(title: String, keywords: [String] = [], subtitle: String? = nil) -> Double? { evaluate(.init(title: title, keywords: keywords, subtitle: subtitle))?.score }
-
-    public func emphasis(title: String, keywords: [String] = [], subtitle: String? = nil) -> (title: [Range<String.Index>], subtitle: [Range<String.Index>]) {
-        match(.init(title: title, keywords: keywords, subtitle: subtitle)).map { result in (result.title, result.subtitle) } ?? ([], [])
+    public func match(_ candidate: SearchableCandidate) -> Match? {
+        let (title, titleOrigins) = traced(candidate.title)
+        let (subtitle, subtitleOrigins) = candidate.subtitle.map(traced) ?? ("", [])
+        func sources(of ranges: RangeSet<String.Index>, in value: String, _ origins: [Range<String.Index>]) -> [Range<String.Index>] {
+            let scalars = value.unicodeScalars
+            let matched = ranges.ranges.flatMap { range in
+                origins.dropFirst(scalars.distance(from: scalars.startIndex, to: range.lowerBound)).prefix(scalars.distance(from: range.lowerBound, to: range.upperBound))
+            }
+            return Array(RangeSet(matched).ranges)
+        }
+        return evaluate(title, candidate.keywords, subtitle).map { found in
+            Match(score: found.score, title: sources(of: found.title, in: title, titleOrigins), subtitle: sources(of: found.subtitle, in: subtitle, subtitleOrigins))
+        }
     }
 
-    private func evaluate(_ candidate: SearchableCandidate, highlighting: Bool = false) -> Match? {
-        func normalized(_ value: String, highlighting: Bool) -> Text { Self.normalize(value, locale: locale, folding: policy.folding, highlighting: highlighting) }
-
-        let title = isEmpty ? Text() : normalized(candidate.title, highlighting: highlighting)
-        func result(_ score: Double, _ ranges: @autoclosure () -> RangeSet<String.Index>, subtitle: [Range<String.Index>] = []) -> Match {
-            Match(score: score, title: highlighting ? title.sourceRanges(ranges()) : [], subtitle: subtitle)
-        }
-
-        func consume(_ pending: [Substring], in text: String, highlighting: Bool) -> (pending: [Substring], ranges: RangeSet<String.Index>) {
-            switch policy.matching {
-            case .phrase: text.range(of: phrase).map { ([], highlighting ? RangeSet($0) : RangeSet()) } ?? (pending, RangeSet())
-            case .words, .fuzzy: Self.consume(pending, in: text, highlighting: highlighting)
-            }
-        }
-
-        let value = title.value
-        let directMatch: Match? =
-            switch value {
-            case phrase: result(0, RangeSet(value.startIndex..<value.endIndex))
-            case _ where value.hasPrefix(phrase): result(1, RangeSet(value.startIndex..<value.prefix(phrase.count).endIndex))
-            default: value.range(of: phrase).map { span in result(2, RangeSet(span)) }
-            }
-        return directMatch ?? evaluateTokens(candidate, in: value, highlighting: highlighting, normalized: normalized, consume: consume, result: result)
+    public func score(title: String, keywords: [String] = [], subtitle: String? = nil) -> Double? {
+        evaluate(title.normalized(by: folding, in: locale), keywords, subtitle?.normalized(by: folding, in: locale) ?? "")?.score
     }
 
-    private func evaluateTokens(
-        _ candidate: SearchableCandidate, in value: String, highlighting: Bool, normalized: (String, Bool) -> Text,
-        consume: ([Substring], String, Bool) -> (pending: [Substring], ranges: RangeSet<String.Index>), result: (Double, @autoclosure () -> RangeSet<String.Index>, [Range<String.Index>]) -> Match
-    ) -> Match? {
-        let inTitle = policy.matching == .phrase || words.count == 1 ? (pending: words, ranges: RangeSet<String.Index>()) : consume(words, value, highlighting)
-        switch inTitle.pending.first {
-        case nil: return result(2, inTitle.ranges, [])
-        case _?:
-            let window = policy.matching == .fuzzy && letters.count <= value.utf8.count ? matchingWindow(in: value) : nil
-            switch window {
-            case let range?:
-                let gap = Double(range.count - letters.count)
-                return result(3 + gap / (gap + 1), subsequenceRanges(in: value, window: range), [])
-            case nil:
-                let remaining = candidate.keywords.reduce(inTitle.pending) { pending, keyword in pending.isEmpty ? pending : consume(pending, normalized(keyword, false).value, false).pending }
-                return switch remaining.first {
-                case nil: result(4, inTitle.ranges, [])
-                case _?:
-                    candidate.subtitle.flatMap { text in
-                        let subtitle = normalized(text, highlighting)
-                        let consumed = consume(remaining, subtitle.value, highlighting)
-                        return consumed.pending.isEmpty ? result(5, inTitle.ranges, subtitle.sourceRanges(consumed.ranges)) : nil
-                    }
+    private func traced(_ source: String) -> (value: String, origins: [Range<String.Index>]) {
+        let units = source.trimming(while: \.isWhitespace).chunked { $0.isWhitespace && $1.isWhitespace }.map { unit in
+            (text: unit.first?.isWhitespace == true ? " " : unit.folding(options: folding, locale: locale), source: unit.startIndex..<unit.endIndex)
+        }
+        return (units.map(\.text).joined(), units.flatMap { unit in repeatElement(unit.source, count: unit.text.unicodeScalars.count) })
+    }
+
+    private func evaluate(_ title: String, _ keywords: [String], _ subtitle: @autoclosure () -> String) -> (score: Double, title: RangeSet<String.Index>, subtitle: RangeSet<String.Index>)? {
+        switch (isEmpty, title == phrase ? title.startIndex..<title.endIndex : title.range(of: phrase)) {
+        case (true, _): return (0, RangeSet(), RangeSet())
+        case (false, let found?): return (found.lowerBound > title.startIndex ? 2 : found.upperBound < title.endIndex ? 1 : 0, RangeSet(found), RangeSet())
+        case (false, nil):
+            let inTitle = words.count == 1 || matching == .phrase ? (pending: words, ranges: RangeSet()) : consume(words, in: title)
+            switch (inTitle.pending.isEmpty, tightestWindow(in: title)) {
+            case (true, _): return (2, inTitle.ranges, RangeSet())
+            case (false, let window?):
+                let gap = Double(window.count - letters.count)
+                return (3 + gap / (gap + 1), letterRanges(in: title, window: window), RangeSet())
+            case (false, nil):
+                let beside = keywords.reduce(inTitle.pending) { pending, keyword in consume(pending, in: keyword.normalized(by: folding, in: locale)).pending }
+                let inSubtitle = beside.isEmpty ? nil : consume(beside, in: subtitle())
+                return switch inSubtitle {
+                case nil: (4, inTitle.ranges, RangeSet())
+                case let found? where found.pending.isEmpty: (5, inTitle.ranges, found.ranges)
+                case .some: nil
                 }
             }
         }
     }
 
-    private static func consume(_ words: [Substring], in text: String, highlighting: Bool) -> (pending: [Substring], ranges: RangeSet<String.Index>) {
-        switch text.first {
-        case nil: return (words, RangeSet())
-        case _?:
-            let boundaries = chain(
-                CollectionOfOne(text.startIndex).lazy,
-                text.indices.dropLast().lazy.filter { index in
-                    let character = text[index]
-                    return !character.isLetter && !character.isNumber
-                }.map { text.index(after: $0) })
-            func lexicalStarts() -> [Range<String.Index>]? {
-                text.utf8.first { $0 >= 128 }.map { _ in
-                    let tokenizer = NLTokenizer(unit: .word)
-                    tokenizer.string = text
-                    return tokenizer.tokens(for: text.startIndex..<text.endIndex)
+    private func consume(_ words: [Substring], in text: String) -> (pending: [Substring], ranges: RangeSet<String.Index>) {
+        switch matching {
+        case .phrase: return text.range(of: phrase).map { ([], RangeSet($0)) } ?? (words, RangeSet())
+        case .words, .fuzzy:
+            let taken = words.reduce(into: (starts: words.isEmpty ? [] : wordStarts(in: text), pending: [Substring](), ranges: RangeSet<String.Index>())) { state, word in
+                switch state.starts.firstIndex(where: { text[$0...].hasPrefix(word) }) {
+                case let position?:
+                    let start = state.starts.remove(at: position)
+                    state.ranges.insert(contentsOf: start..<text[start...].prefix(word.count).endIndex)
+                case nil: state.pending.append(word)
                 }
             }
-            switch words.count {
-            case 1:
-                let word = words[0]
-                let boundary = boundaries.first { text[$0...].hasPrefix(word) }
-                let lexical = boundary == text.startIndex ? nil : lexicalStarts()?.first { text[$0.lowerBound...].hasPrefix(word) }?.lowerBound
-                let start = boundary.map { min($0, lexical ?? $0) } ?? lexical
-                return start.map { index in ([], highlighting ? RangeSet(index..<text[index...].prefix(word.count).endIndex) : RangeSet()) } ?? (words, RangeSet())
-            default:
-                let starts =
-                    lexicalStarts().map { lexical in Dictionary(grouping: chain(boundaries, lexical.lazy.map(\.lowerBound)).uniqued().sorted()) { text[$0] } }
-                    ?? Dictionary(grouping: boundaries) { text[$0] }
-                let initial = (used: Set<String.Index>(), pending: [Substring](), ranges: highlighting ? RangeSet<String.Index>() : nil)
-                let consumed = words.reduce(into: initial) { state, word in
-                    let start = word.first.flatMap { head in starts[head]?.first { !state.used.contains($0) && text[$0...].hasPrefix(word) } }
-                    switch start {
-                    case let index?:
-                        state.used.insert(index)
-                        state.ranges?.insert(contentsOf: index..<text[index...].prefix(word.count).endIndex)
-                    case nil: state.pending.append(word)
-                    }
-                }
-                return (consumed.pending, consumed.ranges ?? RangeSet())
-            }
+            return (taken.pending, taken.ranges)
         }
     }
 
-    private func matchingWindow(in title: String) -> Range<Int>? {
-        let last = letters.count - 1
-        let hits = title.enumerated().lazy.compactMap { offset, character in positions[character].map { (offset, $0) } }
-        let initial = (iterator: hits.makeIterator(), starts: [Int?](repeating: nil, count: letters.count), best: Range<Int>?.none)
-        return sequence(state: initial) { state -> Range<Int>?? in
-            state.best?.count == letters.count
-                ? nil
-                : state.iterator.next().map { offset, indices in
-                    let completion = indices.first == last ? (last == 0 ? offset : state.starts[last - 1]) : nil
-                    indices.forEach { index in state.starts[index] = index == 0 ? offset : state.starts[index - 1] }
-                    switch completion.map({ $0..<(offset + 1) }) {
-                    case let window? where window.count < (state.best?.count ?? .max): state.best = window
-                    default: ()
-                    }
-                    return state.best
-                }
-        }.reduce(nil) { _, best in best }
+    private func wordStarts(in text: String) -> [String.Index] {
+        let boundaries = chain(CollectionOfOne(text.startIndex), text.indices.lazy.filter { !text[$0].isLetter && !text[$0].isNumber }.map { text.index(after: $0) }).filter { $0 < text.endIndex }
+        func lexical() -> [String.Index] {
+            let tokenizer = NLTokenizer(unit: .word)
+            tokenizer.string = text
+            return tokenizer.tokens(for: text.startIndex..<text.endIndex).map(\.lowerBound)
+        }
+        return text.utf8.allSatisfy { $0 < 128 } ? boundaries : chain(boundaries, lexical()).uniqued().sorted()
     }
 
-    private func subsequenceRanges(in title: String, window: Range<Int>) -> RangeSet<String.Index> {
-        let start = title.index(title.startIndex, offsetBy: window.lowerBound)
-        let end = title.index(start, offsetBy: window.count)
-        let matches = sequence(state: (next: start, letters: letters.makeIterator())) { state in
-            state.letters.next().flatMap { character in
-                title[state.next..<end].firstIndex(of: character).map { lower in
-                    state.next = title.index(after: lower)
-                    return lower..<state.next
+    private func tightestWindow(in title: String) -> Range<Int>? {
+        let initial = (starts: [Int?](repeating: nil, count: letters.count), best: Range<Int>?.none)
+        return letters.isEmpty || letters.count > title.utf8.count
+            ? nil
+            : title.enumerated().reduce(into: initial) { state, character in
+                positions[character.element]?.forEach { index in state.starts[index] = index == 0 ? character.offset : state.starts[index - 1] }
+                let window = character.element == letters.last ? state.starts[letters.count - 1].map { $0..<(character.offset + 1) } : nil
+                state.best = window.map { window in state.best.map { best in window.count < best.count ? window : best } ?? window } ?? state.best
+            }.best
+    }
+
+    private func letterRanges(in title: String, window: Range<Int>) -> RangeSet<String.Index> {
+        var rest = title.dropFirst(window.lowerBound).prefix(window.count)
+        return RangeSet(
+            letters.compactMap { letter in
+                rest.firstIndex(of: letter).map { index in
+                    rest = rest[title.index(after: index)...]
+                    return index..<title.index(after: index)
                 }
-            }
-        }
-        return RangeSet(matches)
+            })
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension StringProtocol {
+    fileprivate func normalized(by folding: String.CompareOptions, in locale: Locale) -> String {
+        self.folding(options: folding, locale: locale).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 }

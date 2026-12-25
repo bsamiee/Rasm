@@ -154,8 +154,8 @@ let benchmarks: @Sendable () -> Void = {
         }
     }
     queries.forEach { regime, query in
-        Benchmark("SearchMatcher.emphasis", configuration: .init(tags: ["regime": regime])) { _, fixture in
-            blackHole(fixture.top.map { candidate in fixture.matcher.emphasis(title: candidate.title, keywords: candidate.keywords, subtitle: candidate.subtitle) })
+        Benchmark("SearchMatcher.match", configuration: .init(tags: ["regime": regime])) { _, fixture in
+            blackHole(fixture.top.map(fixture.matcher.match))
         } setup: {
             let matcher = SearchMatcher(query, locale: Locale(identifier: "en_US_POSIX"))
             let top = matcher.ranked(catalog(1_000), limit: 25, candidate: Optional.some)
