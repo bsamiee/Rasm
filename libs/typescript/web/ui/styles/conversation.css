@@ -123,5 +123,13 @@
 
     [part~='Composer-list'] { position: absolute; inset-block-end: calc(100% + var(--space-2xs)); inset-inline: 0; z-index: var(--z-index-raised); max-block-size: 40svb; padding: var(--space-3xs); overflow-block: auto; overscroll-behavior: contain; list-style: ''; }
 
-    [part~='Composer-level'] { inline-size: 4em; block-size: 0.5em; background: var(--color-accent-fill); border-radius: var(--radius-pill); transform: scaleX(clamp(0.05, var(--composer-level), 1)); }
+    [part~='Composer-level'] {
+        inline-size: 4em;
+        block-size: 0.5em;
+        background: var(--color-accent-fill);
+        border-radius: var(--radius-pill);
+        transform: scaleX(clamp(0.05, var(--composer-level), 1));
+
+        @media (forced-colors: active) { background: CanvasText; }
+    }
 }

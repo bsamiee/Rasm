@@ -147,7 +147,7 @@ const translations = translate(
         previousVersion: 'Previous version',
         nextVersion: 'Next version',
         image: 'Attached picture',
-        time: (at: DateTime.Utc, format: Format) => format.date(at, { hour: 'numeric', minute: '2-digit' }),
+        time: (createdAt: DateTime.Utc, format: Format) => format.date(createdAt, { hour: 'numeric', minute: '2-digit' }),
     },
     {
         ar: {
@@ -178,7 +178,7 @@ const translations = translate(
             previousVersion: 'النسخة السابقة',
             nextVersion: 'النسخة التالية',
             image: 'صورة مرفقة',
-            time: (at, format) => format.date(at, { hour: 'numeric', minute: '2-digit' }),
+            time: (createdAt, format) => format.date(createdAt, { hour: 'numeric', minute: '2-digit' }),
         },
         fa: {
             user: 'شما',
@@ -208,7 +208,7 @@ const translations = translate(
             previousVersion: 'نسخهٔ پیشین',
             nextVersion: 'نسخهٔ بعدی',
             image: 'تصویر پیوست',
-            time: (at, format) => format.date(at, { hour: 'numeric', minute: '2-digit' }),
+            time: (createdAt, format) => format.date(createdAt, { hour: 'numeric', minute: '2-digit' }),
         },
     },
 );
