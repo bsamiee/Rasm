@@ -88,6 +88,7 @@ public actor WindowController: Service {
     private var trackpadError: WindowControlError?
     private var tap: EventTapRouter?
     private var isOnConsole = true
+    private var ready: Deferred<Void, WindowControlError>?
     private var multitouch: MultitouchRecognizer?
     private var focusObservation: (pid: pid_t, task: Task<Void, Never>)?
     private var settingsLoaded = false
@@ -161,7 +162,15 @@ public actor WindowController: Service {
             }
         registrar = claimed
         defer { registrar = nil }
-        unsafe AppDependencyManager.shared.add(dependency: self)
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Window shortcuts and gestures")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
+        let ready = Deferred<Void, WindowControlError>()
+        self.ready = ready
+        defer { ready.resolve(with: .failure(.cancelled)) }
+        unsafe AppDependencyManager.shared.add { [self, ready] in
+            try await ready.value()
+            return self
+        }
         try loadSettings()
         try await WindowControlError.catching { try await hud.configure(state.settings.overlays) }
         try await reloadWorkspaceLayouts()
@@ -606,6 +615,7 @@ public actor WindowController: Service {
             await apply(observations: [event])
             await refreshObservations(in: session)
             refreshDragTargets(in: session)
+            ready?.resolve()
         case .keyboardLayoutChanged(let layout):
             let legends = Dictionary(uniqueKeysWithValues: (0..<128 as Range<CGKeyCode>).compactMap { code in layout?.legend(for: code)?.lowercased().first.map { legend in (code, legend) } })
             tap?.update { context in context.legends = legends }
@@ -728,6 +738,7 @@ public actor WindowController: Service {
             case let scheme?: try WindowControlRequest(url, scheme: scheme)
             case nil: throw WindowControlError.invalidURL(url.absoluteString)
             }
+        try await ready?.value()
         return try await handle(request)
     }
 
