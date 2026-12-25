@@ -1,20 +1,21 @@
 internal import CoreTransferable
 internal import Foundation
 internal import SwiftUI
+internal import Tagged
 internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct SplitDropPayload: Codable, Identifiable, Sendable, Transferable {
-    let id: UUID
+struct SplitDropPayload<Item: Sendable>: Codable, Identifiable, Sendable, Transferable {
+    let id: Tagged<Item, UUID>
 
     static var transferRepresentation: some TransferRepresentation { CodableRepresentation(for: Self.self, contentType: .data).visibility(.ownProcess) }
 }
 
-struct WorkbenchZoneDrop: ViewModifier {
+struct WorkbenchZoneDrop<Item: Sendable>: ViewModifier {
     let isEnabled: Bool
-    let validate: (UUID, Edge?) -> Bool
-    let perform: (UUID, Edge?) -> Void
+    let validate: (SplitDropPayload<Item>.ID, Edge?) -> Bool
+    let perform: (SplitDropPayload<Item>.ID, Edge?) -> Void
 
     @Environment(\.layoutDirection) private var direction
     @Environment(\.theme) private var theme
@@ -22,7 +23,7 @@ struct WorkbenchZoneDrop: ViewModifier {
     @State private var preview: Edge??
 
     func body(content: Content) -> some View {
-        content.contentShape(.rect).dropDestination(for: SplitDropPayload.self, isEnabled: isEnabled) { payloads, session in
+        content.contentShape(.rect).dropDestination(for: SplitDropPayload<Item>.self, isEnabled: isEnabled) { payloads, session in
             switch acceptedDrop(of: payloads.first?.id, in: session) {
             case let drop?: perform(drop.id, drop.edge)
             case nil: ()
@@ -31,18 +32,18 @@ struct WorkbenchZoneDrop: ViewModifier {
         }.onDropSessionUpdated { session in
             let next: Edge?? =
                 switch session.phase {
-                case .entering, .active: acceptedDrop(of: session.localSession?.draggedItemIDs(for: UUID.self).first, in: session).map(\.edge)
+                case .entering, .active: acceptedDrop(of: session.localSession?.draggedItemIDs(for: SplitDropPayload<Item>.ID.self).first, in: session).map(\.edge)
                 case .exiting, .ended, .dataTransferCompleted: nil
                 @unknown default: nil
                 }
             $preview.commit(next)
         }.dropConfiguration { session in
-            let drop = acceptedDrop(of: session.localSession?.draggedItemIDs(for: UUID.self).first, in: session)
+            let drop = acceptedDrop(of: session.localSession?.draggedItemIDs(for: SplitDropPayload<Item>.ID.self).first, in: session)
             return DropConfiguration(operation: drop != nil ? .move : .cancel)
         }.overlay { preview.map(highlight) }
     }
 
-    private func acceptedDrop(of id: UUID?, in session: DropSession) -> (id: UUID, edge: Edge?)? {
+    private func acceptedDrop(of id: SplitDropPayload<Item>.ID?, in session: DropSession) -> (id: SplitDropPayload<Item>.ID, edge: Edge?)? {
         id.flatMap { id in
             let edge = Edge.nearest(to: session.location, in: CGRect(origin: .zero, size: session.size), band: metrics.dropBand)?.physical(in: direction)
             return validate(id, edge) ? (id, edge) : nil

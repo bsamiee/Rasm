@@ -5,6 +5,7 @@ public import Foundation
 internal import Logging
 internal import OrderedCollections
 public import SwiftUI
+internal import Tagged
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -115,7 +116,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     @Environment(\.workbenchMetrics) private var metrics
 
     @State private var history: History<SplitTree<Pane>>
-    @State private var dragSource: (id: UUID, pane: Pane)?
+    @State private var dragSource: (id: SplitDropPayload<Pane>.ID, pane: Pane)?
     @State private var closeRequest: Pane?
     @State private var closing: Set<Pane> = []
     @State private var window = WorkbenchWindow<Pane>()
@@ -280,7 +281,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                 }
             },
             drag: {
-                let id = UUID()
+                let id = SplitDropPayload<Pane>.ID()
                 dragSource = (id, pane)
                 return SplitDropPayload(id: id)
             }, isDragging: Binding(get: { isDragging }, set: { dragSource = $0 ? dragSource : nil }),
@@ -351,10 +352,10 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
     let onActivate: @MainActor () -> Void
     let onClose: @MainActor () -> Void
     let onMoveFocus: @MainActor (MoveCommandDirection) -> Void
-    let drag: @MainActor () -> SplitDropPayload
+    let drag: @MainActor () -> SplitDropPayload<Pane>
     let isDragging: Binding<Bool>
-    let acceptsDrop: @MainActor (UUID, Edge?) -> Bool
-    let onDrop: @MainActor (UUID, Edge?) -> Void
+    let acceptsDrop: @MainActor (SplitDropPayload<Pane>.ID, Edge?) -> Bool
+    let onDrop: @MainActor (SplitDropPayload<Pane>.ID, Edge?) -> Void
     let destinations: [(id: Pane, title: LocalizedStringResource)]
     let canMove: @MainActor (Pane, Edge?) -> Bool
     let move: @MainActor (Pane, Edge?) -> Void
@@ -373,7 +374,8 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
                 case nil: ProgressView(LocalizedStringResource("Loading", bundle: .module))
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }.focusable(interactions: .activate).focusSection().onMoveCommand(perform: onMoveFocus).modifier(WorkbenchZoneDrop(isEnabled: isDragging.wrappedValue, validate: acceptsDrop, perform: onDrop))
+        }.focusable(interactions: .activate).focusSection().onMoveCommand(perform: onMoveFocus).modifier(
+            WorkbenchZoneDrop<Pane>(isEnabled: isDragging.wrappedValue, validate: acceptsDrop, perform: onDrop))
     }
 
     private func header(_ panel: PanelDescriptor) -> some View {
@@ -381,7 +383,7 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
         let isHeaderActive = isActive && appearsActive
         return HStack(spacing: metrics.headerItemSpacing ?? theme.spacing.sm) {
             Button(action: onActivate) { PanelLabel(panel: panel, spacing: metrics.headerLabelSpacing).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain)
-                .focused($isHeaderFocused).focusEffectDisabled().focusVisibleRing(isFocused: isHeaderFocused).draggable(SplitDropPayload.self) { drag() }.dragConfiguration(.movesWithinApp)
+                .focused($isHeaderFocused).focusEffectDisabled().focusVisibleRing(isFocused: isHeaderFocused).draggable(SplitDropPayload<Pane>.self) { drag() }.dragConfiguration(.movesWithinApp)
                 .onDragSessionUpdated { session in isDragging.commit(session.isUnderway(after: isDragging.wrappedValue)) }
 
             panel.isPinned ? Image(systemName: "pin.fill").accessibilityLabel(Text("Pinned", bundle: .module)) : nil

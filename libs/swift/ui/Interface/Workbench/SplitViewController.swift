@@ -497,7 +497,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         }
     }
 
-    func equalizeSplitSizes(_ splitID: UUID? = nil, animated: Bool = true) {
+    func equalizeSplitSizes(_ splitID: SplitTree<Pane>.Split.ID? = nil, animated: Bool = true) {
         let next = tree.equalized(splitID)
         switch next == tree {
         case false:
@@ -619,7 +619,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         item.isSpringLoaded = item.canCollapse
     }
 
-    private func commitDivider(splitID: UUID, state: WorkbenchDividerSplitView.DividerState, in controller: WorkbenchNodeSplitController) {
+    private func commitDivider(splitID: SplitTree<Pane>.Split.ID, state: WorkbenchDividerSplitView.DividerState, in controller: WorkbenchNodeSplitController) {
         let available = controller.availableExtent
         let collapsed: SplitTree<Pane>.Branch? =
             switch state.collapsedIndex {

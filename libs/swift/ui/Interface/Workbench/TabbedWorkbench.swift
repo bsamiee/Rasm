@@ -5,27 +5,28 @@ public import Foundation
 internal import Keyboard
 internal import OrderedCollections
 public import SwiftUI
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor private final class WorkbenchTabMounts {
-    @MainActor final class Mount {
-        let view: NSHostingView<HostedContent<Subview>>
-        weak var responder: NSView?
-        weak var slot: WorkbenchTabSlotView?
+@MainActor private final class WorkbenchTabMount {
+    let view: NSHostingView<HostedContent<Subview>>
+    weak var responder: NSView?
+    weak var slot: WorkbenchTabSlotView?
 
-        init(_ content: HostedContent<Subview>) {
-            view = NSHostingView(rootView: content)
-            view.sizingOptions = []
-            view.autoresizingMask = [.width, .height]
-        }
+    init(_ content: HostedContent<Subview>) {
+        view = NSHostingView(rootView: content)
+        view.sizingOptions = []
+        view.autoresizingMask = [.width, .height]
     }
+}
 
+@MainActor private final class WorkbenchTabMounts<ID: Hashable & Sendable> {
     var detachedLimit = 0
-    private var hosts: OrderedDictionary<UUID, Mount> = [:]
-    private(set) var preferredFocus: UUID?
+    private var hosts: OrderedDictionary<ID, WorkbenchTabMount> = [:]
+    private(set) var preferredFocus: ID?
 
-    func host(for id: UUID, content: Subview, environment: EnvironmentValues, transaction: Transaction) -> Mount {
+    func host(for id: ID, content: Subview, environment: EnvironmentValues, transaction: Transaction) -> WorkbenchTabMount {
         switch hosts.index(forKey: id) {
         case let index?:
             let existing = hosts.values[index]
@@ -33,14 +34,14 @@ public import SwiftUI
             existing.view.update(content, environment: environment, transaction: transaction)
             return existing
         case nil:
-            let host = Mount(HostedContent(content, environment: environment))
+            let host = WorkbenchTabMount(HostedContent(content, environment: environment))
             hosts[id] = host
             pruneDetached(keeping: [id])
             return host
         }
     }
 
-    func bridge(_ options: NSHostingSceneBridgingOptions, from mount: Mount) {
+    func bridge(_ options: NSHostingSceneBridgingOptions, from mount: WorkbenchTabMount) {
         hosts.values.filter { other in other !== mount && !other.view.sceneBridgingOptions.isEmpty }.forEach { other in other.view.sceneBridgingOptions = [] }
         switch mount.view.sceneBridgingOptions == options {
         case false: mount.view.sceneBridgingOptions = options
@@ -48,19 +49,19 @@ public import SwiftUI
         }
     }
 
-    func pruneDetached(keeping active: Set<UUID>) {
+    func pruneDetached(keeping active: Set<ID>) {
         let detached = hosts.elements.compactMap { id, mount in mount.slot == nil && !active.contains(id) ? id : nil }
         let overflow = max(0, detached.count - detachedLimit)
         detached.prefix(overflow).forEach { id in hosts.removeValue(forKey: id) }
     }
 
-    func retain(_ ids: Set<UUID>) {
+    func retain(_ ids: Set<ID>) {
         hosts.elements.filter { id, _ in !ids.contains(id) }.forEach { _, mount in mount.slot?.detach() }
         hosts.removeAll { id, _ in !ids.contains(id) }
         preferredFocus = preferredFocus.flatMap { ids.contains($0) ? $0 : nil }
     }
 
-    func requestFocus(_ id: UUID, alreadySelected: Bool = false) {
+    func requestFocus(_ id: ID, alreadySelected: Bool = false) {
         preferredFocus = id
         switch alreadySelected {
         case true: hosts[id]?.slot?.requestFocus { [weak self] in self?.resolveFocus(id) }
@@ -68,18 +69,18 @@ public import SwiftUI
         }
     }
 
-    func resolveFocus(_ id: UUID) { preferredFocus = preferredFocus == id ? nil : preferredFocus }
+    func resolveFocus(_ id: ID) { preferredFocus = preferredFocus == id ? nil : preferredFocus }
 }
 
 @MainActor final class WorkbenchTabSlotView: NSView {
-    private var host: WorkbenchTabMounts.Mount?
+    private var host: WorkbenchTabMount?
     private var inheritsFocus = false
     private var focusTask: Task<Void, Never>?
     private var onFocus: (@MainActor () -> Void)?
 
     isolated deinit { focusTask?.cancel() }
 
-    fileprivate func mount(_ next: WorkbenchTabMounts.Mount, onFocus: (@MainActor () -> Void)?) {
+    fileprivate func mount(_ next: WorkbenchTabMount, onFocus: (@MainActor () -> Void)?) {
         switch host === next {
         case false:
             let hadFocus = FocusTrap.containsResponder((unsafe window)?.firstResponder, inside: self)
@@ -154,10 +155,10 @@ public import SwiftUI
     }
 }
 
-private struct WorkbenchTabSlot: NSViewRepresentable {
-    let id: UUID
+private struct WorkbenchTabSlot<ID: Hashable & Sendable>: NSViewRepresentable {
+    let id: ID
     let content: Subview
-    let mounts: WorkbenchTabMounts
+    let mounts: WorkbenchTabMounts<ID>
     let activates: Bool
 
     func makeNSView(context _: Context) -> WorkbenchTabSlotView { WorkbenchTabSlotView() }
@@ -179,7 +180,7 @@ private struct WorkbenchTabSlot: NSViewRepresentable {
     static func dismantleNSView(_ view: WorkbenchTabSlotView, coordinator _: Void) { view.detach() }
 }
 
-@MainActor private final class TabCenters { var values: [UUID: CGFloat] = [:] }
+@MainActor private final class TabCenters<ID: Hashable> { var values: [ID: CGFloat] = [:] }
 
 private struct TabCloseOverlay<Close: View>: ViewModifier {
     let isEngaged: Bool
@@ -195,8 +196,8 @@ private struct TabCloseOverlay<Close: View>: ViewModifier {
 
 public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Sendable, Content: View>: View {
     private enum TabControlFocus: Hashable {
-        case tab(UUID)
-        case close(UUID)
+        case tab(WorkbenchTab<Document>.ID)
+        case close(WorkbenchTab<Document>.ID)
     }
 
     @Binding private var layout: WorkbenchTabLayout<Pane, Document>
@@ -212,11 +213,11 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.theme) private var theme
     @Environment(\.workbenchMetrics) private var metrics
-    @State private var window = WorkbenchWindow<UUID>()
-    @State private var mounts = WorkbenchTabMounts()
-    @State private var centers = TabCenters()
+    @State private var window = WorkbenchWindow<WorkbenchTab<Document>.ID>()
+    @State private var mounts = WorkbenchTabMounts<WorkbenchTab<Document>.ID>()
+    @State private var centers = TabCenters<WorkbenchTab<Document>.ID>()
     @State private var isDraggingTab = false
-    @State private var closing: Set<UUID> = []
+    @State private var closing: Set<WorkbenchTab<Document>.ID> = []
     @State private var history: History<WorkbenchTabLayout<Pane, Document>.Arrangement>
     @FocusState private var focusedTabControl: TabControlFocus?
 
@@ -250,7 +251,9 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let tabs = layout.groups.values.flatMap(\.tabs)
         let visibleTabIDs = Set(layout.window.tree.visiblePanes.compactMap { pane in layout.groups[pane]?.selected?.id })
         let selected = layout.window.activePane.flatMap { layout.groups[$0]?.selected?.id }
-        let declared = ForEach(tabs) { tab in content(tab).environment(\.commandScopeDepth, tab.id == selected ? commandScopeDepth.map { $0 + 2 } : nil).containerValue(\.workbenchTabID, tab.id) }
+        let declared = ForEach(tabs) { tab in
+            content(tab).environment(\.commandScopeDepth, tab.id == selected ? commandScopeDepth.map { $0 + 2 } : nil).containerValue(\.workbenchTabID, tab.id.rawValue)
+        }
         return Group(subviews: declared) { children in mounted(children, panes: panes) }.observeWindow(onChange: { window.window = $0 }).onChange(of: Set(tabs.map(\.id)), initial: true) { _, ids in
             mounts.retain(ids)
         }.onChange(of: visibleTabIDs, initial: true) { _, visible in mounts.pruneDetached(keeping: visible) }.onChange(of: layout.arrangement, initial: true) { _, arrangement in
@@ -262,14 +265,14 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     }
 
     private func mounted(_ children: SubviewsCollection, panes: [Pane]) -> some View {
-        let entries = Dictionary(children.compactMap { child in child.containerValues.workbenchTabID.map { ($0, child) } }, uniquingKeysWith: { first, _ in first })
+        let entries = Dictionary(children.compactMap { child in child.containerValues.workbenchTabID.map { (WorkbenchTab<Document>.ID($0), child) } }, uniquingKeysWith: { first, _ in first })
         let state = Binding(get: { layout.window }, set: { layout = layout.replacingWindow($0) })
         window.panels = entries.compactMapValues(\.containerValues.workbenchPanel)
         return Workbench(state, panes: Array(OrderedSet(panes + layout.groups.keys))) { pane in groupView(pane, entries: entries) }.allowsSplit(permitsSplit).layoutSteps(
             undo: history.canUndo ? { restore { $0.undo() } } : nil, redo: history.canRedo ? { restore { $0.redo() } } : nil)
     }
 
-    private func groupView(_ pane: Pane, entries: [UUID: Subview]) -> some View {
+    private func groupView(_ pane: Pane, entries: [WorkbenchTab<Document>.ID: Subview]) -> some View {
         let group = layout.groups[pane] ?? WorkbenchTabGroup()
         let active = layout.window.activePane == pane
         return VStack(spacing: 0) {
@@ -280,7 +283,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                 case nil: Color.clear
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).modifier(
-                WorkbenchZoneDrop(
+                WorkbenchZoneDrop<WorkbenchTab<Document>>(
                     isEnabled: isDraggingTab, validate: { tab, edge in layout.owner(of: tab) != nil && edge.map { newPane != nil && permitsSplit(pane, $0) } ?? true },
                     perform: { tab, edge in
                         isDraggingTab = false
@@ -294,7 +297,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         }
     }
 
-    private func tabBar(of pane: Pane, group: WorkbenchTabGroup<Document>, entries: [UUID: Subview], isActivePane: Bool) -> some View {
+    private func tabBar(of pane: Pane, group: WorkbenchTabGroup<Document>, entries: [WorkbenchTab<Document>.ID: Subview], isActivePane: Bool) -> some View {
         let padding = metrics.tabBarHorizontalPadding ?? theme.spacing.xs
         let tabs = HStack(spacing: metrics.tabSpacing ?? theme.spacing.xxs) {
             ForEach(group.tabs) { tab in
@@ -312,10 +315,10 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             Color.clear.frame(height: 0).containerRelativeFrame(.horizontal) { width, _ in max(0, width - 2 * padding) }
             tabs
         }.background { Color.clear.contentShape(.rect).onTapGesture(count: 2) { openTab?(pane) } }.coordinateSpace(.named(pane))
-        let reordered = row.reorders(group.tabs, along: .horizontal) { ids, destination in insert(ids, in: pane, at: destination) }.dragContainer(for: SplitDropPayload.self) { (ids: [UUID]) in
-            ids.map(SplitDropPayload.init(id:))
+        let reordered = row.reorders(group.tabs, along: .horizontal) { ids, destination in insert(ids, in: pane, at: destination) }.dragContainer(for: SplitDropPayload<WorkbenchTab<Document>>.self) {
+            (ids: [WorkbenchTab<Document>.ID]) in ids.map(SplitDropPayload.init(id:))
         }.dragConfiguration(.movesWithinApp).onDragSessionUpdated { session in $isDraggingTab.commit(session.isUnderway(after: isDraggingTab)) }.dropDestination(
-            for: SplitDropPayload.self, isEnabled: isDraggingTab
+            for: SplitDropPayload<WorkbenchTab<Document>>.self, isEnabled: isDraggingTab
         ) { payloads, session in
             let ids = payloads.map(\.id)
             switch destination(of: ids, over: session, in: group) {
@@ -323,19 +326,19 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             case nil: isDraggingTab = false
             }
         }.dropConfiguration { session in
-            destination(of: session.localSession?.draggedItemIDs(for: UUID.self) ?? [], over: session, in: group).map { DropConfiguration(operation: .move, destination: $0) }
+            destination(of: session.localSession?.draggedItemIDs(for: WorkbenchTab<Document>.ID.self) ?? [], over: session, in: group).map { DropConfiguration(operation: .move, destination: $0) }
                 ?? DropConfiguration(operation: .forbidden)
         }
         return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 reordered.padding(.horizontal, padding).onRovingMoveCommand(axes: .horizontal) { delta in
                     let ids = group.tabs.map(\.id)
-                    let current: UUID? =
+                    let current: WorkbenchTab<Document>.ID? =
                         switch focusedTabControl {
                         case .tab(let id), .close(let id): ids.contains(id) ? id : group.selected?.id
                         case nil: group.selected?.id
                         }
-                    let next: UUID? =
+                    let next: WorkbenchTab<Document>.ID? =
                         switch delta {
                         case .left: RovingFocus.step(in: ids, current: current, offset: -1)
                         case .right: RovingFocus.step(in: ids, current: current, offset: 1)
@@ -424,18 +427,20 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             }
     }
 
-    private func destination(of ids: [UUID], over session: DropSession, in group: WorkbenchTabGroup<Document>) -> ReorderDifference<UUID, ReorderableSingleCollectionIdentifier>.Destination? {
-        let reported: ReorderDifference<UUID, ReorderableSingleCollectionIdentifier>.Destination? = session.reorderDestination(for: WorkbenchTab<Document>.self)
+    private func destination(
+        of ids: [WorkbenchTab<Document>.ID], over session: DropSession, in group: WorkbenchTabGroup<Document>
+    ) -> ReorderDifference<WorkbenchTab<Document>.ID, ReorderableSingleCollectionIdentifier>.Destination? {
+        let reported: ReorderDifference<WorkbenchTab<Document>.ID, ReorderableSingleCollectionIdentifier>.Destination? = session.reorderDestination(for: WorkbenchTab<Document>.self)
         let next = group.tabs.first(centeredPast: session.location.x, in: layoutDirection) { tab in centers.values[tab.id] }?.id
-        let pointed = ReorderDifference<UUID, ReorderableSingleCollectionIdentifier>.Destination(position: next.map { .before($0) } ?? .end)
+        let pointed = ReorderDifference<WorkbenchTab<Document>.ID, ReorderableSingleCollectionIdentifier>.Destination(position: next.map { .before($0) } ?? .end)
         let owners = ids.compactMap { id in layout.owner(of: id) }
         let isOurs = !ids.isEmpty && owners.count == ids.count
         let arrives = ids.allSatisfy { id in group[id] == nil }
         return isOurs ? reported ?? (arrives ? pointed : nil) : nil
     }
 
-    private func insert(_ ids: [UUID], in pane: Pane, at destination: ReorderDifference<UUID, ReorderableSingleCollectionIdentifier>.Destination) {
-        let anchor: UUID? =
+    private func insert(_ ids: [WorkbenchTab<Document>.ID], in pane: Pane, at destination: ReorderDifference<WorkbenchTab<Document>.ID, ReorderableSingleCollectionIdentifier>.Destination) {
+        let anchor: WorkbenchTab<Document>.ID? =
             switch destination.position {
             case .before(let id): id
             case .end: nil
@@ -507,7 +512,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
 
     // --- [LAYOUT]
 
-    private func select(_ id: UUID, in pane: Pane) {
+    private func select(_ id: WorkbenchTab<Document>.ID, in pane: Pane) {
         switch layout.groups[pane]?[id] {
         case .some:
             let next = layout.selecting(id, in: pane)
@@ -529,7 +534,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         }
     }
 
-    private func move(_ id: UUID, to target: WorkbenchTabLayout<Pane, Document>.Destination) {
+    private func move(_ id: WorkbenchTab<Document>.ID, to target: WorkbenchTabLayout<Pane, Document>.Destination) {
         let next = layout.moving(id, to: target, allowsSplit: permitsSplit)
         switch next == layout {
         case false:
@@ -565,7 +570,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         }
     }
 
-    @discardableResult private func close(_ id: UUID) async -> Bool {
+    @discardableResult private func close(_ id: WorkbenchTab<Document>.ID) async -> Bool {
         switch (layout.owner(of: id).flatMap { layout.groups[$0]?[id] }?.kind, closing.contains(id)) {
         case (.regular, false), (.preview, false):
             closing.insert(id)
