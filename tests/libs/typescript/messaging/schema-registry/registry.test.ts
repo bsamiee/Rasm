@@ -1,11 +1,12 @@
 import { once } from 'node:events';
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
 import { text } from 'node:stream/consumers';
-import { create } from '@bufbuild/protobuf';
-import { TimestampSchema } from '@bufbuild/protobuf/wkt';
+import { create, fromJson } from '@bufbuild/protobuf';
+import { FieldDescriptorProto_Label, FieldDescriptorProto_Type, TimestampSchema } from '@bufbuild/protobuf/wkt';
 import { Compatibility, FieldEncryptionExecutor, LocalKmsDriver, RuleMode, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
 import { assert, it, layer, type Vitest } from '@effect/vitest';
 import { assertInstanceOf, assertNone } from '@effect/vitest/utils';
+import { SchemaRegistryError } from '@rasm/schema-registry/errors';
 import type { SchemaFormat } from '@rasm/schema-registry/format';
 import { AvroSchemaFormat } from '@rasm/schema-registry/formats/avro';
 import { JsonSchemaFormat } from '@rasm/schema-registry/formats/json';
@@ -13,34 +14,57 @@ import { ProtobufSchemaFormat } from '@rasm/schema-registry/formats/protobuf';
 import { SchemaRegistry } from '@rasm/schema-registry/registry';
 import { ApicurioWireFormat } from '@rasm/schema-registry/wire-formats/apicurio';
 import { ConfluentWireFormat } from '@rasm/schema-registry/wire-formats/confluent';
-import { Array, Cause, Config, Context, Deferred, Effect, FiberSet, Layer, Number, Option, Redacted, Ref, Result, Schedule, Schema, SchemaIssue } from 'effect';
+import { Arbitrary, Array, Cause, Config, Context, Deferred, Effect, FiberSet, Layer, MutableRef, Number, Option, Predicate, Redacted, Ref, Result, Schedule, Schema, SchemaIssue, Struct } from 'effect';
 import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpTraceContext } from 'effect/http';
 import { TestClock } from 'effect/testing';
-import { GenericContainer, Wait } from 'testcontainers';
+import { GenericContainer, Network, Wait } from 'testcontainers';
 import manifest from '#/package.json' with { type: 'json' };
+import { protoFile } from '#/proto-file';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const PORT = 8081;
+const { images } = manifest.nx.metadata.docker;
+const secret = Redacted.make('secret');
+const encryption = { encryption: [FieldEncryptionExecutor], kms: [LocalKmsDriver], config: { secret } };
+
+const changes = {
+    Add: (fields: readonly Column[], _at: number, key: number) => [...fields, { key, name: `f${key}`, earlier: [], wide: false }],
+    Drop: (fields: readonly Column[], at: number) => (fields.length > 1 ? Array.remove(fields, at) : fields),
+    Rename: (fields: readonly Column[], at: number) => fields.map((field, index) => (index === at ? { ...field, name: `${field.name}x`, earlier: [...field.earlier, field.name] } : field)),
+    Widen: (fields: readonly Column[], at: number) => fields.map((field, index) => (index === at ? { ...field, wide: true } : field)),
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Stock = Schema.Struct({ sku: Schema.String, count: Schema.Int.check(Schema.isGreaterThan(0)), warehouse: Schema.String });
 const Order = Schema.Struct({ sku: Schema.String, quantity: Schema.FiniteFromString }).annotate({ title: 'Order' });
+const Payment = Schema.Struct({ card: Schema.String });
+const Priced = Schema.Struct({ sku: Schema.String, price: Schema.Struct({ cents: Schema.Int }) });
 
-class Redpanda extends Context.Service<Redpanda, URL>()('@rasm/test-schema-registry/registry.test/Redpanda') {
+interface Column {
+    readonly key: number;
+    readonly name: string;
+    readonly earlier: readonly string[];
+    readonly wide: boolean;
+}
+
+const Step = Schema.TaggedUnion({ Evolve: { field: Schema.Natural, change: Schema.Literals(Struct.keys(changes)) }, Write: { writer: Schema.Natural, seed: Schema.Natural } });
+
+class Registries extends Context.Service<Registries, { readonly redpanda: URL; readonly confluent: URL }>()('@rasm/test-schema-registry/registry.test/Registries') {
     static readonly layer = Layer.effect(
         this,
-        Effect.promise(() =>
-            new GenericContainer(manifest.nx.metadata.docker.images.redpanda)
-                .withCommand(['redpanda', 'start', '--mode', 'dev-container', '--smp', '1', '--schema-registry-addr', `0.0.0.0:${PORT}`])
-                .withExposedPorts(PORT)
-                .withWaitStrategy(Wait.forHttp('/subjects', PORT))
-                .start(),
-        ).pipe(
-            Effect.acquireDisposable,
-            Effect.map((container) => new URL(`http://${container.getHost()}:${container.getMappedPort(PORT)}`)),
-        ),
+        Effect.gen(function* () {
+            const network = yield* Effect.acquireDisposable(Effect.promise(() => new Network().start()));
+            const start = (container: GenericContainer) =>
+                Effect.promise(() => container.withNetwork(network).withExposedPorts(PORT).withWaitStrategy(Wait.forHttp('/subjects', PORT)).start()).pipe(
+                    Effect.acquireDisposable,
+                    Effect.map((started) => new URL(`http://${started.getHost()}:${started.getMappedPort(PORT)}`)),
+                );
+            const redpanda = yield* start(new GenericContainer(images.redpanda).withNetworkAliases('broker').withCommand(['redpanda', 'start', '--mode', 'dev-container', '--smp', '1', '--kafka-addr', '0.0.0.0:9092', '--advertise-kafka-addr', 'broker:9092', '--schema-registry-addr', `0.0.0.0:${PORT}`]));
+            const confluent = yield* start(new GenericContainer(images.confluentSchemaRegistry).withEnvironment({ SCHEMA_REGISTRY_HOST_NAME: 'registry', SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: 'PLAINTEXT://broker:9092' }));
+            return { redpanda, confluent };
+        }),
     );
 }
 
@@ -48,8 +72,8 @@ class Redpanda extends Context.Service<Redpanda, URL>()('@rasm/test-schema-regis
 
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
-const overHttp = Redpanda.pipe(
-    Effect.map((url) => SchemaRegistry.layer({ urls: [url], retrySchedule: Schedule.recurs(0) })),
+const overHttp = Registries.pipe(
+    Effect.map(({ redpanda }) => SchemaRegistry.layer({ urls: [redpanda], retrySchedule: Schedule.recurs(0) })),
     Layer.unwrap,
     Layer.provide(FetchHttpClient.layer),
 );
@@ -62,8 +86,22 @@ const exchange = Effect.fnUntraced(function* <A>(format: SchemaFormat<A>, topic:
     return sent;
 });
 
+const lineage = <A>(name: string, formatOf: (columns: readonly Column[]) => SchemaFormat<A>, messageOf: (columns: readonly Column[], values: Readonly<Record<string, number>>) => A) => ({
+    name,
+    stated: (columns: readonly Column[]): Pick<SchemaFormat<unknown>, 'info'> => formatOf(columns),
+    write: Effect.fnUntraced(function* (columns: readonly Column[], topic: string, values: Readonly<Record<string, number>>) {
+        const { encode } = yield* SchemaRegistry.use(({ codec }) => codec(formatOf(columns), { subjectNameStrategyType: SubjectNameStrategyType.TOPIC }));
+        return (yield* encode(topic, messageOf(columns, values))).payload;
+    }),
+    read: Effect.fnUntraced(function* (columns: readonly Column[], topic: string, payload: Uint8Array) {
+        const { decode } = yield* SchemaRegistry.use(({ codec }) => codec(formatOf(columns), { subjectNameStrategyType: SubjectNameStrategyType.TOPIC }));
+        const read: unknown = yield* decode(topic, payload);
+        return columns.map(({ name: field }) => [field, Predicate.isObject(read) ? read[field] : undefined]);
+    }),
+});
+
 const encodeBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const respond = Effect.fnUntraced(function* (answer: (path: string, asked: number, body: string) => { readonly status?: number; readonly body: unknown } | undefined) {
+const respond = Effect.fnUntraced(function* (answer: (path: string, requestCount: number, body: string) => { readonly status?: number; readonly body: unknown } | undefined) {
     const requests = yield* Ref.make(Array.empty<{ readonly path: string; readonly authorization: string | undefined; readonly headers: IncomingHttpHeaders; readonly body: string }>());
     const abandoned = yield* Deferred.make<string>();
     const run = yield* FiberSet.makeRuntime<never>();
@@ -93,6 +131,28 @@ const record = (...fields: readonly { readonly name: string; readonly type: stri
 const initial = record({ name: 'sku', type: 'string' });
 const extended = record({ name: 'sku', type: 'string' }, { name: 'warehouse', type: 'string', default: 'central' });
 const breaking = record({ name: 'sku', type: 'string' }, { name: 'count', type: 'long' });
+
+const rowOf = (columns: readonly Column[]) =>
+    protoFile({ name: 'row.proto', messageType: [{ name: 'Row', field: columns.map(({ key, name, wide }) => ({ name, jsonName: name, number: key + 1, label: FieldDescriptorProto_Label.OPTIONAL, type: wide ? FieldDescriptorProto_Type.UINT32 : FieldDescriptorProto_Type.INT32 })) }] }).message('Row');
+const lineages = [
+    lineage(
+        'Avro',
+        (columns) => new AvroSchemaFormat(Schema.Unknown, { definition: { type: 'record', name: 'Row', fields: columns.map(({ name, earlier, wide }) => ({ name, aliases: [...earlier], type: wide ? 'double' : 'int', default: 0 })) } }),
+        (_columns, values) => values,
+    ),
+    lineage(
+        'Protobuf',
+        (columns) => new ProtobufSchemaFormat(rowOf(columns)),
+        (columns, values) => fromJson(rowOf(columns), values),
+    ),
+];
+const subjects = MutableRef.make(0);
+
+const payment = { card: '4111 1111 1111 1111' };
+const cleartext = new JsonSchemaFormat(Payment);
+const sealed = new JsonSchemaFormat(Schema.Struct({ card: Schema.String.annotate({ 'confluent:tags': ['PII'] }) }), {
+    ruleSet: { domainRules: [{ name: 'card', kind: 'TRANSFORM', mode: RuleMode.WRITEREAD, type: 'ENCRYPT', tags: ['PII'], params: { 'encrypt.kek.name': 'payments', 'encrypt.kms.type': 'local-kms', 'encrypt.kms.key.id': 'payments-key' }, onFailure: 'ERROR,ERROR' }] },
+});
 
 const metadata = { properties: { retention: 'monthly' } };
 const stock = { count: 9, sku: 'w-9', warehouse: 'south' };
@@ -124,9 +184,9 @@ const exchanges = (methods: Vitest.MethodsNonLive<SchemaRegistry>) => {
         'registers the schema $name states and frames its message under that ID',
         Effect.fnUntraced(function* ({ name, body, send }) {
             const { payload } = yield* send(`framed-${name}`);
-            const held = yield* SchemaRegistry.use(({ call }) => call(`framed-${name}-value`, (client, subject) => client.getLatestSchemaMetadata(subject)));
-            assert.strictEqual(payload.toHex(), `00${(held.id ?? 0).toString(16).padStart(8, '0')}${body}`);
-            assert.deepStrictEqual(held.metadata, metadata);
+            const registeredSchema = yield* SchemaRegistry.use(({ call }) => call(`framed-${name}-value`, (client, subject) => client.getLatestSchemaMetadata(subject)));
+            assert.strictEqual(payload.toHex(), `00${(registeredSchema.id ?? 0).toString(16).padStart(8, '0')}${body}`);
+            assert.deepStrictEqual(registeredSchema.metadata, metadata);
         }),
     );
 
@@ -169,6 +229,19 @@ const exchanges = (methods: Vitest.MethodsNonLive<SchemaRegistry>) => {
     );
 
     methods.effect(
+        'refuses a message that names its schema by the ID of the other kind, whatever its first bytes frame',
+        Effect.fnUntraced(function* () {
+            const { register, codec } = yield* SchemaRegistry;
+            const { id } = yield* register('headed-value', initial);
+            const { payload } = Result.getOrThrow(new ApicurioWireFormat().encode('headed', Uint8Array.fromHex('06772d39'), { id }));
+            const { decode } = yield* codec(initial, { wireFormat: new ApicurioWireFormat(), subjectNameStrategyType: SubjectNameStrategyType.TOPIC });
+            const failure = yield* Effect.flip(Effect.asVoid(decode('headed', payload, { 'apicurio.value.globalId': '7' })));
+            assertInstanceOf(failure, SchemaRegistryError);
+            assert.deepStrictEqual([failure.reason, failure.subject], [{ _tag: 'Serialization' }, 'headed']);
+        }),
+    );
+
+    methods.effect(
         'finds no subject once it is deleted',
         Effect.fnUntraced(function* () {
             const { register, call } = yield* SchemaRegistry;
@@ -182,7 +255,7 @@ const exchanges = (methods: Vitest.MethodsNonLive<SchemaRegistry>) => {
 
 layer(SchemaRegistry.layerMemory())('SchemaRegistry in memory', exchanges);
 
-layer(Redpanda.layer)('Redpanda', (server) => {
+layer(Registries.layer)('Registries', (server) => {
     server.layer(overHttp)('SchemaRegistry over HTTP', (methods) => {
         exchanges(methods);
 
@@ -201,6 +274,82 @@ layer(Redpanda.layer)('Redpanda', (server) => {
             }),
         );
 
+        lineages.forEach(({ name, stated, write, read }) => {
+            methods.effect.prop(
+                `reads each ${name} message in the columns of every later schema the registry calls compatible`,
+                { steps: Arbitrary.array(Arbitrary.schema(Step), { maxLength: 8 }) },
+                Effect.fnUntraced(function* ({ steps }) {
+                    const { register, isCompatible, call } = yield* SchemaRegistry;
+                    const topic = `${name}-${MutableRef.incrementAndGet(subjects)}`;
+                    const subject = `${topic}-value`;
+                    const first: readonly Column[] = [{ key: 0, name: 'f0', earlier: [], wide: false }];
+                    yield* call(subject, (client) => client.updateConfig(subject, { compatibility: Compatibility.BACKWARD_TRANSITIVE }));
+                    yield* register(subject, stated(first));
+                    const { versions, log } = yield* Effect.reduce(
+                        [...steps, Step.cases.Write.make({ writer: 0, seed: 7 })],
+                        (): { readonly versions: Array.NonEmptyReadonlyArray<readonly Column[]>; readonly log: readonly { readonly version: number; readonly values: ReadonlyMap<number, number>; readonly payload: Uint8Array }[] } => ({ versions: [first], log: [] }),
+                        (state, step) =>
+                            Step.match(step, {
+                                Evolve: Effect.fnUntraced(function* ({ field, change }) {
+                                    const latest = Array.lastNonEmpty(state.versions);
+                                    const next = changes[change](latest, field % latest.length, state.versions.length);
+                                    return (yield* isCompatible(subject, stated(next))) ? yield* Effect.as(register(subject, stated(next)), { ...state, versions: Array.append(state.versions, next) }) : state;
+                                }),
+                                Write: Effect.fnUntraced(function* ({ writer, seed }) {
+                                    const version = writer % state.versions.length;
+                                    const columns = state.versions[version] ?? first;
+                                    const values = new Map(columns.map(({ key }) => [key, (seed % 1000) + key + 1]));
+                                    const payload = yield* write(columns, topic, Object.fromEntries(columns.map(({ key, name: field }) => [field, values.get(key) ?? 0])));
+                                    return { ...state, log: [...state.log, { version, values, payload }] };
+                                }),
+                            }),
+                    );
+                    yield* Effect.forEach(versions, (columns, reader) =>
+                        Effect.forEach(
+                            log.filter(({ version }) => version <= reader),
+                            Effect.fnUntraced(function* ({ values, payload }) {
+                                assert.deepStrictEqual(
+                                    yield* read(columns, topic, payload),
+                                    columns.map(({ key, name: field }) => [field, values.get(key) ?? 0]),
+                                );
+                            }),
+                        ),
+                    );
+                }),
+                { arbitrary: { runs: 40, concurrency: 8 }, timeout: 120_000 },
+            );
+        });
+
+        methods.effect(
+            'sends an Avro record holding a type of another subject under its references, and reads it in a later schema',
+            Effect.fnUntraced(function* () {
+                const { register, codec, call } = yield* SchemaRegistry;
+                const references = [{ name: 'shop.Money', subject: 'money-value', version: 1 }];
+                const priced = <S extends Schema.Top>(message: S, ...added: readonly { readonly name: string; readonly type: string; readonly default: string }[]) =>
+                    new AvroSchemaFormat(message, { references, definition: { type: 'record', name: 'Priced', namespace: 'shop', fields: [{ name: 'sku', type: 'string' }, { name: 'price', type: 'shop.Money' }, ...added] } });
+                yield* register('money-value', new AvroSchemaFormat(Schema.Unknown, { definition: { type: 'record', name: 'Money', namespace: 'shop', fields: [{ name: 'cents', type: 'long' }] } }));
+                const value = { sku: 'w-9', price: { cents: 250 } };
+                const { payload } = yield* exchange(priced(Priced), 'priced', value);
+                assert.deepStrictEqual((yield* call('priced-value', (client, subject) => client.getLatestSchemaMetadata(subject))).references, references);
+                const later = yield* codec(priced(Schema.Struct({ ...Priced.fields, note: Schema.String }), { name: 'note', type: 'string', default: 'none' }));
+                assert.deepStrictEqual(yield* later.decode('priced', payload), { ...value, note: 'none' });
+            }),
+        );
+
+        methods.effect(
+            'registers a Protobuf file by itself, then the message that imports it',
+            Effect.fnUntraced(function* () {
+                const { register, call } = yield* SchemaRegistry;
+                const kind = protoFile({ name: 'kind.proto', enumType: [{ name: 'Kind', value: [{ name: 'KIND_NONE', number: 0 }] }] }).file;
+                const parcel = protoFile({ name: 'parcel.proto', dependency: ['kind.proto'], messageType: [{ name: 'Parcel', field: [{ name: 'kind', number: 1, label: FieldDescriptorProto_Label.OPTIONAL, type: FieldDescriptorProto_Type.ENUM, typeName: '.audit.Kind' }] }] }, kind).message('Parcel');
+                const format = new ProtobufSchemaFormat(parcel, { references: [{ name: 'kind.proto', subject: 'kind-value', version: 1 }] });
+                assert.strictEqual((yield* Effect.flip(register('parcel-value', format))).reason._tag, 'InvalidSchema');
+                yield* register('kind-value', { info: ProtobufSchemaFormat.info(kind) });
+                yield* register('parcel-value', format);
+                assert.deepStrictEqual(yield* call('parcel-value', (client, subject) => client.getAllVersions(subject)), [1]);
+            }),
+        );
+
         methods.effect(
             'refuses a definition its format does not allow as InvalidSchema',
             Effect.fnUntraced(function* () {
@@ -213,21 +362,41 @@ layer(Redpanda.layer)('Redpanda', (server) => {
     server.effect(
         'asks the registry about a schema once, however many messages follow',
         Effect.fnUntraced(function* () {
-            const asked = yield* Ref.make(0);
-            const counted = HttpClient.HttpClient.pipe(Effect.map(HttpClient.tapRequest(() => Ref.update(asked, Number.increment))), Layer.effect(HttpClient.HttpClient), Layer.provide(FetchHttpClient.layer));
-            const registry = yield* SchemaRegistry.make({ urls: [yield* Redpanda] }).pipe(Effect.provide(counted));
+            const { redpanda } = yield* Registries;
+            const requestCount = yield* Ref.make(0);
+            const counted = HttpClient.HttpClient.pipe(Effect.map(HttpClient.tapRequest(() => Ref.update(requestCount, Number.increment))), Layer.effect(HttpClient.HttpClient), Layer.provide(FetchHttpClient.layer));
+            const registry = yield* SchemaRegistry.make({ urls: [redpanda] }).pipe(Effect.provide(counted));
             const { encode, decode } = yield* registry.codec(avro, { autoRegisterSchemas: true });
             const send = Effect.flatMap(encode('counted', stock), ({ payload }) => decode('counted', payload));
             yield* send;
-            const first = yield* Ref.get(asked);
+            const first = yield* Ref.get(requestCount);
             yield* Effect.replicateEffect(send, 50, { discard: true });
-            assert.strictEqual(yield* Ref.get(asked), first);
+            assert.strictEqual(yield* Ref.get(requestCount), first);
+        }),
+    );
+
+    server.effect.each([
+        { name: 'registered', at: 'confluent' as const, options: { autoRegisterSchemas: true }, schema: sealed },
+        { name: 'known', at: 'confluent' as const, options: {}, schema: sealed },
+        { name: 'latest', at: 'confluent' as const, options: { useLatestVersion: true }, schema: sealed },
+        { name: 'foreign', at: 'redpanda' as const, options: { useLatestVersion: true }, schema: cleartext },
+    ])(
+        'refuses to write under a $name schema $at holds without the rules of its format, and reads what was sent in clear',
+        Effect.fnUntraced(function* ({ name, at, options, schema }) {
+            const { [at]: url } = yield* Registries;
+            const { register, codec } = yield* SchemaRegistry.make({ urls: [url], rules: encryption, retrySchedule: Schedule.recurs(0) }).pipe(Effect.provide(FetchHttpClient.layer));
+            yield* register(`${name}-value`, schema);
+            const { encode, decode } = yield* codec(sealed, { ...options, subjectNameStrategyType: SubjectNameStrategyType.TOPIC });
+            const failure = yield* Effect.flip(encode(name, payment));
+            assertInstanceOf(failure, SchemaRegistryError);
+            assert.deepStrictEqual([failure.reason, failure.subject], [{ _tag: 'Configuration' }, `${name}-value`]);
+            const { payload } = yield* Effect.flatMap(codec(cleartext, { useLatestVersion: true, subjectNameStrategyType: SubjectNameStrategyType.TOPIC }), (theirs) => theirs.encode(name, payment));
+            assert.deepStrictEqual(yield* decode(name, payload), payment);
         }),
     );
 });
 
 const cluster = { logicalCluster: 'lsrc-1', identityPoolIds: ['pool-1', 'pool-2'] };
-const secret = Redacted.make('secret');
 
 it.live.each([
     { credentials: () => ({ _tag: 'Basic' as const, username: 'reader', password: secret }), signed: 'Basic cmVhZGVyOnNlY3JldA==', granted: undefined },
@@ -243,7 +412,7 @@ it.live.each([
         const seen = (yield* requests).map(({ path, authorization, body, headers }) => ({ path, authorization, body, sent: [headers['target-sr-cluster'], headers['confluent-identity-pool-id']] }));
         assert.deepStrictEqual(
             seen.filter(({ path }) => path.startsWith('/token')),
-            Array.fromNullishOr(granted).map((asked) => ({ ...asked, sent: [undefined, undefined] })),
+            Array.fromNullishOr(granted).map((grant) => ({ ...grant, sent: [undefined, undefined] })),
         );
         assert.sameDeepMembers(
             seen.filter(({ path }) => path.startsWith('/subjects')).map(({ body: _, ...rest }) => rest),
@@ -270,7 +439,7 @@ it.live.each([
 it.effect(
     'renews a token once four fifths of its lifetime are over',
     Effect.fnUntraced(function* () {
-        const { requests, url } = yield* respond((path, asked) => ({ body: path === '/token' ? { access_token: `granted-${asked}`, expires_in: 100 } : { id: 1 } }));
+        const { requests, url } = yield* respond((path, requestCount) => ({ body: path === '/token' ? { access_token: `granted-${requestCount}`, expires_in: 100 } : { id: 1 } }));
         const { call } = yield* connect({ urls: [url], credentials: { _tag: 'OAuth', issuer: new URL('/token', url), clientId: 'app', clientSecret: secret } });
         const ask = call('ledger', (client) => client.getAllSubjects());
         yield* ask;
@@ -288,7 +457,7 @@ it.effect(
 it.live(
     'asks again after an outage of the registry or of the issuer, on the schedule it was given',
     Effect.fnUntraced(function* () {
-        const { requests, url } = yield* respond((path, asked) => (asked === 0 ? { status: 503, body: {} } : { body: path === '/token' ? { access_token: 'granted' } : { id: 1 } }));
+        const { requests, url } = yield* respond((path, requestCount) => (requestCount === 0 ? { status: 503, body: {} } : { body: path === '/token' ? { access_token: 'granted' } : { id: 1 } }));
         const { register } = yield* connect({ urls: [url], retrySchedule: Schedule.recurs(2), credentials: { _tag: 'OAuth', issuer: new URL('/token', url), clientId: 'app', clientSecret: secret } });
         assert.strictEqual((yield* register('ledger', initial)).id, 1);
         assert.deepStrictEqual(
@@ -301,19 +470,21 @@ it.live(
 it.live(
     'keeps the keys of an encrypted field in the key registry beside the schemas, under the same credentials',
     Effect.fnUntraced(function* () {
-        const { requests, url } = yield* respond((path, asked, body) =>
-            path.startsWith('/dek-registry') && asked === 0 && body === '' ? { status: 404, body: { error_code: 40_470, message: 'Key not found' } } : { body: { id: 1, kekName: 'orders', ts: 0, ...(body.startsWith('{') && Schema.decodeSync(Schema.fromJsonString(Schema.JsonObject))(body)) } },
-        );
         const order = Schema.Struct({ card: Schema.String.annotate({ 'confluent:tags': ['PII'] }) });
         const params = { 'encrypt.kek.name': 'orders', 'encrypt.kms.type': 'local-kms', 'encrypt.kms.key.id': 'orders-key' };
         const format = new JsonSchemaFormat(order, { ruleSet: { domainRules: [{ name: 'card', kind: 'TRANSFORM', mode: RuleMode.WRITEREAD, type: 'ENCRYPT', tags: ['PII'], params }] } });
-        const { codec } = yield* connect({ urls: [url], credentials: { _tag: 'Token', token: secret }, rules: { encryption: [FieldEncryptionExecutor], kms: [LocalKmsDriver], config: { secret } } });
+        const { requests, url } = yield* respond((path, requestCount, body) =>
+            path.startsWith('/dek-registry') && requestCount === 0 && body === ''
+                ? { status: 404, body: { error_code: 40_470, message: 'Key not found' } }
+                : { body: { ...(path.startsWith('/schemas/ids') && format.info), id: 1, kekName: 'orders', ts: 0, ...(body.startsWith('{') && Schema.decodeSync(Schema.fromJsonString(Schema.JsonObject))(body)) } },
+        );
+        const { codec } = yield* connect({ urls: [url], credentials: { _tag: 'Token', token: secret }, rules: encryption });
         const { encode } = yield* codec(format, { autoRegisterSchemas: true, subjectNameStrategyType: SubjectNameStrategyType.TOPIC });
         const { payload } = yield* encode('orders', { card: '4111' });
         assert.notInclude(new TextDecoder().decode(payload), '4111');
         assert.deepStrictEqual(
             (yield* requests).map(({ path, authorization }) => [path.split('?')[0], authorization]),
-            ['/subjects/orders-value/versions', '/dek-registry/v1/keks/orders', '/dek-registry/v1/keks', '/dek-registry/v1/keks/orders/deks/orders-value/versions/1', '/dek-registry/v1/keks/orders/deks/orders-value'].map((path) => [path, 'Bearer secret']),
+            ['/subjects/orders-value/versions', '/schemas/ids/1', '/dek-registry/v1/keks/orders', '/dek-registry/v1/keks', '/dek-registry/v1/keks/orders/deks/orders-value/versions/1', '/dek-registry/v1/keks/orders/deks/orders-value'].map((path) => [path, 'Bearer secret']),
         );
     }),
 );

@@ -1,10 +1,11 @@
-import { create, createFileRegistry, fromBinary, fromJson, type MessageInitShape, setExtension, toBinary } from '@bufbuild/protobuf';
-import { DurationSchema, FieldDescriptorProto_Label, FieldDescriptorProto_Type, FieldOptionsSchema, file_google_protobuf_duration, file_google_protobuf_timestamp, FileDescriptorProtoSchema, FileDescriptorSetSchema, TimestampSchema } from '@bufbuild/protobuf/wkt';
+import { create, createFileRegistry, createRegistry, fromBinary, fromJson, type MessageInitShape, setExtension, toBinary } from '@bufbuild/protobuf';
+import { DurationSchema, FieldDescriptorProto_Label, FieldDescriptorProto_Type, FieldOptionsSchema, file_google_protobuf_any, file_google_protobuf_duration, file_google_protobuf_timestamp, FileDescriptorProtoSchema, FileDescriptorSetSchema, TimestampSchema } from '@bufbuild/protobuf/wkt';
 import { createValidator } from '@bufbuild/protovalidate';
 import { field, FieldRulesSchema, file_buf_validate_validate } from '@bufbuild/protovalidate/gen/buf/validate/validate_pb.js';
 import { assert, expect, it } from '@effect/vitest';
 import { ProtobufSchemaFormat } from '@rasm/schema-registry/formats/protobuf';
 import { Effect, Option, Schema, SchemaIssue } from 'effect';
+import { protoFile } from '#/proto-file';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -40,8 +41,16 @@ const validatedFile = createFileRegistry(
                 ],
                 field: [
                     { name: 'warehouse_code', jsonName: 'warehouseCode', number: 1, label: FieldDescriptorProto_Label.OPTIONAL, type: FieldDescriptorProto_Type.STRING, oneofIndex: 0, options: fieldOptions({ type: { case: 'string', value: { minLen: 3n } } }) },
-                    { name: 'labels', number: 2, label: FieldDescriptorProto_Label.REPEATED, type: FieldDescriptorProto_Type.STRING, options: fieldOptions({ type: { case: 'repeated', value: { items: { type: { case: 'string', value: { minLen: 3n } } } } } }) },
-                    { name: 'bins', number: 3, label: FieldDescriptorProto_Label.REPEATED, type: FieldDescriptorProto_Type.MESSAGE, typeName: '.audit.inventory.Inventory.BinsEntry', options: fieldOptions({ type: { case: 'map', value: { values: { type: { case: 'string', value: { minLen: 3n } } } } } }) },
+                    { name: 'labels', jsonName: 'labels', number: 2, label: FieldDescriptorProto_Label.REPEATED, type: FieldDescriptorProto_Type.STRING, options: fieldOptions({ type: { case: 'repeated', value: { items: { type: { case: 'string', value: { minLen: 3n } } } } } }) },
+                    {
+                        name: 'bins',
+                        jsonName: 'bins',
+                        number: 3,
+                        label: FieldDescriptorProto_Label.REPEATED,
+                        type: FieldDescriptorProto_Type.MESSAGE,
+                        typeName: '.audit.inventory.Inventory.BinsEntry',
+                        options: fieldOptions({ type: { case: 'map', value: { values: { type: { case: 'string', value: { minLen: 3n } } } } } }),
+                    },
                 ],
             },
         ],
@@ -105,6 +114,42 @@ it.effect(
             formatIssue(failure.issue).issues.map(({ path }) => path),
             [['selector', 'value']],
         );
+    }),
+);
+
+it.effect(
+    'writes a message as the bytes its field numbers give and as JSON, and reads both back',
+    Effect.fnUntraced(function* () {
+        const format = new ProtobufSchemaFormat(Inventory);
+        const json = { warehouseCode: 'abc', labels: ['valid'], bins: { west: 'xyz' } };
+        const wire = yield* Effect.flatMap(Schema.decodeEffect(format.json())(json), Schema.encodeEffect(format.binary()));
+        assert.strictEqual(wire.toHex(), '0a03616263120576616c69641a0b0a0477657374120378797a');
+        assert.deepStrictEqual(yield* Effect.flatMap(Schema.decodeEffect(format.binary())(wire), Schema.encodeEffect(format.json())), json);
+    }),
+);
+
+it.effect.each([
+    { label: 'of its own file', packed: { '@type': 'type.googleapis.com/audit.Own', sku: 'w-9' } },
+    { label: 'of a registry it is given', packed: { '@type': 'type.googleapis.com/google.protobuf.Duration', value: '3s' } },
+])(
+    'reads and writes a message of any type $label as JSON',
+    Effect.fnUntraced(function* ({ packed }) {
+        const optional = { label: FieldDescriptorProto_Label.OPTIONAL, number: 1 };
+        const holder = protoFile(
+            {
+                name: 'holder.proto',
+                dependency: ['google/protobuf/any.proto'],
+                messageType: [
+                    { name: 'Holder', field: [{ ...optional, name: 'held', jsonName: 'held', type: FieldDescriptorProto_Type.MESSAGE, typeName: '.google.protobuf.Any' }] },
+                    { name: 'Own', field: [{ ...optional, name: 'sku', jsonName: 'sku', type: FieldDescriptorProto_Type.STRING }] },
+                ],
+            },
+            file_google_protobuf_any,
+        ).message('Holder');
+        const registry = createRegistry(DurationSchema);
+        const codec = new ProtobufSchemaFormat(holder).json({ read: { registry }, write: { registry } });
+        const read = yield* Schema.decodeEffect(codec)({ held: packed });
+        assert.deepStrictEqual(yield* Schema.encodeEffect(codec)(read), { held: packed });
     }),
 );
 

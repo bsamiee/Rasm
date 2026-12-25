@@ -1,13 +1,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Buffer } from 'node:buffer';
-import { type Client, type DeserializerConfig, ErrorAction, MockClient, type RuleAction, RuleConditionError, type RuleRegistry, type RuleSet, SchemaRegistryClient, SerdeType, SerializationError, type Serializer, type SerializerConfig } from '@confluentinc/schemaregistry';
-import { Array, type Config, Context, Duration, Effect, Layer, Option, Record, Redacted, Result, Schedule, Schema, type SchemaAST } from 'effect';
+import { type Client, type DeserializerConfig, type Deserializer, ErrorAction, MockClient, type RuleAction, RuleConditionError, type RuleRegistry, SchemaRegistryClient, SerdeType, SerializationError, type Serializer, type SerializerConfig } from '@confluentinc/schemaregistry';
+import { type Array, type Config, Context, Duration, Effect, Layer, Option, Predicate, Record, Redacted, Result, Schedule, Schema, type SchemaAST } from 'effect';
 import { HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpServerResponse } from 'effect/http';
+import { authorize } from '#/authorize';
 import type { SchemaCodec } from '#/codec';
-import { authorize } from '#/credentials';
 import { SchemaRegistryError } from '#/errors';
 import type { SchemaFormat } from '#/format';
-import { openRules } from '#/rules';
+import { openRules } from '#/open-rules';
 import type { WireFormat } from '#/wire-format';
 import { ConfluentWireFormat } from '#/wire-formats/confluent';
 
@@ -38,7 +38,7 @@ interface CodecOptions extends Omit<SerializerConfig, 'cacheLatestTtlSecs' | 'ru
 }
 
 class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-registry/registry/SchemaRegistry', {
-    make: Effect.fnUntraced(function* ({ urls, credentials, cluster, rules, cacheCapacity, latestTimeToLive, forward = false, retrySchedule = retries }: RegistryOptions) {
+    make: Effect.fnUntraced(function* ({ urls, credentials, cluster, rules, cacheCapacity, latestTimeToLive, forward, retrySchedule = retries }: RegistryOptions) {
         const http = (yield* HttpClient.HttpClient).pipe(
             HttpClient.mapRequestEffect(credentials === undefined ? Effect.succeed : yield* authorize(credentials)),
             HttpClient.mapRequest(HttpClientRequest.setHeaders({ 'target-sr-cluster': cluster?.logicalCluster, 'confluent-identity-pool-id': cluster?.identityPoolIds?.join(',') })),
@@ -50,19 +50,19 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
             const response = yield* http.execute(HttpClientRequest.fromWeb(request).pipe(HttpClientRequest.setBody(body)));
             return HttpServerResponse.toWeb(HttpServerResponse.fromClientResponse(response), { context: yield* Effect.context<never>(), signal });
         });
-        const built = { context: yield* Effect.context<never>(), signal: undefined };
+        const layerContext = { context: yield* Effect.context<never>(), signal: undefined };
         return yield* open(
             () =>
                 new SchemaRegistryClient({
                     baseURLs: urls.map(({ href }) => href),
                     ...Record.getSomes({ cacheCapacity: Option.fromUndefinedOr(cacheCapacity), cacheLatestTtlSecs: Option.fromUndefinedOr(latestTimeToLive).pipe(Option.map(Duration.toSeconds)) }),
-                    isForward: forward,
+                    ...(forward !== undefined && { isForward: forward }),
                     maxRetries: 0,
                     createAxiosDefaults: {
                         adapter: 'fetch',
                         env: {
                             fetch: (input, init) => {
-                                const { context, signal } = callers.getStore() ?? built;
+                                const { context, signal } = callers.getStore() ?? layerContext;
                                 return Effect.runPromiseWith(context)(execute(new Request(input, init), signal), { signal });
                             },
                         },
@@ -88,21 +88,20 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
 
 const reveal = Record.map((value: string | Redacted.Redacted) => (Redacted.isRedacted(value) ? Redacted.value(value) : value));
 
-const failed: RuleAction = Object.assign(new ErrorAction(), { run: ({ rule, topic }, _message, cause) => Promise.reject(new SerializationError(rule.name, { cause: SchemaRegistryError.of({ _tag: cause instanceof RuleConditionError ? 'ConditionFailed' : 'RuleFailed', rule: rule.name }, topic, cause) })) } satisfies Pick<
-    RuleAction,
-    'run'
->);
+const refuseBy = (rules: RuleRegistry, name: string, action: RuleAction | undefined): RuleAction =>
+    action === undefined || name === 'ERROR'
+        ? Object.assign(new ErrorAction(), {
+              run: ({ rule, topic }, _message, cause) => {
+                  const [missing] = [...(rules.getExecutor(rule.type) === undefined ? [rule.type] : []), ...(action === undefined ? [name] : [])];
+                  const failure = missing === undefined ? SchemaRegistryError.of({ _tag: cause instanceof RuleConditionError ? 'ConditionFailed' : 'RuleFailed', rule: rule.name }, topic, cause) : SchemaRegistryError.of({ _tag: 'Configuration' }, missing, cause);
+                  return Promise.reject(new SerializationError(rule.name, { cause: failure }));
+              },
+          } satisfies Pick<RuleAction, 'run'>)
+        : action;
 
-const unregistered = ({ enableAt = 'ALL', migrationRules = [], domainRules = [], encodingRules = [] }: RuleSet, rules: RuleRegistry) =>
-    [...migrationRules, ...domainRules, ...encodingRules].flatMap(({ type, disabled = false, onSuccess, onFailure }) => {
-        const override = rules.getOverride(type);
-        const actions = [override?.onSuccess ?? onSuccess, override?.onFailure ?? onFailure].flatMap((names) => names?.split(',') ?? []).filter((name) => !['', 'ERROR', 'NONE'].includes(name) && rules.getAction(name) === undefined);
-        return (override?.disabled ?? (disabled || !['ALL', 'CLIENT'].includes(enableAt))) ? [] : [...(rules.getExecutor(type) === undefined ? [type] : []), ...actions];
-    });
-
-const open = Effect.fnUntraced(function* (connect: () => Client, address: string, { config, ...stated }: NonNullable<RegistryOptions['rules']> = {}) {
-    const rules = yield* openRules(stated);
-    const client = yield* Effect.acquireRelease(Effect.try({ try: connect, catch: SchemaRegistryError.from({ _tag: 'Configuration' }, address) }), (opened) => Effect.promise(() => Promise.resolve(opened.close())));
+const open = Effect.fnUntraced(function* (connect: () => Client, address: string, { config, ...ruleOptions }: NonNullable<RegistryOptions['rules']> = {}) {
+    const rules = yield* openRules(ruleOptions);
+    const client = yield* Effect.acquireRelease(Effect.try({ try: connect, catch: SchemaRegistryError.from({ _tag: 'Configuration' }, address) }), (acquiredClient) => Effect.promise(() => Promise.resolve(acquiredClient.close())));
     const exchange = <A>(subject: string, otherwise: Parameters<typeof SchemaRegistryError.classify>[2], run: () => Promise<A>) =>
         Effect.flatMap(Effect.context<never>(), (context) => Effect.tryPromise({ try: (signal) => callers.run({ context, signal }, run), catch: (cause) => SchemaRegistryError.classify(cause, subject, otherwise) }));
     const call = <A>(operation: string, subject: string, run: () => Promise<A>) => exchange(subject, 'Configuration', run).pipe(Effect.withSpan(`SchemaRegistry.${operation}`, { attributes: { subject } }));
@@ -112,49 +111,61 @@ const open = Effect.fnUntraced(function* (connect: () => Client, address: string
 
         codec: Effect.fnUntraced(function* <A, RD, RE>(format: SchemaFormat<A, RD, RE>, { serdeType = 'VALUE', wireFormat = new ConfluentWireFormat(), parseOptions, ruleConfig, ...options }: CodecOptions = {}) {
             const { info } = format;
-            const missing = unregistered(info.ruleSet ?? {}, rules);
-            yield* Array.isReadonlyArrayEmpty(missing) ? Effect.void : SchemaRegistryError.of({ _tag: 'Configuration' }, missing.join(', '));
             const settings = {
                 useSchemaId: -1,
                 ...format.config,
                 ...options,
                 ruleConfig: reveal({ ...config, ...ruleConfig }),
                 schemaIdSerializer: (topic, _serdeType, payload, schemaId, headers: Record<string, unknown> = {}) => {
-                    const framed = Result.getOrThrow(wireFormat.encode(topic, payload, schemaId, { serdeType, schemaType: schemaId.schemaType }));
-                    Object.assign(headers, framed.headers);
-                    return framed.payload;
+                    const encodedMessage = Result.getOrThrow(wireFormat.encode(topic, payload, schemaId, { serdeType, schemaType: schemaId.schemaType }));
+                    Object.assign(headers, encodedMessage.headers);
+                    return encodedMessage.payload;
                 },
-                schemaIdDeserializer: (topic, _serdeType, framed, schemaId, headers: Readonly<Record<string, unknown>> = {}) => {
-                    const { payload, ...identity } = Result.getOrThrow(wireFormat.decode(topic, framed, { serdeType, schemaType: schemaId.schemaType, headers }));
+                schemaIdDeserializer: (topic, _serdeType, message, schemaId, headers: Readonly<Record<string, unknown>> = {}) => {
+                    const { payload, ...identity } = Result.getOrThrow(wireFormat.decode(topic, message, { serdeType, schemaType: schemaId.schemaType, headers }));
                     Object.assign(schemaId, identity);
-                    return framed.byteLength - payload.byteLength;
+                    return message.byteLength - payload.byteLength;
                 },
             } satisfies SerializerConfig & DeserializerConfig;
+            const requireRules = (identity: ReturnType<Serializer['getSchemaId']>, subject: Promise<string>, wire: string | undefined) => {
+                const registered = Promise.all([identity, subject]).then(([[{ id = -1 }], name]) => client.getBySubjectAndId(name, id, wire));
+                return Promise.all([identity, subject, registered]).then(([stored, name, { ruleSet }]) =>
+                    Option.fromNullishOr(ruleSet).pipe(
+                        Option.as(stored),
+                        Option.getOrThrowWith(() => SchemaRegistryError.of({ _tag: 'Configuration' }, name)),
+                    ),
+                );
+            };
             class FormatSerializer extends format.Serializer {
-                override getSchemaId(...[schemaType, topic, value, inferred, wire]: Parameters<Serializer['getSchemaId']>) {
-                    return super.getSchemaId(schemaType, topic, value, { ...inferred, ...info }, wire);
+                override getSchemaId(...[schemaType, topic, value, inferred, wire]: Parameters<Serializer['getSchemaId']>): ReturnType<Serializer['getSchemaId']> {
+                    const identity = super.getSchemaId(schemaType, topic, value, { ...inferred, ...info }, wire);
+                    return info.ruleSet === undefined ? identity : requireRules(identity, this.subjectName(topic, info), wire);
                 }
 
                 override getRuleAction(...[context, name]: Parameters<Serializer['getRuleAction']>) {
-                    return name === failed.type() ? failed : super.getRuleAction(context, name);
+                    return refuseBy(rules, name, super.getRuleAction(context, name));
                 }
             }
             class FormatDeserializer extends format.Deserializer {
-                override getRuleAction(...[context, name]: Parameters<Serializer['getRuleAction']>) {
-                    return name === failed.type() ? failed : super.getRuleAction(context, name);
+                override getReaderSchema(...[subject, wire]: Parameters<Deserializer['getReaderSchema']>): ReturnType<Deserializer['getReaderSchema']> {
+                    return super.getReaderSchema(subject, wire).then((latest) => (info.ruleSet !== undefined && Predicate.isNullish(latest?.ruleSet) ? null : latest));
+                }
+
+                override getRuleAction(...[context, name]: Parameters<Deserializer['getRuleAction']>) {
+                    return refuseBy(rules, name, super.getRuleAction(context, name));
                 }
             }
             const { serializer, deserializer } = yield* Effect.try({
                 try: () => ({ serializer: new FormatSerializer(client, SerdeType[serdeType], { ...settings }, rules), deserializer: new FormatDeserializer(client, SerdeType[serdeType], { ...settings }, rules) }),
-                catch: SchemaRegistryError.from({ _tag: 'Configuration' }, format.Serializer.name),
+                catch: SchemaRegistryError.from({ _tag: 'Configuration' }, info.schemaType),
             });
             const encode = Schema.encodeEffect(format.message);
             const decode = Schema.decodeUnknownEffect(format.message);
             const codec: SchemaCodec<A, RD, RE> = {
                 encode: Effect.fn('SchemaRegistry.encode')(function* (topic, value, headers = {}) {
-                    const written = { ...headers };
+                    const messageHeaders = { ...headers };
                     const wire = yield* encode(value, parseOptions);
-                    return { payload: yield* exchange(topic, 'Serialization', () => serializer.serialize(topic, wire, written)), headers: written };
+                    return { payload: yield* exchange(topic, 'Serialization', () => serializer.serialize(topic, wire, messageHeaders)), headers: messageHeaders };
                 }),
                 decode: Effect.fn('SchemaRegistry.decode')(function* (topic, { buffer, byteOffset, byteLength }, headers = {}) {
                     return yield* decode(yield* exchange(topic, 'Serialization', () => deserializer.deserialize(topic, Buffer.from(buffer, byteOffset, byteLength), { ...headers })), parseOptions);

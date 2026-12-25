@@ -24,8 +24,8 @@ class JsonSchemaFormat<S extends Schema.Top> extends SchemaFormat<S['Type'], S['
         }: Pick<SchemaInfo, 'references' | 'metadata' | 'ruleSet'> & Schema.ToJsonSchemaOptions & { readonly dialect?: keyof typeof dialects; readonly serde?: JsonSerdeConfig } = {},
     ) {
         const { $schema, definitions, convert } = dialects[dialect];
-        const annotated = Schema.resolveAnnotations(schema);
-        const title = annotated?.title ?? annotated?.identifier;
+        const schemaAnnotations = Schema.resolveAnnotations(schema);
+        const title = schemaAnnotations?.title ?? schemaAnnotations?.identifier;
         const document = convert(Schema.toJsonSchemaDocument(schema, { ...options, referencePolicy: (input) => (input.ast === schema.ast ? undefined : referencePolicy(input)), includeAnnotationKey: (key) => annotations.has(key) || includeAnnotationKey?.(key) === true }));
         super({
             message: Schema.toCodecJson(schema),
@@ -34,7 +34,11 @@ class JsonSchemaFormat<S extends Schema.Top> extends SchemaFormat<S['Type'], S['
                 schemaType: JSON_TYPE,
                 schema: SchemaFormat.encodeDefinition({ $schema, ...document.schema, ...(title !== undefined && { title }), ...(!Record.isEmptyRecord(document.definitions) && { [definitions]: document.definitions }) }),
             },
-            Serializer: JsonSerializer,
+            Serializer: class extends JsonSerializer {
+                override fieldTransform(...[context, fieldTransform, message]: Parameters<JsonSerializer['fieldTransform']>): Promise<unknown> {
+                    return super.fieldTransform(context, fieldTransform, structuredClone(message));
+                }
+            },
             Deserializer: JsonDeserializer,
             config: { keywords: ['confluent:rules'], ...serde },
         });
