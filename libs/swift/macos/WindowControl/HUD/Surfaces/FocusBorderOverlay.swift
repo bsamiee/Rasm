@@ -142,7 +142,7 @@ internal import os
         let rail: CGFloat = max(thickness, CGFloat(railWidth) + thickness / 2)
         let glow: CGFloat = max(halo, rimRadius) * haloExtentMultiplier
         let inward = rail + glow
-        let corner = [radii.topLeading, radii.topTrailing, radii.bottomLeading, radii.bottomTrailing].reduce(0, max) / 2
+        let corner = max(0, radii.topLeading, radii.topTrailing, radii.bottomLeading, radii.bottomTrailing) / 2
         let hole = bounds.insetBy(dx: inward + corner + 2, dy: inward + corner + 2).integral.intersection(area)
         return hole.isFiniteNonEmpty
             ? [

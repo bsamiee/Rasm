@@ -1,3 +1,4 @@
+internal import CustomDump
 internal import Foundation
 internal import Metal
 internal import Testing
@@ -60,7 +61,8 @@ struct WorkingSetTests {
         ]
         set.retire([texture])
         let balances = (held + [set.flush()]).map(\.balance)
-        #expect(balances.indices.map { index in balances[...index].reduce(.zero, &+) } == [SIMD2(0, 1), SIMD2(1, 0), SIMD2(1, 0), SIMD2(1, 0), SIMD2(0, 1), SIMD2(0, 0)])
+        let totals = balances.indices.map { index in balances[...index].reduce(.zero, &+) }
+        expectNoDifference(totals, [SIMD2(0, 1), SIMD2(1, 0), SIMD2(1, 0), SIMD2(1, 0), SIMD2(0, 1), SIMD2(0, 0)])
         #expect(set.size == 0)
     }
 

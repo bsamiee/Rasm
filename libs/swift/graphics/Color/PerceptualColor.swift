@@ -109,9 +109,8 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
 
     public var css: String {
         let color = oklch
-        let channels = [color.lightness, color.chroma, color.hue, color.alpha].map { channel in
-            channel?.formatted(.number.precision(.fractionLength(0...5)).grouping(.never).locale(Locale(identifier: "en_US_POSIX"))) ?? "none"
-        }
+        let style = FloatingPointFormatStyle<Double>(locale: Locale(identifier: "en_US_POSIX")).precision(.fractionLength(0...5)).grouping(.never)
+        let channels = [color.lightness, color.chroma, color.hue, color.alpha].map { (channel: Double?) in channel?.formatted(style) ?? "none" }
         return "oklch(\(channels.prefix(3).joined(separator: " ")) / \(channels[3]))"
     }
 

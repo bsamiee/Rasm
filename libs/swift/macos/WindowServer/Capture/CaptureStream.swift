@@ -2,6 +2,7 @@ internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
 public import CoreMedia
+internal import Desktop
 internal import Dispatch
 internal import Encoding
 internal import Foundation
@@ -18,7 +19,7 @@ public struct CaptureStream: Sendable {
         public let isSettled: Bool
     }
 
-    @MemberwiseInit(.public) public struct Recording {
+    @MemberwiseInit(.public) public struct Recording: ~Sendable {
         public let configuration: SCRecordingOutputConfiguration
         public var finishTimeout: Duration = .seconds(2)
     }

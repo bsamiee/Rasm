@@ -1,5 +1,6 @@
 internal import CoreGraphics
 internal import CustomDump
+internal import Encoding
 internal import Fixtures
 internal import Synchronization
 internal import TestSupport

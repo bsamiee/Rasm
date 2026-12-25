@@ -1,5 +1,5 @@
 internal import AppKit
-@unsafe @preconcurrency internal import ApplicationServices.HIServices
+@unsafe @preconcurrency public import ApplicationServices.HIServices
 internal import Applications
 internal import CasePathsCore
 internal import Concurrency

@@ -19,7 +19,7 @@ public enum DisplayChoice: Hashable, Sendable {
             case .menuBar: screens.first
             case .id(let id): screens.first { $0.display()?.uuid == id }
             }
-        return chosen ?? fallback ?? housing ?? .main ?? screens.first
+        return [chosen, fallback, housing, .main, screens.first].compactMap(\.self).first
     }
 }
 

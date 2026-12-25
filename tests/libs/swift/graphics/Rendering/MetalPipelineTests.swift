@@ -40,11 +40,12 @@ struct MetalPipelineUnitTests {
     }
 
     @Test(arguments: [1, Int.max]) func everyPathIsReadBackWhereItLies(parallelPathThreshold: Int) {
-        let shapes = (0..<24).map { index in triangle(at: SIMD2(Float(index % 6), Float(index / 6)) * 10, size: Float(12 + 6 * (index % 2))) }
+        let shapes = (0..<24).map { index in triangle(at: SIMD2(Float(index % 6 * 10), Float(index / 6 * 10)), size: index.isMultiple(of: 2) ? 12 : 18) }
         let scene = VectorGeometry.buildScene(paths: shapes.map(path), viewportWidth: 256, viewportHeight: 256, configuration: .init(parallelPathThreshold: parallelPathThreshold))
         let distances = zip(shapes, scene.primitives).flatMap { shape, primitive in zip(shape, corners(of: primitive, in: scene)).map { corner, stored in simd_distance(corner, stored) } }
         expectNoDifference(distances.count, 72)
-        #expect(distances.filter { distance in distance > 18.0 / 0x7FFF } == [])
+        let step: Float = 18 / 0x7FFF
+        expectNoDifference(distances.filter { distance in distance > step }, [])
     }
 
     @Test(arguments: [1, Int.max]) func copiesOfAShapeStoreItsPointsOnce(parallelPathThreshold: Int) {

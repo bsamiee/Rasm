@@ -82,7 +82,12 @@ extension JSONValue {
         }
     }
 
-    public subscript(name: String) -> Self? { object?[name] }
+    public subscript(name: String) -> Self? {
+        switch self {
+        case .object(let fields): fields[name]
+        case .null, .bool, .integer, .unsignedInteger, .number, .string, .array: nil
+        }
+    }
 }
 
 // --- [MERGE_PATCH]

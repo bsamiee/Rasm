@@ -1,6 +1,7 @@
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
+internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop

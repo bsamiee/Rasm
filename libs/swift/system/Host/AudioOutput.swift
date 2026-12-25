@@ -60,7 +60,7 @@ extension AudioOutput {
     private init(_ device: AudioHardwareDevice) throws(HostError) {
         func read<Value: BitwiseCopyable>(_ property: AudioObjectPropertyAddress, as _: Value.Type) -> Value? {
             let data = device.hasProperty(address: property) ? Result { try device.propertyData(address: property) }[case: \.success] : nil
-            return data.flatMap { data in data.count == MemoryLayout<Value>.size ? data.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Value.self) } : nil }
+            return data.flatMap { data in unsafe data.count == MemoryLayout<Value>.size ? data.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Value.self) } : nil }
         }
         try self.init(
             id: device.id, name: HostQuery.audioOutput.readAudio { try device.name }, volume: read(Self.volume, as: Float.self), isMuted: read(Self.mute, as: UInt32.self).map { muted in muted != 0 })

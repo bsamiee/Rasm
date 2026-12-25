@@ -1,5 +1,6 @@
 internal import Concurrency
 internal import Dispatch
+internal import Encoding
 internal import MacOSSPI
 internal import MemberwiseInit
 @unsafe @preconcurrency public import ScreenCaptureKit
@@ -54,7 +55,7 @@ public final class CaptureTurns: Sendable {
     private let check: @Sendable () -> Void
     private let checks = DispatchSerialQueue(label: String(reflecting: CaptureTurns.self))
     private let elapsed: @Sendable () -> Duration
-    private let sleep: @Sendable (Duration) async throws -> Void
+    private let sleep: @Sendable (Duration) async throws(any Error) -> Void
     private let state: Mutex<State>
 
     public init(policy: Policy = Policy(), clock: some Clock<Duration> = SuspendingClock(), check: (@Sendable () -> Void)? = nil) {
