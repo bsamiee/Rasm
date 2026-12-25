@@ -61,7 +61,9 @@ const typesetting = Effect.fnUntraced(function* (root: HTMLElement) {
     );
     Object.assign(root, { textContent: '' });
     root.append(...Record.collect(groups, (textContent, children) => Spectrum.element('div', {}, Spectrum.element('sp-detail', { textContent }), ...children)));
-    yield* Stream.runForEach(InDesign.useSync(({ app, Application }) => InDesign.listen(app, [Application.AFTER_SELECTION_CHANGED, Application.AFTER_SELECTION_ATTRIBUTE_CHANGED, Application.AFTER_CONTEXT_CHANGED])).pipe(Stream.unwrap), () => refresh).pipe(Effect.forkScoped);
+    yield* Stream.runForEach(InDesign.useSync(({ app, Application }) => InDesign.listen(app, [Application.AFTER_SELECTION_CHANGED, Application.AFTER_SELECTION_ATTRIBUTE_CHANGED, Application.AFTER_CONTEXT_CHANGED])).pipe(Stream.unwrap, Stream.buffer({ capacity: 1, strategy: 'sliding' })), () => refresh).pipe(
+        Effect.forkScoped,
+    );
     const requests: readonly Stream.Stream<Effect.Effect<Requested, Error, InDesign>>[] = [
         ...Array.map(buttons, ([{ axis, sign }, button]) =>
             Stream.fromEventListener<MouseEvent>(button, 'click').pipe(
