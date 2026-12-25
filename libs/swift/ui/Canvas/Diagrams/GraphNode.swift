@@ -96,9 +96,9 @@ public struct GraphNode<ContextMenuContent: View>: View {
         let (borderColor, stroke): (AdaptiveColor, StrokeStyle) =
             switch state {
             case .normal: (isHovered ? theme.colors.accent : theme.colors.border, StrokeStyle(lineWidth: nodeStyle.borderWidth))
-            case .current: (theme.colors.accent, StrokeStyle(lineWidth: nodeStyle.borderWidth, lineCap: .round, dash: nodeStyle.currentDashPattern))
+            case .current: (theme.colors.accent, StrokeStyle(lineWidth: nodeStyle.borderWidth, lineCap: .round, dash: nodeStyle.currentDashPattern.visible))
             case .selected: (theme.colors.accent, StrokeStyle(lineWidth: selectedBorderWidth))
-            case .inSelection: (theme.colors.accent, StrokeStyle(lineWidth: selectedBorderWidth, dash: nodeStyle.inSelectionDashPattern))
+            case .inSelection: (theme.colors.accent, StrokeStyle(lineWidth: selectedBorderWidth, dash: nodeStyle.inSelectionDashPattern.visible))
             }
         let outline = theme.colors.foreground(borderColor, on: surface, requirement: .ui)
         let primaryInk = theme.colors.foreground(theme.colors.primary, on: surface, requirement: .text)

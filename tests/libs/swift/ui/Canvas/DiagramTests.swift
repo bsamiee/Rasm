@@ -31,6 +31,17 @@ struct DiagramTests {
         #expect(dash[1] - width >= width)
     }
 
+    @Test(arguments: [[0, 0], [CGFloat.nan], [1e-9, 1e-9], [-3]] as [[CGFloat]]) func aDashTooShortToSeeIsASolidLine(_ pattern: [CGFloat]) {
+        expectNoDifference(GraphStyle.Edge(selectedDashPattern: pattern).selectedDash(at: 2), [])
+    }
+
+    @Test(arguments: [CGFloat.nan, .infinity]) func anEdgeIsDrawnWithAClearanceThatIsNoLength(_ clearance: CGFloat) throws {
+        let request = GraphRouteRequest(start: .zero, end: CGPoint(x: 200, y: 90), relays: [CGPoint(x: 80, y: 40)], style: .orthogonal(), edgeStyle: GraphStyle.Edge(obstacleClearance: clearance))
+        let route = try GraphEdgeRouter.route(request).get()
+        #expect(route.waypoints.allSatisfy { point in point.x.isFinite && point.y.isFinite } && route.cost.isFinite)
+        expectNoDifference([route.start, route.end], [.zero, CGPoint(x: 200, y: 90)])
+    }
+
     @Test func aRouteSearchThroughACrowdedGraphEndsAtItsLimit() {
         let boxes = (0..<12).flatMap { column in (0..<12).map { row in CGRect(x: 100 + 60 * column, y: 60 * row, width: 40, height: 40) } }
         func route(_ limits: GraphStyle.Edge) -> Result<GraphEdgeRoute, GraphRouteFailure> {

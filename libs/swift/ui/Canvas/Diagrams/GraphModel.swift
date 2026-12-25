@@ -329,7 +329,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
                 }
             }
             let targets = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0.bounds.origin) })
-            let snapping = CanvasPointSnapping(targets: targets, excluding: sourcePortID, viewportRadii: style.snapViewportRadii, switchingDistance: style.snapSwitchingDistance)
+            let snapping = CanvasPointSnapping(targets: targets, excluding: sourcePortID, viewportRadii: style.snapViewportRadii, switchingDistance: max(0, style.snapSwitchingDistance))
             return snapping?.target(near: viewportPoint, in: viewport.worldToViewport, retaining: lockedPortID).flatMap { target in portPlacements[target.key].map { (target.key, $0) } }
         }
     }

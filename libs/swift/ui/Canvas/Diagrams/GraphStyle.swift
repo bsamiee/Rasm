@@ -42,7 +42,9 @@ public import SwiftUI
 
         var searchMargin: CGFloat { routingMargin.isFinite ? max(0, routingMargin) : 0 }
 
-        func selectedDash(at width: CGFloat) -> [CGFloat] { selectedDashPattern ?? [width * 2, width * 2.5] }
+        var portClearance: CGFloat { obstacleClearance.isFinite ? max(0, obstacleClearance) : 0 }
+
+        func selectedDash(at width: CGFloat) -> [CGFloat] { (selectedDashPattern ?? [width * 2, width * 2.5]).visible }
     }
 
     @MemberwiseInit(.public) public struct Port: Equatable, Hashable, Sendable {
@@ -67,6 +69,8 @@ public import SwiftUI
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension [CGFloat] { var visible: Self { filter { length in length.isFinite && length >= 0.1 } } }
 
 extension EnvironmentValues { @Entry public var graphStyle: GraphStyle = .standard }
 

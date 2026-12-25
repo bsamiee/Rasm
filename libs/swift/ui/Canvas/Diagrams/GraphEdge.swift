@@ -147,7 +147,7 @@ public struct GraphRouteRequest: Equatable, Hashable, Sendable {
     }
 
     static func corridor(along points: [CGPoint], clearance requested: CGFloat?, edgeStyle: GraphStyle.Edge) -> CGRect {
-        let support = edgeStyle.searchMargin + clearance(requested, default: edgeStyle.obstacleClearance) * 1.5
+        let support = edgeStyle.searchMargin + clearance(requested, default: edgeStyle.portClearance) * 1.5
         return bounds(of: points).insetBy(dx: -support, dy: -support)
     }
 
@@ -241,6 +241,7 @@ public struct GraphEdge<Label: View>: View {
     @Environment(\.canvasPlacementViewport) private var viewport
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var isHovered = false
+    @State private var searched = GraphRouteCache<Int>()
 
     private let request: GraphRouteRequest
     private let outcome: Result<GraphEdgeRoute, GraphRouteFailure>?
@@ -262,7 +263,7 @@ public struct GraphEdge<Label: View>: View {
         self.transform = transform
         self.isSelected = isSelected
         requestedLineWidth = lineWidth
-        self.dash = dash.filter { length in length.isFinite && length > 0 }
+        self.dash = dash.visible
         self.color = color
         self.accessibilityLabel = accessibilityLabel
         self.action = action
@@ -271,9 +272,11 @@ public struct GraphEdge<Label: View>: View {
 
     public var body: some View {
         let edgeStyle = graphStyle.edge
+        let request = request.styled(by: edgeStyle)
+        let search = outcome == nil && !request.obstacles.isEmpty ? request : nil
         let (start, end) = (request.start, request.end)
         let drawn: (path: Path, anchor: CGPoint?, failure: GraphRouteFailure?) =
-            switch outcome ?? GraphEdgeRouter.route(request.styled(by: edgeStyle)) {
+            switch outcome ?? searched.cachedOutcome(for: 0, request: request) ?? GraphEdgeRouter.preview(request) {
             case .success(let route): (route.path, route.labelAnchor, nil)
             case .failure(.invalidEndpoints): (Path(), nil, .invalidEndpoints)
             case .failure(let failure): (Path { $0.addLines([start, end]) }, CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2), failure)
@@ -310,7 +313,16 @@ public struct GraphEdge<Label: View>: View {
             case nil: interactivePath.allowsHitTesting(false).accessibilityHidden(resolved.failure == nil).accessibilityLabel(resolved.failure.map { Text($0.label) } ?? Text(verbatim: ""))
             }
             resolved.anchor.map { label.environment(\.layoutDirection, layoutDirection).position($0) }
-        }.environment(\.layoutDirection, .leftToRight)
+        }.environment(\.layoutDirection, .leftToRight).task(id: search) {
+            switch search {
+            case let request?:
+                let requests = GraphRouteRequests([0: request])
+                let started = searched
+                let found = await started.resolving(requests)
+                searched.add(found, since: started, for: requests)
+            case nil: ()
+            }
+        }
     }
 }
 
@@ -409,7 +421,7 @@ public enum GraphEdgeRouter: Sendable {
                 return .success(buildRoute(waypoints: waypoints, request: request, cornerRadius: resolvedRadius, curvature: 0, smooth: false))
             case .obstacleAware(let cornerRadius, let requestedClearance, let smooth):
                 let resolvedRadius = cornerRadius.flatMap { $0.isFinite ? max(0, $0) : nil } ?? request.edgeStyle.orthogonalCornerRadius
-                let clearance = GraphRouteRequest.clearance(requestedClearance ?? request.clearance, default: request.edgeStyle.obstacleClearance)
+                let clearance = GraphRouteRequest.clearance(requestedClearance ?? request.clearance, default: request.edgeStyle.portClearance)
                 return routeObstacleAware(request: request, previous: previous, cornerRadius: resolvedRadius, clearance: clearance, smooth: smooth)
             }
         }
@@ -417,7 +429,7 @@ public enum GraphEdgeRouter: Sendable {
 
     static func preview(_ request: GraphRouteRequest) -> Result<GraphEdgeRoute, GraphRouteFailure> {
         switch request.style {
-        case .obstacleAware where request.start.isFinite && request.end.isFinite:
+        case .obstacleAware where !request.obstacles.isEmpty && request.start.isFinite && request.end.isFinite:
             .success(buildRoute(waypoints: routeOrthogonalThroughRelays(request: request), request: request, cornerRadius: 0, curvature: 0, smooth: false))
         default: route(request)
         }
@@ -429,7 +441,7 @@ public enum GraphEdgeRouter: Sendable {
         case false:
             let startNormal = request.startTangent ?? request.startEdge.outwardNormal
             let endNormal = request.endTangent ?? request.endEdge.outwardNormal
-            let lead = request.clearance ?? request.edgeStyle.obstacleClearance
+            let lead = request.clearance ?? request.edgeStyle.portClearance
             let exit = CGPoint(x: request.start.x + startNormal.dx * lead, y: request.start.y + startNormal.dy * lead)
             let entry = CGPoint(x: request.end.x + endNormal.dx * lead, y: request.end.y + endNormal.dy * lead)
             let anchors = [exit] + request.relays + [entry]
@@ -479,8 +491,9 @@ public enum GraphEdgeRouter: Sendable {
 
     private static func intersects(_ path: Path, obstacles: [CGRect], clearance: CGFloat) -> Bool {
         let overlap = path.boundingRect.insetBy(dx: -clearance, dy: -clearance)
-        let region = path.cgPath.copy(strokingWithWidth: clearance * 2, lineCap: .round, lineJoin: .round, miterLimit: 0)
-        return obstacles.contains { obstacle in obstacle.intersects(overlap) && region.intersects(Path(obstacle).cgPath) }
+        let near = obstacles.filter { obstacle in obstacle.intersects(overlap) }
+        let region = near.isEmpty ? nil : path.cgPath.copy(strokingWithWidth: clearance * 2, lineCap: .round, lineJoin: .round, miterLimit: 0)
+        return region.map { covered in near.contains { obstacle in covered.intersects(Path(obstacle).cgPath) } } ?? false
     }
 
     private static func shortestOrthogonalLeg(from start: CGPoint, to end: CGPoint, obstacles: [CGRect], searchMargin: CGFloat, bendPenalty: CGFloat, steps: Int) throws(GraphRouteFailure) -> [CGPoint]
@@ -600,7 +613,7 @@ public enum GraphEdgeRouter: Sendable {
         let bounds = builtPath.boundingRect
         let totalLength = waypoints.adjacentPairs().reduce(CGFloat.zero) { sum, pair in sum + hypot(pair.1.x - pair.0.x, pair.1.y - pair.0.y) }
         let bendCount = max(0, waypoints.count - 2)
-        let cost = totalLength + CGFloat(bendCount) * (request.clearance ?? request.edgeStyle.obstacleClearance) * 2
+        let cost = totalLength + CGFloat(bendCount) * (request.clearance ?? request.edgeStyle.portClearance) * 2
         return GraphEdgeRoute(
             waypoints: waypoints, style: request.style, startEdge: request.startEdge, endEdge: request.endEdge, cornerRadius: cornerRadius, curvature: curvature, path: builtPath, labelAnchor: anchor,
             boundingBox: bounds, cost: cost)
