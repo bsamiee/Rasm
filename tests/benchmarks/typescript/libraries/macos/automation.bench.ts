@@ -26,7 +26,7 @@ const verify = ([changes, { application, containers }]: ReturnType<InterfaceMap[
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const USER = { username: 'architect', homedir: '/Users/architect' };
+const USER = { username: 'architect', fullName: 'Alice Doe', homedir: '/Users/architect' };
 const DOCUMENT = `${USER.homedir}/Briefs/brief.indd`;
 const CONTAINER = Formatter.formatJson([{ key: { document: { type: 'com.adobe.indesign-document' } }, role: 'AXWindow' }]);
 const FIRST = { build: '22.1.0.19', at: '2026-12-01T10:00:00.000Z', relabeled: '', suffix: '', shift: [0, 0] } as const;

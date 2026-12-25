@@ -9,7 +9,7 @@
         { "method": "interface", "params": { "instance": "42@1700000000", "scope": { "_tag": "rows", "ref": 3, "from": 0, "count": 25 }, "known": { "build": "2026.1", "containers": ["win:0/toolbar:0"], "labels": ["Save"] } } },
         { "method": "intern", "params": { "instance": "42@1700000000", "locators": ["[{\"key\":{\"identifier\":{\"value\":\"toolbar\"}},\"role\":\"AXWindow\"}]", "[{\"key\":{\"label\":{\"value\":\"saveas\"}},\"role\":\"AXMenuItem\"}]"] } },
         { "method": "installationsOpening", "params": { "document": "file:///tmp/notes.txt" } },
-        { "method": "launch", "params": { "url": "file:///System/Applications/TextEdit.app", "documents": ["file:///tmp/notes.txt"], "arguments": ["--clean"], "environment": { "LANG": "en_US.UTF-8" }, "new": true, "opening": { "mode": "readOnly" } } },
+        { "method": "launch", "params": { "url": "file:///System/Applications/TextEdit.app", "documents": ["file:///tmp/notes.txt"], "arguments": ["--clean"], "environment": { "LANG": "en_US.UTF-8" }, "new": true, "openParameters": { "mode": "readOnly" } } },
         {
             "method": "act",
             "params": {
@@ -83,7 +83,7 @@
                         "quarantine": { "type": "LSQuarantineTypeWebDownload", "agentName": "Safari", "timeStamp": "2026-04-01T12:00:00.000Z" },
                         "claim": { "prefixes": ["com.apple."], "server": "AutomationServer", "scope": "all" },
                         "appIntents": [{ "identifier": "OpenDocument", "title": "Open Document", "openAppWhenRun": true, "parameters": [{ "name": "file", "isOptional": false }] }],
-                        "unread": [
+                        "unreadable": [
                             { "_tag": "ApplicationError", "reason": "absent", "values": [], "message": "/Applications/Ghost.app absent" },
                             { "_tag": "ApplicationError", "reason": "alreadyRunning", "values": [], "message": "TextEdit already running" }
                         ]
@@ -452,6 +452,7 @@
             "instance": "42@1700000000",
             "identifier": "com.apple.TextEdit",
             "language": "en",
+            "user": { "username": "alice", "fullName": "Alice Doe", "homedir": "/Users/alice" },
             "observation": {
                 "container": "win:0",
                 "kind": "window",

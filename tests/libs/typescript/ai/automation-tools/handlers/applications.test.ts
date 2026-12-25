@@ -125,7 +125,7 @@ it.effect('prints what a launch found: a replaced installation, the reply of its
 it.effect('launches with the open parameters a call states, and quits in the mode it states', () =>
     Effect.gen(function* () {
         const requests = yield* Ref.make<readonly unknown[]>([]);
-        const { call } = yield* open({ client: { launch: (request) => Stream.unwrap(Ref.update(requests, Array.append(request.opening)).pipe(Effect.as(launching(instance)))), quit: ({ mode }) => Ref.update(requests, Array.append(mode)).pipe(Effect.as({ state: instance.state })) } });
+        const { call } = yield* open({ client: { launch: (request) => Stream.unwrap(Ref.update(requests, Array.append(request.openParameters)).pipe(Effect.as(launching(instance)))), quit: ({ mode }) => Ref.update(requests, Array.append(mode)).pipe(Effect.as({ state: instance.state })) } });
         yield* call('applications', { ...opening, openParameters: { template: 'board', visible: false } });
         yield* call('applications', { action: 'close', quitMode: 'discarding' });
         assert.deepStrictEqual(yield* Ref.get(requests), [{ template: 'board', visible: false }, 'discarding']);

@@ -60,7 +60,7 @@ const Proof = Schema.Struct({ at: Opener, from: StartingRoute, outcome: Action.O
 type Stats = typeof Stats.Type;
 type Entry = typeof Entry.Type;
 type Control = Entry['controls'][string];
-type User = { readonly username: string; readonly homedir: string };
+type User = typeof InterfaceSnapshot.User.Type;
 type Policy = { readonly [K in keyof typeof POLICY]?: number };
 type Change = Data.TaggedEnum<{ Appeared: { readonly at: string }; Changed: { readonly at: string }; Relabeled: { readonly at: string; readonly from: Option.Option<string>; readonly to: Option.Option<string> }; Retired: { readonly at: string } }>;
 
@@ -131,9 +131,9 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
         return isStoredKind(read.kind) ? this.#remember(read, read.kind, user, { ...POLICY, ...policy }) : [[], this];
     }
 
-    static #redact({ documents }: InterfaceSnapshot, { username, homedir }: User) {
+    static #redact({ documents }: InterfaceSnapshot, { username, fullName, homedir }: User) {
         const names = documents.flatMap((path) => [path, ...Array.takeRight(path.split('/').filter(String.isNonEmpty), 1).flatMap((base) => [base, base.replace(/(?<=.)\.[^.]*$/v, '')])]);
-        const terms = Array.sortWith([...names, homedir, username].filter(String.isNonEmpty), String.length, Order.flip(Order.Number));
+        const terms = Array.sortWith([...names, homedir, fullName, username].filter(String.isNonEmpty), String.length, Order.flip(Order.Number));
         const pattern = new RegExp.RegExp(`(?<!${WORD_CHAR.source})(?:${terms.map(RegExp.escape).join('|')})(?!${WORD_CHAR.source})`, 'gu');
         return Array.isReadonlyArrayEmpty(terms) ? Function.identity<string> : (text: string) => text.replaceAll(pattern, (found) => (found === homedir ? '~' : '<private>'));
     }

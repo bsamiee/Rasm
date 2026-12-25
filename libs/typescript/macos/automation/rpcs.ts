@@ -66,7 +66,7 @@ class AutomationRpcs extends RpcGroup.make(
             arguments: Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
             environment: Schema.Record(Schema.String, Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
             new: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
-            opening: Schema.Record(Schema.String, Schema.Json).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
+            openParameters: Schema.Record(Schema.String, Schema.Json).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
         },
         success: LaunchEvent,
         error: AutomationError.Thrown,
@@ -80,7 +80,7 @@ class AutomationRpcs extends RpcGroup.make(
         installations: Installation.Listing.fields,
         instances: { read: Instance.pipe(Schema.Array, AutomationError.Result) },
         changed: { read: AutomationError.Result(InstanceEvent) },
-        observed: { instance, identifier: Schema.optionalKey(Schema.String), language: Schema.String, observation: InterfaceSnapshot },
+        observed: { instance, identifier: Schema.optionalKey(Schema.String), language: Schema.String, user: InterfaceSnapshot.User, observation: InterfaceSnapshot },
         session: { read: AutomationError.Result(LoginSession) },
     });
 }

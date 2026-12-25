@@ -1,4 +1,3 @@
-import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { Database } from '@rasm/database/database';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
@@ -63,7 +62,7 @@ const open = Effect.fn('InterfaceMaps.open')(function* (bundle: string, language
         });
     return { get: SynchronizedRef.get(state), modify, update: (change: (map: InterfaceMap) => InterfaceMap) => modify((map) => [undefined, change(map)] as const) };
 });
-const make = Effect.fnUntraced(function* ({ user = userInfo(), ...policy }: { readonly user?: Parameters<InterfaceMap['observe']>[1] | undefined } & Parameters<InterfaceMap['observe']>[2] = {}) {
+const make = Effect.fnUntraced(function* (policy?: Parameters<InterfaceMap['observe']>[2]) {
     const [client, scope, services] = yield* Effect.all([AutomationClient, Effect.scope, Effect.context<Storage>()]);
     const maps = yield* RcMap.make({ lookup: ({ identifier, language }: Pick<Watched, 'identifier' | 'language'>) => open(identifier, language) });
     const mapsByInstance: RcMap.RcMap<Watched, OpenMap, Effect.Error<ReturnType<typeof open>>> = yield* RcMap.make({
@@ -74,7 +73,7 @@ const make = Effect.fnUntraced(function* ({ user = userInfo(), ...policy }: { re
         const watched = { instance, identifier, language };
         return RcMap.get(mapsByInstance, watched).pipe(Effect.tapError(Function.constant(RcMap.invalidate(mapsByInstance, watched))), Effect.flatMap(run), Effect.scoped);
     };
-    const observe = Effect.fnUntraced(function* (watched: Watched, seen: InterfaceSnapshot) {
+    const observe = Effect.fnUntraced(function* (watched: Watched, seen: InterfaceSnapshot, user: typeof InterfaceSnapshot.User.Type) {
         const changes = yield* use(watched, ({ modify }) => modify((map) => map.observe(seen, user, policy)));
         const counts = Record.map(
             Array.groupBy(changes, ({ _tag }): string => _tag),
@@ -83,8 +82,8 @@ const make = Effect.fnUntraced(function* ({ user = userInfo(), ...policy }: { re
         yield* Array.isReadonlyArrayEmpty(changes) ? Effect.void : Effect.logDebug('interface map changed').pipe(Effect.annotateLogs({ container: seen.container, kind: seen.kind, new: changes.some(({ at }) => at === seen.container), ...counts }));
     });
     yield* client.observations.pipe(
-        Stream.filterMap(({ instance, identifier, language, observation }) => (identifier === undefined ? Result.failVoid : Result.succeed({ watched: { instance, identifier, language }, observation }))),
-        Stream.runForEach(({ watched, observation }) => observe(watched, observation).pipe(Effect.ignore({ log: 'Warn', message: 'interface map observation failed' }), Effect.annotateLogs(watched))),
+        Stream.filterMap(({ instance, identifier, language, ...seen }) => (identifier === undefined ? Result.failVoid : Result.succeed({ ...seen, watched: { instance, identifier, language } }))),
+        Stream.runForEach(({ watched, observation, user }) => observe(watched, observation, user).pipe(Effect.ignore({ log: 'Warn', message: 'interface map observation failed' }), Effect.annotateLogs(watched))),
         Effect.tapCause((cause) => Effect.logError('interface map observations ended', cause)),
         Effect.forkScoped,
     );
