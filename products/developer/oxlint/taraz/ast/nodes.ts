@@ -51,6 +51,10 @@ const Nodes = {
         const { parent } = node;
         return parent === null || matches(parent) ? (parent ?? undefined) : Nodes.closest(parent, matches);
     },
+    isUnder: (node: ESTree.Node, directives: readonly unknown[]): boolean => {
+        const owner = Nodes.closest(node, Nodes.isCallable);
+        return owner !== undefined && ((owner.body?.type === 'BlockStatement' && owner.body.body.some((statement) => 'directive' in statement && directives.includes(statement.directive))) || Nodes.isUnder(owner, directives));
+    },
     unwrap: (node: ESTree.Node): ESTree.Node => (isWrapper(node) ? Nodes.unwrap(node.expression) : node),
     outer: (node: ESTree.Node): ESTree.Node => (isWrapper(node.parent) && node.parent.expression === node ? Nodes.outer(node.parent) : node),
     constant: (node: ESTree.Node | null | undefined): ESTree.VariableDeclarator | undefined => (node?.type === 'VariableDeclarator' && node.parent.type === 'VariableDeclaration' && node.parent.kind === 'const' ? node : undefined),

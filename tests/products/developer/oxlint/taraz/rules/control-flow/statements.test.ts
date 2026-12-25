@@ -63,6 +63,9 @@ testRule(
         valid: [
             { name: 'accepts a counted loop that calls a parameter', code: `function sample(run, count) { for (let i = 1; i < count; i += 1) { run(); } return run(); }` },
             { name: 'accepts a counted loop that awaits a parameter', code: `async function measure(work, n) { for (let j = 0; j < n; j++) { await work(); } }` },
+            { name: 'accepts statements of a function a compiler translates to a shader', code: `const noise = tgpu.fn([d.vec2f], d.f32)((p) => { 'use gpu'; let sum = d.f32(0); for (let i = 0; i < 4; i += 1) { sum += hash(p); if (sum > 1) { break; } } if (sum > p.x) { return p.x; } return sum; });` },
+            { name: 'accepts statements of a function nested in a translated one', code: `const run = () => { 'use gpu'; const step = () => { let sum = 0; return sum; }; return step(); };` },
+            { name: 'accepts statements under a directive the options name', code: `const kernel = (n) => { 'use wasm'; let sum = 0; return sum; };`, options: [{ directives: ['use wasm'] }] },
             { name: 'accepts one if at module level', code: `if (ready) { start(); }` },
             { name: 'allows a single host guard if inside an Oxlint rule visitor', code: `import { defineRule } from '@oxlint/plugins'; export const rule = defineRule({ create: (context) => ({ IfStatement: (node) => { if (node.alternate !== null) { context.report({ node }); } } }) });` },
             { name: 'allows a single host guard if inside a Symbol.dispose protocol method', code: `export class Scope extends Base { [Symbol.dispose]() { if (this.open) { this.close(); } } }` },
@@ -79,6 +82,9 @@ testRule(
         ],
         invalid: [
             { name: 'reports mutable let declarations outside loop headers', code: `let a = 1;`, errors: [{ messageId: 'binding', line: 1 }] },
+            { name: 'reports a function beside a translated one', code: `const shade = () => { 'use gpu'; let sum = 0; return sum; };\nconst total = () => { let sum = 0; return sum; };`, errors: [{ messageId: 'binding', line: 2 }] },
+            { name: 'reports a function under a directive of JavaScript', code: `const total = () => { 'use strict'; let sum = 0; return sum; };`, errors: [{ messageId: 'binding', line: 1 }] },
+            { name: 'reports a function whose text names the directive after a step', code: `const total = () => { start(); 'use gpu'; let sum = 0; return sum; };`, errors: [{ messageId: 'binding', line: 1 }] },
             {
                 name: 'reports for-of and while loops',
                 code: `for (const b of c) d(b);\nwhile (e) f();`,
@@ -133,6 +139,7 @@ testRule(
 testRule('no-local-array-mutation', {
     valid: [
         { name: 'ignores a parameter', code: `const register = (deps: string[]) => { deps.push('a'); };` },
+        { name: 'accepts a slot written in a function a compiler translates to a shader', code: `const table = () => { 'use gpu'; const xs = [1, 2]; xs[0] = 3; return xs; };` },
         { name: 'ignores an array held by another object', code: `config.configFileDependencies.push('b');` },
         { name: 'ignores a push method of a called result', code: `const seq = makeHostSeq(); seq.push(1);` },
         { name: 'ignores a pop method of another class', code: `const stack = new Stack(); stack.pop();` },

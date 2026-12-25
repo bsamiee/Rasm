@@ -24,3 +24,11 @@ const xs = [1];
 const ys = Array.sort(src, order);
 const zs = src.toReversed();
 ```
+
+## [04]-[OPTIONS]
+
+`directives` lists the directives opening a function a compiler translates into another language, where an array is storage to write. It holds `['use gpu']` by default:
+
+```json
+{ "rules": { "taraz/no-local-array-mutation": ["error", { "directives": ["use gpu"] }] } }
+```

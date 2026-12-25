@@ -27,6 +27,7 @@ const CARRIERS = Object.fromEntries(
         /^(?!.*Unsafe$)/v,
     ]),
 );
+const TRANSLATED = ['use gpu'];
 const BINDINGS = new Set<string>(['FunctionName', 'Variable']);
 const THUNKS = { Effect: ['callback', 'promise', 'sync', 'try', 'tryPromise'] };
 const procedures = new WeakMap<ESTree.Program, Map<ESTree.Node, boolean>>();
@@ -223,6 +224,7 @@ const statements = Rule.family(import.meta.url, {
     'no-imperative': {
         type: 'suggestion',
         description: 'Report mutable bindings, loops, and statement branches, naming the expression member that replaces each',
+        directives: TRANSLATED,
         messages: {
             binding: 'Bind with `const` from one expression, state carried across steps is a fold, `Array.mapAccum`, or a `Ref`',
             loop: 'Name the loop by the member doing it: an `Array` or `Iterator` traversal, `Array.mapAccum`, `Effect.forEach`, or a `Stream`',
@@ -311,6 +313,7 @@ const statements = Rule.family(import.meta.url, {
     'no-local-array-mutation': {
         type: 'suggestion',
         description: 'Report in-place mutation of a locally built array',
+        directives: TRANSLATED,
         messages: { mutation: '`.{{method}}()` mutates a local array in place. Build its final contents with `Array` transforms, `toSorted`/`toReversed`/`toSpliced`, or a collection builder', indexed: 'This write mutates a local array slot or length. Compute its final elements with a traversal' },
         check: {
             CallExpression: (node, { sourceCode }) => {

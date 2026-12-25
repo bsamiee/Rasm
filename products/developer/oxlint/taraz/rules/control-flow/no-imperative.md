@@ -8,6 +8,8 @@ Expressions state each value once. Bind with `const`, carry accumulated state th
 
 Counted loops can repeat a parameterless call to a supplied callback, synchronously or with a serial `await`. Both the count and the callback come from parameters. This keeps iterator allocations and extra promise scheduling out of measured work. Traversing data or accumulating results still calls for a combinator.
 
+Functions a compiler translates into another language keep its statements. TypeGPU turns a function opening with `'use gpu'` into a shader, where a ternary evaluates both branches and no closure exists to fold with. Functions around and beside it still report.
+
 ## [02]-[REFUSED]
 
 ```ts
@@ -39,3 +41,11 @@ element.addEventListener('keydown', ({ key }) => {
 ## [04]-[FIX]
 
 `oxlint --fix` writes one ternary for branches that each return or `yield*` a single value, and `Effect.void` for a missing Effect branch. Comments between the branches stop the fix.
+
+## [05]-[OPTIONS]
+
+`directives` lists the directives opening such a function, `['use gpu']` by default:
+
+```json
+{ "rules": { "taraz/no-imperative": ["error", { "directives": ["use gpu"] }] } }
+```
