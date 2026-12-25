@@ -24,42 +24,45 @@ template <auto& Applied>
     return run<Applied>(color, shading::sample_position(position), step);
 }
 
-#define INSTANTIATE_STEP(name) INSTANTIATE_STITCHABLE(#name, color_step, name##_applied)
+#define STEP(name) \
+    [[stitchable]] auto name(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 { \
+        return run<name##_applied>(color, shading::sample_position(position), step); \
+    }
 #define INSTANTIATE_TONE_CURVE(name, parameters) INSTANTIATE_STITCHABLE(#name, color_step, tone_curve_applied<name##_shown, name##_restored, parameters>)
 
-INSTANTIATE_STEP(cube);
-INSTANTIATE_STEP(channel_curve);
-INSTANTIATE_STEP(range);
-INSTANTIATE_STEP(cdl);
-INSTANTIATE_STEP(affine);
-INSTANTIATE_STEP(log);
-INSTANTIATE_STEP(exponent);
-INSTANTIATE_STEP(transfer_gamma);
-INSTANTIATE_STEP(transfer_pq);
-INSTANTIATE_STEP(transfer_hlg);
-INSTANTIATE_STEP(transfer_aces_cc);
-INSTANTIATE_STEP(transfer_log);
-INSTANTIATE_STEP(gamut_compression);
-INSTANTIATE_STEP(gamut_check);
-INSTANTIATE_STEP(primary);
-INSTANTIATE_STEP(tone);
-INSTANTIATE_STEP(rgb_curve);
-INSTANTIATE_STEP(hue_curve);
-INSTANTIATE_STEP(hue_range);
-INSTANTIATE_STEP(hue_weight);
-INSTANTIATE_STEP(selective_color);
-INSTANTIATE_STEP(wheels);
-INSTANTIATE_STEP(ramp);
-INSTANTIATE_STEP(eetf);
-INSTANTIATE_STEP(negative_desaturation);
-INSTANTIATE_STEP(photoreceptor);
-INSTANTIATE_STEP(aces);
-INSTANTIATE_STEP(chroma_key);
-INSTANTIATE_STEP(threshold_matte);
-INSTANTIATE_STEP(color_fill);
-INSTANTIATE_STEP(night_sight);
-INSTANTIATE_STEP(quantized);
-INSTANTIATE_STEP(halftone);
+STEP(cube)
+STEP(channel_curve)
+STEP(range)
+STEP(cdl)
+STEP(affine)
+STEP(log)
+STEP(exponent)
+STEP(transfer_gamma)
+STEP(transfer_pq)
+STEP(transfer_hlg)
+STEP(transfer_aces_cc)
+STEP(transfer_log)
+STEP(gamut_compression)
+STEP(gamut_check)
+STEP(primary)
+STEP(tone)
+STEP(rgb_curve)
+STEP(hue_curve)
+STEP(hue_range)
+STEP(hue_weight)
+STEP(selective_color)
+STEP(wheels)
+STEP(ramp)
+STEP(eetf)
+STEP(negative_desaturation)
+STEP(photoreceptor)
+STEP(aces)
+STEP(chroma_key)
+STEP(threshold_matte)
+STEP(color_fill)
+STEP(night_sight)
+STEP(quantized)
+STEP(halftone)
 INSTANTIATE_TONE_CURVE(tone_curve_peak, Tone_curve_peak_parameters);
 INSTANTIATE_TONE_CURVE(tone_curve_sigmoid, Tone_curve_sigmoid_parameters);
 INSTANTIATE_TONE_CURVE(tone_curve_segmented, Tone_curve_segmented_parameters);
@@ -80,6 +83,12 @@ INSTANTIATE_TONE_CURVE(aces_fitted, Tone_curve_parameters);
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]]) {
     const uint2 position = grid_position();
     output.write(color_run(input.read(position), position, texture_extent(output), steps), position);
+}
+
+[[fragment]] auto color_program_fragment(
+    const float4 at [[position]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]], constant uint2& extent [[buffer(1)]]) -> float4 {
+    const uint2 position = uint2(at.xy);
+    return color_run(input.read(position), position, extent, steps);
 }
 
 [[kernel]] void signal_color(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Signal_color& parameters [[buffer(0)]]) {

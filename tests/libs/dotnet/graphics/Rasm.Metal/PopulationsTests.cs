@@ -25,7 +25,7 @@ public sealed class PopulationsTests {
                from visits in Populations.Visits(new ProceduralField.PopulationLayer(points, Matrix3x2.CreateScale(1f / extent.ShortSide), Matrix3x2.Identity, colors, context.Encoding))
                select visits;
 
-        Assert.True(Visits(200f).ThrowIfFail() < Visits(2_000f).ThrowIfFail());
+        Assert.True(Visits(200f).ThrowIfFail() < Visits(400f).ThrowIfFail());
         Assert.Contains(nameof(Clustering.Members), Visits(2_000_000f).FailSpan()[0].Message, StringComparison.Ordinal);
     }
 }

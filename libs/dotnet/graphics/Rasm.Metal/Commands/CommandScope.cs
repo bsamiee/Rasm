@@ -54,11 +54,11 @@ internal sealed class CommandScope {
         => IO.lift(() => _graph.Digest(pass).Bind(digest => _encoded.TryGetValue(digest, out MPSImage? image) ? Fin.Succ(image) : Fault.Of(MetalReason.Missing,
             KernelPrograms.Named(pass))));
 
-    internal IO<MPSTemporaryImage> Temporary(PixelExtent extent, int readers, int channels, TargetKind kind = TargetKind.Written,
+    internal IO<MPSTemporaryImage> Temporary(PixelExtent extent, int readers, int channels,
         MPSImageFeatureChannelFormat format = MPSImageFeatureChannelFormat.Float32)
         => IO.lift(TexturePool.Bounded(extent)).Map(bounded => {
             using NSAutoreleasePool pool = new();
-            return Owned(TexturePool.Temporary(Stream, bounded, readers, channels, kind, format));
+            return Owned(TexturePool.Temporary(Stream, bounded, readers, channels, format));
         });
 
     internal IO<MPSImage> Wrap(IMTLTexture texture)
@@ -74,7 +74,7 @@ internal sealed class CommandScope {
     }
 
     internal IO<MPSTemporaryImage> Scratch(PixelExtent extent, int channels = 4, MPSImageFeatureChannelFormat format = MPSImageFeatureChannelFormat.Float32)
-        => Temporary(extent, int.MaxValue, channels, format: format).Bind(static image => use(() => image, static held => IO.lift(held.Free)));
+        => Temporary(extent, int.MaxValue, channels, format).Bind(static image => use(() => image, static held => IO.lift(held.Free)));
 
     internal IO<MPSTemporaryImage> Chain(PixelExtent extent, MPSTemporaryImage prior, Func<MPSTemporaryImage, MPSTemporaryImage, IO<Unit>> step,
         MPSImageFeatureChannelFormat format = MPSImageFeatureChannelFormat.Float32, int channels = 4)
@@ -177,7 +177,7 @@ internal sealed class CommandScope {
         => node.Key.Match(
             Some: key => IO.lift(() => Encoder.Textures.Persistent(shape.Extent, shape.Channels, node.Work.Target).Map(texture => Stream.Resources.Made(key, texture, node.Ancestors, node.Stamps))).Bind(Wrap),
             None: () => node.Readers > 0
-                ? Temporary(shape.Extent, node.Readers, shape.Channels, node.Work.Target).Map<MPSImage>(static image => image)
+                ? Temporary(shape.Extent, node.Readers, shape.Channels).Map<MPSImage>(static image => image)
                 : IO.lift(() => Stream.Resources.Texture(shape.Extent, shape.Channels, node.Work.Target)).Bind(Wrap))
             .Bind(destination => encode(destination).Map(_ => destination));
 

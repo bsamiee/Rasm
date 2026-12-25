@@ -45,7 +45,7 @@ static_assert(sizeof(Nearby_tone) == 112U && alignof(Nearby_tone) == 4U);
 
 namespace toning {
 
-static inline auto reference_count(const Local_tone tone) -> uint { return metal::clamp(tone.references, 2U, uint(local_tone_references)); }
+static inline auto reference_count(const Local_tone tone) -> uint { return metal::min(metal::max(tone.references, 2U), uint(local_tone_references)); }
 
 static inline auto reference_pairs(const Local_tone tone) -> uint { return (reference_count(tone) + 1U) / 2U; }
 

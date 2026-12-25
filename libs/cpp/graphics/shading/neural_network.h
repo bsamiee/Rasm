@@ -86,7 +86,8 @@ struct Neural_network {
         constexpr auto layout = mpp::tensor_ops::matmul2d_descriptor(rows, Width, Width, false, true, true, mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
         const mpp::tensor_ops::matmul2d<layout, metal::execution_simdgroup> operation;
         const auto matrix = weights.products();
-        const auto input = metal::tensor<threadgroup half, metal::dextents<int, 2>, metal::tensor_inline>(features, metal::dextents<int, 2>(int(weights.shape.inputs), rows));
+        const int inputs = int(weights.shape.inputs);
+        const auto input = metal::tensor<threadgroup half, metal::dextents<int, 2>, metal::tensor_inline>(features, metal::dextents<int, 2>(inputs, rows), metal::array<int, 2>{{1, inputs}});
         const auto output = metal::tensor<threadgroup half, metal::extents<int, Width, rows>, metal::tensor_inline>(results, metal::extents<int, Width, rows>());
 
         const auto product = [&](const uint index, const auto accumulate) {

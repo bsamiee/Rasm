@@ -188,8 +188,8 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
     internal static Fin<PixelExtent> Bounded(PixelExtent extent)
         => Fault.Unless(extent.Width <= MaximumExtent && extent.Height <= MaximumExtent, MetalReason.Oversize, (extent.Width, extent.Height)).Map(_ => extent);
 
-    internal static MPSTemporaryImage Temporary(MPSCommandBuffer buffer, PixelExtent extent, int readers, int channels, TargetKind kind, MPSImageFeatureChannelFormat format) {
-        using MPSImageDescriptor descriptor = Describe(extent, channels, kind, format);
+    internal static MPSTemporaryImage Temporary(MPSCommandBuffer buffer, PixelExtent extent, int readers, int channels, MPSImageFeatureChannelFormat format) {
+        using MPSImageDescriptor descriptor = Describe(extent, channels, TargetKind.Written, format);
         MPSTemporaryImage image = MPSTemporaryImage.GetTemporaryImage(buffer, descriptor);
         image.ReadCount = (nuint)readers;
         return image;

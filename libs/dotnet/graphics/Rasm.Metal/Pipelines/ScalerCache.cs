@@ -414,7 +414,9 @@ internal static class Upscaling {
                     StorageMode = MTLStorageMode.Private,
                 })
                   from wrapped in scope.Wrap(texture)
-                  from converted in Resampling.Bilinear(scope, image, wrapped)
+                  from texel in IO.lift(PixelExtent.Validated(1, 1))
+                  from sampled in Resampling.Bilinear(scope, image, texel)
+                  from converted in scope.Dispatch("image_first_channel", wrapped, [sampled])
                   select texture
             select half).As();
 }

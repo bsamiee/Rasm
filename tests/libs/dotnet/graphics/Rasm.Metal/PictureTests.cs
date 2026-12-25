@@ -204,7 +204,7 @@ public sealed class PictureTests {
         PositionalOperation.Isolation isolate = new(mask, Gamut.StandardRgb, ink, Saturation: 0f, Dim: 0.25f, LineWidth: 2f, OutlineOpacity: 1f);
         PixelFrame result = PassEncoder.Rendered(new PixelPass.Positional(source, isolate), extent).Run();
 
-        Vector4[] expected = PixelSamples.Create(extent.Width, 1, p => p.X switch { < 14 => dimmed, < 18 => blue, _ => red });
+        Vector4[] expected = PixelSamples.Create(extent.Width, 1, p => p.X switch { < 15 => dimmed, < 17 => blue, _ => red });
         Expect.Close(expected, result.View.Span.GetRowSpan(4), 0.0002f);
     }
 
