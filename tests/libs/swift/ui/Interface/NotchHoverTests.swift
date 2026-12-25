@@ -98,6 +98,12 @@ private func notch(_ events: NotchHover.Event..., in region: CGRect = open) -> N
     #expect(notch(inside, .stopped, inside).isOpen)
 }
 
+@Test(arguments: [NotchHover.Event.opened, .clicked]) func aNotchOpenedAgainUnderThePointerStaysUntilThePointerLeaves(_ opening: NotchHover.Event) {
+    let (inside, outside) = (NotchHover.Event.moved(to: CGPoint(x: 700, y: 880)), NotchHover.Event.moved(to: .zero))
+    #expect(notch(inside, .closed, opening, inside).isOpen)
+    #expect(!notch(inside, .closed, opening, inside, outside).isOpen)
+}
+
 @Test func aNotchThatOpensByClickIgnoresThePointer() {
     var hover = NotchHover()
     [NotchHover.Event.moved(to: CGPoint(x: 700, y: 880)), .clicked, .moved(to: .zero)].forEach { hover.receive($0, in: open, dwell: nil, at: 100) }

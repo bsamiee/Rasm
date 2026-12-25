@@ -36,7 +36,7 @@ struct NotchHover: Equatable, Sendable {
         case (.regionChanged(let place), let dwell?): point(inside: intent.isInside || region.includes(place), dwell)
         case (.dwelled(let target), let dwell?): intent = intent.next(on: .dwellCompleted(target: target), dwell: dwell).state
         case (.moved, nil), (.regionChanged, nil), (.dwelled, nil): break
-        case (.clicked, _), (.opened, _): isOpened = true
+        case (.clicked, _), (.opened, _): (mustLeave, isOpened) = (false, true)
         case (.closed, _): (mustLeave, isOpened, intent) = (intent.isInside, false, HoverIntentState())
         case (.stopped, _): (mustLeave, isOpened, intent) = (false, false, HoverIntentState())
         case (.held(let id), _): holds.insert(id)
