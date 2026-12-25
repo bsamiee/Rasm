@@ -16,8 +16,7 @@ internal struct Resolution: Sendable {
     internal let width: Int
     internal let height: Int
 
-    internal static let hdOnly: [Self] = [Self(width: 1_920, height: 1_080)]
-    internal static let sweep: [Self] = [Self(width: 512, height: 512), Self(width: 1_920, height: 1_080), Self(width: 3_840, height: 2_160)]
+    internal static let fullHD = Self(width: 1_920, height: 1_080)
 
     internal var label: String { "\(width)x\(height)" }
 }
@@ -42,9 +41,8 @@ internal struct SharedSurfaces: Sendable {
     internal let naturalA: any MTLTexture
     internal let naturalB: any MTLTexture
     internal let output: any MTLTexture
-    internal let secondary: any MTLTexture
 
-    internal var allocations: [any MTLAllocation] { [naturalA, naturalB, output, secondary] }
+    internal var allocations: [any MTLAllocation] { [naturalA, naturalB, output] }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -141,7 +139,7 @@ internal func sharedSurfaces(width: Int, height: Int, pixelFormat: MTLPixelForma
     return try SharedSurfaces(
         device: device, width: width, height: height, naturalA: naturalTexture(device: device, width: width, height: height, frame: 0, pixelFormat: pixelFormat),
         naturalB: naturalTexture(device: device, width: width, height: height, frame: 1, pixelFormat: pixelFormat),
-        output: makeTexture(device: device, width: width, height: height, pixelFormat: pixelFormat), secondary: makeTexture(device: device, width: width, height: height, pixelFormat: pixelFormat))
+        output: makeTexture(device: device, width: width, height: height, pixelFormat: pixelFormat))
 }
 
 internal func depthFloatTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {

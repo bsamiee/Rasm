@@ -67,6 +67,7 @@ private func inkPlates() throws(RenderingError) -> [FinishingInkPlate] {
 
 internal enum FinishingSuite {
     internal static func register() {
+        let resolution = Resolution.fullHD
         finishingEffects.forEach { name, effect in registerEffect("FinishingEffect.encode", tags: ["variant": name]) { _ in effect } }
 
         mediaCatalog.forEach { name, media in registerEffect("MediaEffect.encode", tags: ["variant": name]) { _ in media } }
@@ -120,64 +121,59 @@ internal enum FinishingSuite {
         }
 
         [1_024, 8_192].forEach { dots in
-            registerEffect("FinishingStipple.encode", tags: ["dots": "\(dots)"], resolutions: Resolution.hdOnly, evolves: true) { _ throws(RenderingError) in
+            registerEffect("FinishingStipple.encode", tags: ["dots": "\(dots)"], evolves: true) { _ throws(RenderingError) in
                 try FinishingStipple(dotCount: dots, radius: 1...4, rounds: 4, ink: .black, paper: .white, seed: 9)
             }
         }
 
-        Resolution.sweep.forEach { resolution in
-            gainChannels.forEach { name, channels in
-                registerMetalWorkload("FinishingGainMap.encode", tags: ["channels": name, "resolution": resolution.label]) { () async throws(RenderingError) in
-                    let surfaces = try sharedSurfaces(resolution)
-                    let map = try FinishingGainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4, channels: channels)
-                    return WorkloadDescriptor(label: "Finishing.gainMap", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                        try map.encode(
-                            standard: frame == 0 ? surfaces.naturalA : surfaces.naturalB, gain: frame == 0 ? surfaces.naturalB : surfaces.naturalA, displayHeadroom: 2, to: surfaces.output,
-                            context: .idle, into: &graph)
-                    }
-                }
-
-                registerMetalWorkload("FinishingGainMap.encodeGain", tags: ["channels": name, "resolution": resolution.label]) { () async throws(RenderingError) in
-                    let surfaces = try sharedSurfaces(resolution)
-                    let map = try FinishingGainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4, channels: channels)
-                    return WorkloadDescriptor(label: "Finishing.gainEncode", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                        try map.encodeGain(standard: frame == 0 ? surfaces.naturalA : surfaces.naturalB, hdr: frame == 0 ? surfaces.naturalB : surfaces.naturalA, to: surfaces.output, into: &graph)
-                    }
-                }
-            }
-
-            registerMetalWorkload("FinishingAntialiasing.encode", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
+        gainChannels.forEach { name, channels in
+            registerMetalWorkload("FinishingGainMap.encode", tags: ["channels": name, "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
-                let protection = try scalarR16Texture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-                let antialiasing = FinishingAntialiasing(threshold: 0.05, searchLength: 24)
-                return WorkloadDescriptor(label: "Finishing.antialiasing", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [protection]) {
-                    frame, graph throws(RenderingError) in
-                    try antialiasing.encode(source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, protection: protection, to: surfaces.output, context: .idle, budget: .full, into: &graph)
+                let map = try FinishingGainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4, channels: channels)
+                return WorkloadDescriptor(label: "Finishing.gainMap", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
+                    try map.encode(
+                        standard: frame == 0 ? surfaces.naturalA : surfaces.naturalB, gain: frame == 0 ? surfaces.naturalB : surfaces.naturalA, displayHeadroom: 2, to: surfaces.output, context: .idle,
+                        into: &graph)
                 }
             }
 
-            ReliefMap.allCases.forEach { kind in
-                registerMetalWorkload("FinishingEngraving.encode", tags: ["relief": kind.rawValue, "resolution": resolution.label]) { () async throws(RenderingError) in
-                    let surfaces = try sharedSurfaces(resolution)
-                    let map = try kind.map(device: surfaces.device, resolution: resolution)
-                    return WorkloadDescriptor(label: "Finishing.engraving", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [map]) { frame, graph throws(RenderingError) in
-                        try engraving.encode(source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, relief: kind.relief(map), to: surfaces.output, context: .idle, into: &graph)
-                    }
+            registerMetalWorkload("FinishingGainMap.encodeGain", tags: ["channels": name, "resolution": resolution.label]) { () async throws(RenderingError) in
+                let surfaces = try sharedSurfaces(resolution)
+                let map = try FinishingGainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4, channels: channels)
+                return WorkloadDescriptor(label: "Finishing.gainEncode", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
+                    try map.encodeGain(standard: frame == 0 ? surfaces.naturalA : surfaces.naturalB, hdr: frame == 0 ? surfaces.naturalB : surfaces.naturalA, to: surfaces.output, into: &graph)
                 }
             }
         }
 
-        Resolution.hdOnly.forEach { resolution in
-            [UInt8(16), 32].forEach { lattice in
-                registerMetalWorkload("FinishingColorMatch.fit", tags: ["rounds": "8", "lattice": "\(lattice)", "resolution": resolution.label]) { () async throws(RenderingError) in
-                    let surfaces = try sharedSurfaces(resolution)
-                    let session = ComputeEffectSession(device: surfaces.device)
-                    return WorkloadDescriptor(label: "Finishing.colorMatch", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                        let source = frame == 0 ? surfaces.naturalA : surfaces.naturalB
-                        let reference = frame == 0 ? surfaces.naturalB : surfaces.naturalA
-                        try FinishingColorMatch.fit(source: source, reference: reference, rounds: 8, size: lattice, session: session, into: &graph).encode(
-                            source: source, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
-                    }
+        registerMetalWorkload("FinishingAntialiasing.encode", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
+            let surfaces = try sharedSurfaces(resolution)
+            let protection = try scalarR16Texture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
+            let antialiasing = FinishingAntialiasing(threshold: 0.05, searchLength: 24)
+            return WorkloadDescriptor(label: "Finishing.antialiasing", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [protection]) { frame, graph throws(RenderingError) in
+                try antialiasing.encode(source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, protection: protection, to: surfaces.output, context: .idle, budget: .full, into: &graph)
+            }
+        }
+
+        ReliefMap.allCases.forEach { kind in
+            registerMetalWorkload("FinishingEngraving.encode", tags: ["relief": kind.rawValue, "resolution": resolution.label]) { () async throws(RenderingError) in
+                let surfaces = try sharedSurfaces(resolution)
+                let map = try kind.map(device: surfaces.device, resolution: resolution)
+                return WorkloadDescriptor(label: "Finishing.engraving", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [map]) { frame, graph throws(RenderingError) in
+                    try engraving.encode(source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, relief: kind.relief(map), to: surfaces.output, context: .idle, into: &graph)
+                }
+            }
+        }
+
+        [UInt8(16), 32].forEach { lattice in
+            registerMetalWorkload("FinishingColorMatch.fit", tags: ["rounds": "8", "lattice": "\(lattice)", "resolution": resolution.label]) { () async throws(RenderingError) in
+                let surfaces = try sharedSurfaces(resolution)
+                let session = ComputeEffectSession(device: surfaces.device)
+                return WorkloadDescriptor(label: "Finishing.colorMatch", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
+                    let source = frame == 0 ? surfaces.naturalA : surfaces.naturalB
+                    let reference = frame == 0 ? surfaces.naturalB : surfaces.naturalA
+                    try FinishingColorMatch.fit(source: source, reference: reference, rounds: 8, size: lattice, session: session, into: &graph).encode(
+                        source: source, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
                 }
             }
         }

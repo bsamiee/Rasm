@@ -71,53 +71,49 @@ private func backdrops(_ phase: Float) -> KeyValuePairs<String, BackgroundEffect
 
 internal enum MaterialsSuite {
     internal static func register() {
+        let resolution = Resolution.fullHD
         patterns.forEach { tags, pattern in registerEffect("MaterialEffect.encode", tags: tags) { _ in MaterialEffect(pattern: pattern, lighting: lighting, seed: 1) } }
 
-        Resolution.sweep.forEach { resolution in
-            zip(backdrops(0), backdrops(1)).forEach { first, second in
-                registerMetalWorkload("BackgroundEffect.encode", tags: ["variant": first.key, "resolution": resolution.label]) { () async throws(RenderingError) in
-                    let output = try makeTexture(device: Renderer.shared.device, width: resolution.width, height: resolution.height)
-                    return WorkloadDescriptor(label: "Materials.backdrop", outputTexture: output, trackedAllocations: [output]) { frame, graph throws(RenderingError) in
-                        try (frame == 0 ? first.value : second.value).encode(to: output, into: &graph, context: EffectContext(time: Double(frame) * 0.75 + 0.5))
-                    }
+        zip(backdrops(0), backdrops(1)).forEach { first, second in
+            registerMetalWorkload("BackgroundEffect.encode", tags: ["variant": first.key, "resolution": resolution.label]) { () async throws(RenderingError) in
+                let output = try makeTexture(device: Renderer.shared.device, width: resolution.width, height: resolution.height)
+                return WorkloadDescriptor(label: "Materials.backdrop", outputTexture: output, trackedAllocations: [output]) { frame, graph throws(RenderingError) in
+                    try (frame == 0 ? first.value : second.value).encode(to: output, into: &graph, context: EffectContext(time: Double(frame) * 0.75 + 0.5))
                 }
             }
+        }
 
-            registerMetalWorkload("ClearSky.encode", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
-                let device = try Renderer.shared.device
-                let output = try makeTexture(device: device, width: resolution.width, height: resolution.height)
-                let skies = [ClearSky(sun: SIMD3(0.4, 0.35, 0.85)), ClearSky(sun: SIMD3(-0.3, 0.55, 0.78))]
-                let lookups = try await prepareOnGPU(on: device, label: "ClearSkySetup") { graph throws(RenderingError) in try skies.map { sky throws(RenderingError) in try sky.prepare(into: &graph) }
-                }
-                return WorkloadDescriptor(label: "Materials.clearSky", outputTexture: output, trackedAllocations: [output]) { frame, graph throws(RenderingError) in
-                    try skies[frame].encode(lookups[frame], to: output, into: &graph)
-                }
+        registerMetalWorkload("ClearSky.encode", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
+            let device = try Renderer.shared.device
+            let output = try makeTexture(device: device, width: resolution.width, height: resolution.height)
+            let skies = [ClearSky(sun: SIMD3(0.4, 0.35, 0.85)), ClearSky(sun: SIMD3(-0.3, 0.55, 0.78))]
+            let lookups = try await prepareOnGPU(on: device, label: "ClearSkySetup") { graph throws(RenderingError) in try skies.map { sky throws(RenderingError) in try sky.prepare(into: &graph) } }
+            return WorkloadDescriptor(label: "Materials.clearSky", outputTexture: output, trackedAllocations: [output]) { frame, graph throws(RenderingError) in
+                try skies[frame].encode(lookups[frame], to: output, into: &graph)
             }
+        }
 
-            worldMaps.forEach { name, map in
-                registerMetalWorkload("WorldTexture.encode", tags: ["map": name, "resolution": resolution.label]) { () async throws(RenderingError) in
-                    let surfaces = try sharedSurfaces(resolution)
-                    let positions = try (0...1).map { frame throws(RenderingError) in
-                        try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: frame)
-                    }
-                    let normals = try (0...1).map { frame throws(RenderingError) in try worldNormalTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: frame) }
-                    let ids = try objectIDTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-                    let tile = try naturalTexture(device: surfaces.device, width: 256, height: 256, frame: 0)
-                    let texture = WorldTexture(tileSize: 0.5, rotation: .degrees(15), variation: 0.8)
-                    return WorkloadDescriptor(label: "Materials.worldTexture", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + positions + normals + [ids, tile]) {
-                        frame, graph throws(RenderingError) in
-                        try texture.encode(image: tile, as: map, positions: positions[frame], normals: normals[frame], objectIDs: ids, to: surfaces.output, into: &graph)
-                    }
-                }
-            }
-
-            registerMetalWorkload("MaterialEffect.projected", tags: ["pattern": stone.name, "resolution": resolution.label]) { () async throws(RenderingError) in
+        worldMaps.forEach { name, map in
+            registerMetalWorkload("WorldTexture.encode", tags: ["map": name, "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
                 let positions = try (0...1).map { frame throws(RenderingError) in try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: frame) }
-                let material = MaterialEffect(pattern: stone.pattern, lighting: lighting, seed: 1)
-                return WorkloadDescriptor(label: "Materials.projected", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + positions) { frame, graph throws(RenderingError) in
-                    try material.encode(to: surfaces.output, into: &graph, positions: positions[frame])
+                let normals = try (0...1).map { frame throws(RenderingError) in try worldNormalTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: frame) }
+                let ids = try objectIDTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
+                let tile = try naturalTexture(device: surfaces.device, width: 256, height: 256, frame: 0)
+                let texture = WorldTexture(tileSize: 0.5, rotation: .degrees(15), variation: 0.8)
+                return WorkloadDescriptor(label: "Materials.worldTexture", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + positions + normals + [ids, tile]) {
+                    frame, graph throws(RenderingError) in
+                    try texture.encode(image: tile, as: map, positions: positions[frame], normals: normals[frame], objectIDs: ids, to: surfaces.output, into: &graph)
                 }
+            }
+        }
+
+        registerMetalWorkload("MaterialEffect.projected", tags: ["pattern": stone.name, "resolution": resolution.label]) { () async throws(RenderingError) in
+            let surfaces = try sharedSurfaces(resolution)
+            let positions = try (0...1).map { frame throws(RenderingError) in try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: frame) }
+            let material = MaterialEffect(pattern: stone.pattern, lighting: lighting, seed: 1)
+            return WorkloadDescriptor(label: "Materials.projected", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + positions) { frame, graph throws(RenderingError) in
+                try material.encode(to: surfaces.output, into: &graph, positions: positions[frame])
             }
         }
     }

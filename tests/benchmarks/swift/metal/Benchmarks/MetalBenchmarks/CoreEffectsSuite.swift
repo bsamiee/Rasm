@@ -114,6 +114,7 @@ private let learnedToneWeights: [Float] = (0..<110).map { index in 0.08 * sin(Fl
 
 internal enum CoreEffectsSuite {
     internal static func register() {
+        let resolution = Resolution.fullHD
         let measurement = Measurement.current
 
         [8, 64, 1_024].forEach { count in
@@ -152,79 +153,74 @@ internal enum CoreEffectsSuite {
 
         finishCatalog.forEach { tags, finish in registerEffect("SurfaceFinishEffect.encode", tags: tags) { _ in finish } }
 
-        Resolution.sweep.forEach { resolution in
-            [64, 1_024].forEach { count in
-                registerMetalWorkload("Pass.vector", tags: ["paths": "\(count)", "resolution": resolution.label]) { () async throws(RenderingError) in
-                    let device = try Renderer.shared.device
-                    let scenes = [vectorScene(count, resolution: resolution), vectorScene(count, resolution: resolution, phase: 0.25)]
-                    let output = try makeTexture(device: device, width: resolution.width, height: resolution.height)
-                    return WorkloadDescriptor(label: "Pass.vector", outputTexture: output, trackedAllocations: [output]) { frame, graph throws(RenderingError) in
-                        try graph.encode(.vector(scenes[frame], into: output))
-                    }
-                }
-            }
-
-            Benchmark("BlurEffect.prepareSource", configuration: measurement.configuration(tags: ["resolution": resolution.label])) { (benchmark: Benchmark, probe: PrepareProbe) in
-                let revision = UInt64(benchmark.currentIteration + 1)
-                let prepared = try await BlurEffect.prepareSource(
-                    probe.textures[benchmark.currentIteration % probe.textures.count], colorSpace: .extendedLinearDisplayP3, revision: revision, using: probe.ring)
-                benchmark.stopMeasurement()
-                try requireWorkload(prepared.revision == revision, or: .pixelsInvalid("BlurEffect.prepareSource"))
-            } setup: {
+        [64, 1_024].forEach { count in
+            registerMetalWorkload("Pass.vector", tags: ["paths": "\(count)", "resolution": resolution.label]) { () async throws(RenderingError) in
                 let device = try Renderer.shared.device
-                let sourceA = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
-                let sourceB = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 1)
-                return try PrepareProbe(ring: FrameRing(device: device, label: "MetalBench.BlurPrepare"), textures: [sourceA, sourceB])
-            }
-
-            [("bounded", SurfaceLumaSensor.Sampling.bounded), ("exact", SurfaceLumaSensor.Sampling.exact)].forEach { mode, sampling in
-                Benchmark("SurfaceLumaSensor.measureLuminance", configuration: measurement.configuration(tags: ["sampling": mode, "resolution": resolution.label])) {
-                    (benchmark: Benchmark, probe: LumaProbe) in
-                    let luma = try await probe.sensor.measureLuminance(of: probe.textures[benchmark.currentIteration % 2], sampling: probe.sampling)
-                    benchmark.stopMeasurement()
-                    switch luma {
-                    case let value? where value.isFinite && value > 0: ()
-                    default: benchmark.error("SurfaceLumaSensor returned no positive finite luminance")
-                    }
-                } setup: {
-                    let device = try Renderer.shared.device
-                    let sensor = try SurfaceLumaSensor(device: device)
-                    let texA = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
-                    let texB = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 1)
-                    return LumaProbe(sensor: sensor, textures: [texA, texB], sampling: sampling)
-                }
-            }
-
-            registerMetalWorkload("PlatformImagePass.learnedTone", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
-                let surfaces = try sharedSurfaces(resolution)
-                let session = ComputeEffectSession(device: surfaces.device)
-                let thumbnailA = try naturalTexture(device: surfaces.device, width: 64, height: 64, frame: 0)
-                let thumbnailB = try naturalTexture(device: surfaces.device, width: 64, height: 64, frame: 1)
-                return WorkloadDescriptor(label: "LearnedTone", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [thumbnailA, thumbnailB]) {
-                    frame, graph throws(RenderingError) in
-                    try PlatformImagePass.learnedTone(
-                        source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, thumbnail: frame == 0 ? thumbnailA : thumbnailB, destination: surfaces.output, weights: learnedToneWeights,
-                        session: session, into: &graph)
+                let scenes = [vectorScene(count, resolution: resolution), vectorScene(count, resolution: resolution, phase: 0.25)]
+                let output = try makeTexture(device: device, width: resolution.width, height: resolution.height)
+                return WorkloadDescriptor(label: "Pass.vector", outputTexture: output, trackedAllocations: [output]) { frame, graph throws(RenderingError) in
+                    try graph.encode(.vector(scenes[frame], into: output))
                 }
             }
         }
 
+        Benchmark("BlurEffect.prepareSource", configuration: measurement.configuration(tags: ["resolution": resolution.label])) { (benchmark: Benchmark, probe: PrepareProbe) in
+            let revision = UInt64(benchmark.currentIteration + 1)
+            let prepared = try await BlurEffect.prepareSource(
+                probe.textures[benchmark.currentIteration % probe.textures.count], colorSpace: .extendedLinearDisplayP3, revision: revision, using: probe.ring)
+            benchmark.stopMeasurement()
+            try requireWorkload(prepared.revision == revision, or: .pixelsInvalid("BlurEffect.prepareSource"))
+        } setup: {
+            let device = try Renderer.shared.device
+            let sourceA = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
+            let sourceB = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 1)
+            return try PrepareProbe(ring: FrameRing(device: device, label: "MetalBench.BlurPrepare"), textures: [sourceA, sourceB])
+        }
+
+        [("bounded", SurfaceLumaSensor.Sampling.bounded), ("exact", SurfaceLumaSensor.Sampling.exact)].forEach { mode, sampling in
+            Benchmark("SurfaceLumaSensor.measureLuminance", configuration: measurement.configuration(tags: ["sampling": mode, "resolution": resolution.label])) {
+                (benchmark: Benchmark, probe: LumaProbe) in
+                let luma = try await probe.sensor.measureLuminance(of: probe.textures[benchmark.currentIteration % 2], sampling: probe.sampling)
+                benchmark.stopMeasurement()
+                switch luma {
+                case let value? where value.isFinite && value > 0: ()
+                default: benchmark.error("SurfaceLumaSensor returned no positive finite luminance")
+                }
+            } setup: {
+                let device = try Renderer.shared.device
+                let sensor = try SurfaceLumaSensor(device: device)
+                let texA = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
+                let texB = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 1)
+                return LumaProbe(sensor: sensor, textures: [texA, texB], sampling: sampling)
+            }
+        }
+
+        registerMetalWorkload("PlatformImagePass.learnedTone", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
+            let surfaces = try sharedSurfaces(resolution)
+            let session = ComputeEffectSession(device: surfaces.device)
+            let thumbnailA = try naturalTexture(device: surfaces.device, width: 64, height: 64, frame: 0)
+            let thumbnailB = try naturalTexture(device: surfaces.device, width: 64, height: 64, frame: 1)
+            return WorkloadDescriptor(label: "LearnedTone", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [thumbnailA, thumbnailB]) {
+                frame, graph throws(RenderingError) in
+                try PlatformImagePass.learnedTone(
+                    source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, thumbnail: frame == 0 ? thumbnailA : thumbnailB, destination: surfaces.output, weights: learnedToneWeights,
+                    session: session, into: &graph)
+            }
+        }
+
         LiquidRow.all.forEach { row in
-            Resolution.hdOnly.forEach { resolution in
-                registerMetalWorkload("LiquidParticles.encode", tags: ["particles": "\(row.particles)", "cellSize": "\(row.cellSize)", "resolution": resolution.label]) {
-                    () async throws(RenderingError) in
-                    let surfaces = try sharedSurfaces(resolution)
-                    let containerA = try signedDistanceMaskTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-                    let containerB = try signedDistanceMaskTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
-                    let session = ComputeEffectSession(device: surfaces.device)
-                    let side = Float(min(surfaces.output.width, surfaces.output.height))
-                    let liquid = LiquidParticles(count: row.particles, spawn: SIMD4(400, 200, 800, 400) / side, cellSize: Float(row.cellSize) / side, seed: 7)
-                    return WorkloadDescriptor(label: "LiquidParticles", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [containerA, containerB], evolves: true) {
-                        frame, graph throws(RenderingError) in
-                        try liquid.encode(
-                            source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, container: frame == 0 ? containerA : containerB, destination: surfaces.output, deltaTime: 1 / 60,
-                            tint: SIMD4(0.25, 0.72, 0.95, 0.85), refraction: 12 / side, session: session, into: &graph)
-                    }
+            registerMetalWorkload("LiquidParticles.encode", tags: ["particles": "\(row.particles)", "cellSize": "\(row.cellSize)", "resolution": resolution.label]) { () async throws(RenderingError) in
+                let surfaces = try sharedSurfaces(resolution)
+                let containerA = try signedDistanceMaskTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
+                let containerB = try signedDistanceMaskTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
+                let session = ComputeEffectSession(device: surfaces.device)
+                let side = Float(min(surfaces.output.width, surfaces.output.height))
+                let liquid = LiquidParticles(count: row.particles, spawn: SIMD4(400, 200, 800, 400) / side, cellSize: Float(row.cellSize) / side, seed: 7)
+                return WorkloadDescriptor(label: "LiquidParticles", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [containerA, containerB], evolves: true) {
+                    frame, graph throws(RenderingError) in
+                    try liquid.encode(
+                        source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, container: frame == 0 ? containerA : containerB, destination: surfaces.output, deltaTime: 1 / 60,
+                        tint: SIMD4(0.25, 0.72, 0.95, 0.85), refraction: 12 / side, session: session, into: &graph)
                 }
             }
         }

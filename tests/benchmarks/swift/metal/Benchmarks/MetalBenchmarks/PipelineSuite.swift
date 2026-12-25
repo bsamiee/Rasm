@@ -87,6 +87,7 @@ private struct ColdCompiler: Sendable {
 
 internal enum PipelineSuite {
     internal static func register() {
+        let resolution = Resolution.fullHD
         let measurement = Measurement.current
 
         let passMetrics = [
@@ -95,33 +96,31 @@ internal enum PipelineSuite {
         ]
         let expectedPasses = Set(passMetrics.keys)
         let metrics = [MetalMetrics.gpuNs, MetalMetrics.gpuBytes, MetalMetrics.gpuPasses] + passMetrics.sorted { left, right in left.key < right.key }.map(\.value)
-        Resolution.hdOnly.forEach { resolution in
-            let last = Mutex<(scene: PassTimingScene, frame: Int)?>(nil)
-            Benchmark("Pipeline.passTimings", configuration: measurement.configuration(tags: ["resolution": resolution.label], timing: metrics)) { (benchmark: Benchmark, scene: PassTimingScene) in
-                let frame = benchmark.currentIteration % scene.frames.count
-                let result = try await scene.renderer.run(scene.frames[frame], bundle: EffectLibrary.bundle, measurePasses: true)
-                benchmark.stopMeasurement()
-                last.withLock { held in held = (scene, frame) }
-                try requireWorkload(
-                    result.passTimings.count == expectedPasses.count && Set(result.passTimings.lazy.map(\.label)) == expectedPasses,
-                    or: .intervalMissing("\(benchmark.name): expected \(expectedPasses.sorted()), received \(result.passTimings.map(\.label))"))
-                try result.passTimings.forEach { timing in
-                    let nanoseconds = timing.duration.flatMap { Int(exactly: ($0 / .nanoseconds(1)).rounded(.towardZero)) }
-                    switch (passMetrics[timing.label], nanoseconds) {
-                    case (let metric?, let value?) where value > 0: benchmark.measurement(metric, value)
-                    default: throw WorkloadFailure.intervalMissing("\(benchmark.name): invalid duration for \(timing.label), \(timing.sample.elapsedTicks) ticks at \(timing.timestampFrequency) Hz")
-                    }
+        let last = Mutex<(scene: PassTimingScene, frame: Int)?>(nil)
+        Benchmark("Pipeline.passTimings", configuration: measurement.configuration(tags: ["resolution": resolution.label], timing: metrics)) { (benchmark: Benchmark, scene: PassTimingScene) in
+            let frame = benchmark.currentIteration % scene.frames.count
+            let result = try await scene.renderer.run(scene.frames[frame], bundle: EffectLibrary.bundle, measurePasses: true)
+            benchmark.stopMeasurement()
+            last.withLock { held in held = (scene, frame) }
+            try requireWorkload(
+                result.passTimings.count == expectedPasses.count && Set(result.passTimings.lazy.map(\.label)) == expectedPasses,
+                or: .intervalMissing("\(benchmark.name): expected \(expectedPasses.sorted()), received \(result.passTimings.map(\.label))"))
+            try result.passTimings.forEach { timing in
+                let nanoseconds = timing.duration.flatMap { Int(exactly: ($0 / .nanoseconds(1)).rounded(.towardZero)) }
+                switch (passMetrics[timing.label], nanoseconds) {
+                case (let metric?, let value?) where value > 0: benchmark.measurement(metric, value)
+                default: throw WorkloadFailure.intervalMissing("\(benchmark.name): invalid duration for \(timing.label), \(timing.sample.elapsedTicks) ticks at \(timing.timestampFrequency) Hz")
                 }
-                benchmark.measurement(MetalMetrics.gpuNs, try gpuNanoseconds(result, for: benchmark.name))
-                benchmark.measurement(MetalMetrics.gpuBytes, scene.bytes)
-                benchmark.measurement(MetalMetrics.gpuPasses, result.passTimings.count)
-            } setup: {
-                try await PassTimingScene(resolution: resolution)
-            } teardown: {
-                switch last.withLock({ held in held.take() }) {
-                case let held?: try await held.scene.verify(frame: held.frame)
-                case nil: ()
-                }
+            }
+            benchmark.measurement(MetalMetrics.gpuNs, try gpuNanoseconds(result, for: benchmark.name))
+            benchmark.measurement(MetalMetrics.gpuBytes, scene.bytes)
+            benchmark.measurement(MetalMetrics.gpuPasses, result.passTimings.count)
+        } setup: {
+            try await PassTimingScene(resolution: resolution)
+        } teardown: {
+            switch last.withLock({ held in held.take() }) {
+            case let held?: try await held.scene.verify(frame: held.frame)
+            case nil: ()
             }
         }
 

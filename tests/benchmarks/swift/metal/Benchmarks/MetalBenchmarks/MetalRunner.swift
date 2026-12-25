@@ -294,26 +294,22 @@ internal func registerMetalWorkload(_ name: String, tags: [String: String], buil
 }
 
 private func registerSurfaceEffect(
-    _ name: String, tags: [String: String], resolutions: [Resolution], evolves: Bool,
+    _ name: String, tags: [String: String], evolves: Bool,
     _ prepare:
         @escaping @Sendable (SharedSurfaces) throws(RenderingError) -> (inputs: [any MTLAllocation], encode: @Sendable (any MTLTexture, EffectContext, inout PassGraph) throws(RenderingError) -> Void)
 ) {
-    resolutions.forEach { resolution in
-        registerMetalWorkload(name, tags: tags.merging(["resolution": resolution.label]) { _, newest in newest }) { () async throws(RenderingError) in
-            let surfaces = try sharedSurfaces(resolution)
-            let prepared = try prepare(surfaces)
-            return WorkloadDescriptor(label: name, outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + prepared.inputs, evolves: evolves) {
-                frame, graph throws(RenderingError) in try prepared.encode(frame == 0 ? surfaces.naturalA : surfaces.naturalB, EffectContext(time: Double(frame) * 0.75 + 0.5), &graph)
-            }
+    let resolution = Resolution.fullHD
+    registerMetalWorkload(name, tags: tags.merging(["resolution": resolution.label]) { _, newest in newest }) { () async throws(RenderingError) in
+        let surfaces = try sharedSurfaces(resolution)
+        let prepared = try prepare(surfaces)
+        return WorkloadDescriptor(label: name, outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + prepared.inputs, evolves: evolves) { frame, graph throws(RenderingError) in
+            try prepared.encode(frame == 0 ? surfaces.naturalA : surfaces.naturalB, EffectContext(time: Double(frame) * 0.75 + 0.5), &graph)
         }
     }
 }
 
-internal func registerEffect(
-    _ name: String, tags: [String: String] = [:], resolutions: [Resolution] = Resolution.sweep, evolves: Bool = false,
-    _ make: @escaping @Sendable (SharedSurfaces) throws(RenderingError) -> any ComputeEffect
-) {
-    registerSurfaceEffect(name, tags: tags, resolutions: resolutions, evolves: evolves) { surfaces throws(RenderingError) in
+internal func registerEffect(_ name: String, tags: [String: String] = [:], evolves: Bool = false, _ make: @escaping @Sendable (SharedSurfaces) throws(RenderingError) -> any ComputeEffect) {
+    registerSurfaceEffect(name, tags: tags, evolves: evolves) { surfaces throws(RenderingError) in
         let effect = try make(surfaces)
         let session = ComputeEffectSession(device: surfaces.device)
         return (
@@ -325,10 +321,10 @@ internal func registerEffect(
 }
 
 internal func registerEffect(
-    _ name: String, tags: [String: String] = [:], resolutions: [Resolution] = Resolution.sweep, evolves: Bool = false,
-    reading image: @escaping @Sendable (SharedSurfaces) throws(RenderingError) -> (any MTLTexture)?, _ make: @escaping @Sendable (SharedSurfaces) throws(RenderingError) -> any DrawnEffect
+    _ name: String, tags: [String: String] = [:], evolves: Bool = false, reading image: @escaping @Sendable (SharedSurfaces) throws(RenderingError) -> (any MTLTexture)?,
+    _ make: @escaping @Sendable (SharedSurfaces) throws(RenderingError) -> any DrawnEffect
 ) {
-    registerSurfaceEffect(name, tags: tags, resolutions: resolutions, evolves: evolves) { surfaces throws(RenderingError) in
+    registerSurfaceEffect(name, tags: tags, evolves: evolves) { surfaces throws(RenderingError) in
         let effect = try make(surfaces)
         let input = try image(surfaces)
         return (
