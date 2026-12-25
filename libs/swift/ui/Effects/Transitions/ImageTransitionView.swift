@@ -204,6 +204,8 @@ private nonisolated struct AnimatedTransition: ViewModifier, Animatable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ImageTransition: Transition {
+    public static var properties: TransitionProperties { TransitionProperties(hasMotion: false) }
+
     @MainActor public func body(content: Content, phase: TransitionPhase) -> some View {
         content.modifier(AnimatedTransition(transition: self, animatableData: phase.isIdentity ? 0 : 1)).environment(\.surfaceEffectColors, authoredColors)
     }

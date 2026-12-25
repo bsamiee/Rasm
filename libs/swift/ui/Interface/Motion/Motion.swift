@@ -85,6 +85,25 @@ public import SwiftUI
     }
 }
 
+private struct PolicyAnimation: CustomAnimation {
+    let timing: Motion.Timing
+    let fallback: Motion.Fallback
+
+    private func permitted(in environment: EnvironmentValues) -> Animation? { environment.configuredTheme.motion.animation(timing, policy: environment.motionPolicy, fallback: fallback) }
+
+    func animate<Value: VectorArithmetic>(value: Value, time: TimeInterval, context: inout AnimationContext<Value>) -> Value? {
+        permitted(in: context.environment)?.animate(value: value, time: time, context: &context)
+    }
+
+    func velocity<Value: VectorArithmetic>(value: Value, time: TimeInterval, context: AnimationContext<Value>) -> Value? {
+        permitted(in: context.environment)?.velocity(value: value, time: time, context: context)
+    }
+
+    func shouldMerge<Value: VectorArithmetic>(previous: Animation, value: Value, time: TimeInterval, context: inout AnimationContext<Value>) -> Bool {
+        permitted(in: context.environment)?.shouldMerge(previous: previous, value: value, time: time, context: &context) ?? false
+    }
+}
+
 private struct MotionReader<Content: View>: View {
     @Environment(\.motionPolicy) private var policy
     @Environment(\.configuredTheme.motion) private var motion
@@ -102,12 +121,14 @@ extension EnvironmentValues {
     public var motionPolicy: Motion.Policy { max(requestedMotionPolicy, accessibilityReduceMotion || accessibilityPrefersCrossFadeTransitions ? .reduced : .system) }
 }
 
+extension Animation { public static func motion(_ timing: Motion.Timing, fallback: Motion.Fallback = .cut) -> Self { Self(PolicyAnimation(timing: timing, fallback: fallback)) } }
+
 extension View {
     public func motionPolicy(_ policy: Motion.Policy) -> some View {
         MotionReader { motion, policy in transaction { motion.apply(to: &$0, policy: policy) } }.transformEnvironment(\.requestedMotionPolicy) { inherited in inherited = max(inherited, policy) }
     }
 
-    public func motionAnimation(_ timing: Motion.Timing, value: some Equatable, fallback: Motion.Fallback = .fade) -> some View {
+    public func motionAnimation(_ timing: Motion.Timing, value: some Equatable, fallback: Motion.Fallback = .cut) -> some View {
         MotionReader { motion, policy in transaction(value: value) { motion.apply(timing, to: &$0, policy: policy, fallback: fallback) } }
     }
 
