@@ -172,8 +172,8 @@ const choose = (preceding: Unit, following: Unit, separator: string): Option.Opt
 };
 const opticalKerning = Effect.fn('opticalKerning')(function* (bidi: BidiLevels, segmentation: Segmentation, runs: readonly Run[]) {
     const calibrations: Calibrations = yield* Cache.make({ capacity: Infinity, lookup: ({ rule, settings, ...subject }: Subject & { readonly rule: Rule; readonly settings: Optical }) => rule.calibrate({ ...subject, ...settings }) });
-    const session = new Session({ bidi, segmentation, runs, calibrations });
-    return yield* Effect.forEach(runs.some(isOptical) ? runs : [], (run) => session.kernRun(run));
+    const sessions = runs.some(isOptical) ? [new Session({ bidi, segmentation, runs, calibrations })] : [];
+    return yield* Effect.forEach(Array.cartesian(sessions, runs), ([session, run]) => session.kernRun(run));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

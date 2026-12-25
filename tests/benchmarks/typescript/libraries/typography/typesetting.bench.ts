@@ -44,13 +44,13 @@ const FONTS = Record.map(
     (file) => readFileSync(new URL(file)),
 );
 
-const opened = Fonts.use((fonts) => Effect.all(Record.map(FONTS, (data) => fonts.open(data)))).pipe(Effect.provide(Fonts.layer));
+const openFaces = Fonts.use((fonts) => Effect.all(Record.map(FONTS, (data) => fonts.open(data)))).pipe(Effect.provide(Fonts.layer));
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/typography', () => {
     it('bidirectional shaping over fallback faces', { timeout: 300_000 }, async ({ bench }) => {
-        const { inter, naskh } = await Effect.runPromise(opened);
+        const { inter, naskh } = await Effect.runPromise(openFaces);
         const stack = new FontStack({ families: [[inter], [naskh]] });
         await Workload.measure(
             bench,
@@ -78,8 +78,8 @@ describe('@rasm/typography', () => {
     });
 
     it('justified multilingual paragraphs with optical margins and kashida', { timeout: 900_000 }, async ({ bench }) => {
-        const { serif, naskh, inter } = await Effect.runPromise(opened);
-        const built = (texts: readonly string[], breaking: (typeof BREAKING)[keyof typeof BREAKING]) =>
+        const { serif, naskh, inter } = await Effect.runPromise(openFaces);
+        const buildParagraphs = (texts: readonly string[], breaking: (typeof BREAKING)[keyof typeof BREAKING]) =>
             Effect.forEach(texts, (text) =>
                 Paragraph.of(text, {
                     families: [[serif], [naskh], [inter]],
@@ -90,12 +90,12 @@ describe('@rasm/typography', () => {
         const inputs = await Effect.runPromise(
             Effect.forEach([1, 10], (count) => {
                 const texts = Array.makeBy(count, (index) => passage(Array.getUnsafe(['mixed', 'latin', 'persian'] as const, index % 3), 480 + (index % 5) * 15).trim());
-                return Effect.map(Effect.all(Record.map(BREAKING, (breaking) => built(texts, breaking))), (paragraphs) => [count, { texts, ...paragraphs }] as const);
+                return Effect.map(Effect.all(Record.map(BREAKING, (breaking) => buildParagraphs(texts, breaking))), (paragraphs) => [count, { texts, ...paragraphs }] as const);
             }),
         );
         await Workload.measure(bench, inputs, (workload) => [
             workload('Paragraph.of paragraphs', {
-                work: ({ texts }) => Effect.runPromise(built(texts, BREAKING.firstFit)),
+                work: ({ texts }) => Effect.runPromise(buildParagraphs(texts, BREAKING.firstFit)),
                 verify: (paragraphs, { texts }) =>
                     assertComposed(
                         paragraphs.map((paragraph) => paragraph.compose(MEASURE)),
@@ -109,7 +109,7 @@ describe('@rasm/typography', () => {
     });
 
     it('optical kerning of display text', async ({ bench }) => {
-        const { serif } = await Effect.runPromise(opened);
+        const { serif } = await Effect.runPromise(openFaces);
         await Workload.measure(
             bench,
             [20, 200].map((length) => {
@@ -132,7 +132,7 @@ describe('@rasm/typography', () => {
         );
     });
 
-    it('WOFF2 faces opened from their bytes', async ({ bench }) => {
+    it('WOFF2 faces openFaces from their bytes', async ({ bench }) => {
         await Workload.measure(
             bench,
             [[FONTS.inter], Record.values(FONTS)].map((files) => [Math.sumPrecise(files.map(Struct.get('byteLength'))), files] as const),
