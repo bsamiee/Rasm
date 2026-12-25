@@ -229,6 +229,7 @@ public actor SessionRegistry {
                     ), (name: "geometry debounce", invalid: policy.geometryDebounce < .zero, value: policy.geometryDebounce / .seconds(1)),
                     (name: "AX messaging timeout", invalid: policy.messagingTimeout <= .zero, value: policy.messagingTimeout / .seconds(1)),
                     (name: "dictionary limit", invalid: policy.dictionaryLimit < 1, value: Double(policy.dictionaryLimit)),
+                    (name: "observation rest", invalid: !policy.observationRest.isFinite || policy.observationRest < 0, value: policy.observationRest),
                     (name: "foreground hold limit", invalid: policy.foregroundHoldLimit <= .zero, value: policy.foregroundHoldLimit / .seconds(1)),
                     (name: "recording timeout", invalid: policy.recordingTimeout <= .zero, value: policy.recordingTimeout / .seconds(1))
                 ]

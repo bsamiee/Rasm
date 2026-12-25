@@ -77,7 +77,9 @@ extension ApplicationSession {
         let lifetime = instance.lifetime(clock: SuspendingClock(), reportBackoff: policy.crashReportBackoff)
         await prepareObservation()
         await withDiscardingTaskGroup { group in
-            group.addTask { await self.updates.stream.forEach { _ in _ = await self.update() } }
+            group.addTask {
+                await self.updates.stream.forEach(resting: self.policy.observationRest, clock: SuspendingClock(), until: { await self.demands() }, perform: { _ in _ = await self.update() })
+            }
             group.addTask { do throws(AutomationError) { try await windows { notice in await self.note(notice) } } catch { await self.send(.failure(error)) } }
             group.addTask { await self.windowUpdates.stream.forEach { _ in await self.refresh() } }
             await (Task.isCancelled ? nil : started)?()
@@ -88,6 +90,8 @@ extension ApplicationSession {
             group.cancelAll()
         }
     }
+
+    private func demands() -> AsyncStream<Void> { demanded.stream(initial: steps > 0 || quitSent ? [()] : []) }
 
     private func prepareObservation() {
         observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { property in instance.application.observe(property) { [updates] _, _ in updates.continuation.yield() } }
@@ -101,6 +105,7 @@ extension ApplicationSession {
         _ = await stepped.stream(initial: [()]).first { @Sendable _ in await self.steps == 0 }
         arrangement = ArrangementState()
         stepped.finish()
+        demanded.finish()
         let retired: URL? =
             switch state {
             case .exited: handleStore.tableFile.url
@@ -156,6 +161,7 @@ extension ApplicationSession {
         let hold = try await foregroundGrant.holding(excluding: excluding) { () async throws(AutomationError) -> InstanceState in
             let stream = messages()
             quitSent = true
+            demanded.yield(())
             defer { quitSent = false }
             return switch (mode, open.values.first(where: \.prompting)) {
             case (.asking, _?), (.saving, _?), (.discarding, _?): state
@@ -246,6 +252,8 @@ extension ApplicationSession {
         }
     }
 
+    var tracking: ObservationMode { steps > 0 ? .active : mode }
+
     func register() async {
         let ready = instance.isFinishedLaunching
         let launched = !registrationReady && ready
@@ -261,7 +269,6 @@ extension ApplicationSession {
                 .mapError(AutomationError.init)
         }
         let session = observer?[case: \.success]
-        let tracking: ObservationMode = steps > 0 ? .active : mode
         let target = applicationElement
         let needsReceiptCheck = tracking == .active && supportsEventReceipts == nil && session != nil
         let appAttributes: [NSAccessibility.Attribute] = (launched ? [.preferredLanguage] : []) + (needsReceiptCheck ? [.supportsEventProcessedNotification] : [])

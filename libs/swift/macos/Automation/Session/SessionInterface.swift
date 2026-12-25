@@ -426,7 +426,7 @@ extension ApplicationSession {
         _ = await stepped.stream(initial: [()]).first { @Sendable _ in Self.stepping ? true : await self.interfaceReady }
         try requireOpen()
         await watch(.active)
-        _ = await update(reconciling: false)
+        _ = await update(reconciling: known != nil && !absorbed)
         let cached: InterfaceTree.CachedContainers? =
             switch (scope, known) {
             case (.application, let known?): await shifted() ? nil : known

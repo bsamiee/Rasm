@@ -305,7 +305,7 @@ extension ApplicationSession {
         referenced([.selectedTextChanged]).compactMap { _, ref in handleStore.controls[ref].map { held in InstanceEvent.Change.selection(control: ref, kind: held.control.kind, evidence: .attribute) }
         }.forEach(emit)
         let changed: [AXUIElement] = marked.filter { (_: AXUIElement, held: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)) -> Bool in
-            held.names.contains(.valueChanged) && held.names.isDisjoint(with: invalidatingNotifications)
+            held.names.contains(.valueChanged) && held.names.isDisjoint(with: tracking.invalidatingNotifications)
         }.map(\.key)
         let settledRead = { (result: Result<AccessibilityElement, WindowServerError>) throws(AutomationError) -> AccessibilityElement? in
             switch result {
@@ -348,7 +348,7 @@ extension ApplicationSession {
             let creation = !held.names.isDisjoint(with: passiveSessionNotifications)
             let read: Bool = !creation && handleStore.table[element].flatMap { id in reconciliation.walked[id] }.map { walked in walked > held.since } == true
             let unknownFocus: Bool = reference(of: element).flatMap(holder) == nil && (held.names.contains(.focusedUIElementChanged) || !held.names.isDisjoint(with: windowSelectionNotifications))
-            return !read && (!held.names.isDisjoint(with: invalidatingNotifications) || unknownFocus || (held.names.contains(.valueChanged) && !settled.contains(element)))
+            return !read && (!held.names.isDisjoint(with: tracking.invalidatingNotifications) || unknownFocus || (held.names.contains(.valueChanged) && !settled.contains(element)))
         }.map(\.key)
         let selecting: Bool = marked.values.contains { held in !held.names.isDisjoint(with: windowSelectionNotifications) }
         let rereading: Bool = reconciliation.windowsChanged || marked.isEmpty || selecting || !rewalked.isEmpty || marked.values.contains { held in held.names.contains(.focusedUIElementChanged) }
@@ -577,6 +577,7 @@ extension ApplicationSession {
     func step<Value: Sendable>(_ body: @concurrent @Sendable () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
         try requireOpen()
         steps += 1
+        demanded.yield(())
         reconciliation.stepWindows = []
         await register()
         updates.continuation.yield()

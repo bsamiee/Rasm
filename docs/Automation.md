@@ -63,7 +63,8 @@ Each agent has its own handle. First calls without a `handle` issue one, and res
 - Handles hold target, attached applications, departed instance IDs, interface reads, interned refs, and waiting notices
 - Server restarts restore the target, attachments, departed instance IDs and notices from `handles.sqlite`, and drop interface reads and refs
 - Attached instances that exit during a server restart report their exit once it is back, and `applications open` accepts their IDs
-- Calls keep their handle alive, and state clears once idle for `retention` (one hour by default)
+- Calls keep their handle alive, and state clears once idle for `retention` (one hour by default), counted from the last call across server restarts
+- Restarting the machine ends every handle, as it ends the sessions that hold them
 - Calls passing an emptied handle restart it under the same id, and the next result names `applications open`
 - Calls return `early` past `answer-within` (50 seconds by default) or on a prompt, hang or exit, and a `finished` notice holds the result
 - Shared-handle answers drain queued notices before their result, and failed calls return one JSON block with `failure`, `handle`, and `notices`
@@ -80,8 +81,9 @@ Target and attachment decide what an agent hears.
 - Target instances and instances a running call holds use active observation, which registers the session's supported Accessibility notifications
 - `act` and `inspect` use active observation on any instance they reach
 - Active observation sets `AXManualAccessibility` where an application accepts it, and passive observation clears it
-- Other attached instances use passive observation, which registers Accessibility notifications for window, sheet, and drawer creation
-- Passive sessions read a window when the window server reports it, which is how they see a new dialog
+- Other attached instances use passive observation, which registers Accessibility notifications for window, sheet, and drawer creation, and for destroyed elements to see a dialog close
+- Passive sessions read a window when the window server reports it, which is how they see a new dialog. Changes inside a window cause no read
+- After each read a session rests for `SessionPolicy.observationRest` times as long as the read took (4 by default), so an app that never stops changing spends at most a fifth of its time answering. Steps and quits end the rest at once
 - `handle/target-watches.ts` holds one watch per attached running instance, switches its mode as handles change, and releases it when unattached
 - Failed watches reach every handle attaching the instance as a notice
 

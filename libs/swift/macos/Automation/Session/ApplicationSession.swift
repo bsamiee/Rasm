@@ -32,11 +32,6 @@ let passiveSessionNotifications: Set<NSAccessibility.Notification> = [.windowCre
 
 let windowNamingNotifications: Set<NSAccessibility.Notification> = [.windowCreated, .focusedWindowChanged, .mainWindowChanged, .titleChanged]
 
-let invalidatingNotifications: Set<NSAccessibility.Notification> = [
-    .windowCreated, .drawerCreated, .sheetCreated, .uiElementDestroyed, .layoutChanged, .layoutComplete, .loadComplete, .rowCountChanged, .rowExpanded, .rowCollapsed, .selectedChildrenChanged,
-    .focusedTabChanged, .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved
-]
-
 let windowSelectionNotifications: Set<NSAccessibility.Notification> = [.mainWindowChanged, .focusedWindowChanged, .focusedTabChanged]
 let menuVisibilityNotifications: Set<NSAccessibility.Notification> = [.menuOpened, .menuClosed]
 let movingNotifications: Set<NSAccessibility.Notification> = [.windowMoved, .windowResized, .moved, .resized]
@@ -61,6 +56,7 @@ public struct SessionPolicy: Sendable {
     public var recordingTimeout: Duration = .seconds(2)
     public var foregroundHoldLimit: Duration = .seconds(30)
     public var foregroundRecovery: (executable: FilePath, arguments: [String])?
+    public var observationRest = 4.0
     public var crashReportBackoff: [Duration] = InstanceState.defaultReportBackoff
     public var recognition = Recognition.Policy.standard
     public var stateDirectory: URL?
@@ -75,6 +71,17 @@ public actor ApplicationSession {
     enum ObservationMode: String, Decodable, Sendable {
         case passive
         case active
+
+        var invalidatingNotifications: Set<NSAccessibility.Notification> {
+            switch self {
+            case .passive: passiveSessionNotifications
+            case .active:
+                [
+                    .windowCreated, .drawerCreated, .sheetCreated, .uiElementDestroyed, .layoutChanged, .layoutComplete, .loadComplete, .rowCountChanged, .rowExpanded, .rowCollapsed,
+                    .selectedChildrenChanged, .focusedTabChanged, .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved
+                ]
+            }
+        }
     }
 
     enum Assistance {
@@ -192,6 +199,7 @@ public actor ApplicationSession {
     let eventReceipts = Broadcast<EventReceipt>()
     let absorbing = Broadcast<Bool>()
     let windowAppeared = Broadcast<Void>()
+    let demanded = Broadcast<Void>()
     let stepped = Broadcast<Void>()
     let stopping = Broadcast<Void>()
     var closed = false
