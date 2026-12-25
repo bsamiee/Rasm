@@ -1143,7 +1143,7 @@ public actor WindowController: Service {
             await injected(.writeFrames(active))
             receipt = (Dictionary(active.map { ($0.windowID, .applied($0.targetFrame)) }, uniquingKeysWith: { _, last in last }), [])
         case (nil, _):
-            switch Result(catching: liveSession) {
+            switch await Result(catching: liveSession) {
             case .success(let session):
                 receipt = await session.write(
                     active, in: next.displays, motion: motion, policy: policy, proxyStyle: next.settings.overlays.proxy, fallbackCornerRadii: next.policy.fallbackWindowCornerRadii)
