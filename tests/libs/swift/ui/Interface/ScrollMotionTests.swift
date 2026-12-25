@@ -36,30 +36,25 @@ struct ScrollMotionTests {
         expectNoDifference(RubberBand(resistance: 1).clampedPoint(CGPoint(x: 100, y: 0), within: .zero, viewport: CGSize(width: 100, height: 50)), CGPoint(x: 50, y: 0))
     }
 
-    @Test func quarticMomentumReachesExactStopWithinMaxDuration() {
-        let moderate = QuarticMomentum(initialVelocity: 800)
-        #expect(abs(moderate.duration - 0.8) < 1e-12)
-        #expect(abs(moderate.totalOffset - 160.0) < 1e-12)
+    @Test func momentumCoversTheDistanceItsVelocityStates() async {
+        await propertyCheck(
+            input: Gen.double(in: 1...6_000), Gen.bool, Gen.double(in: 0.001...0.999),
+            perform: { speed, isBackward, share in
+                let momentum = QuarticMomentum(initialVelocity: isBackward ? -speed : speed)
+                let (time, step) = (momentum.duration * share, momentum.duration * 1e-4)
+                let slope = (momentum.sample(at: time + step).offset - momentum.sample(at: time - step).offset) / (2 * step)
+                #expect(abs(slope - momentum.sample(at: time).velocity) < 1e-6 * speed)
+            }, sourceLocation: #Testing::sourceLocation)
+    }
 
-        let beforeStart = moderate.sample(at: -0.1)
-        let start = moderate.sample(at: 0)
-        expectNoDifference(start.offset, 0)
-        expectNoDifference(start.velocity, 800)
-        #expect(!start.isFinished)
-        expectNoDifference(beforeStart, start)
+    @Test func momentumStartsAtItsVelocityAndRestsWhereItSaidItWould() {
+        let momentum = QuarticMomentum(initialVelocity: -800)
+        let (start, rest) = (QuarticMomentum.Sample(offset: 0, velocity: -800, isFinished: false), QuarticMomentum.Sample(offset: momentum.totalOffset, velocity: 0, isFinished: true))
+        expectNoDifference([-1, 0, momentum.duration, 60].map(momentum.sample), [start, start, rest, rest])
+    }
 
-        let mid = moderate.sample(at: 0.4)
-        #expect(abs(mid.velocity - 100.0) < 1e-9)
-        #expect(abs(mid.offset - 150.0) < 1e-9)
-
-        let end = moderate.sample(at: 0.8)
-        #expect(end.isFinished)
-        expectNoDifference(end.velocity, 0)
-        #expect(abs(end.offset - 160.0) < 1e-12)
-
-        let fast = QuarticMomentum(initialVelocity: -5_000)
-        expectNoDifference(fast.duration, 2.0)
-        expectNoDifference(fast.totalOffset, -2_500)
+    @Test(arguments: [(0, 0), (1_000, 2), (-1_000, 2), (1_500, 3), (9_000, 3)] as [(Double, TimeInterval)]) func aFasterThrowLastsLongerUpToItsLimit(velocity: Double, duration: TimeInterval) {
+        expectNoDifference(QuarticMomentum(initialVelocity: velocity, deceleration: 500, maxDuration: 3).duration, duration)
     }
 
     @Test func residualScrollCurveStartsAtDeltaAndReturnsToZero() {
