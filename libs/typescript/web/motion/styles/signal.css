@@ -30,6 +30,8 @@
 
 @property --scrub { inherits: true; initial-value: 0; syntax: '<number>'; }
 
+@property --slice { inherits: true; initial-value: 0; syntax: '<number>'; }
+
 /* --- [MOTION] ----------------------------------------------------------------------- */
 
 @layer motion {
@@ -44,6 +46,22 @@
 
         &[data-phase='progress'] { animation: phase linear both; animation-timeline: view(); animation-range: var(--reveal-range, cover 0% cover 100%); }
     }
+
+    [data-phase]:is([data-phase~='hover'], [data-phase~='focus'], [data-phase~='press'], [data-phase~='open'], [data-phase~='selected']) {
+        --phase: 0;
+
+        transition: --phase var(--phase-out, var(--motion-spatial));
+        animation: none;
+    }
+
+    [data-phase~='focus']:is(:focus-visible, :has(:focus-visible), [data-highlighted]), [data-phase~='press']:is(:active, [data-dragging]), [data-phase~='open']:is([open], [data-open], [data-popup-open], [aria-expanded='true'], :popover-open),
+    [data-phase~='selected']:is([aria-current]:not([aria-current='false']), [aria-selected='true'], [aria-checked='true'], [aria-pressed='true'], [data-selected], [data-checked], [data-pressed]) { --phase: 1; transition: --phase var(--phase-in, var(--motion-spatial)); }
+
+    @media (hover: hover) { [data-phase~='hover']:hover { --phase: 1; transition: --phase var(--phase-in, var(--motion-spatial)); } }
+
+    @container style(--motion-travel: 0) { [data-phase]:is([data-phase~='hover'], [data-phase~='focus'], [data-phase~='press'], [data-phase~='open'], [data-phase~='selected']):not([data-phase~='press']:active) { transition-duration: 0s; } }
+
+    [data-slice] > * { --slice: clamp(0, var(--phase) * (1 + var(--slice-lag, 0.5) * var(--stagger-last, calc(sibling-count() - 1))) - var(--slice-lag, 0.5) * var(--stagger-order, calc(sibling-index() - 1)), 1); }
 
     [data-press] {
         --press: 0;
