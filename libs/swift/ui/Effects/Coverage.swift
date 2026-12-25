@@ -237,14 +237,16 @@ public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, Fi
     // --- [DRAWING]
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
-        let surfaces = base.passes(context: context, budget: budget).compactMap { pass -> EffectPass? in
+        let passes = base.passes(context: context, budget: budget)
+        let surfaces = passes.compactMap { pass -> EffectPass? in
             switch pass {
             case .inline: nil
             case .surface(let placement, let configuration, let cadence, let pipelines, _, let encode):
                 .surface(placement, configuration: configuration, cadence: cadence, pipelines: pipelines, within: limit, encode: encode)
             }
         }
-        return surfaces.isEmpty ? [.inline { size in inlinePass(in: size, context: context, budget: budget) }] : surfaces
+        let inline: [EffectPass] = passes.count > surfaces.count ? [.inline { size in inlinePass(in: size, context: context, budget: budget) }] : []
+        return inline + surfaces
     }
 
     public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass { draw(in: size, context: context, budget: budget).inline }
