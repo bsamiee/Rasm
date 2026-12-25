@@ -127,12 +127,11 @@ internal static class WallFit {
             ? Seq(0.125d, 0.5d, 0.875d).Traverse(share => {
                 Point3d point = bay.Facing.PointAt(across * bay.Length, double.Lerp(low, high, share) * bay.Length);
                 Line axis = new(point, bay.AtDepth(1d)(point));
-                double tolerance = tolerances.Absolute / axis.Length;
-                double lead = 2d * tolerance;
+                double lead = 2d * tolerances.Absolute;
                 return Crossings(wall, axis, depths, tolerances).Map(spans => {
                     Seq<Option<Interval>> neighbors = spans.Map(static span => Some(span));
                     return spans.Zip(Option<Interval>.None.Cons(neighbors).Zip(neighbors.Skip(1).Add(None)))
-                        .Find(row => Touches(row.First, tolerance)).Map(row => new Leaf(axis, row.First, new Interval(
+                        .Find(row => Touches(row.First, tolerances.Absolute / axis.Length)).Map(row => new Leaf(axis, row.First, new Interval(
                             row.Second.First.Map(prior => prior.T1 + lead).IfNone(depths.T0 - lead),
                             row.Second.Second.Map(after => after.T0 - lead).IfNone(depths.T1 + lead))));
                 });
@@ -144,8 +143,8 @@ internal static class WallFit {
         return leaves.IsEmpty ? Option<Interval>.None : Span();
 
         Fin<Option<Interval>> Span() {
-            Interval material = new(leaves.Min(leaf => leaf.Depth.T0 - 2d * tolerances.Absolute / leaf.Axis.Length),
-                leaves.Max(leaf => leaf.Depth.T1 + 2d * tolerances.Absolute / leaf.Axis.Length));
+            double lead = 2d * tolerances.Absolute;
+            Interval material = new(leaves.Min(static leaf => leaf.Depth.T0) - lead, leaves.Max(static leaf => leaf.Depth.T1) + lead);
             Interval clearance = new(leaves.Max(static leaf => leaf.Clearance.T0), leaves.Min(static leaf => leaf.Clearance.T1));
             return from separate in Fault.Unless(clearance.T0 <= material.T0 && clearance.T1 >= material.T1, ArchReason.WallLeavesOverlap, bay.Span)
                    from open in Fault.Unless(WidthAt(material.T0) && WidthAt(material.T1), ArchReason.JambsCross, material)
@@ -184,6 +183,7 @@ internal static class WallFit {
 
     private static Fin<Seq<Interval>> Crossings(Interior.Solid wall, Line axis, Interval limits, Tolerances tolerances) {
         double margin = 2d * tolerances.Absolute / axis.Length;
-        return wall.Intervals(tolerances, axis, new Interval(limits.T0 - margin, limits.T1 + margin));
+        return wall.Intervals(tolerances, axis, new Interval(limits.T0 - margin, limits.T1 + margin))
+            .Map(spans => spans.Map(span => Interval.FromIntersection(span, limits)).Strict());
     }
 }
