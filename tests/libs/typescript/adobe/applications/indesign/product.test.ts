@@ -41,7 +41,7 @@ const readTools = Effect.fnUntraced(function* (sets: Parameters<typeof temporary
     const path = yield* Path.Path;
     const root = yield* temporaryFolder(sets);
     const url = yield* path.toFileUrl(path.join(root, 'Adobe InDesign 2027 (Beta).app/'));
-    const { tools } = yield* InDesignProduct.tools({ url, urlSchemes: Option.none() });
+    const { tools } = yield* InDesignProduct.tools({ url, urlSchemes: Option.none(), version: Option.none(), build: Option.none() });
     return [...tools];
 }, Effect.provide(AdobeInstallation.layer()));
 

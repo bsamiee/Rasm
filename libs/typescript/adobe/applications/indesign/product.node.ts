@@ -32,7 +32,7 @@ const decodeShortcut = Schema.decodeOption(ShortcutNotation);
 const InDesignProduct = {
     code: UxpManifest.hosts.ID.product,
     declarations: () => inDesignDeclarations,
-    tools: Effect.fnUntraced(function* (application: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'urlSchemes'>) {
+    tools: Effect.fnUntraced(function* (application: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'urlSchemes' | 'version' | 'build'>) {
         const [path, files, { tools }] = yield* Effect.all([Path.Path, FileSystem.FileSystem, AdobeInstallation]);
         const root = path.join(path.dirname(yield* path.fromFileUrl(application.url)), 'Presets', 'InDesign Shortcut Sets');
         const sets = yield* files.glob(PathFilter.select('*/Default.indk', { dot: true }), { root });

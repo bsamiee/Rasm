@@ -44,7 +44,7 @@ const IllustratorProduct = {
         const [{ dictionary }, { load }] = yield* Effect.all([AdobeInstallation, TypeScriptDeclarations]);
         return yield* ExtendScriptDeclarations.read(yield* dictionary('Illustrator'), yield* load(ExtendScriptDeclarations.core));
     }),
-    tools: Effect.fnUntraced(function* (application: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'urlSchemes' | 'channel' | 'version'>) {
+    tools: Effect.fnUntraced(function* (application: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'urlSchemes' | 'version' | 'build' | 'channel'>) {
         const [path, files, { tools }, held] = yield* Effect.all([Path.Path, FileSystem.FileSystem, AdobeInstallation, readPreferences(application)]);
         const presets = path.join(path.dirname(yield* path.fromFileUrl(application.url)), 'Presets.localized');
         const chosen = Array.flatMap(held, ({ folder, plugin }) => Array.map(Array.fromNullishOr(plugin.KBSCShortcutFile), ({ IsPreset, FileName }) => path.join(IsPreset ? path.join(presets, path.basename(folder), 'Keyboard Shortcuts') : folder, `${FileName}.kys`)));

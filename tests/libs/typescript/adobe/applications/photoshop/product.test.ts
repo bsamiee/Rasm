@@ -13,7 +13,7 @@ const readInstalled = Effect.fnUntraced(function* (settings: Parameters<typeof t
     const path = yield* Path.Path;
     const library = yield* temporaryFolder(Record.mapKeys(settings, (file) => `Preferences/${file}`));
     const url = yield* path.toFileUrl(path.join(library, 'Adobe Photoshop (Beta).app/'));
-    return yield* PhotoshopProduct.tools({ url, urlSchemes: Option.none(), channel: Option.some('beta') }).pipe(Effect.provide(AdobeInstallation.layer({ library })));
+    return yield* PhotoshopProduct.tools({ url, urlSchemes: Option.none(), version: Option.none(), build: Option.none(), channel: Option.some('beta') }).pipe(Effect.provide(AdobeInstallation.layer({ library })));
 });
 
 // --- [FIXTURES] ------------------------------------------------------------------------

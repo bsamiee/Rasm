@@ -5,7 +5,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
-import { Effect, Option, Order, Path, Record, Schema, Struct } from 'effect';
+import { Effect, FileSystem, HashMap, Option, Order, Path, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -74,6 +74,7 @@ const CATALOGS = [
     { meta: { host: 'ilst' }, items: [{ name: 'Paintbrush Tool', itemId: 'Adobe Brush Tool', context: { trigger: 'tool_technique' }, cmHelpXDetail: [{ id: 'illustrator/using/tool-techniques/paintbrush-tool' }] }] },
 ];
 
+const UNVERSIONED = { version: Option.none<string>(), build: Option.none<string>() };
 const installCatalogs = Effect.gen(function* () {
     const encoded = yield* Effect.forEach(CATALOGS, (catalog) => Schema.encodeEffect(Json)(catalog));
     const persian = yield* Schema.encodeEffect(Json)({ meta: { host: 'phxs' }, items: [{ name: 'ابزار قلم‌مو', itemId: 'paintbrushTool', context: { trigger: 'tool_technique' } }] });
@@ -186,7 +187,7 @@ describe('AdobeInstallation.tools', () => {
         'lists the tools the application that opens $urlSchemes ships in locale $locale',
         Effect.fnUntraced(function* ({ urlSchemes, locale, expected }) {
             const [{ tools }, url] = yield* Effect.all([AdobeInstallation.make(), installCatalogs]);
-            assert.sameDeepMembers<unknown>([...(yield* tools({ url, urlSchemes }, { locale })).tools], expected);
+            assert.sameDeepMembers<unknown>([...(yield* tools({ ...UNVERSIONED, url, urlSchemes }, { locale })).tools], expected);
         }, Effect.provide(layer)),
     );
 
@@ -200,12 +201,26 @@ describe('AdobeInstallation.tools', () => {
                 ['Adobe Lens Tool', { label: 'Lens Tool' }],
             ] as const;
             assert.sameDeepMembers<unknown>(
-                [...(yield* tools({ url, urlSchemes: Option.some(['adobe+ilst']) }, { stated })).tools],
+                [...(yield* tools({ ...UNVERSIONED, url, urlSchemes: Option.some(['adobe+ilst']) }, { stated })).tools],
                 [
                     ['Adobe Brush Tool', { label: 'Paintbrush Tool', help: 'https://helpx.adobe.com/illustrator/using/tool-techniques/paintbrush-tool.html', shortcut: { key: 'b', modifiers: [] } }],
                     ['Adobe Lens Tool', { label: 'Lens Tool' }],
                 ],
             );
+        }, Effect.provide(layer)),
+    );
+
+    it.effect(
+        'reads what a release ships once, what settings state at each call, and an updated release anew',
+        Effect.fnUntraced(function* () {
+            const [{ tools }, url, files, path] = yield* Effect.all([AdobeInstallation.make(), installCatalogs, FileSystem.FileSystem, Path.Path]);
+            const listed = (build: string, key: 'b' | 'x') =>
+                Effect.map(tools({ url, urlSchemes: Option.some(['adobe+ilst']), version: Option.some('31.0'), build: Option.some(build) }, { stated: [['Adobe Brush Tool', { shortcut: { key, modifiers: [] } }]] }), (read) => [...read.tools.pipe(HashMap.values)].map(({ label, shortcut }) => [label, shortcut?.key]));
+            assert.deepStrictEqual(yield* listed('31.0.1', 'b'), [['Paintbrush Tool', 'b']]);
+            const renamed = yield* Schema.encodeEffect(Json)({ meta: { host: 'ilst' }, items: [{ name: 'Ink Brush Tool', itemId: 'Adobe Brush Tool', context: { trigger: 'tool_technique' } }] });
+            yield* files.writeFileString(path.join(path.dirname(yield* path.fromFileUrl(url)), UNIFIED_PANEL, 'en', '1', 'curatedContent.json'), renamed);
+            assert.deepStrictEqual(yield* listed('31.0.1', 'x'), [['Paintbrush Tool', 'x']]);
+            assert.deepStrictEqual(yield* listed('31.0.2', 'x'), [['Ink Brush Tool', 'x']]);
         }, Effect.provide(layer)),
     );
 });
