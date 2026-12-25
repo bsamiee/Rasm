@@ -37,6 +37,14 @@
       "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
+        "identifier": "ContainersTests",
+        "name": "ContainersTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "ColorTests",
         "name": "ColorTests"
       }
