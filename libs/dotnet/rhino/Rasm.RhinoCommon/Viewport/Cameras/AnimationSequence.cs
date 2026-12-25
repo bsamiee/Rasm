@@ -152,7 +152,7 @@ public sealed record AnimationOutput(FolderPath Folder, FileExtension Extension,
                 .Apply(static (path, extension, name) => new AnimationOutput(path, extension, name)).As()).As();
 }
 
-public sealed record AnimationSequence(AnimationKind Kind, int Frames, string ViewportName, Option<Guid> DisplayMode, Option<AnimationOutput> Output, AnimationQuality Quality) {
+public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<string> ViewportName, Option<Guid> DisplayMode, Option<AnimationOutput> Output, AnimationQuality Quality) {
     public AnimationSequence Canonical()
         => Kind is AnimationKind.Keyframes keys
             ? this with { Kind = keys with { Cues = Canonical(keys, Frames) } }
@@ -179,8 +179,8 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, string Vi
                     schedule.Map(static cue => cue.Frame), schedule))
                 select track,
             AnimationKind.Orbit or AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough or AnimationKind.Sun =>
-                opening.Match(Some: IO.pure, None: () => new CameraSource.Port(string.IsNullOrWhiteSpace(ViewportName)
-                    ? new ViewportTarget.Active() : new ViewportTarget.Named(ViewportName)).Read(doc))
+                opening.Match(Some: IO.pure, None: () => new CameraSource.Port(ViewportName.Match<ViewportTarget>(
+                    Some: static name => new ViewportTarget.Named(name), None: static () => new ViewportTarget.Active())).Read(doc))
                     .Bind(camera => IO.lift(() => Resolved(doc, camera)).OnMainThread),
         };
 
@@ -222,7 +222,7 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, string Vi
             from capture in IO.lift(Conversions.Known(held.CaptureType))
             from found in IO.lift(asKind.ForAll(kind => kind == capture) ? AnimationKind.Read(held) : Option<AnimationKind>.None)
             from sequence in IO.lift(found.Traverse(kind => (AnimationOutput.Read(held), AnimationQuality.Read(held))
-                .Apply((output, quality) => new AnimationSequence(kind, held.FrameCount, held.ViewportName, Conversions.Present(held.DisplayMode), output, quality))
+                .Apply((output, quality) => new AnimationSequence(kind, held.FrameCount, Conversions.Present(held.ViewportName), Conversions.Present(held.DisplayMode), output, quality))
                 .As()).As())
             select sequence).Bracket().OnMainThread;
 
@@ -232,7 +232,7 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, string Vi
             from frames in NativeFrames(doc)
             from held in use(Calls.Of(() => doc.AnimationProperties))
             from written in IO.lift(() => {
-                (held.FrameCount, held.ViewportName, held.DisplayMode) = (Frames, ViewportName, Conversions.Unset(DisplayMode));
+                (held.FrameCount, held.ViewportName, held.DisplayMode) = (Frames, Conversions.Unset(ViewportName), Conversions.Unset(DisplayMode));
                 (held.CaptureMethod, held.RenderFull, held.RenderPreview) = (Quality.CaptureMethod, Quality.RenderFull, Quality.RenderPreview);
                 (held.FolderName, held.FileExtension, held.AnimationName) = Output
                     .Map(static output => (output.Folder.To(), output.Extension.Name, output.Name.To())).IfNone(("", "", ""));
