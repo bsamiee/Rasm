@@ -59,8 +59,8 @@ const test = Workspace.it
             ...Record.map(graph.nodes, (_, source) => [
                 ...(graph.dependencies[source] ?? []),
                 ...Record.keys(MANIFESTS[source]?.dependencies ?? {})
-                    .filter((at) => at in versions)
-                    .map((at) => ({ source, target: `npm:${at}`, type: DependencyType.static })),
+                    .filter((packageName) => packageName in versions)
+                    .map((packageName) => ({ source, target: `npm:${packageName}`, type: DependencyType.static })),
             ]),
         },
     }));

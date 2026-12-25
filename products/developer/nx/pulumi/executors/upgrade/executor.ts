@@ -26,7 +26,7 @@ const decodeReleases = Schema.decodeEffect(
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const upgrade = executor(Options, function* ({ dryRun }, { parallel, project, root }) {
+const upgradeExecutor = executor(Options, function* ({ dryRun }, { parallel, project, root }) {
     const [fs, http] = yield* Effect.all([FileSystem.FileSystem, Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk)]);
     const files = { project: posix.join(project.data.root, PulumiProject.file), manifest: posix.join(project.data.root, 'package.json') };
     const [{ packages }, { nx }] = yield* Effect.all([NxWorkspace.decodeFile(PulumiProject.Json, files.project, { root }), NxWorkspace.decodeFile(Manifest, files.manifest, { root })]);
@@ -38,7 +38,7 @@ const upgrade = executor(Options, function* ({ dryRun }, { parallel, project, ro
             path: ['nx', 'metadata', 'pulumi', 'assets', key],
             from,
             subject,
-            edits: (to: string, found: readonly (typeof Asset.Type)[]) => found.filter((other) => other.name === name.replaceAll(from, to)).flatMap(({ url, digest }) => Record.toEntries({ url, digest })),
+            edits: (to: string, releaseAssets: readonly (typeof Asset.Type)[]) => releaseAssets.filter((other) => other.name === name.replaceAll(from, to)).flatMap(({ url, digest }) => Record.toEntries({ url, digest })),
         })),
     ].map((pin) => ({
         ...pin,
@@ -70,13 +70,13 @@ const upgrade = executor(Options, function* ({ dryRun }, { parallel, project, ro
         const releases = Array.filterMap(versions, (release) => Result.map(SemVer.parse(release.version), (version) => ({ version, published: release.discovered, edits: edits(release.version, release.assets) }))).filter((release) => release.edits.length > 0);
         return Array.fromOption(newestRelease(releases, current)).map((to) => ({ file, path, subject, from, ...to }));
     });
-    yield* Effect.forEach(moves, ({ file, path, subject, from, version, published }) => Console.log([path.join('.'), subject, from, '->', SemVer.format(version), ...Array.fromNullishOr(published).map((at) => `published ${DateTime.formatIso(at)}`), 'in', file].join(' ')), { discard: true });
+    yield* Effect.forEach(moves, ({ file, path, subject, from, version, published }) => Console.log([path.join('.'), subject, from, '->', SemVer.format(version), ...Array.fromNullishOr(published).map((date) => `published ${DateTime.formatIso(date)}`), 'in', file].join(' ')), { discard: true });
     yield* Effect.forEach(
         Record.toEntries(Array.groupBy(moves, Struct.get('file'))),
         ([file, changes]) => {
-            const at = join(root, file);
+            const manifestPath = join(root, file);
             const edits = changes.flatMap<Parameters<typeof NxWorkspace.editJson>[1][number]>((move) => move.edits.map(([key, value]) => [[...move.path, key], value]));
-            return fs.readFileString(at).pipe(Effect.flatMap((text) => fs.writeFileString(at, NxWorkspace.editJson(text, edits))));
+            return fs.readFileString(manifestPath).pipe(Effect.flatMap((text) => fs.writeFileString(manifestPath, NxWorkspace.editJson(text, edits))));
         },
         { discard: true },
     ).pipe(Effect.when(Effect.succeed(!dryRun)));
@@ -85,4 +85,4 @@ const upgrade = executor(Options, function* ({ dryRun }, { parallel, project, ro
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { upgrade };
+export { upgradeExecutor };

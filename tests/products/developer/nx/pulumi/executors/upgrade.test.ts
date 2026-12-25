@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import pulumi from '@rasm/nx-pulumi';
-import { upgrade } from '@rasm/nx-pulumi/executors/upgrade/executor';
+import { upgradeExecutor } from '@rasm/nx-pulumi/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Formatter, Number, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -51,8 +51,8 @@ const test = it
     .extend(
         'upgraded',
         ({ workspace }) =>
-            async ({ pinned, served, options = {}, meanwhile = '' }: { readonly pinned: { readonly project?: string; readonly manifest?: string }; readonly served: Record.ReadonlyRecord<string, readonly object[]>; readonly options?: { readonly dryRun?: boolean }; readonly meanwhile?: string }) => {
-                const documents = serializeServed(served);
+            async ({ pinned, responses, options = {}, meanwhile = '' }: { readonly pinned: { readonly project?: string; readonly manifest?: string }; readonly responses: Record.ReadonlyRecord<string, readonly object[]>; readonly options?: { readonly dryRun?: boolean }; readonly meanwhile?: string }) => {
+                const documents = serializeServed(responses);
                 const graph = await workspace
                     .write({ ...documents, 'package.json': '{"name":"root","workspaces":["packages/*"]}', 'packages/infra/Pulumi.json': pinned.project ?? project('{}'), 'packages/infra/package.json': pinned.manifest ?? manifest('{}'), 'packages/infra/stacks.mjs': 'export {};\n' })
                     .install(import.meta.resolve('@rasm/nx-pulumi/package.json'))
@@ -66,8 +66,8 @@ const test = it
                 const {
                     commands: [step],
                 } = Schema.decodeUnknownSync(Upgrade)(graph.nodes['infra']?.data.targets?.['upgrade']?.options);
-                const [ended] = await Promise.allSettled([upgrade({ ...step.options, ...options }, workspace.context({ graph, project: 'infra', target: 'upgrade' }))]);
-                return { ...ended, written: { project: readFileSync(join(workspace.root, 'packages/infra/Pulumi.json'), 'utf-8'), manifest: readFileSync(join(workspace.root, 'packages/infra/package.json'), 'utf-8') } };
+                const [ended] = await Promise.allSettled([upgradeExecutor({ ...step.options, ...options }, workspace.context({ graph, project: 'infra', target: 'upgrade' }))]);
+                return { ...ended, files: { project: readFileSync(join(workspace.root, 'packages/infra/Pulumi.json'), 'utf-8'), manifest: readFileSync(join(workspace.root, 'packages/infra/package.json'), 'utf-8') } };
             },
     );
 
@@ -75,68 +75,73 @@ const test = it
 
 describe('pulumi upgrade', () => {
     test.for([
-        { case: 'Pulumi plugin past draft and prerelease published before pinned release, to release of later page', pinned: { project: project('{ "random": { "source": "random", "version": "4.16.0" } }') }, served: RANDOM, moved: { project: project('{ "random": { "source": "random", "version": "4.18.0" } }') } },
+        {
+            case: 'Pulumi plugin past draft and prerelease published before pinned release, to release of later page',
+            pinned: { project: project('{ "random": { "source": "random", "version": "4.16.0" } }') },
+            responses: RANDOM,
+            expected: { project: project('{ "random": { "source": "random", "version": "4.18.0" } }') },
+        },
         {
             case: 'Terraform provider whose address names no host, from registry.opentofu.org',
             pinned: { project: project('{ "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.23"] } }') },
-            served: HOSTINGER,
-            moved: { project: project('{ "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.25"] } }') },
+            responses: HOSTINGER,
+            expected: { project: project('{ "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.25"] } }') },
         },
         {
             case: 'Terraform provider from registry host its address names, whose versions carry no date',
             pinned: { project: project('{ "minio": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["registry.terraform.io/aminueza/minio", "3.48.0"] } }') },
-            served: {
+            responses: {
                 'repos/pulumi/pulumi-terraform-provider/releases': HOSTINGER['repos/pulumi/pulumi-terraform-provider/releases'],
                 'registry.terraform.io/.well-known/terraform.json': [{ 'modules.v1': '/v1/modules/', 'providers.v1': '/v1/providers' }],
                 'registry.terraform.io/v1/providers/aminueza/minio/versions': [{ id: 'aminueza/minio', versions: [{ version: '3.47.0' }, { version: '3.49.1' }, { version: '3.48.0' }], warnings: null }],
             },
-            moved: { project: project('{ "minio": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["registry.terraform.io/aminueza/minio", "3.49.1"] } }') },
+            expected: { project: project('{ "minio": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["registry.terraform.io/aminueza/minio", "3.49.1"] } }') },
         },
         {
             case: 'release asset past newer releases lacking renamed asset or its digest',
             pinned: { manifest: cachePin('v1.5.0-rc.1', PINNED) },
-            served: {
+            responses: {
                 'repos/nxcite/nx-cache-server/releases': [
                     [cacheRelease('v1.7.0', '2026-09-01T10:00:00Z', 'arm64', null), cacheRelease('v1.6.0', '2026-08-01T10:00:00Z', 'x86_64', PINNED), cacheRelease('v1.5.0', '2026-07-01T10:00:00Z', 'arm64', MOVED), cacheRelease('v1.5.0-rc.1', '2026-06-01T10:00:00Z', 'arm64', PINNED)],
                 ],
             },
-            moved: { manifest: cachePin('v1.5.0', MOVED) },
+            expected: { manifest: cachePin('v1.5.0', MOVED) },
         },
-    ])('moves $case, keeping every other byte of its file', async ({ pinned, served, moved }, { upgraded }) => {
-        const result = await upgraded({ pinned, served });
+    ])('moves $case, keeping every other byte of its file', async ({ pinned, responses, expected }, { upgraded }) => {
+        const result = await upgraded({ pinned, responses });
 
-        expect(result).toMatchObject({ status: 'fulfilled', written: moved });
+        expect(result).toMatchObject({ status: 'fulfilled', files: expected });
     });
 
     test('prints each move and writes nothing under a dry run', async ({ upgraded, log }) => {
         const pinned = { project: project('{ "random": { "source": "random", "version": "4.16.0" } }') };
 
-        const result = await upgraded({ pinned, served: RANDOM, options: { dryRun: true } });
+        const result = await upgraded({ pinned, responses: RANDOM, options: { dryRun: true } });
 
-        expect(result).toMatchObject({ status: 'fulfilled', written: pinned });
+        expect(result).toMatchObject({ status: 'fulfilled', files: pinned });
         expect(log).toHaveBeenCalledWith(expect.stringContaining('random pulumi/pulumi-random 4.16.0 -> 4.18.0'));
     });
 
     test('fails the run where a source refuses its listing, still moving the pins every other source lists', async ({ upgraded }) => {
-        const result = await upgraded({ pinned: { project: project('{ "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.23"] } }') }, served: HOSTINGER });
+        const result = await upgraded({ pinned: { project: project('{ "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.23"] } }') }, responses: HOSTINGER });
 
         const message: unknown = expect.stringContaining('pulumi/pulumi-random/releases');
 
-        expect(result).toMatchObject({ status: 'rejected', reason: { message }, written: { project: project('{ "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.25"] } }') } });
+        expect(result).toMatchObject({ status: 'rejected', reason: { message }, files: { project: project('{ "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.25"] } }') } });
     });
 
     test('refuses an asset no GitHub release holds in its own run, with the graph of the project still read', async ({ upgraded }) => {
         const message: unknown = expect.stringMatching(/packages\/infra\/package\.json.*mirror/sv);
 
-        await expect(upgraded({ pinned: { manifest: manifest('{ "assets": { "mirror": { "url": "https://example.com/releases/cache.tar.gz" } } }') }, served: {} })).resolves.toMatchObject({ status: 'rejected', reason: { message } });
+        await expect(upgraded({ pinned: { manifest: manifest('{ "assets": { "mirror": { "url": "https://example.com/releases/cache.tar.gz" } } }') }, responses: {} })).resolves.toMatchObject({ status: 'rejected', reason: { message } });
     });
 
     test('keeps what another upgrade writes to Pulumi.json while gh lists releases', async ({ upgraded, workspace }) => {
         const file = join(workspace.root, 'packages/infra/Pulumi.json');
 
-        const { written } = await upgraded({ pinned: { project: project('{ "random": { "source": "random", "version": "4.16.0" } }') }, served: RANDOM, meanwhile: `printf '\\n' >> '${file}'` });
+        const { files } = await upgraded({ pinned: { project: project('{ "random": { "source": "random", "version": "4.16.0" } }') }, responses: RANDOM, meanwhile: `printf '\\n' >> '${file}'` });
 
-        expect(written.project).toBe(`${project('{ "random": { "source": "random", "version": "4.18.0" } }')}\n`);
+        expect(files.project).toBe(`${project('{ "random": { "source": "random", "version": "4.18.0" } }')}\n`);
     });
 
     test('starts no more release listings at once than the run has slots', async ({ upgraded, workspace }) => {
@@ -147,12 +152,12 @@ describe('pulumi upgrade', () => {
 
         const result = await upgraded({
             pinned: { project: pinned('1.0.0') },
-            served: Record.fromIterableWith(sources, (source) => [`repos/pulumi/pulumi-${source}/releases`, [[release('v1.0.0', '2026-01-01T10:00:00Z'), release('v1.1.0', '2026-02-01T10:00:00Z')]]]),
+            responses: Record.fromIterableWith(sources, (source) => [`repos/pulumi/pulumi-${source}/releases`, [[release('v1.0.0', '2026-01-01T10:00:00Z'), release('v1.1.0', '2026-02-01T10:00:00Z')]]]),
             meanwhile: `echo + >> '${log}'\nsleep 0.1\necho - >> '${log}'`,
         });
-        const running = Array.scan(readFileSync(log, 'utf-8').trim().split('\n'), 0, (held, mark) => held + (mark === '+' ? 1 : -1));
+        const running = Array.scan(readFileSync(log, 'utf-8').trim().split('\n'), 0, (count, mark) => count + (mark === '+' ? 1 : -1));
 
-        expect(result).toMatchObject({ status: 'fulfilled', written: { project: pinned('1.1.0') } });
+        expect(result).toMatchObject({ status: 'fulfilled', files: { project: pinned('1.1.0') } });
         expect(Array.max(running, Number.Order)).toBeLessThanOrEqual(2);
     });
 });

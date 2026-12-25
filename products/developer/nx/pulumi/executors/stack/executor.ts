@@ -14,20 +14,23 @@ import { PulumiProject } from '#/project';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const operations = {
-    up: { apply: (stack: automation.Stack, options: automation.UpOptions) => stack.up(options), preview: (stack: automation.Stack, options: automation.PreviewOptions) => stack.preview({ ...options, diff: true }) },
-    destroy: { apply: (stack: automation.Stack, options: automation.DestroyOptions) => stack.destroy({ ...options, remove: (options.exclude?.length ?? 0) === 0 }), preview: (stack: automation.Stack, options: automation.DestroyOptions) => stack.previewDestroy(options) },
+    up: { apply: { open: automation.Stack.createOrSelect, run: (stack: automation.Stack, options: automation.UpOptions) => stack.up(options) }, preview: { open: automation.Stack.select, run: (stack: automation.Stack, options: automation.PreviewOptions) => stack.preview({ ...options, diff: true }) } },
+    destroy: {
+        apply: { open: automation.Stack.select, run: (stack: automation.Stack, options: automation.DestroyOptions) => stack.destroy({ ...options, remove: (options.exclude?.length ?? 0) === 0 }) },
+        preview: { open: automation.Stack.select, run: (stack: automation.Stack, options: automation.DestroyOptions) => stack.previewDestroy(options) },
+    },
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const stack = executor(
+const stackExecutor = executor(
     Schema.Struct({
         cwd: executor.cwd,
         scope: Schema.Literals(['local', 'cloud']).annotate({ description: 'Where the program places its stack' }),
-        hosted: executor.defaulted(Schema.Array(Schema.String), [], 'App configs of every project the program hosts'),
+        hosted: executor.withDefault(Schema.Array(Schema.String), [], 'App configs of every project the program hosts'),
         app: Schema.Struct({ config: Schema.NonEmptyString, build: Schema.NonEmptyString }).annotate({ description: 'App config of the hosted project to run and the target building it' }).pipe(Schema.optionalKey),
-        operation: executor.defaulted(Schema.Literals(Struct.keys(operations)), 'up', 'Pulumi operation'),
-        exclude: executor.defaulted(Schema.Array(Schema.String), [], 'Resource URNs the operation leaves alone'),
+        operation: executor.withDefault(Schema.Literals(Struct.keys(operations)), 'up', 'Pulumi operation'),
+        exclude: executor.withDefault(Schema.Array(Schema.String), [], 'Resource URNs the operation leaves alone'),
         dryRun: executor.dryRun,
     }).annotate({ description: 'Applies, destroys, or previews the stack a Pulumi Automation API program returns' }),
     function* ({ cwd, scope, hosted, app, operation, exclude, dryRun }, { root, project }) {
@@ -45,11 +48,12 @@ const stack = executor(
         const services = yield* Effect.context<NxRuntime['Services']>().pipe(Effect.provide(ConfigProvider.layerAdd(ConfigProvider.fromUnknown(env), { asPrimary: true })));
         const workspace = yield* Effect.tryPromise({ try: () => automation.LocalWorkspace.create({ workDir, envVars: { ...env }, program: () => Effect.runPromiseWith(services)(resources) }), catch: failed('open') });
         const qualified = organization === undefined ? name : automation.fullyQualifiedStackName(organization, pulumiProject, name);
-        const opened = yield* Effect.tryPromise({ try: () => (operation === 'up' && !dryRun ? automation.Stack.createOrSelect : automation.Stack.select)(qualified, workspace), catch: failed('open') });
+        const { open, run } = operations[operation][dryRun ? 'preview' : 'apply'];
+        const opened = yield* Effect.tryPromise({ try: () => open(qualified, workspace), catch: failed('open') });
         const isCorrupt = MutableRef.make(false);
         yield* Effect.tryPromise({
             try: (signal): Promise<unknown> =>
-                operations[operation][dryRun ? 'preview' : 'apply'](opened, {
+                run(opened, {
                     exclude: [...exclude],
                     onOutput: (out) => {
                         process.stdout.write(out);
@@ -58,7 +62,7 @@ const stack = executor(
                         process.stderr.write(err);
                     },
                     onEvent: ({ summaryEvent }) => {
-                        MutableRef.update(isCorrupt, (seen) => seen || summaryEvent?.maybeCorrupt === true);
+                        MutableRef.update(isCorrupt, (wasCorrupt) => wasCorrupt || summaryEvent?.maybeCorrupt === true);
                     },
                     refresh: scope === 'cloud',
                     runProgram: true,
@@ -76,4 +80,4 @@ const stack = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { stack };
+export { stackExecutor };

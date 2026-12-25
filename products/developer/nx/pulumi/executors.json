@@ -1,8 +1,8 @@
 {
     "executors": {
-        "stack": { "implementation": "./dist/executors/stack/executor#stack", "schema": "./executors/stack/schema.json", "description": "Applies, destroys, or previews the stack a Pulumi Automation API program returns" },
+        "stack": { "implementation": "./dist/executors/stack/executor#stackExecutor", "schema": "./executors/stack/schema.json", "description": "Applies, destroys, or previews the stack a Pulumi Automation API program returns" },
         "upgrade": {
-            "implementation": "./dist/executors/upgrade/executor#upgrade",
+            "implementation": "./dist/executors/upgrade/executor#upgradeExecutor",
             "schema": "./executors/upgrade/schema.json",
             "description": "Moves Pulumi.json package versions and nx.metadata.pulumi asset URLs with digests to the newest GitHub release, and Terraform provider versions to the newest their registry lists, prereleases counting unless they name a commit build or predate the pinned release"
         }

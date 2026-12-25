@@ -5,7 +5,7 @@ import { Formatter } from 'effect';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { expect } from 'vitest';
-import { test } from '#/import-closure';
+import { test } from '#/pulumi-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -73,19 +73,19 @@ test('hashes the program of a hosted package held in a folder with glob characte
 });
 
 test.for([
-    { release: 'a package the program its host runs imports', project: 'site', moved: '@pulumi/cloudflare', changes: true },
-    { release: 'a package the program imports', project: 'infra', moved: '@pulumi/cloudflare', changes: true },
-    { release: 'a package another project declares', project: 'infra', moved: 'react', changes: false },
-])('hashes the dry-run of $project apart after a release of $release: $changes', async ({ project, moved, changes }, { stacks: { workspace, graph }, released }) => {
-    const [held, moving] = await Promise.all([RELEASED, { ...RELEASED, [moved]: '7.0.0' }].map((versions) => workspace.hashed({ graph: released(graph, versions), project, target: 'dry-run' }, {})));
+    { release: 'a package the program its host runs imports', project: 'site', packageName: '@pulumi/cloudflare', changes: true },
+    { release: 'a package the program imports', project: 'infra', packageName: '@pulumi/cloudflare', changes: true },
+    { release: 'a package another project declares', project: 'infra', packageName: 'react', changes: false },
+])('hashes the dry-run of $project apart after a release of $release: $changes', async ({ project, packageName, changes }, { stacks: { workspace, graph }, released }) => {
+    const [before, after] = await Promise.all([RELEASED, { ...RELEASED, [packageName]: '7.0.0' }].map((versions) => workspace.hashed({ graph: released(graph, versions), project, target: 'dry-run' }, {})));
 
-    expect(held !== moving).toBe(changes);
+    expect(before !== after).toBe(changes);
 });
 
 test.for([
-    { release: 'the installed compiler package', moved: '@typescript/native', changes: true },
-    { release: 'a package codegen never runs', moved: 'react', changes: false },
-])('hashes codegen apart after a release of $release: $changes', async ({ moved, changes }, { workspace, released }) => {
+    { release: 'the installed compiler package', packageName: '@typescript/native', changes: true },
+    { release: 'a package codegen never runs', packageName: 'react', changes: false },
+])('hashes codegen apart after a release of $release: $changes', async ({ packageName, changes }, { workspace, released }) => {
     const graph = await workspace
         .write({
             ...WORKSPACES,
@@ -98,7 +98,7 @@ test.for([
         .install(import.meta.resolve('@types/node/package.json'), import.meta.resolve('@rasm/nx-pulumi/package.json'))
         .graph(pulumi);
 
-    const [held, moving] = await Promise.all([RELEASED, { ...RELEASED, [moved]: '8.0.0' }].map((versions) => workspace.hashed({ graph: released(graph, versions), project: 'infra', target: 'codegen' }, {})));
+    const [before, after] = await Promise.all([RELEASED, { ...RELEASED, [packageName]: '8.0.0' }].map((versions) => workspace.hashed({ graph: released(graph, versions), project: 'infra', target: 'codegen' }, {})));
 
-    expect(held !== moving).toBe(changes);
+    expect(before !== after).toBe(changes);
 });
