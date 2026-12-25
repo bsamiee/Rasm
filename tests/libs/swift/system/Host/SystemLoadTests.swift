@@ -27,4 +27,14 @@ struct SystemLoadTests {
             Wire(processorIdle: wire.processorIdle, processorsIdle: wire.processorsIdle, vmStatistics: grown),
             Wire(processorIdle: 0.6, processorsIdle: [0.6], vmStatistics: ["faults": 40, "swapins": 2, "swapouts": 3]))
     }
+
+    @Test func countsAGaugeThatFellAndACounterThatWrapped() {
+        let loads = [(free: UInt32(100), faults: UInt64.max), (free: 40, faults: 1)].map { reading -> SystemLoad in
+            var memory = vm_statistics64()
+            (memory.free_count, memory.faults) = reading
+            return SystemLoad(processors: [], vmStatistics: memory, swapUsage: xsw_usage(), memoryFreePercentage: 0, loadAverage: .zero)
+        }
+        let interval = SystemLoad.Interval(start: loads[0], end: loads[1])
+        expectNoDifference([interval.count(\.vmStatistics.free_count), interval.count(\.vmStatistics.faults)], [-60, 2])
+    }
 }
