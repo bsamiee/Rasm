@@ -4,39 +4,6 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ImageColorMatch: Sendable {
-    public var settings: ColorMatchParameters
-
-    public init(strength: Float = 0.65, tone: Float = 1, color: Float = 1, neutralProtection: Float = 0.75, skinProtection: Float = 0.75) {
-        self.settings = ColorMatchParameters(strength: strength, tone: tone, color: color, neutralProtection: neutralProtection, skinProtection: skinProtection)
-    }
-
-    public init(_ settings: ColorMatchParameters) { self.settings = settings }
-
-    public static func fit(source: any MTLTexture, reference: any MTLTexture, into model: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.requireDisjoint([source, reference], from: model)
-        try ImageGPU.requireCompatible([source, reference], model)
-        try RenderingError.require(model.width == 64 && model.height == 3, .parameters)
-        let stats = try ImageGPU.surface(model, width: 64, height: 4, format: .rgba32Float)
-        let group = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
-        return [ImageGPU.kernel("match_statistics", into: stats, reading: [source, reference], grid: group), ImageGPU.kernel("match_solve", into: model, reading: [stats], grid: group)]
-    }
-
-    public func pass(from source: any MTLTexture, model: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try ImageGPU.match([source], target, sampling: [model])
-        try RenderingError.require(model.width == 64 && model.height == 3, .parameters)
-        try RenderingError.require(
-            (0...1).contains(settings.strength) && (0...1).contains(settings.tone) && (0...1).contains(settings.color) && (0...1).contains(settings.neutralProtection)
-                && (0...1).contains(settings.skinProtection), .parameters)
-        return ImageGPU.kernel("match_apply", into: target, reading: [source, model], buffers: [.value(settings), ImageGPU.origin])
-    }
-
-    public func passes(from source: any MTLTexture, reference: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let model = try ImageGPU.surface(target, width: 64, height: 3, format: .rgba32Float)
-        return try Self.fit(source: source, reference: reference, into: model) + [pass(from: source, model: model, into: target)]
-    }
-}
-
 public enum ImageQuantization: Sendable {
     public struct Diffusion: Sendable {
         let weights: ImageColorTable

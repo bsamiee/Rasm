@@ -8,9 +8,9 @@
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/sampling.h"
 
-namespace {
-
 // --- [VALUES] --------------------------------------------------------------------------
+
+namespace {
 
 constexpr constant uint match_bins = 64U;
 constexpr constant float tone_step = 1.0F / float(match_bins - 1U);
@@ -324,16 +324,9 @@ inline auto oklab_gamut_clip(const float3 lab) -> float3 {
     });
 }
 
-[[kernel]] void match_apply(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<float> model [[texture(2)]],
-    constant Match_apply& settings [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
+inline auto match_applied(const float4 texel, const metal::texture2d<float> model, const Match_apply settings, const float2 mix) -> float4 {
     constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-    const uint2 at = grid_position(origin);
-    const float4 texel = source.read(at);
     const float4 straight = unpremultiply_translucent(texel);
-    const float2 mix = match_strength(settings);
     const auto matched = [&] {
         const float4 separated = exposure_separated(straight.rgb);
         const float3 lab = rgb_to_oklab(separated.rgb);
@@ -343,18 +336,13 @@ inline auto oklab_gamut_clip(const float3 lab) -> float3 {
         const float4 tone = model.sample(linear, float2(lx, 0.5F));
         const float4 color = mix.y > 0.0F ? model.sample(linear, float2(lx, 1.5F)) : float4(0.0F);
         const auto adjusted = [&] {
-            constexpr float skin_hue = 0.74F;
-            const float3 polar = polar_lab(lab, skin_hue);
+            const float3 polar = polar_lab(lab, match_skin_hue);
             const float chroma = polar.y;
-            const float at_hue = metal::fract((polar.z + skin_hue) / math_tau) * float(match_bins) - 0.5F;
+            const float at_hue = metal::fract((polar.z + match_skin_hue) / math_tau) * float(match_bins) - 0.5F;
             const uint h0 = circular(0U, int(metal::floor(at_hue)));
             const float2 h = metal::mix(model.read(uint2(h0, 2U)).xy, model.read(uint2(circular(h0, 1), 2U)).xy, metal::fract(at_hue));
-            const auto band = [](const float value, const float4 bounds) { return smootherstep(bounds.x, bounds.y, value) * (1.0F - smootherstep(bounds.z, bounds.w, value)); };
-            const float extreme = 1.0F - band(l, float4(0.0F, 0.14F, 0.86F, 1.0F));
-            const float neutral = settings.neutral_protection * metal::max(0.90F * gaussian_weight(chroma * chroma, 0.032F * M_SQRT1_2_F), 0.85F * extreme);
-            const float skin =
-                settings.skin_protection * gaussian_weight(polar.z * polar.z, 0.38F) * band(chroma, float4(0.016F, 0.042F, 0.115F, 0.175F)) * band(l, float4(0.16F, 0.30F, 0.84F, 0.94F));
-            const float weight = mix.y * (1.0F - neutral) * (1.0F - 0.82F * skin);
+            const auto [kept, skin] = match_freedom(settings, l, polar);
+            const float weight = mix.y * kept;
             const metal::float2x2 matrix(color.xy, color.yz);
             const float gate = smootherstep(0.012F, 0.045F, chroma);
             const float2 target = rotation(h.x * gate) * (matrix * ab * metal::mix(1.0F, h.y, gate)) + tone.yz;
@@ -368,6 +356,24 @@ inline auto oklab_gamut_clip(const float3 lab) -> float3 {
         const auto mapped = [&] { return oklab_gamut_clip(result) * separated.a + metal::min(straight.rgb, 0.0F); };
         return metal::any(result != float3(l, ab)) ? premultiply_translucent(float4(mapped(), texel.a)) : texel;
     };
-    const bool active = metal::any(mix > 0.0F) && straight.a > 0.0F && present(straight);
-    output.write(active ? matched() : texel, at);
+    return metal::any(mix > 0.0F) && straight.a > 0.0F && present(straight) ? matched() : texel;
+}
+
+[[kernel]] void match_apply(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    metal::texture2d<float> model [[texture(2)]],
+    constant Match_apply& settings [[buffer(0)]],
+    constant metal_grid_origin& origin [[buffer(1)]]) {
+    const uint2 at = grid_position(origin);
+    output.write(match_applied(source.read(at), model, settings, match_strength(settings)), at);
+}
+
+[[kernel]] void match_apply_protected(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    metal::texture2d<float> model [[texture(2)]],
+    metal::texture2d<float, metal::access::read> protection [[texture(3)]],
+    constant Match_apply& settings [[buffer(0)]],
+    constant metal_grid_origin& origin [[buffer(1)]]) {
+    const uint2 at = grid_position(origin);
+    output.write(match_applied(source.read(at), model, settings, match_strength(settings) * (1.0F - metal::saturate(protection.read(at).r))), at);
 }

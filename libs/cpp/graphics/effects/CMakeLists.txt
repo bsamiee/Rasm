@@ -37,10 +37,7 @@ target_sources(
                 visualization.h
                 warp.h
         FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES ${kernels}
-        FILE_SET msl_headers
-            TYPE HEADERS
-            BASE_DIRS ../..
-            FILES color_match.h image_pair.h lighting.h surface.h transition_folds.h transition_motion.h transition_wipes.h viewport_operations.h ${materials}
+        FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES image_pair.h lighting.h surface.h transition_folds.h transition_motion.h transition_wipes.h viewport_operations.h ${materials}
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap EffectsLayout.apinotes
 )
 target_link_libraries(rasm-effects-layouts INTERFACE ${package_dependencies})

@@ -165,15 +165,14 @@ internal enum FinishingSuite {
             }
         }
 
-        [UInt8(16), 32].forEach { lattice in
-            registerMetalWorkload("FinishingColorMatch.fit", tags: ["rounds": "8", "lattice": "\(lattice)", "resolution": resolution.label]) { () async throws(RenderingError) in
+        [16, 32].forEach { lattice in
+            registerMetalWorkload("ColorMatch.fit", tags: ["rounds": "8", "lattice": "\(lattice)", "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
-                let session = ComputeEffectSession(device: surfaces.device)
                 return WorkloadDescriptor(label: "Finishing.colorMatch", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                     let source = frame == 0 ? surfaces.naturalA : surfaces.naturalB
                     let reference = frame == 0 ? surfaces.naturalB : surfaces.naturalA
-                    try FinishingColorMatch.fit(source: source, reference: reference, rounds: 8, size: lattice, session: session, into: &graph).encode(
-                        source: source, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
+                    let (match, passes) = try ColorMatch.fit(source: source, reference: reference, by: .transport(size: lattice))
+                    try graph.encode(passes + [match.pass(from: source, into: surfaces.output)])
                 }
             }
         }

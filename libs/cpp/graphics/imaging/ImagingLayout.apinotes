@@ -299,6 +299,7 @@ Tags:
       Fields:
           - { Name: neutral_protection, SwiftName: neutralProtection }
           - { Name: skin_protection, SwiftName: skinProtection }
+    - { Name: Transport_parameters, SwiftName: ColorTransportParameters }
     - { Name: Phosphor_mask_parameters, SwiftName: PhosphorMaskParameters }
     - { Name: Raster_parameters, SwiftName: VideoRasterParameters }
     - Name: Snow_parameters

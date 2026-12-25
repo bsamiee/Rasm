@@ -1,12 +1,29 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "../shading/color.h"
-#include "../shading/hash.h"
-#include "../shading/perceptual.h"
-#include "../shading/primitives.h"
+#include "../../shading/color.h"
+#include "../../shading/hash.h"
+#include "../../shading/perceptual.h"
+#include "../../shading/primitives.h"
+#else
+#include <simd/vector_types.h>
+#include <stdint.h>
+#endif
 
-namespace color_match {
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct Transport_parameters {
+    simd_uint2 samples;
+    uint32_t bins;
+    uint32_t round;
+    uint32_t seed;
+    float adaptation;
+} Transport_parameters;
+
+static_assert(sizeof(Transport_parameters) == 24U && alignof(Transport_parameters) == 8U);
+
+#ifdef __METAL_VERSION__
+namespace transport {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -83,14 +100,9 @@ static inline auto smoothed(const uint3 id, const int last, const Read& read) ->
     return last > 0 ? filtered() : center;
 }
 
-template <typename Lookup>
-static inline auto applied(const float4 source, const float amount, const Lookup& lookup) -> float4 {
-    const auto corrected = [&] {
-        const float3 domain = metal::saturate(unpremultiply(source).rgb);
-        const float3 residual = metal::saturate(lookup(domain)) - domain;
-        return float4(metal::fma(residual, float3(source.a * amount), source.rgb), source.a);
-    };
-    return source.a > 0.0F && amount != 0.0F ? corrected() : source;
+static inline auto looked_up(const metal::texture3d<float> table, const float3 color) -> float3 {
+    const float side = float(table.get_width());
+    return table.sample(linear, (metal::saturate(color) * (side - 1.0F) + 0.5F) / side).rgb;
 }
 
 }

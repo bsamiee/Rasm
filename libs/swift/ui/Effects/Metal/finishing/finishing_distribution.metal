@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/color_match.h"
 #include "graphics/effects/finishing.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
@@ -25,11 +24,6 @@ static inline auto accumulated(const device uint* const words) -> float { return
 static inline auto darkness(const float4 color, const float power) -> float {
     const float tone = 1.0F - metal::saturate(straight_luma(color));
     return metal::saturate(color.a) * (power == 1.0F ? tone : metal::fast::powr(tone, power));
-}
-
-static inline auto match_lookup(const metal::texture3d<float> table, const float3 color) -> float3 {
-    const float side = float(table.get_width());
-    return table.sample(color_match::linear, (metal::saturate(color) * (side - 1.0F) + 0.5F) / side).rgb;
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -62,7 +56,7 @@ static inline auto match_lookup(const metal::texture3d<float> table, const float
     const uint2 id [[thread_position_in_grid]]) {
     const short2 nearest = cells.read(id).xy;
     const uint owner = grid[pixel_index(uint2(metal::max(nearest, short2(0))), cells.get_width())];
-    const uint weight = owner != UINT_MAX && nearest.x >= 0 ? color_match::weight(darkness(source.read(id), record.density_power)) : 0U;
+    const uint weight = owner != UINT_MAX && nearest.x >= 0 ? uint(metal::round(darkness(source.read(id), record.density_power) * 255.0F)) : 0U;
     const uint first_owner = metal::simd_broadcast_first(owner);
     const bool uniform = metal::simd_all(owner == first_owner);
     const auto deposit = [&](const uint target, const uint mx, const uint my, const uint w) {
@@ -135,73 +129,4 @@ static inline auto match_lookup(const metal::texture3d<float> table, const float
     const float x = metal::max(visit(int2(-reach, 0)), visit(int2(reach, 0)));
     const float y = metal::max(visit(int2(0, -reach)), visit(int2(0, reach)));
     output.write(metal::mix(record.paper, record.ink, metal::max3(center, x, y)) * source.read(id).a, id);
-}
-
-// --- [COLOR_MATCH]
-
-[[kernel]] void match_identity(metal::texture3d<float, metal::access::write> output [[texture(0)]], const uint3 id [[thread_position_in_grid]]) {
-    output.write(float4(float3(id) / float(output.get_width() - 1U), 1.0F), id);
-}
-
-[[kernel]] void match_sample(metal::texture2d<float> source [[texture(0)]],
-    metal::texture2d<float> reference [[texture(1)]],
-    metal::texture3d<float> table [[texture(2)]],
-    device metal::atomic_uint* const histogram [[buffer(0)]],
-    constant shader_color_match& record [[buffer(1)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    const float3 axis = color_match::axis(record.round, record.seed);
-    const float2 uv = color_match::sample_point(id, record.samples, record.seed);
-    const auto deposit = [&](const float4 sample, const uint start) {
-        const uint bin = color_match::bin_of(sample.rgb, axis, record.bins);
-        static_cast<void>(metal::atomic_fetch_add_explicit(histogram + start + bin, color_match::weight(sample.a), metal::memory_order_relaxed));
-    };
-    deposit(color_match::sampled(uv, source, [&](const float3 rgb) { return match_lookup(table, rgb); }), 0U);
-    deposit(color_match::sampled(uv, reference, [](const float3 rgb) { return rgb; }), record.bins);
-}
-
-[[kernel]] void match_accumulate(device uint* const histograms [[buffer(0)]],
-    constant shader_color_match& record [[buffer(1)]],
-    const uint id [[threadgroup_position_in_grid]],
-    const uint lane [[thread_index_in_simdgroup]],
-    const uint width [[threads_per_simdgroup]]) {
-    device uint* const cumulative = histograms + id * record.bins;
-    const auto accumulate = [&](const uint offset, const uint before) __attribute__((always_inline)) -> uint {
-        const uint bin = offset + lane;
-        const bool valid = bin < record.bins;
-        const uint value = valid ? cumulative[bin] : 0U;
-        const uint through = before + metal::simd_prefix_inclusive_sum(value);
-        static_cast<void>(valid ? (cumulative[bin] = through) : 0U);
-        return before + metal::simd_sum(value);
-    };
-    static_cast<void>(fold(0U, record.bins, width, 0U, accumulate));
-}
-
-[[kernel]] void match_curve(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uint* const standard [[buffer(0)]], const uint id [[thread_position_in_grid]]) {
-    const uint bins = output.get_width();
-    const auto cumulative = [&](const uint bin) { return float2(standard[bin], standard[bins + bin]); };
-    output.write(float4(color_match::correction(id, bins, cumulative)), uint2(id, 0U));
-}
-
-[[kernel]] void match_remap(metal::texture3d<float, metal::access::write> output [[texture(0)]],
-    metal::texture3d<float, metal::access::read> current [[texture(1)]],
-    metal::texture2d<float> curve [[texture(2)]],
-    constant shader_color_match& record [[buffer(0)]],
-    const uint3 id [[thread_position_in_grid]]) {
-    output.write(float4(color_match::remapped(current.read(id).rgb, color_match::axis(record.round, record.seed), curve, record.adaptation), 1.0F), id);
-}
-
-[[kernel]] void match_smooth(
-    metal::texture3d<float, metal::access::write> output [[texture(0)]], metal::texture3d<float, metal::access::read> current [[texture(1)]], const uint3 id [[thread_position_in_grid]]) {
-    const float3 color = color_match::smoothed(id, int(output.get_width()) - 1, [&](const uint3 node) { return current.read(node).rgb; });
-    output.write(float4(color, 1.0F), id);
-}
-
-[[kernel]] void match_apply(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    metal::texture3d<float> table [[texture(2)]],
-    metal::texture2d<float, metal::access::read> protection [[texture(3)]],
-    constant float& strength [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    const float weight = metal::is_null_texture(protection) ? strength : strength * (1.0F - metal::saturate(protection.read(id).r));
-    output.write(color_match::applied(input.read(id), weight, [&](const float3 rgb) { return match_lookup(table, rgb); }), id);
 }

@@ -30,16 +30,7 @@ typedef struct shader_gain_map {
     float weight;
 } shader_gain_map;
 
-typedef struct shader_color_match {
-    simd_uint2 samples;
-    uint32_t bins;
-    uint32_t round;
-    uint32_t seed;
-    float adaptation;
-} shader_color_match;
-
 static_assert(sizeof(shader_gain_map) == 96U && alignof(shader_gain_map) == 16U);
-static_assert(sizeof(shader_color_match) == 24U && alignof(shader_color_match) == 8U);
 
 // --- [DEPTH]
 

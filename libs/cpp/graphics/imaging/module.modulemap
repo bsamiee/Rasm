@@ -34,6 +34,7 @@ module ImagingLayout {
     header "finish/reprojection.h"
     header "finish/restoration.h"
     header "finish/television.h"
+    header "finish/transport.h"
     header "finish/visibility.h"
 
     // --- [OPTICS]

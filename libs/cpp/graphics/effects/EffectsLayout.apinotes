@@ -577,7 +577,6 @@ Tags:
       Fields:
           - { Name: density_power, SwiftName: densityPower }
           - { Name: faint_dot_threshold, SwiftName: faintDotThreshold }
-    - { Name: shader_color_match, SwiftName: ColorMatchRecord }
 
     # --- [PROCEDURAL]
 
