@@ -161,9 +161,13 @@ private struct Host: Sendable {
         _ = await started.outcome()
         connection.close()
         _ = await running
-        var holders = pollfd(fd: reader.descriptor.rawValue, events: Int16(POLLHUP), revents: 0)
-        let ended = unsafe poll(&holders, 1, 2_000)
-        expectNoDifference(ended, 1)
+        let deadline = ContinuousClock.now + .seconds(2)
+        let isReleased = await (0..<200).async.contains { _ in
+            try? await Task.sleep(for: .milliseconds(10))
+            var byte = UInt8.zero
+            return unsafe read(reader.descriptor.rawValue, &byte, 1) == 0 && ContinuousClock.now < deadline
+        }
+        #expect(isReleased)
     }
 
     @Test func aListenerThatFallsBehindEndsAloneAtItsLimit() async throws {

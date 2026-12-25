@@ -400,7 +400,7 @@ struct ServerAndSpaceTests {
         expectNoDifference(restored.map(\.id), [77])
         expectNoDifference(double.state.withLock(\.memberships), [77: [5]])
         expectNoDifference(double.state.withLock(\.destroyedSpaces), [900])
-        withExtendedLifetime(earlier) {}
+        try? await earlier.shutdown()
     }
 
     @Test(.temporaryFolder) func aJournalNobodyCanReadIsReportedOnceAndStopsNoLaterParking() async throws {
@@ -425,7 +425,7 @@ struct ServerAndSpaceTests {
             state.createdSpaces.removeAll { _ in !spaceSurvives }
         }
         try await body(UnmanagedSpaceRegistry(client: double.makeUnmanagedClient(session: 2), stateDirectory: directory), double)
-        withExtendedLifetime(earlier) {}
+        try? await earlier.shutdown()
     }
 
     @Test(.temporaryFolder, arguments: [(false, [SpaceRecord.ID]()), (true, [900])]) func aWindowParkedBeforeALogoutIsForgottenOnceItsProcessHasEnded(
