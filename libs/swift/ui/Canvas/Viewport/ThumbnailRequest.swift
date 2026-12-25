@@ -1,4 +1,5 @@
 internal import AVFoundation
+internal import Concurrency
 internal import CoreFoundation
 public import CoreGraphics
 internal import Desktop

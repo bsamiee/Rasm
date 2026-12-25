@@ -213,9 +213,9 @@ package struct WindowCaptureSource: Sendable {
     private let terminal = Mutex<Lifetime>(.running)
     @Init(.internal) private let scope: StreamedWindowFrame.Scope
     @Init(.internal) private let sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?
-    private let output = ResultStream<StreamedWindowFrame, WindowServerError>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    private let output = ThrowingStream<StreamedWindowFrame, WindowServerError>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
-    var frames: ResultStream<StreamedWindowFrame, WindowServerError> { output.stream }
+    var frames: ThrowingStream<StreamedWindowFrame, WindowServerError> { output.stream }
 
     func stream(_: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         let acceptsSamples = terminal.withLock { state in
@@ -420,7 +420,7 @@ package struct WindowCaptureSource: Sendable {
 
     public static func stream<Value: Sendable>(
         _ windowID: CGWindowID, configuration: SCStreamConfiguration? = nil, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil, prepare: (SCStream) throws -> Void = { _ in },
-        consume: (ResultStream<StreamedWindowFrame, WindowServerError>) async throws(WindowServerError) -> Value
+        consume: (ThrowingStream<StreamedWindowFrame, WindowServerError>) async throws(WindowServerError) -> Value
     ) async throws(WindowServerError) -> Value {
         switch try await Shot.shareable().windows.first(where: { window in window.windowID == windowID }) {
         case let window?: try await stream(SCContentFilter(desktopIndependentWindow: window), configuration: configuration, sound: sound, prepare: prepare, consume: consume)
@@ -430,7 +430,7 @@ package struct WindowCaptureSource: Sendable {
 
     public static func stream<Value: Sendable>(
         _ filter: SCContentFilter, configuration configured: SCStreamConfiguration? = nil, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil,
-        prepare: (SCStream) throws -> Void = { _ in }, consume: (ResultStream<StreamedWindowFrame, WindowServerError>) async throws(WindowServerError) -> Value
+        prepare: (SCStream) throws -> Void = { _ in }, consume: (ThrowingStream<StreamedWindowFrame, WindowServerError>) async throws(WindowServerError) -> Value
     ) async throws(WindowServerError) -> Value {
         let scope: StreamedWindowFrame.Scope =
             switch filter.style == .window ? filter.includedWindows.first : nil {

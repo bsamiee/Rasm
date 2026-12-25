@@ -34,7 +34,6 @@ extension ApplicationSession {
         let (events, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let stopped = stopping.stream()
         let process = instance.process
-        let clockStart = clock.now
         let observing = try AutomationError.catching { try AXObserverSession(pid: source.process ?? process.pid) { _, _, _ in continuation.yield() } }
         defer {
             continuation.finish()
@@ -62,7 +61,7 @@ extension ApplicationSession {
             case (_, _): false
             }
         }
-        let reached: Void? = try await Task.withDeadline(clockStart.advanced(by: deadline), clock: clock) { () async throws(AutomationError) in
+        let reached: Void? = try await Task.withDeadline(in: deadline, clock: clock) { () async throws(AutomationError) in
             try await Task.race { () async throws(AutomationError) in
                 let status = try await AutomationError.catching { try await worker.access(source) { element in observing.addNotification(notice, for: element) } }
                 switch (try await read(), status) {

@@ -1,6 +1,7 @@
 internal import Applications
 internal import CasePaths
 internal import CasePathsCore
+internal import Concurrency
 internal import Encoding
 internal import Files
 internal import Foundation
@@ -163,7 +164,7 @@ struct AuthenticationPresentation: Sendable {
     var phase: AuthenticationPhase
 }
 
-@CasePathable @DomainError nonisolated enum AccountError: AggregateError, ClassifyingError {
+@CasePathable @DomainError nonisolated enum AccountError: AggregateError, CancellableError, ClassifyingError {
     case identityIncomplete([AccountIdentity.CodingKeys])
     case identityUnconfirmed
     case idTokenMalformed

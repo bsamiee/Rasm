@@ -330,7 +330,7 @@ extension ApplicationSession {
                 reply.finish()
                 return answer
             }()
-            let readback: [Container]? = try await Task.withDeadline(clock.now.advanced(by: self.policy.messagingTimeout), clock: clock) { () async throws(AutomationError) -> [Container] in
+            let readback: [Container]? = try await Task.withDeadline(in: self.policy.messagingTimeout, clock: clock) { () async throws(AutomationError) -> [Container] in
                 let wakes = chain(
                     [Result<AXError, AutomationError>?.none].async,
                     merge(events.filter { message in message.is(\.state) || message.is(\.observation) }.map { _ in Result<AXError, AutomationError>?.none }, replies.map(Optional.some)))

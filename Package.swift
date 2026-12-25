@@ -281,8 +281,9 @@ let exported: [(target: Target, suite: Suite?)] = [
     // --- [UI]
 
     (
-        library("Canvas", "libs/swift/ui/Canvas", ["Color", "Desktop", "Effects", "Interface", "Pointer", "Rendering", "Algorithms", "HeapModule", "OrderedCollections"], swift: resourceSwiftSettings),
-        Suite(["Pointer"], metal: [])
+        library(
+            "Canvas", "libs/swift/ui/Canvas", ["Color", "Concurrency", "Desktop", "Effects", "Interface", "Pointer", "Rendering", "Algorithms", "HeapModule", "OrderedCollections"],
+            swift: resourceSwiftSettings), Suite(["Pointer"], metal: [])
     ),
     (
         library(

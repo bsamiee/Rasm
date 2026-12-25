@@ -136,7 +136,7 @@ actor ForegroundGrant {
     func permit(_ process: pid_t, _: ForegroundConsent) throws(AutomationError) { try held?.permit(process) }
 
     private func acquire(excluding target: @escaping @Sendable (NSRunningApplication) -> Bool) async throws(AutomationError) -> UUID {
-        try await acquiring.withLock(cancelled: AutomationError.cancelled) { () async throws(AutomationError) -> UUID in
+        try await acquiring.withLock { () async throws(AutomationError) -> UUID in
             let hold = UUID()
             held =
                 switch held.take() {

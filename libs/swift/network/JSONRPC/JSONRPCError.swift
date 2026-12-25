@@ -1,4 +1,5 @@
 public import CasePaths
+public import Concurrency
 public import Encoding
 public import Foundation
 public import Subprocess
@@ -6,7 +7,7 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum JSONRPCError: AggregateError, ClassifyingError {
+@CasePathable @DomainError public enum JSONRPCError: AggregateError, CancellableError, ClassifyingError {
     case refused(ErrorObject)
     case malformed(method: String, DecodingError)
     case decoding(DecodingError)

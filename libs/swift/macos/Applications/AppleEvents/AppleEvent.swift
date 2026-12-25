@@ -1,4 +1,5 @@
 internal import Carbon.OpenScripting
+internal import Concurrency
 public import CoreServices.AE
 internal import Dispatch
 internal import Encoding

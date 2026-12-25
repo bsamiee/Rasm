@@ -156,7 +156,7 @@ extension ActionStep.Delivery {
                 try await step.scrolled(.reading, on: session, windowRecords: windowRecords, policy: environment.policy)?.position ?? before
             }
             let reached: [Double]? = try await settling(after: delivered) { limit async throws(AutomationError) in
-                try await Task.withDeadline(clock.now.advanced(by: limit), clock: clock) { () async throws(AutomationError) -> [Double] in
+                try await Task.withDeadline(in: limit, clock: clock) { () async throws(AutomationError) -> [Double] in
                     let values = valued ?? session.notices(of: .valueChanged)
                     let first = try await position()
                     return try await first == before ? values.map { _ in await Result(catching: position) }.first { moved in moved[case: \.success] != before }?.get() ?? before : first

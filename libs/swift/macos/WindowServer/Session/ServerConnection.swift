@@ -338,7 +338,7 @@ public final class ServerConnection: Sendable {
         var observed: Set<CGWindowID> = []
         var submitted: Result<Set<CGWindowID>, WindowServerError> = .success([])
         var missionControl: Bool?
-        var subscribers: [UUID: (stop: @Sendable () -> Void, continuation: ResultStream<WindowServerEvent, WindowServerError>.Continuation)] = [:]
+        var subscribers: [UUID: (stop: @Sendable () -> Void, continuation: ThrowingStream<WindowServerEvent, WindowServerError>.Continuation)] = [:]
     }
 
     @TaskLocal private static var activeTransactions: [ObjectIdentifier: ServerTransaction] = [:]
@@ -443,9 +443,9 @@ public final class ServerConnection: Sendable {
     package func flushScheduledWindowNotifications() throws(WindowServerError) { _ = try eventThread.runLoop.run { [self] () throws(WindowServerError) -> Set<CGWindowID> in try submit().get() } }
 
     public func notifications(for kinds: Set<WindowServerNotification>) throws(WindowServerError) -> some AsyncSequence<WindowServerEvent, WindowServerError> & Sendable {
-        try eventThread.runLoop.run { [self] () throws(WindowServerError) -> ResultStream<WindowServerEvent, WindowServerError> in
+        try eventThread.runLoop.run { [self] () throws(WindowServerError) -> ThrowingStream<WindowServerEvent, WindowServerError> in
             _ = try submit().get()
-            let (stream, continuation) = ResultStream<WindowServerEvent, WindowServerError>.makeStream()
+            let (stream, continuation) = ThrowingStream<WindowServerEvent, WindowServerError>.makeStream()
             let id = UUID()
             let stop = try transport.subscribeNotifications(
                 kinds, eventConnection.id, { [weak self] in self?.deliver(to: continuation) { server in .missionControlChanged(active: server.exposeShieldVisible) } },
@@ -486,7 +486,7 @@ public final class ServerConnection: Sendable {
         return outcome
     }
 
-    private func deliver(to continuation: ResultStream<WindowServerEvent, WindowServerError>.Continuation, _ event: @escaping @Sendable (ServerConnection) -> WindowServerEvent) {
+    private func deliver(to continuation: ThrowingStream<WindowServerEvent, WindowServerError>.Continuation, _ event: @escaping @Sendable (ServerConnection) -> WindowServerEvent) {
         eventThread.runLoop.perform { [weak owner = self] in
             switch owner {
             case let server?:

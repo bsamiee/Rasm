@@ -546,8 +546,7 @@ extension ApplicationSession {
         return switch reconciling {
         case false: await run()
         case true:
-            switch await Result(catching: { () async throws(AutomationError) in try await updating.withLock(cancelled: AutomationError.cancelled) { () async throws(AutomationError) in await run() } })
-            {
+            switch await Result(catching: { () async throws(AutomationError) in try await updating.withLock { () async throws(AutomationError) in await run() } }) {
             case .success(let updated): updated
             case .failure: state
             }

@@ -126,7 +126,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
             try register(.unary(reply), id: id)
             defer { state.withLock { state in state.calls[id] = nil } }
             return try await withinDeadline(sending: outgoing) { [decoder] () async throws(JSONRPCError) in
-                let line = try await reply.value(cancelled: JSONRPCError.cancelled)
+                let line = try await reply.value()
                 let answer = try Self.decode(Message<Value, JSONRPCError.ErrorObject>.self, from: line, using: decoder)
                 return switch answer.body {
                 case .result(_, let value, .final): value
@@ -163,7 +163,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
         let (reply, acknowledge) = inbox.next(acknowledging: previous)
         let ack = try acknowledge ? control(.ack, id: id) : nil
         let read = await Result { () async throws(JSONRPCError) -> [Item]? in
-            let frame = try await withinDeadline(sending: ack) { () async throws(JSONRPCError) in try await reply.value(cancelled: JSONRPCError.cancelled) }
+            let frame = try await withinDeadline(sending: ack) { () async throws(JSONRPCError) in try await reply.value() }
             switch frame {
             case .chunk(let line):
                 let message = try Self.decode(Message<[Item], JSONRPCError.ErrorObject>.self, from: line, using: decoder)
@@ -226,8 +226,8 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
 
     public func subscribe<Value: Decodable & Sendable>(
         _ method: Method, to _: Value.Type, bufferingPolicy: AsyncStream<Result<Value, Failure>>.Continuation.BufferingPolicy = .unbounded
-    ) -> ResultStream<Result<Value, Failure>, Failure> {
-        let (values, value) = ResultStream<Result<Value, Failure>, Failure>.makeStream(bufferingPolicy: bufferingPolicy)
+    ) -> ThrowingStream<Result<Value, Failure>, Failure> {
+        let (values, value) = ThrowingStream<Result<Value, Failure>, Failure>.makeStream(bufferingPolicy: bufferingPolicy)
         let id = state.withLock { state in
             defer { state.nextListenerID += 1 }
             return state.nextListenerID
@@ -376,7 +376,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
     }
 
     private func withinDeadline<Value: Sendable>(sending item: Outgoing?, _ receive: @escaping @Sendable () async throws(JSONRPCError) -> Value) async throws(JSONRPCError) -> Value {
-        let received = try await Task.withDeadline(clock.now.advanced(by: timeout), clock: clock) { [self] () async throws(JSONRPCError) in
+        let received = try await Task.withDeadline(in: timeout, clock: clock) { [self] () async throws(JSONRPCError) in
             switch item {
             case let pending?: try await send(pending)
             case nil: ()
@@ -405,7 +405,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
             defer { _ = state.withLock { held in held.writes.removeValue(forKey: id) } }
             try await withTaskCancellationHandler { () async throws(JSONRPCError) in
                 await outgoing.send(item)
-                try await item.receipt.value(cancelled: JSONRPCError.cancelled)
+                try await item.receipt.value()
             } onCancel: {
                 switch item.finish() {
                 case .writing: self.finish(JSONRPCError.cancelled)

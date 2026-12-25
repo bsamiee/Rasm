@@ -14,6 +14,11 @@ public final class Broadcast<Element: Sendable>: Sendable {
             streams[nextID] = stream
             return nextID
         }
+
+        mutating func withdraw(from id: UInt64) -> [UInt64: AsyncStream<Element>.Continuation] {
+            defer { (streams, stop) = (streams.filter { stream in stream.key < id }, nil) }
+            return streams.filter { stream in stream.key >= id }
+        }
     }
 
     private let subscribers = Mutex<Subscribers?>(Subscribers())
@@ -53,12 +58,16 @@ public final class Broadcast<Element: Sendable>: Sendable {
     }
 
     private func run<Failure: Error>(_ start: () throws(Failure) -> @Sendable () -> Void) throws(Failure) {
-        subscribers.withLock { held in held?.stop = {} }
+        let nextID = subscribers.withLock { held in
+            held?.stop = {}
+            return held?.nextID ?? 0
+        }
         do throws(Failure) {
             let stop = try start()
             hold(stop)?()
         } catch {
-            subscribers.withLock { held in held?.stop = nil }
+            let joined = subscribers.withLock { held in held?.withdraw(from: nextID) }
+            joined?.values.forEach { stream in stream.finish() }
             throw error
         }
     }

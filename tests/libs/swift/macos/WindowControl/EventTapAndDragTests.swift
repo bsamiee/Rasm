@@ -31,7 +31,7 @@ private final class TestEventTapState: Sendable {
 
     init() {
         let wakes = Deferred<Void, Never>()
-        let clock = HeldClock { _ in try await wakes.value(cancelled: CancellationError()) }
+        let clock = HeldClock { _ in try await wakes.value() }
         (self.wakes, self.clock, origin) = (wakes, clock, clock.now)
     }
 

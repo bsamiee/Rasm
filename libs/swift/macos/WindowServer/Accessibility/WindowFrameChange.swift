@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Concurrency
 public import CoreGraphics
 public import Desktop
 internal import Encoding

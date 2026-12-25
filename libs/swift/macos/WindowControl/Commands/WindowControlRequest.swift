@@ -110,7 +110,7 @@ extension WindowController {
         let limit = timeout.flatMap { limit in limit > .zero ? limit : nil }
         let reply =
             switch limit {
-            case let limit?: try await Task.withDeadline(clock.now.advanced(by: limit), clock: clock, dispatch)
+            case let limit?: try await Task.withDeadline(in: limit, clock: clock, dispatch)
             case nil: try await dispatch()
             }
         return switch reply {

@@ -1,15 +1,14 @@
 internal import Dispatch
+public import MemberwiseInit
 public import Metal
 public import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct GPU: CaseResource {
-    public struct Need: Sendable {
-        fileprivate let feature: Comment
-        fileprivate let isMet: @Sendable (any MTLDevice) -> Bool
-
-        public init(_ feature: Comment, isMet: @escaping @Sendable (any MTLDevice) -> Bool) { (self.feature, self.isMet) = (feature, isMet) }
+    @MemberwiseInit(.public) public struct Need: Sendable {
+        @Init(.public, label: "_") fileprivate let feature: Comment
+        @Init(.public, escaping: true) fileprivate let isMet: @Sendable (any MTLDevice) -> Bool
     }
 
     private static let commandLimit = DispatchTimeInterval.seconds(10)

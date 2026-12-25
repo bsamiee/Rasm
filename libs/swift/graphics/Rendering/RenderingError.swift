@@ -1,4 +1,5 @@
 public import CasePaths
+public import Concurrency
 public import CoreVideo
 public import Encoding
 public import Foundation
@@ -7,7 +8,7 @@ public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum RenderingError {
+@CasePathable @DomainError public enum RenderingError: CancellableError {
     case metal4Unsupported
     case unavailable(Resource)
     case creationFailed(Resource, NSError)
@@ -105,8 +106,6 @@ extension RenderingError {
     package static func bridging<Value: ~Copyable, Failure: Error>(as reason: (NSError) -> Self, _ body: () async throws(Failure) -> Value) async throws(Self) -> Value {
         do { return try await body() } catch { throw error as? Self ?? reason(error as NSError) }
     }
-
-    package static func checkCancellation() throws(Self) { do { try Task.checkCancellation() } catch { throw .cancelled } }
 
     package static func require(_ valid: Bool, _ requirement: @autoclosure () -> Requirement) throws(Self) {
         switch valid {

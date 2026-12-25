@@ -25,7 +25,7 @@ extension ActionStep.Delivery {
             switch (initial.focused == activation.window, opened && initial.focused == nil) {
             case (true, _), (false, false): initial
             case (false, true):
-                await Task.withDeadline(environment.clock.now.advanced(by: settle), clock: environment.clock) { () async -> (focused: CGWindowID?, main: CGWindowID?, windows: [AXUIElement])? in
+                await Task.withDeadline(in: settle, clock: environment.clock) { () async -> (focused: CGWindowID?, main: CGWindowID?, windows: [AXUIElement])? in
                     await windowChanged.compactMap { _ -> (focused: CGWindowID?, main: CGWindowID?, windows: [AXUIElement])? in
                         let state = read()
                         return state.focused != nil ? state : nil
@@ -50,7 +50,7 @@ extension ActionStep.Delivery {
             } : nil
         switch awaiting {
         case let changes?:
-            _ = await Task.withDeadline(environment.clock.now.advanced(by: settle), clock: environment.clock) { () async -> Bool in
+            _ = await Task.withDeadline(in: settle, clock: environment.clock) { () async -> Bool in
                 await changes.contains { _ in
                     let now = read()
                     return now.focused == activation.window || now.main == activation.window
@@ -85,7 +85,7 @@ extension ActionStep.Delivery {
             switch try await reached(retryFocus) {
             case true: true
             case false:
-                try await Task.withDeadline(environment.clock.now.advanced(by: session.policy.messagingTimeout), clock: environment.clock) { () async throws(AutomationError) -> Bool in
+                try await Task.withDeadline(in: session.policy.messagingTimeout, clock: environment.clock) { () async throws(AutomationError) -> Bool in
                     let wakes = merge(
                         merge(
                             events.compactMap { message -> Result<Bool, AutomationError>? in

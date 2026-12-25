@@ -79,11 +79,11 @@ public struct FileEvent: Equatable, Sendable {
 
     public struct Watcher: AsyncSequence, Sendable {
         public struct AsyncIterator: AsyncIteratorProtocol {
-            fileprivate var deliveries: ResultStream<Stream.Batch, FileError>.AsyncIterator?
+            fileprivate var deliveries: ThrowingStream<Stream.Batch, FileError>.AsyncIterator?
             fileprivate var nextOrdinal: UInt64 = 0
             private var historyIsComplete = true
 
-            fileprivate init(deliveries: ResultStream<Stream.Batch, FileError>.AsyncIterator?) { self.deliveries = deliveries }
+            fileprivate init(deliveries: ThrowingStream<Stream.Batch, FileError>.AsyncIterator?) { self.deliveries = deliveries }
 
             public mutating func next() async throws(FileError) -> Delivery? { try await next(isolation: #isolation) }
 
@@ -101,7 +101,7 @@ public struct FileEvent: Equatable, Sendable {
             }
         }
 
-        fileprivate let deliveries: ResultStream<Stream.Batch, FileError>
+        fileprivate let deliveries: ThrowingStream<Stream.Batch, FileError>
         fileprivate let stream: Stream
 
         public func makeAsyncIterator() -> AsyncIterator { AsyncIterator(deliveries: stream.claimed.exchange(true, ordering: .relaxed) ? nil : deliveries.makeAsyncIterator()) }
@@ -303,7 +303,7 @@ public struct FileEvent: Equatable, Sendable {
             }
         }
 
-        let continuation: ResultStream<Batch, FileError>.Continuation
+        let continuation: ThrowingStream<Batch, FileError>.Continuation
         let queue = DispatchSerialQueue(label: String(reflecting: FileEvent.self))
         nonisolated let claimed = Atomic(false)
         private var watch: Watch?
@@ -311,7 +311,7 @@ public struct FileEvent: Equatable, Sendable {
         private var handle: Handle?
         private var ordinal: UInt64 = 0
 
-        init(continuation: ResultStream<Batch, FileError>.Continuation) { self.continuation = continuation }
+        init(continuation: ThrowingStream<Batch, FileError>.Continuation) { self.continuation = continuation }
 
         nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
@@ -424,7 +424,7 @@ public struct FileEvent: Equatable, Sendable {
     ) -> Watcher { events(.volume(path, mountedAt: volume, excluding: exclusions), since: history, selfEvents: selfEvents, latency: latency, pendingBatches: pendingBatches) }
 
     private static func events(_ target: Stream.Target, since history: History?, selfEvents: SelfEvents, latency: Duration, pendingBatches: Int) -> Watcher {
-        let (deliveries, continuation) = ResultStream<Stream.Batch, FileError>.makeStream(bufferingPolicy: .bufferingNewest(max(1, pendingBatches)))
+        let (deliveries, continuation) = ThrowingStream<Stream.Batch, FileError>.makeStream(bufferingPolicy: .bufferingNewest(max(1, pendingBatches)))
         let stream = Stream(continuation: continuation)
         continuation.onTermination = { _ in stream.enqueue { stream in stream.stop() } }
         stream.enqueue { stream in stream.start(target, since: history, selfEvents: selfEvents, latency: latency) }

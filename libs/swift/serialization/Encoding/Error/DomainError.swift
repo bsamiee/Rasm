@@ -40,6 +40,4 @@ extension ClassifyingError {
     public static func catching<Value: ~Copyable>(_ body: () throws(any Error) -> Value) throws(Self) -> Value { do { return try body() } catch { throw Self(error) } }
 
     public static func catching<Value: ~Copyable>(_ body: () async throws(any Error) -> Value) async throws(Self) -> Value { do { return try await body() } catch { throw Self(error) } }
-
-    public static func checkCancellation() throws(Self) { try catching { try Task.checkCancellation() } }
 }

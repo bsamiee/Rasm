@@ -185,7 +185,7 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         let requested = Set(permissions)
         let ordered = allCases.filter(requested.contains)
         _ = await Result { () async throws(CancellationError) in
-            try await prompting.withLock(cancelled: CancellationError()) { () async throws(CancellationError) in
+            try await prompting.withLock { () async throws(CancellationError) in
                 await (responsible == .success(getpid()) ? ordered : []).async.forEach { permission in
                     _ = await (!Task.isCancelled && permission.status() == .notDetermined ? permission.traits.request : nil)?()
                 }

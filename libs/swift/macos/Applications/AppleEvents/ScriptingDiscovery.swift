@@ -1,4 +1,5 @@
 internal import CasePathsCore
+internal import Concurrency
 internal import Containers
 internal import CoreServices.AE
 internal import CryptoKit

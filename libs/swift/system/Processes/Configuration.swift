@@ -16,7 +16,7 @@ extension Configuration {
         return switch timeout {
         case nil: try await capture()
         case let timeout?:
-            switch try await Task.withDeadline(clock.now.advanced(by: timeout), clock: clock, capture) {
+            switch try await Task.withDeadline(in: timeout, clock: clock, capture) {
             case let captured?: captured
             case nil: throw ProcessError.timedOut(timeout)
             }

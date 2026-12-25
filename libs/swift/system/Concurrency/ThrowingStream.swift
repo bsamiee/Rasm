@@ -2,7 +2,7 @@ private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ResultStream<Element: Sendable, Failure: Error>: AsyncSequence, Sendable {
+public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, Sendable {
     public struct AsyncIterator: AsyncIteratorProtocol, ~Sendable {
         fileprivate var elements: AsyncStream<Element>.Iterator?
         fileprivate let ending: Ending
@@ -52,9 +52,9 @@ public struct ResultStream<Element: Sendable, Failure: Error>: AsyncSequence, Se
 
         public func stream(
             initial: [Element] = [], bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded, source start: (() throws(Failure) -> @Sendable () -> Void)? = nil
-        ) throws(Failure) -> ResultStream {
+        ) throws(Failure) -> ThrowingStream {
             let shared = try start.map { start throws(Failure) in try elements.stream(initial: initial, bufferingPolicy: bufferingPolicy, source: start) }
-            return ResultStream(elements: shared ?? elements.stream(initial: initial, bufferingPolicy: bufferingPolicy), ending: ending)
+            return ThrowingStream(elements: shared ?? elements.stream(initial: initial, bufferingPolicy: bufferingPolicy), ending: ending)
         }
 
         public func yield(_ element: Element) { elements.yield(element) }

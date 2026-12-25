@@ -48,31 +48,40 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
     // --- [WAITING]
 
     public func outcome() async -> Result<Success, Failure>? {
-        let (outcomes, waiter) = AsyncStream<Result<Success, Failure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
-        let id = notify { outcome in waiter.yield(outcome) }
-        defer { state.withLock { held in held.waiters[id] = nil } }
-        var answers = outcomes.makeAsyncIterator()
-        let outcome = await answers.next(isolation: #isolation)
-        return Task.isCancelled ? nil : outcome
+        switch (Task.isCancelled, state.withLock { held in held.outcome }) {
+        case (true, _): nil
+        case (false, let outcome?): outcome
+        case (false, nil): await firstAnswer()
+        }
     }
 
-    public func value(cancelled: Failure) async throws(Failure) -> Success { try await (outcome() ?? .failure(cancelled)).get() }
+    public func value() async throws(Failure) -> Success where Failure: CancellableError { try await (outcome() ?? .failure(.cancelled)).get() }
 
-    public func value<Cancelled: Error>(cancelled: Cancelled) async throws(Cancelled) -> Success where Failure == Never {
+    public func value() async throws(CancellationError) -> Success where Failure == Never {
         switch await outcome() {
         case .success(let value)?: value
-        case nil: throw cancelled
+        case nil: throw .cancelled
         }
     }
 
     @available(*, noasync, message: "Await outcome() from asynchronous code") public func wait() -> Result<Success, Failure> {
-        let resolved = DispatchSemaphore(value: 0)
-        notify { _ in resolved.signal() }
-        resolved.wait()
-        return switch state.withLock({ held in held.outcome }) {
-        case let outcome?: outcome
-        case nil: wait()
+        switch state.withLock({ held in held.outcome }) {
+        case let outcome?: return outcome
+        case nil:
+            let resolved = DispatchSemaphore(value: 0)
+            notify { _ in resolved.signal() }
+            resolved.wait()
+            return wait()
         }
+    }
+
+    private func firstAnswer() async -> Result<Success, Failure>? {
+        let (answers, answer) = AsyncStream<Result<Success, Failure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let id = notify { outcome in answer.yield(outcome) }
+        defer { state.withLock { held in held.waiters[id] = nil } }
+        var received = answers.makeAsyncIterator()
+        let outcome = await received.next(isolation: #isolation)
+        return Task.isCancelled ? nil : outcome
     }
 
     @discardableResult private func notify(_ waiter: @escaping @Sendable (Result<Success, Failure>) -> Void) -> UInt64 {

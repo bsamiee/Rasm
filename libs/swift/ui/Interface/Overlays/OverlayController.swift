@@ -123,9 +123,9 @@ public enum OverlayControllerEvent: Equatable, Sendable {
         controller?.cancel(id: id)
     }
 
-    public func waitUntilPresented() async throws(CancellationError) -> OverlayPresentation<Output> { try await presentation.value(cancelled: CancellationError()) }
+    public func waitUntilPresented() async throws(CancellationError) -> OverlayPresentation<Output> { try await presentation.value() }
 
-    public func waitUntilFinished() async throws(CancellationError) -> OverlayOutcome<Output> { try await finish.value(cancelled: CancellationError()) }
+    public func waitUntilFinished() async throws(CancellationError) -> OverlayOutcome<Output> { try await finish.value() }
 }
 
 public struct SurfaceLease: ~Copyable, Sendable {

@@ -1,5 +1,6 @@
 public import CasePaths
 public import Color
+public import Concurrency
 public import Encoding
 public import Files
 public import Foundation
@@ -7,7 +8,7 @@ internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum InterfaceError: AggregateError {
+@CasePathable @DomainError public enum InterfaceError: AggregateError, CancellableError {
     case unsupportedVersion(Int)
     case invalidName(UUID)
     case invalidColor(UUID)
@@ -65,8 +66,6 @@ extension InterfaceError {
     static func decoded<Value: Decodable>(_ type: Value.Type, from data: Data, at file: URL) throws(Self) -> Value {
         try catching(JSONDecoder().decode(type, from: data)) { failure in .decoding(file, failure) }
     }
-
-    static func checkCancellation() throws(Self) { do { try Task.checkCancellation() } catch { throw .cancelled } }
 
     static func system(_ code: Errno, at file: URL) -> Self { .file(file, .system(code, at: file.filePath)) }
 }

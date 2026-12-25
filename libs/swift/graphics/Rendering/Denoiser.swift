@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import Darwin
 internal import Denoising
 internal import Dispatch

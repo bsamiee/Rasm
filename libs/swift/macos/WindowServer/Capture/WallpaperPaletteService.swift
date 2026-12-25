@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 public import Desktop

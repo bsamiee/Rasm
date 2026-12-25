@@ -1,5 +1,6 @@
 public import AppKit
 public import CasePaths
+public import Concurrency
 public import Encoding
 public import Files
 public import Foundation
@@ -10,7 +11,7 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum HostingError: AggregateError, ClassifyingError {
+@CasePathable @DomainError public enum HostingError: AggregateError, CancellableError, ClassifyingError {
     case timedOut(Duration)
     case cancelled
     case decoding(DecodingError)

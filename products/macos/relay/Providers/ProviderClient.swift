@@ -1,6 +1,7 @@
 internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Concurrency
 internal import Encoding
 internal import Files
 internal import Foundation

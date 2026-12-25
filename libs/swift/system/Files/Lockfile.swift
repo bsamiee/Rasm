@@ -72,7 +72,7 @@ public struct Lockfile: Sendable {
         case nil: ()
         case (let held, let events)?:
             let remaining = Duration(held.st_mtim) + policy.stale - .seconds(now.timeIntervalSince1970)
-            _ = await Task.withDeadline(min(ends, clock.now.advanced(by: remaining)), clock: clock) { [path] in
+            _ = await Task.withDeadline(in: min(remaining, clock.now.duration(to: ends)), clock: clock) { [path] in
                 await events.first { event in event != 0 || Result { () throws(Errno) in try path.stat(followTargetSymlink: false).identity } != .success(held.identity) }
             }
         }

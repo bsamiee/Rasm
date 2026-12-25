@@ -1,6 +1,7 @@
 internal import ApplicationServices.HIServices
 public import Applications
 public import CasePaths
+public import Concurrency
 internal import CoreGraphics
 public import Desktop
 public import Encoding
@@ -26,7 +27,7 @@ public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Send
     public var description: String { title ?? kind.rawValue }
 }
 
-@CasePathable @DomainError public enum AutomationError: AggregateError, ClassifyingError {
+@CasePathable @DomainError public enum AutomationError: AggregateError, CancellableError, ClassifyingError {
     case privacy(PrivacyError)
     case alreadyRunning
     case outsideClaim

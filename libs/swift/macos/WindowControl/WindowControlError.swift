@@ -1,5 +1,6 @@
 public import Applications
 public import CasePaths
+public import Concurrency
 public import Desktop
 public import Encoding
 public import Foundation
@@ -54,7 +55,7 @@ public enum QueryParameter: String, CaseIterable, Codable, Hashable, Sendable {
     case width
 }
 
-@CasePathable @DomainError public enum WindowControlError: AggregateError, ClassifyingError {
+@CasePathable @DomainError public enum WindowControlError: AggregateError, CancellableError, ClassifyingError {
     case windowServer(WindowServerError)
     case desktop(DesktopError)
     case application(ApplicationError)

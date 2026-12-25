@@ -1,3 +1,4 @@
+public import MemberwiseInit
 public import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -8,10 +9,8 @@ public protocol CaseResource: Sendable {
     static func provide(_ request: Request, to body: @Sendable (Self) async throws -> Void) async throws
 }
 
-public struct Scoped<Resource: CaseResource>: TestTrait, SuiteTrait, TestScoping {
-    private let request: Resource.Request
-
-    public init(_ request: Resource.Request) { self.request = request }
+@MemberwiseInit(.public) public struct Scoped<Resource: CaseResource>: TestTrait, SuiteTrait, TestScoping {
+    @Init(.public, label: "_") private let request: Resource.Request
 
     public var isRecursive: Bool { true }
 

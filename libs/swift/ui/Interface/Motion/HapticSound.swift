@@ -1,5 +1,6 @@
 private import AVFAudio
 public import AppKit
+internal import Concurrency
 internal import Containers
 internal import Encoding
 public import Foundation

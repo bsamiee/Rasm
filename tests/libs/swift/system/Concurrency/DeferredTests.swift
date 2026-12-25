@@ -5,7 +5,11 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-struct Refusal: Error, Equatable { let field: String }
+struct Refusal: CancellableError, Equatable {
+    static let cancelled = Self(field: "cancelled")
+
+    let field: String
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -22,10 +26,10 @@ struct Refusal: Error, Equatable { let field: String }
 
     @Test func cancellingOneWaiterLeavesTheOthersWaiting() async throws {
         let deferred = Deferred<Int, Refusal>()
-        let cancelled = Task.immediate { await Result { () async throws(Refusal) in try await deferred.value(cancelled: Refusal(field: "cancelled")) } }
+        let cancelled = Task.immediate { await Result { () async throws(Refusal) in try await deferred.value() } }
         let waiting = Task.immediate { await deferred.outcome() }
         cancelled.cancel()
-        #expect(await cancelled.value == .failure(Refusal(field: "cancelled")))
+        #expect(await cancelled.value == .failure(.cancelled))
         #expect(!deferred.isResolved)
         deferred.resolve(7)
         #expect(await waiting.value == .success(7))

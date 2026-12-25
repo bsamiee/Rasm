@@ -50,7 +50,7 @@ private func endless(_ value: Int, ended: Deferred<Int, Never>) -> @Sendable () 
     @Test func expiresAtTheDeadlineAndCancelsTheWork() async throws {
         let clock = TestClock()
         let ended = Deferred<Int, Never>()
-        let bounded = Task.immediate { try await Task.withDeadline(clock.now.advanced(by: .seconds(5)), clock: clock, endless(1, ended: ended)) }
+        let bounded = Task.immediate { try await Task.withDeadline(in: .seconds(5), clock: clock, endless(1, ended: ended)) }
         await clock.advance(by: .seconds(4))
         #expect(!ended.isResolved)
         await clock.advance(by: .seconds(1))
@@ -60,18 +60,18 @@ private func endless(_ value: Int, ended: Deferred<Int, Never>) -> @Sendable () 
     }
 
     @Test(arguments: [(Duration.seconds(4), 1), (.seconds(5), nil)] as [(Duration, Int?)]) func answersWithWorkFinishedBeforeTheDeadline(spent: Duration, expected: Int?) async {
-        let clock = HeldClock { _ in _ = await AsyncStream<Void>.makeStream().stream.first { _ in true } }
-        let value = await Task.withDeadline(clock.now.advanced(by: .seconds(5)), clock: clock) {
+        let clock = HeldClock { _ in try await Deferred<Void, Never>().value() }
+        let value = await Task.withDeadline(in: .seconds(5), clock: clock) {
             clock.advance(by: spent)
             return 1
         }
         #expect(value == expected)
     }
 
-    @Test(arguments: [Duration.zero, .seconds(-1)]) func startsNoWorkAtAReachedDeadline(remaining: Duration) async {
+    @Test(arguments: [Duration.zero, .seconds(-1)]) func startsNoWorkWithoutTimeForIt(remaining: Duration) async {
         let clock = TestClock()
         let starts = Atomic(0)
-        let value: Void? = await Task.withDeadline(clock.now.advanced(by: remaining), clock: clock) { starts.add(1, ordering: .relaxed) }
+        let value: Void? = await Task.withDeadline(in: remaining, clock: clock) { starts.add(1, ordering: .relaxed) }
         #expect(value == nil)
         #expect(starts.load(ordering: .relaxed) == 0)
     }

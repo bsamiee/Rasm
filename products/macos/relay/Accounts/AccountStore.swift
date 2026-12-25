@@ -235,7 +235,7 @@ internal import os
             _ = await Provider.allCases.concurrentMap { provider in await self.client(for: provider).shutdown() }
             ended.resolve()
         }
-        switch await Task.withDeadline(.now.advanced(by: .seconds(5)), { await ended.outcome() }) {
+        switch await Task.withDeadline(in: .seconds(5), { await ended.outcome() }) {
         case .some(.some): break
         case .some(nil), nil: logger.error("account work stop exceeded deadline", error: Errno.timedOut)
         }
@@ -251,7 +251,7 @@ internal import os
         case .starting, .ready: break
         }
         do throws(CancellationError) {
-            return try await turns.withLock(for: provider, cancelled: CancellationError()) { () async throws(CancellationError) in
+            return try await turns.withLock(for: provider) { () async throws(CancellationError) in
                 switch lifecycle {
                 case .starting, .ready: Optional(await work(ProviderTurn(provider: provider, client: client(for: provider))))
                 case .stopping: nil
@@ -726,7 +726,7 @@ internal import os
         defer { refreshWake = nil }
         let woke: Bool? =
             switch refreshDelay {
-            case let delay?: await Task.withDeadline(.now.advanced(by: delay)) { await wakes.contains { _ in true } }
+            case let delay?: await Task.withDeadline(in: delay) { await wakes.contains { _ in true } }
             case nil: await wakes.contains { @Sendable _ in true }
             }
         return Task.isCancelled ? nil : woke == nil ? .due : .rescheduled
@@ -804,7 +804,7 @@ internal import os
         case .available:
             return await withTaskCancellationShield {
                 do throws(AccountError) {
-                    try await writes.withLock(for: file, cancelled: AccountError.cancelled) { () async throws(AccountError) in
+                    try await writes.withLock(for: file) { () async throws(AccountError) in
                         let snapshot = account.map(inserting) ?? accounts
                         let records = try AccountError.catching { try encoder.encode(Records(records: snapshot, directory: recordedDirectory)) }
                         switch savedRecords {

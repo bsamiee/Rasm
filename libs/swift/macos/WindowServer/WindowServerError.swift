@@ -1,6 +1,7 @@
 internal import AppKit
 public import ApplicationServices.HIServices
 public import CasePaths
+public import Concurrency
 public import Desktop
 public import Encoding
 public import Foundation
@@ -45,7 +46,7 @@ public enum AccessibilityCall: Sendable {
     }
 }
 
-@CasePathable @DomainError public enum WindowServerError: AggregateError, ClassifyingError {
+@CasePathable @DomainError public enum WindowServerError: AggregateError, CancellableError, ClassifyingError {
     case privacy(PrivacyError)
     case accessibility(AccessibilityStatus)
     case windowServer(GraphicsStatus)

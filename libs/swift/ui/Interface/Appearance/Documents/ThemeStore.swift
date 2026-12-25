@@ -101,7 +101,7 @@ public actor ThemeStore {
     private let moveToTrash: @Sendable (URL) throws(FileError) -> Void
     private let identity = UUID()
     private let fileExecutor = DispatchSerialQueue(label: String(reflecting: ThemeStore.self))
-    private var broadcast = ResultStream<Catalog, InterfaceError>.Broadcast()
+    private var broadcast = ThrowingStream<Catalog, InterfaceError>.Broadcast()
     private var indexedFiles: TreeDictionary<URL, IndexedFile> = [:]
     private var catalog = Catalog(resolutions: [:], issues: [], entries: [:], fileCounts: [:])
 
@@ -223,7 +223,7 @@ public actor ThemeStore {
 
     // --- [OBSERVATION]
 
-    public func updates() throws(InterfaceError) -> ResultStream<Catalog, InterfaceError> {
+    public func updates() throws(InterfaceError) -> ThrowingStream<Catalog, InterfaceError> {
         try broadcast.stream(initial: [read()], bufferingPolicy: .bufferingNewest(2)) { () throws(InterfaceError) in try startWatcher() }
     }
 

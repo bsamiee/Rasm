@@ -1,4 +1,5 @@
 public import CasePaths
+public import Concurrency
 internal import CoreServices.AE
 public import Encoding
 public import Files
@@ -12,7 +13,7 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum ApplicationError: AggregateError, ClassifyingError {
+@CasePathable @DomainError public enum ApplicationError: AggregateError, CancellableError, ClassifyingError {
     case absent
     case alreadyRunning
     case notRunning

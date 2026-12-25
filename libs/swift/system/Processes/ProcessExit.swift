@@ -61,7 +61,7 @@ extension ProcessInstance {
                 source.setEventHandler { exit.resolve(with: Result { () throws(Errno) in try ProcessExit.readEvent(from: queue) ?? .unobserved(nil) }) }
                 source.activate()
                 defer { source.cancel() }
-                return try await exit.value(cancelled: .canceled)
+                return try await (exit.outcome() ?? .failure(.canceled)).get()
             }
         } catch where error == .noSuchProcess { return .unobserved(try terminationStatus()) }
     }

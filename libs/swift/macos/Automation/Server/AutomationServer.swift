@@ -132,10 +132,9 @@ extension AutomationRequest {
                 await session.watch(mode)
                 return try process.read(exited: absent) { () throws(AutomationError) in snapshot }
             }
-            return try await .value(
-                watching.withLock(for: process, cancelled: AutomationError.cancelled) { () async throws(AutomationError) in try await withTaskCancellationShield(operation: snapshot) })
+            return try await .value(watching.withLock(for: process) { () async throws(AutomationError) in try await withTaskCancellationShield(operation: snapshot) })
         case .release(let process):
-            try await watching.withLock(for: process, cancelled: AutomationError.cancelled) { () async throws(AutomationError) in await withTaskCancellationShield { await sessions.release(process) } }
+            try await watching.withLock(for: process) { () async throws(AutomationError) in await withTaskCancellationShield { await sessions.release(process) } }
             return .value(nil)
         case .interface(let process, let scope, let known): return try await .value(sessions.resolve(process, matching: matching).interface(scope, known: known))
         case .query(let process, let query): return try await .value(sessions.resolve(process, matching: matching).query(query))

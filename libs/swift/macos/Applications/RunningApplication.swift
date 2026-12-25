@@ -115,7 +115,7 @@ extension RunningApplication {
         case true: ()
         case false: throw .refused
         }
-        let terminated = await Task.withDeadline(SuspendingClock.now.advanced(by: limit)) { await wait(for: \.isTerminated, equals: true) }
+        let terminated = await Task.withDeadline(in: limit) { await wait(for: \.isTerminated, equals: true) }
         try ApplicationError.checkCancellation()
         switch terminated {
         case true?: ()
@@ -153,8 +153,7 @@ extension RunningApplication {
         switch front {
         case let previous? where !previous.isTerminated && !activated:
             await withTaskCancellationShield {
-                _ = await reopened.concurrentMap { application in await Task.withDeadline(SuspendingClock.now.advanced(by: limit)) { await application.wait(for: \.isFinishedLaunching, equals: true) }
-                }
+                _ = await reopened.concurrentMap { application in await Task.withDeadline(in: limit) { await application.wait(for: \.isFinishedLaunching, equals: true) } }
                 let current = NSWorkspace.shared.frontmostApplication
                 _ = !previous.isTerminated && current.map { foreground in reopened.contains { $0.application == foreground } } == true ? previous.activate() : nil
             }

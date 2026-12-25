@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import Color
+internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins

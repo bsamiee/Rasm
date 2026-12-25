@@ -1,3 +1,4 @@
+internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import Darwin

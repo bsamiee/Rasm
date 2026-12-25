@@ -26,7 +26,7 @@ public struct FocusVerification: Hashable, Sendable {
             let deadline = clock.now.advanced(by: timeout)
             let remaining: @Sendable () -> Duration = { clock.now.duration(to: deadline) }
             settled =
-                try await Task.withDeadline(deadline, clock: clock) { [interval] () async throws(WindowServerError) -> Bool in
+                try await Task.withDeadline(in: timeout, clock: clock) { [interval] () async throws(WindowServerError) -> Bool in
                     try await confirmed(remaining)
                         ? remaining() > .zero
                         : try await AsyncTimerSequence(interval: interval, clock: clock).map { _ in

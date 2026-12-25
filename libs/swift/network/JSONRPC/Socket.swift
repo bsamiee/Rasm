@@ -174,10 +174,10 @@ enum Socket {
 
     private static func accepting(
         on listener: Descriptor, allowedUser: UserID, backlog: Int32, onDrop: @escaping @Sendable (JSONRPCError) -> Void
-    ) -> (ResultStream<Descriptor, Errno>, any DispatchSourceRead, Deferred<Void, Never>) {
+    ) -> (ThrowingStream<Descriptor, Errno>, any DispatchSourceRead, Deferred<Void, Never>) {
         let queue = DispatchQueue(label: String(reflecting: Self.self))
         let source = DispatchSource.makeReadSource(fileDescriptor: listener.descriptor.rawValue, queue: queue)
-        let (clients, continuation) = ResultStream<Descriptor, Errno>.makeStream(bufferingPolicy: .bufferingOldest(Int(backlog)))
+        let (clients, continuation) = ThrowingStream<Descriptor, Errno>.makeStream(bufferingPolicy: .bufferingOldest(Int(backlog)))
         let closed = Deferred<Void, Never>()
         source.setCancelHandler { [listener] in _ = withExtendedLifetime(listener) { closed.resolve() } }
         source.setEventHandler {

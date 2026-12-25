@@ -103,8 +103,7 @@ extension ApplicationSession {
         case (nil, .source): throw .invalidValue(.text(InputRoute.Kind.source.rawValue))
         case (nil, _): ()
         }
-        let cancelled = AutomationError.cancelled
-        return try await acting.withLock(cancelled: cancelled) { [self] () async throws(AutomationError) -> PerformedAction in
+        return try await acting.withLock { [self] () async throws(AutomationError) -> PerformedAction in
             try await requireOpen()
             let observations = policy.observations
             let readsPasteboard = !observations.isDisjoint(with: [.pasteboard, .pasteboardText])

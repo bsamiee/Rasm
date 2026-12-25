@@ -3,7 +3,7 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func read(_ stream: ResultStream<Int, Refusal>) async -> (elements: [Int], failure: Refusal?) {
+private func read(_ stream: ThrowingStream<Int, Refusal>) async -> (elements: [Int], failure: Refusal?) {
     var elements: [Int] = []
     do throws(Refusal) { try await stream.forEach { element throws(Refusal) in elements.append(element) } } catch { return (elements, error) }
     return (elements, nil)
@@ -11,9 +11,9 @@ private func read(_ stream: ResultStream<Int, Refusal>) async -> (elements: [Int
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.timeLimit(.minutes(1))) struct ResultStreamTests {
+@Suite(.timeLimit(.minutes(1))) struct ThrowingStreamTests {
     @Test func deliversWhatItHoldsAheadOfTheFirstEnding() async {
-        let (stream, continuation) = ResultStream<Int, Refusal>.makeStream(bufferingPolicy: .bufferingNewest(2))
+        let (stream, continuation) = ThrowingStream<Int, Refusal>.makeStream(bufferingPolicy: .bufferingNewest(2))
         [1, 2, 3].forEach { element in continuation.yield(element) }
         continuation.finish(throwing: Refusal(field: "first"))
         continuation.finish(throwing: Refusal(field: "second"))
@@ -25,7 +25,7 @@ private func read(_ stream: ResultStream<Int, Refusal>) async -> (elements: [Int
 
     @Test func endsWithTheFailureOfItsProducer() async {
         let received = await read(
-            ResultStream { continuation async throws(Refusal) in
+            ThrowingStream { continuation async throws(Refusal) in
                 continuation.yield(1)
                 throw Refusal(field: "producer")
             })
@@ -35,12 +35,12 @@ private func read(_ stream: ResultStream<Int, Refusal>) async -> (elements: [Int
 
     @Test func releasingTheStreamCancelsItsProducer() async {
         let cancelled = Deferred<Void, Never>()
-        let produce: @Sendable (ResultStream<Int, Never>.Continuation) async -> Void = { continuation in
+        let produce: @Sendable (ThrowingStream<Int, Never>.Continuation) async -> Void = { continuation in
             continuation.yield(1)
             _ = await Deferred<Void, Never>().outcome()
             cancelled.resolve()
         }
-        #expect(await ResultStream(produce).first { _ in true } == 1)
+        #expect(await ThrowingStream(produce).first { _ in true } == 1)
         #expect(await cancelled.outcome() != nil)
     }
 }

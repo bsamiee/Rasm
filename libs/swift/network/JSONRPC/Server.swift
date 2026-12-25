@@ -316,7 +316,7 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
                     let data = try Result { () throws(JSONRPCError) in try self.encodeResult(id, chunk, delivery: .chunk) }.mapError { failure in Cause(.die(defect: EncodedError(failure))) }.get()
                     let acknowledgement = Deferred<Void, Never>()
                     await self.output.send(.chunk(data, id: id, owner: owner, acknowledgement: acknowledgement))
-                    try await acknowledgement.value(cancelled: CancellationError())
+                    try await acknowledgement.value()
                 }
             }
             await complete(id) { () throws(JSONRPCError) in

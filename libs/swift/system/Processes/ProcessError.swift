@@ -1,4 +1,5 @@
 public import CasePaths
+public import Concurrency
 public import Darwin
 public import Encoding
 public import Foundation
@@ -16,7 +17,7 @@ public import System
     public var name: String { unsafe mach_error_string(code).map { message in unsafe String(cString: message) } ?? String(code) }
 }
 
-@CasePathable @DomainError public enum ProcessError: ClassifyingError {
+@CasePathable @DomainError public enum ProcessError: CancellableError, ClassifyingError {
     case subprocess(SubprocessError)
     case coding(CodingError)
     case exit(Executable, TerminationStatus, standardError: String)

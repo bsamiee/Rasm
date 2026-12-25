@@ -159,7 +159,7 @@ extension SystemSleep {
     }
 
     public static func powerChanges(acknowledgment: Acknowledgment = .automatic) -> some AsyncSequence<Result<PowerChange, HostError>, HostError> & Sendable {
-        let (changes, continuation) = ResultStream<Result<PowerChange, HostError>, HostError>.makeStream()
+        let (changes, continuation) = ThrowingStream<Result<PowerChange, HostError>, HostError>.makeStream()
         let receiver = Receiver(changes: continuation, acknowledgment: acknowledgment)
         continuation.onTermination = { _ in receiver.enqueue { receiver in receiver.registration = nil } }
         receiver.enqueue { receiver in receiver.start() }
@@ -244,7 +244,7 @@ extension SystemSleep {
 @safe private actor Receiver {
     @safe struct Registration: ~Copyable {
         let rootDomain: RootDomain
-        let changes: ResultStream<Result<SystemSleep.PowerChange, HostError>, HostError>.Continuation
+        let changes: ThrowingStream<Result<SystemSleep.PowerChange, HostError>, HostError>.Continuation
         let port: IONotificationPortRef
         let notifier: io_object_t
 
@@ -301,12 +301,12 @@ extension SystemSleep {
         }
     }
 
-    private let changes: ResultStream<Result<SystemSleep.PowerChange, HostError>, HostError>.Continuation
+    private let changes: ThrowingStream<Result<SystemSleep.PowerChange, HostError>, HostError>.Continuation
     private let acknowledgment: SystemSleep.Acknowledgment
     private let queue = DispatchSerialQueue(label: String(reflecting: SystemSleep.PowerChange.self))
     var registration: Registration?
 
-    init(changes: ResultStream<Result<SystemSleep.PowerChange, HostError>, HostError>.Continuation, acknowledgment: SystemSleep.Acknowledgment) {
+    init(changes: ThrowingStream<Result<SystemSleep.PowerChange, HostError>, HostError>.Continuation, acknowledgment: SystemSleep.Acknowledgment) {
         self.changes = changes
         self.acknowledgment = acknowledgment
     }

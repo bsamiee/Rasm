@@ -117,7 +117,7 @@ public enum WriteLane: Comparable, Sendable {
                 group.addTask { [self] in
                     let suspends = policy.suspendsEnhancedUserInterface ? !(await isAssistiveTechnologyActive()) : false
                     let written = await Result { () async throws(WindowServerError) -> FrameWriteReport in
-                        try await Self.locks.withLock(for: pid, cancelled: WindowServerError.cancelled) { () async throws(WindowServerError) -> FrameWriteReport in
+                        try await Self.locks.withLock(for: pid) { () async throws(WindowServerError) -> FrameWriteReport in
                             let animated = moving(batch)
                             let suspended = animated.isEmpty || !suspends ? nil : try await accessor.perform(pid: pid) { [self] () throws(WindowServerError) in try suspend(pid) }
                             await step(animated, from: frames, motion: motion, clock: clock) { requests in

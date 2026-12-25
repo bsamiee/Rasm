@@ -266,7 +266,7 @@ actor ClaudeClient: ProviderClient {
     // --- [USAGE]
 
     func usage(of account: Account, in store: LoginStore) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
-        { () async throws(AccountError) in try await self.children.withLock(cancelled: AccountError.cancelled) { () async throws(AccountError) in try await self.readUsage(of: account, in: store) } }
+        { () async throws(AccountError) in try await self.children.withLock { () async throws(AccountError) in try await self.readUsage(of: account, in: store) } }
     }
 
     private func readUsage(of account: Account, in store: LoginStore) async throws(AccountError) -> (AccountIdentity, AccountUsage) {
@@ -286,9 +286,7 @@ actor ClaudeClient: ProviderClient {
     }
 
     private func identify(_ stores: [LoginStore]) async throws(AccountError) {
-        try await children.withLock(cancelled: AccountError.cancelled) { () async throws(AccountError) in
-            try await stores.async.forEach { store async throws(AccountError) in _ = try await identified(store) }
-        }
+        try await children.withLock { () async throws(AccountError) in try await stores.async.forEach { store async throws(AccountError) in _ = try await identified(store) } }
     }
 
     private func identified(_ store: LoginStore) async throws(AccountError) -> StoredLogin<ClaudeCredential> {

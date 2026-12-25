@@ -1,11 +1,12 @@
 public import CasePaths
+public import Concurrency
 public import Encoding
 public import Foundation
 public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum FileError: AggregateError, ClassifyingError {
+@CasePathable @DomainError public enum FileError: AggregateError, CancellableError, ClassifyingError {
     case watchFailed([FilePath])
     case exclusionFailed([FilePath])
     case invalidPath(URL)

@@ -169,7 +169,7 @@ extension SessionRegistry {
         let launching = Task {
             let replies: [LaunchEvent] =
                 switch (expires, expired) {
-                case (let end?, let failure?): await Task.withDeadline(end, clock: clock, work) ?? [.failed(failure: failure)]
+                case (let end?, let failure?): await Task.withDeadline(in: clock.now.duration(to: end), clock: clock, work) ?? [.failed(failure: failure)]
                 case (_, _): await work()
                 }
             finish(replies)

@@ -216,12 +216,12 @@ extension FileDescriptor {
         }
     }
 
-    public func chunks(ofSize chunkSize: Int = 64 << 10, queue: DispatchQueue = .global()) -> ResultStream<Data, Errno> {
+    public func chunks(ofSize chunkSize: Int = 64 << 10, queue: DispatchQueue = .global()) -> ThrowingStream<Data, Errno> {
         do throws(Errno) {
             let descriptor = try fileCall(retryingInterrupts: true) { fcntl(rawValue, F_DUPFD_CLOEXEC, 0) }
             let reader = ChunkReader(descriptor: descriptor, chunkSize: max(1, chunkSize), queue: queue)
-            return ResultStream(unfolding: reader.next, onCancel: reader.stop)
-        } catch { return ResultStream(unfolding: { () throws(Errno) in throw error }) }
+            return ThrowingStream(unfolding: reader.next, onCancel: reader.stop)
+        } catch { return ThrowingStream(unfolding: { () throws(Errno) in throw error }) }
     }
 
     public func clone(to destination: FilePath, relativeTo directory: FileDescriptor = .workingDirectory, options: CloneOptions = []) throws(Errno) {

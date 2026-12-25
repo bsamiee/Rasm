@@ -110,6 +110,22 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
         withExtendedLifetime((listener, stream)) {}
     }
 
+    @Test func aFailedStartEndsTheStreamsThatJoinedIt() async {
+        let broadcast = Broadcast<Int>()
+        let earlier = broadcast.stream()
+        let joined = Mutex<[AsyncStream<Int>]>([])
+        #expect(throws: Refusal(field: "start")) {
+            try broadcast.stream { () throws(Refusal) in
+                joined.withLock { streams in streams.append(broadcast.stream()) }
+                throw Refusal(field: "start")
+            }
+        }
+        broadcast.yield(1)
+        #expect(await elements(of: joined.withLock { streams in streams[0] }) == [])
+        broadcast.finish()
+        #expect(await elements(of: earlier) == [1])
+    }
+
     @Test func aBroadcastFinishedDuringItsStartStopsThatSource() async {
         let broadcast = Broadcast<Int>()
         let stops = Atomic(0)

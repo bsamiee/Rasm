@@ -445,7 +445,6 @@ extension SCStream {
         let activity = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: label)
         defer { ProcessInfo.processInfo.endActivity(activity) }
         let expired = AutomationError.unanswered
-        let cancelled = AutomationError.cancelled
         let attached = Result { () throws(AutomationError) in
             try AutomationError.checkCancellation()
             try AutomationError.catching { try addStreamOutput(output, type: .screen, sampleHandlerQueue: DispatchQueue(label: label, qos: .userInteractive)) }
@@ -459,7 +458,7 @@ extension SCStream {
         let ran = await Result { () async throws(AutomationError) -> Value? in
             try started.get()
             try AutomationError.checkCancellation()
-            let opening = try await Task.withDeadline(SuspendingClock.now.advanced(by: bound)) { () async throws(AutomationError) -> RecordedFrame? in
+            let opening = try await Task.withDeadline(in: bound) { () async throws(AutomationError) -> RecordedFrame? in
                 switch await output.arrivals.compactMap(\.sample).first(where: { _ in true }) {
                 case let sample?: try RecordedFrame(sample)
                 case nil: nil
@@ -468,7 +467,7 @@ extension SCStream {
             return switch opening {
             case let opening??: try await body(opening)
             case .some(nil) where output.failure != nil: nil
-            case .some(nil): throw cancelled
+            case .some(nil): throw .cancelled
             case nil: throw expired
             }
         }
@@ -508,7 +507,7 @@ extension SCStream {
                 recorded != nil && began
                 ? await { () async -> AutomationError? in
                     switch await Result(catching: { () async throws(AutomationError) in
-                        let done = await Task.withDeadline(SuspendingClock.now.advanced(by: bound)) { await output.recordingDone.stream.first { _ in true } ?? .failure(cancelled) }
+                        let done = await Task.withDeadline(in: bound) { await output.recordingDone.stream.first { _ in true } ?? .failure(.cancelled) }
                         try (done ?? .failure(expired)).get()
                     }) {
                     case .success: nil
@@ -532,7 +531,7 @@ extension SCStream {
         return switch (ran, AutomationError(distinct)) {
         case (_, let failure?): throw failure
         case (.success(let value?), nil): value
-        case (.success(nil), nil), (.failure, nil): throw cancelled
+        case (.success(nil), nil), (.failure, nil): throw .cancelled
         }
     }
 }

@@ -179,7 +179,7 @@ actor CodexClient: ProviderClient {
         let home = locations.codexHome(id)
         let connection = try await connection(for: home)
         defer { await withTaskCancellationShield { await stopServer(home) } }
-        let signedIn: Void? = try await Task.withDeadline(.now.advanced(by: Self.signInLimit)) { () async throws(AccountError) in
+        let signedIn: Void? = try await Task.withDeadline(in: Self.signInLimit) { () async throws(AccountError) in
             let completions = connection.subscribe(.accountLoginCompleted, to: CodexProtocol.LoginCompleted.self)
             let started = try await connection.request(.accountLoginStart, params: CodexProtocol.LoginStartParams(), returning: CodexProtocol.LoginStarted.self)
             do throws(AccountError) {
