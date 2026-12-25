@@ -14,7 +14,7 @@ import { registerToolkit } from '#/toolkit';
 
 type Transport = Pick<Parameters<typeof McpServer.layerStdio>[0], 'extensions' | 'cacheHints'> & { readonly protocols?: Array.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter> | undefined };
 type Settings = Parameters<typeof openRegistry>[0];
-type Options<A, E, R, ES, RS> = Omit<Settings, 'title' | 'retention' | 'notices' | 'answerWithin'> & { readonly [Limit in 'retention' | 'notices' | 'answerWithin']?: Settings[Limit] | undefined } & {
+type Options<A, E, R, ES, RS> = Omit<Settings, 'title' | 'retention' | 'notices' | 'answerWithin' | 'reportWithin'> & { readonly [Limit in 'retention' | 'notices' | 'answerWithin' | 'reportWithin']?: Settings[Limit] | undefined } & {
     readonly registrations: Layer.Layer<A, E, R>;
     readonly store?: Layer.Layer<KeyValueStore.KeyValueStore, ES, RS> | undefined;
 };
@@ -37,13 +37,13 @@ class Server extends Context.Service<Server, Effect.Success<ReturnType<typeof op
         ),
     );
 
-    static readonly defaults = { retention: Duration.hours(1), notices: 256, answerWithin: Duration.seconds(50) } as const;
+    static readonly defaults = { retention: Duration.hours(1), notices: 256, ...Struct.Record(['answerWithin', 'reportWithin'], Duration.seconds(50)) } as const;
 
     // --- [TRANSPORTS]
 
-    static readonly layer = <A, E, R, ES = never, RS = never>({ registrations, store = KeyValueStore.layerMemory, retention = Server.defaults.retention, notices = Server.defaults.notices, answerWithin = Server.defaults.answerWithin, ...options }: Options<A, E, R, ES, RS>) =>
+    static readonly layer = <A, E, R, ES = never, RS = never>({ registrations, store = KeyValueStore.layerMemory, retention = Server.defaults.retention, notices = Server.defaults.notices, answerWithin = Server.defaults.answerWithin, reportWithin = Server.defaults.reportWithin, ...options }: Options<A, E, R, ES, RS>) =>
         Effect.gen(function* () {
-            const { service, server, drain } = yield* openRegistry({ ...options, retention, notices, answerWithin });
+            const { service, server, drain } = yield* openRegistry({ ...options, retention, notices, answerWithin, reportWithin });
             const built = yield* registrations.pipe(Layer.provide([handles.layer, Layer.succeedContext(Context.make(McpServer.McpServer, server).pipe(Context.add(Server, service)))]), Layer.build);
             yield* Effect.addFinalizer(() => drain);
             return Context.add(built, Server, service);

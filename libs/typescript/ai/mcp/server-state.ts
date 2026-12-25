@@ -20,6 +20,7 @@ const openServerState = Effect.fnUntraced(function* ({
     endedBefore,
     notices: limit,
     answerWithin,
+    reportWithin,
     metrics = {},
 }: {
     readonly name: string;
@@ -27,6 +28,7 @@ const openServerState = Effect.fnUntraced(function* ({
     readonly endedBefore?: DateTime.DateTime | undefined;
     readonly notices: number;
     readonly answerWithin: Duration.Input;
+    readonly reportWithin: Duration.Input;
     readonly metrics?: { readonly targets?: number | undefined; readonly boundaries?: OperationMetrics['boundaries'] } | undefined;
 }) {
     const { targets = 256, boundaries = { min: '10 millis', max: '5 minutes' } } = metrics;
@@ -133,6 +135,7 @@ const openServerState = Effect.fnUntraced(function* ({
         scheme,
         limit,
         answerWithin,
+        reportWithin,
         server,
         scope,
         live,
