@@ -34,8 +34,8 @@ suite(layer, { excludeTestServices: true })('runProcess', (it) => {
     it.effect(
         'keeps the exact bytes of output that is not valid UTF-8',
         Effect.fnUntraced(function* () {
-            const { bytes, stdout } = yield* runProcess(sh(String.raw`printf '\211PNG\377\000'`));
-            assert.deepStrictEqual({ bytes, stdout }, { bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]), stdout: '\uFFFDPNG\uFFFD\0' });
+            const { stdoutBytes, stdout } = yield* runProcess(sh(String.raw`printf '\211PNG\377\000'`));
+            assert.deepStrictEqual({ bytes: stdoutBytes, stdout }, { bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]), stdout: '\uFFFDPNG\uFFFD\0' });
         }),
     );
 
@@ -56,7 +56,7 @@ suite(layer, { excludeTestServices: true })('runProcess', (it) => {
     it.effect(
         'returns an exit its caller accepts, and fails any other',
         Effect.fnUntraced(function* () {
-            const compare = (code: number) => runProcess(sh(`echo differ; exit ${code}`), { accepts: (result) => result.exited(0, 1) });
+            const compare = (code: number) => runProcess(sh(`echo differ; exit ${code}`), { accepts: (result) => result.hasExitCode(0, 1) });
             const { status, text } = yield* compare(1);
             const refused = yield* Effect.flip(compare(2));
             assert.deepStrictEqual({ status, text, refused: refused._tag }, { status: { _tag: 'Exited', code: 1 }, text: 'differ', refused: 'ProcessError' });

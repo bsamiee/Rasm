@@ -14,7 +14,7 @@ layer(Layer.provideMerge(KernelProcessTable.layer, nodeServices), { excludeTestS
         'lists a process of another user by its program, as the kernel tells its command line to that user alone',
         Effect.fnUntraced(function* () {
             const processes = yield* ProcessTable.use(Struct.get('processes'));
-            assert.strictEqual(processes.find(({ pid }) => pid === 1)?.command, '/sbin/launchd');
+            assert.strictEqual(processes.find(({ pid }) => pid === 1)?.commandLine, '/sbin/launchd');
         }),
     );
 });

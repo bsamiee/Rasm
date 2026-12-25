@@ -34,7 +34,7 @@ const start = Effect.fnUntraced(function* (script: string) {
 const endSupervisor = (child: DetachedProcess) =>
     ProcessTree.read.pipe(
         Effect.flatMap((tree) => Effect.fromOption(tree.get(child.pid))),
-        Effect.tap(({ parent }) => Effect.sync(() => process.kill(parent, 'SIGKILL'))),
+        Effect.tap(({ parentPid }) => Effect.sync(() => process.kill(parentPid, 'SIGKILL'))),
         Effect.andThen(child.wait()),
     );
 const searching = <A, E, R>(PATH: string, effect: Effect.Effect<A, E, R>) => Effect.updateService(effect, ChildProcessSpawner.ChildProcessSpawner, (spawner) => ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.setEnv(command, { PATH }))));

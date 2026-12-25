@@ -60,7 +60,7 @@ Sshd.describe('SshConnection', (it) => {
             const [sshd, lines] = yield* Effect.all([Sshd, Ref.make<readonly string[]>([])]);
             const { connection } = yield* sshd.client('limited');
             const ended = yield* Effect.flip(connection.run(['sh', '-c', 'echo first; sleep 0.2; echo second >&2; exec sleep 7531'], { timeout: '2 seconds', onLine: (line, from) => Ref.update(lines, Array.append(`${from} ${line}`)) }));
-            const left = yield* connection.run(['pgrep', '-f', 'sleep 7531'], { accepts: (result) => result.exited(0, 1) });
+            const left = yield* connection.run(['pgrep', '-f', 'sleep 7531'], { accepts: (result) => result.hasExitCode(0, 1) });
             assert.deepStrictEqual([Option.liftPredicate(ended, Schema.is(ProcessError)).pipe(Option.map(({ reason, stdout, stderr }) => [reason._tag, stdout, stderr])), yield* Ref.get(lines), left.lines], [Option.some(['TimedOut', 'first\n', 'second\n']), ['stdout first', 'stderr second'], []]);
         }),
     );

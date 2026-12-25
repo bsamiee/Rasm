@@ -16,8 +16,8 @@ const table = ProcessTable.driver(
                 Effect.forEach((entry) =>
                     Effect.map(Effect.option(kernel.invocation(entry)), (invoked) => ({
                         ...Struct.pick(entry, ['pid', 'instance', 'started']),
-                        parent: entry.ppid,
-                        command: invoked.pipe(
+                        parentPid: entry.ppid,
+                        commandLine: invoked.pipe(
                             Option.map(({ arguments: words }) => words.join(' ')),
                             Option.filter(String.isNonEmpty),
                             Option.orElse(() => entry.executable),

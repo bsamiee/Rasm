@@ -56,8 +56,8 @@ describe(ProcessTable, () => {
         Effect.fnUntraced(function* () {
             const { layer } = yield* fakeTable({ ps: { stdout: '    1     0 Fri Dec 18 04:39:00 2026     (launchd)\nnot a process row\n   20     1 Mon Jan  5 08:07:06 2026 /usr/bin/child  --title a:b\n   30     1 not-a-date /usr/bin/other\n' } });
             assert.deepStrictEqual(yield* ProcessTable.use(({ processes }) => processes).pipe(Effect.provide(layer)), [
-                { pid: 1, instance: '1797568740', parent: 0, started: DateTime.makeUnsafe('2026-12-18T04:39:00.000Z'), command: '(launchd)' },
-                { pid: 20, instance: '1767600426', parent: 1, started: DateTime.makeUnsafe('2026-01-05T08:07:06.000Z'), command: '/usr/bin/child  --title a:b' },
+                { pid: 1, instance: '1797568740', parentPid: 0, started: DateTime.makeUnsafe('2026-12-18T04:39:00.000Z'), commandLine: '(launchd)' },
+                { pid: 20, instance: '1767600426', parentPid: 1, started: DateTime.makeUnsafe('2026-01-05T08:07:06.000Z'), commandLine: '/usr/bin/child  --title a:b' },
             ]);
         }),
     );
@@ -75,7 +75,7 @@ describe(ProcessTable, () => {
                 const listed = (yield* processes).filter(({ pid }) => pid === child.pid);
                 const { text } = yield* runProcess(['ps', '-ww', '-o', 'ppid=,lstart=,args=', '-p', `${child.pid}`], { env: { LC_ALL: 'C', TZ: 'UTC' } });
                 const { parent, started = '', command = '' } = Option.getOrThrow(Option.fromNullishOr(/^ *(?<parent>\d+) (?<started>.{24}) (?<command>.*)$/v.exec(text)?.groups));
-                assert.deepStrictEqual(listed.map(Struct.omit(['instance'])), [{ pid: child.pid, parent: Number(parent), started: DateTime.makeUnsafe(`${started} UTC`), command }]);
+                assert.deepStrictEqual(listed.map(Struct.omit(['instance'])), [{ pid: child.pid, parentPid: Number(parent), started: DateTime.makeUnsafe(`${started} UTC`), commandLine: command }]);
                 const spent = yield* cpuTime(listed);
                 assert.isTrue(Duration.between(spent, { minimum: Duration.millis(10), maximum: Duration.seconds(5) }));
             },

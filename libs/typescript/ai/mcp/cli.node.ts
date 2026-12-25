@@ -179,7 +179,7 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                             : CliOutput.defaultPresenter.present(event),
                 }),
             ),
-        ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, main.configProvider({ name, preferences: [configProvider] })));
+        ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, main.configProvider({ name, providers: [configProvider] })));
     };
 }
 

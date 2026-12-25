@@ -56,8 +56,8 @@ const indexOf = Function.memoize((tree: ProcessTree) => {
         nodes: Array.sortWith(byPid.values(), Struct.get('pid'), Order.Number).map((entry) => ({ index: entry.pid, data: entry })),
         edges: byPid
             .values()
-            .filter(({ pid, parent }) => parent !== pid && byPid.has(parent))
-            .map(({ pid, parent }, index) => ({ index, source: parent, target: pid, data: undefined }))
+            .filter(({ pid, parentPid }) => parentPid !== pid && byPid.has(parentPid))
+            .map(({ pid, parentPid }, index) => ({ index, source: parentPid, target: pid, data: undefined }))
             .toArray(),
     });
 });

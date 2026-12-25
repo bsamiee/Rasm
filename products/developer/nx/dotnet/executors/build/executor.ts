@@ -99,7 +99,7 @@ const build = executor.batch(
                         const built = yield* runProcess(command, { cwd: root, env: MsbuildAnalyzer.environment, accepts: Function.constTrue, onLine: (line, from) => (from === 'stderr' ? attribute(line) : Effect.void) });
                         const { stdout } = built;
                         const read = Chunk.toReadonlyArray(yield* Ref.get(rows));
-                        const succeeded = built.exited(0);
+                        const succeeded = built.hasExitCode(0);
                         const unattributed = read.map(Struct.get('line')).join('\n').trim();
                         const reported = new Map(read.flatMap(({ ended, success }) => ended.map((each) => [each, success] as const)));
                         const passed = new Set(group.filter((each) => reported.get(each) ?? (succeeded && single)));

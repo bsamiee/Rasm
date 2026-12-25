@@ -6,7 +6,7 @@ import { Array, DateTime, Duration, Effect, Function, Layer, Number, Option, Sch
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const STARTED = DateTime.makeUnsafe('2026-01-01T00:00:10.000Z');
-const row = (pid: number, parent: number, command = 'worker') => ({ pid, instance: `${pid}`, parent, started: STARTED, command });
+const row = (pid: number, parent: number, command = 'worker') => ({ pid, instance: `${pid}`, parentPid: parent, started: STARTED, commandLine: command });
 const TREE = new ProcessTree({ processes: [row(1, 0), row(10, 1), row(20, 10), row(30, 20), row(40, 1)] });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -34,7 +34,7 @@ describe(ProcessTree, () => {
                 Array.unfold({ pid: start, steps: last.size }, ({ pid, steps }) =>
                     Option.fromUndefinedOr(last.get(pid)).pipe(
                         Option.filter(() => steps > 0),
-                        Option.map(({ parent }) => [pid, { pid: parent, steps: steps - 1 }] as const),
+                        Option.map(({ parentPid }) => [pid, { pid: parentPid, steps: steps - 1 }] as const),
                     ),
                 );
             const pids = Array.sort(last.keys(), Number.Order);

@@ -56,8 +56,8 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
             const killed = yield* start(session, 'killed', 'sleep 30');
             const lost = yield* start(session, 'lost', 'sleep 30');
             yield* kill(`-${killed.pid}`);
-            const { parent } = yield* findProcess(lost.pid);
-            yield* kill(`${parent}`, `-${lost.pid}`);
+            const { parentPid } = yield* findProcess(lost.pid);
+            yield* kill(`${parentPid}`, `-${lost.pid}`);
 
             expect([yield* session.evaluate('Programs.wait', 'killed'), yield* session.evaluate('Programs.wait', 'lost')]).toStrictEqual([{ value: { _tag: 'Exited', code: 137, end: when } }, { value: { _tag: 'Lost' } }]);
         }),

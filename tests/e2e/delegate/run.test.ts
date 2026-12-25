@@ -61,7 +61,7 @@ const commands = (part: string) =>
     ProcessTable.use(({ processes }) =>
         Effect.map(
             processes,
-            Array.filter(({ command }) => command.includes(part)),
+            Array.filter(({ commandLine }) => commandLine.includes(part)),
         ),
     );
 

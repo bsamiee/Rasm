@@ -7,14 +7,14 @@ import { Array, Cause, ConfigProvider, Effect, Exit, type Layer, Option, Runtime
 
 interface Settings {
     readonly name?: string | undefined;
-    readonly preferences?: readonly ConfigProvider.ConfigProvider[] | undefined;
+    readonly providers?: readonly ConfigProvider.ConfigProvider[] | undefined;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const configProvider = ({ name, preferences = [] }: Settings = {}) =>
+const configProvider = ({ name, providers = [] }: Settings = {}) =>
     Array.reduceRight(
-        [...Array.fromNullishOr(name).map((prefix) => ConfigProvider.fromEnv().pipe(ConfigProvider.nested(prefix), ConfigProvider.constantCase)), ...preferences, ConfigProvider.constantCase(ConfigProvider.fromEnv()), ConfigProvider.fromEnv()],
+        [...Array.fromNullishOr(name).map((prefix) => ConfigProvider.fromEnv().pipe(ConfigProvider.nested(prefix), ConfigProvider.constantCase)), ...providers, ConfigProvider.constantCase(ConfigProvider.fromEnv()), ConfigProvider.fromEnv()],
         ConfigProvider.fromUnknown(Struct.Record(['HOME', 'USERPROFILE'], homedir())),
         (fallback, provider) => ConfigProvider.orElse(provider, fallback),
     );

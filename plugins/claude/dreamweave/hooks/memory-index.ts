@@ -88,7 +88,7 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
             function* (args: readonly string[]) {
                 const CLAUDE_CODE_SESSION_ID = yield* engine.session.id();
                 const result = yield* runProcess(['uv', 'run', '--no-config', '--locked', '--script', script, ...args], { env: { CLAUDE_CODE_SESSION_ID, PYTHON_LAZY_IMPORTS: 'all', UV_CACHE_DIR: undefined }, timeout: Duration.minutes(2), accepts: Function.constTrue });
-                const rows = Option.filter(decodeRows(result.lines), (read) => result.exited(0) || Array.isReadonlyArrayNonEmpty(read));
+                const rows = Option.filter(decodeRows(result.lines), (read) => result.hasExitCode(0) || Array.isReadonlyArrayNonEmpty(read));
                 const printed = Array.filter([result.stderr, result.stdout].map(String.trim), String.isNonEmpty).slice(0, 1);
                 return Option.match(rows, { onNone: () => Outcome.refused(['index.py printed no rows', ...printed].join(': ')), onSome: (read) => new Outcome({ rows: read }) });
             },

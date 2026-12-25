@@ -145,7 +145,7 @@ const bench = benchmarkExecutor(
             const ended = yield* runProcess(argv, { cwd: at.cwd, env: yield* runSanitized.env({ ...at.environment, BENCHMARK_MODE: benchmarkMode }), stdin: 'inherit', accepts: Function.constTrue, onLine: echo });
             const refusals = [...String.linesIterator(ended.stderr)].flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
             yield* refusals.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${phase} benchmark run refused by its host`, findings: refusals }, project.name);
-            return yield* ended.exited(0) ? Effect.succeed(ended.lines) : ended.toError();
+            return yield* ended.hasExitCode(0) ? Effect.succeed(ended.lines) : ended.toError();
         });
         const compared = Effect.gen(function* () {
             const gpu = project.data.metadata?.['host'] === 'metal' ? { gpu: yield* gpuIdentity } : {};
