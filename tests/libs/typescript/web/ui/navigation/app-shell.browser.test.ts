@@ -57,6 +57,11 @@ it.live(
 
         yield* Effect.promise(() => page.viewport(400, 700));
         yield* measures(sheets, 0);
+        const sign = trigger.element().querySelector('svg');
+        assert(sign !== null);
+
+        expect(getComputedStyle(sign).fill).toBe('none');
+
         yield* click(trigger);
         yield* Effect.promise(() => expect.poll(isOverlay).toBe(true));
 

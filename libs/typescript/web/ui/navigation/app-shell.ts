@@ -7,6 +7,7 @@ import { Component, Mount, Router, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Progress, VirtualKeyboard } from 'effect/ui/kit';
 import { decorate } from '#/decorate';
+import { Icon } from '#/display/icon';
 import { Resize } from '#/interaction/resize';
 import type { Localized } from '#/localization';
 import { Preference } from '#/preference';
@@ -308,10 +309,18 @@ const AppShell = Object.assign(
             ...(key !== undefined && { key }),
             props: { current, path, minimum, loadingDelay: Duration.fromInputUnsafe(loadingDelay), sidebars: Record.map(sidebars, ({ forms: allowed = ['expanded'] as const, width = '16rem' }) => ({ forms: allowed, width })) },
             view: (shell) => {
-                const icon = () => h.svg.attrs({ viewBox: '0 0 16 16', 'aria-hidden': 'true' }).children(h.path.attr('d', 'M2 3h12v10H2zM6 3v10'));
                 const trigger = (name: string) =>
-                    Array.fromNullishOr(sidebars[name]).map(({ label, narrow = 'drawer', forms: allowed = [] }) =>
-                        shell.region(h.div.key(`trigger ${name}`).attr('data-narrow', narrow), name).children(
+                    Array.fromNullishOr(sidebars[name]).map(({ label, side, narrow = 'drawer', forms: allowed = [] }) => {
+                        const icon = () =>
+                            Icon(
+                                h,
+                                [
+                                    ['rect', { x: 3, y: 3, width: 18, height: 18, rx: 2 }],
+                                    ['path', { d: side === 'end' ? 'M15 3v18' : 'M9 3v18' }],
+                                ],
+                                { directional: true },
+                            );
+                        return shell.region(h.div.key(`trigger ${name}`).attr('data-narrow', narrow), name).children(
                             shell
                                 .opener(decorate(h.button, 'button', { shape: 'square', variant: 'ghost' }), name)
                                 .attr('aria-label', label)
@@ -322,8 +331,8 @@ const AppShell = Object.assign(
                                       .attr('aria-label', label)
                                       .children(icon())
                                 : undefined,
-                        ),
-                    );
+                        );
+                    });
                 const drawSidebars = (group: typeof entries = [], offset = 1) =>
                     group.map(([name, { label, side, narrow, children }], index) => shell.region(h.div.key(`sidebar ${name}`), name, index + offset).children(shell.sidebar(h.nav.attrs({ 'aria-label': label, 'data-side': side, 'data-narrow': narrow }), name).children(children)));
                 const skipLink = (href: string, label: string) => h.a.attrs({ href, 'data-skip-link': '', 'data-visually-hidden': 'focusable' }).children(label);
