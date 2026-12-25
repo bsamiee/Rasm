@@ -10,7 +10,7 @@ public import SwiftUI
 @MainActor @Observable public final class ThemeEditorSession {
     public enum Source: Sendable {
         case document(ThemeDocument)
-        case saved(ThemeStore.SavedDocument)
+        case saved(ThemeStore.Entry)
 
         var document: ThemeDocument {
             switch self {
@@ -65,7 +65,7 @@ public import SwiftUI
         draft = source.document
     }
 
-    @discardableResult public func save() async throws(InterfaceError) -> ThemeStore.SavedDocument {
+    @discardableResult public func save() async throws(InterfaceError) -> ThemeStore.Entry {
         let submitted =
             switch saving {
             case let pending?: throw InterfaceError.saveInProgress(pending.id)
@@ -75,8 +75,8 @@ public import SwiftUI
         defer { saving = nil }
         let entry = try await Result { () async throws(InterfaceError) in
             switch source {
-            case .document: try await store.create(submitted)
-            case .saved(let original): try await store.update(submitted, replacing: original)
+            case .document: try await store.save(submitted)
+            case .saved(let original): try await store.save(submitted, replacing: original)
             }
         }.get()
         source = .saved(entry)

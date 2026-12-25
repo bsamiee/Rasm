@@ -1,9 +1,11 @@
 public import Color
 public import CoreTransferable
 internal import Encoding
+internal import Files
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
+internal import System
 internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -197,6 +199,21 @@ internal import UniformTypeIdentifiers
         return switch data.count {
         case ...Self.maximumDocumentBytes: data
         default: throw InterfaceError.oversizedDocument(id, bytes: data.count)
+        }
+    }
+
+    // --- [FILES]
+
+    public init(contentsOf file: URL) throws(InterfaceError) { self = try Self(Self.data(at: file), from: file) }
+
+    init(_ data: Data, from file: URL) throws(InterfaceError) { self = try InterfaceError.decoded(Self.self, from: data, at: file) }
+
+    static func data(at file: URL) throws(InterfaceError) -> Data {
+        let status = try InterfaceError.filing(file) { try file.filePath.stat() }
+        return switch (status.type, status.size) {
+        case (.regular, ...Int64(maximumDocumentBytes)): try InterfaceError.filing(file) { try Data(contentsOf: file) }
+        case (.regular, let bytes): throw .oversizedFile(file, bytes: bytes)
+        default: throw .notRegularFile(file)
         }
     }
 

@@ -98,31 +98,56 @@ struct ThemeStoreTests {
         let source = folder.deletingLastPathComponent().appending(component: "Calm.json")
         let theme = ThemeDocument(name: "Calm", id: id(1))
         try theme.encoded().write(to: source)
-        let first = try await store.importDocument(from: source)
-        let original = try Data(contentsOf: first)
-        let second = try await store.importDocument(from: source)
+        let first = try await store.add(contentsOf: source)
+        let original = try Data(contentsOf: first.file)
+        let second = try await store.add(contentsOf: source)
         let catalog = try await store.read()
-        #expect(first != second)
-        expectNoDifference(try Data(contentsOf: first), original)
+        expectNoDifference(second.document.name, "Calm 2")
+        expectNoDifference(try Data(contentsOf: first.file), original)
         expectNoDifference(catalog.entries[theme.id]?.document, theme)
         expectNoDifference(catalog.entries.count, 2)
     }
 
     @Test(.temporaryFolder) func ofTwoWritersOfOneThemeTheSecondIsRefused() async throws {
         let (store, _) = try erasingStore()
-        let saved = try await store.create(ThemeDocument(name: "Studio", id: id(1)))
-        try await store.update(ThemeDocument(name: "First", id: id(1)), replacing: saved)
-        let stale = await #expect(throws: InterfaceError.self) { try await store.update(ThemeDocument(name: "Second", id: id(1)), replacing: saved) }
+        let saved = try await store.save(ThemeDocument(name: "Studio", id: id(1)))
+        try await store.save(ThemeDocument(name: "First", id: id(1)), replacing: saved)
+        let stale = await #expect(throws: InterfaceError.self) { try await store.save(ThemeDocument(name: "Second", id: id(1)), replacing: saved) }
         expectNoDifference(stale?[case: \.staleDocument], id(1))
         let kept = try #require(try await store.read().entries[id(1)])
         expectNoDifference(kept.document.name, "First")
-        let mismatched = await #expect(throws: InterfaceError.self) { try await store.update(ThemeDocument(name: "Other", id: id(2)), replacing: kept) }
+        let mismatched = await #expect(throws: InterfaceError.self) { try await store.save(ThemeDocument(name: "Other", id: id(2)), replacing: kept) }
         expectNoDifference(mismatched?[case: \.mismatchedReplacement].map { pair in [pair.original, pair.replacement] }, [id(1), id(2)])
+    }
+
+    @Test(.temporaryFolder) func twoFilesOfOneThemeAreAnIssueOnBoth() async throws {
+        let (store, folder) = try erasingStore()
+        let saved = try await store.save(ThemeDocument(name: "Studio", id: id(1)))
+        try FileManager.default.copyItem(at: saved.file, to: folder.appending(component: "copy.json"))
+        let catalog = try await store.read()
+        expectNoDifference(Set(catalog.issues.map(\.file.lastPathComponent)), [saved.file.lastPathComponent, "copy.json"])
+        expectNoDifference(catalog.issues.map { $0.error[case: \.duplicateDocument] }, [id(1), id(1)])
+        let refused = await #expect(throws: InterfaceError.self) { try await store.save(ThemeDocument(name: "Third", id: id(1))) }
+        expectNoDifference(refused?[case: \.duplicateDocument], id(1))
+    }
+
+    @Test(.temporaryFolder) func aReplacedThemeComesBackFromItsEarlierVersions() async throws {
+        let folder = try TemporaryFolder.current.url.appending(component: "Themes")
+        let store = ThemeStore(directory: folder, versionLimit: 2)
+        let first = try await store.save(ThemeDocument(name: "First", id: id(1)))
+        let second = try await store.save(ThemeDocument(name: "Second", id: id(1)), replacing: first)
+        let third = try await store.save(ThemeDocument(name: "Third", id: id(1)), replacing: second)
+        let last = try await store.save(ThemeDocument(name: "Last", id: id(1)), replacing: third)
+        let versions = await store.versions(of: last)
+        expectNoDifference(Set(versions.map(\.document.name)), ["Second", "Third"])
+        let restored = try await store.save(#require(versions.last).document, replacing: last)
+        let kept = try await store.read().entries[id(1)]
+        expectNoDifference(kept, restored)
     }
 
     @Test(.temporaryFolder) func aThemeAtTheSizeLimitLoadsAndAnyFileThatDoesNotIsAnIssue() async throws {
         let (store, folder) = try erasingStore()
-        _ = try await store.create(ThemeDocument(name: "Studio", id: id(1)))
+        _ = try await store.save(ThemeDocument(name: "Studio", id: id(1)))
         let full = try ThemeDocument(name: "Full", id: id(2)).encoded()
         let padding = Data(repeating: UInt8(ascii: " "), count: ThemeDocument.maximumDocumentBytes - full.count)
         try (full + padding).write(to: folder.appending(component: "full.json"))
@@ -131,8 +156,8 @@ struct ThemeStoreTests {
         let catalog = try await store.read()
         expectNoDifference(Set(catalog.entries.keys), [id(1), id(2)])
         expectNoDifference(Set(catalog.issues.map(\.file.lastPathComponent)), ["huge.json", "broken.json"])
-        try await store.trash(#require(catalog.issues.first))
-        try await store.trash(#require(catalog.issues.last))
+        try await store.trash(#require(catalog.issues.first).file)
+        try await store.trash(#require(catalog.issues.last).file)
         let cleaned = try await store.read()
         expectNoDifference(cleaned.issues.map(\.file), [])
     }
@@ -140,7 +165,7 @@ struct ThemeStoreTests {
     @Test(.temporaryFolder) func themesCreatedAtOnceAreAllKept() async throws {
         let (store, _) = try erasingStore()
         try await withThrowingTaskGroup(of: Void.self) { group in
-            (0..<6 as Range<UInt8>).forEach { number in group.addTask { _ = try await store.create(ThemeDocument(name: "Batch \(number)", id: id(number))) } }
+            (0..<6 as Range<UInt8>).forEach { number in group.addTask { _ = try await store.save(ThemeDocument(name: "Batch \(number)", id: id(number))) } }
             try await group.waitForAll()
         }
         let catalog = try await store.read()
@@ -149,14 +174,14 @@ struct ThemeStoreTests {
 
     @Test(.temporaryFolder, .timeLimit(.minutes(1))) func aReaderSeesTheCatalogAfterEachWrite() async throws {
         let (store, _) = try erasingStore()
-        _ = try await store.create(ThemeDocument(name: "Initial", id: id(1)))
+        _ = try await store.save(ThemeDocument(name: "Initial", id: id(1)))
         var updates = try await store.updates().makeAsyncIterator()
         var names = [try await updates.next()?.entries.values.map(\.document.name).sorted()]
-        let second = try await store.create(ThemeDocument(name: "Second", id: id(2)))
+        let second = try await store.save(ThemeDocument(name: "Second", id: id(2)))
         names.append(try await updates.next()?.entries.values.map(\.document.name).sorted())
-        let renamed = try await store.update(ThemeDocument(name: "Renamed", id: id(2)), replacing: second)
+        let renamed = try await store.save(ThemeDocument(name: "Renamed", id: id(2)), replacing: second)
         names.append(try await updates.next()?.entries.values.map(\.document.name).sorted())
-        try await store.trash(renamed)
+        try await store.trash(renamed.file)
         names.append(try await updates.next()?.entries.values.map(\.document.name).sorted())
         expectNoDifference(names, [["Initial"], ["Initial", "Second"], ["Initial", "Renamed"], ["Initial"]])
     }
