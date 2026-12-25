@@ -331,7 +331,7 @@ Sandboxes of every machine run one Nix closure at one checkout path, so they hit
 - Sandbox checkouts sit at `/home/user/<project>` whatever machine created them, so keys holding a path stay equal across sandboxes
 - Macs share a result where its task's key holds no native tool bytes and its output fits every system
 - Outputs built for one CPU and system (Rust, C++, Swift, .NET for macOS) stay per platform
-- Workspace members compile incrementally in a sandbox and take no shared compiler object, and their dependencies still do
+- Workspace members compile with no incremental set in a sandbox, as on a host, so `sccache` stores them as it stores their dependencies
 - Each sandbox computes its own project graph, as a Linux agent host holds no dependency folders to compute one from
 - Sandboxes missing one key at once each compute it, on sandbox time and no machine CPU
 - Cache flags in arguments (`--skip-nx-cache`) reach a sandbox, and their load ends at its vCPUs
@@ -364,9 +364,8 @@ Boat offers fixed sizes and no custom image, so capacity has one rule per key of
 - Calls stay whole once a split took longer than their last whole run, and rows listing one argument list per shard split every call
 - Shard output lines open `[<index>/<count>]`, and a call exits with its shards' highest status after one more run of a shard ending 125
 - Last line of a split counts its failed shards and names each by prefix and status
-- `nx run-many --shard` and `nx affected --shard` keep one part of a call's tasks with their dependencies, each task under its usual key
+- `nx run-many` and `nx affected` state no split row, as `--shard` keeps one part of a call's tasks by count and parts ran 22 s against 545 s
 - Vitest `--shard` and nextest `--partition` split one suite, hashed into that task's key, so no shard passes for its suite
-- Parts of an Nx call build the dependencies they share once each, so a split costs more machine time than its whole run
 
 ## [08]-[MEASURES]
 

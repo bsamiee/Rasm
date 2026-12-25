@@ -497,16 +497,11 @@
               "GITHUB_SHA"
               "GOOGLE_CREDENTIALS"
             ];
-            shards = {
-              "nx affected" = [ "--shard=<index>/<count>" ];
-              "nx run-many" = [ "--shard=<index>/<count>" ];
-            };
             env = {
               BLENDER_BIN = withSystem "x86_64-linux" (
                 { pkgs, ... }: builtins.unsafeDiscardStringContext (lib.getExe pkgs.local.blender-daily-linux)
               );
               CALLER_PLATFORM = pkgs.stdenv.hostPlatform.node.platform;
-              CARGO_INCREMENTAL = "1";
               NODE_COMPILE_CACHE = "$HOME/.cache/node-compile-cache";
               __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = ".on.boat.dev";
             };
