@@ -410,11 +410,13 @@ extension DesktopState {
             let arriving = candidates.filter { window in !known.contains(window.id) }
             let shown = arriving.isEmpty ? nil : projection(for: key)
             let focused = workspace.focused.flatMap { id in shown?.tree?.contains(id) == true ? id : nil }
+            let members = Set((shown?.tree?.windowIDs ?? []) + arriving.map(\.id))
             workspace.tiling =
                 arriving.reduce((workspace.tiling, shown?.tree?.windowIDs.last)) { state, window in
                     let anchor = focused ?? state.1
-                    let frame = anchor.flatMap { id in shown?.frames[id] ?? windows[id]?.frame } ?? shown?.bounds ?? window.frame
-                    let axis = LayoutAxis(splitting: mode == .dwindle ? window.frame : frame)
+                    let tiles = shown.flatMap { shown in state.0.tiled(where: members.contains)?.frames(in: shown.bounds, gap: policy.padding.windowGap, minimumSize: policy.minimumWindowSize) }
+                    let tile = anchor.flatMap { id in tiles?[id] } ?? shown?.bounds ?? window.frame
+                    let axis = LayoutAxis(splitting: mode == .dwindle ? window.frame : tile)
                     let next = state.0.inserting(window.id, beside: anchor, axis: axis)
                     let tiling: TilingWorkspace<WindowSnapshot.ID> =
                         switch (mode, next.root) {

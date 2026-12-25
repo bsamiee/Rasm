@@ -4,8 +4,6 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Foundation
-internal import IdentifiedCollections
-internal import OrderedCollections
 internal import Pointer
 internal import System
 internal import Tagged
@@ -15,77 +13,127 @@ internal import WindowServer
 
 @testable internal import WindowControl
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private let screen = CGRect(x: 0, y: 40, width: 1_920, height: 1_040)
+private let leftHalf = CGRect(x: 0, y: 40, width: 960, height: 1_040)
+private let rightHalf = CGRect(x: 960, y: 40, width: 960, height: 1_040)
+private let topHalf = CGRect(x: 0, y: 40, width: 1_920, height: 520)
+private let bottomHalf = CGRect(x: 0, y: 560, width: 1_920, height: 520)
+private let topLeft = CGRect(x: 0, y: 40, width: 960, height: 520)
+private let home = CGRect(x: 300, y: 200, width: 500, height: 400)
+private let revealed = CGRect(x: 0, y: 200, width: 500, height: 400)
+private let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
+
+extension DesktopState {
+    fileprivate var shown: [WindowSnapshot.ID: CGRect] { Dictionary(uniqueKeysWithValues: projectedWindows().map { window in (window.id, window.frame) }) }
+
+    @discardableResult fileprivate mutating func run(_ command: WindowCommand, on target: WindowTarget = .focused) -> [DesktopEffect] { reduce(.execute(command: command, target: target)) }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TilingZoneStashWorkspaceTests {
 
     // --- [TILING]
 
-    @Test func bspTilingBalancesFocusesAndWarpsCursorWhenEnabled() throws {
+    private func tiled(_ ids: [WindowSnapshot.ID], as mode: LayoutMode, policy: DesktopPolicy = .standard) -> DesktopState {
+        var state = DesktopFixtures.makeState(windows: ids.map { id in DesktopFixtures.makeWindow(id: id) }, policy: policy)
+        state.run(.workspace(.setLayoutMode(mode: mode)))
+        return state
+    }
+
+    @Test func aWindowTakesHalfOfTheLastTileAcrossItsLongerSide() {
+        let quarter = CGRect(x: 960, y: 40, width: 960, height: 520)
+        expectNoDifference(tiled([1, 2, 3], as: .bsp).shown, [1: leftHalf, 2: quarter, 3: quarter.offsetBy(dx: 0, dy: 520)])
+    }
+
+    @Test(arguments: [LayoutMode.bsp, .dwindle, .containers]) func windowsThatAreOpenAreTiledAsIfTheyHadOpenedInTurn(mode: LayoutMode) {
+        let ids: [WindowSnapshot.ID] = [1, 2, 3, 4, 5]
+        var state = tiled([], as: mode)
+        ids.forEach { id in _ = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: id))) }
+        expectNoDifference(tiled(ids, as: mode).shown, state.shown)
+    }
+
+    @Test(arguments: [(2, .left, 1), (2, .down, 3), (3, .up, 2), (1, .left, 1)] as [(WindowSnapshot.ID, Direction, WindowSnapshot.ID)]) func anArrowFocusesTheTileThatWay(
+        start: WindowSnapshot.ID, direction: Direction, expected: WindowSnapshot.ID
+    ) {
+        var state = tiled([1, 2, 3], as: .bsp)
+        _ = state.reduce(.focusObserved(start))
+        state.run(.tile(.focus(direction: direction)))
+        expectNoDifference(state.focusedWindowID, expected)
+    }
+
+    @Test(arguments: [(true, [CGPoint(x: 1_440, y: 560)]), (false, [])] as [(Bool, [CGPoint])]) func thePointerGoesToTheMiddleOfTheFocusedWindowWhereAsked(follows: Bool, pointer: [CGPoint]) {
         var policy = DesktopPolicy.standard
-        policy.cursorFollowFocus = true
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2)], policy: policy)
-
-        let modeEffects = state.reduce(.execute(command: .workspace(.setLayoutMode(on: .space(id: 10), mode: .bsp))))
-        let workspace = try #require(state.workspaceKey(for: 10))
-        expectNoDifference(modeEffects.written, state.projection(for: workspace)?.frames)
-        expectNoDifference(state.projection(for: workspace)?.frames[1]?.width, 960)
-        expectNoDifference(state.projection(for: workspace)?.frames[2]?.width, 960)
-
-        let focusEffects = state.reduce(.execute(command: .tile(.focus(direction: .right))))
-        expectNoDifference(state.focusedWindowID, 2)
-        expectNoDifference(
-            focusEffects.compactMap { effect in effect[case: \.warpCursor] }, [state.windows[2]?.frame].compactMap { frame in frame.map { frame in CGPoint(x: frame.midX, y: frame.midY) } })
-        expectNoDifference(state.overlays.border?.id, 2)
+        policy.cursorFollowFocus = follows
+        var state = tiled([1, 2], as: .bsp, policy: policy)
+        expectNoDifference(state.run(.tile(.focus(direction: .right))).compactMap { effect in effect[case: \.warpCursor] }, pointer)
     }
 
-    @Test func stripModeReconcilesEmitsEdgePeeksAndCyclesVerticalMembers() throws {
-        let windows = [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2), DesktopFixtures.makeWindow(id: 3)]
-        var state = DesktopFixtures.makeState(windows: windows, focusedWindowID: windows.last?.id)
+    // --- [STRIP]
 
-        _ = state.reduce(.execute(command: .workspace(.setLayoutMode(on: .space(id: 10), mode: .strip))))
-        expectNoDifference(state.overlays.navigation[DesktopFixtures.primaryUUID]?.workspace, state.workspaceKey(for: 10))
-
-        expectNoDifference(state.workspaceKey(for: 10).flatMap { key in state.layoutWorkspaces[key] }?.strip.activeMember, windows.last?.id)
-        _ = state.reduce(.execute(command: .strip(.consume(direction: .left))))
-        expectNoDifference(state.focusedWindowID, 2)
-        let upEffects = state.reduce(.execute(command: .tile(.focus(direction: .up))))
-        #expect(upEffects.contains { effect in effect[case: \.focusWindow]?.windowID == windows.last?.id })
-
-        _ = state.reduce(.execute(command: .strip(.centerColumn)))
-        let centered = try #require(state.workspaceKey(for: 10))
-        let motion = try #require(state.layoutWorkspaces[centered]?.stripMotion)
-        expectNoDifference(state.timers, [.stripMotion(centered, revision: motion.revision)])
-        var ended = state
-        ended.hover.window = 2
-        _ = ended.reduce(.shutdown)
-        expectNoDifference(ended.timers, [])
-
-        _ = state.reduce(.execute(command: .strip(.toggleTabbed)))
-        let strip = state.workspaceKey(for: 10).flatMap { key in state.layoutWorkspaces[key] }?.strip
-        expectNoDifference(strip.map { strip in strip.columns[strip.viewport.activeColumnIndex].style }, .tabbed)
+    @Test func aStripOpensWithTheFocusedWindowInView() {
+        let windows = ([1, 2, 3] as [WindowSnapshot.ID]).map { id in DesktopFixtures.makeWindow(id: id) }
+        var state = DesktopFixtures.makeState(windows: windows, focusedWindowID: 3)
+        state.run(.workspace(.setLayoutMode(mode: .strip)))
+        expectNoDifference(state.shown, [2: leftHalf, 3: rightHalf])
     }
 
-    @Test func centerDropStacksAndEdgesSplitTheTarget() throws {
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2)])
-        _ = state.reduce(.execute(command: .workspace(.setLayoutMode(on: .space(id: 10), mode: .bsp))))
+    @Test func aStripNamesTheWindowsOutOfView() {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2), DesktopFixtures.makeWindow(id: 3, title: "Music")])
+        state.run(.workspace(.setLayoutMode(mode: .strip)))
+        expectNoDifference(state.overlays.navigation[DesktopFixtures.primaryUUID]?.peeks.map(\.titles), [["Music"]])
+    }
 
-        let firstBounds = try #require(state.windows[1]?.frame)
-        let target = WindowRecord(id: 1, ownerPID: 100, bounds: firstBounds)
-        let split = try #require(state.tileDrop(DragDropTarget(target, at: CGPoint(x: firstBounds.minX, y: firstBounds.midY), using: .default), dragging: 2))
-        _ = state.drop(split)
-        expectNoDifference(state.projection(for: split.workspace)?.frames[2]?.minX, 0)
-        expectNoDifference(state.projection(for: split.workspace)?.frames[1]?.minX, 960)
+    @Test func aColumnTakesItsNeighborInBelowItsOwnWindowAndFocusesIt() {
+        var state = tiled([1, 2, 3], as: .strip)
+        state.run(.strip(.consume(direction: .right)))
+        expectNoDifference(state.shown, [1: topLeft, 2: topLeft.offsetBy(dx: 0, dy: 520), 3: rightHalf])
+        expectNoDifference(state.focusedWindowID, 2)
+    }
 
-        let shiftedBounds = try #require(state.windows[1]?.frame)
-        let shifted = WindowRecord(id: 1, ownerPID: 100, bounds: shiftedBounds)
-        let center = DragDropTarget(shifted, at: CGPoint(x: shiftedBounds.midX, y: shiftedBounds.midY), using: DragMonitorPolicy(stackAtCenter: true))
-        let stack = try #require(state.tileDrop(center, dragging: 2))
-        _ = state.drop(stack)
-        switch state.workspaceKey(for: 10).flatMap({ key in state.layoutWorkspaces[key] })?.tiling.root {
-        case .stack(let stack): expectNoDifference(stack.members, [1, 2])
-        case .container, nil: Issue.record("Expected stacked leaf node")
-        }
+    @Test func aTabbedColumnShowsItsFocusedWindowAlone() {
+        var state = tiled([1, 2, 3], as: .strip)
+        state.run(.strip(.consume(direction: .right)))
+        let effects = state.run(.strip(.toggleTabbed))
+        expectNoDifference(state.shown, [2: leftHalf, 3: rightHalf])
+        #expect(effects.contains(.parkWindow(windowID: 1, displayBounds: DesktopFixtures.primaryDisplay.bounds)))
+    }
+
+    @Test func centeringAColumnEndsWithItInTheMiddle() throws {
+        var state = tiled([1, 2, 3], as: .strip)
+        state.run(.tile(.focus(direction: .right)))
+        state.run(.strip(.centerColumn))
+        let key = try #require(state.workspaceKey(for: 10))
+        let motion = try #require(state.layoutWorkspaces[key]?.stripMotion)
+        expectNoDifference(state.timers, [.stripMotion(key, revision: motion.revision)])
+        _ = state.reduce(.stripMotionTick(workspace: key, motion: motion, elapsed: motion.duration))
+        expectNoDifference(state.windows[2]?.frame, CGRect(x: 480, y: 40, width: 960, height: 1_040))
+        expectNoDifference(state.timers, [])
+    }
+
+    @Test func nothingIsLeftToWaitForOnceTheControllerEnds() {
+        var state = tiled([1, 2, 3], as: .strip)
+        state.run(.tile(.focus(direction: .right)))
+        state.run(.strip(.centerColumn))
+        state.hover.window = 2
+        _ = state.reduce(.shutdown)
+        expectNoDifference(state.timers, [])
+    }
+
+    // --- [DROPS]
+
+    @Test(
+        arguments: [
+            (CGPoint(x: 0, y: 560), false, [1: rightHalf, 2: leftHalf]), (CGPoint(x: 480, y: 40), false, [1: bottomHalf, 2: topHalf]), (CGPoint(x: 480, y: 1_080), false, [1: topHalf, 2: bottomHalf]),
+            (CGPoint(x: 480, y: 560), false, [1: rightHalf, 2: leftHalf]), (CGPoint(x: 480, y: 560), true, [1: screen, 2: screen])
+        ] as [(CGPoint, Bool, [WindowSnapshot.ID: CGRect])]) func aWindowDroppedOnATileTakesThatSideOfItOrTheWholePlace(point: CGPoint, stacks: Bool, expected: [WindowSnapshot.ID: CGRect])
+    {
+        var state = tiled([1, 2], as: .bsp)
+        let target = DragDropTarget(WindowRecord(id: 1, ownerPID: 100, bounds: leftHalf), at: point, using: DragMonitorPolicy(stackAtCenter: stacks))
+        [GesturePhase.began, .changed, .ended].forEach { phase in _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(2, at: point, phase: phase, dropTarget: target)))) }
+        expectNoDifference(state.shown, expected)
     }
 
     @Test func aDropIsPlannedAgainOnceTheLayoutChangedUnderAStillPointer() throws {
@@ -110,35 +158,36 @@ struct TilingZoneStashWorkspaceTests {
         expectNoDifference(replanned.previous, state.layoutWorkspaces[key]?.layout)
     }
 
-    // --- [VISIBILITY]
+    // --- [RULES]
 
-    @Test func rulesApplyOpacityOnceAndParkScratchpadsInTheirWorkspace() {
-        let opacityRuleID = UUID()
-        let opacityRule = WindowRule(outcome: WindowRuleOutcome(opacity: 0.85, isOneShot: true), id: opacityRuleID, appBundlePattern: RulePattern(rawValue: "^com\\.example\\.HUD$"))
-        let scratchRule = WindowRule(outcome: WindowRuleOutcome(workspaceSlot: 2, scratchpadName: "term"), appBundlePattern: RulePattern(rawValue: "^com\\.example\\.Term$"))
+    private func ruled(_ outcome: WindowRuleOutcome) -> DesktopState {
         var state = DesktopFixtures.makeState()
-        state.rules = RuleMatcher(rules: [opacityRule, scratchRule])
-
-        let firstEffects = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 10, bundleID: "com.example.HUD")))
-        #expect(firstEffects.contains(.setWindowAlpha(windowID: 10, alpha: 0.85)))
-        #expect(state.consumedOneShotRuleIDs.contains(opacityRuleID))
-
-        let secondEffects = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 11, bundleID: "com.example.HUD")))
-        #expect(!secondEffects.contains(.setWindowAlpha(windowID: 11, alpha: 0.85)))
-
-        let termEffects = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 12, bundleID: "com.example.Term")))
-        expectNoDifference(state.scratchpad(named: "term")?.id, 12)
-        expectNoDifference(state.managed[12]?.home?.slot, 2)
-        expectNoDifference(termEffects.compactMap { effect in effect[case: \.parkWindow]?.windowID }, [12])
-
-        let showScratchEffects = state.reduce(.execute(command: .workspace(.toggleScratchpad(name: "term"))))
-        expectNoDifference(showScratchEffects.compactMap { effect in effect[case: \.unparkWindow]?.windowID }, [12])
-        expectNoDifference(state.focusedWindowID, 12)
-
-        let hideScratchEffects = state.reduce(.execute(command: .workspace(.toggleScratchpad(name: "term"))))
-        expectNoDifference(hideScratchEffects.compactMap { effect in effect[case: \.parkWindow]?.windowID }, [12])
-        expectNoDifference(state.windows[12]?.isHidden, true)
+        state.rules = RuleMatcher(rules: [WindowRule(outcome: outcome, appBundlePattern: RulePattern(rawValue: "Term$"))])
+        return state
     }
+
+    @Test(arguments: [(true, [0.5]), (false, [0.5, 0.5])] as [(Bool, [Float])]) func aOneTimeRuleActsOnTheFirstWindowItMatchesAlone(isOneShot: Bool, opacities: [Float]) {
+        var state = ruled(WindowRuleOutcome(opacity: 0.5, isOneShot: isOneShot))
+        let effects = ([10, 11] as [WindowSnapshot.ID]).flatMap { id in state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: id, bundleID: "com.example.Term"))) }
+        expectNoDifference(effects.compactMap { effect in effect[case: \.setWindowAlpha]?.alpha }, opacities)
+    }
+
+    @Test func aRuleSendsANewWindowOutOfSightToItsWorkspace() {
+        var state = ruled(WindowRuleOutcome(workspaceSlot: 2))
+        let effects = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 12, bundleID: "com.example.Term")))
+        expectNoDifference(effects, [.parkWindow(windowID: 12, displayBounds: DesktopFixtures.primaryDisplay.bounds)])
+        expectNoDifference(state.managed[12]?.home?.slot, 2)
+    }
+
+    @Test func theKeyOfAScratchpadShowsItWithFocusAndThenHidesIt() {
+        var state = ruled(WindowRuleOutcome(workspaceSlot: 2, scratchpadName: "term"))
+        let hidden = DesktopEffect.parkWindow(windowID: 12, displayBounds: DesktopFixtures.primaryDisplay.bounds)
+        let opened = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 12, bundleID: "com.example.Term")))
+        let toggled: [[DesktopEffect]] = [opened] + (1...2).map { _ in state.run(.workspace(.toggleScratchpad(name: "term"))) }
+        expectNoDifference(toggled, [[hidden], [.unparkWindow(windowID: 12, targetSpaceID: 10), .focusWindow(windowID: 12, pid: 100, sameAppHandoff: false)], [hidden]])
+    }
+
+    // --- [VISIBILITY]
 
     @Test func missionControlHidesOverlaysAndRestoresFocusBorderWhenEnded() {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1)])
@@ -152,20 +201,89 @@ struct TilingZoneStashWorkspaceTests {
         expectNoDifference(state.overlays, DesktopOverlays(border: state.windows[1]))
     }
 
-    @Test func virtualWorkspaceSwitchParksNonStickyWindowsAndUnparksTarget() throws {
-        let regular = DesktopFixtures.makeWindow(id: 1, pid: 201)
-        let sticky = DesktopFixtures.makeWindow(id: 2, pid: 202, isSticky: true)
-        let targetWin = DesktopFixtures.makeWindow(id: 3, pid: 203)
-        var state = DesktopFixtures.makeState(windows: [regular, sticky, targetWin])
+    @Test func switchingTheWorkspaceExchangesItsWindowsAndLeavesStickyOnes() throws {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2, isSticky: true), DesktopFixtures.makeWindow(id: 3)])
         let source = try #require(state.workspaceKey(for: 10, slot: 1))
         let destination = try #require(state.workspaceKey(for: 10, slot: 2))
         state.managed = [1: ManagedWindow(home: source), 2: ManagedWindow(home: source), 3: ManagedWindow(home: destination, isParked: true)]
+        let effects = state.run(.workspace(.switchTo(slot: 2)))
+        expectNoDifference(effects.compactMap { effect in effect[case: \.parkWindow]?.windowID }, [1])
+        expectNoDifference(effects.compactMap { effect in effect[case: \.unparkWindow]?.windowID }, [3])
+    }
 
-        let effects = state.reduce(.execute(command: .workspace(.switchTo(slot: 2))))
-        expectNoDifference(state.activeWorkspace?.slot, 2)
-        #expect(effects.contains(.parkWindow(windowID: 1, displayBounds: DesktopFixtures.primaryDisplay.bounds)))
-        #expect(!effects.contains(.parkWindow(windowID: 2, displayBounds: DesktopFixtures.primaryDisplay.bounds)))
-        #expect(effects.contains(.unparkWindow(windowID: 3, targetSpaceID: 10)))
+    // --- [STASH]
+
+    private func stashed(_ configure: (inout StashInteractionPolicy) -> Void = { _ in }) -> DesktopState {
+        var policy = DesktopPolicy.standard
+        configure(&policy.stash)
+        let windows = [
+            DesktopFixtures.makeWindow(id: 40, pid: 400, bundleID: "com.example.Notes", frame: home),
+            DesktopFixtures.makeWindow(id: 41, pid: 401, bundleID: "com.example.Finder", frame: CGRect(x: 600, y: 200, width: 400, height: 300))
+        ]
+        var state = DesktopFixtures.makeState(windows: windows, policy: policy)
+        state.run(.stash(edge: .left))
+        return state
+    }
+
+    private func pointer(_ x: Int, at time: Int) -> DesktopEvent { .input(.pointerMoved(location: CGPoint(x: x, y: 250), timestamp: .milliseconds(time))) }
+
+    private func drag(_ x: Int, _ phase: GesturePhase) -> DesktopEvent { .input(.dragHover(DesktopFixtures.hover(41, at: CGPoint(x: x, y: 250), phase: phase))) }
+
+    private func frames(of state: DesktopState, after events: [DesktopEvent]) -> [CGRect?] {
+        var state = state
+        return events.map { event in
+            _ = state.reduce(event)
+            return state.windows[40]?.frame
+        }
+    }
+
+    @Test func aPointerThatRestsAtTheEdgeBringsAStashedWindowOutUntilItLeaves() {
+        let state = stashed()
+        let hidden = state.windows[40]?.frame
+        expectNoDifference(frames(of: state, after: [pointer(4, at: 100), .stashRevealDue(windowID: 40), pointer(900, at: 200)]), [hidden, revealed, hidden])
+    }
+
+    @Test func aPointerThatOnlyPassesTheEdgeBringsNothingOut() {
+        let state = stashed()
+        let hidden = state.windows[40]?.frame
+        expectNoDifference(frames(of: state, after: [pointer(4, at: 100), pointer(900, at: 200), .stashRevealDue(windowID: 40)]), [hidden, hidden, hidden])
+    }
+
+    @Test(arguments: [(149, [.stashReveal(40)]), (150, [])] as [(Int, Set<DesktopTimer>)]) func thePointerIsReadOnceInAnInterval(time: Int, timers: Set<DesktopTimer>) {
+        var state = stashed { stash in stash.hoverThrottle = .milliseconds(50) }
+        [pointer(4, at: 100), pointer(900, at: time)].forEach { event in _ = state.reduce(event) }
+        expectNoDifference(state.timers, timers)
+    }
+
+    @Test func aDragBringsAStashedWindowOutWhileItIsOverIt() {
+        let state = stashed()
+        let hidden = state.windows[40]?.frame
+        expectNoDifference(frames(of: state, after: [drag(600, .began), drag(4, .changed), drag(800, .changed)]), [hidden, revealed, hidden])
+    }
+
+    @Test func aWindowDroppedOnAStashedOneFocusesIt() {
+        var state = stashed()
+        expectNoDifference([drag(600, .began), drag(4, .changed), drag(4, .ended)].flatMap { event in state.reduce(event) }.focused, [40])
+    }
+
+    @Test(arguments: [(true, [true, false]), (false, [false, false])] as [(Bool, [Bool])]) func anAppInFrontHasItsStashedWindowOutWhereAsked(follows: Bool, expected: [Bool]) {
+        let state = stashed { stash in stash.revealOnApplicationActivate = follows }
+        let activations = ([400, 401] as [pid_t]).map { pid in DesktopEvent.windowServer(.frontmostApplicationChanged(pid: pid)) }
+        expectNoDifference(frames(of: state, after: activations).map { frame in frame == revealed }, expected)
+    }
+
+    @Test func aWindowReleasedOnAnotherSpaceGoesHomeOnceThatSpaceShows() {
+        var state = stashed()
+        state.activeSpaceByDisplay[DesktopFixtures.primaryUUID] = 99
+        expectNoDifference(state.run(.unstash(edge: .left)), [])
+        state.activeSpaceByDisplay[DesktopFixtures.primaryUUID] = 10
+        expectNoDifference(state.reduce(.windowServer(.activeSpaceChanged)).written, [40: home])
+    }
+
+    @Test(arguments: [(true, [.writeFrames([FrameWriteRequest(windowID: 40, pid: 400, targetFrame: home, animates: false)])]), (false, [])] as [(Bool, [DesktopEffect])])
+    func endingTheControllerPutsStashedWindowsBackAtOnceWhereAsked(restores: Bool, effects: [DesktopEffect]) {
+        var state = stashed { stash in stash.restoreOnShutdown = restores }
+        expectNoDifference(state.reduce(.shutdown), effects)
     }
 
     @Test func theOthersFillThePlaceOfAStashedWindowAndGiveItBack() {
@@ -184,117 +302,66 @@ struct TilingZoneStashWorkspaceTests {
         expectNoDifference(written.sorted(), [1, 2])
     }
 
-    @Test func stashDebouncedHoverCancelRevealDragDropCrossSpaceDeferredAndShutdownRestore() {
-        let initialFrame = CGRect(x: 300, y: 200, width: 500, height: 400)
-        let dragged = DesktopFixtures.makeWindow(id: 41, pid: 401, bundleID: "com.example.Finder", frame: CGRect(x: 600, y: 200, width: 400, height: 300))
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 40, pid: 400, bundleID: "com.example.Notes", frame: initialFrame, spaceID: 10), dragged])
-
-        let stashEffects = state.reduce(.execute(command: .stash(edge: .left)))
-        #expect(state.stash[id: 40] != nil)
-        let stashWrites = stashEffects.compactMap { effect in effect[case: \.writeFrames] }.flatMap(\.self)
-        expectNoDifference(stashWrites.first?.animates, false)
-
-        let hoverSchedule = state.reduce(.input(.pointerMoved(location: CGPoint(x: 4, y: 250), timestamp: .milliseconds(100))))
-        expectNoDifference(state.stash[id: 40]?.isRevealed, false)
-        expectNoDifference(hoverSchedule, [])
-        expectNoDifference(state.timers, [.stashReveal(40)])
-
-        let throttledEffects = state.reduce(.input(.pointerMoved(location: CGPoint(x: 900, y: 250), timestamp: .milliseconds(105))))
-        #expect(throttledEffects.isEmpty)
-
-        let cancelSchedule = state.reduce(.input(.pointerMoved(location: CGPoint(x: 900, y: 250), timestamp: .milliseconds(200))))
-        expectNoDifference(cancelSchedule, [])
-        expectNoDifference(state.timers, [])
-
-        _ = state.reduce(.input(.pointerMoved(location: CGPoint(x: 4, y: 250), timestamp: .milliseconds(300))))
-        let revealEffects = state.reduce(.stashRevealDue(windowID: 40))
-        expectNoDifference(state.stash[id: 40]?.isRevealed, true)
-        expectNoDifference(Array(revealEffects.written.keys), [40])
-        #expect(revealEffects.written[40].map(DesktopFixtures.primaryDisplay.usableBounds.contains) == true)
-
-        _ = state.reduce(.input(.pointerMoved(location: CGPoint(x: 900, y: 250), timestamp: .milliseconds(400))))
-        expectNoDifference(state.stash[id: 40]?.isRevealed, false)
-
-        _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(41, at: CGPoint(x: 600, y: 250), phase: .began))))
-        _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(41, at: CGPoint(x: 4, y: 250), phase: .changed))))
-        expectNoDifference(state.stash[id: 40]?.isRevealed, true)
-
-        _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(41, at: CGPoint(x: 800, y: 250), phase: .changed))))
-        expectNoDifference(state.stash[id: 40]?.isRevealed, false)
-
-        _ = state.reduce(.input(.dragHover(DesktopFixtures.hover(41, at: CGPoint(x: 4, y: 250), phase: .changed))))
-        let dropEffects = state.reduce(.input(.dragHover(DesktopFixtures.hover(41, at: CGPoint(x: 4, y: 250), phase: .ended))))
-        expectNoDifference(state.focusedWindowID, 40)
-        expectNoDifference(dropEffects.focused, [40])
-
-        state.activeSpaceByDisplay[DesktopFixtures.primaryUUID] = 99
-        let deferredUnstash = state.reduce(.execute(command: .unstash(edge: .left)))
-        #expect(deferredUnstash.isEmpty)
-        expectNoDifference(state.managed[40]?.releaseFrame, initialFrame)
-
-        state.activeSpaceByDisplay[DesktopFixtures.primaryUUID] = 10
-        let restoredOnSpace = state.reduce(.windowServer(.activeSpaceChanged))
-        #expect(state.releaseFrames.isEmpty)
-        expectNoDifference(state.windows[40]?.frame, initialFrame)
-        #expect(restoredOnSpace.contains(.writeFrames([FrameWriteRequest(windowID: 40, pid: 400, targetFrame: initialFrame)])))
-
-        _ = state.reduce(.execute(command: .stash(edge: .left), target: .window(id: 40)))
-        _ = state.reduce(.windowServer(.frontmostApplicationChanged(pid: 400)))
-        expectNoDifference(state.stash[id: 40]?.isRevealed, true)
-
-        let shutdownEffects = state.reduce(.shutdown)
-        #expect(state.stash.isEmpty)
-        expectNoDifference(state.windows[40]?.frame, initialFrame)
-        #expect(shutdownEffects.contains(.writeFrames([FrameWriteRequest(windowID: 40, pid: 400, targetFrame: initialFrame, animates: false)])))
-    }
-
     // --- [ZONES]
 
-    @Test func fancyZonesQuickHotkeyAppMemoryDisplayChangeOpenOnActiveMonitorAndInZoneTabbing() {
-        let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
-        let columnsLayout = ZoneLayout(name: "Three Columns", kind: .columns(count: 3), spacing: 10, quickHotkey: 3)
+    private func zoned(_ windows: [WindowSnapshot] = [], columns: Int = 2, policy: DesktopPolicy = .standard) -> DesktopState {
+        var state = DesktopFixtures.makeState(windows: windows, policy: policy)
+        state.run(.zones(.assign(layout: ZoneLayout(name: "Columns", kind: .columns(count: columns), spacing: 0, quickHotkey: 3), surface: surface)))
+        return state
+    }
+
+    @Test(
+        arguments: [(3, 1, ["Columns", nil], ["Columns"]), (3, 2, ["Rows", "Columns"], ["Columns"]), (3, nil, ["Columns", nil], ["Columns"]), (5, 1, ["Rows", nil], [])]
+            as [(Int, Display.ID?, [String?], [String])]) func aNumberKeyPutsItsLayoutOnTheChosenDisplayAndNamesIt(key: Int, display: Display.ID?, layouts: [String?], named: [String])
+    {
+        var state = zoned()
+        state.run(.zones(.assign(layout: ZoneLayout(name: "Rows", kind: .rows(count: 2), quickHotkey: 4), surface: surface)))
+        expectNoDifference(state.run(.zones(.quickSwitch(hotkey: key, displayID: display))).toasts, named)
+        expectNoDifference(state.displays.map { display in state.zones.layout(for: state.surfaceKey(for: display))?.name }, layouts)
+    }
+
+    @Test(arguments: [(false, [1, 2, 3]), (true, [2, 1, 3])] as [(Bool, [WindowSnapshot.ID?])]) func cyclingAZoneGoesOverTheWindowsStillInIt(reverse: Bool, expected: [WindowSnapshot.ID?]) {
+        let ids: [WindowSnapshot.ID] = [1, 2, 3, 4]
+        var state = zoned(ids.map { id in DesktopFixtures.makeWindow(id: id) })
+        ids.forEach { id in state.run(.place(.zone(index: 0)), on: .window(id: id)) }
+        state.run(.place(.zone(index: 1)), on: .window(id: 4))
+        let focused = (1...3).map { _ in
+            state.run(.zones(.cycleTab(surface: surface, zoneIndex: 0, reverse: reverse)))
+            return state.focusedWindowID
+        }
+        expectNoDifference(focused, expected)
+    }
+
+    @Test(arguments: [("com.example.Browser", rightHalf), ("com.example.Docs", CGRect(x: 50, y: 50, width: 300, height: 300))]) func aNewWindowOpensInTheZoneItsAppUsedLast(
+        bundleID: String, expected: CGRect
+    ) {
+        var state = zoned([DesktopFixtures.makeWindow(id: 1, bundleID: "com.example.Browser")])
+        state.run(.place(.zone(index: 1)), on: .window(id: 1))
+        _ = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 3, bundleID: bundleID, frame: CGRect(x: 50, y: 50, width: 300, height: 300))))
+        expectNoDifference(state.windows[3]?.frame, expected)
+    }
+
+    @Test(arguments: [(true, CGRect(x: 760, y: 410, width: 400, height: 300)), (false, CGRect(x: 2_000, y: 100, width: 400, height: 300))]) func aNewWindowOpensInTheMiddleOfTheDisplayInUseWhereAsked(
+        follows: Bool, expected: CGRect
+    ) {
         var policy = DesktopPolicy.standard
-        policy.openWindowOnActiveMonitor = true
-        var state = DesktopFixtures.makeState(
-            windows: [DesktopFixtures.makeWindow(id: 1, bundleID: "com.example.Browser"), DesktopFixtures.makeWindow(id: 2, bundleID: "com.example.Docs")], policy: policy)
+        policy.openWindowOnActiveMonitor = follows
+        var state = DesktopFixtures.makeState(policy: policy)
+        _ = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 4, frame: CGRect(x: 2_000, y: 100, width: 400, height: 300), displayID: 2, spaceID: 20)))
+        expectNoDifference(state.windows[4]?.frame, expected)
+    }
 
-        let assignEffects = state.reduce(.execute(command: .zones(.assign(layout: columnsLayout, surface: surface))))
-        expectNoDifference(assignEffects.toasts, ["Three Columns"])
-
-        let quickEffects = state.reduce(.execute(command: .zones(.quickSwitch(hotkey: 3, displayID: 1))))
-        expectNoDifference(quickEffects.toasts, ["Three Columns"])
-
-        _ = state.reduce(.execute(command: .place(.zone(index: 0)), target: .window(id: 1)))
-        _ = state.reduce(.execute(command: .place(.zone(index: 0)), target: .window(id: 2)))
-
-        let tabEffects = state.reduce(.execute(command: .zones(.cycleTab(surface: surface, zoneIndex: 0, reverse: false))))
-        expectNoDifference(state.focusedWindowID, 1)
-        expectNoDifference(tabEffects.focused, [1])
-
-        _ = state.reduce(.execute(command: .place(.zone(index: 1)), target: .window(id: 2)))
-        expectNoDifference(state.zoneTabs[ZoneSlotKey(surface: surface, zoneIndex: 0)]?.windowIDs, [1])
-        expectNoDifference(state.zoneTabs[ZoneSlotKey(surface: surface, zoneIndex: 1)]?.windowIDs, [2])
-
-        let offMonitorNewWindow = DesktopFixtures.makeWindow(id: 4, bundleID: "com.example.Fresh", frame: CGRect(x: 2_000, y: 100, width: 400, height: 300), displayID: 2, spaceID: 20)
-        _ = state.reduce(.windowObserved(offMonitorNewWindow))
-        expectNoDifference(state.windows[4]?.displayID, 1)
-        expectNoDifference(state.windows[4]?.spaceID, 10)
-
-        let newBrowser = DesktopFixtures.makeWindow(id: 3, bundleID: "com.example.Browser", frame: CGRect(x: 50, y: 50, width: 300, height: 300))
-        _ = state.reduce(.windowObserved(newBrowser))
-        expectNoDifference(state.windows[3]?.frame, state.windows[1]?.frame)
-
-        let shrunkDisplay = Display(
+    @Test func windowsKeepTheirZoneOrTheirShareOfADisplayThatShrinks() {
+        var state = zoned([DesktopFixtures.makeWindow(id: 1, bundleID: "com.example.Browser"), DesktopFixtures.makeWindow(id: 2, bundleID: "com.example.Docs", frame: topLeft)])
+        state.run(.place(.zone(index: 1)), on: .window(id: 1))
+        let display = Display(
             configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1_280, height: 800), uuid: DesktopFixtures.primaryUUID, isMain: true),
             usableBounds: CGRect(x: 0, y: 40, width: 1_280, height: 760))
-        let repositionEffects = state.reduce(.displaysChanged(displays: [shrunkDisplay], activeDisplayID: 1, spacesByDisplay: [DesktopFixtures.primaryUUID: 10]))
-        let expectedZone = columnsLayout.combinedZonesRect([0], in: shrunkDisplay.usableBounds)
-        expectNoDifference(repositionEffects.written[1], expectedZone)
-        expectNoDifference(state.windows[1]?.frame, expectedZone)
+        let effects = state.reduce(.displaysChanged(displays: [display], activeDisplayID: 1, spacesByDisplay: [DesktopFixtures.primaryUUID: 10]))
+        expectNoDifference(effects.written, [1: CGRect(x: 640, y: 40, width: 640, height: 760), 2: CGRect(x: 0, y: 40, width: 640, height: 380)])
     }
 
     @Test func zoneEditorCommitsUpdatedLayout() {
-        let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
         var state = DesktopFixtures.makeState()
 
         _ = state.reduce(.execute(command: .zones(.edit(surface: surface))))
@@ -309,35 +376,35 @@ struct TilingZoneStashWorkspaceTests {
 
     // --- [WORKSPACE_LAYOUTS]
 
-    @Test func workspaceLayoutCapturesArrangesAndLaunchesMissingApps() throws {
-        let documentation = try #require(URL(string: "https://example.com/docs"))
-        let runningEditor = DesktopFixtures.makeWindow(id: 50, pid: 500, bundleID: "com.example.Editor", frame: CGRect(x: 0, y: 40, width: 960, height: 1_040))
-        var state = DesktopFixtures.makeState(windows: [runningEditor])
-        let layoutID = WorkspaceLayoutSnapshot.ID(UUID())
-        let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
-        let layout = ZoneLayout(name: "Four Columns", kind: .columns(count: 4), spacing: 0)
-        _ = state.reduce(.execute(command: .zones(.assign(layout: layout, surface: surface))))
+    private static let layoutID = WorkspaceLayoutSnapshot.ID(DesktopFixtures.secondaryUUID)
 
-        let captureEffects = state.reduce(.execute(command: .workspace(.capture(name: "Coding", id: layoutID))))
-        expectNoDifference(state.workspaceLayouts[layoutID]?.apps.count, 1)
-        expectNoDifference(state.workspaceLayouts[layoutID]?.apps.first?.zoneIndices, [0, 1])
-        expectNoDifference(captureEffects.compactMap { effect in effect[case: \.persistWorkspaceLayout] }, [state.workspaceLayouts[layoutID]].compactMap(\.self))
+    private func applying(_ apps: [WorkspaceAppSnapshot]) -> (effects: [DesktopEffect], state: DesktopState) {
+        var state = zoned([DesktopFixtures.makeWindow(id: 50, frame: leftHalf)], columns: 4)
+        state.run(.workspace(.save(layout: WorkspaceLayoutSnapshot(id: Self.layoutID, name: "Coding", displays: state.displays, apps: apps))))
+        return (state.run(.workspace(.apply(id: Self.layoutID))), state)
+    }
 
-        let expanded = WorkspaceLayoutSnapshot(
-            id: layoutID, name: "Coding", displays: state.displays,
-            apps: [
-                WorkspaceAppSnapshot(
-                    bundleID: "com.example.Editor", displayUUID: DesktopFixtures.primaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 1), zoneIndices: [2, 3],
-                    launchTarget: .appBundle(bundleID: "com.example.Editor")),
-                WorkspaceAppSnapshot(
-                    bundleID: "com.example.Docs", displayUUID: DesktopFixtures.secondaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 1, height: 1), zoneIndices: [],
-                    launchTarget: .url(url: documentation))
-            ])
-        _ = state.reduce(.execute(command: .workspace(.save(layout: expanded))))
+    @Test func aCaptureStoresTheZonesAWindowFills() {
+        var state = zoned([DesktopFixtures.makeWindow(id: 50, frame: leftHalf)], columns: 4)
+        let stored = state.run(.workspace(.capture(name: "Coding", id: Self.layoutID))).compactMap { effect in effect[case: \.persistWorkspaceLayout] }
+        expectNoDifference(stored.map { layout in layout.apps.map(\.zoneIndices) }, [[[0, 1]]])
+    }
 
-        let applyEffects = state.reduce(.execute(command: .workspace(.apply(id: layoutID))))
-        expectNoDifference(state.windows[50]?.frame, CGRect(x: 960, y: 40, width: 960, height: 1_040))
-        #expect(applyEffects.contains(.launchTarget(target: .url(url: documentation), bundleID: "com.example.Docs")))
+    @Test(arguments: [([2, 3], rightHalf), ([], topLeft), ([3, 4], topLeft)] as [([Int], CGRect)]) func aLayoutPutsAWindowInItsZonesOrWhereTheyAreGoneAtItsShareOfTheDisplay(
+        zones: [Int], expected: CGRect
+    ) {
+        let app = WorkspaceAppSnapshot(bundleID: "com.example.Editor", displayUUID: DesktopFixtures.primaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 0.5), zoneIndices: zones)
+        expectNoDifference(applying([app]).state.windows[50]?.frame, expected)
+    }
+
+    @Test(
+        arguments: [(.file(url: URL(filePath: "/tmp/guide.pdf")), .file(url: URL(filePath: "/tmp/guide.pdf"))), (nil, .appBundle(bundleID: "com.example.Docs"))]
+            as [(WorkspaceLaunchTarget?, WorkspaceLaunchTarget)]) func aLayoutOpensOnlyTheAppsWithoutAWindow(target: WorkspaceLaunchTarget?, expected: WorkspaceLaunchTarget)
+    {
+        let apps = ["com.example.Editor", "com.example.Docs"].map { bundleID in
+            WorkspaceAppSnapshot(bundleID: bundleID, displayUUID: DesktopFixtures.primaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 1, height: 1), launchTarget: target)
+        }
+        expectNoDifference(applying(apps).effects.filter { effect in effect.is(\.launchTarget) }, [.launchTarget(target: expected, bundleID: "com.example.Docs")])
     }
 
     @Test(.temporaryFolder) func fileLayoutPersistencePersistsLoadsAndDeletesAtomically() async throws {
