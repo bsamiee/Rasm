@@ -13,6 +13,8 @@ private final class Memory: NSObject, MTLAllocation, Sendable {
 
 extension [any MTLAllocation] { fileprivate func holds(_ expected: Memory...) -> Bool { count == expected.count && zip(self, expected).allSatisfy { first, second in first === second } } }
 
+extension WorkingSet.Change { fileprivate var balance: SIMD2<Int> { SIMD2(persistent.added.count - persistent.removed.count, transient.added.count - transient.removed.count) } }
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct WorkingSetTests {
@@ -48,21 +50,18 @@ struct WorkingSetTests {
         #expect(set.size == 0)
     }
 
-    @Test func movesMemoryBetweenItsSetsAsOwnersComeAndGo() throws {
+    @Test func memoryIsHeldOnceUntilItsLastOwnerAndFrameAreGone() throws {
         var set = WorkingSet()
         let texture = Memory(10)
-        let owners = (Memory(1), Memory(2))
-        let (one, other) = (ObjectIdentifier(owners.0), ObjectIdentifier(owners.1))
-        defer { withExtendedLifetime(owners) {} }
-        _ = try set.acquire([texture], limit: 100)
-        let promoted = set.update(adding: [texture], removing: [], owner: one)
-        #expect(promoted.persistent.added.holds(texture) && promoted.transient.removed.holds(texture))
-        let joined = set.update(adding: [texture], removing: [], owner: other)
-        #expect(joined.persistent.added.isEmpty)
-        #expect(set.update(adding: [], removing: [texture], owner: one).persistent.removed.isEmpty)
-        let demoted = set.update(adding: [], removing: [texture], owner: other)
-        #expect(demoted.persistent.removed.holds(texture) && demoted.transient.added.holds(texture))
-        #expect(set.size == 10)
+        let (first, second) = (ObjectIdentifier(Memory.self), ObjectIdentifier(WorkingSet.self))
+        let held = try [
+            set.acquire([texture], limit: 100), set.update(adding: [texture], removing: [], owner: first), set.update(adding: [texture], removing: [], owner: second),
+            set.update(adding: [], removing: [texture], owner: first), set.update(adding: [], removing: [texture], owner: second)
+        ]
+        set.retire([texture])
+        let balances = (held + [set.flush()]).map(\.balance)
+        #expect(balances.indices.map { index in balances[...index].reduce(.zero, &+) } == [SIMD2(0, 1), SIMD2(1, 0), SIMD2(1, 0), SIMD2(1, 0), SIMD2(0, 1), SIMD2(0, 0)])
+        #expect(set.size == 0)
     }
 
     @Test func countsMemoryOfOwnersAgainstTheLimit() throws {
