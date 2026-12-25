@@ -58,6 +58,23 @@ struct FilterQueryTests {
         expectNoDifference(try records.map(predicate.evaluate), admitted)
     }
 
+    @Test(arguments: [
+        (DatePeriod.current(.day), day(0), day(1)), (.previous(.day), day(-1), day(0)), (.trailing(7, .day), day(-6), day(1)), (.trailing(0, .day), day(0), day(1)),
+        (.previous(.month), day(-31), day(0)), (.current(.year), day(0), day(365))
+    ]) func periodsFollowTheDayTheyAreAskedOn(period: DatePeriod, start: Date, end: Date) throws {
+        let interval = try #require(period.interval(at: day(0, hour: 15), in: calendar))
+        expectNoDifference([interval.start, interval.end], [start, end])
+        let predicate = FilterQuery<Field>(criteria: [.init(fieldID: .due, condition: .period(period))]).predicate(over: Record.fields, calendar: calendar, now: day(0, hour: 15))
+        expectNoDifference(try predicate.evaluate(records[0]), interval.start <= day(0, hour: 9) && day(0, hour: 9) < interval.end)
+    }
+
+    @Test func aLockedCriterionOutlivesClear() {
+        var query = FilterQuery<Field>(searchText: "a", criteria: [.init(fieldID: .done, condition: .flag(true), isLocked: true), .init(fieldID: .score, condition: .number(.init(.less, 1)))])
+        query.clear()
+        expectNoDifference(query.criteria.map(\.fieldID), [.done])
+        #expect(query.isEmpty)
+    }
+
     @Test func criteriaCombineByAllOrAnyAndSkipThoseTurnedOff() throws {
         let (done, high) = (FilterQuery<Field>.Criterion(fieldID: .done, condition: .flag(true)), FilterQuery<Field>.Criterion(fieldID: .score, condition: .number(.init(.greater, 4))))
         let off = FilterQuery<Field>.Criterion(fieldID: .score, condition: .number(.init(.less, 0)), isEnabled: false)
@@ -67,7 +84,7 @@ struct FilterQueryTests {
     }
 
     @Test func aStoredQueryFiltersTheSameRecords() throws {
-        let query = FilterQuery<Field>(searchText: "cflnch", criteria: [.init(fieldID: .due, condition: .date(.init(between: day(0)...day(1))))])
+        let query = FilterQuery<Field>(searchText: "launch", criteria: [.init(fieldID: .due, condition: .date(.init(between: day(0)...day(1))))])
         let stored = try JSONDecoder().decode(FilterQuery<Field>.self, from: JSONEncoder().encode(query))
         expectNoDifference(stored, query)
         expectNoDifference(try stored.filtered(records, over: Record.fields, searching: \.title, calendar: calendar).map(\.title), ["Café Launch"])

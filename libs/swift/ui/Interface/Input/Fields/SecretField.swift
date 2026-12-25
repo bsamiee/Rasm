@@ -69,10 +69,13 @@ extension NSPasteboard {
         let revision = writeObjects([item]) ? changeCount : nil
         let expiration = clock.now.advanced(by: lifetime)
         return revision.map { revision in
+            let clear: @MainActor () -> Void = { (self.changeCount == revision ? self : nil)?.clearContents() }
+            let quitting = NotificationCenter.default.addObserver(for: NSApplication.WillTerminateMessage.self) { _ in clear() }
             Task {
+                defer { NotificationCenter.default.removeObserver(quitting) }
                 switch await Result(catching: { try await clock.sleep(until: expiration, tolerance: nil) }) {
-                case .success where changeCount == revision: clearContents()
-                case .success, .failure: ()
+                case .success: clear()
+                case .failure: ()
                 }
             }
             return revision
