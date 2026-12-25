@@ -1,6 +1,6 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, expect, it, vi } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Array, Effect, Number } from 'effect';
+import { Array, Effect, Number, Record } from 'effect';
 import { page } from 'vitest/browser';
 import { EdgeScrollCases } from '#/scroll/edge.cases';
 
@@ -111,6 +111,29 @@ it.live.each([
         yield* Effect.promise(() => expect.poll(scrolled).toEqual(scrolls));
         yield* rest;
         assert.deepStrictEqual<readonly string[]>(scrolled(), scrolls);
+        yield* pointer({ keys: '[/MouseLeft]' });
+    }),
+);
+
+it.live.each([
+    { browser: 'Safari on a phone, whose boxes start at the visible corner', offsetTop: 300, pageTop: 300, from: 150, to: 8 },
+    { browser: 'a browser whose boxes start at the corner of the page', offsetTop: 100, pageTop: 400, from: 250, to: 108 },
+])(
+    'pulls at the visible edge of a page zoomed in by pinch: $browser',
+    Effect.fnUntraced(function* ({ offsetTop, pageTop, from, to }) {
+        const { drag, pointer } = yield* open('tall');
+        const list = column.element();
+        yield* Effect.sync(() => {
+            window.scrollTo(0, 300);
+            list.scrollTo(0, list.scrollHeight);
+        });
+        const furthest = list.scrollTop;
+        yield* Effect.acquireRelease(
+            Effect.sync(() => Record.toEntries({ offsetTop, pageTop, height: 200 }).map(([name, value]) => vi.spyOn(VisualViewport.prototype, name, 'get').mockReturnValue(value))),
+            (spies) => Effect.sync(() => spies.forEach((spy) => spy.mockRestore())),
+        );
+        yield* drag([100, from], [100, to + 40], [100, to]);
+        yield* Effect.promise(() => expect.poll(() => list.scrollTop).toBeLessThan(furthest - 20));
         yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );

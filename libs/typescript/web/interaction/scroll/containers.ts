@@ -25,10 +25,11 @@ const freedom = (element: Element): { readonly x: boolean; readonly y: boolean }
     return { x: scrolls(overflowX) && element.scrollWidth > element.clientWidth, y: scrolls(overflowY) && element.scrollHeight > element.clientHeight };
 };
 
-const screenOf = ({ ownerDocument: { defaultView } }: Element): DOMRect => {
+const screenOf = ({ ownerDocument: { defaultView, documentElement } }: Element): DOMRect => {
     const { visualViewport, innerWidth, innerHeight } = defaultView ?? globalThis;
-    const { offsetLeft = 0, offsetTop = 0, width = innerWidth, height = innerHeight } = visualViewport ?? {};
-    return new DOMRect(offsetLeft, offsetTop, width, height);
+    const { left, top } = documentElement.getBoundingClientRect();
+    const { pageLeft = -left, pageTop = -top, width = innerWidth, height = innerHeight } = visualViewport ?? {};
+    return new DOMRect(pageLeft + left, pageTop + top, width, height);
 };
 
 const snapportOf = (element: Element, box: DOMRect): DOMRect => {
