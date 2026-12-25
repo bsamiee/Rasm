@@ -428,6 +428,7 @@ catalogs:
         '@cloudflare/build-output-utils': ^1.0.5
         '@cloudflare/config': ^1.3.1
         '@cloudflare/workers-types': ^5.20261223.1
+        '@confluentinc/schemaregistry': ^1.11.0
         '@effect/chat-discord': ^4.2.2
         '@effect/chat-slack': ^4.2.2
         '@effect/chat-teams': ^4.2.2
@@ -553,6 +554,11 @@ overrides:
     # Workers runners hold no browser or UI projects, so the workspace's beta plugins stay out of their dependency graph
     'vitest@~5.1.2>@vitest/browser-playwright:peer': '-'
     'vitest@~5.1.2>@vitest/ui:peer': '-'
+
+packageExtensions:
+    '@confluentinc/schemaregistry':
+        dependencies:
+            '@hapi/wreck': ^18.1.3 # `dist/oauth/oauth-client-azure-imds.js` requires it undeclared, which a store without hoisting refuses, until the package declares it
 
 # --- [BUILDS] ---------------------------------------------------------------------------
 

@@ -1,60 +1,50 @@
-import { AVRO_TYPE, AvroDeserializer, type AvroSerdeConfig, AvroSerializer } from '@confluentinc/schemaregistry';
+import { AVRO_TYPE, AvroDeserializer, type AvroSerdeConfig, AvroSerializer, type SchemaInfo } from '@confluentinc/schemaregistry';
 import avro, { type ForSchemaOptions } from 'avsc';
-import { Array, Chunk, Effect, Formatter, MutableRef, Option, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
-import { ConfluentCodec } from '#/formats/confluent-codec';
+import { Array, Chunk, MutableRef, Schema, SchemaIssue, UndefinedOr } from 'effect';
+import { SchemaFormat } from '#/format';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type AvroSchemaInput = Parameters<typeof avro.Type.forSchema>[0];
-type AvroOptions = ConfluentCodec & AvroSerdeConfig;
+type Definition = Parameters<typeof avro.Type.forSchema>[0];
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+class AvroSchemaFormat<S extends Schema.Top> extends SchemaFormat<S['Type'], S['DecodingServices'], S['EncodingServices']> {
+    readonly #definition: Definition;
 
-const toSchemaInfo = (input: AvroSchemaInput, options: ConfluentCodec = {}) => ConfluentCodec.toSchemaInfo(AVRO_TYPE)(input, options);
+    constructor(message: S, { definition, serde, ...registration }: Pick<SchemaInfo, 'references' | 'metadata' | 'ruleSet'> & { readonly definition: Definition; readonly serde?: AvroSerdeConfig }) {
+        super({ message, info: { ...registration, schemaType: AVRO_TYPE, schema: SchemaFormat.encodeDefinition(definition) }, Serializer: AvroSerializer, Deserializer: AvroDeserializer, config: { ...serde } });
+        this.#definition = definition;
+    }
 
-function codec<A, RD, RE>(input: AvroSchemaInput, options: AvroOptions & { readonly domainSchema: Schema.Codec<A, unknown, RD, RE> }): ReturnType<typeof ConfluentCodec.codec<A, RD, RE, AvroOptions>>;
-function codec(input: AvroSchemaInput, options?: AvroOptions & { readonly domainSchema?: never }): ReturnType<typeof ConfluentCodec.codec<unknown, never, never, AvroOptions>>;
-function codec(input: AvroSchemaInput, options: AvroOptions & { readonly domainSchema?: Schema.Top } = {}) {
-    return toSchemaInfo(input, options).pipe(
-        Effect.fromResult,
-        Effect.flatMap((schemaInfo) => ConfluentCodec.codec({ message: options.domainSchema ?? Schema.Unknown, schemaInfo, Serializer: AvroSerializer, Deserializer: AvroDeserializer, options })),
-    );
-}
-
-const AvroFormat = {
-    toSchemaInfo,
-    codec,
-    schema<S extends Schema.Top = Schema.Unknown>(input: AvroSchemaInput, options: Partial<ForSchemaOptions> & { readonly writerSchema?: AvroSchemaInput; readonly domainSchema?: S } = {}): Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']> {
-        const reader = avro.Type.forSchema(input, options);
-        const resolver = Option.fromUndefinedOr(options.writerSchema).pipe(
-            Option.map((writer) => avro.Type.forSchema(writer, options)),
-            Option.filter((writer) => !reader.equals(writer)),
-            Option.map((writer) => reader.createResolver(writer)),
-            Option.getOrUndefined,
-        );
+    binary({ writer, ...options }: Partial<ForSchemaOptions> & { readonly writer?: Definition } = {}): Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']> {
+        const type = avro.Type.forSchema(this.#definition, options);
+        const resolver = UndefinedOr.map(writer, (written) => type.createResolver(avro.Type.forSchema(written, options)));
         return Schema.Uint8Array.pipe(
             Schema.decodeTo(Schema.Unknown, {
-                decode: ConfluentCodec.tryTransform((bytes: Uint8Array): unknown => reader.fromBuffer(bytes, resolver)),
-                encode: SchemaGetter.transformEffect((value: unknown, parseOptions) => {
+                decode: SchemaFormat.attempt((bytes: Uint8Array): unknown => type.fromBuffer(bytes, resolver)),
+                encode: SchemaFormat.attempt((value: unknown) => {
                     const issues = MutableRef.make(Chunk.empty<SchemaIssue.Issue>());
-                    return Effect.try({
-                        try: () => {
-                            reader.isValid(value, {
-                                errorHook: (path, invalid, type) => {
-                                    MutableRef.update(issues, Chunk.append(new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ expected: type.toString() }, invalid, parseOptions))));
-                                },
-                            });
-                            return MutableRef.get(issues).pipe(Chunk.toReadonlyArray, Array.match({ onEmpty: () => Result.succeed(reader.toBuffer(value)), onNonEmpty: (all) => Result.fail(all.length === 1 ? all[0] : new SchemaIssue.Composite(Schema.Unknown.ast, all, value, parseOptions)) }));
+                    type.isValid(value, {
+                        errorHook: (path, invalid, expected) => {
+                            MutableRef.update(issues, Chunk.append(new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ expected: expected.toString() }, invalid))));
                         },
-                        catch: (cause) => (Schema.isSchemaError(cause) ? cause.issue : new SchemaIssue.InvalidValue({ message: Formatter.format(cause) }, value, parseOptions)),
-                    }).pipe(Effect.flatMap(Effect.fromResult));
+                    });
+                    return issues.pipe(
+                        MutableRef.get,
+                        Chunk.toReadonlyArray,
+                        Array.match({
+                            onEmpty: () => type.toBuffer(value),
+                            onNonEmpty: (all) => {
+                                throw new Schema.SchemaError(new SchemaIssue.Composite(Schema.Unknown.ast, all, value));
+                            },
+                        }),
+                    );
                 }),
             }),
-            Schema.decodeTo(options.domainSchema ?? Schema.Unknown),
+            Schema.decodeTo(this.message),
         );
-    },
-};
+    }
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { AvroFormat };
+export { AvroSchemaFormat };

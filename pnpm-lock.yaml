@@ -1061,6 +1061,8 @@ overrides:
   vitest@~5.1.2>@vitest/browser-playwright:peer: '-'
   vitest@~5.1.2>@vitest/ui:peer: '-'
 
+packageExtensionsChecksum: sha256-mi0LeC3KjgPoAeID6THo/lyPMX/y0cRtDbKvxu/Dvi8=
+
 patchedDependencies:
   '@cloudflare/vite-plugin@2.2.3': ea4cf41976478059a85e0015b013b54b5f083a6d3a9dcd83ca4b85daabad4154
   '@effect/platform-node-shared@4.2.2': 5d4395adcc0a314f2433581de566752eefdf202c9a9ca7a2ea0675e97cf8c2db
@@ -2493,9 +2495,6 @@ importers:
 
   libs/typescript/messaging/schema-registry:
     dependencies:
-      '@confluentinc/schemaregistry':
-        specifier: 'catalog:'
-        version: 1.11.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       '@rasm/errors':
         specifier: workspace:*
         version: link:../../data/errors
@@ -2506,6 +2505,9 @@ importers:
       '@bufbuild/protovalidate':
         specifier: 'catalog:'
         version: 1.3.2(@bufbuild/protobuf@2.17.0)
+      '@confluentinc/schemaregistry':
+        specifier: 'catalog:'
+        version: 1.11.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4486,12 +4488,6 @@ importers:
 
   tests/benchmarks/typescript/libraries/messaging:
     devDependencies:
-      '@bufbuild/protobuf':
-        specifier: 'catalog:'
-        version: 2.17.0
-      '@confluentinc/schemaregistry':
-        specifier: 'catalog:'
-        version: 1.11.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
@@ -4501,9 +4497,6 @@ importers:
       '@rasm/cloudevents':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/messaging/cloudevents
-      '@rasm/schema-registry':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/messaging/schema-registry
       '@rasm/webhooks':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/messaging/webhooks
@@ -5842,6 +5835,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
+      testcontainers:
+        specifier: 'catalog:'
+        version: 12.2.3(bare-buffer@3.7.3)(supports-color@10.2.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.4.6)
@@ -17581,6 +17577,7 @@ snapshots:
       '@google-cloud/kms': 5.7.0(supports-color@10.2.2)
       '@hackbg/miscreant-esm': 0.3.2-patch.3
       '@hapi/boom': 10.0.1
+      '@hapi/wreck': 18.1.3
       '@smithy/types': 3.7.2
       '@types/simple-oauth2': 5.0.8
       '@types/validator': 13.15.11
