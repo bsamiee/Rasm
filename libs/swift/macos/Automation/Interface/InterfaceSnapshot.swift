@@ -2,6 +2,7 @@ internal import AppKit
 internal import CoreGraphics
 internal import Encoding
 public import Foundation
+internal import Keyboard
 internal import OrderedCollections
 public import WindowServer
 
