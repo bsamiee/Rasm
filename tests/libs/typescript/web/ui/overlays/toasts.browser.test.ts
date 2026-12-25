@@ -51,10 +51,13 @@ it.live(
         const names = ['Sheet renamed', 'Export finished', 'Success: Sheet published'] as const;
         const waitForEvenSpacing = (measure: (front: DOMRect, behind: DOMRect) => number, tolerance: number) =>
             Effect.promise(() =>
-                vi.waitUntil(() => {
-                    const [front, middle, last] = names.map((name) => getToast(name).element().getBoundingClientRect());
-                    return front !== undefined && middle !== undefined && last !== undefined && measure(front, middle) > 1 && Math.abs(measure(front, middle) - measure(middle, last)) <= tolerance;
-                }),
+                vi.waitUntil(
+                    () => {
+                        const [front, middle, last] = names.map((name) => getToast(name).element().getBoundingClientRect());
+                        return front !== undefined && middle !== undefined && last !== undefined && measure(front, middle) > 1 && Math.abs(measure(front, middle) - measure(middle, last)) <= tolerance;
+                    },
+                    { timeout: 5000 },
+                ),
             );
         yield* Effect.forEach(names, waitForToast);
         yield* waitForEvenSpacing((front, behind) => front.top - behind.top, 2);

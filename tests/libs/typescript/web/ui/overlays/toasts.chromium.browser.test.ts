@@ -30,7 +30,7 @@ it.live(
 );
 
 it.live(
-    'leaves under a finger that starts on its text',
+    'leaves under a finger that starts beside its text',
     Effect.fnUntraced(function* () {
         yield* openCase(ToastsCases.page);
         yield* Effect.promise(() => page.getByRole('button', { name: 'remove' }).click());

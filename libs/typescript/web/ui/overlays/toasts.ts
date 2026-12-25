@@ -7,9 +7,10 @@ import { Array, Cause, Clock, Data, Duration, Effect, Option, Predicate, Schema,
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Component, Mount, Subscription, UiAtom, UiSchema, View } from 'effect/ui';
 import { Html, HtmlSubscription } from 'effect/ui/html';
-import { Button, DirectionProvider, ToastProvider, VirtualKeyboard } from 'effect/ui/kit';
-import { decorate, type StyleOptions } from '#/decorate';
-import { FeedbackProgress } from '#/feedback/progress';
+import { DirectionProvider, ToastProvider, VirtualKeyboard } from 'effect/ui/kit';
+import { ActionButton } from '#/actions/button';
+import { decorate } from '#/decorate';
+import { Notice } from '#/feedback/notice';
 import { type Localized, LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -22,14 +23,9 @@ const HISTORY_LIMIT = 100;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Toast<A = never> {
+interface Toast<A = never> extends Pick<Notice<never>, 'label' | 'description' | 'tone' | 'details' | 'progress'> {
     readonly id?: string | undefined;
-    readonly label: string;
-    readonly description?: string | undefined;
-    readonly tone?: StyleOptions['tone'];
     readonly leading?: (<Msg>(h: Html.H<Msg>) => View.Input<Msg>) | undefined;
-    readonly details?: string | undefined;
-    readonly progress?: number | null | undefined;
     readonly actions?: readonly { readonly label: string; readonly value: A }[] | undefined;
     readonly dismissible?: boolean | undefined;
     readonly duration?: Duration.Input | undefined;
@@ -67,17 +63,13 @@ const Message = UiSchema.TaggedEnum({ Dismissed: { key: Schema.Int, dismissal: D
 
 const texts = translate('en', { toasts: 'Notifications' }, { ar: { toasts: 'الإشعارات' }, fa: { toasts: 'اعلان‌ها' } });
 
-const isSeverity = Schema.is(Schema.Literals(['success', 'warning', 'danger']));
-
-const formatSeverity = ({ tone }: Toast<unknown>, text: ReturnType<typeof LocaleProvider.text>) => (isSeverity(tone) ? `${text[tone]}: ` : undefined);
-
 const isOpen = ({ dismissal, retryable = false }: Entry) => dismissal === undefined || (retryable && dismissal.reason === 'action');
 
 const toTimerId = ({ key, revision }: Entry) => `${key}.${revision}`;
 
-const resolveDuration = ({ label, description = '', tone, details, progress, actions = [], duration }: Entry) => {
-    const isPersistent = tone === 'warning' || tone === 'danger' || details !== undefined || progress !== undefined || actions.length > 0;
-    return Duration.fromInputUnsafe(duration ?? (isPersistent ? Duration.infinity : Duration.max(READING_TIME.minimum, Duration.times(READING_TIME.perCharacter, label.length + description.length))));
+const resolveDuration = (entry: Entry) => {
+    const readingTime = Duration.max(READING_TIME.minimum, Duration.times(READING_TIME.perCharacter, entry.label.length + (entry.description?.length ?? 0)));
+    return Duration.fromInputUnsafe(entry.duration ?? (Notice.isTransient(entry) ? readingTime : Duration.infinity));
 };
 
 const reduce = (toasts: readonly Entry[]) =>
@@ -169,7 +161,7 @@ const track =
         );
     };
 
-const diffRequests = (previous: readonly Entry[], current: readonly Entry[], text: ReturnType<typeof LocaleProvider.text>) => {
+const diffRequests = (previous: readonly Entry[], current: readonly Entry[], locale: Intl.Locale | undefined) => {
     const currentKeys = new Set(current.map(({ key }) => key));
     const previousTimerIds = new Set(previous.map(toTimerId));
     return [
@@ -177,7 +169,7 @@ const diffRequests = (previous: readonly Entry[], current: readonly Entry[], tex
         ...current
             .filter((entry) => !previousTimerIds.has(toTimerId(entry)))
             .toReversed()
-            .map((entry) => ({ _tag: 'RequestedAdd' as const, toast: { id: `${entry.key}`, title: `${formatSeverity(entry, text) ?? ''}${entry.label}`, description: entry.description, dismissible: entry.dismissible, timeout: 0, priority: entry.tone === 'danger' ? ('high' as const) : ('low' as const) } })),
+            .map((entry) => ({ _tag: 'RequestedAdd' as const, toast: { id: `${entry.key}`, title: Notice.formatAnnouncement(entry, locale), description: entry.description, dismissible: entry.dismissible, timeout: 0, priority: entry.tone === 'danger' ? ('high' as const) : ('low' as const) } })),
     ];
 };
 
@@ -193,23 +185,20 @@ const runTimers = (timerIds: readonly string[]) =>
 const Relay = Html.component({ name: 'ToastsRelay', props: Schema.Struct({ locale: Schema.optionalKey(Locale), timerIds: Schema.Array(Schema.String) }), model: Schema.Null, message: ToastProvider.receives }).make({
     init: () => null,
     update: ($, request) => $.send(ToastProvider, request),
-    subscriptions: ({ props: { locale, timerIds } }) => {
-        const text = LocaleProvider.text(locale);
-        return [
-            Subscription.make('requests', [text.locale.baseName], () =>
-                Atom.toStream(entries.atom).pipe(
-                    Stream.mapAccum(
-                        (): readonly Entry[] => [],
-                        (previous, toasts) => {
-                            const current = toasts.filter(isOpen);
-                            return [current, diffRequests(previous, current, text)];
-                        },
-                    ),
+    subscriptions: ({ props: { locale, timerIds } }) => [
+        Subscription.make('requests', [locale?.baseName ?? ''], () =>
+            Atom.toStream(entries.atom).pipe(
+                Stream.mapAccum(
+                    (): readonly Entry[] => [],
+                    (previous, toasts) => {
+                        const current = toasts.filter(isOpen);
+                        return [current, diffRequests(previous, current, locale)];
+                    },
                 ),
             ),
-            timerIds.length > 0 && Subscription.make('timers', timerIds, () => runTimers(timerIds)),
-        ];
-    },
+        ),
+        timerIds.length > 0 && Subscription.make('timers', timerIds, () => runTimers(timerIds)),
+    ],
     view: () => View.text(''),
 });
 
@@ -217,7 +206,6 @@ const Provider = decorate(ToastProvider);
 
 const renderCard = (h: Localized<typeof Message.Type>, parts: Component.Headless.Parts<typeof ToastProvider>, drag: Parameters<typeof Drag>[0]) => (toast: (typeof parts)['toasts'][number], entry: Entry) => {
     const { key, revision, label, description, tone, leading, details, progress, actions = [], dismissal, dismissible = true } = entry;
-    const text = LocaleProvider.text(h.reads.locale);
     const dismiss = (by: typeof Dismissal.Type) => Message.Dismissed({ key, dismissal: by });
     return parts
         .content({ element: h.div, toast })
@@ -226,26 +214,22 @@ const renderCard = (h: Localized<typeof Message.Type>, parts: Component.Headless
             decorate(h.div.attr('part', 'Toasts-popup'), 'popup', { tone }).children(
                 h.span.attr('part', 'Toasts-swipe-area'),
                 revision === 0 ? undefined : h.span.key(`highlight-${revision}`).attrs({ part: 'Toasts-highlight', 'data-phase': 'once' }),
-                h.div.attr('part', 'Toasts-content').children(
-                    leading === undefined && progress !== null && !isSeverity(tone)
-                        ? undefined
-                        : h.span
-                              .key(`icon-${revision}`)
-                              .attrs({ part: 'Toasts-icon', 'data-phase': progress === null ? '' : undefined, 'data-presence': revision > 0 && progress !== null ? 'added' : undefined, 'aria-hidden': 'true' })
-                              .style(Presence.style({ enter: { opacity: 0, scale: 0.8 } }))
-                              .children(progress === null ? undefined : leading?.(h)),
-                    h.div.attr('part', 'Toasts-text').children(
-                        parts.title({ element: h.p, toast }).children(
-                            UndefinedOr.map(formatSeverity(entry, text), (severity) => h.span.attr('data-visually-hidden', '').children(severity)),
-                            label,
-                        ),
-                        description === undefined ? undefined : parts.description({ element: h.p, toast }).children(description),
-                    ),
-                    actions.map((action, index) => Button(h, { element: parts.action({ element: decorate(h.button.key(`action-${index}`), 'button', { size: 's' }), toast }), onPress: dismiss({ reason: 'action', index }) }).children(action.label)),
-                    dismissible ? Button(h, { element: decorate(h.button.attrs({ part: 'Toasts-close', 'aria-label': text.close }), 'button', { size: 's', variant: 'ghost', shape: 'square' }), onPress: dismiss({ reason: 'close' }) }) : undefined,
-                ),
-                typeof progress === 'number' ? FeedbackProgress(h, { label, value: progress, labels: 'hidden', tone }) : undefined,
-                details === undefined ? undefined : decorate(h.details.attr('part', 'Toasts-details'), 'disclosure').children(h.summary(text.details), h.p(details)),
+                Notice(h, {
+                    label,
+                    description,
+                    tone,
+                    details,
+                    progress,
+                    announced: false,
+                    variant: 'plain',
+                    leading: leading?.(h),
+                    trailing: [
+                        ...actions.map((action, index) => h.span.key(`action-${index}`).children(ActionButton(h, { label: action.label, size: 's', message: dismiss({ reason: 'action', index }) }))),
+                        dismissible ? ActionButton(h, { label: LocaleProvider.text(h.reads.locale).close, size: 's', variant: 'ghost', shape: 'square', element: h.button.attr('part', 'Toasts-close'), message: dismiss({ reason: 'close' }) }) : undefined,
+                    ],
+                }),
+                parts.title({ element: h.span.attr('hidden', ''), toast }).children(toast.title),
+                toast.description === undefined ? undefined : parts.description({ element: h.span.attr('hidden', ''), toast }).children(toast.description),
             ),
         );
 };

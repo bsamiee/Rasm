@@ -17,7 +17,7 @@ const operations = {
     replace: Effect.as(Effect.andThen(Toasts.close('rename'), Toasts.add({ id: 'rename', label: 'Sheet renamed', duration })), 'replaced'),
     copy: Effect.as(Toasts.add({ label: 'Link copied', duration: '1500 millis' }), 'copied'),
     upload: Effect.as(Toasts.add({ label: 'Uploading courtyard set', progress: 0.6 }), 'uploading'),
-    warn: Effect.as(Toasts.add({ label: 'Connection lost', description: 'Changes stay on this device until it is back.', details: 'GET /sheets/A-102\n504 Gateway Timeout', tone: 'danger' }), 'warned'),
+    warn: Effect.as(Toasts.add({ label: 'Connection lost', description: 'Changes stay on this device until it is back.', details: { content: 'GET /sheets/A-102\n504 Gateway Timeout' }, tone: 'danger' }), 'warned'),
     remove: Effect.map(Toasts.ask({ label: 'Sheet removed', actions: [{ label: 'Undo', value: 'restored' }] }), (dismissal) => (dismissal.reason === 'action' ? dismissal.value : dismissal.reason)),
     save: Effect.sleep('200 millis').pipe(Effect.as('saved'), Toasts.track({ running: { label: 'Saving drawing' }, success: () => ({ label: 'Drawing saved' }), failure: () => undefined })),
 };
