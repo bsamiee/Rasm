@@ -56,6 +56,11 @@ it.each([
     assert.strictEqual(UploadError.of({ _tag: 'Rejected', detail, hint }, 'photo').message, message);
 });
 
+it.prop('words and reports a negative amount by its digits, alone, held or listed', { amount: Schema.BigInt.check(Schema.isLessThanBigInt(0n)) }, ({ amount }) => {
+    const error = UploadError.of({ _tag: 'Rejected', detail: Option.some(amount), hint: [amount] }, 'photo');
+    assert.deepStrictEqual({ message: error.message, attributes: error[ErrorReporter.attributes] }, { message: `photo: rejected (detail ${amount}, hint ${amount})`, attributes: { detail: `${amount}`, hint: [`${amount}`], subject: 'photo', reason: 'Rejected' } });
+});
+
 it('describes values nested in options and arrays by the rule of the error class, an empty description hiding the value', () => {
     const { message } = UploadError.of({ _tag: 'Rejected', detail: Option.some(new URL('https://example.com/a')), hint: ['password', new URL('https://example.org/b'), 'retry'] }, 'photo');
     assert.strictEqual(message, 'photo: rejected (detail example.com, hint example.org, retry)');

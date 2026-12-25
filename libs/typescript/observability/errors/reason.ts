@@ -79,6 +79,7 @@ const scalar = (value: unknown, describe: typeof ReasonError.describe): Option.O
             Match.when(Option.isOption, (held) => Option.flatMap(held, (inner) => scalar(inner, describe))),
             Match.when(Duration.isDuration, flow(Duration.format, Option.some<Attribute>)),
             Match.when(ByteSize.isByteSize, (size) => Option.some<Attribute>(ByteSize.format(size))),
+            Match.when(Predicate.isBigInt, (count) => Option.some<Attribute>(`${count}`)),
             Match.whenOr(Predicate.isString, Predicate.isNumber, Predicate.isBoolean, (primitive) => Option.some<Attribute>(primitive)),
             Match.orElse(Option.none<Attribute>),
         ),
