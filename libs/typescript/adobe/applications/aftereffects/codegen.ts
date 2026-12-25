@@ -60,9 +60,9 @@ const reference = Effect.fnUntraced(function* ({ pages }: { readonly pages: stri
     const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const root = path.join(pages, 'after-effects-api');
     const classes = yield* Effect.forEach(Array.filter(yield* files.readDirectory(root), String.endsWith('.md')), (page) => Effect.flatMap(files.readFileString(path.join(root, page)), readPage), { concurrency: 'unbounded' });
-    return `const reference: string = ${Codegen.literal(yield* encodeClasses(classes.filter(({ fields, methods }) => fields.length + methods.length > 0)))};\n\nexport { reference };\n`;
+    return { 'reference.js': `const reference = ${Codegen.literal(yield* encodeClasses(classes.filter(({ fields, methods }) => fields.length + methods.length > 0)))};\n\nexport { reference };\n`, 'reference.d.ts': 'declare const reference: string;\n\nexport { reference };\n' };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default { 'dist/reference.ts': { sources: { pages: { package: 'aftereffects-reference', inputs: ['aftereffectsReference'], system: 'x86_64-linux' } }, make: reference } };
+export default { dist: { sources: { pages: { package: 'aftereffects-reference', inputs: ['aftereffectsReference'], system: 'x86_64-linux' } }, make: reference } };

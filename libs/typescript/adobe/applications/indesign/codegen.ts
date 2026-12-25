@@ -11,10 +11,10 @@ const model = () =>
     TypeScriptDeclarations.make({ modules: join(import.meta.dirname, 'node_modules') }).pipe(
         Effect.flatMap(({ load }) => load(InDesignDeclarations)),
         Effect.flatMap((declared) => encodeModel(declared.model())),
-        Effect.map((text) => `const objectModel: string = ${Codegen.literal(text)};\n\nexport { objectModel };\n`),
+        Effect.map((text) => ({ 'object-model.js': `const objectModel = ${Codegen.literal(text)};\n\nexport { objectModel };\n`, 'object-model.d.ts': 'declare const objectModel: string;\n\nexport { objectModel };\n' })),
         Effect.scoped,
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default { 'dist/object-model.ts': { make: model } };
+export default { dist: { make: model } };

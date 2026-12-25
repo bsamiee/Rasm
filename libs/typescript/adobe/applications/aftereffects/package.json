@@ -5,7 +5,8 @@
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*": "./*.ts"
+        "#/*": "./*.ts",
+        "#/dist/*": "./dist/*.js"
     },
     "exports": {
         "./application": "./application.ts",

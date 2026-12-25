@@ -1,6 +1,5 @@
 {
     "extends": ["./base.json", "../../libs/typescript/adobe/platform/uxp/tsconfig.base.json"],
-    "files": ["../../libs/typescript/adobe/applications/indesign/dist/object-model.ts"],
     "include": [
         "../../libs/typescript/adobe/applications",
         "../../libs/typescript/adobe/platform/object-model",
