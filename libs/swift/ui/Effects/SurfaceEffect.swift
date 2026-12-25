@@ -74,6 +74,14 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
     let id: ID
     let pass: EffectPass
     let isEnabled: Bool
+    let isClocked: Bool
+
+    var isInline: Bool {
+        switch pass {
+        case .inline: true
+        case .surface: false
+        }
+    }
 }
 
 // --- [PROTOCOLS]
@@ -85,7 +93,11 @@ public protocol Effect: Sendable {
     var withoutFlashes: Self { get }
 }
 
-public protocol SurfaceEffect: Effect, Equatable { func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] }
+public protocol SurfaceEffect: Effect, Equatable {
+    var resolvesOverTime: Bool { get }
+
+    func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass]
+}
 
 public protocol InlineSurfaceEffect: SurfaceEffect { func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass }
 
@@ -109,7 +121,11 @@ extension Effect {
     internal func isEnabled(context: EffectContext, budget: EffectBudget) -> Bool { budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency) }
 }
 
-extension SurfaceEffect { fileprivate func matches(_ other: any SurfaceEffect) -> Bool { self == other as? Self } }
+extension SurfaceEffect {
+    public var resolvesOverTime: Bool { false }
+
+    fileprivate func matches(_ other: any SurfaceEffect) -> Bool { self == other as? Self }
+}
 
 extension InlineSurfaceEffect { public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { [.inline { size in inlinePass(in: size, context: context, budget: budget) }] } }
 
@@ -154,6 +170,9 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
     public var drivers: EffectDriver { metadata.drivers }
     public var authoredColors: Set<Color> { metadata.authoredColors }
     public var degradesOnReduceTransparency: Bool { metadata.degradesOnReduceTransparency }
+    public var resolvesOverTime: Bool { entries.contains { entry in entry.effect.resolvesOverTime } }
+
+    public var steps: [Self] { entries.indices.map { last in Self(entries.prefix(through: last).map { entry in (entry.effect, entry.key) }) } }
 
     private func active(in context: EffectContext, budget: EffectBudget) -> some Sequence<any SurfaceEffect> { entries.lazy.map(\.effect).filter { $0.isEnabled(context: context, budget: budget) } }
 
@@ -182,8 +201,9 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
     internal func resolvedPasses(context: EffectContext, budget: EffectBudget) -> [ResolvedEffectPass] {
         entries.flatMap { effect, key, occurrence in
             let enabled = effect.isEnabled(context: context, budget: budget)
+            let clocked = effect.drivers.contains(.clock)
             return effect.passes(context: context, budget: budget).enumerated().map { offset, pass in
-                ResolvedEffectPass(id: .init(effect: key, occurrence: occurrence, passIndex: offset), pass: pass, isEnabled: enabled)
+                ResolvedEffectPass(id: .init(effect: key, occurrence: occurrence, passIndex: offset), pass: pass, isEnabled: enabled, isClocked: clocked)
             }
         }
     }
@@ -397,6 +417,8 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
         chain = { time in effects(timeline().value(time: time)) }
     }
 
+    public var resolvesOverTime: Bool { true }
+
     public static func == (lhs: Self, rhs: Self) -> Bool { (lhs.input, lhs.start, lhs.plays, lhs.duration) == (rhs.input, rhs.start, rhs.plays, rhs.duration) }
 
     public var withoutFlashes: Self {
@@ -426,28 +448,48 @@ extension SurfaceKeyframeEffect where Input == EmptyAnimatableData {
 
 // --- [RENDERING]
 
-struct EffectPassModifier: ViewModifier {
-    let chain: EffectChain
-    let passes: [ResolvedEffectPass]
+@Animatable struct InlineEffects: ViewModifier {
+    var interaction: SurfaceInteraction
     let isEnabled: Bool
-    let context: EffectContext
-    let clock: SurfaceEffectClock
+    let slots: Int
+    let resolve: (SurfaceInteraction) -> [ResolvedEffectPass]
 
     func body(content: Content) -> some View {
-        let inline = passes.compactMap { pass in
+        let passes = resolve(interaction).compactMap { pass -> ((@Sendable (CGSize) -> InlinePass), Bool)? in
             switch pass.pass {
-            case .inline(let resolve): Optional((resolve, isEnabled && pass.isEnabled))
+            case .inline(let draw): (draw, isEnabled && pass.isEnabled)
             case .surface: nil
             }
         }
-        content.modifier(InlinePassModifier(passes: inline[...], groupsSource: true)).background { surfaces(.background) }.overlay { surfaces(.overlay).allowsHitTesting(false) }
+        let empty: ((@Sendable (CGSize) -> InlinePass), Bool) = ({ _ in .disabled }, false)
+        content.modifier(InlinePassModifier(passes: (passes + repeatElement(empty, count: max(0, slots - passes.count)))[...], groupsSource: true))
+    }
+}
+
+struct EffectSurfaces: View {
+    let placement: EffectPass.Placement
+    let chain: EffectChain
+    let isEnabled: Bool
+    let context: EffectContext
+    let clock: SurfaceEffectClock
+    let budget: EffectBudget
+    let isTicking: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !(isTicking && chain.resolvesOverTime))) { _ in
+            layers(in: isTicking && chain.resolvesOverTime ? context.withTime(clock.time(at: CACurrentMediaTime())) : context)
+        }
     }
 
-    private func surfaces(_ placement: EffectPass.Placement) -> some View {
-        let layers = passes.compactMap { pass in
+    private func layers(in context: EffectContext) -> some View {
+        let layers = chain.resolvedPasses(context: context, budget: budget).compactMap { pass in
             switch pass.pass {
             case .surface(placement, let configuration, let cadence, let pipelines, let limit, let encode):
-                Optional((id: pass.id, configuration: configuration, cadence: cadence, pipelines: pipelines, limit: limit, encode: encode, enabled: isEnabled && pass.isEnabled))
+                Optional(
+                    (
+                        id: pass.id, configuration: configuration, cadence: pass.isClocked && !isTicking && cadence == .display ? EffectPass.Cadence.demand : cadence, pipelines: pipelines,
+                        limit: limit, encode: encode, enabled: isEnabled && pass.isEnabled
+                    ))
             case .inline, .surface: nil
             }
         }
