@@ -21,7 +21,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     private let showsHover: Bool
     private let showsLegend: Bool?
     private let maximumVisibleMarks: Int?
-    private let colors: [Int: Color]
+    private let valueDomain: ClosedRange<Double>?
     private let selection: Binding<Position?>?
     private let scroll: Binding<Position.PrimitivePlottable>?
     private let positionFormat: (@MainActor (Position) -> Text)?
@@ -48,7 +48,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     public init(
         _ series: [ChartSeries<Position>], positionLabel: LocalizedStringResource, valueLabel: LocalizedStringResource, style: SeriesPlotStyle = .line(), seriesLabel: LocalizedStringResource? = nil,
         baseline: Double? = nil, domainGuides: [Position] = [], valueGuides: [Double] = [], showsAxes: Bool = true, showsExtrema: Bool = false, showsHover: Bool = true, showsLegend: Bool? = nil,
-        maximumVisibleMarks: Int? = nil, colors: [Int: Color] = [:], selection: Binding<Position?>? = nil, scroll: Binding<Position.PrimitivePlottable>? = nil,
+        maximumVisibleMarks: Int? = nil, valueDomain: ClosedRange<Double>? = nil, selection: Binding<Position?>? = nil, scroll: Binding<Position.PrimitivePlottable>? = nil,
         positionFormat: (@MainActor (Position) -> Text)? = nil, valueFormat: (@MainActor (Double) -> Text)? = nil
     ) {
         self.model = SeriesChartModel<Position>(series, style: style, baseline: baseline, showsExtrema: showsExtrema)
@@ -64,19 +64,14 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         self.showsHover = showsHover
         self.showsLegend = showsLegend
         self.maximumVisibleMarks = maximumVisibleMarks
-        self.colors = colors
+        self.valueDomain = valueDomain
         self.selection = selection
         self.scroll = scroll
         self.positionFormat = positionFormat
         self.valueFormat = valueFormat
     }
 
-    private var visibleLength: Double? {
-        model.scrollDomain.flatMap { domain in
-            let length = (Double(plotFrames?.container.width ?? 0) / domain.minimumWidth) * domain.span
-            return length > 0 && length < domain.span ? length : nil
-        }
-    }
+    private var visibleLength: Double? { model.visibleLength(in: plotFrames?.container.width ?? 0, limit: presentationStyle.maximumScrollWidth) }
 
     private var visibleStart: Position.PrimitivePlottable? {
         (scroll?.wrappedValue ?? scrollPosition).flatMap { position in model.extent?.contains(position) ?? model.categories.contains(position) ? position : nil } ?? model.extent?.lowerBound
@@ -99,11 +94,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         }
     }
 
-    private var resolvedColorOverrides: [Int: Color] {
-        let declared = model.seriesStyles.compactMapValues(\.color)
-        let merged = declared.merging(colors) { _, explicit in explicit }
-        return Dictionary(uniqueKeysWithValues: merged.map { entry in (entry.key, entry.value) })
-    }
+    private var seriesColors: [Int: Color] { Dictionary(uniqueKeysWithValues: model.seriesStyles.compactMap { id, style in style.color.map { color in (id, color) } }) }
 
     private var zonedCalendar: Calendar {
         var zoned = calendar
@@ -132,7 +123,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
                 }
             }
             let accessibility = model.accessibilityProjection(
-                positionTitle: positionTitle, valueTitle: valueTitle, locale: locale, calendar: zonedCalendar, valueGuides: valueGuides, layoutDirection: layoutDirection,
+                positionTitle: positionTitle, valueTitle: valueTitle, locale: locale, calendar: zonedCalendar, valueGuides: valueGuides, valueDomain: valueDomain, layoutDirection: layoutDirection,
                 isContinuous: isContinuousPlot)
             selectableChart.chartOverlay { proxy in
                 ZStack {
@@ -159,25 +150,20 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         let domainLabel: @MainActor (AxisValue) -> Text? = { tick in tick.as(Position.PrimitivePlottable.self).flatMap(Position.init(primitivePlottable:)).flatMap { positionFormat?($0) } }
         let measureLabel: @MainActor (AxisValue) -> Text? = { tick in tick.as(Double.self).flatMap { valueFormat?($0) } }
         return ChartAppearance(
-            series: model.labels.keys.elements, overrides: resolvedColorOverrides, showsAxes: showsAxes, labels: labels, xLabel: model.verticalDomain ? measureLabel : domainLabel,
+            series: model.labels.keys.elements, overrides: seriesColors, showsAxes: showsAxes, labels: labels, xLabel: model.verticalDomain ? measureLabel : domainLabel,
             yLabel: model.verticalDomain ? domainLabel : measureLabel)
     }
 
     private var selectableChart: some View {
-        let binding = Binding(get: { selectedPosition }, set: { value in select(value.flatMap(nearestPosition(to:))) })
-        let selected = isEnabled ? binding : .constant(binding.wrappedValue)
-        let axis: Axis = model.verticalDomain ? .vertical : .horizontal
-        return selecting(selected, along: axis).chartGesture { proxy in
-            let project: KeyPath<CGPoint, CGFloat> = axis == .vertical ? \.y : \.x
-            let select = axis == .vertical ? proxy.selectYValue(at:) : proxy.selectXValue(at:)
-            return SpatialTapGesture().onEnded { tap in select(tap.location[keyPath: project]) }
-        }
-    }
-
-    @ContentBuilder private func selecting(_ position: Binding<Position.PrimitivePlottable?>, along axis: Axis) -> some View {
-        switch axis {
-        case .vertical: scaledChart.chartYSelection(value: position)
-        case .horizontal: scaledChart.chartXSelection(value: position)
+        scaledChart.chartGesture { proxy in
+            SpatialTapGesture().onEnded { tap in
+                let position = model.verticalDomain ? proxy.value(atY: tap.location.y, as: Position.PrimitivePlottable.self) : proxy.value(atX: tap.location.x, as: Position.PrimitivePlottable.self)
+                let tapped = position.flatMap(nearestPosition(to:))
+                switch isEnabled {
+                case true: select(tapped == selectedPosition ? nil : tapped)
+                case false: ()
+                }
+            }
         }
     }
 
@@ -208,16 +194,21 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
             let marks = model.lineMarks(
                 viewport, visible: positions, axis: plotAxis, containerWidth: plotFrames?.container.width ?? 0, pixelLength: pixelLength, preservesTangents: interpolation != nil,
                 maximumMarks: maximumVisibleMarks, defaultBudget: presentationStyle.defaultMarkBudget)
-            let lower = min(viewport.values.lowerBound, valueGuides.min() ?? viewport.values.lowerBound)
-            let upper = max(viewport.values.upperBound, valueGuides.max() ?? viewport.values.upperBound)
+            let lower = valueDomain?.lowerBound ?? min(viewport.values.lowerBound, valueGuides.min() ?? viewport.values.lowerBound)
+            let upper = valueDomain?.upperBound ?? max(viewport.values.upperBound, valueGuides.max() ?? viewport.values.upperBound)
             SeriesChartMarksView(
                 model: model, style: style, visible: marks, positionLabel: positionLabel, valueLabel: valueLabel, seriesLabel: seriesLabel, domainGuides: domainGuides, valueGuides: valueGuides,
                 differentiate: differentiate, chartStyle: presentationStyle, theme: theme
             ).chartYScale(domain: .automatic(dataType: Double.self) { (domain: inout [Double]) in domain = [lower, upper] })
         default:
-            SeriesChartMarksView(
+            let marks = SeriesChartMarksView(
                 model: model, style: style, visible: nil, positionLabel: positionLabel, valueLabel: valueLabel, seriesLabel: seriesLabel, domainGuides: domainGuides, valueGuides: valueGuides,
                 differentiate: differentiate, chartStyle: presentationStyle, theme: theme)
+            switch (valueDomain, model.verticalDomain) {
+            case (let domain?, true): marks.chartXScale(domain: domain)
+            case (let domain?, false): marks.chartYScale(domain: domain)
+            case (nil, _): marks
+            }
         }
     }
 
@@ -455,21 +446,12 @@ private struct SeriesChartMarksView<Position: Plottable & Sendable>: View where 
         let y: PlottableProjection<SeriesChartModel<Position>.Observation, Double> = .value(valueLabel, \.value)
         let run: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(Text("Run", bundle: .module), \.run)
         let series: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(seriesLabel, \.series)
-        switch model.seriesStyles.values.first(where: { $0.lineWidth != nil || $0.dash != nil }) {
-        case .some:
-            let groups = Dictionary(grouping: lines, by: \.series)
-            ForEach(model.labels.keys.elements, id: \.self) { seriesID in
-                let subset = groups[seriesID, default: []]
-                let styleSpec = model.seriesStyles[seriesID]
-                let stroke = StrokeStyle(lineWidth: styleSpec?.lineWidth ?? 2, dash: styleSpec?.dash ?? [])
-                LinePlot(subset, x: x, y: y, series: run).foregroundStyle(by: series).lineStyle(stroke).interpolationMethod(interpolation)
-            }
-        case nil:
-            let plot = LinePlot(lines, x: x, y: y, series: run).foregroundStyle(by: series)
-            switch differentiate {
-            case true: plot.lineStyle(by: series).interpolationMethod(interpolation)
-            case false: plot.interpolationMethod(interpolation)
-            }
+        let groups = Dictionary(grouping: lines, by: \.series)
+        let cues = differentiate && !chartStyle.seriesDashPatterns.isEmpty ? chartStyle.seriesDashPatterns : [[]]
+        ForEach(Array(zip(model.labels.keys, cues.cycled())), id: \.0) { seriesID, cue in
+            let own = model.seriesStyles[seriesID]
+            let stroke = StrokeStyle(lineWidth: own?.lineWidth ?? chartStyle.lineWidth, dash: own?.dash ?? cue)
+            LinePlot(groups[seriesID, default: []], x: x, y: y, series: run).foregroundStyle(by: series).lineStyle(stroke).interpolationMethod(interpolation)
         }
     }
 }

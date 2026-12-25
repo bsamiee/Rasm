@@ -70,6 +70,18 @@ struct ChartTests {
         #expect(HistogramBin.counts([.nan, .infinity]).isEmpty)
     }
 
+    @Test(arguments: [nil, Int.max]) func histogramStaysWithinItsLargestNumberOfBins(binCount: Int?) {
+        let bins = HistogramBin.counts([0, 1e-9, 2e-9, 1e9], binCount: binCount, maximumBinCount: 50)
+        #expect(bins.count <= 52)
+        expectNoDifference(bins.reduce(0) { sum, bin in sum + bin.count }, 4)
+    }
+
+    @Test func burstOfSamplesScrollsNoFartherThanTheLimit() {
+        let samples: [ChartSeries<Double>.Sample] = [.init(0, 1), .init(1e-6, 2), .init(1_000_000, 3)]
+        let model = SeriesChartModel([ChartSeries("Load", samples: samples)], style: .line(minimumPointSpacing: 8), baseline: nil, showsExtrema: false)
+        expectNoDifference(model.visibleLength(in: 500, limit: 100_000), 5_000)
+    }
+
     @Test func activityCalendarProjection() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .gmt

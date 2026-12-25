@@ -199,7 +199,6 @@ public struct ActivityHeatmap: View {
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.effectiveColorSchemeContrast) private var contrast
-    @ScaledMetric(relativeTo: .caption2) private var dynamicTypeScale: CGFloat = 1
     @State private var visibleWeekCount = 1
     @State private var scrollWeek = 0.0
     @State private var pinned: Date?
@@ -231,7 +230,7 @@ public struct ActivityHeatmap: View {
         }
     }
 
-    private var cellMetric: CGFloat { chartStyle.heatmap.cellSize * dynamicTypeScale }
+    private var cellMetric: CGFloat { chartStyle.heatmap.cellSize * CGFloat(theme.typography.scale?.rawValue ?? 1) }
 
     private var selected: Binding<Date?> { selection ?? $pinned }
     private var scrollPosition: Binding<Double> { scroll ?? $scrollWeek }
@@ -313,8 +312,9 @@ public struct ActivityHeatmap: View {
             domain: weekdayDomain, type: .category
         ).chartScrollableAxes(axes).chartXVisibleDomain(length: Double(count)).chartScrollPosition(x: Binding(get: { left }, set: { scrollPosition.wrappedValue = $0 })).chartGesture { proxy in
             SpatialTapGesture().onEnded { tap in
-                switch probedDate(at: tap.location, in: model, using: proxy) {
-                case let day? where isEnabled: setSelection(day, in: dates)
+                switch (isEnabled, probedDate(at: tap.location, in: model, using: proxy)) {
+                case (true, let day?) where day == pin: selected.wrappedValue = nil
+                case (true, let day?): setSelection(day, in: dates)
                 default: break
                 }
             }

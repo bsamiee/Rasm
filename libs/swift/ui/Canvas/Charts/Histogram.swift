@@ -15,14 +15,15 @@ struct HistogramBin: Equatable, Identifiable, Sendable {
     var midpoint: Double { lowerBound / 2 + upperBound / 2 }
     var range: ClosedRange<Double> { lowerBound...upperBound }
 
-    static func counts(_ samples: [Double], binCount: Int? = nil) -> [Self] {
+    static func counts(_ samples: [Double], binCount: Int? = nil, maximumBinCount: Int = 10_000) -> [Self] {
         let finite = samples.filter(\.isFinite)
         return finite.minAndMax().map { low, high in
             let limit = Double.greatestFiniteMagnitude
             let padding = low == high ? max(0.5, abs(low) * 0.05) : 0
             let lower = max(-limit, low - padding)
             let upper = min(limit, high + padding)
-            let candidates = thresholdCandidates(finite: finite, low: low, high: high, lower: lower, upper: upper, binCount: binCount)
+            let candidates = thresholdCandidates(
+                finite: finite, low: low, high: high, lower: lower, upper: upper, binCount: binCount.map { count in min(count, maximumBinCount) }, maximumBinCount: maximumBinCount)
             let start = min(lower, candidates.first ?? lower)
             let end = max(upper, candidates.last ?? upper)
             let thresholds = Array(chain(chain(CollectionOfOne(start), candidates), CollectionOfOne(end)).sorted().uniqued())
@@ -37,7 +38,7 @@ struct HistogramBin: Equatable, Identifiable, Sendable {
         } ?? []
     }
 
-    private static func thresholdCandidates(finite: [Double], low: Double, high: Double, lower: Double, upper: Double, binCount: Int?) -> [Double] {
+    private static func thresholdCandidates(finite: [Double], low: Double, high: Double, lower: Double, upper: Double, binCount: Int?, maximumBinCount: Int) -> [Double] {
         let span = upper - lower
         let magnitude = max(abs(low), abs(high))
         let resolution = max(low.ulp, high.ulp)
@@ -48,12 +49,12 @@ struct HistogramBin: Equatable, Identifiable, Sendable {
             let unit = NumberBins<Double>(range: 0...1, count: max(1, count))
             return unit.thresholds.dropFirst().dropLast().map { fraction in span.isFinite ? lower.addingProduct(span, fraction) : (lower * (1 - fraction)).addingProduct(upper, fraction) }
         case nil where span / sampleCount > max(resolution, Double.leastNormalMagnitude.squareRoot()) && magnitude < (Double.greatestFiniteMagnitude / (4 * sampleCount)).squareRoot():
-            return NumberBins(data: finite).thresholds
+            return NumberBins(data: finite, minimumStride: span / Double(maximumBinCount)).thresholds
         case nil:
             let origin = span.isFinite ? low : 0
             let scale = span.isFinite ? span : magnitude
             let values = finite.map { value in (value - origin) / scale }
-            let normalized = NumberBins(data: values, minimumStride: resolution / scale)
+            let normalized = NumberBins(data: values, minimumStride: max(resolution / scale, 1 / Double(maximumBinCount)))
             let limit = Double.greatestFiniteMagnitude
             return normalized.thresholds.map { value in min(limit, max(-limit, origin.addingProduct(value, scale))) }
         }
@@ -67,8 +68,8 @@ struct HistogramModel: Equatable, Sendable {
     let domain: ClosedRange<Double>?
     let maximumCount: Int
 
-    init(_ samples: [Double], binCount: Int? = nil) {
-        let computed = HistogramBin.counts(samples, binCount: binCount)
+    init(_ samples: [Double], binCount: Int? = nil, maximumBinCount: Int = 10_000) {
+        let computed = HistogramBin.counts(samples, binCount: binCount, maximumBinCount: maximumBinCount)
         bins = computed
         totalSamples = computed.reduce(0) { sum, bin in sum + bin.count }
         excludedSamples = max(0, samples.count - totalSamples)
@@ -132,8 +133,8 @@ public struct Histogram: View {
     @State private var hovered: ClosedRange<Double>?
     @State private var plotFrames: ChartPlotFrames?
 
-    public init(_ samples: [Double], binCount: Int? = nil, showsHover: Bool = true, selection: Binding<ClosedRange<Double>?>? = nil) {
-        model = HistogramModel(samples, binCount: binCount)
+    public init(_ samples: [Double], binCount: Int? = nil, maximumBinCount: Int = 10_000, showsHover: Bool = true, selection: Binding<ClosedRange<Double>?>? = nil) {
+        model = HistogramModel(samples, binCount: binCount, maximumBinCount: max(1, maximumBinCount))
         self.showsHover = showsHover
         self.selection = selection
     }
@@ -148,13 +149,16 @@ public struct Histogram: View {
             let selectedBin = selected.wrappedValue.flatMap(model.bin(matching:))
             let inspectedBin = selectedBin ?? transient.flatMap(model.bin(matching:))
             let spoken = selectedBin.map { bin in Text("\(model.rangeLabel(for: bin, locale: locale)): \(bin.count, format: .number)", bundle: .module) }
-            let position = Binding(
-                get: { selected.wrappedValue.flatMap(model.bin(matching:))?.midpoint },
-                set: { value in selected.wrappedValue = value.flatMap(model.binIndex(containing:)).map { model.bins[$0].range } })
             let accessibility = model.accessibilityProjection(locale: locale, layoutDirection: layoutDirection)
 
-            HistogramMarksView(bins: model.bins, accent: theme.colors.accent).chartXSelection(value: isEnabled ? position : .constant(position.wrappedValue)).chartGesture { proxy in
-                SpatialTapGesture().onEnded { tap in proxy.selectXValue(at: tap.location.x) }
+            HistogramMarksView(bins: model.bins, accent: theme.colors.accent).chartGesture { proxy in
+                SpatialTapGesture().onEnded { tap in
+                    let tapped = proxy.value(atX: tap.location.x, as: Double.self).flatMap(model.binIndex(containing:)).map { index in model.bins[index].range }
+                    switch isEnabled {
+                    case true: selected.wrappedValue = tapped == selected.wrappedValue ? nil : tapped
+                    case false: ()
+                    }
+                }
             }.chartOverlay { proxy in
                 ZStack {
                     ChartPlotHoverOverlay(

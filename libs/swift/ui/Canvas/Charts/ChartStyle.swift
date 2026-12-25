@@ -73,6 +73,9 @@ public struct ChartStyle: Equatable, Hashable, Sendable {
 
     public var areaFillOpacity: Double
     public var defaultMarkBudget: Int
+    public var lineWidth: CGFloat
+    public var seriesDashPatterns: [[CGFloat]]
+    public var maximumScrollWidth: CGFloat
     public var axisLineWidthMultiplier: CGFloat
     public var guideLineWidth: CGFloat
     public var guideDashPattern: [CGFloat]?
@@ -80,11 +83,15 @@ public struct ChartStyle: Equatable, Hashable, Sendable {
     public var heatmap: Heatmap
 
     public init(
-        areaFillOpacity: Double = 0.2, defaultMarkBudget: Int = 256, axisLineWidthMultiplier: CGFloat = 1, guideLineWidth: CGFloat = 1, guideDashPattern: [CGFloat]? = nil,
-        legendIndicatorSize: CGFloat? = nil, heatmap: Heatmap = .standard
+        areaFillOpacity: Double = 0.2, defaultMarkBudget: Int = 256, lineWidth: CGFloat = 2, seriesDashPatterns: [[CGFloat]] = [[], [6, 4], [2, 3], [8, 3, 2, 3]],
+        maximumScrollWidth: CGFloat = 100_000, axisLineWidthMultiplier: CGFloat = 1, guideLineWidth: CGFloat = 1, guideDashPattern: [CGFloat]? = nil, legendIndicatorSize: CGFloat? = nil,
+        heatmap: Heatmap = .standard
     ) {
         self.areaFillOpacity = areaFillOpacity.isFinite ? min(max(areaFillOpacity, 0), 1) : 0.2
         self.defaultMarkBudget = max(1, defaultMarkBudget)
+        self.lineWidth = lineWidth.isFinite && lineWidth > 0 ? lineWidth : 2
+        self.seriesDashPatterns = seriesDashPatterns
+        self.maximumScrollWidth = maximumScrollWidth.isFinite && maximumScrollWidth > 0 ? maximumScrollWidth : 100_000
         self.axisLineWidthMultiplier = axisLineWidthMultiplier.isFinite && axisLineWidthMultiplier > 0 ? axisLineWidthMultiplier : 1
         self.guideLineWidth = guideLineWidth.isFinite && guideLineWidth > 0 ? guideLineWidth : 1
         self.guideDashPattern = guideDashPattern.flatMap { pattern in

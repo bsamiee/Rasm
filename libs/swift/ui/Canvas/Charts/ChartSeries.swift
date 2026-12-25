@@ -287,6 +287,15 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
         }
     }
 
+    // --- [SCROLLING]
+
+    func visibleLength(in width: CGFloat, limit: CGFloat) -> Double? {
+        scrollDomain.flatMap { domain in
+            let length = Double(width) / min(domain.minimumWidth, Double(limit)) * domain.span
+            return length > 0 && length < domain.span ? length : nil
+        }
+    }
+
     // --- [INSPECTION]
 
     func probe(at position: Position.PrimitivePlottable) -> ChartProbeOutcome<Position.PrimitivePlottable, [Observation]> {
@@ -315,14 +324,15 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
     }
 
     func accessibilityProjection(
-        positionTitle: LocalizedStringResource, valueTitle: LocalizedStringResource, locale: Locale, calendar: Calendar, valueGuides: [Double], layoutDirection: LayoutDirection, isContinuous: Bool
+        positionTitle: LocalizedStringResource, valueTitle: LocalizedStringResource, locale: Locale, calendar: Calendar, valueGuides: [Double], valueDomain: ClosedRange<Double>? = nil,
+        layoutDirection: LayoutDirection, isContinuous: Bool
     ) -> ChartAccessibilityProjection {
         let posName = positionTitle.resolved(in: locale)
         let valName = valueTitle.resolved(in: locale)
         let baseRange = valueRange ?? 0...1
         let lower = min(baseRange.lowerBound, valueGuides.min() ?? baseRange.lowerBound)
         let upper = max(baseRange.upperBound, valueGuides.max() ?? baseRange.upperBound)
-        return ChartAccessibilityProjection(title: posName, yAxisTitle: valName, yRange: lower...upper, locale: locale, layoutDirection: layoutDirection) {
+        return ChartAccessibilityProjection(title: posName, yAxisTitle: valName, yRange: valueDomain ?? lower...upper, locale: locale, layoutDirection: layoutDirection) {
             let positions = navigationPositions
             let xAxis: ChartAccessibilityProjection.XAxis
             let projected: [(position: Position.PrimitivePlottable, x: ChartAccessibilityProjection.XValue)]
