@@ -2,73 +2,70 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
 internal import Interface
+internal import PropertyBased
 internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct RadialStateTests {
-    @Test func tracksRingsAndClampsOriginInsideBounds() {
-        let bounds = CGRect(x: 0, y: 0, width: 1000, height: 800)
-        let clamped = RadialMetrics.standard.origin(for: CGPoint(x: 10, y: 10), in: bounds)
-        expectNoDifference(clamped, CGPoint(x: 110, y: 110))
 
-        let initial = RadialState(origin: CGPoint(x: 500, y: 400), slotCount: 8)
-        let center = initial.moving(to: CGPoint(x: 505, y: 405))
-        expectNoDifference(center.outcome, .center)
+    // --- [PLACE]
 
-        let east = center.state.moving(to: CGPoint(x: 550, y: 400))
-        expectNoDifference(east.outcome, .slot(index: 2, ring: 0))
+    @Test(
+        arguments: [
+            (CGPoint(x: -500, y: 400), 1_000, .zero, CGPoint(x: -500, y: 400)), (CGPoint(x: -990, y: 10), 1_000, .zero, CGPoint(x: -900, y: 100)),
+            (CGPoint(x: 0, y: 800), 1_000, CGSize(width: 300, height: 120), CGPoint(x: -150, y: 700)), (CGPoint(x: -990, y: 400), 150, .zero, CGPoint(x: -925, y: 400))
+        ] as [(CGPoint, CGFloat, CGSize, CGPoint)]) func aMenuOpensUnderThePointerOrAsNearAsItFitsTheScreen(cursor: CGPoint, width: CGFloat, labels: CGSize, origin: CGPoint)
+    { expectNoDifference(RadialMetrics(outerRadius: 100).origin(for: cursor, in: CGRect(x: -1_000, y: 0, width: width, height: 800), fitting: labels), origin) }
 
-        let ring1 = east.state.moving(to: CGPoint(x: 590, y: 400))
-        expectNoDifference(ring1.outcome, .slot(index: 2, ring: 1))
-
-        let inward = ring1.state.moving(to: CGPoint(x: 550, y: 400))
-        expectNoDifference(inward.outcome, .resumeCurrent)
+    @Test(arguments: [(CGPoint(x: 70, y: 10), nil), (CGPoint(x: 10, y: 10), CGVector(dx: 60, dy: 0))] as [(CGPoint, CGVector?)]) func aMenuOpenedAwayFromThePointerFollowsItsMovementNotItsPlace(
+        pointer: CGPoint, movement: CGVector?
+    ) {
+        let step = RadialState(origin: CGPoint(x: 110, y: 110), slotCount: 8, pointer: CGPoint(x: 10, y: 10)).moving(to: pointer, by: movement)
+        expectNoDifference(step.outcome, .slot(index: 2, ring: 0))
+        expectNoDifference(step.state.virtualPointer, CGPoint(x: 170, y: 110))
     }
 
-    @Test func clampedRadialOriginTracksDisplacementFromPhysicalTriggerAndContinuesAtEdge() {
-        let origin = CGPoint(x: 110, y: 110)
-        let initial = RadialState(origin: origin, slotCount: 8, pointer: CGPoint(x: 10, y: 10))
-        let small = initial.moving(to: CGPoint(x: 20, y: 10))
-        expectNoDifference(small.outcome, .center)
-        expectNoDifference(small.state.virtualPointer, CGPoint(x: 120, y: 110))
+    // --- [CHOICE]
 
-        let edgeMovement = small.state.moving(to: CGPoint(x: 20, y: 10), by: CGVector(dx: 60, dy: 0))
-        expectNoDifference(edgeMovement.outcome, .slot(index: 2, ring: 0))
-        expectNoDifference(edgeMovement.state.virtualPointer, CGPoint(x: 180, y: 110))
-        expectNoDifference(edgeMovement.state.accumulatedDelta, CGVector(dx: 70, dy: 0))
+    @Test func aPointerChoosesTheSlotAndRingItPointsAt() async {
+        await propertyCheck(
+            input: Gen.int(in: 1...16), Gen.int(in: 0...15), Gen.int(in: 0...4), Gen.double(in: -0.2...0.2),
+            perform: { count, position, ring, lean in
+                let slot = position % count
+                let turn = (Double(slot) + lean) * 2 * Double.pi / Double(count)
+                let distance = 34 + 44 * (Double(ring) + 0.5)
+                let pointer = CGPoint(x: distance * sin(turn), y: -distance * cos(turn))
+                let step = RadialState(origin: .zero, slotCount: count).moving(to: pointer, metrics: RadialMetrics(innerRadius: 34, ringStepWidth: 44))
+                expectNoDifference(step.outcome, .slot(index: slot, ring: ring))
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test func radialOddSlotReversalsUseAnglesRatherThanSlotIndexDistance() {
-        let start = RadialState(origin: .zero, slotCount: 5)
-        let outer = start.moving(to: CGPoint(x: 0, y: -120))
-
-        let inward = outer.state.moving(to: CGPoint(x: 40, y: 30))
-        expectNoDifference(inward.outcome, .resumeCurrent)
-        expectNoDifference(inward.state.currentSlot, 0)
-        expectNoDifference(inward.state.ringIndex, 1)
-
-        let throughOrigin = outer.state.moving(to: CGPoint(x: -1, y: 50))
-        expectNoDifference(throughOrigin.outcome, .slot(index: 3, ring: 0))
+    @Test func aChoiceStandsOnTheWayBackUntilTheMiddleCancelsIt() {
+        let metrics = RadialMetrics(innerRadius: 30, commitRadius: 40, cancelRadius: 10, ringStepWidth: 50)
+        var state = RadialState(origin: .zero)
+        let outcomes = [25, 45, 100, 45, 25, 5, 25, 45].map { distance in
+            let step = state.moving(to: CGPoint(x: distance, y: 0), metrics: metrics)
+            state = step.state
+            return step.outcome
+        }
+        expectNoDifference(outcomes, [.center, .slot(index: 2, ring: 0), .slot(index: 2, ring: 1), .resumeCurrent, .resumeCurrent, .cancelled, .cancelled, .slot(index: 2, ring: 0)])
     }
 
-    @Test func radialCommitAndCancelThresholdsAreIndependent() {
-        let metrics = RadialMetrics(commitRadius: 40, cancelRadius: 10)
-        let start = RadialState(origin: .zero)
-        let center = start.moving(to: CGPoint(x: 25, y: 0), metrics: metrics)
-        expectNoDifference(center.outcome, .center)
-        let committed = center.state.moving(to: CGPoint(x: 45, y: 0), metrics: metrics)
-        expectNoDifference(committed.outcome, .slot(index: 2, ring: 0))
-        let retained = committed.state.moving(to: CGPoint(x: 25, y: 0), metrics: metrics)
-        expectNoDifference(retained.outcome, .resumeCurrent)
-        let cancelled = retained.state.moving(to: CGPoint(x: 5, y: 0), metrics: metrics)
-        expectNoDifference(cancelled.outcome, .cancelled)
-        expectNoDifference(cancelled.state.moving(to: .zero, metrics: metrics).outcome, .cancelled)
+    @Test(arguments: [(CGPoint(x: 40, y: 30), 0, 1), (CGPoint(x: -1, y: 50), 3, 0)]) func aPointerThatCrossesTheMiddleChoosesAnew(pointer: CGPoint, slot: Int, ring: Int) {
+        let outer = RadialState(origin: .zero, slotCount: 5).moving(to: CGPoint(x: 0, y: -120)).state
+        let crossed = outer.moving(to: pointer).state
+        expectNoDifference(crossed.currentSlot, slot)
+        expectNoDifference(crossed.ringIndex, ring)
     }
+
+    // --- [STORAGE]
 
     @Test func metricsStoredInPartTakeTheDefaultsForTheRest() throws {
         expectNoDifference(try JSONDecoder().decode(RadialMetrics.self, from: Data(#"{"outerRadius":140}"#.utf8)), RadialMetrics(outerRadius: 140))
     }
+
+    // --- [ARROWS]
 
     @Test(
         arguments: [
