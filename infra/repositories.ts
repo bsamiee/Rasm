@@ -16,8 +16,8 @@ const configs = {
     release: ['APPLE_DEVELOPMENT_P12', 'APPLE_DEVELOPMENT_P12_PASSWORD', 'ASC_API_ISSUER_ID', 'ASC_API_KEY_ID', 'ASC_API_KEY_P8', 'BLENDER_EXTENSIONS_TOKEN', 'DEVELOPER_ID_P12', 'DEVELOPER_ID_P12_PASSWORD', 'SPARKLE_ED_PRIVATE_KEY', 'YAK_TOKEN'],
     deploy: ['CLOUDFLARE_API_TOKEN', 'DOPPLER_IAC_TOKEN', 'GITHUB_TOKEN', 'OP_SERVICE_ACCOUNT_TOKEN', 'PULUMI_ACCESS_TOKEN', 'TAILSCALE_OAUTH_CLIENT_ID', 'TAILSCALE_OAUTH_CLIENT_SECRET'],
 };
-const sandbox = { credentials: { BOAT_API_KEY: 'BOAT_API_KEY' }, variables: { DOCKER_AUTH_CONFIG: 'DOCKER_AUTH_CONFIG', NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN', SCCACHE_WEBDAV_PASSWORD: 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN', RHINO_TOKEN: 'RHINO_TOKEN' } };
-const names = Array.dedupe([...pins.secrets, ...deploy.secrets, ...Record.values(configs).flat(), ...Record.values(sandbox.credentials), ...Record.values(sandbox.variables)]);
+const sandbox = { credentials: { BOAT_API_KEY: 'BOAT_API_KEY' }, shared: { DOCKER_AUTH_CONFIG: 'DOCKER_AUTH_CONFIG', SCCACHE_WEBDAV_PASSWORD: 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN' }, own: { NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN', RHINO_TOKEN: 'RHINO_TOKEN' } };
+const names = Array.dedupe([...pins.secrets, ...deploy.secrets, ...Record.values(configs).flat(), ...Record.values({ ...sandbox.credentials, ...sandbox.shared, ...sandbox.own })]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -140,7 +140,7 @@ const createRepositories = Effect.fnUntraced(function* ({ owner, name, project, 
         project,
         repositories,
         projects,
-        sandbox: { credentials: Record.map(sandbox.credentials, read), variables: Record.map(sandbox.variables, read) },
+        sandbox: { credentials: Record.map(sandbox.credentials, read), environments: { [project]: Record.map({ ...sandbox.shared, ...sandbox.own }, read), zirbana: Record.map(sandbox.shared, read) } },
         releaseSync: new doppler.SecretsSyncGithubActions(`${project}-release`, {
             integration,
             syncTarget: 'repo',

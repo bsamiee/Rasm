@@ -4,12 +4,12 @@ import { local } from '@pulumi/command';
 import doppler from '@pulumi/doppler';
 import github from '@pulumi/github';
 import { getVaultOutput, Item, type ItemArgs } from '@pulumi/onepassword';
-import { interpolate, runtime, secret } from '@pulumi/pulumi';
+import { interpolate, jsonStringify, runtime, secret } from '@pulumi/pulumi';
 import { CertRequest, LocallySignedCert, PrivateKey, SelfSignedCert } from '@pulumi/tls';
 import { Xcconfig } from '@rasm/nx/xcconfig';
 import { createR2BucketRules } from '@rasm/web-hosting/deploy/r2-bucket-rules.node';
 import { createR2Credentials } from '@rasm/web-hosting/deploy/r2-credentials.node';
-import { Array, Cause, Duration, Effect, Option, Record } from 'effect';
+import { Cause, Duration, Effect, Option, Record } from 'effect';
 import { Hosting } from '#/hosting';
 import { Inventory } from '#/inventory';
 import { createRepositories } from '#/repositories';
@@ -82,10 +82,16 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
 
     // --- [SANDBOXES]
 
-    const createCommand = (resource: string, args: Pick<local.CommandArgs, 'create' | 'stdin'>, after: readonly local.Command[] = []) => new local.Command(resource, { ...args, environment: sandbox.credentials }, { dependsOn: [...after], ignoreChanges: runtime.isDryRun() ? ['environment', 'stdin'] : [] });
-    const environment = createCommand(`boat-${project}`, { create: `boat env list --json | jq -e --arg name ${project} 'any(.environments[]; .name == $name)' >/dev/null || boat env new ${project} --safe-for-third-parties false` });
-    const settings = createCommand(`boat-${project}-settings`, { create: `boat env set ${project} --secrets true --github false --boat-credentials false --agents-credentials false` }, [environment]);
-    const versions = Array.scan(Record.toEntries(sandbox.variables), settings, (previous, [variable, stdin]) => createCommand(`boat-${project}-${variable}`, { create: `boat env set-var ${project} ${variable}`, stdin }, [previous]));
+    const createCommand = (resource: string, args: Pick<local.CommandArgs, 'create' | 'stdin'>) => new local.Command(resource, { ...args, environment: sandbox.credentials }, { ignoreChanges: runtime.isDryRun() ? ['environment', 'stdin'] : [] }).stdout;
+    const sandboxEnvironments = Record.map(sandbox.environments, (variables, environment) =>
+        createCommand(`boat-${environment}`, {
+            create: [
+                `boat env info ${environment} >/dev/null 2>&1 || boat env new ${environment} --safe-for-third-parties false >/dev/null`,
+                `jq '{safeForThirdParties: false, passSecrets: true, passGithub: false, passSandboxCredentials: false, passAgentsCredentials: false, secretFiles: [], repositories: [], envContents: (to_entries | map("\\(.key)=\\(.value)") | join("\\n"))}' | curl -fsS -X PUT -H "Authorization: Bearer $BOAT_API_KEY" --json @- "https://boat.dev/api/v1/environments/$(boat env info ${environment} --json | jq -r .environment.id)" | jq -e .environment.latestVersionNumber`,
+            ].join('\n'),
+            stdin: jsonStringify(variables),
+        }),
+    );
 
     // --- [CERTIFICATES]
 
@@ -120,7 +126,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         accessTeamDomain: new ZeroTrustOrganization('access', { accountId, name: organization.name, authDomain: organization.authDomain, strictServiceTokenAuth: true }, { protect: true }).authDomain,
         identityProvider: new ZeroTrustAccessIdentityProvider('onetimepin', { accountId, name: 'One-time PIN', type: 'onetimepin', config: {} }, { protect: true }).id,
         serviceAccountTokenCreators: workloadIdentityFederation.impersonation.members,
-        sandboxes: { environment: Array.lastNonEmpty(versions).stdout, telemetry: createCommand('boat-telemetry', { create: `boat telemetry set https://otlp.${inventory.domain}` }).stdout, runners: createCommand(`boat-ci-${owner}`, { create: `boat ci public ${owner} on --users ${owner}` }).stdout },
+        sandboxes: { environments: sandboxEnvironments, telemetry: createCommand('boat-telemetry', { create: `boat telemetry set https://otlp.${inventory.domain}` }), runners: createCommand(`boat-ci-${owner}`, { create: `boat ci public ${owner} on --users ${owner}` }) },
         release: {
             secrets: Record.collect(
                 { RCLONE_S3_ACCESS_KEY_ID: updates.accessKeyId, RCLONE_S3_ENDPOINT: updates.endpoint.origin, RCLONE_S3_PROVIDER: 'Cloudflare', RCLONE_S3_SECRET_ACCESS_KEY: updates.secretAccessKey, SPARKLE_REMOTE: interpolate`:s3:${updates.bucket.name}` },

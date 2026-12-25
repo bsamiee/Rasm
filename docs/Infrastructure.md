@@ -18,7 +18,7 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - Google's trust condition binds the immutable repository ID, and service accounts bind individual environments
 - 1Password holds each secret as item `<NAME>` with field `token`. Applies read every named item in one `op inject` call
 - Applies write those values to Doppler configs and GitHub environment secrets, and Doppler syncs `release` to its GitHub environment
-- Applies write Boat's account state through the Boat CLI: environment `rasm` with each value sandboxes read, the telemetry endpoint and runner access
+- Applies write Boat's account state: one environment per repository with sandboxes, the telemetry endpoint and runner access
 - Deploys typed on a machine with sandboxes run in their checkout's sandbox, which receives its caller's `DOPPLER_TOKEN` and `GOOGLE_CREDENTIALS`
 - On a Forge machine, run `google <account> nx <target> @rasm/infra`, as that wrapper sets `GOOGLE_CREDENTIALS` to one account's sign-in
 - Previews read no item, so a changed value first shows in an apply
@@ -87,7 +87,7 @@ Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EX
 - Each compiling shell names Cargo's home, its Rust toolchain and the checkout root as sccache base directories, and Forge's sccache adds Cargo's build folder
 - Repositories share Rust results with Rasm once their profiles, `rustflags` and Forge pin equal Rasm's, wherever each keeps its `build-dir`
 - `--message-format` leaves the keys of dependencies equal, as rustc prints no lint of a crate under `--cap-lints allow`
-- Boat sandboxes read these caches without a secret, the base builder included. Members write with the token the Boat environment `rasm` holds
+- Boat sandboxes read these caches without a secret, the base builder included. Members write with the token their Boat environment holds
 - Objects from the former writer need separate accounting because they predate the niks3 database. R2 aborts incomplete multipart uploads
 
 ## [05]-[GOOGLE_CLOUD]

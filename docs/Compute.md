@@ -239,7 +239,8 @@ Files cross by Git's rules:
 
 [SECRETS]:
 - `[sandbox] environment` names one Boat environment, holding each shared store's write credential and a registry sign-in
-- `infra/cloud.ts` writes its values from 1Password through Boat's CLI at `nx deploy @rasm/infra`, and `boatparty` handles no secret
+- `infra/cloud.ts` writes one environment per repository from 1Password at `nx deploy @rasm/infra`, and `boatparty` handles no secret
+- Each apply that changes an environment replaces it whole as one version, so a variable dropped from `infra/repositories.ts` leaves Boat too
 - Each run moves its sandbox to that environment's newest version, so a changed value reaches a sandbox at its next command
 - `[run] github_token = true` serves a GitHub token from memory for one command's lifetime, for Git in steps and commands
 
@@ -369,7 +370,7 @@ Each change has one owner:
 - Content one kind of work needs -> `[[ensure]]` step keyed by that work's own lockfile, as a base charges its files to every restore
 - Caller variable a command reads -> name in `[run] pass_env`
 - Tool store -> shared store where its tool offers one, image in a base otherwise
-- Credential -> item in 1Password and its name in `infra/repositories.ts`, then `nx deploy @rasm/infra`
+- Credential -> item in 1Password and its name under `shared` or `own` of `sandbox` in `infra/repositories.ts`, then `nx deploy @rasm/infra`
 - Command split across sandboxes -> row of `[run.shards]` with one argument list per sandbox
 - Target with an effect on its caller's machine -> `local` on its plugin row, with one command line handed back
 - Engine release -> Forge package and each repository's Forge pin in one step, as a checkout's links and its machine write one state folder
