@@ -166,6 +166,14 @@ extension SystemSleep {
         return changes
     }
 
+    public static func declareUserActivity(reason: String, remote: Bool = false) throws(HostError) {
+        var id = IOPMAssertionID(kIOPMNullAssertionID)
+        switch unsafe IOPMAssertionDeclareUserActivity(reason as CFString, remote ? kIOPMUserActiveRemote : kIOPMUserActiveLocal, &id) {
+        case kIOReturnSuccess: ()
+        case let status: throw .mach(.assertion(reason), MachStatus(status))
+        }
+    }
+
     public static func request() throws(HostError) {
         switch IOPMFindPowerManagement(kIOMainPortDefault) {
         case IO_OBJECT_NULL: throw HostError.absent(.powerManagement)
