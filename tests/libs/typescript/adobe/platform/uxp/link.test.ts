@@ -32,7 +32,7 @@ class HostSocket extends WebSocket {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const listening = Effect.fnUntraced(function* (options?: Omit<Parameters<typeof UxpPeer.listen<readonly [typeof InterfaceRpcs], string>>[0], 'protocols'>) {
+const serveListener = Effect.fnUntraced(function* (options?: Omit<Parameters<typeof UxpPeer.listen<readonly [typeof InterfaceRpcs], string>>[0], 'protocols'>) {
     const ready = yield* Deferred.make<Effect.Success<ReturnType<typeof UxpPeer.listen<readonly [typeof InterfaceRpcs]>>>>();
     const routes = UxpPeer.listen({ ...options, protocols: [InterfaceRpcs] }).pipe(
         Effect.flatMap((listened) => Deferred.succeed(ready, listened)),
@@ -42,12 +42,12 @@ const listening = Effect.fnUntraced(function* (options?: Omit<Parameters<typeof 
     assertTrue(NetAddress.isInetAddress(address), 'UXP peer listener must bind to IP address');
     return { ...(yield* Deferred.await(ready)), url: `ws://127.0.0.1:${address.port}` };
 });
-const linked = (domains: Array.NonEmptyReadonlyArray<string>, contract: Layer.Layer<UxpApplication, never, Layer.Success<typeof UxpHost.layer>>, { id = 'app.rasm.suite', ...options }: Parameters<typeof UxpLink.layer<never>>[0] & { readonly id?: string } = {}) =>
+const buildLink = (domains: Array.NonEmptyReadonlyArray<string>, contract: Layer.Layer<UxpApplication, never, Layer.Success<typeof UxpHost.layer>>, { id = 'app.rasm.suite', ...options }: Parameters<typeof UxpLink.layer<never>>[0] & { readonly id?: string } = {}) =>
     UxpLink.layer(options).pipe(Layer.provide([contract, Layer.succeed(UxpPlugin, { id, host: { app: 'ID' }, requiredPermissions: { network: { domains } } }), Layer.succeed(Socket.WebSocketConstructor, (url) => new HostSocket(url))]), Layer.provide(UxpHost.layer), Layer.build, Effect.map(Context.get(UxpLink)));
 
-const dialed = Effect.fnUntraced(function* ({ suppressDialogs, events = Stream.empty, image = new Uint8Array() }: { readonly suppressDialogs?: Effect.Effect<never, ObjectModelError>; readonly events?: Stream.Stream<never, ObjectModelError>; readonly image?: Uint8Array } = {}) {
+const dialPeer = Effect.fnUntraced(function* ({ suppressDialogs, events = Stream.empty, image = new Uint8Array() }: { readonly suppressDialogs?: Effect.Effect<never, ObjectModelError>; readonly events?: Stream.Stream<never, ObjectModelError>; readonly image?: Uint8Array } = {}) {
     const { fs } = yield* fakeUxpRuntime();
-    const { url, changes, current } = yield* listening();
+    const { url, changes, current } = yield* serveListener();
     const host = { level: 'interactive' };
     const observed = yield* Ref.make<readonly string[]>([]);
     const observe = Effect.suspend(() => Ref.updateAndGet(observed, Array.append(host.level))).pipe(Effect.map(() => host.level));
@@ -55,7 +55,7 @@ const dialed = Effect.fnUntraced(function* ({ suppressDialogs, events = Stream.e
     const contract = yield* Layer.build(
         UxpApplication.layer({ bundle: Effect.succeed('Suite Host'), execute: () => Effect.asSome(observe), render: (_, { nativePath }) => Effect.promise(() => fs.writeFile(nativePath, image)), suppressDialogs: suppressDialogs ?? preserve(host, { level: 'suppressed' }), events }).pipe(Layer.provide(UxpHost.layer)),
     );
-    const link = yield* linked(['https://example.com', url], Layer.succeedContext(contract), { protocols: [source.protocol()] });
+    const link = yield* buildLink(['https://example.com', url], Layer.succeedContext(contract), { protocols: [source.protocol()] });
     const [{ client, identity, disconnect }] = yield* changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.flatMap(Effect.fromOption));
     return { client, identity, disconnect, link, current, url, exclusive: Context.get(contract, UxpApplication).exclusive, seen: Ref.get(observed) };
 });
@@ -66,7 +66,7 @@ it.layer(layer, { excludeTestServices: true })('UxpLink', (suite) => {
     suite.effect(
         'dials the first WebSocket origin of its manifest as its plug-in and application, and offers what they state',
         Effect.fnUntraced(function* () {
-            const { identity, link, current, url } = yield* dialed();
+            const { identity, link, current, url } = yield* dialPeer();
             assert.deepStrictEqual([link.url.href, identity, yield* link.peer], [`${url}/`, UxpPeer.make({ application: 'Suite Host', plugin: 'app.rasm.suite' }), identity]);
             assert.deepStrictEqual(Array.map(yield* current, Struct.get('requests')), [new Set(['events', 'evaluate', 'render', 'describe', 'operate'])]);
         }),
@@ -75,7 +75,7 @@ it.layer(layer, { excludeTestServices: true })('UxpLink', (suite) => {
     suite.effect(
         'holds dialog suppression over each evaluate and describe it serves and restores the host level after each, the events subscription holding none',
         Effect.fnUntraced(function* () {
-            const { client, seen } = yield* dialed({ events: Stream.never });
+            const { client, seen } = yield* dialPeer({ events: Stream.never });
             const [evaluated, described, event] = yield* Effect.all([client.evaluate({ code: 'unused', label: 'Run probe' }), client.describe({}), client.events().pipe(Stream.runHead)]);
             assert.deepStrictEqual(evaluated, { result: Option.some('suppressed') });
             assert.deepStrictEqual(described.pointer, { tool: 'suppressed' });
@@ -96,7 +96,7 @@ it.layer(layer, { excludeTestServices: true })('UxpLink', (suite) => {
                 ),
             );
             const sent = vi.spyOn(HostSocket.prototype, 'send');
-            const { client } = yield* dialed({ image });
+            const { client } = yield* dialPeer({ image });
             sent.mockClear();
             assert.deepStrictEqual(yield* client.render({ target: Specifier.make({ steps: [] }) }), { image, ...size });
             assert.isAbove(image.length, 2_000_000);
@@ -111,7 +111,7 @@ it.layer(layer, { excludeTestServices: true })('UxpLink', (suite) => {
     suite.effect(
         'keeps a peer call waiting while a panel holds the application, and serves events meanwhile',
         Effect.fnUntraced(function* () {
-            const { client, exclusive, seen } = yield* dialed();
+            const { client, exclusive, seen } = yield* dialPeer();
             const [held, release] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
             const panel = yield* exclusive.pipe(Effect.andThen(Deferred.succeed(held, undefined)), Effect.andThen(Deferred.await(release)), Effect.scoped, Effect.forkChild);
             yield* Deferred.await(held);
@@ -128,7 +128,7 @@ it.layer(layer, { excludeTestServices: true })('UxpLink', (suite) => {
         'fails evaluate and describe with the refused dialog suppression, decoded by the listening side, and runs no handler',
         Effect.fnUntraced(function* () {
             const refusal = ObjectModelError.refused('preferences level')();
-            const { client, seen } = yield* dialed({ suppressDialogs: refusal });
+            const { client, seen } = yield* dialPeer({ suppressDialogs: refusal });
             const [evaluated, described] = yield* Effect.all([Effect.flip(client.evaluate({ code: 'unused', label: 'Run probe' })), Effect.flip(client.describe({}))]);
             assert.instanceOf(evaluated, ObjectModelError);
             assert.deepStrictEqual([evaluated.message, described.message, yield* seen], [refusal.message, refusal.message, []]);
@@ -139,7 +139,7 @@ it.layer(layer, { excludeTestServices: true })('UxpLink', (suite) => {
         'fails the events subscription with the failure of the host event stream, the listening side reading its message',
         Effect.fnUntraced(function* () {
             const refusal = ObjectModelError.refused('theme updates')();
-            const { client } = yield* dialed({ events: Stream.fail(refusal) });
+            const { client } = yield* dialPeer({ events: Stream.fail(refusal) });
             assert.strictEqual((yield* client.events().pipe(Stream.runDrain, Effect.flip)).message, refusal.message);
         }),
     );
@@ -149,11 +149,11 @@ it.layer(layer, { excludeTestServices: true })('UxpLink', (suite) => {
         Effect.fnUntraced(function* () {
             yield* fakeUxpRuntime();
             const [greeted, logged] = yield* Effect.all([Queue.unbounded<string>(), Queue.unbounded<string>()]);
-            const { url, current } = yield* listening({ authorize: ({ url: asked }) => (asked.includes('app.rasm.suite') ? Effect.void : Effect.fail('unknown plug-in')), onConnection: ({ identity }) => Effect.asVoid(Queue.offer(greeted, identity.plugin)) });
+            const { url, current } = yield* serveListener({ authorize: ({ url: asked }) => (asked.includes('app.rasm.suite') ? Effect.void : Effect.fail('unknown plug-in')), onConnection: ({ identity }) => Effect.asVoid(Queue.offer(greeted, identity.plugin)) });
             const contract = UxpApplication.layer({ bundle: Effect.succeed('Suite Host') });
-            yield* linked([url], contract, { id: 'app.other' }).pipe(Effect.provide(Logger.layer([Logger.map(Logger.formatSimple, (line) => Queue.offerUnsafe(logged, line))])));
+            yield* buildLink([url], contract, { id: 'app.other' }).pipe(Effect.provide(Logger.layer([Logger.map(Logger.formatSimple, (line) => Queue.offerUnsafe(logged, line))])));
             assert.include(yield* Queue.take(logged), 'peer connection failed');
-            yield* linked([url], contract);
+            yield* buildLink([url], contract);
             assert.deepStrictEqual([yield* Queue.take(greeted), Array.map(yield* current, Struct.get('key'))], ['app.rasm.suite', ['app.rasm.suite in Suite Host']]);
         }),
     );
@@ -162,10 +162,10 @@ it.layer(layer, { excludeTestServices: true })('UxpLink', (suite) => {
         'refuses a manifest that lists no WebSocket origin, and dials a stated address without one',
         Effect.fnUntraced(function* () {
             yield* fakeUxpRuntime();
-            const { url, changes } = yield* listening();
+            const { url, changes } = yield* serveListener();
             const contract = UxpApplication.layer({ bundle: Effect.succeed('Suite Host') });
-            assert.include((yield* Effect.flip(linked(['https://example.com'], contract))).message, 'app.rasm.suite');
-            assert.strictEqual((yield* linked(['https://example.com'], contract, { url: new URL(url) })).url.href, `${url}/`);
+            assert.include((yield* Effect.flip(buildLink(['https://example.com'], contract))).message, 'app.rasm.suite');
+            assert.strictEqual((yield* buildLink(['https://example.com'], contract, { url: new URL(url) })).url.href, `${url}/`);
             const [{ requests }] = yield* changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.flatMap(Effect.fromOption));
             assert.deepStrictEqual(requests, new Set(['events']));
         }),

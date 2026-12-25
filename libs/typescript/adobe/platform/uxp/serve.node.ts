@@ -74,7 +74,7 @@ const serveUxp = Effect.fn('serveUxp')(function* (folder: string) {
         encodeMessage({ command: 'proxy', clientId: client, requestId, message: { ...message, command: 'Plugin' } }).pipe(Effect.orDie, Effect.flatMap(writer.write));
     const fail = (matches: Predicate.Predicate<{ readonly client: number }>, error: ObjectModelError) =>
         Ref.modify(pending, (requests) => [requests.pipe(HashMap.filter(matches), HashMap.toValues), HashMap.filter(requests, Predicate.not(matches))] as const).pipe(Effect.flatMap(Effect.forEach(({ answer }) => Deferred.fail(answer, error), { concurrency: 'unbounded', discard: true })));
-    const closed = fail(Function.constTrue, unavailable());
+    const failAll = fail(Function.constTrue, unavailable());
     const request = Effect.fnUntraced(function* (client: number, message: Parameters<typeof sendPluginAction>[1]) {
         const [requestId, answer] = yield* Effect.all([nextRequestId, Deferred.make<typeof Reply.Type, ObjectModelError>()]);
         const reply = yield* Ref.update(pending, HashMap.set(requestId, { client, answer })).pipe(Effect.andThen(sendPluginAction(client, message)(requestId)), Effect.andThen(Deferred.await(answer)), Effect.ensuring(Ref.update(pending, HashMap.remove(requestId))));
@@ -99,7 +99,7 @@ const serveUxp = Effect.fn('serveUxp')(function* (folder: string) {
         hostAppLog: ({ details: { level = '', message, appInfo } }) => Effect.logWithLevel(LEVELS.get(level) ?? 'Info')(message).pipe(forHost(appInfo)),
     });
     const pull = yield* Effect.mapError(Socket.readerString(socket), unavailable);
-    yield* Effect.addFinalizer(() => closed.pipe(Effect.andThen(current), Effect.flatMap(Effect.forEach(([client, { id }]) => nextRequestId.pipe(Effect.flatMap(sendPluginAction(client, { action: 'unload', pluginSessionId: id })), Effect.ignore), { concurrency: 'unbounded', discard: true }))));
+    yield* Effect.addFinalizer(() => failAll.pipe(Effect.andThen(current), Effect.flatMap(Effect.forEach(([client, { id }]) => nextRequestId.pipe(Effect.flatMap(sendPluginAction(client, { action: 'unload', pluginSessionId: id })), Effect.ignore), { concurrency: 'unbounded', discard: true }))));
     const receiveFrames = pull.pipe(
         Effect.succeed,
         Stream.fromPull,
@@ -111,7 +111,7 @@ const serveUxp = Effect.fn('serveUxp')(function* (folder: string) {
             ),
         ),
         Stream.runForEach(handleFrame),
-        Effect.ensuring(closed),
+        Effect.ensuring(failAll),
     );
     const reloadOnManifest = fs.watch(folder).pipe(
         Stream.filter((event) => event._tag !== 'Remove' && path.basename(event.path) === UxpManifest.file),

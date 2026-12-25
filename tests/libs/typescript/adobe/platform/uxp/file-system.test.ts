@@ -32,7 +32,7 @@ const FileOperation = Schema.TaggedUnion({ Read: { size: Schema.Int.check(Schema
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hosted = Effect.fnUntraced(function* () {
+const buildFiles = Effect.fnUntraced(function* () {
     const { fs } = yield* fakeUxpRuntime();
     return { module: fs, files: Context.get(yield* Layer.build(UxpHost.layer), FileSystem.FileSystem) };
 });
@@ -86,7 +86,7 @@ it.layer(layer)('the file system of UxpHost.layer', (suite) => {
         "answers any run of operations on files and folders as Node's file system does, and holds the same tree after each",
         { operations: Schema.Array(Operation).check(Schema.isMaxLength(24)) },
         Effect.fnUntraced(function* ({ operations }) {
-            const [{ files }, node, ours, theirs] = yield* Effect.all([hosted(), FileSystem.FileSystem, temporaryFolder({}), temporaryFolder({})]);
+            const [{ files }, node, ours, theirs] = yield* Effect.all([buildFiles(), FileSystem.FileSystem, temporaryFolder({}), temporaryFolder({})]);
             const start = Effect.andThen(renew(files, ours), renew(node, theirs));
             const answer = perform(files, ours);
             const expected = perform(node, theirs);
@@ -108,7 +108,7 @@ it.layer(layer)('the file system of UxpHost.layer', (suite) => {
         "keeps the position of an open file as Node's file system does through any run of reads, writes and seeks",
         { flag: Schema.Literals(['r', 'r+', 'w+', 'a+']), operations: Schema.Array(FileOperation).check(Schema.isMaxLength(12)) },
         Effect.fnUntraced(function* ({ flag, operations }) {
-            const [{ files }, node, ours, theirs] = yield* Effect.all([hosted(), FileSystem.FileSystem, temporaryFolder({ held: 'abcdef' }), temporaryFolder({ held: 'abcdef' })]);
+            const [{ files }, node, ours, theirs] = yield* Effect.all([buildFiles(), FileSystem.FileSystem, temporaryFolder({ held: 'abcdef' }), temporaryFolder({ held: 'abcdef' })]);
             const run = (host: FileSystem.FileSystem, folder: string) => Effect.flatMap(host.open(`${folder}/held`, { flag }), (file) => Effect.forEach(operations, operate(file)));
             assert.deepStrictEqual(yield* run(files, ours), yield* run(node, theirs));
             assert.strictEqual(yield* node.readFileString(`${ours}/held`), yield* node.readFileString(`${theirs}/held`));
@@ -119,7 +119,7 @@ it.layer(layer)('the file system of UxpHost.layer', (suite) => {
         "leaves in a folder it copies into what Node's file system leaves there, with overwrite $overwrite",
         Effect.fnUntraced(function* ({ overwrite }) {
             const tree = { 'from/both': 'copied', 'from/deep/new': 'new', 'to/both': 'kept', 'to/own': 'own' };
-            const [{ files }, node, ours, theirs] = yield* Effect.all([hosted(), FileSystem.FileSystem, temporaryFolder(tree), temporaryFolder(tree)]);
+            const [{ files }, node, ours, theirs] = yield* Effect.all([buildFiles(), FileSystem.FileSystem, temporaryFolder(tree), temporaryFolder(tree)]);
             yield* files.copy(`${ours}/from`, `${ours}/to`, { overwrite });
             yield* node.copy(`${theirs}/from`, `${theirs}/to`, { overwrite });
             assert.deepStrictEqual(yield* contentsOf(files, ours), yield* contentsOf(node, theirs));
@@ -129,7 +129,7 @@ it.layer(layer)('the file system of UxpHost.layer', (suite) => {
     suite.effect.each([{ force: true }, { force: false }])(
         'removes a folder whole though a file listed in each folder is gone by then, with force $force',
         Effect.fnUntraced(function* ({ force }) {
-            const [{ files, module }, at] = yield* Effect.all([hosted(), temporaryFolder({ 'whole/kept.txt': 'kept', 'whole/deep/inner.txt': 'inner' })]);
+            const [{ files, module }, at] = yield* Effect.all([buildFiles(), temporaryFolder({ 'whole/kept.txt': 'kept', 'whole/deep/inner.txt': 'inner' })]);
             const { readdir } = module;
             Object.assign(module, { readdir: (path: string) => readdir(path).then((listed) => ['gone.txt', ...listed]) });
             yield* files.remove(`${at}/whole`, { recursive: true, force });
@@ -140,7 +140,7 @@ it.layer(layer)('the file system of UxpHost.layer', (suite) => {
     suite.effect(
         'streams a file in pieces, writes one from a stream, and finds files by a pattern',
         Effect.fnUntraced(function* () {
-            const [{ files }, at] = yield* Effect.all([hosted(), temporaryFolder({ 'kept.txt': 'kept as written', 'deep/other.bin': 'other' })]);
+            const [{ files }, at] = yield* Effect.all([buildFiles(), temporaryFolder({ 'kept.txt': 'kept as written', 'deep/other.bin': 'other' })]);
             yield* files.stream(`${at}/kept.txt`, { offset: 2, bytesToRead: 7, chunkSize: 3 }).pipe(Stream.run(files.sink(`${at}/deep/part.txt`)));
             assert.deepStrictEqual([yield* files.readFileString(`${at}/deep/part.txt`), Array.sort(yield* files.glob('**/*.txt', { root: at }), Order.String)], ['pt as w', ['deep/part.txt', 'kept.txt']]);
         }),
@@ -157,7 +157,7 @@ it.layer(layer)('the file system of UxpHost.layer', (suite) => {
     ])(
         'reads the libuv code $code Windows answers as $reason, thrown alone or as the code of an object, and keeps what was thrown',
         Effect.fnUntraced(function* ({ code, reason }) {
-            const { files, module } = yield* hosted();
+            const { files, module } = yield* buildFiles();
             const thrown = [code, { code }];
             const failures = yield* Effect.forEach(thrown, (cause) =>
                 Effect.suspend(() => {
@@ -175,7 +175,7 @@ it.layer(layer)('the file system of UxpHost.layer', (suite) => {
     suite.effect(
         'keeps a temporary file and a temporary folder until their scope closes',
         Effect.fnUntraced(function* () {
-            const { files } = yield* hosted();
+            const { files } = yield* buildFiles();
             const [file, folder] = yield* Effect.scoped(
                 Effect.gen(function* () {
                     const made = yield* Effect.all([files.makeTempFileScoped({ suffix: '.png' }), files.makeTempDirectoryScoped()]);
@@ -191,7 +191,7 @@ it.layer(layer)('the file system of UxpHost.layer', (suite) => {
     suite.effect(
         'ends a write the host takes no byte of',
         Effect.fnUntraced(function* () {
-            const [{ files, module }, at] = yield* Effect.all([hosted(), temporaryFolder({ full: '' })]);
+            const [{ files, module }, at] = yield* Effect.all([buildFiles(), temporaryFolder({ full: '' })]);
             Object.assign(module, { write: () => Promise.resolve({ bytesWritten: 0 }) });
             const file = yield* files.open(`${at}/full`, { flag: 'w' });
             assert.deepStrictEqual(yield* settle(file.writeAll(new Uint8Array([1]))), { refused: 'WriteZero' });
@@ -205,7 +205,7 @@ it.layer(layer)('the file system of UxpHost.layer', (suite) => {
     ])(
         'refuses $asked, which UXP has no call for, and leaves the file alone',
         Effect.fnUntraced(function* ({ run }) {
-            const [{ files }, at] = yield* Effect.all([hosted(), temporaryFolder({ 'kept.txt': 'kept' })]);
+            const [{ files }, at] = yield* Effect.all([buildFiles(), temporaryFolder({ 'kept.txt': 'kept' })]);
             assert.instanceOf((yield* Effect.flip(run(files, `${at}/kept.txt`))).reason, PlatformError.BadArgument);
             assert.deepStrictEqual([yield* files.readDirectory(at), yield* files.readFileString(`${at}/kept.txt`)], [['kept.txt'], 'kept']);
         }),

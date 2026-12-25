@@ -31,7 +31,7 @@ const FOLDERS: Partial<Record<NodeJS.Platform, { readonly machine: readonly stri
     win32: { machine: [], user: () => Path.Path.use((path) => Config.map(Config.String('APPDATA'), (roaming) => path.join(roaming, 'Adobe'))) },
 };
 const folders = Effect.flatMap(Machine, ({ platform: system, home }) =>
-    Effect.fromOption(Option.fromNullishOr(FOLDERS[system]), () => new Cause.NoSuchElementError(`${system} holds no Adobe folder, unlike ${Struct.keys(FOLDERS).join(' and ')}`)).pipe(Effect.flatMap(({ machine, user }) => Effect.map(user(home), (own) => ({ machine, user: own })))),
+    Effect.fromOption(Option.fromNullishOr(FOLDERS[system]), () => new Cause.NoSuchElementError(`${system} holds no Adobe folder, unlike ${Struct.keys(FOLDERS).join(' and ')}`)).pipe(Effect.flatMap(({ machine, user }) => Effect.map(user(home), (userFolder) => ({ machine, user: userFolder })))),
 );
 const adobeFolder = Effect.map(folders, Struct.get('user'));
 const decodePluginsInfo = Schema.decodeEffect(PluginsInfo);
@@ -45,7 +45,7 @@ const readRegistry = Effect.fnUntraced(function* (file: string) {
 const UxpPackage = {
     Machine,
     adobeFolder,
-    unpacked: Effect.fnUntraced(function* (files: readonly string[]) {
+    readUnpacked: Effect.fnUntraced(function* (files: readonly string[]) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         return yield* Effect.filterMapEffect(
             files.filter((file) => path.basename(file) === UxpManifest.file),

@@ -8,7 +8,7 @@ import { vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const numbered = (cause: unknown): never => {
+const throwErrno = (cause: unknown): never => {
     throw Predicate.hasProperty(cause, 'errno') ? { code: cause.errno } : cause;
 };
 
@@ -21,46 +21,46 @@ const fakeUxpRuntime = Effect.fnUntraced(function* ({ plugin = {}, modules = {},
             files
                 .copyFile(at(from), at(to), flags)
                 .then(() => 0)
-                .catch(numbered),
-        lstat: (path: string) => files.lstat(at(path)).catch(numbered),
+                .catch(throwErrno),
+        lstat: (path: string) => files.lstat(at(path)).catch(throwErrno),
         mkdir: (path: string, options?: { readonly recursive?: boolean }) =>
             files
                 .mkdir(at(path), options)
                 .then(() => 0)
-                .catch(numbered),
+                .catch(throwErrno),
         readFile: (path: string) =>
             files
                 .readFile(at(path))
                 .then((bytes) => new Uint8Array(bytes).buffer)
-                .catch(numbered),
-        readdir: (path: string) => files.readdir(at(path)).catch(numbered),
+                .catch(throwErrno),
+        readdir: (path: string) => files.readdir(at(path)).catch(throwErrno),
         rename: (from: string, to: string) =>
             files
                 .rename(at(from), at(to))
                 .then(() => 0)
-                .catch(numbered),
+                .catch(throwErrno),
         rmdir: (path: string) =>
             files
                 .rmdir(at(path))
                 .then(() => 0)
-                .catch(numbered),
+                .catch(throwErrno),
         unlink: (path: string) =>
             files
                 .unlink(at(path))
                 .then(() => 0)
-                .catch(numbered),
+                .catch(throwErrno),
         writeFile: (path: string, data: Uint8Array, options?: { readonly flag?: string }) =>
             files
                 .writeFile(at(path), data, options)
                 .then(() => data.length)
-                .catch(numbered),
-        open: (path: string, flag: string, mode?: number) => promisify(open)(at(path), flag, mode).catch(numbered),
+                .catch(throwErrno),
+        open: (path: string, flag: string, mode?: number) => promisify(open)(at(path), flag, mode).catch(throwErrno),
         close: (descriptor: number) =>
             promisify(close)(descriptor)
                 .then(() => 0)
-                .catch(numbered),
-        read: (descriptor: number, buffer: ArrayBuffer, offset: number, length: number, position: number) => promisify(read)(descriptor, new Uint8Array(buffer), offset, length, position).catch(numbered),
-        write: (descriptor: number, buffer: ArrayBuffer, offset: number, length: number, position: number) => promisify(write)(descriptor, new Uint8Array(buffer), offset, length, position < 0 ? null : position).catch(numbered),
+                .catch(throwErrno),
+        read: (descriptor: number, buffer: ArrayBuffer, offset: number, length: number, position: number) => promisify(read)(descriptor, new Uint8Array(buffer), offset, length, position).catch(throwErrno),
+        write: (descriptor: number, buffer: ArrayBuffer, offset: number, length: number, position: number) => promisify(write)(descriptor, new Uint8Array(buffer), offset, length, position < 0 ? null : position).catch(throwErrno),
     };
     const setup = vi.fn<(entrypoints: unknown) => void>();
     const uxp = {

@@ -96,15 +96,15 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
             const stop = (id: string) => () => runtime.runPromise(FiberMap.remove(running, id));
             const mount = Effect.fnUntraced(function* (element: HTMLElement, show: Panel<F, S | Host>['show']) {
                 const { host: application } = yield* UxpPlugin;
-                yield* Stream.runForEach(UxpPlugin.theme, (theme) => Effect.sync(() => Object.assign(element.style, { color: UxpManifest.glyphColor(application.app, theme) }))).pipe(logFailure, Effect.forkScoped);
+                yield* Stream.runForEach(UxpPlugin.theme, (theme) => Effect.sync(() => Object.assign(element.style, { color: UxpManifest.foregroundColor(application.app, theme) }))).pipe(logFailure, Effect.forkScoped);
                 yield* show(element);
                 return yield* Effect.never;
             }, Effect.scoped);
             const setup = {
                 plugin: { create: () => runtime.runPromise(Effect.void) },
                 commands: Record.map(commands, (command, id) => ({ run: (...given: readonly unknown[]) => run(id, Predicate.isFunction(command) ? command(...given) : command), cancel: stop(id) })),
-                panels: Record.map(panels, (stated, id) => {
-                    const { show, menu = [] } = Predicate.isFunction(stated) ? { show: stated } : stated;
+                panels: Record.map(panels, (panel, id) => {
+                    const { show, menu = [] } = Predicate.isFunction(panel) ? { show: panel } : panel;
                     const items = Record.fromEntries(menu.filter((item) => item !== '-').flatMap((item) => listWork(item)));
                     return {
                         show: (root?: unknown) =>
@@ -116,7 +116,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
                             ),
                         hide: stop(id),
                         menuItems: menu.map((item) => (item === '-' ? item : describeItem(item))),
-                        invokeMenu: (chosen: string) => Option.match(Record.get(items, chosen), { onNone: () => Promise.resolve(), onSome: (work) => run(`${id}/${chosen}`, work) }),
+                        invokeMenu: (itemId: string) => Option.match(Record.get(items, itemId), { onNone: () => Promise.resolve(), onSome: (work) => run(`${id}/${itemId}`, work) }),
                     };
                 }),
             } satisfies Pick<Parameters<typeof entrypoints.setup>[0], 'plugin' | 'commands' | 'panels'>;

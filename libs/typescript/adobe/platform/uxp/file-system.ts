@@ -33,16 +33,16 @@ const makeFileSystem = Effect.fnUntraced(function* (module: unknown) {
     const stat = (at: string) =>
         Effect.map(
             call('stat', at, () => host.lstat(at)),
-            (held): FileSystem.File.Info => {
-                const type = held.isSymbolicLink?.() === true ? 'SymbolicLink' : 'File';
+            (info): FileSystem.File.Info => {
+                const type = info.isSymbolicLink?.() === true ? 'SymbolicLink' : 'File';
                 return {
                     ...Struct.Record(['ino', 'nlink', 'uid', 'gid', 'rdev', 'blksize', 'blocks'], Option.none()),
-                    atime: Option.fromNullishOr(held.atime),
-                    birthtime: Option.fromNullishOr(held.birthtime),
-                    mtime: Option.fromNullishOr(held.mtime),
-                    type: held.isDirectory() ? 'Directory' : type,
-                    size: ByteSize.fromInputUnsafe(held.size),
-                    mode: held.mode,
+                    atime: Option.fromNullishOr(info.atime),
+                    birthtime: Option.fromNullishOr(info.birthtime),
+                    mtime: Option.fromNullishOr(info.mtime),
+                    type: info.isDirectory() ? 'Directory' : type,
+                    size: ByteSize.fromInputUnsafe(info.size),
+                    mode: info.mode,
                     dev: 0n,
                 };
             },

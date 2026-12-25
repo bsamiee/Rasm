@@ -4,7 +4,7 @@ import { Predicate, Record, Result, Schema, SemVer } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const STATED = { manifestVersion: 5, id: 'app.rasm.test', name: 'Test', version: '0.1.0', host: { app: 'PS', minVersion: '27.11.0' }, requiredPermissions: {} } as const;
+const MANIFEST = { manifestVersion: 5, id: 'app.rasm.test', name: 'Test', version: '0.1.0', host: { app: 'PS', minVersion: '27.11.0' }, requiredPermissions: {} } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -18,7 +18,7 @@ describe(UxpManifest, () => {
         { icon: { width: 24, height: 23, species: ['generic'] }, accepted: false },
         { icon: { width: 0, height: 0, species: ['generic'] }, accepted: false },
     ])('accepts $accepted for icon $icon, as a panel icon is 23 pixels square and a plugin list icon 24', ({ icon, accepted }) => {
-        assert.strictEqual(Result.isSuccess(Schema.decodeUnknownResult(UxpManifest)({ ...STATED, entrypoints: [], icons: [{ path: 'icons/plugin.png', ...icon }] })), accepted);
+        assert.strictEqual(Result.isSuccess(Schema.decodeUnknownResult(UxpManifest)({ ...MANIFEST, entrypoints: [], icons: [{ path: 'icons/plugin.png', ...icon }] })), accepted);
     });
 
     it.each([
@@ -31,7 +31,7 @@ describe(UxpManifest, () => {
         { named: 'every CSS addition', stated: { featureFlags: { CSSNextSupport: true } } },
         { named: 'one CSS addition', stated: { featureFlags: { CSSNextSupport: ['boxShadow'] } } },
     ])('reads a manifest with $named, as Adobe documents it, and writes it back as it was', ({ stated }) => {
-        const written = Record.filter<string, unknown>({ ...STATED, entrypoints: [], ...stated }, Predicate.isNotUndefined);
+        const written = Record.filter<string, unknown>({ ...MANIFEST, entrypoints: [], ...stated }, Predicate.isNotUndefined);
         const read = Schema.decodeUnknownSync(UxpManifest)(written);
         assert.deepStrictEqual<unknown>(Schema.encodeSync(UxpManifest)(read), { requiredPermissions: {}, entrypoints: [], ...written });
     });
@@ -51,7 +51,7 @@ describe(UxpManifest, () => {
             ],
         },
     ])('normalizes $named for installation', ({ manifestVersion, host, expected }) => {
-        const manifest = Schema.decodeSync(UxpManifest.Package)(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({ ...STATED, manifestVersion, host }));
+        const manifest = Schema.decodeSync(UxpManifest.Package)(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({ ...MANIFEST, manifestVersion, host }));
         assert.deepStrictEqual(
             manifest.host.map(({ app, minVersion }) => [app, SemVer.format(minVersion)]),
             expected,
@@ -66,6 +66,6 @@ describe(UxpManifest, () => {
         { named: 'a version with build metadata', stated: { version: '1.2.3+build.7' }, accepted: false },
         { named: 'a prerelease host floor', stated: { host: { app: 'PS', minVersion: '26.0.0-rc.1' } }, accepted: false },
     ])('accepts $accepted for $named', ({ stated, accepted }) => {
-        assert.strictEqual(Result.isSuccess(Schema.decodeUnknownResult(UxpManifest)({ ...STATED, entrypoints: [], ...stated })), accepted);
+        assert.strictEqual(Result.isSuccess(Schema.decodeUnknownResult(UxpManifest)({ ...MANIFEST, entrypoints: [], ...stated })), accepted);
     });
 });

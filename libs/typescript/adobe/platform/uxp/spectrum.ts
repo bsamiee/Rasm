@@ -37,7 +37,7 @@ const Spectrum = {
         return {
             element: control,
             read: () => Option.map(Array.get(options, control.selectedIndex), ([, value]) => value),
-            select: (value: A) => Object.assign(control, { selectedIndex: MutableRef.setAndGet(stated, { index: options.findIndex(([, held]) => Equal.equals(held, value)) }).index }),
+            select: (value: A) => Object.assign(control, { selectedIndex: MutableRef.setAndGet(stated, { index: options.findIndex(([, option]) => Equal.equals(option, value)) }).index }),
             changes: Stream.fromEventListener(control, 'change').pipe(
                 Stream.mapAccum(
                     () => ({ stated: MutableRef.get(stated), index: control.selectedIndex }),
