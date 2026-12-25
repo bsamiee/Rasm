@@ -77,19 +77,25 @@ internal import Testing
         expectNoDifference(settings.overlays.proxy.pixelBlockSize, 1)
     }
 
-    @Test func aSettingThisVersionCannotReadKeepsTheOthersAndItsText() throws {
+    private static let partlyRead = Data(#"{"policy": {"undoDepth": 7}, "motion": {"warp": {"speed": 1}}, "overlays": {"accent": 3, "notchToasts": true}}"#.utf8)
+
+    @Test func aSettingThisVersionCannotReadIsReportedAndLeavesTheOthersInForce() throws {
         let file = try file()
-        try Data(#"{"policy": {"undoDepth": 7}, "motion": {"warp": {"speed": 1}}, "overlays": {"accent": 3, "notchToasts": true}}"#.utf8).write(to: URL(filePath: file.path.string))
+        try Self.partlyRead.write(to: URL(filePath: file.path.string))
         var expected = WindowSettings()
         (expected.policy.undoDepth, expected.overlays.notchToasts) = (7, true)
-        let refused = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"motion": {"warp": {"speed": 1}}, "overlays": {"accent": 3}}"#.utf8))
         let loaded = try #require(try file.load())
         expectNoDifference(loaded.settings, expected)
-        expectNoDifference(loaded.refused, refused)
-        expected.policy.undoDepth = 9
-        try file.save(expected)
-        let next = try #require(try file.load())
-        expectNoDifference(next.settings, expected)
-        expectNoDifference(next.refused, refused)
+        expectNoDifference(loaded.refused, try JSONDecoder().decode(JSONValue.self, from: Data(#"{"motion": {"warp": {"speed": 1}}, "overlays": {"accent": 3}}"#.utf8)))
+    }
+
+    @Test func savingKeepsTheTextOfASettingThisVersionCannotRead() throws {
+        let file = try file()
+        try Self.partlyRead.write(to: URL(filePath: file.path.string))
+        var settings = try #require(try file.load()).settings
+        settings.policy.undoDepth = 9
+        try file.save(settings)
+        let kept = Data(#"{"policy": {"undoDepth": 9}, "motion": {"warp": {"speed": 1}}, "overlays": {"accent": 3, "notchToasts": true}}"#.utf8)
+        expectNoDifference(try stored(in: file), try JSONDecoder().decode(JSONValue.self, from: kept))
     }
 }
