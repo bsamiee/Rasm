@@ -1,0 +1,120 @@
+id: no-live-host-probe-in-unit-tests
+snapshots:
+  "import Testing; @Test func clicks() { event.post(tap: .cghidEventTap) }":
+    labels:
+    - source: "event.post(tap: .cghidEventTap)"
+      style: primary
+      start: 38
+      end: 69
+    - source: event.post
+      style: secondary
+      start: 38
+      end: 48
+    - source: Testing
+      style: secondary
+      start: 7
+      end: 14
+    - source: import Testing
+      style: secondary
+      start: 0
+      end: 14
+    - source: "import Testing; @Test func clicks() { event.post(tap: .cghidEventTap) }"
+      style: secondary
+      start: 0
+      end: 71
+  "import Testing; @Test func pastes() { NSPasteboard.general.clearContents() }":
+    labels:
+    - source: NSPasteboard.general
+      style: primary
+      start: 38
+      end: 58
+    - source: Testing
+      style: secondary
+      start: 7
+      end: 14
+    - source: import Testing
+      style: secondary
+      start: 0
+      end: 14
+    - source: import Testing; @Test func pastes() { NSPasteboard.general.clearContents() }
+      style: secondary
+      start: 0
+      end: 76
+  "import Testing; @Test func reads() { let element = AXUIElementCreateSystemWide() }":
+    labels:
+    - source: AXUIElementCreateSystemWide()
+      style: primary
+      start: 51
+      end: 80
+    - source: AXUIElementCreateSystemWide
+      style: secondary
+      start: 51
+      end: 78
+    - source: Testing
+      style: secondary
+      start: 7
+      end: 14
+    - source: import Testing
+      style: secondary
+      start: 0
+      end: 14
+    - source: >-
+        import Testing; @Test func reads() { let element =
+        AXUIElementCreateSystemWide() }
+      style: secondary
+      start: 0
+      end: 82
+  "import Testing; @Test func shows() { let screen = NSScreen.main }":
+    labels:
+    - source: NSScreen.main
+      style: primary
+      start: 50
+      end: 63
+    - source: Testing
+      style: secondary
+      start: 7
+      end: 14
+    - source: import Testing
+      style: secondary
+      start: 0
+      end: 14
+    - source: import Testing; @Test func shows() { let screen = NSScreen.main }
+      style: secondary
+      start: 0
+      end: 65
+  "import Testing; @Test func shows() { panel.makeKeyAndOrderFront(nil) }":
+    labels:
+    - source: panel.makeKeyAndOrderFront
+      style: primary
+      start: 37
+      end: 63
+    - source: Testing
+      style: secondary
+      start: 7
+      end: 14
+    - source: import Testing
+      style: secondary
+      start: 0
+      end: 14
+    - source: import Testing; @Test func shows() { panel.makeKeyAndOrderFront(nil) }
+      style: secondary
+      start: 0
+      end: 70
+  "import Testing; @Test func stores() { UserDefaults.standard.set(1, forKey: \"count\") }":
+    labels:
+    - source: UserDefaults.standard
+      style: primary
+      start: 38
+      end: 59
+    - source: Testing
+      style: secondary
+      start: 7
+      end: 14
+    - source: import Testing
+      style: secondary
+      start: 0
+      end: 14
+    - source: "import Testing; @Test func stores() { UserDefaults.standard.set(1, forKey: \"count\") }"
+      style: secondary
+      start: 0
+      end: 85

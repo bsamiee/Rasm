@@ -20,7 +20,7 @@ rule:
                   - { kind: navigation_expression, regex: '\.init$', has: { field: target, matches: host-type } }
                   - regex: |-
                         (?x)^(?:
-                        (?:(?:ApplicationServices|HIServices)(?:\.|::))?AXUIElementCreateApplication
+                        (?:(?:ApplicationServices|HIServices)(?:\.|::))?AXUIElementCreate(?:Application|SystemWide)
                         |(?:[A-Za-z_][0-9A-Za-z_]*(?:\.|::))?(?:SLS|CoreCursor)[A-Z][0-9A-Za-z_]*
                         |(?:CoreGraphics(?:\.|::))?(?:CGMainDisplayID|CGDisplayCopyDisplayMode|CGDisplayCopyColorSpace|CGWindowListCopyWindowInfo)
                         |(?:(?:Carbon|HIToolbox)(?:\.|::))?TISCopyCurrentKeyboardLayoutInputSource
@@ -35,12 +35,15 @@ rule:
         - kind: navigation_expression
           regex: |-
               (?x)^(?:
-              (?:AppKit(?:\.|::))?(?:NSRunningApplication[\t-\r\ ]*\.(?:runningApplications|current)|NSWorkspace[\t-\r\ ]*\.shared)
-              |(?:Foundation(?:\.|::))?(?:Bundle[\t-\r\ ]*\.main|URL[\t-\r\ ]*\.homeDirectory|Date[\t-\r\ ]*\.now)
+              (?:AppKit(?:\.|::))?(?:NSRunningApplication[\t-\r\ ]*\.(?:runningApplications|current)|(?:NSApplication|NSWorkspace)[\t-\r\ ]*\.shared|NSEvent[\t-\r\ ]*\.mouseLocation|NSPasteboard[\t-\r\ ]*\.general|NSScreen[\t-\r\ ]*\.(?:main|screens)|NSStatusBar[\t-\r\ ]*\.system)
+              |(?:Foundation(?:\.|::))?(?:Bundle[\t-\r\ ]*\.main|URL[\t-\r\ ]*\.homeDirectory|Date[\t-\r\ ]*\.now|UserDefaults[\t-\r\ ]*\.standard)
               |(?:Dispatch(?:\.|::))?DispatchSource[\t-\r\ ]*\.make(?:Process|FileSystemObject)Source
               |(?:CoreGraphics(?:\.|::))?CGEvent[\t-\r\ ]*\.tapCreate
               |(?:(?:Swift|_Concurrency)(?:\.|::))?Task[\t-\r\ ]*\.sleep
               )$|\.homeDirectoryForCurrentUser$
+        - { kind: navigation_expression, regex: '\.(?:makeKeyAndOrderFront|orderFront|orderFrontRegardless|postToPid)$' }
+        - all: [{ has: { nthChild: 1, regex: '\.post$' } }, { matches: { swift-labelled-call: { label: { regex: '^tap$' }, value: { regex: '' } } } }]
+        - { kind: simple_identifier, regex: '^NSApp$' }
         - { kind: prefix_expression, regex: '^\.now\.' }
         - kind: prefix_expression
           regex: '^\.now$'
@@ -49,4 +52,4 @@ rule:
               field: value
               has: { kind: type_annotation, has: { field: name, regex: '^(Foundation(\.|::))?Date\??$' } }
         - { kind: prefix_expression, regex: '^\.current$', inside: { kind: value_argument, has: { field: name, regex: '^(application|of|process)$' } } }
-message: '`$PROBE` probes live host state or wall-clock time in a unit test, inject a deterministic double, fixture, or test clock instead'
+message: '`$PROBE` reads or drives the live host, its desktop or its clock in a unit test, inject a deterministic double, fixture, or test clock instead'

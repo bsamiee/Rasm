@@ -58,4 +58,4 @@ rule:
           has: { kind: switch_entry, has: { kind: switch_pattern, has: { kind: pattern, has: { kind: boolean_literal } } } }
           not: { any: [{ matches: value-expression }, { has: { kind: switch_entry, has: { kind: statements, regex: '^(\([\t-\r ]*\)|break|return)[\t-\r ]*$' } } }] }
         - { kind: ternary_expression, has: { kind: tuple_expression, regex: '^\([\t-\r ]*\)$' } }
-message: 'Select a value with an expression, call a member on the optional (`value?.close()`), return effects as values their caller performs, or traverse with a named algorithm. An effect with nothing on its other side is a `switch` with an arm of `()`'
+message: 'Select a value with an expression, call a member on the optional (`value?.close()`), set a field at construction so the question never comes up, return effects as values their caller performs (`[]` for none), or traverse with a named algorithm'

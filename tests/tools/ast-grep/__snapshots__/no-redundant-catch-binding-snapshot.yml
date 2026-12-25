@@ -1,0 +1,8 @@
+id: no-redundant-catch-binding
+snapshots:
+  "func read() { do { try load() } catch let error { log(error) } }":
+    labels:
+    - source: catch let error { log(error) }
+      style: primary
+      start: 32
+      end: 62

@@ -1,0 +1,7 @@
+id: no-redundant-catch-binding
+valid:
+    - 'func read() { do { try load() } catch { log(error) } }'
+    - 'func read() throws(E) { do throws(E) { try load() } catch { do throws(E) { try reload() } catch let second { throw error.adding([second]) } } }'
+    - 'func read() { do { try load() } catch let error as Errno { log(error) } catch { log(error) } }'
+invalid:
+    - 'func read() { do { try load() } catch let error { log(error) } }'

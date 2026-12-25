@@ -1,0 +1,14 @@
+language: swift
+severity: error
+utils:
+    empty: { any: [{ kind: array_literal, regex: '^\[[\t-\r ]*\]$' }, { kind: dictionary_literal, regex: '^\[[\t-\r ]*:[\t-\r ]*\]$' }] }
+rule:
+    kind: equality_expression, infix_expression
+    all:
+        - has: { field: op, regex: '^[!=]=$' }
+        - any:
+              - all: [{ has: { field: rhs, matches: empty } }, { has: { field: lhs, pattern: $VALUE } }]
+              - all: [{ has: { field: lhs, matches: empty } }, { has: { field: rhs, pattern: $VALUE } }]
+        - not: { inside: { stopBy: { matches: swift-function-scope }, kind: macro_invocation } }
+constraints: { VALUE: { not: { regex: '\?' } } }
+message: '`$VALUE` is compared with an empty literal, read `$VALUE.isEmpty`'

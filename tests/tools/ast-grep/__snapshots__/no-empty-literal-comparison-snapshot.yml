@@ -1,0 +1,38 @@
+id: no-empty-literal-comparison
+snapshots:
+  "func isIdle() -> Bool { rows == [] }":
+    labels:
+    - source: rows == []
+      style: primary
+      start: 24
+      end: 34
+    - source: ==
+      style: secondary
+      start: 29
+      end: 31
+    - source: "[]"
+      style: secondary
+      start: 32
+      end: 34
+    - source: rows
+      style: secondary
+      start: 24
+      end: 28
+  "func isIdle() -> Bool { rows.names != [:] }":
+    labels:
+    - source: rows.names != [:]
+      style: primary
+      start: 24
+      end: 41
+    - source: "!="
+      style: secondary
+      start: 35
+      end: 37
+    - source: "[:]"
+      style: secondary
+      start: 38
+      end: 41
+    - source: rows.names
+      style: secondary
+      start: 24
+      end: 34
