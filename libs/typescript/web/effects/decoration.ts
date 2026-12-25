@@ -21,6 +21,8 @@ const fields = {
 
 const Glow = Schema.Struct({ blur: Schema.Finite, saturation: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1))), opacity: Quantity.pipe(Schema.withConstructorDefault(Effect.succeed(1))) });
 
+const Along = Schema.Struct({ size: Schema.Finite, at: Quantity });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const cut = ({ mask, combine }: Pick<Schema.Struct.Type<typeof fields>, 'mask' | 'combine'>, first: readonly string[] = []): Html.Style => {
@@ -31,12 +33,15 @@ const cut = ({ mask, combine }: Pick<Schema.Struct.Type<typeof fields>, 'mask' |
 const Decoration = {
     fields,
     Glow,
+    Along,
     cut,
-    gaussianReach: (deviation = 0): number => 3 * deviation,
-    lit: <Msg, R>(h: Pick<Html.Tags<Msg>, 'span'>, glow: typeof Glow.Type | undefined, shape: View.Content<Msg, R>) => [glow !== undefined && h.span.style({ filter: `blur(${glow.blur}px) saturate(${glow.saturation})`, opacity: `calc(${Quantity.toCss(glow.opacity)})` }).children(shape), shape] as const,
+    extent: ({ bleed, glow }: { readonly bleed: number; readonly glow?: typeof Glow.Type }): number => Math.max(bleed, Paint.blurExtent(glow?.blur ?? 0)),
+    withGlow: <Msg, R>(h: Pick<Html.Tags<Msg>, 'span'>, glow: typeof Glow.Type | undefined, shape: View.Content<Msg, R>) => [glow !== undefined && h.span.style({ filter: `blur(${glow.blur}px) saturate(${glow.saturation})`, opacity: `calc(${Quantity.toCss(glow.opacity)})` }).children(shape), shape] as const,
+    light: <Msg>(h: Pick<Html.Tags<Msg>, 'span'>, paint: readonly (typeof Paint.Type)[], { size, at }: typeof Along.Type, offsetPath: string) =>
+        h.span.style({ background: paint.map(Paint.toCss).join(', '), inlineSize: `${size}px`, aspectRatio: '1', inset: 'auto', offsetPath, offsetDistance: Quantity.toPercentage(at) }),
     view: <Msg, C extends View.Children<Msg>>(h: Pick<Html.Tags<Msg>, 'span'>, operation: string, { phase, arrival, stack, blend, opacity, bleed, ...cuts }: Schema.Struct.Type<typeof fields>, style: Html.Style, content: C) =>
         h.span
-            .attrs({ 'aria-hidden': 'true', 'data-effect': operation, 'data-stack': stack, 'data-arrival': arrival ? '' : undefined })
+            .attrs({ inert: '', 'data-effect': operation, 'data-stack': stack, 'data-arrival': arrival ? '' : undefined })
             .style({ '--effect-bleed': `${bleed}px`, mixBlendMode: blend, ...style })
             .children(
                 h.span

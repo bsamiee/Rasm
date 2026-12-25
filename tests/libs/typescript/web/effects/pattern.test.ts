@@ -12,6 +12,6 @@ const ordered = Array.sort(Order.Tuple([Order.Number, Order.Number]));
 
 it.prop('lists each copy of a mark that reaches into one period, and no other', [Case], ([{ cell, radius, sites }]) => {
     const { width, height, sites: listed } = Pattern.make({ cell, mark: { _tag: 'Dot', radius }, sites }).tile();
-    const every = Array.cartesian(Array.range(-9, 9), Array.range(-9, 9)).flatMap(([across, down]) => sites.map(([column, row]) => [(column + 0.5) * cell.width + across * width, (row + 0.5) * cell.height + down * height] as const));
-    assert.deepStrictEqual(ordered(listed), ordered(every.filter(([x, y]) => x > -radius && x < width + radius && y > -radius && y < height + radius)));
+    const copies = Array.cartesian(Array.range(-9, 9), Array.range(-9, 9)).flatMap(([across, down]) => sites.map(([column, row]) => [(column + 0.5) * cell.width + across * width, (row + 0.5) * cell.height + down * height] as const));
+    assert.deepStrictEqual(ordered(listed), ordered(copies.filter(([x, y]) => x > -radius && x < width + radius && y > -radius && y < height + radius)));
 });

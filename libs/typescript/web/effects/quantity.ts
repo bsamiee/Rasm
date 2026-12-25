@@ -1,16 +1,8 @@
-import { Match, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Number, Predicate, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SIGNALS = {
-    phase: { property: '--phase', least: 0, most: 1 },
-    arrival: { property: '--arrival', least: 0, most: 1 },
-    press: { property: '--press', least: 0, most: 1 },
-    'pointer-x': { property: '--pointer-x', least: -1, most: 1 },
-    'pointer-y': { property: '--pointer-y', least: -1, most: 1 },
-    'pointer-near': { property: '--pointer-near', least: 0, most: 1 },
-    'pointer-present': { property: '--pointer-present', least: 0, most: 1 },
-} as const;
+const RANGES: Readonly<Record<string, readonly [number, number]>> = { '--pointer-x': [-1, 1], '--pointer-y': [-1, 1] };
 
 const CURVES = {
     linear: { css: (share: string) => share, at: (share: number) => share },
@@ -22,7 +14,7 @@ const CURVES = {
 
 class Signal extends Schema.Opaque<Signal>()(
     Schema.Struct({
-        follows: Schema.Union([Schema.Literals(Struct.keys(SIGNALS)), Schema.TemplateLiteral(['--', Schema.String])]),
+        follows: Schema.Union([Schema.Literals(['phase', 'arrival', 'press', 'pointer-x', 'pointer-y', 'pointer-near', 'pointer-present']), Schema.TemplateLiteral(['--', Schema.String])]),
         from: Schema.Finite,
         to: Schema.Finite,
         over: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])),
@@ -33,34 +25,33 @@ class Signal extends Schema.Opaque<Signal>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const course = ({ follows, over, curve = 'linear' }: Signal) => {
-    const { property, least, most } = Option.getOrElse(Record.get<string, { readonly property: string; readonly least: number; readonly most: number }>(SIGNALS, follows), () => ({ property: follows, least: 0, most: 1 }));
-    const [start, end] = over ?? [least, most];
-    return { property, start, length: end - start, holds: over !== undefined || curve !== 'linear', shape: CURVES[curve] };
+const resolveSignal = ({ follows, over, curve = 'linear' }: Signal) => {
+    const property = follows.startsWith('--') ? follows : `--${follows}`;
+    const [start, end] = over ?? RANGES[property] ?? [0, 1];
+    return { property, start, length: end - start, isClamped: over !== undefined || curve !== 'linear', shape: CURVES[curve] };
+};
+
+const signalCss = (signal: Signal): string => {
+    const { from, to, unit = '' } = signal;
+    const { property, start, length, isClamped, shape } = resolveSignal(signal);
+    const signalValue = unit === '' ? `var(${property}, 0)` : `var(${property}, 0${unit}) / 1${unit}`;
+    const share = `(${signalValue} - ${start}) / ${length}`;
+    return `(${from} + ${to - from} * ${shape.css(isClamped ? `clamp(0, ${share}, 1)` : `(${share})`)})`;
+};
+
+const readSignal = (signal: Signal, style: CSSStyleDeclaration): number => {
+    const { property, start, length, isClamped, shape } = resolveSignal(signal);
+    const share = ((globalThis.Number.parseFloat(style.getPropertyValue(property)) || 0) - start) / length;
+    return signal.from + (signal.to - signal.from) * shape.at(isClamped ? Number.clamp(share, { minimum: 0, maximum: 1 }) : share);
 };
 
 const Quantity = Object.assign(Schema.Union([Schema.Finite, Signal]), {
     Cycle: Schema.Literals(['infinite', 'alternate', 'once', 'progress']),
+    curves: CURVES,
     follows: (value: unknown): boolean => Predicate.hasProperty(value, 'follows') || (Predicate.isObjectOrArray(value) && Object.values(value).some(Quantity.follows)),
-    toCss: Match.type<number | Signal>().pipe(
-        Match.when(Predicate.isNumber, (value) => `${value}`),
-        Match.orElse((signal) => {
-            const { from, to, unit = '' } = signal;
-            const { property, start, length, holds, shape } = course(signal);
-            const live = unit === '' ? `var(${property}, 0)` : `var(${property}, 0${unit}) / 1${unit}`;
-            const share = `(${live} - ${start}) / ${length}`;
-            return `(${from} + ${to - from} * ${shape.css(holds ? `clamp(0, ${share}, 1)` : `(${share})`)})`;
-        }),
-    ),
-    read: (quantity: number | Signal, style: CSSStyleDeclaration): number =>
-        Match.value(quantity).pipe(
-            Match.when(Predicate.isNumber, (value) => value),
-            Match.orElse((signal) => {
-                const { property, start, length, holds, shape } = course(signal);
-                const share = ((globalThis.Number.parseFloat(style.getPropertyValue(property)) || 0) - start) / length;
-                return signal.from + (signal.to - signal.from) * shape.at(holds ? Number.clamp(share, { minimum: 0, maximum: 1 }) : share);
-            }),
-        ),
+    toCss: (quantity: number | Signal): string => (Predicate.isNumber(quantity) ? `${quantity}` : signalCss(quantity)),
+    toPercentage: (quantity: number | Signal): string => `calc(${Quantity.toCss(quantity)} * 100%)`,
+    read: (quantity: number | Signal, style: CSSStyleDeclaration): number => (Predicate.isNumber(quantity) ? quantity : readSignal(quantity, style)),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
