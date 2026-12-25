@@ -1,7 +1,7 @@
 public import CoreGraphics
 internal import Desktop
 public import Effects
-public import Foundation
+internal import Foundation
 public import Interface
 internal import QuartzCore
 public import Rendering
