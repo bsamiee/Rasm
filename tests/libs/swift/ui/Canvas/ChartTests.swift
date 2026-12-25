@@ -1,4 +1,3 @@
-internal import CoreGraphics
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
@@ -8,93 +7,88 @@ internal import Testing
 
 @testable internal import Canvas
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private func calendar(in zone: TimeZone = .gmt) -> Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    (calendar.locale, calendar.timeZone) = (.testPOSIX, zone)
+    return calendar
+}
+
+private func activity(_ counts: [Int]) throws -> ActivityCalendar {
+    let days = counts.enumerated().map { index, count in ActivityDay(Date.testEpoch + 86_400 * Double(index), count: count) }
+    return try #require(ActivityCalendar(.init(days: days, range: Date.testEpoch...Date.testEpoch + 86_400 * Double(max(0, counts.count - 1)), calendar: calendar())))
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ChartTests {
-    @Test func relabelingDataDoesNotChangeThePlotSeriesOrJoinAcrossMissingSamples() {
-        func chart(_ title: String) -> SeriesChartModel<Double> {
-            let samples: [ChartSeries<Double>.Sample] = [.init(0, 10), .init(1, nil), .init(2, 30)]
-            return SeriesChartModel([ChartSeries(title, samples: samples), ChartSeries(title, samples: [.init(0, 20)])], style: .line(), baseline: nil, showsExtrema: false)
-        }
-        let before = chart("Temperature")
-        let localized = chart("Température")
-        expectNoDifference(localized.observations.map(\.series), before.observations.map(\.series))
-        expectNoDifference(Set(localized.observations.map(\.series)).count, 2)
-        expectNoDifference(Set(localized.observations.map(\.run)).count, 3)
-        expectNoDifference(localized.gaps.map(\.position), [0, 2])
-    }
+    // --- [TEXT]
 
     @Test func dateChartSpeaksTheDayOfItsOwnTimeZone() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
-        let midnight = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 24)))
-        let samples: [ChartSeries<Date>.Sample] = [.init(midnight, 1), .init(midnight + 3_600, 2)]
-        let model = SeriesChartModel([ChartSeries("Load", samples: samples)], style: .line(), baseline: nil, showsExtrema: false)
-        let projection = model.accessibilityProjection(
-            positionTitle: "Time", valueTitle: "Load", locale: .testPOSIX, calendar: calendar, valueGuides: [], layoutDirection: .leftToRight, isContinuous: true)
-        let spoken: String? =
-            switch projection.data().axis {
-            case .numeric(_, _, let format): format(0)
-            case .categorical: nil
-            }
-        #expect(spoken?.contains("24") == true)
+        let tokyo = calendar(in: try #require(TimeZone(identifier: "Asia/Tokyo")))
+        let midnight = try #require(tokyo.date(from: DateComponents(year: 2026, month: 12, day: 24)))
+        let text = SeriesText<Date>(positions: ChartDimension("Time"), values: ChartDimension("Load"), smallestStep: 3_600, locale: .testPOSIX, calendar: tokyo)
+        #expect(text.position(midnight).contains("24"))
     }
 
-    @Test func barChartsReserveExplicitIDsEvenWhenEarlierSeriesHaveTheSameTitleOrID() {
-        let samples: [ChartSeries<Double>.Sample] = [.init(0, 10)]
-        let data = [ChartSeries("CPU", samples: samples), ChartSeries("CPU", samples: samples, id: 0), ChartSeries("CPU", samples: samples, id: 0)]
-        let chart = SeriesChartModel(data, style: .bars(axis: .horizontal), baseline: nil, showsExtrema: false)
-        let ids = chart.observations.map(\.series)
-        expectNoDifference(ids.dropFirst().first, 0)
-        expectNoDifference(Set(ids).count, data.count)
-        #expect(chart.verticalDomain)
+    @Test @MainActor func tableKeepsNamesWithSeparatorsInOneColumn() {
+        let data: ChartData<Double> = [ChartSeries("Heat, \"north\"\r\nwall", samples: [.init(0, 1.5), .init(1, nil), .init(2, -3)])]
+        let export = ChartExport("Heat") {
+            data.table(positions: "Hour", series: "Series", values: "Value")
+        } picture: {
+            EmptyView()
+        }
+        expectNoDifference(export.text, "Hour,Series,Value\r\n0.0,\"Heat, \"\"north\"\"\r\nwall\",1.5\r\n2.0,\"Heat, \"\"north\"\"\r\nwall\",-3.0")
     }
 
-    @Test func heatmapPaletteCannotLoseEveryUsableColorAfterStyleEdits() {
-        var style = ChartStyle.Heatmap(intensityStops: [0.2, 0.8])
-        style.intensityStops = [-2, .nan, 0.7, 2]
-        expectNoDifference(style.usableStops, [0, 0.7, 1])
-        style.intensityStops = []
-        #expect(!style.usableStops.isEmpty)
-    }
+    // --- [HISTOGRAM]
 
-    @Test func histogramBinCounts() {
-        let bins = HistogramBin.counts([1, 2, 2, 4, .nan, .infinity, 5], binCount: 4)
-        #expect(!bins.isEmpty)
-        expectNoDifference(bins.reduce(0) { sum, bin in sum + bin.count }, 5)
-
-        let constantBins = HistogramBin.counts([10, 10, 10])
-        expectNoDifference(constantBins.count, 1)
-        expectNoDifference(constantBins.first?.count, 3)
-
-        #expect(HistogramBin.counts([.nan, .infinity]).isEmpty)
+    @Test func histogramCountsEverySampleItCanPlace() {
+        let data = HistogramData([1, 2, 2, 4, .nan, .infinity, 5], binCount: 4)
+        expectNoDifference(data.bins.map(\.count), [1, 2, 0, 2])
+        expectNoDifference(data.excludedCount, 2)
+        expectNoDifference(HistogramData([10, 10, 10]).bins.map(\.count), [3])
+        expectNoDifference(HistogramData([.nan, .infinity]).bins, [])
     }
 
     @Test(arguments: [nil, Int.max]) func histogramStaysWithinItsLargestNumberOfBins(binCount: Int?) {
-        let bins = HistogramBin.counts([0, 1e-9, 2e-9, 1e9], binCount: binCount, maximumBinCount: 50)
-        #expect(bins.count <= 52)
-        expectNoDifference(bins.reduce(0) { sum, bin in sum + bin.count }, 4)
+        let data = HistogramData([0, 1e-9, 2e-9, 1e9], binCount: binCount, maximumBinCount: 50)
+        #expect(data.bins.count <= 52)
+        expectNoDifference(data.bins.map(\.count).reduce(0) { total, count in total + count }, 4)
     }
 
-    @Test func burstOfSamplesScrollsNoFartherThanTheLimit() {
-        let samples: [ChartSeries<Double>.Sample] = [.init(0, 1), .init(1e-6, 2), .init(1_000_000, 3)]
-        let model = SeriesChartModel([ChartSeries("Load", samples: samples)], style: .line(minimumPointSpacing: 8), baseline: nil, showsExtrema: false)
-        expectNoDifference(model.visibleLength(in: 500, limit: 100_000), 5_000)
+    @Test(arguments: [[-Double.greatestFiniteMagnitude, 0, Double.greatestFiniteMagnitude], [1, 1.0.nextUp], [0, Double.leastNonzeroMagnitude]]) func histogramHoldsSpansNoStrideDivides(
+        samples: [Double]
+    ) {
+        let data = HistogramData(samples)
+        expectNoDifference(data.bins.map(\.count).reduce(0) { total, count in total + count }, samples.count)
+        expectNoDifference(samples.filter { sample in data.index(containing: sample) == nil }, [])
     }
 
-    @Test func activityCalendarProjection() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        calendar.locale = .testPOSIX
+    // --- [ACTIVITY]
 
-        let start = Date.testEpoch
-        let end = try #require(calendar.date(byAdding: .day, value: 13, to: start))
-        let activityCalendar = try #require(ActivityCalendar(start...end, calendar: calendar))
-        #expect(activityCalendar.weekCount >= 2)
-        #expect(activityCalendar.week(at: 0) != nil)
-        #expect(activityCalendar.week(at: activityCalendar.weekCount) == nil)
+    @Test func busyDaysStandApartFromQuietOnes() throws {
+        let counts = [0, 1, 2, 4, 37, 90]
+        let model = try activity(counts)
+        let levels = counts.map(model.levels(steps: 5, thresholds: nil))
+        #expect(levels[0] == 0)
+        #expect(levels[4] > levels[3])
+        #expect(levels.max() == 4)
+        expectNoDifference(counts.map(model.levels(steps: 3, thresholds: [50, 10])), [0, 1, 1, 1, 2, 2])
+        expectNoDifference(counts.map(model.levels(steps: 1, thresholds: nil)), [0, 0, 0, 0, 0, 0])
+    }
 
-        let singleDay = try #require(ActivityCalendar(start...start, calendar: calendar))
-        expectNoDifference(singleDay.weekCount, 1)
+    @Test(arguments: [([-2, Double.nan, 0.7, 2], [0, 0.7, 1]), ([Double.infinity], [0, 0.25, 0.5, 0.75, 1])]) func rampKeepsTheStopsItCanMix(stops: [Double], usable: [Double]) {
+        expectNoDifference(ChartStyle.Heatmap(intensityStops: stops).usableStops, usable)
+    }
+
+    @Test func everyDayOfTheRangeHasOneCell() throws {
+        let model = try activity(Array(repeating: 1, count: 400))
+        let days = (0..<model.weekCount).flatMap(model.days(inWeek:))
+        expectNoDifference(days, model.entries.keys.elements)
+        expectNoDifference(days.filter { day in model.week(of: day).map(model.days(inWeek:))?.contains(day) != true }, [])
+        expectNoDifference(model.days(inWeek: model.weekCount), [])
+        expectNoDifference(try activity([1]).weekCount, 1)
     }
 }
