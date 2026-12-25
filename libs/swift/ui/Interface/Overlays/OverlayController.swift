@@ -36,7 +36,7 @@ extension Overlay {
     struct Card: Identifiable, Equatable {
         let id: Overlay.Presentation.ID
         let slot: Tagged<OverlaySchedule.Slot, UUID>
-        let band: Overlay.Band
+        let lane: Overlay.Lane
         let placement: UnitPoint
         let isBlocked: Bool
     }
@@ -56,6 +56,7 @@ extension Overlay {
     private(set) var modal: Overlay.Presentation.ID?
     private(set) var backdrop: Backdrop?
     private(set) var consumesEscape = false
+    private(set) var heldBack: [Overlay.Lane.ID: Int] = [:]
 
     // --- [HELD]
 
@@ -108,7 +109,7 @@ extension Overlay {
     }
 
     public subscript(lane: Overlay.Lane) -> Overlay.Lane {
-        get { schedule.lane(lane) }
+        get { schedule.configured(lane) }
         set { send(.configure(newValue)) }
     }
 
@@ -206,6 +207,8 @@ extension Overlay {
 
     func renew(_ id: Overlay.Presentation.ID) { send(.renewed(id)) }
 
+    func expand(_ lane: Overlay.Lane.ID) { send(.expand(lane)) }
+
     func holdReading(_ isHeld: Bool, of id: Overlay.Presentation.ID) { send(.readingHeld(id, isHeld)) }
 
     func handlesEscape(in window: NSWindow) -> Bool {
@@ -257,7 +260,10 @@ extension Overlay {
             presentations[entry.id]?.enter(entry.phase)
             presentations[entry.id]?.isEscapeArmed = entry.isEscapeArmed
         }
-        let queued = schedule.waiting.sorted { first, second in first.position < second.position }.map { ($0.id, $0.overlay.lane.id) }
+        Dictionary(grouping: ordered.lazy.filter(\.isLive), by: \.overlay.lane.id).values.forEach { peers in
+            peers.reversed().enumerated().forEach { depth, entry in presentations[entry.id]?.depth = depth }
+        }
+        let queued = schedule.waiting.sorted { $0.position < $1.position }.map { ($0.id, $0.overlay.lane.id) }
         let shown = Dictionary(grouping: ordered.map { ($0.id, $0.overlay.lane.id) } + queued, by: \.1).mapValues { rows in rows.compactMap { presentations[$0.0] } }
         Set(lanes.keys).union(shown.keys).forEach { contents(of: $0).presentations = shown[$0] ?? [] }
         draw(ordered)
@@ -271,7 +277,7 @@ extension Overlay {
         let (away, present) = ordered.filter(\.request.isInWindow).partitioned(by: \.isLive)
         let shown = present.filter { _ in schedule.host.isAttached }
         let live = shown.compactMap { entry in
-            entry.overlay.placement.point.map { Card(id: entry.id, slot: entry.slot, band: schedule.lane(entry.overlay.lane).band, placement: $0, isBlocked: schedule.isBlocked(entry.id, by: next)) }
+            entry.overlay.placement.point.map { Card(id: entry.id, slot: entry.slot, lane: schedule.lane(entry.overlay.lane), placement: $0, isBlocked: schedule.isBlocked(entry.id, by: next)) }
         }
         let leaving = away.filter { !departing.contains($0.id) }
         let arriving = shown.filter { $0.phase == .presenting && !standing.contains($0.id) }
@@ -281,7 +287,7 @@ extension Overlay {
         departing = departing.union(leaving.map(\.id)).filter { schedule.entries[id: $0] != nil }
         let animation = changed.contains(where: \.isAnimated) ? scope.animation(changed.lazy.compactMap(\.overlay.animation).first) : nil
         withAnimation(animation, completionCriteria: .removed) {
-            (cards, modal, host) = (live, next, schedule.host)
+            (cards, modal, host, heldBack) = (live, next, schedule.host, schedule.heldBack)
             backdrop = schedule.backdropOwner.flatMap { owner in owner.overlay.interaction.backdrop.map { Backdrop(id: owner.id, style: $0, isLive: owner.isLive) } }
             consumesEscape = next != nil || schedule.topInteractive?.overlay.allowsInteractiveDismissal == true
         } completion: { [weak self] in
@@ -372,7 +378,7 @@ extension Overlay {
             panel.focusOwner = hostWindow.flatMap { host in NSApp.keyWindow.flatMap { $0 === host || owns($0, from: host) ? $0 : nil } }
             panel.onPresented = { [weak self] in self?.send(.presented(id)) }
             panel.onInteractiveDismissRequest = { [weak self] reason in reason == .escape ? self?.escape(id) : self?.dismiss(id, reason: reason) }
-            panel.onDismiss = { [weak self] _ in
+            panel.onDismiss = { [weak self] reason in
                 self?.panels[id]?.overlays.invalidate()
                 self?.panels[id] = nil
                 self?.dismiss(id, reason: .closed, animated: false)

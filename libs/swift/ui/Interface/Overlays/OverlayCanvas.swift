@@ -4,6 +4,7 @@ public import Foundation
 internal import Observation
 internal import OrderedCollections
 public import SwiftUI
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,19 +13,17 @@ public struct WindowRoot<Content: View>: View {
     @State private var owned = OwnedOverlays()
 
     private let controller: OverlayController?
-    private let page: NavigationPage?
     private let content: Content
 
-    public init(overlays: OverlayController? = nil, page: NavigationPage? = nil, @ContentBuilder content: () -> Content) {
+    public init(overlays: OverlayController? = nil, @ContentBuilder content: () -> Content) {
         controller = overlays
-        self.page = page
         self.content = content()
     }
 
     public var body: some View {
         switch controller ?? (enclosing == nil ? owned.controller : nil) {
-        case let controller?: OverlayHost(controller: controller, page: page, content: content).observeWindow()
-        case nil: content.transformEnvironment(\.navigationPage) { inherited in inherited = page ?? inherited }
+        case let controller?: OverlayHost(controller: controller, content: content).observeWindow()
+        case nil: content
         }
     }
 }
@@ -52,10 +51,8 @@ private struct OverlayHost<Content: View>: View {
     @State private var commands = CommandCenter()
     @State private var triggers = ActionTriggerCenter()
     @State private var focusStack = FocusRestoreStack()
-    @State private var ownPage = NavigationPage()
 
     let controller: OverlayController
-    let page: NavigationPage?
     let content: Content
 
     var body: some View {
@@ -63,7 +60,7 @@ private struct OverlayHost<Content: View>: View {
         let input = OverlayInput(window: window, observer: windowObserver, scenePhase: scenePhase)
         let isVisible = windowObserver.map { $0.isVisible && !$0.isOccluded } == true
         let activity = renderActivity.merged(with: window == nil || isVisible ? .active : .paused)
-        let exposure: OverlaySchedule.Exposure = input == .hidden ? .hidden : .visible(acceptsInput: input != .display, activity: activity)
+        let exposure: OverlaySchedule.Exposure = input == .none ? .hidden : .visible(acceptsInput: input != .display, activity: activity)
         let tracker = window.map(FocusModalityTracker.for)
         let isSameWindow = tracker != nil && tracker === inheritedInputTracker
         let focusStack = commands.windowFocusStack ?? (isSameWindow ? inheritedFocusStack : nil) ?? focusStack
@@ -74,12 +71,13 @@ private struct OverlayHost<Content: View>: View {
         content.disabled(hasModal).allowsHitTesting(!hasModal).accessibilityHidden(hasModal).overlay { OverlayCanvas(controller: controller, focusStack: focusStack, takesKeys: takesKeys) }
             .windowCommandScope(commands, admission: isEnabled && commandScopeDepth != nil ? input.admission : .inactive, parent: inheritedCommands, context: enclosing).commandPalette(
                 using: controller, commands: commands
-            ).environment(controller).environment(\.navigationPage, page ?? ownPage).environment(\.actionTriggerCenter, inherited ?? commands.windowActionTriggers ?? triggers).environment(
-                \.overlayFocusStack, focusStack
-            ).environment(\.windowFocusModality, tracker?.modality ?? .pointer).environment(\.windowInputTracker, tracker).environment(\.renderActivity, activity).captureWindowScope(controller.scope)
-            .observingSystemColors().onExitCommand(perform: takesKeys && controller.consumesEscape ? { controller.escape() } : nil).onChange(
-                of: OverlayMount(window: window.map(ObjectIdentifier.init), exposure: exposure, controller: ObjectIdentifier(controller), isFree: controller.isAttached), initial: true
-            ) { controller.mount(window, exposure: exposure, from: root) }.onDisappear { controller.mount(nil, exposure: .hidden, from: root) }
+            ).environment(controller).environment(\.actionTriggerCenter, inherited ?? commands.windowActionTriggers ?? triggers).environment(\.overlayFocusStack, focusStack).environment(
+                \.windowFocusModality, tracker?.modality ?? .pointer
+            ).environment(\.windowInputTracker, tracker).environment(\.renderActivity, activity).captureWindowScope(controller.scope).observingSystemColors().onExitCommand(
+                perform: takesKeys && controller.consumesEscape ? { controller.escape() } : nil
+            ).onChange(of: OverlayMount(window: window.map(ObjectIdentifier.init), exposure: exposure, controller: ObjectIdentifier(controller), isFree: controller.isAttached), initial: true) {
+                controller.mount(window, exposure: exposure, from: root)
+            }.onDisappear { controller.mount(nil, exposure: .hidden, from: root) }
     }
 }
 
@@ -91,7 +89,7 @@ private struct OverlayMount: Equatable {
 }
 
 private enum OverlayInput {
-    case hidden
+    case none
     case display
     case pointer
     case keyboard
@@ -105,9 +103,9 @@ private enum OverlayInput {
                 switch (observer.isKey && (isPanel || isActive), isPanel || (isActive && scenePhase == .active && !window.canBecomeKey)) {
                 case (true, _): .keyboard
                 case (false, true): window.ignoresMouseEvents ? .display : .pointer
-                case (false, false): .hidden
+                case (false, false): .none
                 }
-            default: .hidden
+            default: .none
             }
     }
 
@@ -115,7 +113,7 @@ private enum OverlayInput {
         switch self {
         case .keyboard: .keyboard
         case .pointer: .pointer
-        case .hidden, .display: .inactive
+        case .none, .display: .inactive
         }
     }
 }
@@ -128,19 +126,12 @@ private struct OverlayCanvas: View {
     let takesKeys: Bool
 
     var body: some View {
-        let groups = OrderedDictionary(grouping: controller.cards) { OverlayGroup(band: $0.band, placement: $0.placement) }
+        let groups = OrderedDictionary(grouping: controller.cards) { OverlayGroup(band: $0.lane.band, placement: $0.placement) }
         ZStack {
             controller.backdrop.map { backdrop in OverlayBackdrop(controller: controller, backdrop: backdrop).zIndex(Double(Overlay.Band.backdrop.rawValue) - 0.5).transition(.opacity) }
             ForEach(groups.elements, id: \.key) { group, cards in
-                PlacedStack(placement: group.placement) {
-                    ForEach(OrderedDictionary(grouping: cards, by: \.slot).elements, id: \.key) { _, stacked in
-                        ZStack {
-                            ForEach(stacked) { card in
-                                controller.presentation(card.id).map { OverlayCard(controller: controller, card: card, presentation: $0, focusStack: focusStack, takesKeys: takesKeys) }
-                            }
-                        }
-                    }
-                }.zIndex(Double(group.band.rawValue))
+                Placed(placement: group.placement) { OverlayStack(controller: controller, placement: group.placement, cards: cards, focusStack: focusStack, takesKeys: takesKeys) }.zIndex(
+                    Double(group.band.rawValue))
             }
         }.coordinateSpace(.named(OverlaySpace.canvas))
     }
@@ -153,26 +144,86 @@ private struct OverlayGroup: Hashable {
     let placement: UnitPoint
 }
 
-private struct PlacedStack: Layout {
+private struct Placed: Layout {
     let placement: UnitPoint
-    private let stack: AnyLayout
 
-    init(placement: UnitPoint) {
-        self.placement = placement
-        stack = AnyLayout(VStackLayout(alignment: placement.x < 0.5 ? .leading : placement.x > 0.5 ? .trailing : .center))
+    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        let room = ProposedViewSize(bounds.size)
+        subviews.forEach { $0.place(at: CGPoint(x: bounds.minX + bounds.width * placement.x, y: bounds.minY + bounds.height * placement.y), anchor: placement, proposal: room) }
+    }
+}
+
+private struct OverlayStack: View {
+    private struct Slot: Identifiable {
+        let id: Tagged<OverlaySchedule.Slot, UUID>
+        let depth: Int
+        let cards: [OverlayController.Card]
     }
 
-    func makeCache(subviews: Subviews) -> AnyLayout.Cache { stack.makeCache(subviews: subviews) }
+    @Environment(\.theme) private var theme
+    @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.accessibilityVoiceOverEnabled) private var isSpoken
+    @State private var isHovered = false
+    @FocusState private var holdsFocus: Bool
 
-    func updateCache(_ cache: inout AnyLayout.Cache, subviews: Subviews) { stack.updateCache(&cache, subviews: subviews) }
+    let controller: OverlayController
+    let placement: UnitPoint
+    let cards: [OverlayController.Card]
+    let focusStack: FocusRestoreStack
+    let takesKeys: Bool
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout AnyLayout.Cache) -> CGSize { proposal.replacingUnspecifiedDimensions() }
+    var body: some View {
+        let slots = OrderedDictionary(grouping: cards, by: \.slot).elements
+        let arrangement = cards.last?.lane.arrangement ?? .column()
+        let isFolded = arrangement.deck != nil && !(isHovered || holdsFocus || isSpoken)
+        let layout = arrangement.layout(at: placement, isFolded: isFolded)
+        let liesAtTop = placement.y < 0.5
+        let stacked = slots.enumerated().map { place, slot in Slot(id: slot.key, depth: slots.count - 1 - place, cards: slot.value) }
+        let shown: [Slot] = arrangement.placesNewestFirst(at: placement) ? stacked.reversed() : stacked
+        let lanes = OrderedDictionary(grouping: cards, by: \.lane.id).values.compactMap(\.last?.lane)
+        let held = HeldBackCards(controller: controller, lanes: lanes.filter { $0.expandedCapacity != nil }, isBlocked: cards.allSatisfy(\.isBlocked))
 
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache: inout AnyLayout.Cache) {
-        let room = ProposedViewSize(bounds.size)
-        let size: CGSize = stack.sizeThatFits(proposal: room, subviews: subviews, cache: &cache)
-        let frame = CGRect(x: bounds.minX + (bounds.width - size.width) * placement.x, y: bounds.minY + (bounds.height - size.height) * placement.y, width: size.width, height: size.height)
-        stack.placeSubviews(in: frame, proposal: room, subviews: subviews, cache: &cache)
+        VStack(alignment: placement.alignment.horizontal, spacing: theme.spacing.xs) {
+            liesAtTop ? nil : held
+            layout { ForEach(shown) { slot in stack(slot, foldedIn: isFolded ? arrangement.deck : nil) } }.onHoverIntent(dwell: HoverDwell(exitDelay: arrangement.deck?.foldDelay ?? .zero)) {
+                isHovered = $0 && arrangement.deck != nil
+            }.focused($holdsFocus)
+            liesAtTop ? held : nil
+        }.animation(theme.motion.animation(.snappy, policy: motionPolicy), value: isFolded)
+    }
+
+    private func stack(_ slot: Slot, foldedIn deck: Overlay.Deck?) -> some View {
+        ZStack {
+            ForEach(slot.cards) { card in
+                controller.presentation(card.id).map {
+                    OverlayCard(controller: controller, card: card, presentation: $0, focusStack: focusStack, takesKeys: takesKeys, isCovered: deck != nil && slot.depth > 0)
+                }
+            }
+        }.scaleEffect(deck?.scale(at: slot.depth) ?? 1, anchor: placement.y < 0.5 ? .bottom : .top).opacity(deck?.shows(slot.depth) == false ? 0 : 1).zIndex(-Double(slot.depth)).layoutValue(
+            key: OverlayDepth.self, value: slot.depth)
+    }
+}
+
+private struct HeldBackCards: View {
+    @Environment(\.theme) private var theme
+
+    let controller: OverlayController
+    let lanes: [Overlay.Lane]
+    let isBlocked: Bool
+
+    var body: some View {
+        ForEach(lanes) { lane in
+            controller.heldBack[lane.id].map { count in
+                Button {
+                    controller.expand(lane.id)
+                } label: {
+                    Text("\(count) more", bundle: .module).font(theme.typography.caption).monospacedDigit().padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(
+                        .panel, in: Capsule())
+                }.buttonStyle(.plain).disabled(isBlocked || lane.capacity >= lane.expandedCapacity ?? 0).transition(.opacity)
+            }
+        }
     }
 }
 
@@ -223,12 +274,13 @@ private struct OverlayCard: View {
     let presentation: Overlay.Presentation
     let focusStack: FocusRestoreStack
     let takesKeys: Bool
+    let isCovered: Bool
 
     var body: some View {
         let overlay = presentation.overlay
         let isModal = overlay.interaction.isModal
         let isExposed = controller.host.exposure.isVisible && !card.isBlocked
-        let isInteractive = isExposed && overlay.interaction.acceptsInput && controller.host.exposure.acceptsInput
+        let isInteractive = isExposed && !isCovered && overlay.interaction.acceptsInput && controller.host.exposure.acceptsInput
         let isFront = isInteractive && isModal && controller.modal == card.id
         let transition =
             overlay.transition.map { motionPolicy == .system ? $0() : motionPolicy == .reduced ? AnyTransition(OpacityTransition()) : AnyTransition(IdentityTransition()) }

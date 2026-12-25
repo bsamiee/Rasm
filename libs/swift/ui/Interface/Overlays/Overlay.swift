@@ -125,8 +125,8 @@ extension Overlay {
         public static let dialog = Self(id: "dialog", waitsForDeparture: true)
         public static let palette = Self(id: "palette", waitsForDeparture: true)
         public static let drawer = Self(id: "drawer", waitsForDeparture: true)
-        public static let toast = Self(id: "toast", band: .toast, capacity: 3, arrival: .postponesWeaker)
-        public static let banner = Self(id: "banner", band: .toast, capacity: 3, arrival: .postponesWeaker)
+        public static let toast = Self(id: "toast", band: .toast, capacity: 3, arrival: .postponesWeaker, arrangement: .column(deck: Deck()), expandedCapacity: 8)
+        public static let banner = Self(id: "banner", band: .toast, capacity: 3, arrival: .postponesWeaker, expandedCapacity: 8)
         public static let hud = Self(id: "hud", band: .hud, arrival: .replacesOldest)
         public static let floating = Self(id: "floating", band: .floating, capacity: 2, order: .lifo)
         public static let notch = Self(id: "notch", band: .notch, arrival: .replacesWeaker)
@@ -140,6 +140,8 @@ extension Overlay {
         public var waitsForDeparture: Bool = false
         public var refillDelay: Duration = .zero
         public var waitingLimit: Int = 32
+        public var arrangement: Arrangement = .column()
+        public var expandedCapacity: Int? = nil
     }
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Debounce: Hashable, Sendable {

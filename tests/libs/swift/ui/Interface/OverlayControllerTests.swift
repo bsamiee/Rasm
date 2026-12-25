@@ -134,12 +134,12 @@ internal import Testing
 @MainActor @Test func openerHearsTheEndOnce() {
     let controller = attachedController()
     var reasons: [Overlay.EndReason] = []
-    let presentation = controller.present(.dialog, onEnd: { reason in reasons.append(reason) }, content: { Text("Draft") })
+    let presentation = controller.present(.dialog, onEnd: { reasons.append($0) }) { Text("Draft") }
     presentation.dismiss(.escape)
     expectNoDifference(reasons, [.dismissed(.escape)])
 }
 
-@MainActor @Test func callbackThatAlwaysAsksAgainEndsItsTurn() {
+@MainActor @Test func callbackThatAlwaysAsksAgainEndsItsTurn() async {
     var shows = 0
     var controller: OverlayController?
     let presenter = SurfacePanelPresenter(
@@ -227,6 +227,23 @@ internal import Testing
     expectNoDifference(opened.last?.phase.endReason, nil)
     _ = await opened.last?.ended()
     expectNoDifference(opened.count(where: { $0.phase.endReason == nil }), 0)
+}
+
+@MainActor @Test func cardKnowsHowManyStandInFrontOfIt() {
+    let controller = attachedController()
+    let shown = (0..<3).map { _ in controller.present(.toast) { Text("Saved") } }
+    expectNoDifference(shown.map(\.depth), [2, 1, 0])
+    shown[1].dismiss()
+    expectNoDifference(shown.map(\.depth), [1, 1, 0])
+}
+
+@Test(arguments: [(UnitPoint.bottom, [30, 20, 0], 70), (.top, [0, 10, 0], 70)] as [(UnitPoint, [CGFloat], CGFloat)]) func foldedDeckStaysWithinItsEdge(
+    _ placement: UnitPoint, tops: [CGFloat], height: CGFloat
+) {
+    let sizes = [40, 40, 70].map { CGSize(width: 100, height: $0) }
+    let arranged = Overlay.Deck(peek: 10).arranged(sizes, at: placement)
+    expectNoDifference(arranged.frames.map(\.minY), tops)
+    expectNoDifference(arranged.size, CGSize(width: 100, height: height))
 }
 
 @Test func shortScrollsDoNotAddUp() {

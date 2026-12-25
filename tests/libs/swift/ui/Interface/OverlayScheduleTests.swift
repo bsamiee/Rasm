@@ -247,6 +247,19 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     #expect(stage.phase(held) == .presenting)
 }
 
+@Test func laneThatShowsItsBacklogGoesBackToItsCapacity() {
+    let stage = Stage()
+    let ids = (0..<5).map { _ in stage.show(.toast) }
+    let delayed = stage.show(overlay(.toast) { $0.delay = .seconds(1) })
+    #expect(stage.schedule.heldBack == ["toast": 2])
+    stage.send(.expand("toast"))
+    #expect(ids.map(stage.phase) == [.presented, .presented, .presented, .presenting, .presenting])
+    #expect(stage.schedule.heldBack.isEmpty)
+    ids.prefix(2).forEach { stage.send(.dismiss($0, .programmatic, animated: true)) }
+    stage.advance(by: .seconds(1))
+    #expect(stage.phase(delayed) == .queued)
+}
+
 @Test(arguments: [Overlay.Lane.Arrival.replacesWeaker, .postponesWeaker, .replacesOldest], [0, 1]) func loweredLaneTakesNobodyInAboveItsCapacity(_ arrival: Overlay.Lane.Arrival, capacity: Int) {
     let stage = Stage()
     var lane = Overlay.Lane(id: "lowered", capacity: 2, arrival: arrival)
@@ -327,7 +340,7 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     _ hold: @Sendable (Overlay.Presentation.ID, Bool) -> OverlaySchedule.Input
 ) {
     let stage = Stage()
-    let timed = Overlay(.toast) { $0.timeout = .seconds(4) }
+    let timed = Overlay(.banner) { $0.timeout = .seconds(4) }
     let (lower, upper) = (stage.show(timed), stage.show(timed))
     stage.advance(by: .seconds(3))
     stage.send(hold(lower, true))
@@ -355,6 +368,16 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     #expect(stage.phase(id) == .presented)
     stage.advance(by: .milliseconds(1))
     #expect(stage.phase(id) == .dismissing(.timedOut))
+}
+
+@Test func cardBehindTheFrontOfADeckKeepsItsTime() {
+    let stage = Stage()
+    let timed = Overlay(.toast) { $0.timeout = .seconds(4) }
+    let (behind, front) = (stage.show(timed), stage.show(timed))
+    stage.advance(by: .seconds(4))
+    #expect(stage.phases(behind, front) == [.presented, .dismissing(.timedOut)])
+    stage.advance(by: .seconds(4))
+    #expect(stage.phase(behind) == .dismissing(.timedOut))
 }
 
 @Test func pointerThatWasOverACoveredWindowHoldsNothing() {
@@ -500,9 +523,9 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
             case 0...4:
                 .submit(
                     .init(
-                        overlay(lanes.randomElement(using: &random) ?? .toast) { shown in
-                            (shown.priority, shown.timeout) = (Int.random(in: 0...3, using: &random), Bool.random(using: &random) ? .milliseconds(300) : nil)
-                            shown.requiresReplaced = Bool.random(using: &random)
+                        overlay(lanes.randomElement(using: &random) ?? .toast) {
+                            ($0.priority, $0.timeout) = (Int.random(in: 0...3, using: &random), Bool.random(using: &random) ? .milliseconds(300) : nil)
+                            $0.requiresReplaced = Bool.random(using: &random)
                         }, replaces: Bool.random(using: &random) ? id : nil))
             case 5, 6: .presented(id)
             case 7, 8: .removed(id)

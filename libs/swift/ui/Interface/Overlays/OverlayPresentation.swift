@@ -18,6 +18,7 @@ extension Overlay {
         public nonisolated let id: Tagged<Presentation, UUID> = Tagged()
         public let overlay: Overlay
         public private(set) var phase = Phase.queued
+        public internal(set) var depth = 0
         public internal(set) var isEscapeArmed = false
         public var backdropOpacity = 1.0
 
