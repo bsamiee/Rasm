@@ -245,7 +245,7 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [04]   | `interfaceMap.observe`                      | Every observation of an application          | Each control matched against every other                        |
 |  [05]   | `Database.plan`                              | Deploys and starts                           | Constraints or columns scanned again for each table             |
 |  [06]   | `Table.select`                              | Page loads                                   | Second decode per row                                           |
-|  [07]   | `Corpus.decode`                             | Start of a reader                            | Slower decode per verse                                         |
+|  [07]   | `Corpus.decode`                             | Start of a reader                            | Part of a line printed twice, or slower decode per verse        |
 |  [08]   | `rank new names`                            | Opening a command list                       | Second pass over the names                                      |
 |  [09]   | `rank names by word`, misspelling, initials | Each keystroke                               | Every item split into words per keystroke                       |
 |  [10]   | `Imposition.impose`                         | Person imposing a book                       | Page tree copied per page                                       |
