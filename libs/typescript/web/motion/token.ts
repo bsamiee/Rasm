@@ -2,7 +2,7 @@ import { Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const scale = { 'spatial-fast': { moves: true, step: -1 }, spatial: { moves: true, step: 0 }, 'spatial-slow': { moves: true, step: 1 }, 'effects-fast': { moves: false, step: -1 }, effects: { moves: false, step: 0 }, 'effects-slow': { moves: false, step: 1 } } as const;
+const scale = { 'spatial-fast': { travels: true, step: -1 }, spatial: { travels: true, step: 0 }, 'spatial-slow': { travels: true, step: 1 }, 'effects-fast': { travels: false, step: -1 }, effects: { travels: false, step: 0 }, 'effects-slow': { travels: false, step: 1 } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,7 +17,7 @@ const MotionToken = Object.assign(Token, {
         const duration = style.getPropertyValue(`--motion-${token}-duration`);
         return { duration: Number.parseFloat(duration || '0') * (duration.endsWith('ms') ? 1 : 1000), easing: style.getPropertyValue(`--motion-${token}-easing`) || 'linear' };
     },
-    travels: (node: Element): boolean => Number.parseFloat(getComputedStyle(node).getPropertyValue('--motion-travel')) > 0,
+    hasTravel: (node: Element): boolean => Number.parseFloat(getComputedStyle(node).getPropertyValue('--motion-travel')) > 0,
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

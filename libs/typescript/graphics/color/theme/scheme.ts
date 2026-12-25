@@ -548,7 +548,7 @@ const cssBlock = (header: string, lines: readonly string[]): string => `${header
 
 const declaration = ([property, { light, dark }]: readonly [string, typeof Adaptive.Type]): string => `${property}: light-dark(${light.toCss()}, ${dark.toCss()});`;
 
-const PRELUDES = { registered: (values: readonly (readonly [string, typeof Adaptive.Type])[]) => values.map(([property, { dark }]) => cssBlock(`@property ${property}`, ["syntax: '<color>';", 'inherits: true;', `initial-value: ${dark.toCss()};`])), inline: () => Array.empty<string>() } as const;
+const PRELUDES = { registered: (values: readonly (readonly [string, typeof Adaptive.Type])[]) => values.map(([property, { dark }]) => cssBlock(`@property ${property}`, ["syntax: '<color>';", 'inherits: true;', `initial-value: ${dark.toCss()};`])), unregistered: () => Array.empty<string>() } as const;
 
 const standard = Function.memoize((scheme: typeof ColorScheme) => Result.getOrThrow(scheme.derive()));
 

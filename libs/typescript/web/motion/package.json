@@ -15,6 +15,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./gestures/pan-zoom": "./gestures/pan-zoom.ts",
         "./policy": "./policy.ts",
         "./presence": "./presence.ts",
         "./scheme": "./scheme.ts",
@@ -25,9 +26,9 @@
         "./styles/view-transition.css": "./styles/view-transition.css",
         "./token": "./token.ts",
         "./transition": "./transition.ts",
-        "./tween": "./tween.ts",
+        "./transition-pattern": "./transition-pattern.ts",
         "./value": "./value.ts",
-        "./view-transition": "./view-transition.ts",
+        "./value-animation": "./value-animation.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

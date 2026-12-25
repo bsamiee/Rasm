@@ -9,7 +9,7 @@ const Direction = Schema.Literals(['forward', 'backward']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ViewTransition = Object.assign(Pattern, {
+const TransitionPattern = Object.assign(Pattern, {
     Direction,
     between: (from: number, to: number): readonly (typeof Direction.Type)[] => (from === to ? [] : [to > from ? 'forward' : 'backward']),
     style: (pattern: typeof Pattern.Type, name = 'match-element'): Html.Style => ({ viewTransitionName: name, viewTransitionClass: pattern }),
@@ -17,4 +17,4 @@ const ViewTransition = Object.assign(Pattern, {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ViewTransition };
+export { TransitionPattern };

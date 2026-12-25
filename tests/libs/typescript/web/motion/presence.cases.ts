@@ -39,7 +39,7 @@ const Directory = Html.component({
                 props: { items: open, ...options },
                 onEmit: { Settled: () => Message.Settled() },
                 view: (presence) =>
-                    h.ul.style({ ...Presence.style({ enter, exit }), ...(stagger && { '--stagger': 'var(--motion-stagger)' }) }).children(
+                    h.ul.style({ ...Presence.style({ enter, exit }), ...(stagger && { '--stagger-interval': 'var(--motion-stagger)' }) }).children(
                         presence.items.map((entry) =>
                             presence.item(h.li.key(entry.key), entry).children(
                                 entry.item.title,

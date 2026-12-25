@@ -4,7 +4,7 @@
     [data-reveal='progress'] { animation: reveal linear both; animation-timeline: view(); animation-range: var(--reveal-range, entry 0% entry 100%); }
 
     @supports (animation-trigger: --reveal play-forwards) {
-        [data-reveal='once'] { animation: reveal var(--motion-spatial) both; timeline-trigger: --reveal view() var(--reveal-range, entry 50% exit 100%); trigger-scope: --reveal; animation-delay: calc(var(--stagger, 0s) * var(--unit, calc(sibling-index() - 1))); animation-trigger: --reveal play-once; }
+        [data-reveal='once'] { animation: reveal var(--motion-spatial) both; timeline-trigger: --reveal view() var(--reveal-range, entry 50% exit 100%); trigger-scope: --reveal; animation-delay: calc(var(--stagger-interval, 0s) * var(--stagger-index, calc(sibling-index() - 1))); animation-trigger: --reveal play-once; }
     }
 
     [data-scroll-progress] {
@@ -21,7 +21,7 @@
             filter: var(--enter-filter, none);
             rotate: calc(var(--enter-rotate, 0deg) * var(--motion-travel));
             scale: calc(1 + (var(--enter-scale, 1) - 1) * var(--motion-travel));
-            translate: calc(var(--enter-x, 0px) * var(--motion-direction, 1) * var(--motion-travel)) calc(var(--enter-y, 0px) * var(--motion-travel));
+            translate: calc(var(--enter-x, 0px) * var(--inline-direction, 1) * var(--motion-travel)) calc(var(--enter-y, 0px) * var(--motion-travel));
         }
     }
 

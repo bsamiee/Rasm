@@ -7,7 +7,7 @@ import { Locator, Story } from 'effect/ui/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const viewOptions = Viewport.Options.make({ step: 2, wheel: 0.01, bounds: { minimum: 0.5, maximum: 3 }, keys: true });
+const viewOptions = Viewport.Options.make({ step: 2, bounds: { minimum: 0.5, maximum: 3 }, keys: true });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -18,11 +18,11 @@ it.effect(
         story.send(Viewport.Action.Measured({ box: 'frame', size: { width: 100, height: 80 } }));
         story.send(Viewport.Action.Measured({ box: 'content', size: { width: 200, height: 140 } }));
         const transitions = [
-            { action: Viewport.Action.Scale({ factor: 2, origin: { x: 75, y: 25 } }), expected: [2, -25, 15] as const },
-            { action: Viewport.Action.Pan({ delta: { x: 500, y: -500 } }), expected: [2, 150, -100] as const },
-            { action: Viewport.Action.Scale({ factor: 10, origin: { x: 50, y: 40 } }), expected: [3, 225, -150] as const },
+            { action: Viewport.Action.Moved({ change: { factor: 2, origin: { x: 75, y: 25 }, delta: { x: 0, y: 0 } } }), expected: [2, -25, 15] as const },
+            { action: Viewport.Action.Moved({ change: { factor: 1, origin: { x: 0, y: 0 }, delta: { x: 500, y: -500 } } }), expected: [2, 150, -100] as const },
+            { action: Viewport.Action.Moved({ change: { factor: 10, origin: { x: 50, y: 40 }, delta: { x: 0, y: 0 } } }), expected: [3, 225, -150] as const },
             { action: Viewport.Action.Measured({ box: 'frame', size: { width: 1000, height: 1000 } }), expected: [3, 0, 0] as const },
-            { action: Viewport.Action.Scale({ factor: 0.01, origin: { x: 500, y: 500 } }), expected: [0.5, 0, 0] as const },
+            { action: Viewport.Action.Moved({ change: { factor: 0.01, origin: { x: 500, y: 500 }, delta: { x: 0, y: 0 } } }), expected: [0.5, 0, 0] as const },
             { action: Viewport.Action.Reset(), expected: [1, 0, 0] as const },
         ];
         const trace = transitions.map(({ action, expected }) => {
@@ -58,7 +58,7 @@ it.effect('maintains Viewport scale bounds across generated stories with Story.c
     Story.check(Viewport, viewOptions, {
         seed: 2031,
         runs: 25,
-        messages: Schema.TaggedUnion({ Reset: {}, Scale: { factor: Schema.Literals([0.25, 0.5, 2, 5]), origin: Schema.Struct({ x: Schema.Literals([0, 50]), y: Schema.Literals([0, 40]) }) }, Pan: { delta: Schema.Struct({ x: Schema.Literals([-100, 0, 100]), y: Schema.Literals([-100, 0, 100]) }) } }),
+        messages: Schema.TaggedUnion({ Reset: {}, Moved: { change: Schema.Struct({ factor: Schema.Literals([0.25, 0.5, 1, 2, 5]), origin: Schema.Struct({ x: Schema.Literals([0, 50]), y: Schema.Literals([0, 40]) }), delta: Schema.Struct({ x: Schema.Literals([-100, 0, 100]), y: Schema.Literals([-100, 0, 100]) }) }) } }),
         invariant: ({ model }) => Number.between(viewOptions.bounds)(model.scale),
     }),
 );

@@ -19,7 +19,7 @@ const header = Match.type<ChildNode>().pipe(
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const inline = emit({ declarations: 'inline' }).filter((node) => node.type === 'decl');
+const inline = emit({ declarations: 'unregistered' }).filter((node) => node.type === 'decl');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -128,7 +128,7 @@ describe(ColorScheme, () => {
 
     it('declares inline under its selector alone, in every media query', () => {
         const selector = ':host, :host > [popover]';
-        const blocks = emit({ selector, declarations: 'inline' }).flatMap(header);
+        const blocks = emit({ selector, declarations: 'unregistered' }).flatMap(header);
         assert.deepStrictEqual(new Set(blocks.filter((block) => !block.startsWith('@media'))), new Set([selector]));
         assert.strictEqual(blocks.length, 7);
     });

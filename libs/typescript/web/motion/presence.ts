@@ -1,14 +1,10 @@
-import { Array, Record, Schema } from 'effect';
+import { Array, Record, Schema, SchemaGetter } from 'effect';
 import { Command, Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Offset = Schema.Struct({ opacity: Schema.optionalKey(Schema.Finite), x: Schema.optionalKey(Schema.String), y: Schema.optionalKey(Schema.String), scale: Schema.optionalKey(Schema.Finite), rotate: Schema.optionalKey(Schema.String), filter: Schema.optionalKey(Schema.String) });
-
-const Phase = Schema.Literals(['initial', 'added', 'leaving']);
-
-const Message = UiSchema.TaggedEnum({ Changed: {}, Left: { key: Schema.String } });
 
 const Events = UiSchema.TaggedEnum({ Settled: {} });
 
@@ -22,36 +18,45 @@ const Presence = {
     Offset,
     style: ({ enter = {}, exit = {} }: { readonly enter?: typeof Offset.Type; readonly exit?: typeof Offset.Type }): Html.Style => ({ ...properties('enter', enter), ...properties('exit', exit) }),
     of: <A, I>({ item, key }: { readonly item: Schema.Codec<A, I>; readonly key: (item: A) => string }) => {
-        const Entry = Schema.Struct({ key: Schema.String, item, phase: Phase });
-        return Html.component({ name: 'Presence', props: Schema.Struct({ items: Schema.Array(item), appear: Schema.optionalKey(Schema.Boolean), wait: Schema.optionalKey(Schema.Boolean) }), model: Schema.Struct({ entries: Schema.Array(Entry) }), message: Message, events: Events }).make({
-            init: ({ props: { items, appear = false } }) => ({ entries: items.map((each) => ({ key: key(each), item: each, phase: appear ? ('added' as const) : ('initial' as const) })) }),
-            onPropsChange: () => Message.Changed(),
+        const Items = Schema.Array(item);
+        const Leaving = Schema.Struct({ key: Schema.String, item, after: Schema.NullOr(Schema.String) });
+        const Message = UiSchema.TaggedEnum({ Changed: { previous: Items }, Left: { key: Schema.String } });
+        const arrange = (items: readonly A[], held: readonly (typeof Leaving.Type)[]) => {
+            const followers = Map.groupBy(held, ({ after }) => after);
+            const behind = (anchor: string | null) => (followers.get(anchor) ?? []).map((entry) => ({ key: entry.key, item: entry.item, leaving: true }));
+            return [...behind(null), ...items.flatMap((each) => [{ key: key(each), item: each, leaving: false }, ...behind(key(each))])];
+        };
+        return Html.component({
+            name: 'Presence',
+            props: Schema.Struct({ items: Items.pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'items come from the parent'), encode: SchemaGetter.succeed(null) })), appear: Schema.optionalKey(Schema.Boolean), wait: Schema.optionalKey(Schema.Boolean) }),
+            model: Schema.Struct({ changed: Schema.Boolean, leaving: Schema.Array(Leaving) }),
+            message: Message,
+            events: Events,
+        }).make({
+            init: () => ({ changed: false, leaving: [] }),
+            onPropsChange: (_, { items }) => Message.Changed({ previous: items }),
             update: {
-                Changed: ($) => {
-                    const rendered = $.model.entries;
-                    const present = new Map($.props.items.map((each) => [key(each), each]));
-                    const phases = new Map(rendered.map((entry) => [entry.key, entry.phase]));
-                    const anchors = Array.scan<(typeof rendered)[number], string | undefined>(rendered, undefined, (anchor, entry) => (present.has(entry.key) ? entry.key : anchor));
-                    const leaving = Map.groupBy(
-                        Array.zip(anchors, rendered).filter(([, entry]) => !present.has(entry.key)),
-                        ([anchor]) => anchor,
-                    );
-                    const after = (anchor?: string) => (leaving.get(anchor) ?? []).map(([, entry]) => ({ ...entry, phase: 'leaving' as const }));
-                    const next = [...after(), ...present.entries().flatMap(([each, held]) => [{ key: each, item: held, phase: phases.get(each) === 'initial' ? ('initial' as const) : ('added' as const) }, ...after(each)])];
-                    return $.set({ entries: next }).run(...next.filter((entry) => entry.phase === 'leaving' && phases.get(entry.key) !== 'leaving').map((entry) => Command.map(HtmlCommand.WaitForAnimations.make({ ref: Item.at(entry.key) }), () => Message.Left({ key: entry.key }))));
+                Changed: ($, { previous }) => {
+                    const present = new Set($.props.items.map(key));
+                    const known = new Set($.model.leaving.map((entry) => entry.key));
+                    const shown = arrange(previous, $.model.leaving);
+                    const anchors = Array.scan<(typeof shown)[number], string | null>(shown, null, (anchor, entry) => (present.has(entry.key) ? entry.key : anchor));
+                    const leaving = Array.zip(shown, anchors).flatMap(([entry, after]) => (present.has(entry.key) ? [] : [{ key: entry.key, item: entry.item, after }]));
+                    return $.set({ changed: true, leaving }).run(...leaving.flatMap((entry) => (known.has(entry.key) ? [] : [Command.map(HtmlCommand.WaitForAnimations.make({ ref: Item.at(entry.key) }), () => Message.Left({ key: entry.key }))])));
                 },
                 Left: ($, { key: left }) => {
-                    const next = $.model.entries.filter((entry) => entry.key !== left || entry.phase !== 'leaving');
-                    return $.set({ entries: next }).emit(...(next.length < $.model.entries.length && next.every(({ phase }) => phase !== 'leaving') ? [Events.Settled()] : []));
+                    const leaving = $.model.leaving.filter((entry) => entry.key !== left);
+                    return $.evolve({ leaving }).emit(...(leaving.length === 0 && $.model.leaving.length > 0 ? [Events.Settled()] : []));
                 },
             },
-            parts: (p, model) => {
-                const leaving = model.entries.filter(({ phase }) => phase === 'leaving');
+            parts: (p, { changed, leaving }) => {
+                const { items, appear = false, wait = false } = p.props;
+                const shown = arrange(items, leaving);
                 return {
-                    items: p.props.wait === true && leaving.length > 0 ? leaving : model.entries,
-                    item: p.part((b, entry: Pick<typeof Entry.Type, 'key' | 'phase'>) => {
-                        const exiting = entry.phase === 'leaving' ? '' : undefined;
-                        return b.ref(Item.at(entry.key)).attrs({ 'data-presence': entry.phase, 'data-ending-style': exiting, inert: exiting });
+                    items: wait && leaving.length > 0 ? shown.filter((entry) => entry.leaving) : shown,
+                    item: p.part((b, entry: Omit<(typeof shown)[number], 'item'>) => {
+                        const exiting = entry.leaving ? '' : undefined;
+                        return b.ref(Item.at(entry.key)).attrs({ 'data-presence': changed || appear ? 'added' : 'initial', 'data-ending-style': exiting, inert: exiting });
                     }),
                 };
             },

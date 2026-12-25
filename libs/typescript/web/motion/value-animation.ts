@@ -12,7 +12,7 @@ const Events = UiSchema.TaggedEnum({ Settled: { value: Schema.Finite } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Tween = Component.define({ name: 'Tween', props: Schema.Struct({ to: Schema.Finite, from: Schema.optionalKey(Schema.Finite), transition: Transition }), model: Schema.Struct({ value: MotionValue, now: Schema.Finite }), message: Message, events: Events }).make({
+const ValueAnimation = Component.define({ name: 'ValueAnimation', props: Schema.Struct({ to: Schema.Finite, from: Schema.optionalKey(Schema.Finite), transition: Transition }), model: Schema.Struct({ value: MotionValue, now: Schema.Finite }), message: Message, events: Events }).make({
     init: ({ props: { from, to } }) => ({ value: MotionValue.make({ from: from ?? to, to, velocity: 0, since: 0 }), now: 0 }),
     onPropsChange: (props, previous) => (props.to === previous.to ? undefined : Message.Retargeted()),
     subscriptions: ({ model: { value, now }, props: { transition } }) => [!value.at(now, transition).settled && HtmlSubscription.onAnimationFrame((delta) => Message.Advanced({ delta }))],
@@ -28,4 +28,4 @@ const Tween = Component.define({ name: 'Tween', props: Schema.Struct({ to: Schem
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Tween };
+export { ValueAnimation };

@@ -10,16 +10,16 @@ class MotionScheme extends Schema.Class<MotionScheme, { readonly brand: unique s
     cycle: Schema.Duration.pipe(Schema.withConstructorDefault(Effect.succeed(Duration.seconds(4)))),
 }) {
     static readonly scaled = ({ visualDuration, ratio, bounce, ...rest }: { readonly visualDuration: Duration.Input; readonly ratio: number; readonly bounce: number; readonly stagger?: Duration.Duration; readonly cycle?: Duration.Duration }): MotionScheme =>
-        MotionScheme.make({ ...rest, transitions: Record.map(MotionToken.scale, ({ moves, step }) => Transition.spring(Duration.times(Duration.fromInputUnsafe(visualDuration), ratio ** step), moves ? bounce : 0)) });
+        MotionScheme.make({ ...rest, transitions: Record.map(MotionToken.scale, ({ travels, step }) => Transition.spring(Duration.times(Duration.fromInputUnsafe(visualDuration), ratio ** step), travels ? bounce : 0)) });
 
     static get default(): MotionScheme {
         return MotionScheme.scaled({ visualDuration: '150 millis', ratio: 1.5, bounce: 0.2 });
     }
 
-    toCss({ selector = ':root', declarations = 'registered', layer = 'tokens' }: { readonly selector?: string | undefined; readonly declarations?: 'registered' | 'inline' | undefined; readonly layer?: string | null | undefined } = {}): string {
-        const tokens = MotionToken.literals.map((token) => ({ name: `--motion-${token}`, moves: MotionToken.scale[token].moves, ...this.transitions[token].timing() }));
+    toCss({ selector = ':root', declarations = 'registered', layer = 'tokens' }: { readonly selector?: string | undefined; readonly declarations?: 'registered' | 'unregistered' | undefined; readonly layer?: string | null | undefined } = {}): string {
+        const tokens = MotionToken.literals.map((token) => ({ name: `--motion-${token}`, travels: MotionToken.scale[token].travels, ...this.transitions[token].timing() }));
         const stopped = (names: typeof tokens) => names.map(({ name }) => [`${name}-duration`, '0s'] as const);
-        const still = [...stopped(tokens.filter(({ moves }) => moves)), ['--motion-travel', '0'], ['--motion-stagger', '0s'], ['--motion-ambient', 'paused'], ['--motion-scroll', 'auto']] as const;
+        const still = [...stopped(tokens.filter(({ travels }) => travels)), ['--motion-travel', '0'], ['--motion-stagger', '0s'], ['--motion-ambient', 'paused'], ['--motion-scroll', 'auto']] as const;
         const rules = [
             block(selector, [
                 ...tokens.flatMap(({ name, duration, easing }) => Record.toEntries({ [`${name}-duration`]: `${duration / 1000}s`, [`${name}-easing`]: easing })),

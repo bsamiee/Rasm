@@ -38,6 +38,8 @@ it.effect(
         yield* Effect.promise(() => expect.element(page.getByRole('listbox', { name: 'Filmstrip' })).toBeVisible());
         yield* Accessibility.assert(container);
 
+        const stage = container.querySelector<HTMLElement>('[data-media-lightbox-stage]');
+        yield* Effect.promise(() => expect.element(stage).toHaveFocus());
         yield* Effect.promise(() => userEvent.keyboard('{ArrowRight}'));
         yield* Effect.promise(() => expect.element(position).toHaveTextContent('2 of 2'));
         yield* Effect.promise(() => userEvent.click(page.getByRole('option', { name: 'Courtyard facade' })));

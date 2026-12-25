@@ -12,7 +12,6 @@
         overscroll-behavior: contain;
 
         &[data-pan] {
-            touch-action: none;
             cursor: grab;
 
             &:active { cursor: grabbing; }

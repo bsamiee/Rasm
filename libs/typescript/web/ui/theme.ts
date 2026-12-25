@@ -74,7 +74,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     ),
 }) {
     static readonly #defaultCss = Function.memoize((self: Theme) => self.#renderCss({ selector: ':root', declarations: 'registered', layer: 'tokens' }));
-    static readonly #shadowCss = Function.memoize((self: Theme) => self.#renderCss({ selector: ':host, :host > [popover]', declarations: 'inline', layer: 'tokens' }));
+    static readonly #shadowCss = Function.memoize((self: Theme) => self.#renderCss({ selector: ':host, :host > [popover]', declarations: 'unregistered', layer: 'tokens' }));
     static readonly #stack = ({ families, fallback }: typeof FontStack.Type): readonly string[] => (fallback === undefined ? families : [Array.headNonEmpty(families), `${Array.headNonEmpty(families)} fallback`, ...Array.tailNonEmpty(families)]);
     static readonly #family = (name: string): string => (GENERIC_FAMILIES.has(name) ? name : quote(name));
 
@@ -90,11 +90,11 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         return Theme.#shadowCss(this);
     }
 
-    toCss({ selector = ':root', declarations = 'registered', layer = 'tokens' }: { readonly selector?: string | undefined; readonly declarations?: 'registered' | 'inline' | undefined; readonly layer?: string | null | undefined } = {}): Result.Result<string, ColorError> {
+    toCss({ selector = ':root', declarations = 'registered', layer = 'tokens' }: { readonly selector?: string | undefined; readonly declarations?: 'registered' | 'unregistered' | undefined; readonly layer?: string | null | undefined } = {}): Result.Result<string, ColorError> {
         return selector === ':root' && declarations === 'registered' && layer === 'tokens' ? Theme.#defaultCss(this) : this.#renderCss({ selector, declarations, layer });
     }
 
-    #renderCss({ selector, declarations, layer }: { readonly selector: string; readonly declarations: 'registered' | 'inline'; readonly layer: string | null }): Result.Result<string, ColorError> {
+    #renderCss({ selector, declarations, layer }: { readonly selector: string; readonly declarations: 'registered' | 'unregistered'; readonly layer: string | null }): Result.Result<string, ColorError> {
         const lengths = [...this.#space().map(({ label, clamp }) => ({ prop: `--space-${label}`, value: clamp })), { prop: '--radius', value: `calc(var(--text-0) * ${this.radius})` }, { prop: '--focus-ring', value: `${this.focusRing}px` }];
         const colorCss = this.color.toCss({ layer: layer ?? undefined, selector, declarations });
         const { material } = this;

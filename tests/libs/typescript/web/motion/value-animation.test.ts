@@ -1,22 +1,22 @@
 import { assert, it } from '@effect/vitest';
 import { Transition } from '@rasm/web-motion/transition';
-import { Tween } from '@rasm/web-motion/tween';
+import { ValueAnimation } from '@rasm/web-motion/value-animation';
 import { Story } from 'effect/ui/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const props = { from: 0, to: 100, transition: Transition.spring('300 millis') };
 
-const advance = (story: ReturnType<typeof Story.start<typeof Tween>>, frames: number) => Array.from({ length: frames }).reduce<typeof story>((moved) => moved.send({ _tag: 'Advanced', delta: 16 }), story);
+const advance = (story: ReturnType<typeof Story.start<typeof ValueAnimation>>, frames: number) => Array.from({ length: frames }).reduce<typeof story>((moved) => moved.send({ _tag: 'Advanced', delta: 16 }), story);
 
 const frames = Math.ceil(props.transition.timing().duration / 16);
 
-const shown = (story: ReturnType<typeof Story.start<typeof Tween>>) => Story.parts(Tween, { props: story.current.props, model: story.current.model });
+const shown = (story: ReturnType<typeof Story.start<typeof ValueAnimation>>) => Story.parts(ValueAnimation, { props: story.current.props, model: story.current.model });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('listens to frames until it reaches its number, reports it once, and starts again from there', () => {
-    const story = advance(Story.start(Tween, props), frames - 1);
+    const story = advance(Story.start(ValueAnimation, props), frames - 1);
 
     assert.lengthOf(story.current.subscriptions(), 1);
     assert.deepStrictEqual(story.current.emitted, []);
@@ -30,7 +30,7 @@ it('listens to frames until it reaches its number, reports it once, and starts a
 });
 
 it('carries its speed past a target that moves back', () => {
-    const story = advance(Story.start(Tween, props), 6);
+    const story = advance(Story.start(ValueAnimation, props), 6);
     const reached = shown(story).value;
 
     assert.strictEqual(shown(story.props({ ...props, to: 0 })).value, reached);
@@ -40,5 +40,5 @@ it('carries its speed past a target that moves back', () => {
 it('shows a number given without a start at rest', () => {
     const { from: _, ...arrived } = props;
 
-    assert.deepStrictEqual(shown(Story.start(Tween, arrived)), { value: 100, velocity: 0, settled: true });
+    assert.deepStrictEqual(shown(Story.start(ValueAnimation, arrived)), { value: 100, velocity: 0, settled: true });
 });

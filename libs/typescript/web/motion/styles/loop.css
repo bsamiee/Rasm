@@ -7,7 +7,7 @@
         stroke-dasharray: 1;
         stroke-dashoffset: 0;
         animation: draw var(--motion-spatial-slow) both;
-        animation-delay: calc(var(--stagger, 0s) * var(--unit, calc(sibling-index() - 1)));
+        animation-delay: calc(var(--stagger-interval, 0s) * var(--stagger-index, calc(sibling-index() - 1)));
 
         &[data-draw='progress'] { animation: draw linear both; animation-timeline: view(); animation-range: var(--reveal-range, entry 0% cover 50%); }
     }

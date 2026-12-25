@@ -2133,6 +2133,9 @@ importers:
       '@rasm/vite':
         specifier: workspace:*
         version: link:../../developer/vite
+      '@rasm/web-motion':
+        specifier: workspace:*
+        version: link:../../web/motion
       '@rasm/web-ui':
         specifier: workspace:*
         version: link:../../web/ui

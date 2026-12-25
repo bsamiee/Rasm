@@ -10,7 +10,7 @@ import { Array, Effect, Number, Record } from 'effect';
 
 const scheme = MotionScheme.scaled({ visualDuration: '200 millis', ratio: 3, bounce: 0.4 });
 
-const read = (node: Element) => ({ ...Record.map(MotionToken.scale, (_, token) => MotionToken.timing(node, token).duration), travels: MotionToken.travels(node) });
+const read = (node: Element) => ({ ...Record.map(MotionToken.scale, (_, token) => MotionToken.timing(node, token).duration), travels: MotionToken.hasTravel(node) });
 
 const furthest = (node: Element, easing: string) => {
     const effect = new KeyframeEffect(node, [], { duration: 100, easing, fill: 'both' });
@@ -85,7 +85,7 @@ it.effect(
         const inside = document.createElement('div');
         const sheet = new CSSStyleSheet();
         const slow = MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier('900 millis', [0.2, 0, 0, 1])) });
-        sheet.replaceSync(`${slow.toCss({ selector: ':host', declarations: 'inline' })} div { --motion-effects-duration: 250ms; }`);
+        sheet.replaceSync(`${slow.toCss({ selector: ':host', declarations: 'unregistered' })} div { --motion-effects-duration: 250ms; }`);
         root.adoptedStyleSheets = [sheet];
         root.append(inside);
 
