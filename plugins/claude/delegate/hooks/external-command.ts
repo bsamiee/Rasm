@@ -86,12 +86,17 @@ const isFields = Schema.is(Fields);
 const subtree = (processes: Processes, root: Processes[number]): Processes => [root, ...processes.filter(({ parentPid }) => parentPid === root.pid).flatMap((child) => subtree(processes, child))];
 
 const sample = Effect.fnUntraced(function* (pid: number) {
-    const table = yield* ProcessTable;
+    const [fs, table] = yield* Effect.all([FileSystem.FileSystem, ProcessTable]);
     const running = yield* table.processes;
     const root = yield* Effect.fromOption(Array.findFirst(running, (process) => process.pid === pid));
     const processes = subtree(running, root);
     const [writes, cpu] = yield* Effect.all([table.filesOpenForWrite(processes), table.cpuTime(processes)], { concurrency: 'unbounded' });
-    return { processes, cpu, write: Array.head(writes) };
+    const isWritten = ({ path }: (typeof writes)[number]) =>
+        Effect.orElseSucceed(
+            Effect.map(fs.stat(path), ({ size }) => !ByteSize.isZero(size)),
+            () => false,
+        );
+    return { processes, cpu, write: yield* Effect.findFirst(writes, isWritten) };
 });
 
 const describe = (fields: typeof Fields.Type, isOuter: boolean): readonly string[] =>

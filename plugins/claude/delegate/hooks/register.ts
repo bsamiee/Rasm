@@ -47,8 +47,7 @@ const launch = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
 const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: string) {
     const [engine, detached] = yield* Effect.all([Engine, DetachedProcesses]);
     const command = yield* ExternalCommand.read(input.command, agentId);
-    const recorded = yield* detached.find(agentId);
-    const child = yield* Option.match(recorded, { onSome: detached.claim, onNone: () => detached.start({ key: agentId, name: command.label, command: command.process }) });
+    const child = yield* Effect.flatMap(detached.find(agentId), Option.match({ onSome: Effect.succeed, onNone: () => detached.start({ key: agentId, name: command.label, command: command.process }) }));
     const report = (state: string, end: DateTime.Utc, lines: readonly string[]) => [`${[command.label, ...Option.toArray(command.model)].join(' on ')} ${state} after ${Duration.format(DateTime.distance(child.start, end))}`, ...lines].join('\n');
     const stopAndReport = (state: string, lines: readonly string[] = []) =>
         Effect.andThen(
@@ -65,7 +64,7 @@ const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
     });
     const elapsed = Effect.map(DateTime.now, (now) => DateTime.distance(child.start, now));
     const outcome = yield* Effect.raceAll([
-        Effect.match(detached.wait(child), { onSuccess: reportExit, onFailure: ({ message }) => Effect.fail(`${command.label} runs on as pid ${child.pid}, watched again by the next call: ${message}`) }),
+        detached.wait(child).pipe(Effect.retry({ while: ({ reason }) => reason._tag === 'Signaled' }), Effect.match({ onSuccess: reportExit, onFailure: ({ message }) => Effect.fail(`${command.label} as pid ${child.pid} is no longer watched: ${message}`) })),
         Effect.flatMap(elapsed, (elapsedTime) => input.timeout.pipe(Duration.subtract(elapsedTime), Duration.max(Duration.zero), Effect.sleep)).pipe(Effect.as(stopAndReport('ended at its timeout'))),
         Effect.map(ExternalCommand.awaitIdle(child.pid, input.quiet), (lines) => stopAndReport('ended idle', lines)),
     ]);
@@ -77,16 +76,18 @@ const answerStep = Effect.fnUntraced(function* (agentId: string, index: number) 
     const [messages, child] = yield* Effect.all([engine.session.messages({ agentId }), detached.find(agentId)]);
     const tool = engine.plugin.tools['run'] ?? '';
     const last = Array.findLast(messages, ({ toolUses }) => Array.findLast(toolUses, (use) => use.tool === tool));
-    const isDue = index === 0 || Option.exists(last, ({ text, isError }) => text === undefined || (isError === true && Option.isSome(child)));
-    const asked = Effect.fromOption(Array.findFirst(messages, ({ role }) => role === 'user')).pipe(
+    const isHandedOver = Option.exists(child, ({ loadId }) => loadId !== detached.loadId);
+    const isDue = index === 0 || Option.exists(last, ({ text, isError }) => text === undefined || (isError === true && isHandedOver));
+    const ask = Effect.fromOption(Array.findFirst(messages, ({ role }) => role === 'user')).pipe(
         Effect.flatMap(({ text }) => decodeInput(text)),
-        Effect.map(({ limit, ...input }) => ({ ...(limit !== undefined && { timeout: limit }), ...input })),
+        Effect.tap(Option.match(child, { onNone: () => Effect.void, onSome: detached.claim })),
+        Effect.match({ onSuccess: (input) => ({ toolUses: [{ name: tool, input }] }), onFailure: ({ message }) => ({ answer: `run was not started: ${message}` }) }),
     );
     const verdict = Option.getOrElse(
         Option.flatMapNullishOr(last, ({ text }) => text),
         () => 'run gave no verdict',
     );
-    return isDue ? { toolUses: [{ name: tool, input: yield* asked }] } : { answer: verdict };
+    return yield* isDue ? ask : Effect.succeed({ answer: verdict });
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

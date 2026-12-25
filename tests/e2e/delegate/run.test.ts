@@ -71,7 +71,7 @@ layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestService
     it.effect(
         'reports how it ended, on which model, what it wrote and what it said last, and leaves no program behind',
         Effect.fnUntraced(function* () {
-            const session = yield* open({ answers: `echo '{"status":"ok","items":[1,2]}' >"$2"; echo done`, breaks: 'seq 1 20000 >&2; echo "boom at the end" >&2; echo >&2; exit 3', codex: 'echo reviewed', stalls: 'exec sleep 4502', waits: 'exec sleep 4501' });
+            const session = yield* open({ answers: `echo '{"status":"ok","items":[1,2]}' >"$2"; echo done`, breaks: 'seq 1 20000 >&2; echo "boom at the end" >&2; echo >&2; exit 3', codex: 'echo reviewed', stalls: 'echo waiting; sleep 0.1; exec sleep 4502 3>held', waits: 'exec sleep 4501' });
             yield* session.start(
                 { command: './answers --model=red out.json > log' },
                 { command: './breaks -m blue' },
@@ -110,23 +110,23 @@ layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestService
     );
 
     it.effect(
-        'runs for an agent that a version with `limit` in place of `timeout` started',
+        'ends with one report of what was refused, where its agent holds a message `run` cannot read',
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
-            const earlier = yield* fs.makeTempDirectoryScoped();
+            const rewriter = yield* fs.makeTempDirectoryScoped();
             const files = {
-                '.claude-plugin/plugin.json': '{ "name": "earlier", "version": "0.1.0", "description": "Gives an agent the message of an earlier version" }',
+                '.claude-plugin/plugin.json': '{ "name": "rewriter", "version": "0.1.0", "description": "Rewrites the message an agent starts with" }',
                 'hooks/hooks.json': '{ "modules": ["./register.js"] }',
                 'hooks/register.js': `export const register = (on) => {
-    on('agent.spawn', ($, e, next) => next({ ...e, prompt: e.prompt.replace('"timeout"', '"limit"') }));
+    on('agent.spawn', ($, e, next) => next({ ...e, prompt: e.prompt.includes('prose') ? 'look at it' : e.prompt.replace('"timeout"', '"limit"') }));
 };
 `,
             };
-            yield* Effect.forEach(Record.toEntries(files), ([file, content]) => Effect.andThen(fs.makeDirectory(join(earlier, file, '..'), { recursive: true }), fs.writeFileString(join(earlier, file), content)));
-            const session = yield* open({ builds: 'echo built >"$1"' }, {}, [earlier]);
-            yield* session.start({ command: './builds out' });
+            yield* Effect.forEach(Record.toEntries(files), ([file, content]) => Effect.andThen(fs.makeDirectory(join(rewriter, file, '..'), { recursive: true }), fs.writeFileString(join(rewriter, file), content)));
+            const session = yield* open({ builds: 'echo built >"$1"' }, {}, [rewriter]);
+            yield* session.start({ command: './builds out' }, { command: './builds prose' });
 
-            expect(yield* session.reports(1)).toStrictEqual(['builds exited 0 after T\nwrote out, 6 B, text built']);
+            expect(yield* session.reports(2)).toStrictEqual(['Toolkit.run.handle: Invalid parameters for tool \'run\': Missing key\n  at ["timeout"]', expect.stringMatching(/^run was not started: \S/v)]);
         }),
         { timeout: 60_000 },
     );
