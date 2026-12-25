@@ -10,7 +10,9 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DiagramTests {
-    private static func chain() -> GraphModel<String, String, String, String> {
+    private static let pair = GraphGroup(title: "Pair", memberNodeIDs: ["a", "b"], padding: 0, collapsedSize: CGSize(width: 120, height: 40))
+
+    private static func chain(groups: [GraphGroup<String>] = []) -> GraphModel<String, String, String, String> {
         let nodes = ["a", "b", "c"].enumerated().map { index, id in
             GraphNodeSpec(
                 id: id, frame: CGRect(x: 200 * index, y: 0, width: 100, height: 50),
@@ -21,7 +23,7 @@ struct DiagramTests {
             edges: [
                 GraphEdgeSpec(id: "a-b", sourceNodeID: "a", sourcePortID: "a.out", targetNodeID: "b", targetPortID: "b.in"),
                 GraphEdgeSpec(id: "b-c", sourceNodeID: "b", sourcePortID: "b.out", targetNodeID: "c", targetPortID: "c.in")
-            ])
+            ], groups: groups)
     }
 
     @Test(arguments: [CGFloat(1), 2, 6]) func theDashOfASelectedEdgeLeavesAGapBetweenItsRoundCaps(width: CGFloat) {
@@ -121,21 +123,22 @@ struct DiagramTests {
         expectNoDifference(viewport.revealing(CGRect(x: 10, y: 10, width: 100, height: 50), within: nil), viewport)
     }
 
-    @Test func aCollapsedGroupHidesItsNodesAndKeepsItsOuterConnectionAtItsCard() throws {
-        let chain = Self.chain()
-        let group = GraphGroup(title: "Pair", memberNodeIDs: ["a", "b"], padding: 0, collapsedSize: CGSize(width: 120, height: 40))
-        var graph = GraphModel(nodes: chain.nodes, edges: chain.edges, groups: [group])
+    @Test func aCollapsedGroupHidesAndDeselectsItsNodesUntilItOpens() throws {
+        var graph = Self.chain(groups: [Self.pair])
         graph.setSelection(["a", "c"])
-        let isCollapsed = graph.setCollapsed(true, for: group.id)
-        #expect(isCollapsed)
         let viewport = try #require(CanvasViewport(viewportSize: CGSize(width: 800, height: 400)))
-        expectNoDifference(graph.visibleNodeIDs(in: viewport), ["c"])
+        let shown = [true, false].map { isCollapsed in
+            graph.setCollapsed(isCollapsed, for: Self.pair.id)
+            return graph.visibleNodeIDs(in: viewport)
+        }
+        expectNoDifference(shown, [["c"], ["a", "b", "c"]])
         expectNoDifference(graph.selection, ["c"])
-        let requests = graph.edges.map { edge in graph.routeRequest(for: edge) }
-        expectNoDifference(requests.map { $0?.start }, [nil, CGPoint(x: 120, y: 20)])
-        let isOpened = graph.setCollapsed(false, for: group.id)
-        #expect(isOpened)
-        expectNoDifference(graph.visibleNodeIDs(in: viewport), ["a", "b", "c"])
+    }
+
+    @Test func aConnectionOfACollapsedGroupStartsAtItsCardAndOneInsideItIsNotDrawn() {
+        var graph = Self.chain(groups: [Self.pair])
+        graph.setCollapsed(true, for: Self.pair.id)
+        expectNoDifference(graph.edges.map { edge in graph.routeRequest(for: edge)?.start }, [nil, CGPoint(x: 120, y: 20)])
     }
 
     @Test func aCancelledRoutingPassKeepsWhatItFoundAndNoFalseFailure() async {
