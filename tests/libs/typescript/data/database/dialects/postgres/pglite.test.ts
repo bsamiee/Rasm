@@ -1,6 +1,6 @@
 import { PgliteClient } from '@effect/sql-pglite';
 import { assert, layer } from '@effect/vitest';
-import { Catalog } from '@rasm/database/catalog';
+import { Database } from '@rasm/database/database';
 import { Pglite } from '@rasm/database/dialects/postgres/pglite';
 import { Table } from '@rasm/database/schema/table';
 import { Array, Context, Effect, Function, Layer, Predicate, Schema, Struct } from 'effect';
@@ -31,7 +31,7 @@ const scores = Table.make('scores', { id: Schema.String, score: Schema.Finite })
 const counted = Table.make('scores', { id: Schema.String, score: Schema.Int }, { retype: ['score'] });
 const drafts = Table.make('drafts', { id: Schema.String, note: Schema.NullOr(Schema.String) });
 const finals = Table.make('drafts', { id: Schema.String, note: Schema.String }, { retype: ['note'] });
-const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: Table.Tokenizer.Words({ configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61' }) } });
+const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { fulltext: { columns: ['title'], tokenizer: Table.Tokenizer.Words({ configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61' }) } });
 const slugged = Table.make('legacy', { id: Schema.String, slug: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'upper']) }, { renamed: { slug: 'lower' } });
 const restated = Table.make('legacy', { id: Schema.String, lower: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'text']) });
 const computed = Table.make('computed', { id: Schema.String, body: Schema.fromJsonString(Schema.Struct({ first: Schema.String, second: Schema.String })), label: Schema.String }, { generated: { label: { from: 'body', path: ['first'] } } });
@@ -39,6 +39,12 @@ const recomputed = Table.make('computed', computed.schema.fields, { generated: {
 const sourceTyped = Table.make('sourced', { id: Schema.String, score: Schema.Finite, high: Schema.BooleanFromBit }, { generated: { high: { where: { score: [1] } } } });
 const sourceRetyped = Table.make('sourced', { id: Schema.String, score: Schema.Int, high: Schema.BooleanFromBit }, { generated: { high: { where: { score: [1] } } }, retype: ['score'] });
 const longPrefixed = Table.make('café_long_table_name_for_utf8_identifier_truncation_tb', { id: Schema.String, first: Schema.String, second: Schema.String }, { indexes: [{ columns: ['first', 'second'] }, { columns: ['second', 'first'] }] });
+
+const walls = Table.make(
+    'readings_of_every_sensor_on_the_northern_and_southern_wall',
+    { id: Schema.String, sensorName: Schema.Literals(['north', 'south']), level: Schema.Int.check(Schema.isGreaterThan(0)) },
+    { defaults: { level: 1 }, renamed: { sensorName: 'sensor' }, retired: ['level'], indexes: [{ columns: ['sensorName', 'level'] }] },
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -81,6 +87,14 @@ const unbounded = [
     { field: 'at', refused: '-infinity' },
 ] as const;
 
+const released = [
+    `CREATE TABLE "readings_of_every_sensor_on_the_northern_and_southern_wall" ("id" text NOT NULL,"sensor_name" text NOT NULL CONSTRAINT "readings_of_every_sensor_on_the_northern_and_southern_w_1n7br72" CHECK ("sensor_name" IN ('north', 'south')),"level" bigint NOT NULL DEFAULT 1 CONSTRAINT "readings_of_every_sensor_on_the_northern_and_southern_w_1ty1o52" CHECK ("level" BETWEEN -9007199254740991 AND 9007199254740991 AND "level" > 0),PRIMARY KEY ("id"))`,
+    `COMMENT ON COLUMN "readings_of_every_sensor_on_the_northern_and_southern_wall"."id" IS '{"origin":"id","generation":0,"digest":"728c20cb6abbffd6f37754e9a14bb1586e5d783dd6d141213cedcd5090072eb5"}'`,
+    `COMMENT ON COLUMN "readings_of_every_sensor_on_the_northern_and_southern_wall"."sensor_name" IS '{"origin":"sensor","generation":0,"digest":"fe2cd374537f2787a31af7de08f0993e6f276ed40cd46c905e06fda4facf92ee"}'`,
+    `COMMENT ON COLUMN "readings_of_every_sensor_on_the_northern_and_southern_wall"."level" IS '{"origin":"level","generation":1,"digest":"c234a572e2c0f49a7336b0f7e4b4c07680ffdd5621e24a5eaae5b90ab452aed3"}'`,
+    `CREATE INDEX "readings_of_every_sensor_on_the_northern_and_southern_wa_2aiyam" ON "readings_of_every_sensor_on_the_northern_and_southern_wall" ("sensor_name","level")`,
+];
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
@@ -92,7 +106,7 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
             'refuses non-finite values in finite, decimal, and instant columns',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
-                yield* Catalog.reconcile(Catalog.make({ tables: [measured] }));
+                yield* Database.make({ tables: [measured] }).reconcile();
                 yield* sql`INSERT INTO measured ${sql.insert(finite)}`;
                 const faults = yield* Effect.forEach(unbounded, ({ field, refused }) => sql`INSERT INTO measured ${sql.insert({ ...finite, id: 'b', [field]: refused })}`.pipe(Effect.flip, Effect.map(postgres.fault)));
                 assert.deepStrictEqual({ faults, stored: yield* sql`SELECT id FROM measured` }, { faults: unbounded.map(() => postgres.check), stored: [{ id: 'a' }] });
@@ -103,10 +117,10 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
             'keeps one handle per Unicode full case folding',
             Effect.fnUntraced(function* () {
                 const kept = Array.make({ id: 'a', handle: 'Maße' }, { id: 'b', handle: 'masse2' });
-                yield* Catalog.reconcile(Catalog.make({ tables: [handles] }));
-                yield* Table.insert(handles, kept);
-                const folded = yield* Effect.flip(Table.insert(handles, [{ id: 'c', handle: 'MASSE' }]));
-                assert.deepStrictEqual({ fault: postgres.fault(folded), stored: yield* Table.select(handles) }, { fault: postgres.unique, stored: kept });
+                yield* Database.make({ tables: [handles] }).reconcile();
+                yield* handles.insert(kept);
+                const folded = yield* Effect.flip(handles.insert([{ id: 'c', handle: 'MASSE' }]));
+                assert.deepStrictEqual({ fault: postgres.fault(folded), stored: yield* handles.select() }, { fault: postgres.unique, stored: kept });
             }),
         );
 
@@ -114,7 +128,7 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
             'builds partial, covering, JSON path, trigram, and block range indexes with their extension, and computed columns as virtual',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
-                yield* Catalog.reconcile(Catalog.make({ tables: [indexed] }));
+                yield* Database.make({ tables: [indexed] }).reconcile();
                 assert.deepStrictEqual(
                     {
                         indexes: yield* sql`SELECT am.amname AS method, (SELECT string_agg(o.opcname, ',' ORDER BY u.position) FROM unnest(x.indclass) WITH ORDINALITY u(oid, position) JOIN pg_opclass o ON o.oid = u.oid) AS classes, x.indisunique::text AS unique, x.indisvalid::text AS valid,
@@ -146,14 +160,14 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
             'refuses a retype that would change a stored value and applies it once every value survives',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
-                const retyped = Catalog.make({ tables: [counted] });
-                const seen = Effect.all({ types: Effect.map(columns('scores'), Array.map(Struct.get('type'))), stored: Table.select(scores) });
-                yield* Catalog.reconcile(Catalog.make({ tables: [scores] }));
-                yield* Table.insert(scores, [{ id: 'a', score: 1.5 }]);
-                const lossy = yield* Effect.flip(Catalog.reconcile(retyped));
+                const retyped = Database.make({ tables: [counted] });
+                const seen = Effect.all({ types: Effect.map(columns('scores'), Array.map(Struct.get('type'))), stored: scores.select() });
+                yield* Database.make({ tables: [scores] }).reconcile();
+                yield* scores.insert([{ id: 'a', score: 1.5 }]);
+                const lossy = yield* Effect.flip(retyped.reconcile());
                 const kept = yield* seen;
                 yield* sql`UPDATE scores SET score = 2`;
-                yield* Catalog.reconcile(retyped);
+                yield* retyped.reconcile();
                 assert.deepStrictEqual({ fault: postgres.fault(lossy), kept, applied: yield* seen }, { fault: postgres.check, kept: { types: ['text', 'double precision'], stored: [{ id: 'a', score: 1.5 }] }, applied: { types: ['text', 'bigint'], stored: [{ id: 'a', score: 2 }] } });
             }),
         );
@@ -162,15 +176,15 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
             'leaves a tightened column unvalidated while a row violates it and validates it once none does',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
-                const tightened = Catalog.make({ tables: [finals] });
-                yield* Catalog.reconcile(Catalog.make({ tables: [drafts] }));
-                yield* Table.insert(drafts, [{ id: 'a', note: null }]);
-                const violated = yield* Effect.flip(Catalog.reconcile(tightened));
+                const tightened = Database.make({ tables: [finals] });
+                yield* Database.make({ tables: [drafts] }).reconcile();
+                yield* drafts.insert([{ id: 'a', note: null }]);
+                const violated = yield* Effect.flip(tightened.reconcile());
                 const unvalidated = yield* constraints('drafts');
                 yield* sql`UPDATE drafts SET note = 'written'`;
-                yield* Catalog.reconcile(tightened);
+                yield* tightened.reconcile();
                 assert.deepStrictEqual(
-                    { fault: postgres.fault(violated), unvalidated, validated: yield* constraints('drafts'), pending: yield* Effect.map(Catalog.plan(tightened), Struct.pick(['statements', 'concurrent'])), stored: yield* Table.select(finals) },
+                    { fault: postgres.fault(violated), unvalidated, validated: yield* constraints('drafts'), pending: yield* Effect.map(tightened.plan(), Struct.pick(['statements', 'concurrent'])), stored: yield* finals.select() },
                     {
                         fault: '23502',
                         unvalidated: [
@@ -192,16 +206,16 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
             'copies a text search configuration with its filter dictionary and repairs a changed mapping',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
-                const catalog = Catalog.make({ tables: [articles] });
+                const database = Database.make({ tables: [articles] });
                 const dictionaries = Effect.map(mapped, Array.map(Struct.get('dictionary')));
-                yield* Catalog.reconcile(catalog);
+                yield* database.reconcile();
                 const copied = yield* dictionaries;
                 yield* Effect.forEach(Array.dedupe((yield* mapped).map(Struct.get('configuration'))), (configuration) => sql`ALTER TEXT SEARCH CONFIGURATION ${sql(configuration)} ALTER MAPPING FOR word WITH simple`);
-                yield* Table.insert(articles, [{ id: 1, title: 'Crème' }]);
+                yield* articles.insert([{ id: 1, title: 'Crème' }]);
                 const drifted = yield* dictionaries;
-                yield* Catalog.reconcile(catalog);
+                yield* database.reconcile();
                 assert.deepStrictEqual(
-                    { copied, extensions: yield* extensions, drifted, repaired: yield* dictionaries, found: (yield* Table.search(articles, { text: 'creme', limit: articles.key.length })).map(({ row }) => row.title) },
+                    { copied, extensions: yield* extensions, drifted, repaired: yield* dictionaries, found: (yield* articles.search({ text: 'creme', limit: articles.key.length })).map(({ row }) => row.title) },
                     { copied: ['unaccent', 'simple'], extensions: [{ name: 'unaccent' }], drifted: ['simple'], repaired: ['unaccent', 'simple'], found: ['Crème'] },
                 );
             }),
@@ -213,11 +227,11 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
                 const sql = yield* SqlClient.SqlClient;
                 yield* sql`CREATE TABLE legacy (id text NOT NULL PRIMARY KEY, lower text NOT NULL CHECK (lower(lower) = lower), state text NOT NULL CHECK (state IN ('lower', 'upper')))`;
                 yield* sql`INSERT INTO legacy (id, lower, state) VALUES ('a', 'kept', 'lower')`;
-                yield* Catalog.reconcile(Catalog.make({ tables: [restated] }));
+                yield* Database.make({ tables: [restated] }).reconcile();
                 const swapped = yield* Effect.flip(sql`INSERT INTO legacy (id, lower, state) VALUES ('b', 'next', 'upper')`);
-                yield* Catalog.reconcile(Catalog.make({ tables: [slugged] }));
+                yield* Database.make({ tables: [slugged] }).reconcile();
                 assert.deepStrictEqual(
-                    { swapped: postgres.fault(swapped), adopted: yield* Table.select(slugged), pending: yield* Effect.map(Catalog.plan(Catalog.make({ tables: [slugged] })), Struct.pick(['statements', 'concurrent'])) },
+                    { swapped: postgres.fault(swapped), adopted: yield* slugged.select(), pending: yield* Effect.map(Database.make({ tables: [slugged] }).plan(), Struct.pick(['statements', 'concurrent'])) },
                     { swapped: postgres.check, adopted: [{ id: 'a', slug: 'kept', state: 'lower' }], pending: { statements: [], concurrent: [] } },
                 );
             }),
@@ -226,14 +240,24 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
         it.effect(
             'recomputes a virtual column whose expression changed and a computed column whose source column is retyped',
             Effect.fnUntraced(function* () {
-                yield* Catalog.reconcile(Catalog.make({ tables: [computed, sourceTyped] }));
-                yield* Table.insert(computed, [{ id: 'c', body: { first: 'one', second: 'two' } }]);
-                yield* Table.insert(sourceTyped, [{ id: 's', score: 1 }]);
-                yield* Catalog.reconcile(Catalog.make({ tables: [recomputed, sourceRetyped] }));
+                yield* Database.make({ tables: [computed, sourceTyped] }).reconcile();
+                yield* computed.insert([{ id: 'c', body: { first: 'one', second: 'two' } }]);
+                yield* sourceTyped.insert([{ id: 's', score: 1 }]);
+                yield* Database.make({ tables: [recomputed, sourceRetyped] }).reconcile();
                 assert.deepStrictEqual(
-                    { recomputed: yield* Table.select(recomputed), retyped: yield* Table.select(sourceRetyped), pending: yield* Effect.map(Catalog.plan(Catalog.make({ tables: [recomputed, sourceRetyped] })), Struct.pick(['statements', 'concurrent'])) },
+                    { recomputed: yield* recomputed.select(), retyped: yield* sourceRetyped.select(), pending: yield* Effect.map(Database.make({ tables: [recomputed, sourceRetyped] }).plan(), Struct.pick(['statements', 'concurrent'])) },
                     { recomputed: [{ id: 'c', body: { first: 'one', second: 'two' }, label: 'two' }], retyped: [{ id: 's', score: 1, high: true }], pending: { statements: [], concurrent: [] } },
                 );
+            }),
+        );
+
+        it.effect(
+            'plans nothing over a table release 0.1.0 wrote, hashed names included',
+            Effect.fnUntraced(function* () {
+                const sql = yield* SqlClient.SqlClient;
+                yield* Effect.forEach(released, (statement) => sql.unsafe(statement), { discard: true });
+                const { statements, concurrent, undeclared } = yield* Database.make({ tables: [walls] }).plan();
+                assert.deepStrictEqual({ statements, concurrent, undeclared }, { statements: [], concurrent: [], undeclared: { tables: [], columns: [], indexes: [], references: [] } });
             }),
         );
 
@@ -241,13 +265,13 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
             'truncates and hashes PostgreSQL index identifiers past 63 UTF-8 bytes without colliding',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
-                const catalog = Catalog.make({ tables: [longPrefixed] });
-                yield* Catalog.reconcile(catalog);
+                const database = Database.make({ tables: [longPrefixed] });
+                yield* database.reconcile();
                 const names = Array.map(yield* sql`SELECT i.relname AS name FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid WHERE x.indrelid = ${longPrefixed.name}::regclass AND NOT x.indisprimary ORDER BY i.relname`, Struct.get('name'));
                 assert.strictEqual(names.length, 2);
                 assert.notStrictEqual(names[0], names[1]);
                 assert.isTrue(names.every((name) => typeof name === 'string' && new TextEncoder().encode(name).byteLength <= 63));
-                assert.deepStrictEqual(yield* Effect.map(Catalog.plan(catalog), Struct.pick(['statements', 'concurrent'])), { statements: [], concurrent: [] });
+                assert.deepStrictEqual(yield* Effect.map(database.plan(), Struct.pick(['statements', 'concurrent'])), { statements: [], concurrent: [] });
             }),
         );
 

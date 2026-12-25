@@ -97,10 +97,8 @@ catalog:
     '@effect/sql-sqlite-wasm': 4.2.2
     '@effect/wa-sqlite': 0.2.1
     '@electric-sql/pglite': 0.6.4 # PostgreSQL compiled to WebAssembly, for browsers and tests with no server
-    '@pgsql/traverse': 18.8.18
-    '@pgsql/types': 18.0.0
     idb-keyval: 6.3.0
-    pgsql-parser: 18.4.11
+    postgres-date: 2.1.2 # Timestamps of every era and offset PostgreSQL prints
     sqlite3-parser: 0.7.1 # Pure TypeScript SQLite 3.53 DDL parser and tokenizer
 
     # --- [DEBUGGING]

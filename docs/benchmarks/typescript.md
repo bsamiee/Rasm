@@ -242,7 +242,7 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [02]   | `bundleScript`                              | Script builds                                | Module read or lowered twice                                    |
 |  [03]   | `interfaceOutline.find`                     | Agent naming a control in a large window     | Live and remembered controls each traced or searched twice      |
 |  [04]   | `interfaceMap.observe`                      | Every observation of an application          | Each control matched against every other                        |
-|  [05]   | `Catalog.plan`                              | Deploys and starts                           | Constraints or columns scanned again for each table             |
+|  [05]   | `Database.plan`                              | Deploys and starts                           | Constraints or columns scanned again for each table             |
 |  [06]   | `Table.select`                              | Page loads                                   | Second decode per row                                           |
 |  [07]   | `Corpus.decode`                             | Start of a reader                            | Slower decode per verse                                         |
 |  [08]   | `rank new names`                            | Opening a command list                       | Second pass over the names                                      |

@@ -1,21 +1,26 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { Catalog } from '@rasm/database/catalog';
+import { Database } from '@rasm/database/database';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
-import { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
-import { Context, Effect, Equal, Formatter, Function, Layer, Option, Schema, SchemaGetter, Stream, String } from 'effect';
+import { SqlDialect } from '@rasm/database/sql-dialect';
+import { Effect, Equal, Formatter, Function, Layer, Logger, Option, Queue, References, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { SqlClient, SqlResolver, SqlSchema } from 'effect/sql';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Current = Schema.Struct({ version: Schema.Literal(2), title: Schema.String, tags: Schema.Array(Schema.String) });
 const Legacy = Schema.Struct({ version: Schema.Literal(1), name: Schema.String }).pipe(Schema.decodeTo(Current, { decode: SchemaGetter.transform(({ name }: { readonly name: string }) => ({ version: 2 as const, title: name, tags: [] })), encode: SchemaGetter.forbiddenEncoding }));
-const docs = Table.make('docs', { id: Schema.String, label: Schema.String, payload: Schema.fromJsonString(Current) }, { documents: { payload: [Legacy.pipe(Schema.fromJsonString)] } });
+const docs = Table.make('docs', { id: Schema.String, label: Schema.String, payload: Schema.fromJsonString(Current) }, { previousSchemas: { payload: [Legacy.pipe(Schema.fromJsonString)] } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const rawRows = SqlSchema.findAll({ Request: Schema.Void, Result: Schema.Struct({ id: Schema.String, label: Schema.String, payload: Schema.fromJsonString(Schema.Json) }), execute: () => SqlClient.SqlClient.use((sql) => sql.withoutTransforms()`SELECT id, label, payload FROM docs ORDER BY id`) })(undefined);
+const reporting = Effect.fnUntraced(function* <E>(query: Effect.Effect<unknown, E, SqlDialect<'writes'> | SqlClient.SqlClient>) {
+    const annotations = yield* Queue.unbounded<unknown>();
+    const result = yield* Effect.provide(query, Logger.layer([Logger.make(({ fiber }) => Queue.offerUnsafe(annotations, fiber.getRef(References.CurrentLogAnnotations)))]));
+    return { result, reported: yield* Queue.clear(annotations) };
+});
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -24,9 +29,10 @@ const current = { id: 'v2', label: 'now', payload: { version: 2, title: 'Beta', 
 const selected = [upgraded, current] as const;
 const legacy = { version: 1, name: 'Alpha' };
 const invalid = { id: 'bad', label: 'broken', payload: { version: 99, junk: true } };
+const unreadable = { table: 'docs', id: invalid.id };
 const seedLegacy = Effect.fnUntraced(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* Catalog.reconcile(Catalog.make({ tables: [docs] }));
+    yield* Database.make({ tables: [docs] }).reconcile();
     yield* sql`INSERT INTO docs (id, label, payload) VALUES (${upgraded.id}, ${upgraded.label}, ${Formatter.formatJson(legacy)}), (${current.id}, ${current.label}, ${Formatter.formatJson(current.payload)})`;
     yield* sql`INSERT INTO docs (id, label, payload) VALUES (${invalid.id}, ${invalid.label}, ${Formatter.formatJson(invalid.payload)})`;
 });
@@ -41,47 +47,51 @@ it('renames tables and columns consistently, leaves them unchanged under an iden
     );
     const snaked = original.rename(String.camelToSnake);
     assert.isTrue(Equal.equals(original.rename(Function.identity), original));
+    assert.isTrue(
+        Equal.equals(
+            original.rename((name) => String.camelToSnake(name)),
+            snaked,
+        ),
+    );
     assert.strictEqual(snaked.name, 'user_profiles');
     assert.strictEqual(snaked.columns['planName']?.name, 'plan_name');
     assert.deepStrictEqual(original.jsonPaths(), ['$."plan"', '$."nested"."tier"']);
 });
 
 it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), { buildPerTest: true, excludeTestServices: true })('Table documents', (documents) => {
-    const resolver = Table.resolver(docs);
+    const resolver = docs.resolver();
     documents.effect.each([
-        { entry: 'select', query: Table.select(docs, {}, { order: ['id'] }), expected: selected, stored: selected },
-        { entry: 'get', query: Effect.all({ legacy: Table.get(docs, { id: 'v1' }), invalid: Table.get(docs, { id: 'bad' }) }), expected: { legacy: Option.some(upgraded), invalid: Option.none() }, stored: selected },
-        { entry: 'resolver', query: Effect.all([SqlResolver.request({ id: 'v1' }, resolver), SqlResolver.request({ id: 'v2' }, resolver)], { concurrency: 'unbounded' }), expected: selected, stored: [invalid, ...selected] },
+        { entry: 'select', query: docs.select({}, { order: ['id'] }), expected: selected, stored: selected, reported: [unreadable] },
+        { entry: 'get', query: Effect.all({ legacy: docs.get({ id: 'v1' }), invalid: docs.get({ id: 'bad' }) }), expected: { legacy: Option.some(upgraded), invalid: Option.none() }, stored: selected, reported: [unreadable] },
+        { entry: 'resolver', query: Effect.all([SqlResolver.request({ id: 'v1' }, resolver), SqlResolver.request({ id: 'v2' }, resolver)], { concurrency: 'unbounded' }), expected: selected, stored: [invalid, ...selected], reported: [] },
     ])(
-        'updates the stored representation of rows read through $entry and retires only a malformed row it reads',
-        Effect.fnUntraced(function* ({ query, expected, stored }) {
+        'updates the stored representation of rows read through $entry, and deletes and reports only a malformed row it reads',
+        Effect.fnUntraced(function* ({ query, expected, stored, reported }) {
             yield* seedLegacy();
-            assert.deepStrictEqual({ result: yield* query, stored: yield* rawRows }, { result: expected, stored });
+            assert.deepStrictEqual<unknown>({ ...(yield* reporting(query)), stored: yield* rawRows }, { result: expected, reported, stored });
         }),
     );
 
     documents.effect(
-        'returns upgraded rows on update and remove without persisting separate document upgrades',
+        'returns upgraded rows on update and delete without persisting separate document upgrades',
         Effect.fnUntraced(function* () {
             yield* seedLegacy();
-            const updated = yield* Table.update(docs, { id: ['v1'] }, { label: 'renamed' });
+            const updated = yield* docs.update({ id: 'v1' }, { label: 'renamed' });
             const storedAfterUpdate = yield* rawRows;
-            const removed = yield* Table.remove(docs, { id: ['v1', 'bad'] });
+            const deleted = yield* reporting(docs.delete({ id: ['v1', 'bad'] }));
             const renamed = [{ ...upgraded, label: 'renamed' }];
-            assert.deepStrictEqual(updated, renamed);
-            assert.deepStrictEqual(storedAfterUpdate, [invalid, { ...upgraded, label: 'renamed', payload: legacy }, current]);
-            assert.deepStrictEqual(removed, renamed);
+            assert.deepStrictEqual<unknown>({ updated, storedAfterUpdate, deleted }, { updated: renamed, storedAfterUpdate: [invalid, { ...upgraded, label: 'renamed', payload: legacy }, current], deleted: { result: renamed, reported: [unreadable] } });
         }),
     );
 
     documents.effect.each([
-        { read: 'stream', query: Stream.runCollect(Table.stream(docs, {}, { order: ['id'] })) },
-        { read: 'select on an append-only engine', query: Table.select(docs, {}, { order: ['id'] }).pipe(Effect.updateContext((context: Context.Context<Engine | SqlClient.SqlClient | typeof Engine.Writes.Identifier>) => Context.omit(Engine.Writes)(context))) },
+        { read: 'stream', query: Stream.runCollect(docs.stream({}, { order: ['id'] })) },
+        { read: 'select on an append-only dialect', query: docs.select({}, { order: ['id'] }).pipe(Effect.updateService(SqlDialect, Struct.omit(['writes']))) },
     ])(
         'upgrades documents in memory through $read without persisting or deleting stored rows',
         Effect.fnUntraced(function* ({ query }) {
             yield* seedLegacy();
-            assert.deepStrictEqual({ selected: yield* query, stored: yield* rawRows }, { selected, stored: [invalid, { ...upgraded, payload: legacy }, current] });
+            assert.deepStrictEqual<unknown>({ ...(yield* reporting(query)), stored: yield* rawRows }, { result: selected, reported: [unreadable], stored: [invalid, { ...upgraded, payload: legacy }, current] });
         }),
     );
 });

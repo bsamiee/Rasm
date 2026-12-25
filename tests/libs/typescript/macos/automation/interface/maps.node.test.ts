@@ -1,7 +1,6 @@
 import { layer as nodeServicesLayer } from '@effect/platform-node/NodeServices';
 import { assert, layer } from '@effect/vitest';
 import { assertDefined } from '@effect/vitest/utils';
-import { Catalog } from '@rasm/database/catalog';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
@@ -22,7 +21,7 @@ const observing = (read: InterfaceSnapshot) => (map: InterfaceMap) => map.observ
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { BUNDLE, BUTTON, BUTTON_SHAPE, DIALOG, DOCUMENT, LAYOUT, NEW, OWNER, START, instant, newDocument, observation } = LayoutApplication;
-const storageLayer = Effect.map(Effect.all([FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), Path.Path]), ([folder, path]) => Catalog.layer(InterfaceMaps.catalog, SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') })));
+const storageLayer = Effect.map(Effect.all([FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), Path.Path]), ([folder, path]) => InterfaceMaps.database.layer(SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') })));
 const unlisted = { installed: { get: Effect.never, changes: Stream.never }, instances: { get: Effect.never, changes: Stream.never }, exit: () => Effect.never };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -155,7 +154,7 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
         'opens the map of an instance again after an open that failed',
         Effect.fnUntraced(function* () {
             const [folder, path, instance] = yield* Effect.all([FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), Path.Path, Schema.decodeEffect(Instance.fields.instance)('101@1001')]);
-            const database = Catalog.layer(InterfaceMaps.catalog, SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') }));
+            const database = InterfaceMaps.database.layer(SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') }));
             const watched = { instance, identifier: BUNDLE, language: 'en' };
             yield* Effect.gen(function* () {
                 const store = yield* InterfaceMaps;

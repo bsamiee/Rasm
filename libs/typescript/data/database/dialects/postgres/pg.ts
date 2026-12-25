@@ -1,7 +1,7 @@
 import { PgClient, PgTypes } from '@effect/sql-pg';
 import { BigInt, DateTime, Effect, Option, Predicate, Result } from 'effect';
 import { postgresDialect } from '#/dialects/postgres/dialect';
-import { Engine } from '#/engine';
+import { SqlDialect } from '#/sql-dialect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -42,8 +42,8 @@ const dialect = (client: PgClient.PgClient) => Effect.flatMap(client.poolStats, 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Pg = {
-    ...Engine.driver(PgClient.PgClient, (config: PgClient.PgPoolConfig) => PgClient.make({ ...config, transformJson: false, types: types() }), dialect),
-    client: Engine.driver(PgClient.PgClient, (config: Parameters<typeof PgClient.makeClient<never>>[0]) => PgClient.makeClient({ ...config, transformJson: false, types: types() }), dialect),
+    ...SqlDialect.driver(PgClient.PgClient, (config: PgClient.PgPoolConfig) => PgClient.make({ ...config, transformJson: false, types: types() }), dialect),
+    layerConnection: SqlDialect.driver(PgClient.PgClient, (config: Parameters<typeof PgClient.makeClient<never>>[0]) => PgClient.makeClient({ ...config, transformJson: false, types: types() }), dialect).layer,
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

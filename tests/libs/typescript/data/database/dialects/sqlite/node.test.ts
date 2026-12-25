@@ -2,9 +2,9 @@ import { join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
-import { Catalog } from '@rasm/database/catalog';
+import { Database } from '@rasm/database/database';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
-import { ReconciliationError } from '@rasm/database/errors';
+import { DatabaseError } from '@rasm/database/errors';
 import { Table } from '@rasm/database/schema/table';
 import { Array, Effect, FileSystem, Function, Layer, Predicate, Schema, Struct } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
@@ -22,8 +22,9 @@ const emptied = Table.make('empty_legacy', amounts, { retype: ['amount'] });
 const used = Table.make('used', amounts, { retype: ['amount'], renamedFrom: 'used_legacy' });
 const settings = Table.make('settings', { id: Schema.String, flag: Schema.BooleanFromBit, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })) });
 const records = Table.make('_cf_records', { id: Schema.String });
-const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
-const stories = Table.make('stories', articles.schema.fields, { renamedFrom: 'articles', search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
+const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { fulltext: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
+const readings = Table.make('readings', { id: Schema.String, sensorName: Schema.Literals(['north', 'south']), level: Schema.Int.check(Schema.isGreaterThan(0)) }, { defaults: { level: 1 }, renamed: { sensorName: 'sensor' }, retired: ['level'], indexes: [{ columns: ['sensorName', 'level'] }] });
+const stories = Table.make('stories', articles.schema.fields, { renamedFrom: 'articles', fulltext: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -42,6 +43,11 @@ const domains = [
     { field: 'body', refused: 'not JSON' },
 ] as const;
 
+const released = [
+    `CREATE TABLE "readings" /* {"origin":"readings","generation":0} */ ("id" /* {"origin":"id","generation":0,"digest":"b97f245654879cf7b0d00d2b2b51afa759281465e96133ca8d751845ab3886b2"} */ TEXT NOT NULL,"sensor_name" /* {"origin":"sensor","generation":0,"digest":"b9e0409f29cd9845c237d5a0dbfc218a324c592cc4c232ade0f0eabc8fc4c116"} */ TEXT NOT NULL CHECK ("sensor_name" IN ('north', 'south')),"level" /* {"origin":"level","generation":1,"digest":"9cc1d9564a2c31e2292fb918b7d914f0bdde975ff471b71879c52b3cb86716b4"} */ INTEGER NOT NULL DEFAULT 1 CHECK ("level" BETWEEN -9007199254740991 AND 9007199254740991 AND "level" > 0),PRIMARY KEY ("id")) STRICT`,
+    `CREATE INDEX "readings_sensor_name_level" ON "readings" ("sensor_name","level")`,
+];
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), { buildPerTest: true, excludeTestServices: true })('SQLite on Node', (node) => {
@@ -52,7 +58,7 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         'creates STRICT tables, and a declared table without rowid',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(Catalog.make({ tables: [loose, keyed] }));
+            yield* Database.make({ tables: [loose, keyed] }).reconcile();
             assert.deepStrictEqual(yield* sql`SELECT name, strict, wr AS keyed FROM pragma_table_list WHERE schema = 'main' AND name IN ('loose', 'keyed') ORDER BY name`, [
                 { name: 'keyed', strict: 1, keyed: 1 },
                 { name: 'loose', strict: 1, keyed: 0 },
@@ -64,7 +70,7 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         'refuses $refused as $field',
         Effect.fnUntraced(function* ({ field, refused }) {
             const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(Catalog.make({ tables: [settings] }));
+            yield* Database.make({ tables: [settings] }).reconcile();
             yield* sql`INSERT INTO settings ${sql.insert(whole)}`;
             const error = yield* Effect.flip(sql`UPDATE settings SET ${sql.update({ [field]: refused })}`);
             assert.deepStrictEqual({ fault: sqlite.fault(error), stored: yield* sql`SELECT * FROM settings` }, { fault: sqlite.check, stored: [whole] });
@@ -75,10 +81,10 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         'toggles withoutRowid during rebuild while keeping stored rows',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(Catalog.make({ tables: [keyed] }));
-            yield* Table.insert(keyed, [{ code: 'k1', label: 'One' }]);
-            yield* Catalog.reconcile(Catalog.make({ tables: [keyedWithRowid] }));
-            assert.deepStrictEqual({ rows: yield* Table.select(keyed), info: yield* sql`SELECT name, wr AS keyed FROM pragma_table_list WHERE schema = 'main' AND name = 'keyed'` }, { rows: [{ code: 'k1', label: 'One' }], info: [{ name: 'keyed', keyed: 0 }] });
+            yield* Database.make({ tables: [keyed] }).reconcile();
+            yield* keyed.insert([{ code: 'k1', label: 'One' }]);
+            yield* Database.make({ tables: [keyedWithRowid] }).reconcile();
+            assert.deepStrictEqual({ rows: yield* keyed.select(), info: yield* sql`SELECT name, wr AS keyed FROM pragma_table_list WHERE schema = 'main' AND name = 'keyed'` }, { rows: [{ code: 'k1', label: 'One' }], info: [{ name: 'keyed', keyed: 0 }] });
         }),
     );
 
@@ -90,9 +96,9 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
             yield* sql`CREATE TABLE loose (id TEXT NOT NULL PRIMARY KEY, count INTEGER NOT NULL)`;
             yield* sql`INSERT INTO legacy ${sql.insert({ id: 'l', count: 7, body: '{"camelKey":1}' })}`;
             yield* sql`INSERT INTO loose ${sql.insert({ id: 'k', count: 3 })}`;
-            yield* Catalog.reconcile(Catalog.make({ tables: [legacy, loose] }));
+            yield* Database.make({ tables: [legacy, loose] }).reconcile();
             assert.deepStrictEqual(
-                { rows: yield* Table.select(legacy, { id: ['l'] }), loose: yield* Table.select(loose), columns: yield* sql`SELECT name, type FROM pragma_table_xinfo('legacy') ORDER BY cid`, strict: yield* sql`SELECT name, strict FROM pragma_table_list WHERE name IN ('legacy', 'loose') ORDER BY name` },
+                { rows: yield* legacy.select({ id: ['l'] }), loose: yield* loose.select(), columns: yield* sql`SELECT name, type FROM pragma_table_xinfo('legacy') ORDER BY cid`, strict: yield* sql`SELECT name, strict FROM pragma_table_list WHERE name IN ('legacy', 'loose') ORDER BY name` },
                 {
                     rows: [{ id: 'l', count: 7, body: { camelKey: 1 } }],
                     loose: [{ id: 'k', count: 3 }],
@@ -114,18 +120,18 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         'keeps AUTOINCREMENT and the highest key ever used when it rebuilds a table',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            const catalog = Catalog.make({ tables: [emptied, used] });
+            const database = Database.make({ tables: [emptied, used] });
             yield* sql`CREATE TABLE empty_legacy (id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, amount INTEGER NOT NULL) STRICT`;
             yield* sql`CREATE TABLE used_legacy (id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, amount INTEGER NOT NULL) STRICT`;
             yield* sql`INSERT INTO used_legacy (id, amount) VALUES (7, 42), (90, 12)`;
             yield* sql`DELETE FROM used_legacy WHERE id = 90`;
-            yield* Catalog.reconcile(catalog);
+            yield* database.reconcile();
             yield* sql`INSERT INTO empty_legacy (amount) VALUES (1.5)`;
             yield* sql`DELETE FROM empty_legacy`;
             yield* sql`INSERT INTO empty_legacy (amount) VALUES (2.5)`;
             yield* sql`INSERT INTO used (amount) VALUES (3.5)`;
             assert.deepStrictEqual(
-                { emptied: yield* Table.select(emptied), used: yield* Table.select(used), pending: yield* Effect.map(Catalog.plan(catalog), Struct.pick(['statements', 'concurrent'])) },
+                { emptied: yield* emptied.select(), used: yield* used.select(), pending: yield* Effect.map(database.plan(), Struct.pick(['statements', 'concurrent'])) },
                 {
                     emptied: [{ id: 2, amount: 2.5 }],
                     used: [
@@ -145,10 +151,10 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
             const named = Table.make('named_auto', { id: Schema.Int, autoincrement: Schema.String });
             yield* sql`CREATE TABLE old_auto /* user note */ /* {"origin":"named_auto","generation":0} */ (id INTEGER NOT NULL PRIMARY KEY, "autoincrement" TEXT NOT NULL)`;
             yield* sql`INSERT INTO old_auto (id, "autoincrement") VALUES (1, 'v')`;
-            yield* Catalog.reconcile(Catalog.make({ tables: [named] }));
+            yield* Database.make({ tables: [named] }).reconcile();
             yield* sql`DELETE FROM named_auto`;
             yield* sql`INSERT INTO named_auto ("autoincrement") VALUES ('next')`;
-            assert.deepStrictEqual({ rebuilt: yield* Table.select(named), sequenceRows: yield* sql`SELECT name FROM sqlite_schema WHERE name = 'sqlite_sequence'` }, { rebuilt: [{ id: 1, autoincrement: 'next' }], sequenceRows: [] });
+            assert.deepStrictEqual({ rebuilt: yield* named.select(), sequenceRows: yield* sql`SELECT name FROM sqlite_schema WHERE name = 'sqlite_sequence'` }, { rebuilt: [{ id: 1, autoincrement: 'next' }], sequenceRows: [] });
         }),
     );
 
@@ -158,9 +164,9 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
             const sql = yield* SqlClient.SqlClient;
             const guarded = Table.make('guarded_table', { id: Schema.String });
             yield* sql`CREATE TABLE guarded_table (id TEXT NOT NULL PRIMARY KEY, length TEXT, extra TEXT, alias TEXT, CHECK (length(EXTRA) > 0), UNIQUE (Alias COLLATE NOCASE))`;
-            const refused = yield* Effect.flip(Catalog.reconcile(Catalog.make({ tables: [guarded] })));
-            assertInstanceOf(refused, ReconciliationError);
-            assert.deepStrictEqual(refused.findings, [{ table: 'guarded_table', columns: ['extra', 'alias'], reason: { _tag: 'Unsupported', refusal: 'retained' } }]);
+            const refused = yield* Effect.flip(Database.make({ tables: [guarded] }).reconcile());
+            assertInstanceOf(refused, DatabaseError);
+            assert.deepStrictEqual(refused.reason.findings.map(Struct.omit(['detail'])), [{ table: 'guarded_table', columns: ['extra', 'alias'], option: 'retired' }]);
         }),
     );
 
@@ -171,16 +177,16 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
             const parentV1 = Table.make('parents', { id: Schema.String, score: Schema.Int });
             const parentV2 = Table.make('parents', { id: Schema.String, score: Schema.Finite }, { retype: ['score'] });
             const child = Table.make('children', { id: Schema.String, parentId: Schema.String }, { references: [{ columns: ['parentId'], table: parentV1, onDelete: 'CASCADE' }] });
-            yield* Catalog.reconcile(Catalog.make({ tables: [parentV1, child] }));
+            yield* Database.make({ tables: [parentV1, child] }).reconcile();
             yield* sql`CREATE INDEX custom_child_idx ON children (parent_id)`;
             yield* sql`CREATE TABLE audit (id TEXT NOT NULL)`;
             yield* sql`CREATE TRIGGER custom_child_trg AFTER INSERT ON children BEGIN INSERT INTO audit (id) VALUES (NEW.id); END`;
-            yield* Table.insert(parentV1, [{ id: 'p1', score: 1 }]);
-            yield* Table.insert(child, [{ id: 'c1', parentId: 'p1' }]);
-            yield* Catalog.reconcile(Catalog.make({ tables: [parentV2, child] }));
-            yield* Table.insert(child, [{ id: 'c2', parentId: 'p1' }]);
+            yield* parentV1.insert([{ id: 'p1', score: 1 }]);
+            yield* child.insert([{ id: 'c1', parentId: 'p1' }]);
+            yield* Database.make({ tables: [parentV2, child] }).reconcile();
+            yield* child.insert([{ id: 'c2', parentId: 'p1' }]);
             assert.deepStrictEqual(
-                { parents: yield* Table.select(parentV2), audit: yield* sql`SELECT id FROM audit ORDER BY id`, customIndex: yield* sql`SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'custom_child_idx'` },
+                { parents: yield* parentV2.select(), audit: yield* sql`SELECT id FROM audit ORDER BY id`, customIndex: yield* sql`SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'custom_child_idx'` },
                 { parents: [{ id: 'p1', score: 1 }], audit: [{ id: 'c1' }, { id: 'c2' }], customIndex: [{ name: 'custom_child_idx' }] },
             );
         }),
@@ -191,10 +197,31 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         Effect.fnUntraced(function* () {
             const folder = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
             const filename = join(folder, 'nested', 'store.sqlite');
-            const catalog = Catalog.make({ tables: [records] });
-            const opened = Catalog.layer(catalog, SqliteNode.layer({ filename }));
-            yield* Table.insert(records, [{ id: 'saved' }]).pipe(Effect.provide(opened));
-            assert.deepStrictEqual(yield* Effect.all({ rows: Table.select(records, { id: ['saved'] }), pending: Effect.map(Catalog.plan(catalog), Struct.pick(['statements', 'concurrent'])) }).pipe(Effect.provide(Layer.fresh(opened))), { rows: [{ id: 'saved' }], pending: { statements: [], concurrent: [] } });
+            const database = Database.make({ tables: [records] });
+            const opened = database.layer(SqliteNode.layer({ filename }));
+            yield* records.insert([{ id: 'saved' }]).pipe(Effect.provide(opened));
+            assert.deepStrictEqual(yield* Effect.all({ rows: records.select({ id: ['saved'] }), pending: Effect.map(database.plan(), Struct.pick(['statements', 'concurrent'])) }).pipe(Effect.provide(Layer.fresh(opened))), { rows: [{ id: 'saved' }], pending: { statements: [], concurrent: [] } });
+        }, Effect.provide(layer)),
+    );
+
+    node.effect(
+        'plans nothing over a table release 0.1.0 wrote',
+        Effect.fnUntraced(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* Effect.forEach(released, (statement) => sql.unsafe(statement), { discard: true });
+            const { statements, undeclared } = yield* Database.make({ tables: [readings] }).plan();
+            assert.deepStrictEqual({ statements, undeclared }, { statements: [], undeclared: { tables: [], columns: [], indexes: [], references: [] } });
+        }),
+    );
+
+    node.effect(
+        'reconciles through a migrator where the driver reads alone and has no roles',
+        Effect.fnUntraced(function* () {
+            const filename = join(yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), 'store.sqlite');
+            const migrator = SqliteNode.layer({ filename });
+            yield* Effect.scoped(Layer.build(migrator));
+            const opened = Database.make({ tables: [records] }).layer(SqliteNode.layer({ filename, readonly: true }), { migrator });
+            assert.deepStrictEqual(yield* Effect.provide(records.select(), opened), []);
         }, Effect.provide(layer)),
     );
 
@@ -202,7 +229,7 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         'configures an opened writable database file for incremental vacuum and normal synchronous writes',
         Effect.fnUntraced(function* () {
             const folder = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
-            const pragmas = yield* SqlClient.SqlClient.use((sql) => Effect.all({ vacuum: sql`PRAGMA auto_vacuum`, synchronous: sql`PRAGMA synchronous` })).pipe(Effect.provide(Catalog.layer(Catalog.make({ tables: [records] }), SqliteNode.layer({ filename: join(folder, 'store.sqlite') }))));
+            const pragmas = yield* SqlClient.SqlClient.use((sql) => Effect.all({ vacuum: sql`PRAGMA auto_vacuum`, synchronous: sql`PRAGMA synchronous` })).pipe(Effect.provide(Database.make({ tables: [records] }).layer(SqliteNode.layer({ filename: join(folder, 'store.sqlite') }))));
             assert.deepStrictEqual(pragmas, { vacuum: [{ autoVacuum: 2 }], synchronous: [{ synchronous: 1 }] });
         }, Effect.provide(layer)),
     );
@@ -212,12 +239,12 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             const row = { id: 1, title: 'Glulam frame' };
-            yield* Catalog.reconcile(Catalog.make({ tables: [articles] }));
-            yield* Table.insert(articles, [row]);
-            yield* Catalog.reconcile(Catalog.make({ tables: [stories] }));
+            yield* Database.make({ tables: [articles] }).reconcile();
+            yield* articles.insert([row]);
+            yield* Database.make({ tables: [stories] }).reconcile();
             const renamed = yield* sql`SELECT name FROM sqlite_schema WHERE name GLOB 'articles_fts*' ORDER BY name`;
-            const found = yield* Table.search(stories, { text: 'glulam', limit: 1 });
-            yield* Catalog.reconcile(Catalog.make({ tables: [records], retired: ['stories'] }));
+            const found = yield* stories.search({ text: 'glulam', limit: 1 });
+            yield* Database.make({ tables: [records], retired: ['stories'] }).reconcile();
             assert.deepStrictEqual({ renamed, found: found.map(({ row: matched }) => matched), retired: yield* sql`SELECT name FROM sqlite_schema WHERE name GLOB 'stories_fts*' ORDER BY name` }, { renamed: [], found: [row], retired: [] });
         }),
     );
@@ -236,9 +263,9 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         'reads the rows of a file opened readonly and refuses a write to it',
         Effect.fnUntraced(function* () {
             const filename = join(yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), 'store.sqlite');
-            const catalog = Catalog.make({ tables: [records] });
-            yield* Table.insert(records, [{ id: 'saved' }]).pipe(Effect.provide(Catalog.layer(catalog, SqliteNode.layer({ filename }))));
-            const opened = yield* Effect.all({ rows: Table.select(records), refused: Effect.flip(Table.insert(records, [{ id: 'added' }])).pipe(Effect.map(Struct.get('_tag'))) }).pipe(Effect.provide(Catalog.layer(catalog, SqliteNode.layer({ filename, readonly: true }))));
+            const database = Database.make({ tables: [records] });
+            yield* records.insert([{ id: 'saved' }]).pipe(Effect.provide(database.layer(SqliteNode.layer({ filename }))));
+            const opened = yield* Effect.all({ rows: records.select(), refused: Effect.flip(records.insert([{ id: 'added' }])).pipe(Effect.map(Struct.get('_tag'))) }).pipe(Effect.provide(database.layer(SqliteNode.layer({ filename, readonly: true }))));
             assert.deepStrictEqual(opened, { rows: [{ id: 'saved' }], refused: 'SqlError' });
         }, Effect.provide(layer)),
     );

@@ -1,4 +1,4 @@
-import type { Engine } from '@rasm/database/engine';
+import type { SqlDialect } from '@rasm/database/sql-dialect';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import type { ObjectStorage } from '@rasm/object-storage/storage';
 import { type Array, Config, Context, type Duration, Effect, Layer, Option, Predicate, Record, Ref, Schema, type Scope, Struct } from 'effect';
@@ -125,7 +125,7 @@ const layerOf = <A, E>() => Schema.declare((value): value is Layer.Layer<A, E> =
 
 const boundSchemas = <TImages>() =>
     ({
-        Sqlite: layerOf<Engine | SqlClient.SqlClient | typeof Engine.Writes.Identifier | typeof Engine.Search.Identifier, StorageError>(),
+        Sqlite: layerOf<SqlDialect<'writes' | 'search'> | SqlClient.SqlClient, StorageError>(),
         Postgres: Schema.Redacted(Schema.String),
         Bucket: layerOf<ObjectStorage, Config.ConfigError | Schema.SchemaError>(),
         Kv: layerOf<KeyValueStore.KeyValueStore, StorageError>(),

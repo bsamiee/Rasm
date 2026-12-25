@@ -2,43 +2,19 @@ import { PgliteClient } from '@effect/sql-pglite';
 import { type QueryOptions, types } from '@electric-sql/pglite';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { unaccent } from '@electric-sql/pglite/contrib/unaccent';
-import { DateTime, Function, Match, Number, Option, Predicate, Record, Schema } from 'effect';
+import { DateTime, Function, Match, Option, Predicate } from 'effect';
+import parseTimestamptz from 'postgres-date';
 import { postgresDialect } from '#/dialects/postgres/dialect';
-import { Engine } from '#/engine';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const timestamptz = /^(?<year>\d{4,})-(?<month>\d{2})-(?<day>\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<millisecond>\d{1,3})\d*)?(?<sign>[+\-])(?<offsetHours>\d{2})(?::(?<offsetMinutes>\d{2})(?::(?<offsetSeconds>\d{2}))?)?(?<era> BC)?$/v;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Timestamptz = Schema.Struct({
-    year: Schema.FiniteFromString,
-    month: Schema.FiniteFromString,
-    day: Schema.FiniteFromString,
-    hour: Schema.FiniteFromString,
-    minute: Schema.FiniteFromString,
-    second: Schema.FiniteFromString,
-    millisecond: Schema.FiniteFromString,
-    sign: Schema.Literals(['+', '-']),
-    offsetHours: Schema.FiniteFromString,
-    offsetMinutes: Schema.optional(Schema.FiniteFromString),
-    offsetSeconds: Schema.optional(Schema.FiniteFromString),
-    era: Schema.optional(Schema.Literal(' BC')),
-});
+import { SqlDialect } from '#/sql-dialect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeTimestamptz = Schema.decodeUnknownOption(Timestamptz);
 const parsers = {
     [types.BOOL]: (value: string) => (value === 't' ? 1 : 0),
     [types.INT8]: types.types.bigint.parse,
     [types.TIMESTAMPTZ]: (value: string) =>
-        Option.fromNullishOr(timestamptz.exec(value)?.groups).pipe(
-            Option.flatMap((groups) => decodeTimestamptz({ ...groups, millisecond: (groups['millisecond'] ?? '0').padEnd(3, '0') })),
-            Option.flatMap(({ year, era, sign, offsetHours, offsetMinutes = 0, offsetSeconds = 0, ...parts }) =>
-                Option.map(DateTime.make({ ...parts, year: era === undefined ? year : 1 - year }), DateTime.subtract(Record.map({ hours: offsetHours, minutes: offsetMinutes, seconds: offsetSeconds }, Number.multiply(sign === '+' ? 1 : -1)))),
-            ),
+        Option.liftPredicate(parseTimestamptz(value), Predicate.isDate).pipe(
+            Option.flatMap(DateTime.make),
             Option.map(DateTime.formatIso),
             Option.getOrThrowWith(() => new RangeError(`Unsupported timestamptz value: ${value}`)),
         ),
@@ -47,7 +23,7 @@ const parsers = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Pglite = Engine.driver(
+const Pglite = SqlDialect.driver(
     PgliteClient.PgliteClient,
     (config: PgliteClient.PgliteClientConfig.Create | PgliteClient.PgliteClientConfig.Live) =>
         'liveClient' in config

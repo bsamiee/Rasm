@@ -1,4 +1,4 @@
-import { Engine } from '@rasm/database/engine';
+import { Database } from '@rasm/database/database';
 import { ContentSecurity } from '@rasm/http/policy/content-security';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import { ObjectStorage } from '@rasm/object-storage/storage';
@@ -93,7 +93,7 @@ const storeDraft = SqlSchema.findOne({
             ELSE '[]'
         END AS unplaced
         FROM documents WHERE state = 'draft'`;
-            return Effect.map(Engine.atomic([save, ...(publish ? [published] : []), current]), Array.lastNonEmpty);
+            return Effect.map(Database.atomic([save, ...(publish ? [published] : []), current]), Array.lastNonEmpty);
         }),
 });
 const writeDocument = Effect.fn('writeDocument')(

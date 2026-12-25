@@ -1,6 +1,5 @@
 import { ATTR_ERROR_TYPE, ATTR_RPC_METHOD, ATTR_RPC_STATUS_CODE, ATTR_RPC_SYSTEM_NAME, ERROR_TYPE_VALUE_OTHER, METRIC_RPC_SERVER_CALL_DURATION } from '@opentelemetry/semantic-conventions';
 import { RPC_SYSTEM_NAME_VALUE_JSONRPC } from '@opentelemetry/semantic-conventions/incubating';
-import { Column } from '@rasm/database/schema/column';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { SearchMatcher } from '@rasm/search/matcher';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
@@ -116,7 +115,7 @@ class ServerHandleStore extends Context.Service<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isUuidV7 = Schema.is(Column.Uuid);
+const isUuidV7 = Schema.is(Schema.String.check(Schema.isUUID(7)));
 const isCalled = Schema.is(Schema.Struct({ _tag: Schema.tag('Request'), id: Schema.Union([Schema.String, Schema.Finite]), isNotification: Schema.optionalKey(Schema.Never) }));
 const isCodedError = Schema.is(Schema.Struct({ code: McpSchema.McpErrorBase.fields.code }));
 const isErrorResult = Schema.is(Schema.Struct({ isError: Schema.Literal(true) }));

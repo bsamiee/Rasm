@@ -1,6 +1,5 @@
-import { Array, Data, Filter, Function, Match, Option, Predicate, Record, Schema, SchemaAST, SchemaGetter, SchemaRepresentation, Struct, Tuple } from 'effect';
+import { Array, Data, Filter, Function, Match, Option, Predicate, Record, Schema, SchemaAST, SchemaRepresentation, Struct, Tuple } from 'effect';
 import { Statement } from 'effect/sql';
-import type { ReconciliationError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -43,7 +42,7 @@ class Column extends Data.Class<{
     readonly collection: Option.Option<Collection>;
     readonly stringEncoded: boolean;
     readonly ascii: boolean;
-    readonly refusals: readonly Parameters<typeof ReconciliationError.unsupported>[1][];
+    readonly refusals: readonly ('mixed' | 'unbounded' | 'invalid')[];
     readonly nullable: boolean;
     readonly literals: readonly (string | number)[];
     readonly bounds: readonly Data.TaggedEnum<{ Compare: { readonly op: '>' | '>=' | '<' | '<='; readonly value: Limit; readonly subject: 'value' | 'codePoints' }; MultipleOf: { readonly divisor: number }; Cased: { readonly case: keyof typeof casing } }>[];
@@ -148,11 +147,6 @@ class Column extends Data.Class<{
             retype: options.retype ?? false,
         });
     };
-
-    static readonly Bytes = Schema.Union([Schema.Uint8Array, Schema.instanceOf(ArrayBuffer, { expected: ArrayBuffer.name }), Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xff })))]).pipe(
-        Schema.decodeTo(Schema.Uint8Array, { decode: SchemaGetter.transform((bytes) => (Predicate.isUint8Array(bytes) ? bytes : new Uint8Array(bytes))), encode: SchemaGetter.passthroughSubtype() }),
-    );
-    static readonly Uuid = Schema.String.check(Schema.isUUID(7), Schema.isLowercased());
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
