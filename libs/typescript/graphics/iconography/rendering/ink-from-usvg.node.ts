@@ -102,13 +102,12 @@ const pathLayers = (path: usvg.Path, scope: Scope): Layers => {
         Result.map(
             Result.fromNullishOr(JOINS[style.linejoin], () => IconographyError.of({ _tag: 'Unsupported', format: 'svg', variant: style.linejoin }, scope.subject)),
             (join) => {
-                const factor = Option.getOrElse(uniform, () => 1);
                 const pen = Stroke.make({
-                    width: style.width * factor,
+                    width: style.width,
                     cap: style.linecap,
                     join: join({ limit: style.miterlimit }),
-                    pattern: Option.fromNullOr(style.dasharray).pipe(Option.filter(Array.isArrayNonEmpty), Option.match({ onNone: () => Stroke.Dash.cases.Solid.make({}), onSome: (array) => Stroke.Dash.cases.Dashed.make({ array: Array.map(array, Number.multiply(factor)), offset: style.dashoffset * factor }) })),
-                });
+                    pattern: Option.fromNullOr(style.dasharray).pipe(Option.filter(Array.isArrayNonEmpty), Option.match({ onNone: () => Stroke.Dash.cases.Solid.make({}), onSome: (array) => Stroke.Dash.cases.Dashed.make({ array, offset: style.dashoffset }) })),
+                }).scale(Option.getOrElse(uniform, () => 1));
                 return Option.match(uniform, {
                     onSome: () => Ink.Layer.cases.Stroke.make({ path: transformPath(local, chain), stroke: pen, ...readPaint(style) }),
                     onNone: () => {
