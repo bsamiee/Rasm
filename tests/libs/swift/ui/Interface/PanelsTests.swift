@@ -38,7 +38,7 @@ struct PanelsTests {
 
         let notchless = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080), notchWidth: 0, notchHeight: 0, menuBarHeight: 24, expandedSize: CGSize(width: 360, height: 140))
         #expect(!notchless.hasHardwareNotch)
-        expectNoDifference(notchless.menuBarHeight, 24)
+        expectNoDifference(notchless.collapsedFrame(), CGRect(x: 870, y: 1024, width: 180, height: 24))
 
         let halfPoint = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982), notchWidth: 180, notchHeight: 33.5, menuBarHeight: 33.5)
         expectNoDifference(halfPoint.collapsedFrame(), CGRect(x: 666, y: 948, width: 180, height: 34))

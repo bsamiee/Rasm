@@ -267,10 +267,14 @@ public struct NotchExteriorShadowModifier: ViewModifier {
     private func refreshDisplayGeometry() {
         let source = attachment?.source ?? geometry
         let size = attachment?.size ?? geometry.expandedSize
-        let screen = PanelPlacementResolver.matchedScreen(uuid: source.displayUUID, displayID: source.displayID, in: NSScreen.screens, fallback: attachment?.fallback)
-        let resolved = screen.map { screen in
+        let screens = NSScreen.screens
+        let fallback = attachment?.fallback ?? screens.first { $0.safeAreaInsets.top > 0 }
+        let screen = PanelPlacementResolver.matchedScreen(uuid: source.displayUUID, displayID: source.displayID, in: screens, fallback: fallback)
+        let resolved = screen.map { screen -> NotchGeometry in
             let supplied = source.clearance.flatMap { $0.displayID.rawValue == screen.cgDirectDisplayID && source.screenFrame == screen.frame ? $0 : nil }
-            return NotchGeometry.resolve(for: screen, expandedSize: size, clearance: supplied ?? clearanceProvider(screen))
+            var geometry = NotchGeometry.resolve(for: screen, expandedSize: size, clearance: supplied ?? clearanceProvider(screen))
+            geometry.floatingGap = source.floatingGap
+            return geometry
         }
         update(geometry: resolved ?? source.sized(size), .regionChanged(under: NSEvent.mouseLocation))
     }

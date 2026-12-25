@@ -23,6 +23,7 @@ public struct NotchGeometry: Equatable, Sendable {
     public let notchCenterX: CGFloat
     public let backingScaleFactor: CGFloat
     public private(set) var expandedSize: CGSize
+    public var floatingGap: CGFloat = 8
     package private(set) var displayID: CGDirectDisplayID?
     package private(set) var clearance: MenuBarClearance?
 
@@ -86,7 +87,8 @@ public struct NotchGeometry: Equatable, Sendable {
     }
 
     private func frame(width: CGFloat, height: CGFloat, scale: CGFloat) -> CGRect {
-        let rect = CGRect(x: notchCenterX - width * 0.5, y: screenFrame.maxY - height, width: width, height: height)
+        let top = hasHardwareNotch ? screenFrame.maxY : screenFrame.maxY - menuBarHeight - floatingGap
+        let rect = CGRect(x: notchCenterX - width * 0.5, y: top - height, width: width, height: height)
         return rect.clamped(to: screenFrame).pixelAligned(scale: scale)
     }
 }
